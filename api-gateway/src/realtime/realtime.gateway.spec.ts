@@ -1,0 +1,467 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { RealtimeGateway } from './realtime.gateway';
+import { JwtService } from '../auth/jwt.service';
+import { AudioStreamManager } from './audio-stream-manager';
+import { FlowState } from './audio-flow-controller';
+import { Server, Socket } from 'socket.io';
+
+// Mock the generated modules that pull in @grpc/grpc-js
+jest.mock('../../../generated/ts/ai_service', () => ({
+  AIServiceClient: jest.fn(),
+  AIServiceServiceDefinition: {},
+  AI_SERVICE_NAME: 'ai_service.AIService',
+  FlowSignalType: { FLOW_SIGNAL_TYPE_UNSPECIFIED: 0, READY: 1, WAIT: 2 },
+}));
+
+jest.mock('../../../generated/ts/workflow_service', () => ({
+  WorkflowServiceClient: jest.fn(),
+  WorkflowServiceServiceDefinition: {},
+  WORKFLOW_SERVICE_NAME: 'workflow_service.WorkflowService',
+}));
+
+jest.mock('../tracing-utils', () => ({
+  injectTraceContextToGrpcMetadata: jest.fn(),
+}));
+
+describe('RealtimeGateway', () => {
+  let gateway: RealtimeGateway;
+  let jwtService: JwtService;
+  let audioStreamManager: jest.Mocked<AudioStreamManager>;
+
+  const mockJwtService = {
+    verify: jest.fn(),
+  };
+
+  const mockAudioStreamManager = {
+    getOrCreateStream: jest.fn(),
+    sendAudioChunk: jest.fn(),
+    endStream: jest.fn(),
+    generateTTS: jest.fn(),
+    hasActiveStream: jest.fn(),
+    destroyAll: jest.fn(),
+  };
+
+  const createMockSocket = (overrides: Partial<Socket> = {}): Socket => {
+    const socket = {
+      id: 'test-socket-id',
+      data: {},
+      handshake: {
+        auth: {},
+        query: {},
+        headers: {},
+      },
+      join: jest.fn(),
+      emit: jest.fn(),
+      disconnect: jest.fn(),
+      ...overrides,
+    } as unknown as Socket;
+    return socket;
+  };
+
+  const createMockServer = (): Server => {
+    const toResult = {
+      emit: jest.fn(),
+    };
+    return {
+      to: jest.fn().mockReturnValue(toResult),
+      sockets: {
+        adapter: { rooms: new Map() },
+        sockets: new Map(),
+      },
+    } as unknown as Server;
+  };
+
+  beforeEach(async () => {
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        RealtimeGateway,
+        { provide: JwtService, useValue: mockJwtService },
+        { provide: AudioStreamManager, useValue: mockAudioStreamManager },
+      ],
+    }).compile();
+
+    gateway = module.get<RealtimeGateway>(RealtimeGateway);
+    jwtService = module.get<JwtService>(JwtService);
+    audioStreamManager = module.get(AudioStreamManager);
+
+    // Assign mock server
+    gateway.server = createMockServer();
+  });
+
+  afterEach(() => {
+    // Clean up any flow controllers that have active timers
+    const flowController = gateway.getFlowController('session-1');
+    if (flowController) {
+      flowController.dispose();
+    }
+    jest.clearAllMocks();
+  });
+
+  describe('handleConnection', () => {
+    it('should authenticate client with token from auth field', () => {
+      const client = createMockSocket({
+        handshake: {
+          auth: { token: 'valid-token' },
+          query: {},
+          headers: {},
+        } as any,
+      });
+
+      mockJwtService.verify.mockReturnValue({
+        sub: 'user-123',
+        email: 'test@example.com',
+        roles: ['candidate'],
+      });
+
+      gateway.handleConnection(client);
+
+      expect(mockJwtService.verify).toHaveBeenCalledWith('valid-token');
+      expect(client.data.userId).toBe('user-123');
+      expect(client.join).toHaveBeenCalledWith('user:user-123');
+      expect(client.emit).toHaveBeenCalledWith('stream:status', {
+        status: 'connected',
+      });
+    });
+
+    it('should authenticate client with token from query parameter', () => {
+      const client = createMockSocket({
+        handshake: {
+          auth: {},
+          query: { token: 'query-token' },
+          headers: {},
+        } as any,
+      });
+
+      mockJwtService.verify.mockReturnValue({
+        sub: 'user-456',
+        email: 'test@example.com',
+        roles: ['candidate'],
+      });
+
+      gateway.handleConnection(client);
+
+      expect(mockJwtService.verify).toHaveBeenCalledWith('query-token');
+      expect(client.data.userId).toBe('user-456');
+    });
+
+    it('should authenticate client with token from Authorization header', () => {
+      const client = createMockSocket({
+        handshake: {
+          auth: {},
+          query: {},
+          headers: { authorization: 'Bearer header-token' },
+        } as any,
+      });
+
+      mockJwtService.verify.mockReturnValue({
+        sub: 'user-789',
+        email: 'test@example.com',
+        roles: ['candidate'],
+      });
+
+      gateway.handleConnection(client);
+
+      expect(mockJwtService.verify).toHaveBeenCalledWith('header-token');
+      expect(client.data.userId).toBe('user-789');
+    });
+
+    it('should disconnect client with no token', () => {
+      const client = createMockSocket({
+        handshake: {
+          auth: {},
+          query: {},
+          headers: {},
+        } as any,
+      });
+
+      gateway.handleConnection(client);
+
+      expect(client.emit).toHaveBeenCalledWith('error', {
+        message: 'Authentication required',
+      });
+      expect(client.disconnect).toHaveBeenCalledWith(true);
+    });
+
+    it('should disconnect client with invalid token', () => {
+      const client = createMockSocket({
+        handshake: {
+          auth: { token: 'invalid-token' },
+          query: {},
+          headers: {},
+        } as any,
+      });
+
+      mockJwtService.verify.mockReturnValue(null);
+
+      gateway.handleConnection(client);
+
+      expect(client.emit).toHaveBeenCalledWith('error', {
+        message: 'Invalid or expired token',
+      });
+      expect(client.disconnect).toHaveBeenCalledWith(true);
+    });
+  });
+
+  describe('handleAudioChunk', () => {
+    it('should reject unauthenticated clients', () => {
+      const client = createMockSocket();
+      client.data = {};
+
+      expect(() => {
+        gateway.handleAudioChunk(client, Buffer.from('audio'));
+      }).toThrow('Not authenticated');
+    });
+
+    it('should accept binary audio data from authenticated clients', () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123', sessionId: 'session-1' };
+      const audioData = Buffer.from([0x01, 0x02, 0x03, 0x04]);
+
+      gateway.handleAudioChunk(client, audioData);
+
+      // Audio should be forwarded through the AudioStreamManager
+      expect(mockAudioStreamManager.sendAudioChunk).toHaveBeenCalledWith(
+        'session-1',
+        audioData,
+        expect.any(Object),
+      );
+    });
+
+    it('should reject when no session is joined', () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123' };
+      const audioData = Buffer.from([0x01, 0x02, 0x03, 0x04]);
+
+      expect(() => {
+        gateway.handleAudioChunk(client, audioData);
+      }).toThrow('Must join a session before streaming audio');
+    });
+
+    it('should reject non-binary data', () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123' };
+
+      expect(() => {
+        gateway.handleAudioChunk(client, 'not binary' as any);
+      }).toThrow('Invalid audio data: expected binary');
+    });
+  });
+
+  describe('sendAudioResponse', () => {
+    it('should emit audio:response to user room', () => {
+      const audioData = Buffer.from([0x01, 0x02]);
+
+      gateway.sendAudioResponse('user-123', audioData);
+
+      expect(gateway.server.to).toHaveBeenCalledWith('user:user-123');
+      const emitFn = (gateway.server.to as jest.Mock).mock.results[0].value
+        .emit;
+      expect(emitFn).toHaveBeenCalledWith('audio:response', audioData);
+    });
+  });
+
+  describe('sendTranscriptPartial', () => {
+    it('should emit transcript:partial with isFinal=false', () => {
+      gateway.sendTranscriptPartial('user-123', 'Hello world');
+
+      expect(gateway.server.to).toHaveBeenCalledWith('user:user-123');
+      const emitFn = (gateway.server.to as jest.Mock).mock.results[0].value
+        .emit;
+      expect(emitFn).toHaveBeenCalledWith('transcript:partial', {
+        text: 'Hello world',
+        isFinal: false,
+      });
+    });
+  });
+
+  describe('sendTranscriptFinal', () => {
+    it('should emit transcript:final with isFinal=true', () => {
+      gateway.sendTranscriptFinal('user-123', 'Final text');
+
+      expect(gateway.server.to).toHaveBeenCalledWith('user:user-123');
+      const emitFn = (gateway.server.to as jest.Mock).mock.results[0].value
+        .emit;
+      expect(emitFn).toHaveBeenCalledWith('transcript:final', {
+        text: 'Final text',
+        isFinal: true,
+      });
+    });
+  });
+
+  describe('sendSessionQuestion', () => {
+    it('should emit session:question with correct payload', () => {
+      gateway.sendSessionQuestion(
+        'user-123',
+        'Tell me about yourself',
+        'q-001',
+      );
+
+      expect(gateway.server.to).toHaveBeenCalledWith('user:user-123');
+      const emitFn = (gateway.server.to as jest.Mock).mock.results[0].value
+        .emit;
+      expect(emitFn).toHaveBeenCalledWith('session:question', {
+        questionText: 'Tell me about yourself',
+        questionId: 'q-001',
+      });
+    });
+  });
+
+  describe('sendSessionEvaluation', () => {
+    it('should emit session:evaluation with score and feedback', () => {
+      gateway.sendSessionEvaluation('user-123', 8.5, 'Great answer!');
+
+      expect(gateway.server.to).toHaveBeenCalledWith('user:user-123');
+      const emitFn = (gateway.server.to as jest.Mock).mock.results[0].value
+        .emit;
+      expect(emitFn).toHaveBeenCalledWith('session:evaluation', {
+        score: 8.5,
+        feedback: 'Great answer!',
+      });
+    });
+  });
+
+  describe('sendStreamStatus', () => {
+    it('should emit stream:status with correct status', () => {
+      gateway.sendStreamStatus('user-123', 'buffering');
+
+      expect(gateway.server.to).toHaveBeenCalledWith('user:user-123');
+      const emitFn = (gateway.server.to as jest.Mock).mock.results[0].value
+        .emit;
+      expect(emitFn).toHaveBeenCalledWith('stream:status', {
+        status: 'buffering',
+      });
+    });
+  });
+
+  describe('sendStreamDataLoss', () => {
+    it('should emit stream:data_loss with dropped bytes', () => {
+      gateway.sendStreamDataLoss('user-123', 1024);
+
+      expect(gateway.server.to).toHaveBeenCalledWith('user:user-123');
+      const emitFn = (gateway.server.to as jest.Mock).mock.results[0].value
+        .emit;
+      expect(emitFn).toHaveBeenCalledWith('stream:data_loss', {
+        droppedBytes: 1024,
+      });
+    });
+  });
+
+  describe('handleSessionJoin', () => {
+    it('should allow authenticated client to join a session room', () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123' };
+
+      gateway.handleSessionJoin(client, { sessionId: 'session-abc' });
+
+      expect(client.data.sessionId).toBe('session-abc');
+      expect(client.join).toHaveBeenCalledWith('session:session-abc');
+    });
+
+    it('should reject unauthenticated client', () => {
+      const client = createMockSocket();
+      client.data = {};
+
+      expect(() => {
+        gateway.handleSessionJoin(client, { sessionId: 'session-abc' });
+      }).toThrow('Not authenticated');
+    });
+
+    it('should reject missing session ID', () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123' };
+
+      expect(() => {
+        gateway.handleSessionJoin(client, { sessionId: '' });
+      }).toThrow('Session ID required');
+    });
+  });
+
+  describe('handleDisconnect', () => {
+    it('should log disconnection without error', () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123' };
+
+      expect(() => {
+        gateway.handleDisconnect(client);
+      }).not.toThrow();
+    });
+
+    it('should end gRPC stream when client with session disconnects', () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123', sessionId: 'session-1' };
+
+      gateway.handleDisconnect(client);
+
+      expect(mockAudioStreamManager.endStream).toHaveBeenCalledWith('session-1');
+    });
+
+    it('should not call endStream when client has no session', () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123' };
+
+      gateway.handleDisconnect(client);
+
+      expect(mockAudioStreamManager.endStream).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('requestTTS', () => {
+    it('should call generateTTS on AudioStreamManager with correct params', () => {
+      gateway.requestTTS('user-123', 'session-1', 'Tell me about yourself', 'en-female');
+
+      expect(mockAudioStreamManager.generateTTS).toHaveBeenCalledWith(
+        { text: 'Tell me about yourself', voiceId: 'en-female', sessionId: 'session-1' },
+        expect.objectContaining({
+          onTTSAudio: expect.any(Function),
+          onError: expect.any(Function),
+          onEnd: expect.any(Function),
+        }),
+      );
+    });
+
+    it('should use default voiceId when not specified', () => {
+      gateway.requestTTS('user-123', 'session-1', 'Hello');
+
+      expect(mockAudioStreamManager.generateTTS).toHaveBeenCalledWith(
+        { text: 'Hello', voiceId: 'default', sessionId: 'session-1' },
+        expect.any(Object),
+      );
+    });
+
+    it('should forward TTS audio to client via audio:response event', () => {
+      gateway.requestTTS('user-123', 'session-1', 'Hello');
+
+      // Get the callbacks passed to generateTTS
+      const ttsCallbacks = mockAudioStreamManager.generateTTS.mock.calls[0][1];
+      const audioData = Buffer.from([0x10, 0x20]);
+      ttsCallbacks.onTTSAudio(audioData);
+
+      expect(gateway.server.to).toHaveBeenCalledWith('user:user-123');
+      const emitFn = (gateway.server.to as jest.Mock).mock.results[0].value.emit;
+      expect(emitFn).toHaveBeenCalledWith('audio:response', audioData);
+    });
+  });
+
+  describe('handleFlowControlSignal', () => {
+    it('should notify client of buffering status on WAIT signal', () => {
+      // First, set up the flow controller by sending an audio chunk
+      const client = createMockSocket();
+      client.data = { userId: 'user-123', sessionId: 'session-1' };
+      const audioData = Buffer.from([0x01]);
+      gateway.handleAudioChunk(client, audioData);
+
+      // Set up server rooms so getSessionUserId can find the user
+      const sessionRoom = new Map();
+      sessionRoom.set('session:session-1', new Set(['socket-1']));
+      const mockSocket = { data: { userId: 'user-123' } };
+      (gateway.server as any).sockets = {
+        adapter: { rooms: sessionRoom },
+        sockets: new Map([['socket-1', mockSocket]]),
+      };
+
+      gateway.handleFlowControlSignal('session-1', FlowState.WAIT);
+
+      expect(gateway.server.to).toHaveBeenCalledWith('user:user-123');
+    });
+  });
+});

@@ -1,0 +1,192 @@
+import {
+  Injectable,
+  Inject,
+  Logger,
+  OnModuleInit,
+  OnModuleDestroy,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Pool, PoolClient } from 'pg';
+import * as kafkajs from 'kafkajs';
+import { PG_POOL } from './pg.provider';
+import { KAFKA_PRODUCER } from './kafka.provider';
+import type { OutboxEvent } from './interfaces';
+
+const MAX_RETRY_COUNT = 5;
+
+/**
+ * OutboxRelayWorker polls the outbox_events table for pending events and publishes
+ * them to Kafka. Uses SELECT ... FOR UPDATE SKIP LOCKED to prevent multiple
+ * NestJS instances from processing the same event (critical for horizontal scaling).
+ *
+ * After publishing, marks rows as 'processed' within the same transaction.
+ * On failure, increments retry_count with exponential backoff. After MAX_RETRY_COUNT
+ * failures, marks the event as 'failed'.
+ */
+@Injectable()
+export class OutboxRelayWorker implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(OutboxRelayWorker.name);
+  private pollInterval: ReturnType<typeof setInterval> | null = null;
+  private isPolling = false;
+  private readonly pollIntervalMs: number;
+  private readonly batchSize: number;
+
+  constructor(
+    @Inject(PG_POOL) private readonly pool: Pool,
+    @Inject(KAFKA_PRODUCER) private readonly kafkaProducer: kafkajs.Producer,
+    private readonly configService: ConfigService,
+  ) {
+    this.pollIntervalMs =
+      Number(this.configService.get<string>('OUTBOX_POLL_INTERVAL_MS')) || 2000;
+    this.batchSize =
+      Number(this.configService.get<string>('OUTBOX_BATCH_SIZE')) || 20;
+  }
+
+  onModuleInit(): void {
+    this.startPolling();
+  }
+
+  onModuleDestroy(): void {
+    this.stopPolling();
+  }
+
+  startPolling(): void {
+    if (this.pollInterval) return;
+    this.logger.log(
+      `Starting outbox relay worker (interval=${this.pollIntervalMs}ms, batch=${this.batchSize})`,
+    );
+    this.pollInterval = setInterval(() => {
+      void this.poll();
+    }, this.pollIntervalMs);
+  }
+
+  stopPolling(): void {
+    if (this.pollInterval) {
+      clearInterval(this.pollInterval);
+      this.pollInterval = null;
+    }
+  }
+
+  /**
+   * Poll for pending outbox events and publish them to Kafka.
+   * Uses FOR UPDATE SKIP LOCKED to avoid contention between multiple pods.
+   */
+  async poll(): Promise<void> {
+    if (this.isPolling) return;
+    this.isPolling = true;
+
+    try {
+      const client = await this.pool.connect();
+      try {
+        await client.query('BEGIN');
+
+        // SELECT pending events, locking them so other pods skip them
+        const result = await client.query<OutboxEvent>(
+          `SELECT id, aggregate_type, aggregate_id, event_type, topic, payload, status,
+                  created_at, processed_at, retry_count, error_message
+           FROM outbox_events
+           WHERE status = 'pending'
+             AND (retry_count = 0 OR created_at <= NOW() - INTERVAL '1 second' * POWER(2, retry_count))
+           ORDER BY created_at ASC
+           LIMIT $1
+           FOR UPDATE SKIP LOCKED`,
+          [this.batchSize],
+        );
+
+        const events = result.rows;
+
+        if (events.length === 0) {
+          await client.query('COMMIT');
+          return;
+        }
+
+        this.logger.debug(`Processing ${events.length} outbox events`);
+
+        for (const event of events) {
+          try {
+            await this.publishToKafka(event);
+            await this.markProcessed(client, event.id);
+          } catch (error) {
+            const errorMessage =
+              error instanceof Error ? error.message : String(error);
+            await this.handleFailure(client, event, errorMessage);
+          }
+        }
+
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK');
+        this.logger.error('Outbox relay poll failed', error);
+      } finally {
+        client.release();
+      }
+    } catch (error) {
+      this.logger.error('Failed to acquire DB connection for outbox relay', error);
+    } finally {
+      this.isPolling = false;
+    }
+  }
+
+  private async publishToKafka(event: OutboxEvent): Promise<void> {
+    await this.kafkaProducer.send({
+      topic: event.topic,
+      messages: [
+        {
+          key: event.aggregate_id,
+          value: JSON.stringify(event.payload),
+          headers: {
+            event_id: event.id,
+            event_type: event.event_type,
+            aggregate_type: event.aggregate_type,
+            aggregate_id: event.aggregate_id,
+            created_at: event.created_at.toISOString(),
+          },
+        },
+      ],
+    });
+  }
+
+  private async markProcessed(
+    client: PoolClient,
+    eventId: string,
+  ): Promise<void> {
+    await client.query(
+      `UPDATE outbox_events
+       SET status = 'processed', processed_at = NOW()
+       WHERE id = $1`,
+      [eventId],
+    );
+  }
+
+  private async handleFailure(
+    client: PoolClient,
+    event: OutboxEvent,
+    errorMessage: string,
+  ): Promise<void> {
+    const newRetryCount = event.retry_count + 1;
+
+    if (newRetryCount >= MAX_RETRY_COUNT) {
+      // Mark as permanently failed after max retries
+      await client.query(
+        `UPDATE outbox_events
+         SET status = 'failed', retry_count = $1, error_message = $2
+         WHERE id = $3`,
+        [newRetryCount, errorMessage, event.id],
+      );
+      this.logger.warn(
+        `Outbox event ${event.id} permanently failed after ${MAX_RETRY_COUNT} retries: ${errorMessage}`,
+      );
+    } else {
+      // Increment retry count; exponential backoff is enforced by the poll query
+      await client.query(
+        `UPDATE outbox_events
+         SET retry_count = $1, error_message = $2
+         WHERE id = $3`,
+        [newRetryCount, errorMessage, event.id],
+      );
+      this.logger.warn(
+        `Outbox event ${event.id} failed (retry ${newRetryCount}/${MAX_RETRY_COUNT}): ${errorMessage}`,
+      );
+    }
+  }
+}

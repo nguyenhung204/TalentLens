@@ -1,0 +1,356 @@
+"""AI Service gRPC server with health check, reflection, and graceful shutdown.
+
+Configures and starts the gRPC server with:
+- AI Service servicer (all 5 RPC methods)
+- gRPC Health Checking Protocol (grpc.health.v1.Health)
+- Server reflection for debugging/discovery
+- Graceful shutdown on SIGTERM/SIGINT
+- Dependency injection via ServiceRegistry
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import signal
+import sys
+import threading
+from concurrent import futures
+
+import ai_service_pb2 as pb2
+import ai_service_pb2_grpc as pb2_grpc
+import grpc
+from grpc_health.v1 import health, health_pb2, health_pb2_grpc
+from grpc_reflection.v1alpha import reflection
+
+import generated_imports  # noqa: F401
+from ai_servicer import AIServiceServicer
+from extraction.jd_analyzer import JDAnalyzerService
+from infrastructure.service_registry import ServiceRegistry
+from tracing import init_tracing
+
+logger = logging.getLogger(__name__)
+
+# Service name used in health check and reflection
+SERVICE_NAME = "ai_service.AIService"
+
+
+def create_registry() -> ServiceRegistry:
+    """Create and configure the service registry with application settings."""
+    from minio import Minio
+
+    from extraction.cv_extractor import CVExtractorService
+
+    minio_endpoint = os.environ.get("MINIO_ENDPOINT", "minio:9000")
+    minio_access_key = os.environ.get("MINIO_ACCESS_KEY", "minioadmin")
+    minio_secret_key = os.environ.get("MINIO_SECRET_KEY", "minioadmin")
+    minio_bucket = os.environ.get("MINIO_BUCKET", "interview-platform")
+    minio_secure = os.environ.get("MINIO_SECURE", "false").lower() == "true"
+
+    registry = ServiceRegistry()
+    registry.configure(
+        minio_endpoint=minio_endpoint,
+        minio_access_key=minio_access_key,
+        minio_secret_key=minio_secret_key,
+        minio_bucket=minio_bucket,
+        kafka_brokers=os.environ.get("KAFKA_BROKERS", "kafka:9092"),
+        ollama_url=os.environ.get("OLLAMA_URL", "http://ollama:11434"),
+    )
+
+    # Initialize MinIO client
+    minio_client = Minio(
+        minio_endpoint,
+        access_key=minio_access_key,
+        secret_key=minio_secret_key,
+        secure=minio_secure,
+    )
+    registry.register("minio_client", minio_client)
+
+    # Initialize CV Extractor Service
+    cv_extractor = CVExtractorService(minio_client=minio_client, bucket_name=minio_bucket)
+    registry.register("cv_extractor_service", cv_extractor)
+
+    # Initialize JD Analyzer Service
+    jd_analyzer = JDAnalyzerService(
+        ollama_url=registry.get_config("ollama_url"),
+        model=os.environ.get("OLLAMA_MODEL", "llama3.2"),
+    )
+    registry.register("jd_analyzer_service", jd_analyzer)
+
+    # Initialize Flow Controller for backpressure signaling
+    from interview.flow_controller import FlowController
+
+    max_buffer = int(os.environ.get("FLOW_CONTROL_MAX_BUFFER_BYTES", str(10 * 1024 * 1024)))
+    high_watermark = float(os.environ.get("FLOW_CONTROL_HIGH_WATERMARK", "0.80"))
+    low_watermark = float(os.environ.get("FLOW_CONTROL_LOW_WATERMARK", "0.50"))
+    flow_ctrl = FlowController(
+        max_buffer_bytes=max_buffer,
+        high_watermark=high_watermark,
+        low_watermark=low_watermark,
+    )
+    registry.register("flow_controller", flow_ctrl)
+
+    # Initialize TTS Service
+    from tts_service import TTSService
+
+    tts_service = TTSService()
+    registry.register("tts_service", tts_service)
+
+    # Initialize LLM Service
+    from interview.llm_service import LLMService
+
+    llm_service = LLMService(
+        ollama_url=registry.get_config("ollama_url"),
+        model=os.environ.get("OLLAMA_MODEL", "llama3.2"),
+    )
+    registry.register("llm_service", llm_service)
+
+    # Initialize Audio Assembler Service
+    from audio.assembler import AudioAssemblerService
+
+    audio_assembler = AudioAssemblerService(
+        minio_client=minio_client,
+        kafka_producer=None,  # Will be set after Kafka producer is initialized
+        bucket_name=minio_bucket,
+    )
+    registry.register("audio_assembler_service", audio_assembler)
+
+    # Initialize Transcription Service
+    from audio.transcription import (
+        StubTranscriptionEngine,
+        TranscriptionService,
+        WhisperTranscriptionEngine,
+    )
+
+    whisper_model = os.environ.get("WHISPER_MODEL", "base")
+    use_stub = os.environ.get("TRANSCRIPTION_STUB", "true").lower() == "true"
+
+    if use_stub:
+        engine: StubTranscriptionEngine | WhisperTranscriptionEngine = StubTranscriptionEngine()
+    else:
+        engine = WhisperTranscriptionEngine(model_name=whisper_model)
+
+    transcription_service = TranscriptionService(engine=engine)
+    registry.register("transcription_service", transcription_service)
+
+    # Initialize CV Analysis Service
+    from cv_analysis.config import CVAnalysisConfig
+    from cv_analysis.groq_client import GroqLLMClient
+    from cv_analysis.repository import AnalysisRepository
+    from cv_analysis.service import CVAnalysisService
+
+    groq_api_key = os.environ.get("GROQ_API_KEY", "")
+    cv_analysis_config = CVAnalysisConfig(groq_api_key=groq_api_key)
+
+    groq_client = GroqLLMClient(
+        api_key=groq_api_key,
+        model=cv_analysis_config.groq_model,
+        base_url=cv_analysis_config.groq_base_url,
+        timeout=cv_analysis_config.llm_timeout_seconds,
+        fallback_models=cv_analysis_config.groq_fallback_models,
+    )
+
+    analysis_repository = AnalysisRepository()
+    registry.register("analysis_repository", analysis_repository)
+
+    cv_analysis_service = CVAnalysisService(
+        groq_client=groq_client,
+        analysis_repository=analysis_repository,
+        config=cv_analysis_config,
+    )
+    registry.register("cv_analysis_service", cv_analysis_service)
+
+    return registry
+
+
+def start_kafka_consumer(registry: ServiceRegistry) -> None:
+    """Initialize and start the Kafka consumer for the AI Service.
+
+    Sets up the Kafka producer, idempotent store, and consumer,
+    then registers them in the service registry for lifecycle management.
+
+    Args:
+        registry: The ServiceRegistry instance.
+    """
+    from infrastructure.idempotent_store import IdempotentStore
+    from messaging.consumer import AIKafkaConsumer
+    from messaging.producer import AIKafkaProducer
+
+    brokers = registry.get_config("kafka_brokers", "kafka:9092")
+
+    # Initialize Kafka producer
+    producer = AIKafkaProducer(brokers=brokers)
+    producer.start()
+    registry.register("kafka_producer", producer)
+
+    # Wire Kafka producer to AudioAssemblerService if it was initialized
+    if registry.audio_assembler_service is not None:
+        registry.audio_assembler_service._kafka_producer = producer
+
+    # Initialize idempotent store
+    idempotent_store = IdempotentStore()
+
+    # Initialize Kafka consumer
+    consumer = AIKafkaConsumer(
+        brokers=brokers,
+        idempotent_store=idempotent_store,
+        cv_extractor_service=registry.cv_extractor_service,
+        jd_analyzer_service=registry.jd_analyzer_service,
+        kafka_producer=producer,
+        cv_analysis_service=registry.cv_analysis_service,
+    )
+    consumer.start()
+    registry.register("kafka_consumer", consumer)
+
+    logger.info("Kafka consumer infrastructure started")
+
+
+def create_server(
+    port: int = 50051,
+    max_workers: int = 10,
+    registry: ServiceRegistry | None = None,
+) -> tuple[grpc.Server, ServiceRegistry]:
+    """Create and configure the gRPC server with all services registered.
+
+    Args:
+        port: The port number to listen on.
+        max_workers: Maximum number of thread pool workers.
+        registry: Optional pre-configured ServiceRegistry. If None, creates a new one.
+
+    Returns:
+        A tuple of (grpc.Server, ServiceRegistry).
+    """
+    if registry is None:
+        registry = create_registry()
+
+    server = grpc.server(futures.ThreadPoolExecutor(max_workers=max_workers))
+
+    # Register AI Service servicer
+    ai_servicer = AIServiceServicer(registry)
+    pb2_grpc.add_AIServiceServicer_to_server(ai_servicer, server)
+
+    # Register health check service
+    health_servicer = health.HealthServicer()
+    health_pb2_grpc.add_HealthServicer_to_server(health_servicer, server)
+
+    # Set service statuses to SERVING
+    health_servicer.set("", health_pb2.HealthCheckResponse.SERVING)
+    health_servicer.set(SERVICE_NAME, health_pb2.HealthCheckResponse.SERVING)
+
+    # Enable server reflection for debugging and service discovery
+    service_names = (
+        SERVICE_NAME,
+        reflection.SERVICE_NAME,
+        "grpc.health.v1.Health",
+    )
+    reflection.enable_server_reflection(service_names, server)
+
+    server.add_insecure_port(f"[::]:{port}")
+
+    return server, registry
+
+
+def _setup_graceful_shutdown(
+    server: grpc.Server,
+    registry: ServiceRegistry,
+    health_servicer: health.HealthServicer | None = None,
+    grace_period: float = 5.0,
+) -> threading.Event:
+    """Configure signal handlers for graceful shutdown.
+
+    On SIGTERM or SIGINT:
+    1. Set health status to NOT_SERVING (stop accepting new work from load balancers)
+    2. Initiate graceful server stop (allows in-flight RPCs to complete)
+    3. Shut down all registered services
+    4. Signal the main thread to exit
+
+    Args:
+        server: The gRPC server to stop.
+        registry: The ServiceRegistry to shut down.
+        health_servicer: Optional health servicer to update status.
+        grace_period: Seconds to wait for in-flight RPCs to complete.
+
+    Returns:
+        A threading.Event that is set when shutdown is complete.
+    """
+    shutdown_event = threading.Event()
+
+    def _handle_shutdown(signum: int, frame: object) -> None:
+        sig_name = signal.Signals(signum).name
+        logger.info(f"Received {sig_name}, initiating graceful shutdown...")
+
+        # Mark as not serving so load balancers stop sending traffic
+        if health_servicer is not None:
+            health_servicer.set("", health_pb2.HealthCheckResponse.NOT_SERVING)
+            health_servicer.set(SERVICE_NAME, health_pb2.HealthCheckResponse.NOT_SERVING)
+
+        # Stop server gracefully (waits for in-flight RPCs up to grace_period)
+        stopped_event = server.stop(grace_period)
+        stopped_event.wait()
+
+        # Shut down internal services
+        registry.shutdown()
+
+        logger.info("Graceful shutdown complete.")
+        shutdown_event.set()
+
+    signal.signal(signal.SIGTERM, _handle_shutdown)
+    signal.signal(signal.SIGINT, _handle_shutdown)
+
+    return shutdown_event
+
+
+def serve(port: int = 50051, max_workers: int = 10) -> None:
+    """Start the gRPC server with tracing, health check, and graceful shutdown.
+
+    Args:
+        port: The port number to listen on.
+        max_workers: Maximum number of thread pool workers.
+    """
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+    )
+
+    # Initialize OpenTelemetry tracing
+    init_tracing()
+
+    # Create server with service registry
+    server, registry = create_server(port=port, max_workers=max_workers)
+
+    # Start Kafka consumer infrastructure
+    try:
+        start_kafka_consumer(registry)
+    except Exception as e:
+        logger.warning(f"Failed to start Kafka consumer (will retry on reconnect): {e}")
+
+    # Get health servicer for shutdown updates
+    # Re-create it here for the shutdown handler (it's also registered in create_server)
+    health_servicer = health.HealthServicer()
+    health_pb2_grpc.add_HealthServicer_to_server(health_servicer, server)
+    health_servicer.set("", health_pb2.HealthCheckResponse.SERVING)
+    health_servicer.set(SERVICE_NAME, health_pb2.HealthCheckResponse.SERVING)
+
+    # Set up graceful shutdown handlers
+    shutdown_event = _setup_graceful_shutdown(
+        server=server,
+        registry=registry,
+        health_servicer=health_servicer,
+        grace_period=float(os.environ.get("GRPC_GRACE_PERIOD", "5.0")),
+    )
+
+    # Start the server
+    server.start()
+    logger.info(f"AI Service gRPC server started on port {port}")
+    logger.info(f"  - Reflection enabled")
+    logger.info(f"  - Health check: {SERVICE_NAME}")
+    logger.info(f"  - Max workers: {max_workers}")
+
+    # Wait for shutdown signal
+    shutdown_event.wait()
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("GRPC_PORT", "50051"))
+    max_workers = int(os.environ.get("GRPC_MAX_WORKERS", "10"))
+    serve(port=port, max_workers=max_workers)

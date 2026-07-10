@@ -1,0 +1,388 @@
+package workflow
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/testsuite"
+)
+
+// Stub activity functions for registration with proper signatures.
+// Must match the actual activity return types (pointers).
+func stubGenerateQuestion(ctx context.Context, input GenerateQuestionInput) (*QuestionRecord, error) {
+	return &QuestionRecord{}, nil
+}
+func stubEvaluateAnswer(ctx context.Context, input EvaluateAnswerInput) (*EvaluationRecord, error) {
+	return &EvaluationRecord{}, nil
+}
+func stubGenerateSessionSummary(ctx context.Context, input GenerateSessionSummaryInput) (*SessionSummary, error) {
+	return &SessionSummary{}, nil
+}
+func stubEmitSessionCompleted(ctx context.Context, input EmitSessionCompletedInput) error {
+	return nil
+}
+func stubEmitWorkflowStepFailed(ctx context.Context, event WorkflowStepFailedEvent) error {
+	return nil
+}
+
+// registerTestActivities registers all activity stubs in the test environment
+// so that OnActivity mocking by string name works correctly.
+func registerTestActivities(env *testsuite.TestWorkflowEnvironment) {
+	env.RegisterActivityWithOptions(stubGenerateQuestion, activity.RegisterOptions{Name: GenerateQuestionActivityName})
+	env.RegisterActivityWithOptions(stubEvaluateAnswer, activity.RegisterOptions{Name: EvaluateAnswerActivityName})
+	env.RegisterActivityWithOptions(stubGenerateSessionSummary, activity.RegisterOptions{Name: GenerateSessionSummaryActivityName})
+	env.RegisterActivityWithOptions(stubEmitSessionCompleted, activity.RegisterOptions{Name: EmitSessionCompletedActivityName})
+	env.RegisterActivityWithOptions(stubEmitWorkflowStepFailed, activity.RegisterOptions{Name: EmitWorkflowStepFailedActivityName})
+}
+
+// TestInterviewWorkflow_HappyPath tests the complete workflow from greeting through summary.
+func TestInterviewWorkflow_HappyPath(t *testing.T) {
+	testSuite := &testsuite.WorkflowTestSuite{}
+	env := testSuite.NewTestWorkflowEnvironment()
+	registerTestActivities(env)
+
+	// Mock GenerateQuestion activity (called twice: greeting + after first answer)
+	env.OnActivity(GenerateQuestionActivityName, mock.Anything, mock.Anything).Return(
+		&QuestionRecord{
+			QuestionID:      "q-0",
+			QuestionText:    "Tell me about your experience?",
+			Topic:           "experience",
+			DifficultyLevel: "medium",
+		}, nil,
+	)
+
+	// Mock EvaluateAnswer activity
+	env.OnActivity(EvaluateAnswerActivityName, mock.Anything, mock.Anything).Return(
+		&EvaluationRecord{
+			Score:                  8.5,
+			Strengths:              []string{"clear communication"},
+			Weaknesses:             []string{"could expand more"},
+			ImprovementSuggestions: []string{"provide specific examples"},
+		}, nil,
+	)
+
+	// Mock GenerateSessionSummary activity
+	env.OnActivity(GenerateSessionSummaryActivityName, mock.Anything, mock.Anything).Return(
+		&SessionSummary{
+			OverallScore:        8.5,
+			PerformanceRating:   "good",
+			SummaryText:         "Strong candidate overall.",
+			Strengths:           []string{"communication", "problem-solving"},
+			AreasForImprovement: []string{"depth of technical answers"},
+			Recommendations:     []string{"focus on specifics"},
+		}, nil,
+	)
+
+	// Mock EmitSessionCompleted activity (fire-and-forget)
+	env.OnActivity(EmitSessionCompletedActivityName, mock.Anything, mock.Anything).Return(nil)
+
+	// Submit an answer signal after a short delay
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(SubmitAnswerSignalName, SubmitAnswerSignal{
+			QuestionID: "q-0",
+			AnswerText: "I have 5 years of experience in backend development.",
+		})
+	}, time.Millisecond*100)
+
+	// End the session after the answer
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(CommandSignalName, CommandSignal{Command: "end"})
+	}, time.Millisecond*200)
+
+	// Execute workflow
+	env.ExecuteWorkflow(InterviewWorkflow, WorkflowInput{
+		SessionID:    "session-123",
+		UserID:       "user-456",
+		JDID:         "jd-789",
+		CVID:         "cv-012",
+		MaxQuestions: 5,
+	})
+
+	assert.True(t, env.IsWorkflowCompleted())
+	assert.NoError(t, env.GetWorkflowError())
+
+	var result WorkflowResult
+	assert.NoError(t, env.GetWorkflowResult(&result))
+	assert.Equal(t, "session-123", result.SessionID)
+	assert.Equal(t, PhaseCompleted, result.FinalPhase)
+	assert.NotNil(t, result.Summary)
+	assert.Equal(t, float32(8.5), result.Summary.OverallScore)
+	assert.Len(t, result.Questions, 2) // Greeting question + next question generated after evaluation
+	assert.Len(t, result.Evaluations, 1)
+}
+
+// TestInterviewWorkflow_SessionTimeout tests that the workflow ends on session timeout.
+func TestInterviewWorkflow_SessionTimeout(t *testing.T) {
+	testSuite := &testsuite.WorkflowTestSuite{}
+	env := testSuite.NewTestWorkflowEnvironment()
+	registerTestActivities(env)
+
+	// Mock GenerateQuestion activity (only greeting)
+	env.OnActivity(GenerateQuestionActivityName, mock.Anything, mock.Anything).Return(
+		&QuestionRecord{
+			QuestionID:      "q-0",
+			QuestionText:    "What motivates you?",
+			Topic:           "motivation",
+			DifficultyLevel: "easy",
+		}, nil,
+	)
+
+	// Mock GenerateSessionSummary activity (called after timeout)
+	env.OnActivity(GenerateSessionSummaryActivityName, mock.Anything, mock.Anything).Return(
+		&SessionSummary{
+			OverallScore:        0,
+			PerformanceRating:   "incomplete",
+			SummaryText:         "Session timed out.",
+			Strengths:           []string{},
+			AreasForImprovement: []string{},
+			Recommendations:     []string{},
+		}, nil,
+	)
+
+	// Execute workflow with a very short timeout
+	env.ExecuteWorkflow(InterviewWorkflow, WorkflowInput{
+		SessionID:      "session-timeout",
+		UserID:         "user-456",
+		JDID:           "jd-789",
+		CVID:           "cv-012",
+		SessionTimeout: 1 * time.Second,
+		MaxQuestions:   5,
+	})
+
+	assert.True(t, env.IsWorkflowCompleted())
+	assert.NoError(t, env.GetWorkflowError())
+
+	var result WorkflowResult
+	assert.NoError(t, env.GetWorkflowResult(&result))
+	assert.Equal(t, PhaseCompleted, result.FinalPhase)
+	assert.NotNil(t, result.Summary)
+}
+
+// TestInterviewWorkflow_ActivityFailure tests error state transition on activity failure.
+func TestInterviewWorkflow_ActivityFailure(t *testing.T) {
+	testSuite := &testsuite.WorkflowTestSuite{}
+	env := testSuite.NewTestWorkflowEnvironment()
+	registerTestActivities(env)
+
+	// Mock GenerateQuestion to fail (simulates all retries exhausted)
+	env.OnActivity(GenerateQuestionActivityName, mock.Anything, mock.Anything).Return(
+		(*QuestionRecord)(nil), assert.AnError,
+	)
+
+	// Mock EmitWorkflowStepFailed activity
+	env.OnActivity(EmitWorkflowStepFailedActivityName, mock.Anything, mock.Anything).Return(nil)
+
+	// Execute workflow
+	env.ExecuteWorkflow(InterviewWorkflow, WorkflowInput{
+		SessionID:  "session-fail",
+		UserID:     "user-456",
+		JDID:       "jd-789",
+		CVID:       "cv-012",
+	})
+
+	assert.True(t, env.IsWorkflowCompleted())
+	assert.NoError(t, env.GetWorkflowError())
+
+	var result WorkflowResult
+	assert.NoError(t, env.GetWorkflowResult(&result))
+	assert.Equal(t, PhaseError, result.FinalPhase)
+	assert.Contains(t, result.ErrorMessage, "GenerateQuestion")
+	assert.Contains(t, result.ErrorMessage, "greeting")
+}
+
+// TestInterviewWorkflow_EvaluationFailure tests error transition when evaluation fails.
+func TestInterviewWorkflow_EvaluationFailure(t *testing.T) {
+	testSuite := &testsuite.WorkflowTestSuite{}
+	env := testSuite.NewTestWorkflowEnvironment()
+	registerTestActivities(env)
+
+	// Mock GenerateQuestion to succeed
+	env.OnActivity(GenerateQuestionActivityName, mock.Anything, mock.Anything).Return(
+		&QuestionRecord{
+			QuestionID:      "q-0",
+			QuestionText:    "Describe your skills.",
+			Topic:           "skills",
+			DifficultyLevel: "medium",
+		}, nil,
+	)
+
+	// Mock EvaluateAnswer to fail
+	env.OnActivity(EvaluateAnswerActivityName, mock.Anything, mock.Anything).Return(
+		(*EvaluationRecord)(nil), assert.AnError,
+	)
+
+	// Mock EmitWorkflowStepFailed activity
+	env.OnActivity(EmitWorkflowStepFailedActivityName, mock.Anything, mock.Anything).Return(nil)
+
+	// Submit answer that will trigger failed evaluation
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(SubmitAnswerSignalName, SubmitAnswerSignal{
+			QuestionID: "q-0",
+			AnswerText: "I am skilled in Go and Python.",
+		})
+	}, time.Millisecond*100)
+
+	env.ExecuteWorkflow(InterviewWorkflow, WorkflowInput{
+		SessionID:  "session-eval-fail",
+		UserID:     "user-456",
+		JDID:       "jd-789",
+		CVID:       "cv-012",
+	})
+
+	assert.True(t, env.IsWorkflowCompleted())
+	assert.NoError(t, env.GetWorkflowError())
+
+	var result WorkflowResult
+	assert.NoError(t, env.GetWorkflowResult(&result))
+	assert.Equal(t, PhaseError, result.FinalPhase)
+	assert.Contains(t, result.ErrorMessage, "EvaluateAnswer")
+	assert.Contains(t, result.ErrorMessage, "evaluation")
+}
+
+// TestInterviewWorkflow_SkipCommand tests the skip command signal.
+func TestInterviewWorkflow_SkipCommand(t *testing.T) {
+	testSuite := &testsuite.WorkflowTestSuite{}
+	env := testSuite.NewTestWorkflowEnvironment()
+	registerTestActivities(env)
+
+	callCount := 0
+	// Mock GenerateQuestion activity (called multiple times)
+	env.OnActivity(GenerateQuestionActivityName, mock.Anything, mock.Anything).Return(
+		func(ctx context.Context, input GenerateQuestionInput) (*QuestionRecord, error) {
+			callCount++
+			return &QuestionRecord{
+				QuestionID:      "q-" + string(rune('0'+input.QuestionIndex)),
+				QuestionText:    "Question " + string(rune('0'+input.QuestionIndex)),
+				Topic:           "general",
+				DifficultyLevel: "medium",
+			}, nil
+		},
+	)
+
+	// Mock GenerateSessionSummary
+	env.OnActivity(GenerateSessionSummaryActivityName, mock.Anything, mock.Anything).Return(
+		&SessionSummary{
+			OverallScore:      0,
+			PerformanceRating: "incomplete",
+			SummaryText:       "Skipped questions.",
+		}, nil,
+	)
+
+	// Send skip command, then end
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(CommandSignalName, CommandSignal{Command: "skip"})
+	}, time.Millisecond*100)
+
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(CommandSignalName, CommandSignal{Command: "end"})
+	}, time.Millisecond*200)
+
+	env.ExecuteWorkflow(InterviewWorkflow, WorkflowInput{
+		SessionID:    "session-skip",
+		UserID:       "user-456",
+		JDID:         "jd-789",
+		CVID:         "cv-012",
+		MaxQuestions: 5,
+	})
+
+	assert.True(t, env.IsWorkflowCompleted())
+	assert.NoError(t, env.GetWorkflowError())
+
+	var result WorkflowResult
+	assert.NoError(t, env.GetWorkflowResult(&result))
+	assert.Equal(t, PhaseCompleted, result.FinalPhase)
+	// Should have greeting question + skipped-to question = 2 questions
+	assert.Len(t, result.Questions, 2)
+}
+
+// TestInterviewWorkflow_MaxQuestionsReached tests the workflow completes after max questions.
+func TestInterviewWorkflow_MaxQuestionsReached(t *testing.T) {
+	testSuite := &testsuite.WorkflowTestSuite{}
+	env := testSuite.NewTestWorkflowEnvironment()
+	registerTestActivities(env)
+
+	// Mock GenerateQuestion activity
+	env.OnActivity(GenerateQuestionActivityName, mock.Anything, mock.Anything).Return(
+		func(ctx context.Context, input GenerateQuestionInput) (*QuestionRecord, error) {
+			return &QuestionRecord{
+				QuestionID:      "q-" + string(rune('0'+input.QuestionIndex)),
+				QuestionText:    "Question " + string(rune('0'+input.QuestionIndex)),
+				Topic:           "general",
+				DifficultyLevel: "medium",
+			}, nil
+		},
+	)
+
+	// Mock EvaluateAnswer activity
+	env.OnActivity(EvaluateAnswerActivityName, mock.Anything, mock.Anything).Return(
+		&EvaluationRecord{
+			Score:                  7.0,
+			Strengths:              []string{"good"},
+			Weaknesses:             []string{"could improve"},
+			ImprovementSuggestions: []string{"practice"},
+		}, nil,
+	)
+
+	// Mock GenerateSessionSummary
+	env.OnActivity(GenerateSessionSummaryActivityName, mock.Anything, mock.Anything).Return(
+		&SessionSummary{
+			OverallScore:      7.0,
+			PerformanceRating: "good",
+			SummaryText:       "Completed all questions.",
+		}, nil,
+	)
+
+	// Set MaxQuestions to 2, send 2 answers
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(SubmitAnswerSignalName, SubmitAnswerSignal{
+			QuestionID: "q-0",
+			AnswerText: "Answer 1",
+		})
+	}, time.Millisecond*100)
+
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(SubmitAnswerSignalName, SubmitAnswerSignal{
+			QuestionID: "q-1",
+			AnswerText: "Answer 2",
+		})
+	}, time.Millisecond*200)
+
+	env.ExecuteWorkflow(InterviewWorkflow, WorkflowInput{
+		SessionID:    "session-max",
+		UserID:       "user-456",
+		JDID:         "jd-789",
+		CVID:         "cv-012",
+		MaxQuestions: 2,
+	})
+
+	assert.True(t, env.IsWorkflowCompleted())
+	assert.NoError(t, env.GetWorkflowError())
+
+	var result WorkflowResult
+	assert.NoError(t, env.GetWorkflowResult(&result))
+	assert.Equal(t, PhaseCompleted, result.FinalPhase)
+	assert.Len(t, result.Evaluations, 2)
+}
+
+// TestDefaultRetryPolicy verifies the retry policy configuration.
+func TestDefaultRetryPolicy(t *testing.T) {
+	policy := defaultRetryPolicy()
+	assert.Equal(t, 1*time.Second, policy.InitialInterval)
+	assert.Equal(t, 2.0, policy.BackoffCoefficient)
+	assert.Equal(t, 30*time.Second, policy.MaximumInterval)
+	assert.Equal(t, int32(3), policy.MaximumAttempts)
+}
+
+// TestInterviewPhaseConstants verifies phase string values.
+func TestInterviewPhaseConstants(t *testing.T) {
+	assert.Equal(t, InterviewPhase("greeting"), PhaseGreeting)
+	assert.Equal(t, InterviewPhase("questioning"), PhaseQuestioning)
+	assert.Equal(t, InterviewPhase("evaluation"), PhaseEvaluation)
+	assert.Equal(t, InterviewPhase("summary"), PhaseSummary)
+	assert.Equal(t, InterviewPhase("error"), PhaseError)
+	assert.Equal(t, InterviewPhase("completed"), PhaseCompleted)
+}

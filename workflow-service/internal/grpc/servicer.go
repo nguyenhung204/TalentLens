@@ -1,0 +1,214 @@
+package grpc
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"time"
+
+	pb "github.com/ai-interview/generated"
+	"go.opentelemetry.io/otel/attribute"
+	enumspb "go.temporal.io/api/enums/v1"
+	"go.temporal.io/sdk/client"
+
+	"github.com/ai-interview/workflow-service/internal/analytics"
+	"github.com/ai-interview/workflow-service/internal/tracing"
+	"github.com/ai-interview/workflow-service/internal/worker"
+	bgworkflow "github.com/ai-interview/workflow-service/internal/workflow"
+)
+
+// WorkflowServicer implements the gRPC WorkflowServiceServer interface.
+// It delegates workflow orchestration to Temporal and analytics to the Aggregator.
+type WorkflowServicer struct {
+	pb.UnimplementedWorkflowServiceServer
+	analytics      *analytics.Aggregator
+	temporalClient client.Client // nil if Temporal is unavailable
+}
+
+// NewWorkflowServicer creates a new WorkflowServicer.
+// tc may be nil; in that case workflow RPCs return an unavailable error.
+func NewWorkflowServicer(agg *analytics.Aggregator, tc client.Client) *WorkflowServicer {
+	return &WorkflowServicer{
+		analytics:      agg,
+		temporalClient: tc,
+	}
+}
+
+// InitiateWorkflow starts a new Temporal InterviewWorkflow for the given session.
+func (s *WorkflowServicer) InitiateWorkflow(ctx context.Context, req *pb.WorkflowInitRequest) (*pb.WorkflowInitResponse, error) {
+	ctx = tracing.ExtractTraceContextFromGRPC(ctx)
+	ctx, span := tracing.StartSpanWithSessionID(ctx, "WorkflowService.InitiateWorkflow", req.GetSessionId())
+	defer span.End()
+
+	span.SetAttributes(
+		attribute.String("workflow.user_id", req.GetUserId()),
+		attribute.String("workflow.jd_id", req.GetJdId()),
+		attribute.String("workflow.cv_id", req.GetCvId()),
+	)
+
+	if s.temporalClient == nil {
+		return nil, fmt.Errorf("Temporal unavailable: cannot start workflow for session %s", req.GetSessionId())
+	}
+
+	workflowID := "interview-" + req.GetSessionId()
+
+	we, err := s.temporalClient.ExecuteWorkflow(ctx,
+		client.StartWorkflowOptions{
+			ID:        workflowID,
+			TaskQueue: worker.InterviewTaskQueue,
+		},
+		bgworkflow.InterviewWorkflow,
+		bgworkflow.WorkflowInput{
+			SessionID:          req.GetSessionId(),
+			UserID:             req.GetUserId(),
+			JDID:               req.GetJdId(),
+			CVID:               req.GetCvId(),
+			LanguagePreference: req.GetLanguagePreference(),
+			HasCV:              req.GetHasCv(),
+		},
+	)
+	if err != nil {
+		log.Printf("Failed to start InterviewWorkflow for session %s: %v", req.GetSessionId(), err)
+		return nil, fmt.Errorf("start InterviewWorkflow: %w", err)
+	}
+
+	log.Printf("InterviewWorkflow started: workflowId=%s sessionId=%s runId=%s",
+		we.GetID(), req.GetSessionId(), we.GetRunID())
+
+	return &pb.WorkflowInitResponse{
+		WorkflowId: we.GetID(),
+		Status:     "initiated",
+	}, nil
+}
+
+// SubmitAnswer sends a submit_answer signal to the running workflow.
+func (s *WorkflowServicer) SubmitAnswer(ctx context.Context, req *pb.AnswerSubmission) (*pb.AnswerAcknowledgement, error) {
+	ctx = tracing.ExtractTraceContextFromGRPC(ctx)
+	ctx, span := tracing.StartSpanWithSessionID(ctx, "WorkflowService.SubmitAnswer", req.GetSessionId())
+	defer span.End()
+
+	span.SetAttributes(attribute.String("workflow.question_id", req.GetQuestionId()))
+
+	if s.temporalClient == nil {
+		return nil, fmt.Errorf("Temporal unavailable: cannot submit answer for session %s", req.GetSessionId())
+	}
+
+	workflowID := "interview-" + req.GetSessionId()
+
+	err := s.temporalClient.SignalWorkflow(ctx, workflowID, "",
+		bgworkflow.SubmitAnswerSignalName,
+		bgworkflow.SubmitAnswerSignal{
+			QuestionID:      req.GetQuestionId(),
+			AnswerText:      req.GetAnswerText(),
+			AnswerAudioPath: req.GetAnswerAudioPath(),
+		},
+	)
+	if err != nil {
+		log.Printf("Failed to signal workflow %s: %v", workflowID, err)
+		return nil, fmt.Errorf("signal workflow: %w", err)
+	}
+
+	log.Printf("SubmitAnswer signal sent: workflowId=%s questionId=%s", workflowID, req.GetQuestionId())
+
+	return &pb.AnswerAcknowledgement{
+		Acknowledged: true,
+		NextAction:   "evaluation",
+	}, nil
+}
+
+// GetAnalytics returns aggregated analytics data for a specified time range.
+func (s *WorkflowServicer) GetAnalytics(ctx context.Context, req *pb.AnalyticsQuery) (*pb.AnalyticsResponse, error) {
+	ctx = tracing.ExtractTraceContextFromGRPC(ctx)
+	_, span := tracing.StartSpanWithSessionID(ctx, "WorkflowService.GetAnalytics", "")
+	defer span.End()
+
+	span.SetAttributes(
+		attribute.String("analytics.period_start", req.GetPeriodStart()),
+		attribute.String("analytics.period_end", req.GetPeriodEnd()),
+		attribute.String("analytics.granularity", req.GetGranularity().String()),
+	)
+
+	periodStart, err := time.Parse(time.RFC3339, req.GetPeriodStart())
+	if err != nil {
+		periodStart = time.Time{}
+	}
+	periodEnd, err := time.Parse(time.RFC3339, req.GetPeriodEnd())
+	if err != nil {
+		periodEnd = time.Now()
+	}
+
+	granularity := "daily"
+	switch req.GetGranularity() {
+	case pb.Granularity_WEEKLY:
+		granularity = "weekly"
+	case pb.Granularity_MONTHLY:
+		granularity = "monthly"
+	}
+
+	result := s.analytics.Query(periodStart, periodEnd, granularity)
+
+	return &pb.AnalyticsResponse{
+		TotalSessions:     result.TotalSessions,
+		CompletedSessions: result.CompletedSessions,
+		AverageDuration:   result.AverageDuration,
+		AverageScore:      result.AverageScore,
+	}, nil
+}
+
+// GetWorkflowStatus queries Temporal to return the current status of a workflow.
+func (s *WorkflowServicer) GetWorkflowStatus(ctx context.Context, req *pb.WorkflowStatusRequest) (*pb.WorkflowStatusResponse, error) {
+	ctx = tracing.ExtractTraceContextFromGRPC(ctx)
+	_, span := tracing.StartSpanWithSessionID(ctx, "WorkflowService.GetWorkflowStatus", req.GetSessionId())
+	defer span.End()
+
+	workflowID := req.GetWorkflowId()
+	sessionID := req.GetSessionId()
+	if workflowID == "" && sessionID != "" {
+		workflowID = "interview-" + sessionID
+	}
+
+	span.SetAttributes(
+		attribute.String("workflow.workflow_id", workflowID),
+		attribute.String("workflow.session_id", sessionID),
+	)
+
+	if s.temporalClient == nil {
+		return &pb.WorkflowStatusResponse{
+			WorkflowId: workflowID,
+			SessionId:  sessionID,
+			Status:     "unknown",
+		}, nil
+	}
+
+	desc, err := s.temporalClient.DescribeWorkflowExecution(ctx, workflowID, "")
+	if err != nil {
+		log.Printf("DescribeWorkflowExecution failed for %s: %v", workflowID, err)
+		return &pb.WorkflowStatusResponse{
+			WorkflowId: workflowID,
+			SessionId:  sessionID,
+			Status:     "unknown",
+		}, nil
+	}
+
+	status := "running"
+	if desc.WorkflowExecutionInfo != nil {
+		switch desc.WorkflowExecutionInfo.Status {
+		case enumspb.WORKFLOW_EXECUTION_STATUS_COMPLETED:
+			status = "completed"
+		case enumspb.WORKFLOW_EXECUTION_STATUS_FAILED:
+			status = "failed"
+		case enumspb.WORKFLOW_EXECUTION_STATUS_CANCELED:
+			status = "canceled"
+		case enumspb.WORKFLOW_EXECUTION_STATUS_TERMINATED:
+			status = "terminated"
+		case enumspb.WORKFLOW_EXECUTION_STATUS_TIMED_OUT:
+			status = "timed_out"
+		}
+	}
+
+	return &pb.WorkflowStatusResponse{
+		WorkflowId: workflowID,
+		SessionId:  sessionID,
+		Status:     status,
+	}, nil
+}

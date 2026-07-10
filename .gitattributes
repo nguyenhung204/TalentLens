@@ -1,0 +1,4 @@
+# Ensure shell scripts have executable permission in git
+scripts/*.sh eol=lf
+*.sh eol=lf
+scripts/*.sh text eol=lf

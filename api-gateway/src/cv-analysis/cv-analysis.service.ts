@@ -1,0 +1,301 @@
+import {
+  Injectable,
+  Inject,
+  NotFoundException,
+  ForbiddenException,
+  Logger,
+} from '@nestjs/common';
+import { Pool } from 'pg';
+import { OutboxService } from '../outbox/outbox.service';
+import { PG_POOL_CV_ANALYSIS } from './pg.provider';
+import { CvAnalysisResult } from './interfaces';
+
+export interface AnalysisResponse {
+  data: CvAnalysisResult;
+  actualLanguage: string;
+  isFallback: boolean;
+}
+
+@Injectable()
+export class CvAnalysisService {
+  private readonly logger = new Logger(CvAnalysisService.name);
+
+  constructor(
+    @Inject(PG_POOL_CV_ANALYSIS) private readonly pool: Pool,
+    private readonly outboxService: OutboxService,
+  ) {}
+
+  /**
+   * Get stored analysis result for a CV document.
+   * Verifies ownership and returns the result in the requested language.
+   * Returns metadata about whether a fallback language was used.
+   */
+  async getAnalysis(
+    userId: string,
+    fileId: string,
+    language: string = 'en',
+  ): Promise<AnalysisResponse> {
+    // Verify CV exists and belongs to user
+    await this.verifyCvOwnership(userId, fileId);
+
+    // Query for stored analysis result in requested language
+    const result = await this.pool.query(
+      `SELECT analysis_data, language FROM cv_analysis_results
+       WHERE file_id = $1 AND user_id = $2 AND language = $3`,
+      [fileId, userId, language],
+    );
+
+    if (result.rows.length > 0) {
+      return {
+        data: result.rows[0].analysis_data as CvAnalysisResult,
+        actualLanguage: language,
+        isFallback: false,
+      };
+    }
+
+    // If preferred language not available, try the other language (legacy data)
+    const fallbackLang = language === 'en' ? 'vi' : 'en';
+    const fallbackResult = await this.pool.query(
+      `SELECT analysis_data, language FROM cv_analysis_results
+       WHERE file_id = $1 AND user_id = $2 AND language = $3`,
+      [fileId, userId, fallbackLang],
+    );
+
+    if (fallbackResult.rows.length > 0) {
+      return {
+        data: fallbackResult.rows[0].analysis_data as CvAnalysisResult,
+        actualLanguage: fallbackLang,
+        isFallback: true,
+      };
+    }
+
+    throw new NotFoundException(
+      'Analysis has not been performed for this CV document.',
+    );
+  }
+
+  /**
+   * Trigger on-demand CV analysis by publishing an event via the outbox.
+   */
+  async triggerAnalysis(
+    userId: string,
+    fileId: string,
+    jdId?: string,
+  ): Promise<void> {
+    // Verify CV exists and belongs to user
+    await this.verifyCvOwnership(userId, fileId);
+
+    const client = await this.pool.connect();
+
+    try {
+      await client.query('BEGIN');
+
+      await this.outboxService.publishEvent(client, {
+        aggregateType: 'cv_analysis',
+        aggregateId: fileId,
+        eventType: 'cv.analyze.requested',
+        topic: 'cv.analyze.requested',
+        payload: {
+          userId,
+          fileId,
+          jdId: jdId ?? null,
+        },
+      });
+
+      await client.query('COMMIT');
+
+      this.logger.log(
+        `Analysis triggered for user ${userId}, fileId ${fileId}`,
+      );
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Verify that the CV document exists and belongs to the requesting user.
+   * Throws NotFoundException if CV doesn't exist, ForbiddenException if not owner.
+   */
+  private async verifyCvOwnership(
+    userId: string,
+    fileId: string,
+  ): Promise<void> {
+    const result = await this.pool.query(
+      'SELECT user_id FROM cv_documents WHERE id = $1',
+      [fileId],
+    );
+
+    if (result.rows.length === 0) {
+      throw new NotFoundException('CV document not found.');
+    }
+
+    if (result.rows[0].user_id !== userId) {
+      throw new ForbiddenException(
+        'You do not have permission to access this CV document.',
+      );
+    }
+  }
+
+  /**
+   * Get the structured_data for a CV document from the cv_processed results.
+   */
+  private async getCvStructuredData(fileId: string): Promise<Record<string, string[]>> {
+    // Try to get from cv_structured_data table
+    const result = await this.pool.query(
+      'SELECT structured_data FROM cv_structured_data WHERE file_id = $1',
+      [fileId],
+    );
+
+    if (result.rows.length > 0) {
+      return result.rows[0].structured_data;
+    }
+
+    // Fallback: try to reconstruct from analysis_data if available
+    const analysisResult = await this.pool.query(
+      'SELECT analysis_data FROM cv_analysis_results WHERE file_id = $1 LIMIT 1',
+      [fileId],
+    );
+
+    if (analysisResult.rows.length === 0) {
+      throw new NotFoundException(
+        'CV has not been processed yet. Please upload and wait for processing to complete.',
+      );
+    }
+
+    // If we have analysis but no structured data, we need to trigger reprocessing
+    throw new NotFoundException(
+      'CV structured data not available. Please re-upload the CV.',
+    );
+  }
+
+  /**
+   * Mode 1: Match CV against target role + level using RAG knowledge base.
+   * Publishes event to AI service for processing, then returns result.
+   */
+  async matchByTitle(
+    userId: string,
+    fileId: string,
+    targetRole: string,
+    yearsExperience: number,
+    language: string = 'en',
+  ): Promise<Record<string, unknown>> {
+    await this.verifyCvOwnership(userId, fileId);
+
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      await this.outboxService.publishEvent(client, {
+        aggregateType: 'cv_analysis',
+        aggregateId: fileId,
+        eventType: 'cv.jd_match.requested',
+        topic: 'cv.jd_match.requested',
+        payload: {
+          userId,
+          fileId,
+          mode: 'by_title',
+          targetRole,
+          yearsExperience,
+          language,
+        },
+      });
+
+      await client.query('COMMIT');
+
+      this.logger.log(
+        `JD match (by_title) triggered: user=${userId}, file=${fileId}, ` +
+        `role=${targetRole}, years=${yearsExperience}`,
+      );
+
+      return {
+        message: 'JD match analysis triggered.',
+        mode: 'by_title',
+        targetRole,
+        yearsExperience,
+      };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Mode 2: Match CV against actual JD text using LLM + RAG.
+   * Publishes event to AI service for processing, then returns result.
+   */
+  async matchByJdText(
+    userId: string,
+    fileId: string,
+    jdText: string,
+    language: string = 'en',
+  ): Promise<Record<string, unknown>> {
+    await this.verifyCvOwnership(userId, fileId);
+
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      await this.outboxService.publishEvent(client, {
+        aggregateType: 'cv_analysis',
+        aggregateId: fileId,
+        eventType: 'cv.jd_match.requested',
+        topic: 'cv.jd_match.requested',
+        payload: {
+          userId,
+          fileId,
+          mode: 'by_jd_text',
+          jdText,
+          language,
+        },
+      });
+
+      await client.query('COMMIT');
+
+      this.logger.log(
+        `JD match (by_jd_text) triggered: user=${userId}, file=${fileId}, ` +
+        `jd_length=${jdText.length}`,
+      );
+
+      return {
+        message: 'JD match analysis triggered.',
+        mode: 'by_jd_text',
+        jdTextLength: jdText.length,
+      };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Get stored JD match result for a CV document.
+   */
+  async getJdMatchResult(
+    userId: string,
+    fileId: string,
+  ): Promise<Record<string, unknown> | null> {
+    await this.verifyCvOwnership(userId, fileId);
+
+    const result = await this.pool.query(
+      `SELECT match_result, mode, created_at
+       FROM cv_jd_match_results
+       WHERE file_id = $1 AND user_id = $2
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [fileId, userId],
+    );
+
+    if (result.rows.length === 0) {
+      return null;
+    }
+
+    return result.rows[0].match_result;
+  }
+}

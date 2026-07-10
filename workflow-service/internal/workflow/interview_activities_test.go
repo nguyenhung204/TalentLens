@@ -1,0 +1,391 @@
+package workflow
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	pb "github.com/ai-interview/generated"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// mockAIServiceClient implements pb.AIServiceClient for testing.
+type mockAIServiceClient struct {
+	generateQuestionFunc        func(ctx context.Context, in *pb.QuestionRequest, opts ...grpc.CallOption) (*pb.QuestionResponse, error)
+	evaluateAnswerFunc          func(ctx context.Context, in *pb.EvaluationRequest, opts ...grpc.CallOption) (*pb.EvaluationResponse, error)
+	generateSessionSummaryFunc  func(ctx context.Context, in *pb.SessionSummaryRequest, opts ...grpc.CallOption) (*pb.SessionSummaryResponse, error)
+}
+
+func (m *mockAIServiceClient) GenerateQuestion(ctx context.Context, in *pb.QuestionRequest, opts ...grpc.CallOption) (*pb.QuestionResponse, error) {
+	if m.generateQuestionFunc != nil {
+		return m.generateQuestionFunc(ctx, in, opts...)
+	}
+	return &pb.QuestionResponse{}, nil
+}
+
+func (m *mockAIServiceClient) EvaluateAnswer(ctx context.Context, in *pb.EvaluationRequest, opts ...grpc.CallOption) (*pb.EvaluationResponse, error) {
+	if m.evaluateAnswerFunc != nil {
+		return m.evaluateAnswerFunc(ctx, in, opts...)
+	}
+	return &pb.EvaluationResponse{}, nil
+}
+
+func (m *mockAIServiceClient) StreamAudio(ctx context.Context, opts ...grpc.CallOption) (pb.AIService_StreamAudioClient, error) {
+	return nil, status.Error(codes.Unimplemented, "not implemented in tests")
+}
+
+func (m *mockAIServiceClient) GenerateTTS(ctx context.Context, in *pb.TTSRequest, opts ...grpc.CallOption) (pb.AIService_GenerateTTSClient, error) {
+	return nil, status.Error(codes.Unimplemented, "not implemented in tests")
+}
+
+func (m *mockAIServiceClient) GenerateSessionSummary(ctx context.Context, in *pb.SessionSummaryRequest, opts ...grpc.CallOption) (*pb.SessionSummaryResponse, error) {
+	if m.generateSessionSummaryFunc != nil {
+		return m.generateSessionSummaryFunc(ctx, in, opts...)
+	}
+	return &pb.SessionSummaryResponse{}, nil
+}
+
+func TestGenerateQuestion_Success(t *testing.T) {
+	mock := &mockAIServiceClient{
+		generateQuestionFunc: func(ctx context.Context, in *pb.QuestionRequest, opts ...grpc.CallOption) (*pb.QuestionResponse, error) {
+			return &pb.QuestionResponse{
+				QuestionId:      "q-001",
+				QuestionText:    "Tell me about your Go experience.",
+				Topic:           "programming",
+				DifficultyLevel: "medium",
+			}, nil
+		},
+	}
+
+	activities := NewInterviewActivitiesWithClient(mock, nil)
+
+	result, err := activities.GenerateQuestion(context.Background(), GenerateQuestionInput{
+		SessionID:     "session-123",
+		JDID:          "jd-456",
+		CVID:          "cv-789",
+		QuestionIndex: 0,
+	})
+
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	if result.QuestionID != "q-001" {
+		t.Errorf("expected QuestionID 'q-001', got '%s'", result.QuestionID)
+	}
+	if result.QuestionText != "Tell me about your Go experience." {
+		t.Errorf("expected QuestionText mismatch, got '%s'", result.QuestionText)
+	}
+	if result.Topic != "programming" {
+		t.Errorf("expected Topic 'programming', got '%s'", result.Topic)
+	}
+	if result.DifficultyLevel != "medium" {
+		t.Errorf("expected DifficultyLevel 'medium', got '%s'", result.DifficultyLevel)
+	}
+}
+
+func TestGenerateQuestion_RetriesOnTransientError(t *testing.T) {
+	callCount := 0
+	mock := &mockAIServiceClient{
+		generateQuestionFunc: func(ctx context.Context, in *pb.QuestionRequest, opts ...grpc.CallOption) (*pb.QuestionResponse, error) {
+			callCount++
+			if callCount < 3 {
+				return nil, status.Error(codes.Unavailable, "service temporarily unavailable")
+			}
+			return &pb.QuestionResponse{
+				QuestionId:   "q-retry",
+				QuestionText: "Recovered question",
+				Topic:        "retry-test",
+			}, nil
+		},
+	}
+
+	activities := NewInterviewActivitiesWithClient(mock, nil)
+
+	result, err := activities.GenerateQuestion(context.Background(), GenerateQuestionInput{
+		SessionID:     "session-retry",
+		JDID:          "jd-456",
+		QuestionIndex: 1,
+	})
+
+	if err != nil {
+		t.Fatalf("expected success after retries, got: %v", err)
+	}
+	if callCount != 3 {
+		t.Errorf("expected 3 calls (2 failures + 1 success), got %d", callCount)
+	}
+	if result.QuestionID != "q-retry" {
+		t.Errorf("expected QuestionID 'q-retry', got '%s'", result.QuestionID)
+	}
+}
+
+func TestGenerateQuestion_FailsAfterMaxRetries(t *testing.T) {
+	callCount := 0
+	mock := &mockAIServiceClient{
+		generateQuestionFunc: func(ctx context.Context, in *pb.QuestionRequest, opts ...grpc.CallOption) (*pb.QuestionResponse, error) {
+			callCount++
+			return nil, status.Error(codes.Unavailable, "persistent failure")
+		},
+	}
+
+	activities := NewInterviewActivitiesWithClient(mock, nil)
+
+	_, err := activities.GenerateQuestion(context.Background(), GenerateQuestionInput{
+		SessionID:     "session-fail",
+		JDID:          "jd-456",
+		QuestionIndex: 0,
+	})
+
+	if err == nil {
+		t.Fatal("expected error after max retries, got nil")
+	}
+	if callCount != maxRetryAttempts {
+		t.Errorf("expected %d total attempts, got %d", maxRetryAttempts, callCount)
+	}
+}
+
+func TestGenerateQuestion_NoRetryOnNonTransientError(t *testing.T) {
+	callCount := 0
+	mock := &mockAIServiceClient{
+		generateQuestionFunc: func(ctx context.Context, in *pb.QuestionRequest, opts ...grpc.CallOption) (*pb.QuestionResponse, error) {
+			callCount++
+			return nil, status.Error(codes.InvalidArgument, "bad request")
+		},
+	}
+
+	activities := NewInterviewActivitiesWithClient(mock, nil)
+
+	_, err := activities.GenerateQuestion(context.Background(), GenerateQuestionInput{
+		SessionID:     "session-nonretry",
+		JDID:          "jd-456",
+		QuestionIndex: 0,
+	})
+
+	if err == nil {
+		t.Fatal("expected error for non-transient failure, got nil")
+	}
+	if callCount != 1 {
+		t.Errorf("expected 1 attempt (no retry for non-transient), got %d", callCount)
+	}
+}
+
+func TestEvaluateAnswer_Success(t *testing.T) {
+	mock := &mockAIServiceClient{
+		evaluateAnswerFunc: func(ctx context.Context, in *pb.EvaluationRequest, opts ...grpc.CallOption) (*pb.EvaluationResponse, error) {
+			return &pb.EvaluationResponse{
+				Score:                  8.5,
+				Strengths:              []string{"clear communication", "technical depth"},
+				Weaknesses:             []string{"could provide more examples"},
+				ImprovementSuggestions: []string{"use STAR method"},
+				FollowUpSuggestion:     "Can you give a specific example?",
+			}, nil
+		},
+	}
+
+	activities := NewInterviewActivitiesWithClient(mock, nil)
+
+	result, err := activities.EvaluateAnswer(context.Background(), EvaluateAnswerInput{
+		SessionID:    "session-123",
+		QuestionID:   "q-001",
+		QuestionText: "Tell me about Go.",
+		AnswerText:   "I love Go for its simplicity.",
+		JDID:         "jd-456",
+	})
+
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	if result.Score != 8.5 {
+		t.Errorf("expected score 8.5, got %f", result.Score)
+	}
+	if result.QuestionID != "q-001" {
+		t.Errorf("expected QuestionID 'q-001', got '%s'", result.QuestionID)
+	}
+	if result.AnswerText != "I love Go for its simplicity." {
+		t.Errorf("expected AnswerText preserved, got '%s'", result.AnswerText)
+	}
+	if len(result.Strengths) != 2 {
+		t.Errorf("expected 2 strengths, got %d", len(result.Strengths))
+	}
+	if result.FollowUpSuggestion != "Can you give a specific example?" {
+		t.Errorf("expected follow-up suggestion mismatch")
+	}
+}
+
+func TestGenerateSessionSummary_Success(t *testing.T) {
+	mock := &mockAIServiceClient{
+		generateSessionSummaryFunc: func(ctx context.Context, in *pb.SessionSummaryRequest, opts ...grpc.CallOption) (*pb.SessionSummaryResponse, error) {
+			if in.SessionId != "session-123" {
+				t.Errorf("expected sessionId 'session-123', got '%s'", in.SessionId)
+			}
+			if len(in.QuestionsAndAnswers) != 2 {
+				t.Errorf("expected 2 QA pairs, got %d", len(in.QuestionsAndAnswers))
+			}
+			return &pb.SessionSummaryResponse{
+				SessionId:           "session-123",
+				OverallScore:        7.5,
+				PerformanceRating:   "good",
+				SummaryText:         "Strong candidate with good technical skills.",
+				Strengths:           []string{"communication", "problem-solving"},
+				AreasForImprovement: []string{"depth of answers"},
+				Recommendations:     []string{"practice more examples"},
+			}, nil
+		},
+	}
+
+	activities := NewInterviewActivitiesWithClient(mock, nil)
+
+	result, err := activities.GenerateSessionSummary(context.Background(), GenerateSessionSummaryInput{
+		SessionID: "session-123",
+		Evaluations: []EvaluationRecord{
+			{QuestionID: "q-001", AnswerText: "Answer 1", Score: 8.0},
+			{QuestionID: "q-002", AnswerText: "Answer 2", Score: 7.0},
+		},
+		Questions: []QuestionRecord{
+			{QuestionID: "q-001", QuestionText: "Question 1"},
+			{QuestionID: "q-002", QuestionText: "Question 2"},
+		},
+	})
+
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	if result.OverallScore != 7.5 {
+		t.Errorf("expected score 7.5, got %f", result.OverallScore)
+	}
+	if result.PerformanceRating != "good" {
+		t.Errorf("expected rating 'good', got '%s'", result.PerformanceRating)
+	}
+	if len(result.Strengths) != 2 {
+		t.Errorf("expected 2 strengths, got %d", len(result.Strengths))
+	}
+	if len(result.Recommendations) != 1 {
+		t.Errorf("expected 1 recommendation, got %d", len(result.Recommendations))
+	}
+}
+
+func TestGRPCDeadline_EnforcedPerCall(t *testing.T) {
+	callCount := 0
+	mock := &mockAIServiceClient{
+		generateQuestionFunc: func(ctx context.Context, in *pb.QuestionRequest, opts ...grpc.CallOption) (*pb.QuestionResponse, error) {
+			callCount++
+			// Verify that a deadline was set on the call context
+			deadline, ok := ctx.Deadline()
+			if !ok {
+				t.Error("expected deadline to be set on call context")
+			} else {
+				// Deadline should be approximately 30 seconds from now
+				remaining := time.Until(deadline)
+				if remaining > 31*time.Second || remaining < 28*time.Second {
+					t.Errorf("expected ~30s deadline, got remaining: %v", remaining)
+				}
+			}
+			return &pb.QuestionResponse{
+				QuestionId:   "q-deadline",
+				QuestionText: "Deadline test",
+			}, nil
+		},
+	}
+
+	activities := NewInterviewActivitiesWithClient(mock, nil)
+
+	_, err := activities.GenerateQuestion(context.Background(), GenerateQuestionInput{
+		SessionID:     "session-deadline",
+		JDID:          "jd-456",
+		QuestionIndex: 0,
+	})
+
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	if callCount != 1 {
+		t.Errorf("expected 1 call, got %d", callCount)
+	}
+}
+
+func TestComputeBackoffDelay(t *testing.T) {
+	// Attempt 1 (first retry): 1s * 2^0 = 1s
+	delay1 := computeBackoffDelay(1)
+	if delay1 != 1*time.Second {
+		t.Errorf("attempt 1 delay: expected 1s, got %v", delay1)
+	}
+
+	// Attempt 2 (second retry): 1s * 2^1 = 2s
+	delay2 := computeBackoffDelay(2)
+	if delay2 != 2*time.Second {
+		t.Errorf("attempt 2 delay: expected 2s, got %v", delay2)
+	}
+
+	// Attempt 3 (third retry): 1s * 2^2 = 4s
+	delay3 := computeBackoffDelay(3)
+	if delay3 != 4*time.Second {
+		t.Errorf("attempt 3 delay: expected 4s, got %v", delay3)
+	}
+}
+
+func TestIsRetryableError(t *testing.T) {
+	tests := []struct {
+		name     string
+		err      error
+		expected bool
+	}{
+		{"nil error", nil, false},
+		{"Unavailable", status.Error(codes.Unavailable, "down"), true},
+		{"DeadlineExceeded", status.Error(codes.DeadlineExceeded, "timeout"), true},
+		{"ResourceExhausted", status.Error(codes.ResourceExhausted, "throttled"), true},
+		{"Aborted", status.Error(codes.Aborted, "aborted"), true},
+		{"InvalidArgument", status.Error(codes.InvalidArgument, "bad input"), false},
+		{"NotFound", status.Error(codes.NotFound, "not found"), false},
+		{"PermissionDenied", status.Error(codes.PermissionDenied, "denied"), false},
+		{"Internal", status.Error(codes.Internal, "internal"), false},
+		{"context.DeadlineExceeded", context.DeadlineExceeded, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := isRetryableError(tt.err)
+			if result != tt.expected {
+				t.Errorf("isRetryableError(%v) = %v, expected %v", tt.err, result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestEmitWorkflowStepFailed_Success(t *testing.T) {
+	activities := NewInterviewActivitiesWithClient(&mockAIServiceClient{}, nil)
+
+	err := activities.EmitWorkflowStepFailed(context.Background(), WorkflowStepFailedEvent{
+		WorkflowID: "wf-123",
+		SessionID:  "session-123",
+		Step:       "GenerateQuestion",
+		Phase:      "greeting",
+		Error:      "AI service unavailable",
+		Timestamp:  "2024-01-01T00:00:00Z",
+	})
+
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+}
+
+func TestNewInterviewActivitiesWithClient(t *testing.T) {
+	mock := &mockAIServiceClient{}
+	activities := NewInterviewActivitiesWithClient(mock, nil)
+
+	if activities == nil {
+		t.Fatal("expected non-nil InterviewActivities")
+	}
+	if activities.aiClient == nil {
+		t.Error("expected non-nil aiClient")
+	}
+	if activities.conn != nil {
+		t.Error("expected nil conn when using client directly")
+	}
+
+	// Close should be safe on nil conn
+	err := activities.Close()
+	if err != nil {
+		t.Errorf("Close on nil conn should not error, got: %v", err)
+	}
+}

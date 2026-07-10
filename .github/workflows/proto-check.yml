@@ -1,0 +1,129 @@
+name: Proto Code Generation Check
+
+on:
+  pull_request:
+    paths:
+      - 'proto/**/*.proto'
+      - 'scripts/proto-gen.sh'
+      - 'scripts/proto-gen.ps1'
+      - 'Makefile'
+      - 'generated/**'
+  push:
+    branches: [main]
+    paths:
+      - 'proto/**/*.proto'
+      - 'scripts/proto-gen.sh'
+      - 'scripts/proto-gen.ps1'
+      - 'Makefile'
+      - 'generated/**'
+
+jobs:
+  proto-check:
+    name: Verify generated protobuf code is up-to-date
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          version: '25.x'
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Node.js (for ts-proto)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: api-gateway/package-lock.json
+
+      - name: Set up Python (for grpcio-tools)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Set up Go (for protoc-gen-go)
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - name: Install Node.js dependencies (ts-proto plugin)
+        working-directory: api-gateway
+        run: npm ci
+
+      - name: Install Python protobuf tools
+        run: pip install grpcio-tools
+
+      - name: Install Go protoc plugins
+        run: |
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
+
+      - name: Check proto hash (fast fail)
+        run: |
+          echo "[INFO] Verifying proto hash..."
+          bash scripts/proto-gen.sh --check
+
+      - name: Verify generated code by regeneration
+        run: |
+          echo "[INFO] Regenerating proto code to verify content matches..."
+
+          # Save current generated code
+          cp -r generated generated_committed
+
+          # Force regenerate from .proto source files
+          bash scripts/proto-gen.sh --force
+
+          # Compare regenerated output with committed code
+          DIFF_TS=$(diff -r generated_committed/ts generated/ts 2>&1 || true)
+          DIFF_PY=$(diff -r generated_committed/python generated/python 2>&1 || true)
+          DIFF_GO=$(diff -r generated_committed/go generated/go 2>&1 || true)
+
+          if [ -n "$DIFF_TS" ] || [ -n "$DIFF_PY" ] || [ -n "$DIFF_GO" ]; then
+            echo "::error::Generated protobuf code is out of date!"
+            echo ""
+            echo "The generated/ directory does not match what the current .proto files produce."
+            echo "Please run 'make proto-force' (or './scripts/proto-gen.sh --force') and commit the updated generated code."
+            echo ""
+            if [ -n "$DIFF_TS" ]; then
+              echo "=== TypeScript differences ==="
+              echo "$DIFF_TS"
+            fi
+            if [ -n "$DIFF_PY" ]; then
+              echo "=== Python differences ==="
+              echo "$DIFF_PY"
+            fi
+            if [ -n "$DIFF_GO" ]; then
+              echo "=== Go differences ==="
+              echo "$DIFF_GO"
+            fi
+            exit 1
+          fi
+
+          echo "[INFO] Generated proto code is up-to-date. ✓"
+
+      - name: Verify service imports reference generated/ directory
+        run: |
+          echo "[INFO] Checking service imports..."
+
+          # Verify API Gateway imports from generated/ts via @generated alias
+          if ! grep -q '@generated' api-gateway/tsconfig.json; then
+            echo "::error::API Gateway tsconfig.json missing @generated path alias"
+            exit 1
+          fi
+
+          # Verify Workflow Service Go module references generated/go
+          if ! grep -q 'generated' workflow-service/go.mod; then
+            echo "::error::Workflow Service go.mod missing reference to generated/go"
+            exit 1
+          fi
+
+          # Verify AI Service has generated_imports.py referencing generated/python
+          if ! grep -q 'generated' ai-service/src/generated_imports.py; then
+            echo "::error::AI Service missing generated_imports.py referencing generated/python"
+            exit 1
+          fi
+
+          echo "[INFO] All services correctly import from generated/ directory. ✓"

@@ -1,0 +1,208 @@
+"""Unit tests for GroqLLMClient module."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from cv_analysis.groq_client import GroqLLMClient, GroqLLMClientError
+
+
+class TestGroqLLMClientInit:
+    """Tests for GroqLLMClient initialization."""
+
+    def test_init_with_explicit_api_key(self) -> None:
+        client = GroqLLMClient(api_key="test-key")
+        assert client._api_key == "test-key"
+        assert client._model == "meta-llama/llama-4-scout-17b-16e-instruct"
+        assert client._base_url == "https://api.groq.com/openai/v1"
+        assert client._timeout == 120.0
+
+    def test_init_falls_back_to_env_var(self) -> None:
+        with patch.dict("os.environ", {"GROQ_API_KEY": "env-key"}):
+            client = GroqLLMClient()
+            assert client._api_key == "env-key"
+
+    def test_init_custom_model_and_base_url(self) -> None:
+        client = GroqLLMClient(
+            api_key="key",
+            model="custom-model",
+            base_url="https://custom.api.com/v1/",
+            timeout=60.0,
+        )
+        assert client._model == "custom-model"
+        assert client._base_url == "https://custom.api.com/v1"
+        assert client._timeout == 60.0
+
+    def test_init_custom_fallback_models(self) -> None:
+        fallbacks = ["model-a", "model-b"]
+        client = GroqLLMClient(api_key="key", fallback_models=fallbacks)
+        assert client._fallback_models == fallbacks
+
+    def test_init_default_fallback_models(self) -> None:
+        client = GroqLLMClient(api_key="key")
+        assert client._fallback_models == GroqLLMClient.FREE_MODELS
+
+    def test_free_models_constant(self) -> None:
+        assert len(GroqLLMClient.FREE_MODELS) == 5
+        assert GroqLLMClient.FREE_MODELS[0] == "meta-llama/llama-4-scout-17b-16e-instruct"
+        assert "llama-3.1-8b-instant" in GroqLLMClient.FREE_MODELS
+
+
+class TestBuildModelChain:
+    """Tests for _build_model_chain method."""
+
+    def test_primary_model_first(self) -> None:
+        client = GroqLLMClient(api_key="key", model="primary", fallback_models=["fb1", "fb2"])
+        chain = client._build_model_chain()
+        assert chain[0] == "primary"
+        assert chain == ["primary", "fb1", "fb2"]
+
+    def test_deduplicates_primary_from_fallbacks(self) -> None:
+        client = GroqLLMClient(
+            api_key="key",
+            model="model-a",
+            fallback_models=["model-a", "model-b", "model-c"],
+        )
+        chain = client._build_model_chain()
+        assert chain == ["model-a", "model-b", "model-c"]
+
+    def test_empty_fallbacks(self) -> None:
+        client = GroqLLMClient(api_key="key", model="solo", fallback_models=[])
+        chain = client._build_model_chain()
+        assert chain == ["solo"]
+
+
+class TestParseJsonContent:
+    """Tests for _parse_json_content method."""
+
+    def test_parse_valid_json(self) -> None:
+        client = GroqLLMClient(api_key="key")
+        result = client._parse_json_content('{"score": 85, "rating": "good"}', "test-model")
+        assert result == {"score": 85, "rating": "good"}
+
+    def test_parse_json_with_surrounding_text(self) -> None:
+        client = GroqLLMClient(api_key="key")
+        content = 'Here is the result: {"score": 90} end'
+        result = client._parse_json_content(content, "test-model")
+        assert result == {"score": 90}
+
+    def test_parse_invalid_json_raises_error(self) -> None:
+        client = GroqLLMClient(api_key="key")
+        with pytest.raises(GroqLLMClientError, match="Failed to parse JSON"):
+            client._parse_json_content("not json at all", "test-model")
+
+    def test_parse_nested_json(self) -> None:
+        client = GroqLLMClient(api_key="key")
+        data = {"analysis": {"score": 75}, "suggestions": ["a", "b"]}
+        result = client._parse_json_content(json.dumps(data), "test-model")
+        assert result == data
+
+
+class TestGenerateJson:
+    """Tests for generate_json method with mocked HTTP responses."""
+
+    def test_successful_generation(self) -> None:
+        client = GroqLLMClient(api_key="test-key", model="test-model", fallback_models=[])
+
+        mock_response = httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {"message": {"content": '{"ats_score": 82, "rating": "good"}'}}
+                ]
+            },
+            request=httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions"),
+        )
+
+        with patch.object(client._client, "post", return_value=mock_response):
+            result = client.generate_json("system prompt", "user prompt", temperature=0.5)
+
+        assert result == {"ats_score": 82, "rating": "good"}
+
+    def test_fallback_on_429(self) -> None:
+        client = GroqLLMClient(
+            api_key="test-key",
+            model="primary-model",
+            fallback_models=["fallback-model"],
+        )
+
+        call_count = 0
+
+        def mock_post(url: str, json: dict) -> httpx.Response:
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                resp = httpx.Response(429, text="Rate limited")
+                resp.request = httpx.Request("POST", url)
+                raise httpx.HTTPStatusError(
+                    "429", request=resp.request, response=resp
+                )
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": '{"result": "ok"}'}}]},
+                request=httpx.Request("POST", url),
+            )
+
+        with patch.object(client._client, "post", side_effect=mock_post):
+            result = client.generate_json("sys", "user")
+
+        assert result == {"result": "ok"}
+        assert call_count == 2
+
+    def test_all_models_rate_limited_raises_error(self) -> None:
+        client = GroqLLMClient(
+            api_key="test-key",
+            model="model-a",
+            fallback_models=["model-b"],
+        )
+
+        def mock_post(url: str, json: dict) -> httpx.Response:
+            resp = httpx.Response(429, text="Rate limited")
+            resp.request = httpx.Request("POST", url)
+            raise httpx.HTTPStatusError("429", request=resp.request, response=resp)
+
+        with patch.object(client._client, "post", side_effect=mock_post):
+            with pytest.raises(GroqLLMClientError, match="All models rate limited"):
+                client.generate_json("sys", "user")
+
+    def test_non_429_http_error_raises_immediately(self) -> None:
+        client = GroqLLMClient(
+            api_key="test-key",
+            model="model-a",
+            fallback_models=["model-b"],
+        )
+
+        def mock_post(url: str, json: dict) -> httpx.Response:
+            resp = httpx.Response(500, text="Internal Server Error")
+            resp.request = httpx.Request("POST", url)
+            raise httpx.HTTPStatusError("500", request=resp.request, response=resp)
+
+        with patch.object(client._client, "post", side_effect=mock_post):
+            with pytest.raises(GroqLLMClientError, match="Groq API error: 500"):
+                client.generate_json("sys", "user")
+
+    def test_timeout_raises_error(self) -> None:
+        client = GroqLLMClient(api_key="test-key", model="model-a", fallback_models=[])
+
+        with patch.object(
+            client._client, "post", side_effect=httpx.ReadTimeout("timed out")
+        ):
+            with pytest.raises(GroqLLMClientError, match="Groq API timeout"):
+                client.generate_json("sys", "user")
+
+    def test_connection_error_raises_error(self) -> None:
+        client = GroqLLMClient(api_key="test-key", model="model-a", fallback_models=[])
+
+        with patch.object(
+            client._client, "post", side_effect=httpx.ConnectError("connection refused")
+        ):
+            with pytest.raises(GroqLLMClientError, match="connection failed"):
+                client.generate_json("sys", "user")

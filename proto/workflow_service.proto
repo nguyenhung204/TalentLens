@@ -1,0 +1,97 @@
+syntax = "proto3";
+
+package workflow_service;
+
+option go_package = "github.com/ai-interview/generated";
+
+// WorkflowService orchestrates interview workflows, handles answer submissions,
+// provides analytics, and reports workflow status.
+service WorkflowService {
+  // Initiates a new interview workflow for a given session.
+  rpc InitiateWorkflow(WorkflowInitRequest) returns (WorkflowInitResponse);
+
+  // Submits a candidate's answer for evaluation within the active workflow.
+  rpc SubmitAnswer(AnswerSubmission) returns (AnswerAcknowledgement);
+
+  // Retrieves aggregated analytics data for a specified time range.
+  rpc GetAnalytics(AnalyticsQuery) returns (AnalyticsResponse);
+
+  // Gets the current status and phase of a workflow.
+  rpc GetWorkflowStatus(WorkflowStatusRequest) returns (WorkflowStatusResponse);
+}
+
+// A single entry in the interview conversation history.
+message ConversationEntry {
+  string role = 1;  // "interviewer" or "candidate"
+  string text = 2;
+}
+
+// Request to initiate a new interview workflow.
+message WorkflowInitRequest {
+  string session_id = 1;
+  string user_id = 2;
+  string jd_id = 3;
+  string cv_id = 4;
+  string language_preference = 5;  // "en" or "vi"
+  bool has_cv = 6;
+}
+
+// Response confirming workflow initiation.
+message WorkflowInitResponse {
+  string workflow_id = 1;
+  string status = 2;  // e.g., "initiated", "running"
+}
+
+// Submission of a candidate's answer during an interview.
+message AnswerSubmission {
+  string session_id = 1;
+  string question_id = 2;
+  string answer_text = 3;
+  string answer_audio_path = 4;  // MinIO path to audio recording, if available
+}
+
+// Acknowledgement of answer submission.
+message AnswerAcknowledgement {
+  bool acknowledged = 1;
+  string next_action = 2;  // e.g., "next_question", "evaluation", "summary"
+}
+
+// Query for analytics data within a time range.
+message AnalyticsQuery {
+  string period_start = 1;  // ISO 8601 timestamp
+  string period_end = 2;    // ISO 8601 timestamp
+  Granularity granularity = 3;
+}
+
+// Time granularity for analytics aggregation.
+enum Granularity {
+  GRANULARITY_UNSPECIFIED = 0;
+  DAILY = 1;
+  WEEKLY = 2;
+  MONTHLY = 3;
+}
+
+// Aggregated analytics response.
+message AnalyticsResponse {
+  int64 total_sessions = 1;
+  int64 completed_sessions = 2;
+  double average_duration = 3;   // Average session duration in seconds
+  double average_score = 4;      // Average evaluation score (0.0 - 10.0)
+}
+
+// Request for workflow status - use either workflow_id or session_id.
+message WorkflowStatusRequest {
+  oneof identifier {
+    string workflow_id = 1;
+    string session_id = 2;
+  }
+}
+
+// Current status and phase of a workflow.
+message WorkflowStatusResponse {
+  string workflow_id = 1;      // The workflow identifier
+  string session_id = 2;      // The associated session identifier
+  string status = 3;           // e.g., "running", "completed", "failed"
+  string current_phase = 4;    // e.g., "greeting", "questioning", "evaluation", "summary"
+  int32 question_index = 5;    // Current question number (0-indexed)
+}

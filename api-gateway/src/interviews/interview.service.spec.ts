@@ -1,0 +1,275 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { NotFoundException, BadRequestException } from '@nestjs/common';
+
+// Mock the generated gRPC modules to avoid @grpc/grpc-js resolution in tests
+jest.mock('../../../generated/ts/ai_service', () => ({
+  AIServiceClient: jest.fn(),
+}));
+jest.mock('../../../generated/ts/workflow_service', () => ({
+  WorkflowServiceClient: jest.fn(),
+  Granularity: { DAILY: 0, WEEKLY: 1, MONTHLY: 2 },
+}));
+jest.mock('../grpc-client/proto-client', () => ({
+  createAIServiceClient: jest.fn(),
+}));
+
+import { InterviewService } from './interview.service';
+import { OutboxService } from '../outbox';
+import { PG_POOL } from './pg.provider';
+import { GrpcClientService } from '../grpc-client';
+
+describe('InterviewService', () => {
+  let service: InterviewService;
+  let mockPool: {
+    connect: jest.Mock;
+    query: jest.Mock;
+  };
+  let mockOutboxService: { publishEvent: jest.Mock };
+  let mockClient: {
+    query: jest.Mock;
+    release: jest.Mock;
+  };
+
+  beforeEach(async () => {
+    mockClient = {
+      query: jest.fn(),
+      release: jest.fn(),
+    };
+
+    mockPool = {
+      connect: jest.fn().mockResolvedValue(mockClient),
+      query: jest.fn(),
+    };
+
+    mockOutboxService = {
+      publishEvent: jest.fn().mockResolvedValue('event-id-123'),
+    };
+
+    const mockGrpcClientService = {
+      callSubmitAnswer: jest.fn().mockResolvedValue({ acknowledged: true, nextAction: 'next_question' }),
+      callInitiateWorkflow: jest.fn().mockResolvedValue({ workflowId: 'wf-123', status: 'initiated' }),
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        InterviewService,
+        { provide: PG_POOL, useValue: mockPool },
+        { provide: OutboxService, useValue: mockOutboxService },
+        { provide: GrpcClientService, useValue: mockGrpcClientService },
+      ],
+    }).compile();
+
+    service = module.get<InterviewService>(InterviewService);
+  });
+
+  describe('createSession', () => {
+    const userId = 'user-123';
+    const dto = {
+      job_description_id: 'jd-456',
+      cv_document_id: 'cv-789',
+      language_preference: 'en' as const,
+    };
+
+    it('should create a session when job description and CV exist', async () => {
+      const mockSession = {
+        id: 'session-001',
+        user_id: userId,
+        job_description_id: dto.job_description_id,
+        cv_document_id: dto.cv_document_id,
+        status: 'created',
+        created_at: new Date(),
+      };
+
+      // BEGIN
+      mockClient.query.mockResolvedValueOnce({});
+      // Validate job_description_id
+      mockClient.query.mockResolvedValueOnce({ rows: [{ id: dto.job_description_id }] });
+      // Validate cv_document_id
+      mockClient.query.mockResolvedValueOnce({ rows: [{ id: dto.cv_document_id }] });
+      // INSERT session
+      mockClient.query.mockResolvedValueOnce({ rows: [mockSession] });
+      // COMMIT
+      mockClient.query.mockResolvedValueOnce({});
+
+      const result = await service.createSession(userId, dto);
+
+      expect(result).toEqual(mockSession);
+      expect(mockOutboxService.publishEvent).toHaveBeenCalledWith(
+        mockClient,
+        expect.objectContaining({
+          aggregateType: 'session',
+          aggregateId: 'session-001',
+          eventType: 'session.created',
+          topic: 'session.created',
+        }),
+      );
+    });
+
+    it('should create a session without CV document', async () => {
+      const dtoNoCv = { job_description_id: 'jd-456', language_preference: 'en' as const };
+      const mockSession = {
+        id: 'session-002',
+        user_id: userId,
+        job_description_id: dtoNoCv.job_description_id,
+        cv_document_id: null,
+        status: 'created',
+        created_at: new Date(),
+      };
+
+      mockClient.query.mockResolvedValueOnce({}); // BEGIN
+      mockClient.query.mockResolvedValueOnce({ rows: [{ id: dtoNoCv.job_description_id }] }); // JD exists
+      mockClient.query.mockResolvedValueOnce({ rows: [mockSession] }); // INSERT
+      mockClient.query.mockResolvedValueOnce({}); // COMMIT
+
+      const result = await service.createSession(userId, dtoNoCv);
+
+      expect(result).toEqual(mockSession);
+    });
+
+    it('should throw NotFoundException when job description does not exist', async () => {
+      mockClient.query.mockResolvedValueOnce({}); // BEGIN
+      mockClient.query.mockResolvedValueOnce({ rows: [] }); // JD not found
+      mockClient.query.mockResolvedValueOnce({}); // ROLLBACK
+
+      await expect(service.createSession(userId, dto)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('should throw NotFoundException when CV document does not exist', async () => {
+      mockClient.query.mockResolvedValueOnce({}); // BEGIN
+      mockClient.query.mockResolvedValueOnce({ rows: [{ id: dto.job_description_id }] }); // JD exists
+      mockClient.query.mockResolvedValueOnce({ rows: [] }); // CV not found
+      mockClient.query.mockResolvedValueOnce({}); // ROLLBACK
+
+      await expect(service.createSession(userId, dto)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('should rollback on error', async () => {
+      mockClient.query.mockResolvedValueOnce({}); // BEGIN
+      mockClient.query.mockRejectedValueOnce(new Error('DB error')); // JD query fails
+
+      await expect(service.createSession(userId, dto)).rejects.toThrow('DB error');
+      expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
+      expect(mockClient.release).toHaveBeenCalled();
+    });
+  });
+
+  describe('submitAnswer', () => {
+    const userId = 'user-123';
+    const dto = {
+      session_id: 'session-001',
+      question_index: 0,
+      question_text: 'Tell me about yourself',
+      answer_text: 'I am a software engineer...',
+      answer_audio_path: 's3://bucket/audio/answer.wav',
+    };
+
+    it('should submit an answer to an active session', async () => {
+      const mockQA = {
+        id: 'qa-001',
+        session_id: dto.session_id,
+        question_index: dto.question_index,
+        question_text: dto.question_text,
+        answer_text: dto.answer_text,
+        answer_audio_path: dto.answer_audio_path,
+        score: null,
+        feedback: null,
+        created_at: new Date(),
+      };
+
+      // Verify session exists and belongs to user
+      mockPool.query.mockResolvedValueOnce({
+        rows: [{ id: dto.session_id, user_id: userId, status: 'created' }],
+      });
+      // INSERT answer
+      mockPool.query.mockResolvedValueOnce({ rows: [mockQA] });
+
+      const result = await service.submitAnswer(userId, dto);
+
+      expect(result).toEqual(mockQA);
+    });
+
+    it('should throw NotFoundException when session does not exist', async () => {
+      mockPool.query.mockResolvedValueOnce({ rows: [] });
+
+      await expect(service.submitAnswer(userId, dto)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('should throw BadRequestException when session is completed', async () => {
+      mockPool.query.mockResolvedValueOnce({
+        rows: [{ id: dto.session_id, user_id: userId, status: 'completed' }],
+      });
+
+      await expect(service.submitAnswer(userId, dto)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+  });
+
+  describe('handleSessionCompleted', () => {
+    const event = {
+      sessionId: 'session-001',
+      summary: { overall: 'Good performance' },
+      overall_score: 7.5,
+      duration_seconds: 1800,
+      scores: [
+        {
+          question_index: 0,
+          question_text: 'Tell me about yourself',
+          answer_text: 'I am a developer...',
+          score: 8.0,
+          feedback: { strengths: ['clear'], weaknesses: ['brief'] },
+        },
+      ],
+    };
+
+    it('should update session and persist scores', async () => {
+      mockClient.query.mockResolvedValueOnce({}); // BEGIN
+      mockClient.query.mockResolvedValueOnce({}); // UPDATE session
+      mockClient.query.mockResolvedValueOnce({ rowCount: 1 }); // UPDATE qa score
+      mockClient.query.mockResolvedValueOnce({}); // COMMIT
+
+      await expect(
+        service.handleSessionCompleted(event),
+      ).resolves.toBeUndefined();
+
+      // Verify session update was called
+      expect(mockClient.query).toHaveBeenCalledWith(
+        expect.stringContaining('UPDATE interview_sessions'),
+        [event.overall_score, event.duration_seconds, expect.any(String), event.sessionId],
+      );
+    });
+
+    it('should insert new QA records when no existing row matches', async () => {
+      mockClient.query.mockResolvedValueOnce({}); // BEGIN
+      mockClient.query.mockResolvedValueOnce({}); // UPDATE session
+      mockClient.query.mockResolvedValueOnce({ rowCount: 0 }); // UPDATE qa - no match
+      mockClient.query.mockResolvedValueOnce({}); // INSERT new qa
+      mockClient.query.mockResolvedValueOnce({}); // COMMIT
+
+      await expect(
+        service.handleSessionCompleted(event),
+      ).resolves.toBeUndefined();
+
+      expect(mockClient.query).toHaveBeenCalledWith(
+        expect.stringContaining('INSERT INTO interview_qa'),
+        expect.arrayContaining([event.sessionId, 0]),
+      );
+    });
+
+    it('should rollback on error', async () => {
+      mockClient.query.mockResolvedValueOnce({}); // BEGIN
+      mockClient.query.mockRejectedValueOnce(new Error('DB error'));
+
+      await expect(
+        service.handleSessionCompleted(event),
+      ).rejects.toThrow('DB error');
+      expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
+    });
+  });
+});
