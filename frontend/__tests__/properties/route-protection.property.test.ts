@@ -1,0 +1,237 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import * as fc from 'fast-check';
+import { render } from '@testing-library/react';
+import React from 'react';
+
+/**
+ * Property-based tests for navigation active state and route protection.
+ * Feature: full-frontend-platform
+ */
+
+// Navigation items as defined in the sidebar component
+const navItems = [
+  { href: '/dashboard', labelKey: 'nav.dashboard' },
+  { href: '/profile', labelKey: 'nav.profile' },
+  { href: '/cv', labelKey: 'nav.cv' },
+  { href: '/job-descriptions', labelKey: 'nav.jobDescriptions' },
+  { href: '/interview/setup', labelKey: 'nav.interview' },
+  { href: '/admin/analytics', labelKey: 'nav.analytics' },
+];
+
+// Public routes that do not require authentication
+const publicRoutes = ['/login', '/register', '/forgot-password'];
+
+// Mock next/navigation - usePathname will be controlled per test
+let mockPathname = '/dashboard';
+const mockReplace = vi.fn();
+const mockPush = vi.fn();
+
+vi.mock('next/navigation', () => ({
+  usePathname: () => mockPathname,
+  useRouter: () => ({
+    replace: mockReplace,
+    push: mockPush,
+  }),
+}));
+
+// Mock phosphor icons
+vi.mock('@phosphor-icons/react', () => ({
+  House: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
+  User: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
+  FileArrowUp: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
+  Briefcase: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
+  Microphone: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
+  ChartBar: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
+  SpinnerGap: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'spinner', ...props }),
+}));
+
+// Mock i18n
+vi.mock('@/lib/i18n', () => ({
+  useI18n: () => ({
+    locale: 'en',
+    t: (key: string) => key,
+    setLocale: vi.fn(),
+  }),
+  I18nProvider: ({ children }: { children: React.ReactNode }) => React.createElement(React.Fragment, null, children),
+}));
+
+// Mock auth store
+let mockUser: { email: string; roles: string[] } | null = { email: 'test@example.com', roles: ['admin'] };
+let mockIsAuthenticated = true;
+
+vi.mock('@/stores/auth-store', () => ({
+  useAuthStore: (selector: (s: Record<string, unknown>) => unknown) => {
+    const state = {
+      user: mockUser,
+      isAuthenticated: mockIsAuthenticated,
+      restoreSession: vi.fn(),
+    };
+    return selector(state);
+  },
+}));
+
+// Mock api-client getToken
+let mockToken: string | null = 'valid-token';
+vi.mock('@/lib/api-client', () => ({
+  getToken: () => mockToken,
+  setToken: vi.fn(),
+  setRefreshToken: vi.fn(),
+  clearTokens: vi.fn(),
+  getRefreshToken: vi.fn(),
+  apiFetch: vi.fn(),
+}));
+
+describe('Property 19: Navigation active state', () => {
+  /**
+   * Validates: Requirements 14.4
+   *
+   * For any navigation item in the sidebar menu, when the current route path
+   * matches that item's href, the item SHALL have the active visual indicator
+   * (aria-current="page"). Items whose href does not match the current route
+   * SHALL NOT have the active indicator.
+   */
+
+  beforeEach(() => {
+    mockUser = { email: 'test@example.com', roles: ['admin'] };
+    mockIsAuthenticated = true;
+    mockToken = 'valid-token';
+    mockReplace.mockReset();
+  });
+
+  it('the link matching the current route has aria-current="page", non-matching links do not', async () => {
+    const { Sidebar } = await import('@/components/sidebar');
+
+    // Generate a random nav item to test as the "active" one
+    const navItemArb = fc.constantFrom(...navItems);
+
+    fc.assert(
+      fc.property(navItemArb, (activeItem) => {
+        mockPathname = activeItem.href;
+
+        const { container, unmount } = render(React.createElement(Sidebar));
+
+        const links = container.querySelectorAll('a');
+
+        for (const link of links) {
+          const href = link.getAttribute('href');
+          if (href === activeItem.href) {
+            // The matching link should have aria-current="page"
+            expect(link.getAttribute('aria-current')).toBe('page');
+            // Should have active styling class
+            expect(link.className).toContain('bg-accent/10');
+            expect(link.className).toContain('text-accent');
+          } else {
+            // Non-matching links should NOT have aria-current
+            expect(link.getAttribute('aria-current')).toBeNull();
+            // Should NOT have active styling class
+            expect(link.className).not.toContain('bg-accent/10');
+          }
+        }
+
+        unmount();
+      }),
+      { numRuns: 100 },
+    );
+  });
+
+  it('sub-routes also activate the parent nav item (startsWith matching)', async () => {
+    const { Sidebar } = await import('@/components/sidebar');
+
+    // Generate nav items with sub-path suffixes
+    const subRouteArb = fc.tuple(
+      fc.constantFrom(...navItems),
+      fc.stringMatching(/^\/[a-z][a-z0-9-]{0,10}$/),
+    ).map(([item, suffix]) => ({
+      item,
+      subPath: item.href + suffix,
+    }));
+
+    fc.assert(
+      fc.property(subRouteArb, ({ item, subPath }) => {
+        mockPathname = subPath;
+
+        const { container, unmount } = render(React.createElement(Sidebar));
+
+        const links = container.querySelectorAll('a');
+
+        for (const link of links) {
+          const href = link.getAttribute('href');
+          if (href === item.href) {
+            // The parent link should be marked active for sub-routes
+            expect(link.getAttribute('aria-current')).toBe('page');
+            expect(link.className).toContain('bg-accent/10');
+          } else {
+            // Other links should not be active (unless pathname also matches another item's prefix)
+            const matchesOther = mockPathname === href || mockPathname.startsWith(href + '/');
+            if (!matchesOther) {
+              expect(link.getAttribute('aria-current')).toBeNull();
+            }
+          }
+        }
+
+        unmount();
+      }),
+      { numRuns: 100 },
+    );
+  });
+});
+
+describe('Property 21: Route protection redirect', () => {
+  /**
+   * Validates: Requirements 15.1
+   *
+   * For any route path that is not in the public set (`/login`, `/register`,
+   * `/forgot-password`), attempting to access that path without a valid stored
+   * token SHALL result in a redirect to `/login`.
+   */
+
+  beforeEach(() => {
+    mockReplace.mockReset();
+    mockPush.mockReset();
+    mockIsAuthenticated = false;
+    mockToken = null;
+    // Reset sessionStorage
+    sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    mockToken = 'valid-token';
+    mockIsAuthenticated = true;
+  });
+
+  it('accessing any non-public route without a token triggers redirect to /login', async () => {
+    const { AuthGuard } = await import('@/components/auth-guard');
+
+    // Generate random protected route paths that are NOT in the public set
+    const protectedPathArb = fc
+      .array(fc.stringMatching(/^[a-z][a-z0-9-]{0,10}$/), { minLength: 1, maxLength: 3 })
+      .map((segments) => '/' + segments.join('/'))
+      .filter((path) => !publicRoutes.includes(path));
+
+    fc.assert(
+      fc.property(protectedPathArb, (protectedPath) => {
+        mockReplace.mockReset();
+        mockToken = null;
+        mockIsAuthenticated = false;
+        mockPathname = protectedPath;
+
+        // Mock window.location.pathname for sessionStorage redirect target
+        Object.defineProperty(window, 'location', {
+          value: { pathname: protectedPath, href: `http://localhost${protectedPath}` },
+          writable: true,
+          configurable: true,
+        });
+
+        const { unmount } = render(
+          React.createElement(AuthGuard, null, React.createElement('div', null, 'Protected Content')),
+        );
+
+        // AuthGuard should redirect to /login when no token is present
+        expect(mockReplace).toHaveBeenCalledWith('/login');
+
+        unmount();
+      }),
+      { numRuns: 100 },
+    );
+  });
+});

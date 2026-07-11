@@ -1,0 +1,107 @@
+import { create } from 'zustand';
+import type { SessionQuestion, SessionEvaluation, TranscriptEntry } from '@/types/session';
+
+export interface InterviewSessionStore {
+  // Connection
+  connectionStatus: 'idle' | 'connecting' | 'connected' | 'buffering' | 'disconnected' | 'reconnecting';
+
+  // Session
+  sessionId: string | null;
+  phase: 'setup' | 'ready' | 'interview' | 'completed';
+
+  // Audio flow
+  flowState: 'READY' | 'WAIT';
+  isRecording: boolean;
+  isTTSPlaying: boolean;
+
+  // Questions & Evaluation
+  currentQuestion: SessionQuestion | null;
+  questions: SessionQuestion[];
+  evaluations: Map<string, SessionEvaluation>;
+  currentQuestionIndex: number;
+  totalQuestions: number | null;
+  interviewPhase: string | null;
+
+  // Transcription
+  partialTranscript: string;
+  transcriptHistory: TranscriptEntry[];
+
+  // Actions
+  setConnectionStatus: (status: InterviewSessionStore['connectionStatus']) => void;
+  setFlowState: (state: 'READY' | 'WAIT') => void;
+  addQuestion: (question: SessionQuestion) => void;
+  addEvaluation: (questionId: string, evaluation: SessionEvaluation) => void;
+  setPartialTranscript: (text: string) => void;
+  addFinalTranscript: (text: string) => void;
+  setRecording: (recording: boolean) => void;
+  setTTSPlaying: (playing: boolean) => void;
+  completeSession: () => void;
+  reset: () => void;
+}
+
+const initialState = {
+  // Connection
+  connectionStatus: 'idle' as const,
+
+  // Session
+  sessionId: null,
+  phase: 'setup' as const,
+
+  // Audio flow
+  flowState: 'WAIT' as const,
+  isRecording: false,
+  isTTSPlaying: false,
+
+  // Questions & Evaluation
+  currentQuestion: null,
+  questions: [] as SessionQuestion[],
+  evaluations: new Map<string, SessionEvaluation>(),
+  currentQuestionIndex: 0,
+  totalQuestions: null,
+  interviewPhase: null,
+
+  // Transcription
+  partialTranscript: '',
+  transcriptHistory: [] as TranscriptEntry[],
+};
+
+export const useInterviewSessionStore = create<InterviewSessionStore>((set) => ({
+  ...initialState,
+
+  setConnectionStatus: (status) => set({ connectionStatus: status }),
+
+  setFlowState: (state) => set({ flowState: state }),
+
+  addQuestion: (question) =>
+    set((prev) => ({
+      questions: [...prev.questions, question],
+      currentQuestion: question,
+      currentQuestionIndex: prev.currentQuestionIndex + 1,
+    })),
+
+  addEvaluation: (questionId, evaluation) =>
+    set((prev) => {
+      const next = new Map(prev.evaluations);
+      next.set(questionId, evaluation);
+      return { evaluations: next };
+    }),
+
+  setPartialTranscript: (text) => set({ partialTranscript: text }),
+
+  addFinalTranscript: (text) =>
+    set((prev) => ({
+      partialTranscript: '',
+      transcriptHistory: [
+        ...prev.transcriptHistory,
+        { text, timestamp: Date.now(), isFinal: true },
+      ],
+    })),
+
+  setRecording: (recording) => set({ isRecording: recording }),
+
+  setTTSPlaying: (playing) => set({ isTTSPlaying: playing }),
+
+  completeSession: () => set({ phase: 'completed' }),
+
+  reset: () => set({ ...initialState, evaluations: new Map<string, SessionEvaluation>() }),
+}));

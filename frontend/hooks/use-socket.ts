@@ -1,0 +1,108 @@
+'use client';
+
+import { useEffect, useRef, useCallback } from 'react';
+import { io, Socket } from 'socket.io-client';
+import { useInterviewSessionStore } from '@/stores/interview-session-store';
+import type { StreamStatusPayload } from '@/types/ws-events';
+
+// Exponential backoff with jitter
+const INITIAL_DELAY = 1000; // 1 second
+const MAX_DELAY = 30000; // 30 seconds
+const JITTER_FACTOR = 0.3;
+
+/**
+ * Compute reconnection delay with exponential backoff and bounded jitter.
+ * Exported for property testing.
+ */
+export function getReconnectDelay(attempt: number): number {
+  const delay = Math.min(INITIAL_DELAY * Math.pow(2, attempt), MAX_DELAY);
+  const jitter = delay * JITTER_FACTOR * Math.random();
+  return delay + jitter;
+}
+
+interface UseSocketOptions {
+  token: string;
+  sessionId: string;
+}
+
+interface UseSocketReturn {
+  emit: (event: string, ...args: unknown[]) => void;
+  on: (event: string, handler: (...args: unknown[]) => void) => void;
+  off: (event: string, handler: (...args: unknown[]) => void) => void;
+}
+
+/**
+ * Manages the Socket.IO connection lifecycle for the interview session.
+ * Connects to the API Gateway `/interview` namespace with JWT auth,
+ * handles reconnection with exponential backoff, and updates the
+ * Zustand store with connection status changes.
+ */
+export function useSocket({ token, sessionId }: UseSocketOptions): UseSocketReturn {
+  const socketRef = useRef<Socket | null>(null);
+  const setConnectionStatus = useInterviewSessionStore(
+    (state) => state.setConnectionStatus
+  );
+
+  useEffect(() => {
+    const socket = io('http://localhost:3000/interview', {
+      auth: { token },
+      reconnection: true,
+      reconnectionDelay: INITIAL_DELAY,
+      reconnectionDelayMax: MAX_DELAY,
+      randomizationFactor: JITTER_FACTOR,
+      transports: ['websocket'],
+    });
+
+    socketRef.current = socket;
+
+    // Connection established
+    socket.on('connect', () => {
+      setConnectionStatus('connected');
+      // Emit session:join on initial connect and reconnections
+      socket.emit('session:join', { sessionId });
+    });
+
+    // Disconnected
+    socket.on('disconnect', () => {
+      setConnectionStatus('disconnected');
+    });
+
+    // Reconnect attempt in progress
+    socket.io.on('reconnect_attempt', () => {
+      setConnectionStatus('reconnecting');
+    });
+
+    // Reconnect success — re-emit session:join to restore context
+    socket.io.on('reconnect', () => {
+      setConnectionStatus('connected');
+      socket.emit('session:join', { sessionId });
+    });
+
+    // Handle stream:status events from the server
+    socket.on('stream:status', (payload: StreamStatusPayload) => {
+      setConnectionStatus(payload.status);
+    });
+
+    // Cleanup on unmount
+    return () => {
+      socket.removeAllListeners();
+      socket.io.removeAllListeners();
+      socket.disconnect();
+      socketRef.current = null;
+    };
+  }, [token, sessionId, setConnectionStatus]);
+
+  const emit = useCallback((event: string, ...args: unknown[]) => {
+    socketRef.current?.emit(event, ...args);
+  }, []);
+
+  const on = useCallback((event: string, handler: (...args: unknown[]) => void) => {
+    socketRef.current?.on(event, handler);
+  }, []);
+
+  const off = useCallback((event: string, handler: (...args: unknown[]) => void) => {
+    socketRef.current?.off(event, handler);
+  }, []);
+
+  return { emit, on, off };
+}
