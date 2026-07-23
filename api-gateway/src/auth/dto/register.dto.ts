@@ -1,10 +1,29 @@
-import { IsEmail, IsString, MinLength } from 'class-validator';
+import {
+  IsEmail,
+  IsIn,
+  IsNotEmpty,
+  IsString,
+  MinLength,
+  ValidateIf,
+} from 'class-validator';
 
 export class RegisterDto {
   @IsEmail()
-  email: string;
+  email!: string;
 
   @IsString()
-  @MinLength(6)
-  password: string;
+  @MinLength(8)
+  password!: string;
+
+  @IsIn(['candidate', 'hr'])
+  account_type!: 'candidate' | 'hr';
+
+  @IsString()
+  @IsNotEmpty()
+  full_name!: string;
+
+  @ValidateIf((dto: RegisterDto) => dto.account_type === 'hr')
+  @IsString()
+  @IsNotEmpty()
+  company_name?: string;
 }

@@ -12,7 +12,7 @@ export class AuthController {
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
   async register(@Body() registerDto: RegisterDto): Promise<AuthTokens> {
-    return this.authService.register(registerDto.email, registerDto.password);
+    return this.authService.register(registerDto);
   }
 
   @Public()
@@ -25,9 +25,7 @@ export class AuthController {
   @Public()
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
-  async refresh(
-    @Body() refreshTokenDto: RefreshTokenDto,
-  ): Promise<AuthTokens> {
+  async refresh(@Body() refreshTokenDto: RefreshTokenDto): Promise<AuthTokens> {
     return this.authService.refreshAccessToken(refreshTokenDto.refreshToken);
   }
 }

@@ -46,12 +46,13 @@ export class JwtService {
     );
   }
 
-  sign(payload: JwtPayload): string {
+  sign(payload: JwtPayload, expirySeconds?: number): string {
     const now = Math.floor(Date.now() / 1000);
+    const ttl = expirySeconds ?? this.accessExpirySeconds;
     const tokenPayload = {
       ...payload,
       iat: now,
-      exp: now + this.accessExpirySeconds,
+      exp: now + ttl,
     };
 
     const header = { alg: this.algorithm, typ: 'JWT' };
