@@ -1,9 +1,24 @@
+# Applies to builds whose context is the repo root
+# (ai-service and api-gateway also have per-Dockerfile ignore files).
 **/node_modules
 !generated/ts/node_modules
 **/.next
 **/.hypothesis
 **/__pycache__
 **/.git
+**/.venv
+**/venv
 **/*.pyc
+**/coverage
+**/htmlcov
 api-gateway/dist
 frontend/.next
+
+# Large local artifacts that must never enter a build context
+ai-service/artifacts
+ai-service/src/**/*.jsonl
+data/
+docs/
+*.pdf
+.env
+.env.*

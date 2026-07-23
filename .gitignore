@@ -19,6 +19,7 @@ venv/
 # IDE
 .idea/
 .vscode/
+.cursor/
 *.swp
 *.swo
 
@@ -38,3 +39,25 @@ htmlcov/
 
 # Docker
 *.log
+
+# Debug / introspection artifacts
+_introspect_out.txt
+*_logs.txt
+
+# Fine-tune artifacts (LoRA checkpoints)
+ai-service/artifacts/
+
+# Piper TTS voice models (lazy-downloaded into bind-mounted volume)
+data/piper_voices/**
+!data/piper_voices/.gitkeep
+data/huggingface/**
+!data/huggingface/.gitkeep
+
+# Next.js
+.next/
+out/
+
+# Real CV / PII samples — never commit
+*.pdf
+!docs/**/*.pdf
+!frontend/public/**/*.pdf
