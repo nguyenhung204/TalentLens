@@ -13,7 +13,6 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
-  ChannelCredentials,
   ClientDuplexStream,
   ClientReadableStream,
   ClientWritableStream,
@@ -22,7 +21,6 @@ import {
   status as GrpcStatus,
 } from '@grpc/grpc-js';
 import {
-  AIServiceClient,
   type QuestionRequest,
   type QuestionResponse,
   type EvaluationRequest,
@@ -34,17 +32,18 @@ import {
   type SessionSummaryResponse,
 } from '../../../generated/ts/ai_service';
 import {
-  WorkflowServiceClient,
   type WorkflowInitRequest,
   type WorkflowInitResponse,
   type AnswerSubmission,
   type AnswerAcknowledgement,
+  type CandidateEventRequest,
+  type CandidateEventAck,
   type AnalyticsQuery,
   type AnalyticsResponse,
   type WorkflowStatusRequest,
   type WorkflowStatusResponse,
 } from '../../../generated/ts/workflow_service';
-import { createAIServiceClient } from './proto-client';
+import { createAIServiceClient, createWorkflowServiceClient } from './proto-client';
 import { injectTraceContextToGrpcMetadata } from '../tracing-utils';
 import { CircuitBreaker, CircuitState } from './circuit-breaker';
 import {
@@ -70,8 +69,7 @@ export class GrpcClientService implements OnModuleDestroy {
   private readonly logger = new Logger(GrpcClientService.name);
 
   private aiClient: any = null;
-  private workflowClient: InstanceType<typeof WorkflowServiceClient> | null =
-    null;
+  private workflowClient: any = null;
 
   private readonly aiCircuitBreaker: CircuitBreaker;
   private readonly workflowCircuitBreaker: CircuitBreaker;
@@ -159,7 +157,8 @@ export class GrpcClientService implements OnModuleDestroy {
 
     // Set deadline via metadata call options
     metadata.set('deadline', deadline.toISOString());
-    const stream = client.generateTTS(request, metadata);
+    // proto-loader camelCases GenerateTTS → generateTts (same rule as StreamAudio → streamAudio)
+    const stream = client.generateTts(request, metadata);
 
     return stream;
   }
@@ -206,6 +205,22 @@ export class GrpcClientService implements OnModuleDestroy {
     return this.unaryCallWithRetry(
       'workflow',
       'submitAnswer',
+      request,
+      options,
+    );
+  }
+
+  /**
+   * Unary call to Workflow Service: NotifyCandidateEvent
+   * Signals the Temporal workflow that the candidate joined or is ready.
+   */
+  async callNotifyCandidateEvent(
+    request: CandidateEventRequest,
+    options?: GrpcCallOptions,
+  ): Promise<CandidateEventAck> {
+    return this.unaryCallWithRetry(
+      'workflow',
+      'notifyCandidateEvent',
       request,
       options,
     );
@@ -271,15 +286,12 @@ export class GrpcClientService implements OnModuleDestroy {
     return this.aiClient;
   }
 
-  private getWorkflowClient(): InstanceType<typeof WorkflowServiceClient> {
+  private getWorkflowClient(): any {
     if (!this.workflowClient) {
       this.logger.log(
         `Creating gRPC channel to Workflow Service at ${this.workflowServiceUrl}`,
       );
-      this.workflowClient = new WorkflowServiceClient(
-        this.workflowServiceUrl,
-        ChannelCredentials.createInsecure(),
-      );
+      this.workflowClient = createWorkflowServiceClient(this.workflowServiceUrl);
     }
     return this.workflowClient;
   }

@@ -17,6 +17,13 @@ import { GrpcClientModule } from './grpc-client/grpc-client.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { CvAnalysisModule } from './cv-analysis/cv-analysis.module';
 import { KafkaModule } from './kafka';
+import { OrganizationsModule } from './organizations/organizations.module';
+import { CampaignsModule } from './campaigns/campaigns.module';
+import { QuestionBankModule } from './question-bank/question-bank.module';
+import { InvitesModule } from './invites/invites.module';
+import { ConsentsModule } from './consents/consents.module';
+import { MediaModule } from './media/media.module';
+import { RetentionModule } from './retention/retention.module';
 
 @Module({
   imports: [
@@ -36,6 +43,13 @@ import { KafkaModule } from './kafka';
     GrpcClientModule,
     AnalyticsModule,
     CvAnalysisModule,
+    OrganizationsModule,
+    CampaignsModule,
+    QuestionBankModule,
+    InvitesModule,
+    ConsentsModule,
+    MediaModule,
+    RetentionModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -1,8 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { FileService } from './file.service';
 import { PG_POOL } from './pg.provider';
-import { MINIO_CLIENT } from './minio.provider';
+import { MINIO_CLIENT, MINIO_PRESIGN_CLIENT } from './minio.provider';
 
 describe('FileService', () => {
   let service: FileService;
@@ -33,6 +34,17 @@ describe('FileService', () => {
         FileService,
         { provide: PG_POOL, useValue: mockPool },
         { provide: MINIO_CLIENT, useValue: mockMinioClient },
+        { provide: MINIO_PRESIGN_CLIENT, useValue: mockMinioClient },
+        {
+          provide: ConfigService,
+          useValue: {
+            get: (key: string) => {
+              if (key === 'MINIO_PUBLIC_HOST') return 'localhost';
+              if (key === 'MINIO_PORT') return '9000';
+              return undefined;
+            },
+          },
+        },
       ],
     }).compile();
 
@@ -76,13 +88,16 @@ describe('FileService', () => {
   describe('generateUploadUrl', () => {
     it('should return presigned URL with file ID and path', async () => {
       const userId = '123e4567-e89b-12d3-a456-426614174000';
-      const expectedUrl = 'http://minio:9000/interview-platform/presigned-url';
 
-      mockMinioClient.presignedPutObject.mockResolvedValue(expectedUrl);
+      mockMinioClient.presignedPutObject.mockResolvedValue(
+        'http://minio:9000/interview-platform/presigned-url',
+      );
 
       const result = await service.generateUploadUrl(userId);
 
-      expect(result.upload_url).toBe(expectedUrl);
+      expect(result.upload_url).toBe(
+        'http://localhost:9000/interview-platform/presigned-url',
+      );
       expect(result.file_id).toBeDefined();
       expect(result.minio_path).toContain('s3://interview-platform/users/');
       expect(result.minio_path).toContain(userId);
@@ -125,7 +140,7 @@ describe('FileService', () => {
 
       const result = await service.generateDownloadUrl(userId, fileId);
 
-      expect(result.download_url).toBe(expectedUrl);
+      expect(result.download_url).toBe('http://localhost:9000/download-url');
       expect(result.file_id).toBe(fileId);
       expect(result.expires_in_seconds).toBe(900);
     });

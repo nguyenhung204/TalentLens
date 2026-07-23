@@ -10,7 +10,7 @@ jest.mock('../../../generated/ts/ai_service', () => {
     generateQuestion: jest.fn(),
     evaluateAnswer: jest.fn(),
     streamAudio: jest.fn(),
-    generateTTS: jest.fn(),
+    generateTts: jest.fn(),
     generateSessionSummary: jest.fn(),
     close: jest.fn(),
   }));
