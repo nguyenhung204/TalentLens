@@ -54,7 +54,6 @@ def create_registry() -> ServiceRegistry:
         minio_secret_key=minio_secret_key,
         minio_bucket=minio_bucket,
         kafka_brokers=os.environ.get("KAFKA_BROKERS", "kafka:9092"),
-        ollama_url=os.environ.get("OLLAMA_URL", "http://ollama:11434"),
     )
 
     # Initialize MinIO client
@@ -71,10 +70,7 @@ def create_registry() -> ServiceRegistry:
     registry.register("cv_extractor_service", cv_extractor)
 
     # Initialize JD Analyzer Service
-    jd_analyzer = JDAnalyzerService(
-        ollama_url=registry.get_config("ollama_url"),
-        model=os.environ.get("OLLAMA_MODEL", "llama3.2"),
-    )
+    jd_analyzer = JDAnalyzerService()
     registry.register("jd_analyzer_service", jd_analyzer)
 
     # Initialize Flow Controller for backpressure signaling
@@ -99,10 +95,9 @@ def create_registry() -> ServiceRegistry:
     # Initialize LLM Service
     from interview.llm_service import LLMService
 
-    llm_service = LLMService(
-        ollama_url=registry.get_config("ollama_url"),
-        model=os.environ.get("OLLAMA_MODEL", "llama3.2"),
-    )
+    # Interview generation uses Groq Cloud (GROQ_API_KEY) with the free-model
+    # fallback chain in GroqLLMClient. No local Ollama dependency.
+    llm_service = LLMService()
     registry.register("llm_service", llm_service)
 
     # Initialize Audio Assembler Service
@@ -129,25 +124,51 @@ def create_registry() -> ServiceRegistry:
         engine: StubTranscriptionEngine | WhisperTranscriptionEngine = StubTranscriptionEngine()
     else:
         engine = WhisperTranscriptionEngine(model_name=whisper_model)
+        # Load Whisper after registration so gRPC health can pass while HF/CUDA work.
 
     transcription_service = TranscriptionService(engine=engine)
     registry.register("transcription_service", transcription_service)
+    if isinstance(engine, WhisperTranscriptionEngine):
+        engine.preload_async()
 
-    # Initialize CV Analysis Service
+    # Warm MiniLM embeddings in the background so the first CV analysis does
+    # not block on Hugging Face / SentenceTransformer load.
+    def _preload_rag() -> None:
+        try:
+            from cv_analysis.rag.knowledge_store import preload_embeddings
+
+            preload_embeddings()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("RAG embedding preload skipped: %s", exc)
+
+    threading.Thread(target=_preload_rag, name="embeddings-preload", daemon=True).start()
+
+    # Initialize CV Analysis Service (hybrid: Groq or local fine-tuned LLM)
     from cv_analysis.config import CVAnalysisConfig
-    from cv_analysis.groq_client import GroqLLMClient
+    from cv_analysis.llm_provider import create_llm_client
     from cv_analysis.repository import AnalysisRepository
     from cv_analysis.service import CVAnalysisService
 
     groq_api_key = os.environ.get("GROQ_API_KEY", "")
-    cv_analysis_config = CVAnalysisConfig(groq_api_key=groq_api_key)
+    cv_analysis_config = CVAnalysisConfig(
+        groq_api_key=groq_api_key,
+        llm_provider=os.environ.get("LLM_PROVIDER", "groq"),
+        local_ft_base_url=os.environ.get(
+            "LOCAL_FT_BASE_URL", "http://host.docker.internal:8000/v1"
+        ),
+        local_ft_model=os.environ.get("LOCAL_FT_MODEL", "cv-evaluator-lora"),
+        groq_model=os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b"),
+    )
 
-    groq_client = GroqLLMClient(
-        api_key=groq_api_key,
-        model=cv_analysis_config.groq_model,
-        base_url=cv_analysis_config.groq_base_url,
+    groq_client = create_llm_client(
+        provider=cv_analysis_config.llm_provider,
+        groq_api_key=groq_api_key,
+        groq_model=cv_analysis_config.groq_model,
+        groq_base_url=cv_analysis_config.groq_base_url,
+        groq_fallback_models=cv_analysis_config.groq_fallback_models,
         timeout=cv_analysis_config.llm_timeout_seconds,
-        fallback_models=cv_analysis_config.groq_fallback_models,
+        local_ft_base_url=cv_analysis_config.local_ft_base_url,
+        local_ft_model=cv_analysis_config.local_ft_model,
     )
 
     analysis_repository = AnalysisRepository()

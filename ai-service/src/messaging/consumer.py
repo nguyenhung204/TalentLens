@@ -454,14 +454,30 @@ class AIKafkaConsumer:
                     "userId": user_id,
                     "fileId": file_id,
                     "analysisConfidence": result.analysis_confidence,
-                    "atsScore": result.ats_compatibility.overall_score,
+                    "hireRecommendation": (
+                        result.hr_briefing.hire_recommendation
+                        if result.hr_briefing
+                        else "interview"
+                    ),
+                    "riskFlagCount": (
+                        len(result.hr_briefing.risk_flags) if result.hr_briefing else 0
+                    ),
+                    "probeCount": (
+                        len(result.hr_briefing.interview_probes)
+                        if result.hr_briefing
+                        else 0
+                    ),
                     "jobMatchScore": (
                         result.job_match_report.overall_job_match_score
                         if result.job_match_report
                         else None
                     ),
-                    "weaknessCount": len(result.weakness_report),
-                    "suggestionCount": len(result.improvement_suggestions),
+                    "fitScore": (
+                        result.hr_briefing.fit_score if result.hr_briefing else None
+                    ),
+                    "jdWeaknessCount": (
+                        len(result.hr_briefing.jd_weaknesses) if result.hr_briefing else 0
+                    ),
                     "analysisDurationMs": result.analysis_duration_ms,
                 },
                 key=file_id,
@@ -472,9 +488,11 @@ class AIKafkaConsumer:
     def _handle_jd_match_requested(self, payload: dict[str, Any], event_id: str) -> None:
         """Handle a cv.jd_match.requested event.
 
-        Supports two modes:
-        - by_title: Match CV against a target role + level
+        Supports pasted-JD matching only:
         - by_jd_text: Match CV against actual JD text
+
+        The by_title mode (match-CV-by-position) has been removed — requests
+        for it are rejected with a clear cv.jd_match.failed event.
 
         Args:
             payload: Event payload with userId, fileId, mode, and mode-specific fields.
@@ -529,14 +547,11 @@ class AIKafkaConsumer:
 
             structured_data = row[0]
             if isinstance(structured_data, str):
-                import json
-
                 structured_data = json.loads(structured_data)
 
             # Route to the appropriate analysis mode
             from dataclasses import asdict
 
-            from cv_analysis.groq_client import GroqLLMClient
             from cv_analysis.service_v2 import CVAnalysisServiceV2
 
             # Reuse the existing groq client from cv_analysis_service
@@ -544,11 +559,22 @@ class AIKafkaConsumer:
             v2_service = CVAnalysisServiceV2(groq_client)
 
             if mode == "by_title":
-                target_role = payload.get("targetRole", "Software Engineer")
-                years_experience = payload.get("yearsExperience", 3)
-                result = v2_service.analyze_by_title_sync(
-                    structured_data, target_role, years_experience, language
+                logger.error(
+                    f"cv.jd_match.requested mode 'by_title' is no longer supported "
+                    f"(fileId={file_id}) — use 'by_jd_text' with pasted JD text"
                 )
+                if self._kafka_producer:
+                    self._kafka_producer.publish(
+                        topic="cv.jd_match.failed",
+                        payload={
+                            "userId": user_id,
+                            "fileId": file_id,
+                            "mode": mode,
+                            "error": "Mode 'by_title' has been removed — pass mode 'by_jd_text' with jdText.",
+                        },
+                        key=file_id,
+                    )
+                return
             elif mode == "by_jd_text":
                 jd_text = payload.get("jdText", "")
                 if not jd_text:
@@ -595,7 +621,7 @@ class AIKafkaConsumer:
 
             logger.info(
                 f"JD match completed: userId={user_id}, fileId={file_id}, "
-                f"mode={mode}, score={result.overall_match_score}"
+                f"mode={mode}, score={result.overall_score.score}"
             )
 
         except Exception as e:

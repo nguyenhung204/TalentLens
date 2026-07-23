@@ -757,11 +757,14 @@ class TestAIKafkaConsumerCVAnalysis:
         # Build a mock AnalysisResult with required fields
         result = MagicMock()
         result.analysis_confidence = 0.85
-        result.ats_compatibility.overall_score = 72
+        result.hr_briefing = MagicMock()
+        result.hr_briefing.hire_recommendation = "interview"
+        result.hr_briefing.fit_score = 72
+        result.hr_briefing.risk_flags = [MagicMock(), MagicMock(), MagicMock()]  # 3 risk flags
+        result.hr_briefing.interview_probes = [MagicMock(), MagicMock()]  # 2 probes
+        result.hr_briefing.jd_weaknesses = [MagicMock()]  # 1 jd weakness
         result.job_match_report = MagicMock()
         result.job_match_report.overall_job_match_score = 65
-        result.weakness_report = [MagicMock(), MagicMock(), MagicMock()]  # 3 weaknesses
-        result.improvement_suggestions = [MagicMock(), MagicMock()]  # 2 suggestions
         result.analysis_duration_ms = 1234
         mock.analyze_sync.return_value = result
         return mock
@@ -802,10 +805,12 @@ class TestAIKafkaConsumerCVAnalysis:
         assert payload["userId"] == "user-1"
         assert payload["fileId"] == "file-1"
         assert payload["analysisConfidence"] == 0.85
-        assert payload["atsScore"] == 72
+        assert payload["hireRecommendation"] == "interview"
+        assert payload["fitScore"] == 72
         assert payload["jobMatchScore"] == 65
-        assert payload["weaknessCount"] == 3
-        assert payload["suggestionCount"] == 2
+        assert payload["riskFlagCount"] == 3
+        assert payload["probeCount"] == 2
+        assert payload["jdWeaknessCount"] == 1
         assert payload["analysisDurationMs"] == 1234
 
     def test_cv_processed_publishes_null_job_match_when_no_jd(

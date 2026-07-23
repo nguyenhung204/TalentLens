@@ -31,6 +31,7 @@ METADATA_LANGUAGE_PREFERENCE = "x-language-preference"
 METADATA_INTERVIEW_PHASE = "x-interview-phase"
 METADATA_HAS_CV = "x-has-cv"
 METADATA_CONVERSATION_HISTORY = "x-conversation-history"
+METADATA_STT_HOTWORDS = "x-stt-hotwords"
 
 # Default values when metadata is not provided
 DEFAULT_LANGUAGE_PREFERENCE = "en"
@@ -136,7 +137,8 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
         """
         logger.info(
             f"GenerateQuestion called: session_id={request.session_id}, "
-            f"question_index={request.question_index}"
+            f"question_index={request.question_index}, "
+            f"is_greeting={getattr(request, 'is_greeting', False)}"
         )
 
         # Extract bilingual flow metadata from gRPC headers
@@ -145,6 +147,30 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
         interview_phase = metadata["interview_phase"]
         has_cv = metadata["has_cv"]
         conversation_history = metadata["conversation_history"]
+
+        llm_service = self._registry.llm_service
+
+        # Greeting turn: skip flow manager / technical question generation
+        if getattr(request, "is_greeting", False):
+            if llm_service is not None:
+                return llm_service.generate_greeting(
+                    request,
+                    language_preference=language_preference,
+                )
+            fallback = (
+                "Xin chào và chào mừng bạn đến buổi phỏng vấn trên TalentLens. "
+                "Tôi là AI Proctor. Khi bạn sẵn sàng, hãy nhấn nút Tôi đã sẵn sàng."
+                if language_preference == "vi"
+                else
+                "Hello, and welcome to your TalentLens interview. "
+                "I'm your AI Proctor. When you're ready, please click I'm ready."
+            )
+            return pb2.QuestionResponse(
+                question_id=str(uuid.uuid4()),
+                question_text=fallback,
+                topic="greeting",
+                difficulty_level="none",
+            )
 
         # Use InterviewFlowManager to determine/confirm the appropriate phase
         determined_phase = self._flow_manager.determine_phase(
@@ -160,7 +186,6 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
             f"has_cv={has_cv}, history_len={len(conversation_history)}"
         )
 
-        llm_service = self._registry.llm_service
         if llm_service is not None:
             return llm_service.generate_question(
                 request,
@@ -216,6 +241,38 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
             follow_up_suggestion="Can you elaborate on the technical challenges you faced?",
         )
 
+    def RouteNextTurn(
+        self,
+        request: pb2.RouteNextTurnRequest,
+        context: grpc.ServicerContext,
+    ) -> pb2.RouteNextTurnResponse:
+        """Live HR router: encourage | clarify | next (no scoring)."""
+        logger.info(
+            "RouteNextTurn called: session_id=%s language=%s answer_len=%d "
+            "encourage=%d clarify=%d",
+            request.session_id,
+            request.language_preference,
+            len(request.answer_text or ""),
+            request.encourage_count,
+            request.clarify_count,
+        )
+        llm_service = self._registry.llm_service
+        if llm_service is not None:
+            return llm_service.route_next_turn(request)
+
+        lang = (
+            request.language_preference
+            if request.language_preference in ("en", "vi")
+            else "en"
+        )
+        from interview.llm_service import ROUTE_FALLBACK_SPOKEN
+
+        return pb2.RouteNextTurnResponse(
+            action="next",
+            spoken_text=ROUTE_FALLBACK_SPOKEN[lang],
+            reason="stub_no_llm",
+        )
+
     def StreamAudio(
         self,
         request_iterator: Iterator[pb2.AudioChunk],
@@ -223,46 +280,121 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
     ) -> Iterator[pb2.AudioResult]:
         """Bidirectional streaming for real-time audio processing.
 
-        Accepts audio chunks, returns transcription results, flow control signals,
-        and audio assembly results. Delegates to TranscriptionService, FlowController,
-        and AudioAssemblerService when available.
+        Wires TranscriptionService (streaming STT) + FlowController + AudioAssembler.
+        Emits READY first for low perceived latency, then partial/final transcripts.
         """
-        logger.info("StreamAudio stream opened")
+        # Session language preference forces the STT language; without it the
+        # engine falls back to constrained auto-detection (vi/en).
+        language_hint = _extract_metadata_value(context, METADATA_LANGUAGE_PREFERENCE)
+        hotwords_raw = _extract_metadata_value(context, METADATA_STT_HOTWORDS) or ""
+        hotwords = [part.strip() for part in hotwords_raw.split(",") if part.strip()]
+        logger.info(
+            "StreamAudio stream opened (language=%s hotwords=%s)",
+            language_hint,
+            hotwords,
+        )
 
         transcription_service = self._registry.transcription_service
         flow_controller = self._registry.flow_controller
+        audio_assembler = self._registry.audio_assembler_service
 
-        if transcription_service is not None:
-            yield from transcription_service.process_stream(request_iterator, context)
+        if transcription_service is None:
+            yield from self._stream_audio_stub(request_iterator, context)
             return
 
-        # Stub implementation: echo back a transcription result for each chunk
-        for chunk in request_iterator:
-            if context.is_active():
-                # Send a READY flow control signal
+        # Low-latency: tell client it is safe to stream immediately
+        yield pb2.AudioResult(
+            flow_control=pb2.FlowControlSignal(signal=pb2.READY),
+        )
+
+        assembly_state = None
+
+        def _wrapped_chunks():
+            nonlocal assembly_state
+            for chunk in request_iterator:
+                if not context.is_active():
+                    break
+
+                if audio_assembler is not None and chunk.session_id:
+                    try:
+                        if assembly_state is None:
+                            assembly_state = audio_assembler.begin_assembly(
+                                session_id=chunk.session_id,
+                                question_id=f"q-{chunk.sequence_number}",
+                                user_id="stream",
+                            )
+                        if chunk.data:
+                            assembly_state = audio_assembler.append_chunk(
+                                assembly_state, chunk.data
+                            )
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning(f"Audio assembly error: {exc}")
+
+                if flow_controller is not None:
+                    try:
+                        # Prefer READY; WAIT only if controller exposes backpressure
+                        should_wait = False
+                        if hasattr(flow_controller, "should_wait"):
+                            should_wait = bool(flow_controller.should_wait())
+                        if should_wait:
+                            # Caller yields WAIT outside via side channel — skip here
+                            pass
+                    except Exception:  # noqa: BLE001
+                        pass
+
+                yield chunk
+
+        yield from transcription_service.process_stream(
+            _wrapped_chunks(),
+            context,
+            language_hint=language_hint,
+            hotwords=hotwords,
+        )
+
+        if audio_assembler is not None and assembly_state is not None:
+            try:
+                result = audio_assembler.finish_assembly(assembly_state)
                 yield pb2.AudioResult(
-                    flow_control=pb2.FlowControlSignal(
-                        signal=pb2.READY,
+                    assembly=pb2.AudioAssemblyResult(
+                        session_id=result.session_id,
+                        question_id=result.question_id,
+                        minio_path=result.minio_path or "",
+                        duration_ms=int(getattr(result, "duration_ms", 0) or 0),
+                        file_size_bytes=int(
+                            getattr(result, "file_size_bytes", 0) or 0
+                        ),
                     )
                 )
-
-                # Send a placeholder transcription for each chunk received
-                if chunk.is_final:
-                    yield pb2.AudioResult(
-                        transcription=pb2.TranscriptionResult(
-                            text="[Transcription placeholder - audio processing not yet implemented]",
-                            is_final=True,
-                        )
-                    )
-                else:
-                    yield pb2.AudioResult(
-                        transcription=pb2.TranscriptionResult(
-                            text="[partial]...",
-                            is_final=False,
-                        )
-                    )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"Audio assembly finalize failed: {exc}")
 
         logger.info("StreamAudio stream closed")
+
+    def _stream_audio_stub(
+        self,
+        request_iterator: Iterator[pb2.AudioChunk],
+        context: grpc.ServicerContext,
+    ) -> Iterator[pb2.AudioResult]:
+        for chunk in request_iterator:
+            if not context.is_active():
+                break
+            yield pb2.AudioResult(
+                flow_control=pb2.FlowControlSignal(signal=pb2.READY),
+            )
+            if chunk.is_final:
+                yield pb2.AudioResult(
+                    transcription=pb2.TranscriptionResult(
+                        text="[Transcription unavailable — engine missing]",
+                        is_final=True,
+                    )
+                )
+            else:
+                yield pb2.AudioResult(
+                    transcription=pb2.TranscriptionResult(
+                        text="[partial]...",
+                        is_final=False,
+                    )
+                )
 
     def GenerateTTS(
         self,
@@ -280,16 +412,21 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
 
         tts_service = self._registry.tts_service
         if tts_service is not None:
-            yield from tts_service.generate(request)
-            return
+            try:
+                yield from tts_service.generate(request)
+                return
+            except Exception as exc:  # noqa: BLE001
+                # Fail closed — clients should fall back to text-first UI
+                logger.warning(f"TTS unavailable: {exc}")
+                context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
+                context.set_details("TTS disabled or unavailable")
+                return
 
-        # Stub: return a single empty audio chunk as placeholder
-        yield pb2.AudioChunk(
-            data=b"\x00" * 1024,  # 1KB of silence as placeholder
-            session_id=request.session_id,
-            sequence_number=0,
-            is_final=True,
-        )
+        context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
+        context.set_details("TTS service not registered")
+        return
+
+        # unreachable: previous stubs removed (no fake Kokoro audio)
 
     def GenerateSessionSummary(
         self,
