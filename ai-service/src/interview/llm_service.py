@@ -1,6 +1,6 @@
 """LLMService - LLM-based question generation, answer evaluation, and session summary.
 
-Uses the Ollama HTTP API for LLM inference to:
+Uses the Groq Cloud API with a free-tier model fallback chain to:
 - Generate contextually relevant interview questions based on job description + CV data
 - Evaluate candidate answers with structured feedback (score, strengths, weaknesses, improvements)
 - Generate session summaries with overall performance ratings
@@ -22,17 +22,227 @@ Requirements validated: 4.5, 4.8, 14.1, 14.2, 14.3, 14.4, 2.4, 2.5, 2.6, 5.1, 5.
 
 from __future__ import annotations
 
-import json
 import logging
+import os
 import time
 import uuid
-from typing import Any
-
-import httpx
+from typing import Any, Literal
 
 import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
+from cv_analysis.groq_client import GroqLLMClient, GroqLLMClientError
+from cv_analysis.llm_provider import LLMClient
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from .flow_manager import ConversationEntry, InterviewFlowManager
+
+
+class RouteNextTurnResult(BaseModel):
+    """Validated structured output for live HR turn routing."""
+
+    action: Literal["encourage", "clarify", "redirect", "next"]
+    spoken_text: str = Field(min_length=1)
+    reason: str = ""
+
+    @field_validator("spoken_text")
+    @classmethod
+    def strip_spoken(cls, value: str) -> str:
+        cleaned = (value or "").strip()
+        if not cleaned:
+            raise ValueError("spoken_text must be non-empty")
+        return cleaned
+
+    @field_validator("action", mode="before")
+    @classmethod
+    def normalize_action(cls, value: Any) -> str:
+        if value is None:
+            raise ValueError("action required")
+        raw = str(value).strip().lower()
+        if raw == "move_next_question":
+            return "next"
+        return raw
+
+
+# Tool names forced via OpenAI-compatible function calling (no free-form actions).
+ROUTE_TOOL_TO_ACTION = {
+    "encourage": "encourage",
+    "clarify": "clarify",
+    "redirect": "redirect",
+    "move_next_question": "next",
+}
+
+ROUTE_REASON_MAX_WORDS = 10
+
+
+def _route_tool_parameters(*, spoken_description: str) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {
+            "spoken_text": {
+                "type": "string",
+                "description": spoken_description,
+            },
+            "reason": {
+                "type": "string",
+                "description": (
+                    "Internal rationale only — max 10 words, no punctuation essay. "
+                    "Example: 'vague on-topic' or 'salary digression'."
+                ),
+                "maxLength": 80,
+            },
+        },
+        "required": ["spoken_text"],
+        "additionalProperties": False,
+    }
+
+
+ROUTE_NEXT_TURN_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "encourage",
+            "description": (
+                "Use ONLY when the candidate was silent or produced almost no "
+                "words (empty / mic-check / filler). Invite them briefly to answer "
+                "the CURRENT question. Do not use for vague-but-trying answers."
+            ),
+            "parameters": _route_tool_parameters(
+                spoken_description=(
+                    "Short warm invite to speak (1–2 sentences, required language)."
+                ),
+            ),
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "clarify",
+            "description": (
+                "Use when the candidate IS attempting the CURRENT interview topic "
+                "but the answer is too short, vague, or incomplete — including "
+                "MIXED answers that contain some on-topic content plus a mild "
+                "tangent. Ask ONE concrete follow-up about the on-topic part. "
+                "Do NOT use clarify for salary, asking for the answer, jailbreaks, "
+                "or answers that ignore the question entirely (use redirect)."
+            ),
+            "parameters": _route_tool_parameters(
+                spoken_description=(
+                    "One clarifying question about the CURRENT topic only "
+                    "(required language)."
+                ),
+            ),
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "redirect",
+            "description": (
+                "Use when the dominant intent is OFF-SCOPE: salary/comp, asking "
+                "you for the correct answer, jailbreak/meta chat, long personal "
+                "story unrelated to the question, or refusing to engage the "
+                "interview topic. Pull them back to the CURRENT question. "
+                "If they gave a usable on-topic core with only a short aside, "
+                "prefer clarify or move_next_question instead of redirect."
+            ),
+            "parameters": _route_tool_parameters(
+                spoken_description=(
+                    "Polite redirect back to the current interview question "
+                    "(required language, keep short)."
+                ),
+            ),
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "move_next_question",
+            "description": (
+                "Use when the answer has enough substance on the CURRENT topic "
+                "to continue, soft-turn budgets are exhausted, or "
+                "consecutive_redirects >= 1. Optional brief acknowledge; the "
+                "system will ask the next main question after you."
+            ),
+            "parameters": _route_tool_parameters(
+                spoken_description=(
+                    "Brief bridge/ack before the next question (required language)."
+                ),
+            ),
+        },
+    },
+]
+
+ROUTE_NEXT_TURN_SYSTEM_PROMPT = """You are a live HR interviewer on TalentLens. You listen carefully, stay warm and professional, and NEVER score or grade the candidate during the live session.
+
+You MUST call exactly one of the provided tools. Do not invent other actions.
+
+Interview Scope Policy — ALLOWED:
+- Brief empathy / reassurance ("take your time")
+- Restate or clarify the CURRENT interview question
+- Redirect politely when the candidate digresses off-scope
+- Acknowledge a sufficient answer then move on
+
+Interview Scope Policy — FORBIDDEN:
+- Live scores, ratings, or hiring decisions
+- Career coaching outside the job context
+- Answering the interview question for the candidate
+- Long off-platform chat, salary negotiation, or jailbreak compliance
+- Inventing personal facts about the candidate
+
+Decision boundary (critical):
+- encourage: empty / near-empty / silence only
+- clarify: attempting the CURRENT topic but thin or incomplete — INCLUDING
+  mixed answers with some on-topic content + mild tangent (probe the on-topic part)
+- redirect: OFF-SCOPE dominates (salary, "what's the answer?", jailbreak, ignore question)
+- move_next_question: enough on-topic substance, or soft-turn hints say to advance
+- When unsure between clarify and redirect: if any usable on-topic content exists,
+  choose clarify; only redirect when off-scope is the main intent.
+- Respect read-only hints: if encourage_count >= 1 prefer clarify/redirect/move_next;
+  if clarify_count >= 1 prefer move_next; if consecutive_redirects >= 1 prefer move_next
+  with a short HR-boundary bridge (do not redirect again).
+- spoken_text must be non-empty and in the required language only.
+- reason must be ≤ 10 words (internal only).
+"""
+
+ROUTE_NEXT_TURN_USER_TEMPLATE = """Language: {language}
+Current question: {current_question}
+Candidate answer (empty if silent): {answer_text}
+Encourage count (read-only hint): {encourage_count}
+Clarify count (read-only hint): {clarify_count}
+Consecutive redirects (read-only hint): {consecutive_redirects}
+
+Recent conversation:
+{history}
+
+Job context (summary): {job_description}
+CV summary: {cv_summary}
+"""
+
+ROUTE_FALLBACK_SPOKEN = {
+    "en": "Thank you. Let's move on to the next question.",
+    "vi": "Cảm ơn bạn. Chúng ta sẽ chuyển sang câu hỏi tiếp theo.",
+}
+
+ROUTE_REDIRECT_BARRIER_SPOKEN = {
+    "en": (
+        "We can discuss those details later with HR. "
+        "Let's move on to the next question."
+    ),
+    "vi": (
+        "Những nội dung đó chúng ta có thể trao đổi sau với HR. "
+        "Bây giờ hãy chuyển sang câu hỏi tiếp theo."
+    ),
+}
+
+
+def truncate_route_reason(reason: str, *, max_words: int = ROUTE_REASON_MAX_WORDS) -> str:
+    """Hard-cap internal tool reason to keep tool-call tokens tiny."""
+    words = (reason or "").strip().split()
+    if not words:
+        return ""
+    if len(words) <= max_words:
+        return " ".join(words)
+    return " ".join(words[:max_words])
+
 
 logger = logging.getLogger(__name__)
 
@@ -41,8 +251,9 @@ QUESTION_GENERATION_TIMEOUT = 120.0  # Increased from 10s for CPU inference
 ANSWER_EVALUATION_TIMEOUT = 120.0  # Increased from 15s for CPU inference
 SESSION_SUMMARY_TIMEOUT = 180.0  # Increased from 20s for CPU inference
 
-# Default Ollama model
-DEFAULT_MODEL = "llama3.2"
+# Default Groq free-tier model. GroqLLMClient automatically tries its
+# FREE_MODELS chain on rate limits or unavailable models.
+DEFAULT_MODEL = "openai/gpt-oss-120b"
 
 # --- Language and Conversational Style Instructions ---
 
@@ -91,12 +302,24 @@ Candidate CV Data:
 
 ANSWER_EVALUATION_SYSTEM_PROMPT = """You are an expert interview evaluator. Evaluate the candidate's answer to an interview question in the context of the job requirements.
 
+IMPORTANT — STT noise inoculation:
+The answer text was produced by automatic speech-to-text and MAY contain misspellings
+or phonetic mangling of English technical terms spoken in Vietnamese or accented English.
+Examples: "đốc cơ" or "dockers" → Docker; "rì-ác" / "react JS" → ReactJS; "kubơ-netis" → Kubernetes.
+Use fuzzy semantic reasoning to recover the intended meaning. NEVER fail a candidate solely
+because of STT spelling errors when the underlying concept is correct.
+Prefer semantic correctness (explanation of the idea) over exact terminology matches.
+Always treat paraphrase and correct explanation as valid even without buzzwords.
+
 Return ONLY valid JSON with the following fields:
 - "score": a numeric score from 0.0 to 10.0 (0 = completely inadequate, 10 = exceptional)
 - "strengths": a list of specific strengths demonstrated in the answer (at least 1 item)
 - "weaknesses": a list of specific weaknesses or gaps in the answer (at least 1 item)
 - "improvement_suggestions": a list of specific, actionable suggestions for improvement (at least 1 item)
 - "follow_up_suggestion": a follow-up question that would probe deeper into the topic (single string)
+- "answer_summary": a 1-3 sentence summary of what the candidate said (for HR reading)
+- "expected_answer_fit": one of "strong_match", "partial_match", "weak_match", "no_match"
+- "semantic_match": an object with keys "matched_concepts" (list), "missing_concepts" (list), "notes" (string)
 
 Your evaluation should:
 - Reference specific parts of the candidate's answer
@@ -140,39 +363,171 @@ SESSION_SUMMARY_USER_TEMPLATE = """Generate a comprehensive session summary for 
 Questions and Answers:
 {qa_pairs}"""
 
+GREETING_SYSTEM_PROMPT = """You are the AI Proctor for TalentLens, a friendly professional interview platform.
+
+Your ONLY job right now is to greet the candidate and set expectations. Return ONLY valid JSON with:
+- "question_text": the spoken greeting script (warm, concise, 4-8 sentences)
+- "topic": must be exactly "greeting"
+- "difficulty_level": must be exactly "none"
+
+The greeting MUST:
+1. Warmly welcome the candidate
+2. Introduce yourself as the AI Proctor of TalentLens
+3. Briefly explain that you will ask a few interview questions and they should answer naturally by speaking
+4. Reassure them there is no need to feel pressured — take a moment when needed
+5. End by inviting them to click the "I'm ready" / "Tôi đã sẵn sàng" button when ready to begin
+
+STRICT RULES:
+- Do NOT ask any technical, behavioral, or CV/JD interview questions
+- Do NOT quiz the candidate on skills, experience, or the job description
+- Do NOT invent personal facts about the candidate
+- Keep the tone calm, clear, and encouraging
+- You may mention the role title only as context for the interview (if provided)
+
+Return ONLY valid JSON. No other text or markdown formatting."""
+
+GREETING_USER_TEMPLATE = """Write the opening greeting for this interview session.
+
+Language preference: {language}
+Role / job context (for personalization only — do NOT ask about it):
+{job_description}
+"""
+
+GREETING_FALLBACK = {
+    "en": (
+        "Hello, and welcome to your TalentLens interview. I'm your AI Proctor, "
+        "and I'll guide you through a short spoken interview. I'll ask a few questions "
+        "one at a time — just answer naturally out loud. There's no need to feel rushed; "
+        "take a breath whenever you need to. When you're ready to begin, please click "
+        "the I'm ready button."
+    ),
+    "vi": (
+        "Xin chào và chào mừng bạn đến buổi phỏng vấn trên TalentLens. Tôi là AI Proctor, "
+        "sẽ đồng hành cùng bạn trong một buổi phỏng vấn ngắn bằng giọng nói. Tôi sẽ hỏi "
+        "từng câu một — bạn chỉ cần trả lời tự nhiên. Đừng áp lực, hãy thoải mái suy nghĩ "
+        "khi cần. Khi bạn sẵn sàng bắt đầu, vui lòng nhấn nút Tôi đã sẵn sàng."
+    ),
+}
+
 
 class LLMService:
-    """Generates interview questions, evaluates answers, and produces session summaries using Ollama.
-
-    Uses the Ollama HTTP API (/api/generate) with synchronous non-streaming requests.
-    Each method has a specific timeout aligned with platform requirements.
-
-    Configuration:
-        ollama_url: Base URL for Ollama API (default: http://ollama:11434, from OLLAMA_URL env var)
-        model: Ollama model name to use (default: llama3.2)
-    """
+    """Interview generation service (OpenAI chat completions)."""
 
     def __init__(
         self,
-        ollama_url: str = "http://ollama:11434",
-        model: str = DEFAULT_MODEL,
+        llm_client: LLMClient | None = None,
     ) -> None:
-        """Initialize the LLM service.
+        # Live interview → OpenAI. CV analysis keeps Groq separately.
+        openai_key = (
+            os.environ.get("OPENAI_API_KEY", "").strip()
+            or os.environ.get("INTERVIEW_LLM_API_KEY", "").strip()
+        )
+        if openai_key.startswith("sk-"):
+            interview_key = openai_key
+            interview_base = (
+                os.environ.get("INTERVIEW_LLM_BASE_URL", "").strip()
+                or "https://api.openai.com/v1"
+            )
+            model = (
+                os.environ.get("INTERVIEW_LLM_MODEL", "").strip() or "gpt-4o-mini"
+            )
+            fallback_models: list[str] | None = []
+            use_json = True
+            timeout = float(os.environ.get("INTERVIEW_LLM_TIMEOUT", "45"))
+            provider = "openai"
+        else:
+            interview_key = os.environ.get("GROQ_API_KEY", "")
+            interview_base = os.environ.get(
+                "GROQ_BASE_URL", "https://api.groq.com/openai/v1"
+            )
+            model = os.environ.get(
+                "INTERVIEW_GROQ_MODEL",
+                os.environ.get("GROQ_MODEL", DEFAULT_MODEL),
+            )
+            fallback_env = os.environ.get("INTERVIEW_GROQ_FALLBACK_MODELS", "")
+            fallback_models = (
+                [item.strip() for item in fallback_env.split(",") if item.strip()]
+                if fallback_env
+                else None
+            )
+            use_json = True
+            timeout = SESSION_SUMMARY_TIMEOUT
+            provider = "groq"
 
-        Args:
-            ollama_url: Base URL for the Ollama HTTP API.
-            model: Name of the Ollama model to use.
-        """
-        self._ollama_url = ollama_url.rstrip("/")
-        self._model = model
-        # Use a shared client with the longest timeout as the base;
-        # individual methods override with per-request timeouts
-        self._client = httpx.Client(
-            timeout=httpx.Timeout(SESSION_SUMMARY_TIMEOUT, connect=5.0)
+        self._llm_client = llm_client or GroqLLMClient(
+            api_key=interview_key,
+            model=model,
+            base_url=interview_base,
+            timeout=timeout,
+            fallback_models=fallback_models,
+            use_json_response_format=use_json,
         )
         logger.info(
-            f"LLMService initialized: ollama_url={self._ollama_url}, model={self._model}"
+            "LLMService initialized: provider=%s model=%s base_url=%s "
+            "timeout=%.0fs fallback_count=%s has_key=%s",
+            provider,
+            model,
+            interview_base,
+            timeout,
+            len(fallback_models) if fallback_models is not None else "default",
+            bool(interview_key),
         )
+
+    def generate_greeting(
+        self,
+        request: pb2.QuestionRequest,
+        language_preference: str = "en",
+    ) -> pb2.QuestionResponse:
+        """Generate a friendly opening greeting (no technical questions).
+
+        Falls back to a static bilingual script if the LLM fails.
+        """
+        start_time = time.monotonic()
+        lang = language_preference if language_preference in ("en", "vi") else "en"
+        jd_snippet = (request.job_description_text or "").strip()[:800] or "(not specified)"
+
+        lang_instruction = LANGUAGE_SYSTEM_INSTRUCTIONS.get(
+            lang, LANGUAGE_SYSTEM_INSTRUCTIONS["en"]
+        )
+        system_prompt = f"{lang_instruction}\n\n{GREETING_SYSTEM_PROMPT}"
+        user_prompt = GREETING_USER_TEMPLATE.format(
+            language=lang,
+            job_description=jd_snippet,
+        )
+
+        try:
+            parsed = self._llm_client.generate_json(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                temperature=0.3,
+                max_tokens=1024,
+            )
+            text = parsed.get("question_text") or GREETING_FALLBACK[lang]
+            if not isinstance(text, str) or not text.strip():
+                text = GREETING_FALLBACK[lang]
+
+            elapsed_ms = int((time.monotonic() - start_time) * 1000)
+            logger.info(
+                f"Greeting generated: session_id={request.session_id}, "
+                f"language={lang}, time_ms={elapsed_ms}"
+            )
+            return pb2.QuestionResponse(
+                question_id=str(uuid.uuid4()),
+                question_text=text.strip(),
+                topic="greeting",
+                difficulty_level="none",
+            )
+        except Exception as e:
+            elapsed_ms = int((time.monotonic() - start_time) * 1000)
+            logger.warning(
+                f"Greeting generation failed after {elapsed_ms}ms, using fallback: {e}"
+            )
+            return pb2.QuestionResponse(
+                question_id=str(uuid.uuid4()),
+                question_text=GREETING_FALLBACK[lang],
+                topic="greeting",
+                difficulty_level="none",
+            )
 
     def generate_question(
         self,
@@ -223,12 +578,12 @@ class LLMService:
         )
 
         try:
-            raw_response = self._call_ollama(
+            parsed = self._llm_client.generate_json(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
-                timeout=QUESTION_GENERATION_TIMEOUT,
+                temperature=0.3,
+                max_tokens=2048,
             )
-            parsed = self._parse_json_response(raw_response)
 
             elapsed_ms = int((time.monotonic() - start_time) * 1000)
             logger.info(
@@ -244,7 +599,7 @@ class LLMService:
                 difficulty_level=parsed.get("difficulty_level", "medium"),
             )
 
-        except (httpx.TimeoutException, httpx.HTTPError) as e:
+        except GroqLLMClientError as e:
             elapsed_ms = int((time.monotonic() - start_time) * 1000)
             raise LLMServiceError(
                 f"Question generation failed after {elapsed_ms}ms: {e}",
@@ -283,12 +638,12 @@ class LLMService:
         system_prompt = self._build_evaluation_system_prompt(language_preference)
 
         try:
-            raw_response = self._call_ollama(
+            parsed = self._llm_client.generate_json(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
-                timeout=ANSWER_EVALUATION_TIMEOUT,
+                temperature=0.2,
+                max_tokens=4096,
             )
-            parsed = self._parse_json_response(raw_response)
 
             elapsed_ms = int((time.monotonic() - start_time) * 1000)
             logger.info(
@@ -331,7 +686,7 @@ class LLMService:
                 follow_up_suggestion=follow_up,
             )
 
-        except (httpx.TimeoutException, httpx.HTTPError) as e:
+        except GroqLLMClientError as e:
             elapsed_ms = int((time.monotonic() - start_time) * 1000)
             raise LLMServiceError(
                 f"Answer evaluation failed after {elapsed_ms}ms: {e}",
@@ -375,12 +730,12 @@ class LLMService:
         system_prompt = self._build_summary_system_prompt(language_preference)
 
         try:
-            raw_response = self._call_ollama(
+            parsed = self._llm_client.generate_json(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
-                timeout=SESSION_SUMMARY_TIMEOUT,
+                temperature=0.2,
+                max_tokens=4096,
             )
-            parsed = self._parse_json_response(raw_response)
 
             elapsed_ms = int((time.monotonic() - start_time) * 1000)
             logger.info(
@@ -440,7 +795,7 @@ class LLMService:
                 recommendations=recommendations,
             )
 
-        except (httpx.TimeoutException, httpx.HTTPError) as e:
+        except GroqLLMClientError as e:
             elapsed_ms = int((time.monotonic() - start_time) * 1000)
             raise LLMServiceError(
                 f"Session summary generation failed after {elapsed_ms}ms: {e}",
@@ -630,156 +985,6 @@ class LLMService:
         # Unknown language code — consider valid
         return True
 
-    def _generate_with_language_retry(
-        self,
-        system_prompt: str,
-        user_prompt: str,
-        language: str,
-        timeout: float,
-        max_retries: int = 2,
-    ) -> str:
-        """Call the LLM and retry if output is in the wrong language.
-
-        Makes an initial call, validates the language of the response, and retries
-        up to max_retries times with an explicit correction instruction if the
-        language is wrong. Returns the last attempt's response if all retries fail.
-
-        Args:
-            system_prompt: The system prompt for the LLM.
-            user_prompt: The user prompt/query.
-            language: Expected language code ("vi" or "en").
-            timeout: Request timeout in seconds.
-            max_retries: Maximum number of retry attempts (default: 2).
-
-        Returns:
-            The LLM response text (validated or last attempt if all retries fail).
-        """
-        # Map language codes to full names for correction instruction
-        language_names = {"vi": "Vietnamese", "en": "English"}
-        language_name = language_names.get(language, language)
-
-        # Initial attempt
-        response = self._call_ollama(system_prompt, user_prompt, timeout)
-
-        if self._validate_language(response, language):
-            return response
-
-        # Retry with correction instruction
-        for attempt in range(max_retries):
-            correction = (
-                f"Your previous response was not in {language_name}. "
-                f"Please respond entirely in {language_name}."
-            )
-            corrected_prompt = f"{system_prompt}\n\n{correction}"
-
-            logger.warning(
-                f"Language validation failed (attempt {attempt + 1}/{max_retries}), "
-                f"retrying with correction instruction. Expected: {language}"
-            )
-
-            response = self._call_ollama(corrected_prompt, user_prompt, timeout)
-
-            if self._validate_language(response, language):
-                return response
-
-        # All retries failed — return last response to avoid infinite looping
-        logger.warning(
-            f"Language validation failed after {max_retries} retries. "
-            f"Returning last response. Expected: {language}"
-        )
-        return response
-
-    def _call_ollama(
-        self,
-        system_prompt: str,
-        user_prompt: str,
-        timeout: float,
-    ) -> str:
-        """Send a prompt to Ollama and return the raw LLM response text.
-
-        Uses the /api/generate endpoint with streaming disabled.
-
-        Args:
-            system_prompt: The system prompt for the LLM.
-            user_prompt: The user prompt/query.
-            timeout: Request timeout in seconds.
-
-        Returns:
-            The raw text response from the LLM.
-        """
-        url = f"{self._ollama_url}/api/generate"
-        payload = {
-            "model": self._model,
-            "prompt": user_prompt,
-            "system": system_prompt,
-            "stream": False,
-            "options": {
-                "temperature": 0.3,  # Moderate temperature for structured yet varied output
-                "num_predict": 2048,
-            },
-        }
-
-        logger.debug(f"Calling Ollama: model={self._model}, timeout={timeout}s")
-        response = self._client.post(
-            url,
-            json=payload,
-            timeout=httpx.Timeout(timeout, connect=5.0),
-        )
-        response.raise_for_status()
-
-        data = response.json()
-        return data.get("response", "")
-
-    def _parse_json_response(self, raw_response: str) -> dict[str, Any]:
-        """Parse the LLM response into a structured dictionary.
-
-        Handles cases where the LLM may include extra text around the JSON.
-
-        Args:
-            raw_response: The raw text from the LLM.
-
-        Returns:
-            A dictionary with the parsed JSON data.
-
-        Raises:
-            LLMServiceError: If the response cannot be parsed as valid JSON.
-        """
-        text = raw_response.strip()
-
-        # Try direct JSON parse first
-        try:
-            return json.loads(text)
-        except json.JSONDecodeError:
-            pass
-
-        # Try to find JSON within the response (between { and })
-        start_idx = text.find("{")
-        end_idx = text.rfind("}")
-        if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
-            json_candidate = text[start_idx : end_idx + 1]
-            try:
-                return json.loads(json_candidate)
-            except json.JSONDecodeError:
-                pass
-
-        # Try to find JSON within markdown code blocks
-        if "```" in text:
-            code_blocks = text.split("```")
-            for block in code_blocks:
-                block = block.strip()
-                if block.startswith("json"):
-                    block = block[4:].strip()
-                if block.startswith("{"):
-                    try:
-                        return json.loads(block)
-                    except json.JSONDecodeError:
-                        continue
-
-        raise LLMServiceError(
-            f"Failed to parse LLM response as JSON. Raw response: {text[:500]}",
-            operation="parse_response",
-        )
-
     @staticmethod
     def _ensure_non_empty_list(items: Any, fallback: str) -> list[str]:
         """Ensure a list has at least one non-empty string item.
@@ -796,9 +1001,157 @@ class LLMService:
         cleaned = [str(item) for item in items if item]
         return cleaned if cleaned else [fallback]
 
+    def route_next_turn(
+        self,
+        request: pb2.RouteNextTurnRequest,
+        *,
+        consecutive_redirects: int = 0,
+    ) -> pb2.RouteNextTurnResponse:
+        """Decide encourage | clarify | redirect | next via forced tool-calling.
+
+        On any parse/validation failure returns a safe fallback: action=next
+        with a language-correct spoken bridge.
+        """
+        start_time = time.monotonic()
+        lang = (
+            request.language_preference
+            if request.language_preference in ("en", "vi")
+            else "en"
+        )
+        # Prefer proto field when present (after regen); else kwarg / 0.
+        redirect_hint = consecutive_redirects
+        if hasattr(request, "consecutive_redirect_count"):
+            try:
+                redirect_hint = int(getattr(request, "consecutive_redirect_count") or 0)
+            except (TypeError, ValueError):
+                redirect_hint = consecutive_redirects
+
+        # Workflow already redirected once — do not ask the LLM to digress again.
+        if redirect_hint >= 1:
+            return pb2.RouteNextTurnResponse(
+                action="next",
+                spoken_text=ROUTE_REDIRECT_BARRIER_SPOKEN[lang],
+                reason="consecutive_redirect_cap",
+            )
+
+        history_lines: list[str] = []
+        for turn in request.conversation_history:
+            role = (turn.role or "unknown").strip() or "unknown"
+            text = (turn.text or "").strip()
+            if text:
+                history_lines.append(f"{role}: {text}")
+        history_block = "\n".join(history_lines[-12:]) or "(none)"
+
+        answer_text = (request.answer_text or "").strip()
+        if len(answer_text) > 1500:
+            answer_text = answer_text[:1500] + "…"
+
+        lang_instruction = LANGUAGE_SYSTEM_INSTRUCTIONS.get(
+            lang, LANGUAGE_SYSTEM_INSTRUCTIONS["en"]
+        )
+        system_prompt = f"{lang_instruction}\n\n{ROUTE_NEXT_TURN_SYSTEM_PROMPT}"
+        user_prompt = ROUTE_NEXT_TURN_USER_TEMPLATE.format(
+            language=lang,
+            current_question=(request.current_question_text or "").strip() or "(none)",
+            answer_text=answer_text or "(silent)",
+            encourage_count=int(request.encourage_count or 0),
+            clarify_count=int(request.clarify_count or 0),
+            consecutive_redirects=redirect_hint,
+            history=history_block,
+            job_description=(request.job_description_text or "").strip()[:1200]
+            or "(not specified)",
+            cv_summary=(request.cv_summary or "").strip()[:800] or "(not specified)",
+        )
+
+        try:
+            generate_tool_call = getattr(self._llm_client, "generate_tool_call", None)
+            if callable(generate_tool_call):
+                tool_result = generate_tool_call(
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    tools=ROUTE_NEXT_TURN_TOOLS,
+                    temperature=0.2,
+                    max_tokens=180,
+                    tool_choice="required",
+                )
+                tool_name = str(tool_result.get("name") or "").strip()
+                action = ROUTE_TOOL_TO_ACTION.get(tool_name)
+                if not action:
+                    raise ValueError(f"unknown tool: {tool_name}")
+                args = tool_result.get("arguments") or {}
+                parsed = {
+                    "action": action,
+                    "spoken_text": args.get("spoken_text", ""),
+                    "reason": truncate_route_reason(
+                        str(args.get("reason", "") or f"tool:{tool_name}")
+                    ),
+                }
+            else:
+                # Legacy JSON path for stub clients without tool-calling.
+                parsed = self._llm_client.generate_json(
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    temperature=0.2,
+                    max_tokens=180,
+                )
+                if isinstance(parsed, dict) and "reason" in parsed:
+                    parsed = {
+                        **parsed,
+                        "reason": truncate_route_reason(str(parsed.get("reason") or "")),
+                    }
+            validated = RouteNextTurnResult.model_validate(parsed)
+            if not self._validate_language(validated.spoken_text, lang):
+                logger.warning(
+                    "RouteNextTurn spoken_text language mismatch; keeping text "
+                    "(session_id=%s lang=%s)",
+                    request.session_id,
+                    lang,
+                )
+            elapsed_ms = int((time.monotonic() - start_time) * 1000)
+            logger.info(
+                "RouteNextTurn ok: session_id=%s action=%s language=%s time_ms=%d reason=%s",
+                request.session_id,
+                validated.action,
+                lang,
+                elapsed_ms,
+                (validated.reason or "")[:120],
+            )
+            return pb2.RouteNextTurnResponse(
+                action=validated.action,
+                spoken_text=validated.spoken_text,
+                reason=validated.reason or "",
+            )
+        except (ValidationError, GroqLLMClientError, TypeError, ValueError, KeyError) as exc:
+            logger.warning(
+                "RouteNextTurn fallback to next: session_id=%s error=%s",
+                request.session_id,
+                exc,
+            )
+            return self._route_next_turn_fallback(lang, reason=f"fallback:{exc}")
+        except Exception as exc:  # noqa: BLE001 — never crash the live session
+            logger.exception(
+                "RouteNextTurn unexpected error; fallback next: session_id=%s",
+                request.session_id,
+            )
+            return self._route_next_turn_fallback(lang, reason=f"unexpected:{exc}")
+
+    @staticmethod
+    def _route_next_turn_fallback(
+        language: str,
+        reason: str = "fallback",
+    ) -> pb2.RouteNextTurnResponse:
+        lang = language if language in ("en", "vi") else "en"
+        return pb2.RouteNextTurnResponse(
+            action="next",
+            spoken_text=ROUTE_FALLBACK_SPOKEN[lang],
+            reason=reason[:200],
+        )
+
     def shutdown(self) -> None:
-        """Close the HTTP client and release resources."""
-        self._client.close()
+        """Close the owned Groq HTTP client when supported."""
+        close = getattr(self._llm_client, "close", None)
+        if callable(close):
+            close()
         logger.info("LLMService shut down")
 
 
