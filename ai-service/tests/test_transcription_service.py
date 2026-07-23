@@ -2,7 +2,8 @@
 
 Validates:
 - StubTranscriptionEngine accumulates chunks and emits partials/finals correctly
-- WhisperTranscriptionEngine handles missing model gracefully
+- WhisperTranscriptionEngine (faster-whisper) handles missing model gracefully
+- Device/compute_type auto-selection logic (cuda float16 / cpu int8)
 - TranscriptionService orchestrates gRPC bidirectional streaming
 - TranscriptionService emits partial results as they become available
 - TranscriptionService emits final transcript when is_final=True chunk received
@@ -23,14 +24,26 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "generated" / "python"))
 
 from audio.transcription import (
+    StreamConfig,
     StubTranscriptionEngine,
     TranscriptionEngine,
     TranscriptionSegment,
     TranscriptionService,
     WhisperTranscriptionEngine,
+    resolve_device_and_compute_type,
 )
 
 import ai_service_pb2 as pb2
+
+
+@pytest.fixture(autouse=True)
+def _disable_real_model_download(monkeypatch):
+    """Unit tests must not download or initialize an STT model."""
+    monkeypatch.setattr(
+        WhisperTranscriptionEngine,
+        "_try_load_model",
+        lambda self: None,
+    )
 
 
 class TestStubTranscriptionEngine:
@@ -110,14 +123,119 @@ class TestStubTranscriptionEngine:
         assert segments[0].is_final is False
 
 
+class TestDeviceComputeTypeSelection:
+    """Tests for resolve_device_and_compute_type auto-selection logic."""
+
+    def test_auto_detect_cuda_available(self):
+        """With no overrides and CUDA available, should pick cuda/float16."""
+        with patch("audio.transcription.device.cuda_is_available", return_value=True):
+            with patch.dict("os.environ") as env:
+                env.pop("WHISPER_DEVICE", None)
+                env.pop("WHISPER_COMPUTE_TYPE", None)
+                assert resolve_device_and_compute_type() == ("cuda", "float16")
+
+    def test_auto_detect_cuda_unavailable(self):
+        """With no overrides and no CUDA, should pick cpu/int8."""
+        with patch("audio.transcription.device.cuda_is_available", return_value=False):
+            with patch.dict("os.environ") as env:
+                env.pop("WHISPER_DEVICE", None)
+                env.pop("WHISPER_COMPUTE_TYPE", None)
+                assert resolve_device_and_compute_type() == ("cpu", "int8")
+
+    def test_env_var_device_override(self):
+        """WHISPER_DEVICE env var should override auto-detection."""
+        with patch.dict(
+            "os.environ", {"WHISPER_DEVICE": "cpu", "WHISPER_COMPUTE_TYPE": ""}
+        ), patch("audio.transcription.device.cuda_is_available", return_value=True):
+            assert resolve_device_and_compute_type() == ("cpu", "int8")
+
+    def test_env_var_compute_type_override(self):
+        """WHISPER_COMPUTE_TYPE env var should override the default."""
+        with patch.dict(
+            "os.environ",
+            {"WHISPER_DEVICE": "cuda", "WHISPER_COMPUTE_TYPE": "int8_float16"},
+        ):
+            assert resolve_device_and_compute_type() == ("cuda", "int8_float16")
+
+    def test_explicit_args_take_precedence_over_env(self):
+        """Explicit device/compute_type args should win over env vars."""
+        with patch.dict(
+            "os.environ", {"WHISPER_DEVICE": "cpu", "WHISPER_COMPUTE_TYPE": "int8"}
+        ):
+            assert resolve_device_and_compute_type("cuda", "float16") == (
+                "cuda",
+                "float16",
+            )
+
+    def test_auto_keyword_triggers_detection(self):
+        """device='auto' should fall through to CUDA detection."""
+        with patch("audio.transcription.device.cuda_is_available", return_value=False):
+            device, compute_type = resolve_device_and_compute_type("auto", None)
+            assert device == "cpu"
+            assert compute_type == "int8"
+
+    def test_engine_stores_resolved_device(self):
+        """Engine should resolve and store device/compute_type at init."""
+        with patch("audio.transcription.device.cuda_is_available", return_value=False):
+            engine = WhisperTranscriptionEngine(model_name="tiny", device="cpu")
+            assert engine._device == "cpu"
+            assert engine._compute_type == "int8"
+
+
 class TestWhisperTranscriptionEngine:
     """Tests for the WhisperTranscriptionEngine (graceful degradation)."""
 
-    def test_init_without_whisper_installed(self):
-        """Engine should initialize gracefully when whisper is not installed."""
-        # Whisper likely not installed in test environment
+    def test_instantiate_whisper_prefers_local_cache(self, monkeypatch):
+        import sys
+        import types
+
         engine = WhisperTranscriptionEngine(model_name="tiny")
-        # Should not crash; loaded status depends on whisper availability
+        engine._device = "cpu"
+        engine._compute_type = "int8"
+        calls: list[dict] = []
+
+        class FakeWhisperModel:
+            def __init__(self, name, **kwargs):
+                calls.append({"name": name, **kwargs})
+
+        fake = types.ModuleType("faster_whisper")
+        fake.WhisperModel = FakeWhisperModel
+        monkeypatch.setitem(sys.modules, "faster_whisper", fake)
+
+        engine._instantiate_whisper("tiny")
+        assert len(calls) == 1
+        assert calls[0]["local_files_only"] is True
+        assert calls[0]["device"] == "cpu"
+
+    def test_instantiate_whisper_downloads_when_cache_miss(self, monkeypatch):
+        import sys
+        import types
+
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        engine._device = "cpu"
+        engine._compute_type = "int8"
+        calls: list[dict] = []
+
+        class FakeWhisperModel:
+            def __init__(self, name, **kwargs):
+                calls.append({"name": name, **kwargs})
+                if kwargs.get("local_files_only"):
+                    raise RuntimeError("not in cache")
+
+        fake = types.ModuleType("faster_whisper")
+        fake.WhisperModel = FakeWhisperModel
+        monkeypatch.setitem(sys.modules, "faster_whisper", fake)
+
+        engine._instantiate_whisper("tiny")
+        assert len(calls) == 2
+        assert calls[0]["local_files_only"] is True
+        assert calls[1]["local_files_only"] is False
+
+    def test_init_without_faster_whisper_installed(self):
+        """Engine should initialize gracefully when faster-whisper is not installed."""
+        # faster_whisper likely not installed in test environment
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        # Should not crash; loaded status depends on faster_whisper availability
         assert isinstance(engine, TranscriptionEngine)
 
     def test_feed_chunk_without_model(self):
@@ -131,8 +249,8 @@ class TestWhisperTranscriptionEngine:
         """finalize should return empty segment with detected_language='unknown' when model is not available."""
         engine = WhisperTranscriptionEngine(model_name="tiny")
         if not engine._loaded:
-            # Feed some data so there's something to finalize
-            engine.feed_chunk(b"\x00" * 1000)
+            # Enough bytes to exit WebM-header wait and land in the PCM path.
+            engine.feed_chunk(b"\x00" * 65_000)
             segments = engine.finalize()
             assert len(segments) == 1
             assert segments[0].is_final is True
@@ -152,6 +270,490 @@ class TestWhisperTranscriptionEngine:
         engine.feed_chunk(b"\x00" * 1000)
         engine.reset()
         assert len(engine._audio_buffer) == 0
+
+
+# 3 seconds of 16 kHz mono int16 PCM at speech-level amplitude (0x4000).
+# The engine's energy gate skips Whisper entirely on near-silent buffers,
+# so tests exercising transcription must feed audio with real energy.
+LOUD_PCM_3S = b"\x00\x40" * 48_000
+
+
+class TestLanguageLocking:
+    """Tests for language hinting and vi/en-constrained detection locking."""
+
+    def _make_fake_model(self, detected="ar", probability=0.4, all_probs=None):
+        """Build a fake faster-whisper model returning fixed segments/info."""
+        segment = MagicMock()
+        segment.text = "xin chào"
+        segment.no_speech_prob = 0.1
+        segment.avg_logprob = -0.2
+        info = MagicMock()
+        info.language = detected
+        info.language_probability = probability
+        info.all_language_probs = all_probs
+        model = MagicMock()
+        model.transcribe.return_value = (iter([segment]), info)
+        return model, info
+
+    def test_set_language_hint_accepts_supported_languages(self):
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        engine.set_language_hint("vi")
+        assert engine._language_hint == "vi"
+        engine.set_language_hint(" EN ")
+        assert engine._language_hint == "en"
+
+    def test_set_language_hint_rejects_unsupported_languages(self):
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        engine.set_language_hint("fr")
+        assert engine._language_hint is None
+        engine.set_language_hint(None)
+        assert engine._language_hint is None
+
+    def _enable_gpu_partials(self, engine: WhisperTranscriptionEngine) -> None:
+        """Tests that assert mid-utterance partials need GPU pacing (CPU is commit-only)."""
+        engine._device = "cuda"
+
+    def test_hint_is_prior_not_forced_by_default(self):
+        """By default the session language is only a prior: the first decode
+        auto-detects (language=None) instead of force-locking the hint. This
+        prevents an `en`-configured session from garbling a vi speaker."""
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        model, _ = self._make_fake_model(detected="vi", probability=0.9)
+        engine._model = model
+        engine._loaded = True
+        self._enable_gpu_partials(engine)
+        engine.set_language_hint("en")
+
+        # Hint stored as a prior, but decode language stays unlocked.
+        assert engine._language_hint == "en"
+        assert engine._locked_language is None
+
+        segments = engine.feed_chunk(LOUD_PCM_3S)
+
+        assert model.transcribe.call_args_list[0].kwargs["language"] is None
+        assert engine._locked_language == "vi"
+        assert segments[0].detected_language == "vi"
+
+    def test_hint_hard_locks_when_force_language_enabled(self):
+        """With STT_FORCE_LANGUAGE=true the hint hard-locks the decode language."""
+        engine = WhisperTranscriptionEngine(
+            model_name="tiny", config=StreamConfig(force_language=True)
+        )
+        model, _ = self._make_fake_model()
+        engine._model = model
+        engine._loaded = True
+        self._enable_gpu_partials(engine)
+        engine.set_language_hint("vi")
+
+        assert engine._locked_language == "vi"
+
+        segments = engine.feed_chunk(LOUD_PCM_3S)
+
+        assert model.transcribe.call_args.kwargs["language"] == "vi"
+        # Mid-utterance partials use greedy decoding (beam=1) for low CPU latency.
+        assert model.transcribe.call_args.kwargs["beam_size"] == 1
+        assert model.transcribe.call_args.kwargs["vad_filter"] is True
+        assert model.transcribe.call_args.kwargs["compression_ratio_threshold"] == 1.9
+        assert model.transcribe.call_args.kwargs["no_speech_threshold"] == 0.6
+        assert "initial_prompt" in model.transcribe.call_args.kwargs
+        assert "vad_parameters" in model.transcribe.call_args.kwargs
+        assert model.transcribe.call_args.kwargs["vad_parameters"]["speech_pad_ms"] <= 600
+        assert len(segments) == 1
+        assert segments[0].detected_language == "vi"
+
+    def test_detection_locks_to_supported_language(self):
+        """When whisper detects an unsupported language, the engine locks to
+        the best-scoring supported language and re-transcribes with it."""
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        model, info = self._make_fake_model(
+            detected="ar",
+            probability=0.4,
+            all_probs=[("ar", 0.4), ("vi", 0.3), ("en", 0.1)],
+        )
+
+        def _fresh_result(*args, **kwargs):
+            segment = MagicMock()
+            segment.text = "xin chào"
+            return (iter([segment]), info)
+
+        model.transcribe.side_effect = _fresh_result
+        engine._model = model
+        engine._loaded = True
+        self._enable_gpu_partials(engine)
+
+        segments = engine.feed_chunk(LOUD_PCM_3S)
+
+        # First pass auto-detects, second pass re-runs with the locked lang
+        assert model.transcribe.call_count == 2
+        assert model.transcribe.call_args_list[0].kwargs["language"] is None
+        assert model.transcribe.call_args_list[1].kwargs["language"] == "vi"
+        assert engine._locked_language == "vi"
+        assert segments[0].detected_language == "vi"
+
+    def test_supported_detection_locks_without_retranscribe(self):
+        """A supported detected language is locked with a single pass."""
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        model, _ = self._make_fake_model(detected="en", probability=0.9)
+        engine._model = model
+        engine._loaded = True
+        self._enable_gpu_partials(engine)
+
+        segments = engine.feed_chunk(LOUD_PCM_3S)
+
+        assert model.transcribe.call_count == 1
+        assert engine._locked_language == "en"
+        assert segments[0].detected_language == "en"
+
+    def test_locked_language_used_for_subsequent_partials(self):
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        model, _ = self._make_fake_model(detected="vi", probability=0.8)
+        engine._model = model
+        engine._loaded = True
+        self._enable_gpu_partials(engine)
+
+        engine.feed_chunk(LOUD_PCM_3S)
+        # Re-arm the fake iterator for the second call
+        segment = MagicMock()
+        segment.text = "tiếp theo"
+        segment.no_speech_prob = 0.1
+        segment.avg_logprob = -0.2
+        model.transcribe.return_value = (iter([segment]), MagicMock(language="vi"))
+        # Partials are paced by wall clock as well as audio; simulate the
+        # partial interval having elapsed since the first whisper call.
+        engine._last_transcribe_time = 0.0
+        engine.feed_chunk(LOUD_PCM_3S)
+
+        assert model.transcribe.call_args.kwargs["language"] == "vi"
+
+    def test_filters_low_confidence_segments(self):
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        rejected_silence = MagicMock(
+            text="hallucination",
+            no_speech_prob=0.9,
+            avg_logprob=-0.2,
+            start=0.0,
+            end=0.5,
+        )
+        rejected_logprob = MagicMock(
+            text="unlikely",
+            no_speech_prob=0.1,
+            avg_logprob=-1.6,  # below STT_LOGPROB_THRESHOLD (-1.5)
+            start=0.5,
+            end=1.0,
+        )
+        accepted = MagicMock(
+            text="I built APIs",
+            no_speech_prob=0.1,
+            avg_logprob=-0.2,
+            start=1.0,
+            end=1.5,
+        )
+        info = MagicMock(language="en", language_probability=0.9)
+        model = MagicMock()
+        model.transcribe.return_value = (
+            iter([rejected_silence, rejected_logprob, accepted]),
+            info,
+        )
+        engine._model = model
+        engine._loaded = True
+        self._enable_gpu_partials(engine)
+
+        segments = engine.feed_chunk(LOUD_PCM_3S)
+
+        assert [segment.text for segment in segments] == ["I built APIs"]
+
+    def test_long_utterance_slides_without_force_commit(self):
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        info = MagicMock(language="en", language_probability=0.9)
+        model = MagicMock()
+        model.transcribe.side_effect = lambda *args, **kwargs: (iter([]), info)
+        engine._model = model
+        engine._loaded = True
+        self._enable_gpu_partials(engine)
+
+        # 15s of speech-level PCM is under max_utterance (16s): buffer retained,
+        # no force-commit yet (empty hypotheses from the stub).
+        engine.feed_chunk(LOUD_PCM_3S * 5)
+
+        max_bytes = int(engine._config.max_utterance_seconds * 16_000 * 2)
+        assert len(engine._audio_buffer) <= max_bytes
+        assert engine._transcript_parts == []
+        assert model.transcribe.call_count >= 1
+
+    def test_utterance_committed_on_trailing_pause(self):
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        model, _ = self._make_fake_model(detected="en", probability=0.9)
+        engine._model = model
+        engine._loaded = True
+
+        speech = b"\x00\x40" * 32_000  # 2s of speech
+        pause = b"\x00" * 44_800  # 1.4s trailing silence ends the utterance
+        segments = engine.feed_chunk(speech + pause)
+
+        assert len(segments) == 1
+        assert segments[0].is_final is True
+        assert segments[0].text == "xin chào"
+        # Utterance commit clears parts so the next answer starts fresh.
+        assert engine._transcript_parts == []
+        assert len(engine._audio_buffer) == 0
+
+    def test_rejects_degenerate_whisper_hypothesis(self):
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        bad = MagicMock(
+            text="la la la la la la la la la la",
+            no_speech_prob=0.1,
+            avg_logprob=-0.2,
+        )
+        info = MagicMock(language="en", language_probability=0.9)
+        model = MagicMock()
+        model.transcribe.return_value = (iter([bad]), info)
+        engine._model = model
+        engine._loaded = True
+
+        segments = engine.feed_chunk(LOUD_PCM_3S)
+        assert segments == []
+
+    def test_rejects_known_youtube_hallucination(self):
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        bad = MagicMock(
+            text="Thanks for watching!",
+            no_speech_prob=0.1,
+            avg_logprob=-0.2,
+        )
+        info = MagicMock(language="en", language_probability=0.9)
+        model = MagicMock()
+        model.transcribe.return_value = (iter([bad]), info)
+        engine._model = model
+        engine._loaded = True
+
+        segments = engine.feed_chunk(LOUD_PCM_3S)
+        assert segments == []
+
+    def test_pause_after_speech_does_not_wipe_utterance(self):
+        """Quiet recent window must wait for trailing-silence commit, not trim speech."""
+        # Disable partials so this test isolates the trailing-silence *commit*
+        # gate (partials are a separate, time-paced path).
+        engine = WhisperTranscriptionEngine(
+            model_name="tiny",
+            config=StreamConfig(
+                cpu_partial_interval_seconds=0.0, partial_interval_seconds=0.0
+            ),
+        )
+        model = MagicMock()
+        engine._model = model
+        engine._loaded = True
+        engine._device = "cpu"  # commit-on-pause only (no mid-speech partials)
+
+        speech = b"\x00\x40" * 48_000  # 3s speech
+        quiet = b"\x00" * 16_000  # 0.5s quiet — below trailing-silence window
+        engine.feed_chunk(speech + quiet)
+
+        # Speech must still be buffered; wiping it was the "no STT" bug.
+        assert len(engine._audio_buffer) > 48_000
+        # No trailing-silence commit yet (0.5s < 0.9s), and partials are disabled.
+        model.transcribe.assert_not_called()
+
+    def test_silence_never_reaches_whisper(self):
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        model = MagicMock()
+        engine._model = model
+        engine._loaded = True
+
+        segments = engine.feed_chunk(b"\x00" * 96_000)  # 3s of room tone
+
+        assert segments == []
+        model.transcribe.assert_not_called()
+        # Idle audio is capped so silence cannot grow the buffer unboundedly.
+        assert len(engine._audio_buffer) <= 16_000
+
+    def test_brief_noise_spike_does_not_reach_whisper(self):
+        """A single loud 100 ms block must not open a transcription window."""
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        model = MagicMock()
+        engine._model = model
+        engine._loaded = True
+
+        spike = b"\x00\x40" * 1_600  # 100 ms loud
+        quiet = b"\x00" * (32_000 - len(spike))  # rest of 1s silent
+        # Feed >1s so MIN_TRANSCRIBE passes, but speech energy < 0.4s
+        segments = engine.feed_chunk((spike + quiet) * 2)
+
+        assert segments == []
+        model.transcribe.assert_not_called()
+
+    @patch("audio.transcription.whisper_engine.IncrementalContainerDecoder")
+    def test_webm_is_incrementally_decoded_to_pcm(self, decoder_type):
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        model, _ = self._make_fake_model(detected="en", probability=0.9)
+        engine._model = model
+        engine._loaded = True
+        self._enable_gpu_partials(engine)
+        decoder = decoder_type.return_value
+        decoder.poll.return_value = LOUD_PCM_3S
+
+        segments = engine.feed_chunk(b"\x1a\x45\xdf\xa3webm-data")
+
+        decoder_type.assert_called_once_with("webm", 16_000)
+        decoder.feed.assert_called_once_with(b"\x1a\x45\xdf\xa3webm-data")
+        assert len(segments) == 1
+        # A mid-utterance partial keeps the buffer for context (no commit yet).
+        assert len(engine._audio_buffer) == len(LOUD_PCM_3S)
+
+    @patch("audio.transcription.whisper_engine.IncrementalContainerDecoder")
+    def test_ebml_magic_recovers_from_pending_unknown(self, decoder_type):
+        """Pre-header junk must stay pending (not PCM); EBML then opens WebM."""
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        model, _ = self._make_fake_model(detected="en", probability=0.9)
+        engine._model = model
+        engine._loaded = True
+        decoder = decoder_type.return_value
+        decoder.poll.return_value = b""
+
+        engine.feed_chunk(b"\x00\x01\x02\x03not-a-container")
+        assert engine._format is None
+        assert len(engine._pending_container_bytes) > 0
+        assert len(engine._audio_buffer) == 0
+
+        engine.feed_chunk(b"\x1a\x45\xdf\xa3fresh-webm")
+        assert engine._format == "webm"
+        assert len(engine._pending_container_bytes) == 0
+        decoder_type.assert_called_with("webm", 16_000)
+        decoder.feed.assert_called_with(b"\x1a\x45\xdf\xa3fresh-webm")
+
+    @patch("audio.transcription.whisper_engine.IncrementalContainerDecoder")
+    def test_new_ebml_restarts_webm_decoder(self, decoder_type):
+        """MediaRecorder pause/resume after TTS starts a new WebM segment."""
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        model, _ = self._make_fake_model(detected="en", probability=0.9)
+        engine._model = model
+        engine._loaded = True
+        first = MagicMock()
+        first.poll.return_value = LOUD_PCM_3S
+        second = MagicMock()
+        second.poll.return_value = b""
+        decoder_type.side_effect = [first, second]
+
+        engine.feed_chunk(b"\x1a\x45\xdf\xa3segment-one")
+        assert engine._format == "webm"
+        assert len(engine._audio_buffer) == len(LOUD_PCM_3S)
+
+        engine.feed_chunk(b"\x1a\x45\xdf\xa3segment-two")
+        assert engine._format == "webm"
+        assert engine._audio_buffer == bytearray()
+        first.close.assert_called_once()
+        assert decoder_type.call_count == 2
+        second.feed.assert_called_once_with(b"\x1a\x45\xdf\xa3segment-two")
+
+    def test_backlog_drain_does_not_multiply_partials(self):
+        """When queued chunks drain faster than real time (client already
+        disconnected), audio-based pacing alone would re-run whisper on nearly
+        every chunk; wall-clock pacing must suppress those extra partials."""
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        model, _ = self._make_fake_model(detected="en", probability=0.9)
+
+        def _fresh_result(*args, **kwargs):
+            segment = MagicMock()
+            segment.text = "hello"
+            segment.no_speech_prob = 0.1
+            segment.avg_logprob = -0.2
+            return (iter([segment]), MagicMock(language="en"))
+
+        model.transcribe.side_effect = _fresh_result
+        engine._model = model
+        engine._loaded = True
+        self._enable_gpu_partials(engine)
+
+        # Three back-to-back 3s chunks (9s of audio in ~0s of wall time).
+        # Only the first should produce a whisper partial; the rest are
+        # backlog and wait for a commit or the wall-clock interval.
+        engine.feed_chunk(LOUD_PCM_3S)
+        engine.feed_chunk(LOUD_PCM_3S)
+        engine.feed_chunk(LOUD_PCM_3S)
+
+        assert model.transcribe.call_count == 1
+
+        # Crossing max utterance slides the window but does not force a
+        # second whisper call without wall-clock/partial pacing.
+        engine.feed_chunk(LOUD_PCM_3S)
+        assert model.transcribe.call_count == 1
+        assert len(engine._audio_buffer) <= int(16.0 * 16_000 * 2)
+        assert engine._transcript_parts == []
+
+    def test_finalize_caps_backlog_audio(self):
+        """finalize() must run a single bounded whisper pass, never grind
+        through minutes of backlog audio after the stream has ended."""
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        model, _ = self._make_fake_model(detected="en", probability=0.9)
+        engine._model = model
+        engine._loaded = True
+
+        # Simulate 60s of undrained speech backlog at finalize time.
+        engine._audio_buffer.extend(LOUD_PCM_3S * 20)
+        segments = engine.finalize()
+
+        assert model.transcribe.call_count == 1
+        transcribed_samples = model.transcribe.call_args.args[0].shape[0]
+        # Capped at STREAM_FINALIZE_MAX_SECONDS (16s @ 16kHz).
+        assert transcribed_samples <= 16 * 16_000
+        assert len(segments) == 1
+        assert segments[0].is_final is True
+        assert len(engine._audio_buffer) == 0
+
+    def test_overlap_text_is_not_duplicated(self):
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+
+        engine._append_deduplicated("hello from the interview")
+        engine._append_deduplicated("the interview platform")
+
+        assert " ".join(engine._transcript_parts) == "hello from the interview platform"
+
+    def test_reset_clears_language_state(self):
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        engine.set_language_hint("vi")
+        engine._locked_language = "en"
+        engine.reset()
+        assert engine._language_hint is None
+        assert engine._locked_language is None
+
+    def test_resolve_supported_language_no_signal(self):
+        info = MagicMock()
+        info.language = "th"
+        info.all_language_probs = None
+        assert (
+            WhisperTranscriptionEngine._resolve_supported_language(info) is None
+        )
+
+    def test_process_stream_passes_hint_to_engine(self):
+        """TranscriptionService should forward the language hint to the engine."""
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        service = TranscriptionService(engine=engine)
+        context = MagicMock(spec=grpc.ServicerContext)
+        context.is_active.return_value = True
+
+        stream_engine = engine.create_stream_engine()
+        with (
+            patch.object(
+                engine,
+                "create_stream_engine",
+                return_value=stream_engine,
+            ),
+            patch.object(
+                stream_engine,
+                "set_language_hint",
+                wraps=stream_engine.set_language_hint,
+            ) as set_hint,
+        ):
+            chunks = [
+                pb2.AudioChunk(
+                    data=b"\x00" * 10,
+                    session_id="s1",
+                    sequence_number=0,
+                    is_final=False,
+                ),
+            ]
+            list(service.process_stream(iter(chunks), context, language_hint="vi"))
+
+        set_hint.assert_called_once_with("vi")
 
 
 class TestTranscriptionService:
@@ -242,6 +844,42 @@ class TestTranscriptionService:
 
         results = list(service.process_stream(iter(chunks), context))
         # Should stop immediately since context is not active
+        assert results == []
+
+    def test_process_stream_cancelled_mid_stream_skips_finalize(self, context):
+        """A stream cancelled mid-flight must stop feeding the engine and
+        must NOT run finalize (no post-disconnect whisper grinding)."""
+
+        class RecordingEngine(TranscriptionEngine):
+            def __init__(self):
+                self.chunks_fed = 0
+                self.finalized = False
+
+            def feed_chunk(self, audio_data: bytes) -> list[TranscriptionSegment]:
+                self.chunks_fed += 1
+                return []
+
+            def finalize(self) -> list[TranscriptionSegment]:
+                self.finalized = True
+                return [TranscriptionSegment(text="late", is_final=True)]
+
+            def reset(self) -> None:
+                pass
+
+        engine = RecordingEngine()
+        service = TranscriptionService(engine=engine)
+        # Active for the first chunk, cancelled afterwards.
+        context.is_active.side_effect = [True, False, False, False, False]
+
+        chunks = [
+            pb2.AudioChunk(data=b"\x00" * 100, session_id="s1", sequence_number=i, is_final=False)
+            for i in range(4)
+        ]
+
+        results = list(service.process_stream(iter(chunks), context))
+
+        assert engine.chunks_fed == 1
+        assert engine.finalized is False
         assert results == []
 
     def test_process_stream_with_custom_engine(self, context):

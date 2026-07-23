@@ -1,0 +1,605 @@
+"""Streaming Whisper transcription engine (utterance-based)."""
+
+from __future__ import annotations
+
+import copy
+import logging
+import threading
+import time
+from typing import Any
+
+from .config import (
+    SUPPORTED_LANGUAGES,
+    StreamConfig,
+    build_initial_prompt,
+    normalize_hotwords,
+)
+from .decoder import IncrementalContainerDecoder
+from .device import resolve_device_and_compute_type
+from .energy import SpeechEnergyAnalyzer
+from .format import detect_audio_format
+from .hypothesis import is_degenerate_hypothesis, normalize_hypothesis
+from .model_loader import WhisperModelLoader
+from .types import TranscriptionEngine, TranscriptionSegment
+
+logger = logging.getLogger(__name__)
+
+
+class WhisperTranscriptionEngine(TranscriptionEngine):
+    """Streaming transcription backed by faster-whisper/CT2.
+
+    Accepts raw PCM or browser MediaRecorder WebM/Ogg. Segmentation is
+    utterance-based: partials on a cadence (GPU), commit on trailing silence.
+    """
+
+    def __init__(
+        self,
+        model_name: str = "base",
+        device: str | None = None,
+        compute_type: str | None = None,
+        config: StreamConfig | None = None,
+        loader: WhisperModelLoader | None = None,
+    ) -> None:
+        self._config = config or StreamConfig.from_env()
+        self._energy = SpeechEnergyAnalyzer(self._config)
+        resolved_device, resolved_compute = resolve_device_and_compute_type(
+            device=device,
+            compute_type=compute_type,
+        )
+        self._loader = loader or WhisperModelLoader(
+            model_name, resolved_device, resolved_compute
+        )
+        # Mirrored for tests / stream copies that mutate these fields.
+        self._model_name = self._loader.model_name
+        self._device = self._loader.device
+        self._compute_type = self._loader.compute_type
+        self._model = self._loader.model
+        self._loaded = self._loader.loaded
+
+        self._audio_buffer = bytearray()
+        self._sample_rate = self._config.sample_rate
+        self._bytes_per_sample = self._config.bytes_per_sample
+        self._format: str | None = None
+        self._decoder: IncrementalContainerDecoder | None = None
+        self._bytes_since_transcribe = 0
+        self._last_transcribe_time = 0.0
+        self._current_hypothesis = ""
+        self._transcript_parts: list[str] = []
+        self._language_hint: str | None = None
+        self._locked_language: str | None = None
+        # Stable for the stream lifetime — never rebuild per partial/final.
+        self._hotwords: list[str] = []
+        self._cached_initial_prompt: str | None = None
+        self._pending_container_bytes = bytearray()
+        self._load_lock = threading.Lock()
+
+    def ensure_loaded(self) -> None:
+        if self._loaded:
+            return
+        with self._load_lock:
+            if self._loaded:
+                return
+            self._try_load_model()
+
+    def preload_async(self) -> None:
+        thread = threading.Thread(
+            target=self.ensure_loaded,
+            name="whisper-preload",
+            daemon=True,
+        )
+        thread.start()
+
+    def set_language_hint(self, language: str | None) -> None:
+        language = (language or "").strip().lower()
+        self._language_hint = language if language in SUPPORTED_LANGUAGES else None
+        # The session language is a *prior* for the initial prompt. Only hard-lock
+        # the decode language when explicitly forced (STT_FORCE_LANGUAGE=true).
+        # Otherwise leave it unlocked so the first confident utterance auto-detects
+        # vi/en — a session configured as `en` must not force-garble a Vietnamese
+        # speaker (and vice-versa).
+        if self._language_hint and self._config.force_language:
+            self._locked_language = self._language_hint
+        else:
+            self._locked_language = None
+        self._cached_initial_prompt = None
+
+    def set_hotwords(self, hotwords: list[str] | None) -> None:
+        """Set ≤5 JD hotwords once per stream (stable initial_prompt)."""
+        self._hotwords = normalize_hotwords(hotwords)
+        self._cached_initial_prompt = None
+
+    def _initial_prompt(self, language: str | None) -> str:
+        if self._cached_initial_prompt is None:
+            prompt_lang = language if language in SUPPORTED_LANGUAGES else (
+                self._language_hint or self._locked_language or "en"
+            )
+            self._cached_initial_prompt = build_initial_prompt(
+                prompt_lang, self._hotwords
+            )
+        return self._cached_initial_prompt
+
+    def create_stream_engine(self) -> WhisperTranscriptionEngine:
+        engine = copy.copy(self)
+        engine._audio_buffer = bytearray()
+        engine._format = None
+        engine._decoder = None
+        engine._bytes_since_transcribe = 0
+        engine._last_transcribe_time = 0.0
+        engine._current_hypothesis = ""
+        engine._transcript_parts = []
+        engine._language_hint = None
+        engine._locked_language = None
+        engine._hotwords = list(self._hotwords)
+        engine._cached_initial_prompt = None
+        engine._pending_container_bytes = bytearray()
+        return engine
+
+    def _try_load_model(self) -> None:
+        """Load faster-whisper (patched by unit tests)."""
+        self._loader.model_name = self._model_name
+        self._loader.device = self._device
+        self._loader.compute_type = self._compute_type
+        self._loader.load()
+        self._model = self._loader.model
+        self._loaded = self._loader.loaded
+        self._model_name = self._loader.model_name
+        self._device = self._loader.device
+        self._compute_type = self._loader.compute_type
+
+    def _instantiate_whisper(self, model_name: str) -> Any:
+        """Construct WhisperModel (used by unit tests)."""
+        self._loader.device = self._device
+        self._loader.compute_type = self._compute_type
+        return self._loader.instantiate(model_name)
+
+    def _flush_before_container_restart(self) -> list[TranscriptionSegment]:
+        if self._decoder is not None:
+            try:
+                self._audio_buffer.extend(self._decoder.poll(force=True))
+            except Exception:  # noqa: BLE001
+                pass
+        if (
+            self._loaded
+            and self._model is not None
+            and self._audio_buffer
+            and self._energy.buffer_has_speech(bytes(self._audio_buffer))
+        ):
+            hypothesis = self._run_whisper(bytes(self._audio_buffer), is_final=True)
+            if hypothesis:
+                self._append_deduplicated(hypothesis)
+        committed = " ".join(self._transcript_parts).strip()
+        self._transcript_parts.clear()
+        self._current_hypothesis = ""
+        if not committed:
+            return []
+        return [
+            TranscriptionSegment(
+                text=committed,
+                is_final=True,
+                detected_language=self._locked_language
+                or self._language_hint
+                or "unknown",
+            )
+        ]
+
+    def _restart_container_segment(self, container_format: str) -> None:
+        if self._decoder is not None:
+            try:
+                self._decoder.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self._decoder = None
+        self._audio_buffer.clear()
+        self._bytes_since_transcribe = 0
+        self._current_hypothesis = ""
+        self._format = container_format
+        logger.info(
+            "Transcription stream container restarted: format=%s",
+            container_format,
+        )
+
+    def feed_chunk(self, audio_data: bytes) -> list[TranscriptionSegment]:
+        self.ensure_loaded()
+        flushed: list[TranscriptionSegment] = []
+        if audio_data:
+            detected = detect_audio_format(audio_data)
+            if self._format is None:
+                if detected in ("webm", "ogg"):
+                    self._format = detected
+                    # Drop any pre-header junk (never decode it as PCM).
+                    self._pending_container_bytes.clear()
+                    logger.info(
+                        "Transcription stream format detected: %s", self._format
+                    )
+                elif detected == "pcm":
+                    self._format = "pcm"
+                    logger.info(
+                        "Transcription stream format detected: %s", self._format
+                    )
+                else:
+                    # Browser MediaRecorder: hold until EBML/Ogg header arrives.
+                    # Never treat mid-stream fragments as int16 PCM.
+                    self._pending_container_bytes.extend(audio_data)
+                    if len(self._pending_container_bytes) > 64_000:
+                        logger.warning(
+                            "No WebM/Ogg header after %d bytes; assuming raw pcm",
+                            len(self._pending_container_bytes),
+                        )
+                        self._format = "pcm"
+                        new_pcm = bytes(self._pending_container_bytes)
+                        self._pending_container_bytes.clear()
+                        self._audio_buffer.extend(new_pcm)
+                        self._bytes_since_transcribe += len(new_pcm)
+                    return flushed + (
+                        self._maybe_transcribe()
+                        if self._loaded and self._model is not None
+                        else []
+                    )
+            elif detected in ("webm", "ogg"):
+                # New MediaRecorder segment (fresh EBML after TTS pause/resume).
+                if self._format in ("pcm", "webm", "ogg"):
+                    flushed = self._flush_before_container_restart()
+                    self._restart_container_segment(detected)
+
+            if self._format in ("webm", "ogg") and self._loaded:
+                if self._decoder is None:
+                    self._decoder = IncrementalContainerDecoder(
+                        self._format,
+                        self._sample_rate,
+                    )
+                    if self._pending_container_bytes:
+                        self._decoder.feed(bytes(self._pending_container_bytes))
+                        self._pending_container_bytes.clear()
+                self._decoder.feed(audio_data)
+                new_pcm = self._decoder.poll()
+            elif self._format == "pcm":
+                new_pcm = audio_data
+            else:
+                new_pcm = b""
+            if new_pcm:
+                self._audio_buffer.extend(new_pcm)
+                self._bytes_since_transcribe += len(new_pcm)
+        if not self._loaded or self._model is None:
+            return flushed
+        return flushed + self._maybe_transcribe()
+
+    def finalize(self) -> list[TranscriptionSegment]:
+        self.ensure_loaded()
+        had_audio = bool(self._audio_buffer) or self._decoder is not None
+        if self._decoder is not None:
+            self._audio_buffer.extend(self._decoder.poll(force=True))
+            self._decoder.close()
+            self._decoder = None
+
+        if not self._loaded or self._model is None:
+            if had_audio:
+                self._reset_stream_state()
+                return [
+                    TranscriptionSegment(
+                        text="", is_final=True, detected_language="unknown"
+                    )
+                ]
+            return []
+
+        cfg = self._config
+        max_final_bytes = int(cfg.finalize_max_seconds * cfg.bytes_per_second)
+        if len(self._audio_buffer) > max_final_bytes:
+            logger.warning(
+                "Finalize: dropping %.1fs of backlog audio, transcribing last %.1fs",
+                (len(self._audio_buffer) - max_final_bytes) / cfg.bytes_per_second,
+                cfg.finalize_max_seconds,
+            )
+            del self._audio_buffer[:-max_final_bytes]
+        if self._audio_buffer and self._energy.buffer_has_speech(
+            bytes(self._audio_buffer)
+        ):
+            hypothesis = self._run_whisper(bytes(self._audio_buffer), is_final=True)
+            if hypothesis:
+                self._append_deduplicated(hypothesis)
+        self._audio_buffer.clear()
+        self._current_hypothesis = ""
+
+        final_text = " ".join(self._transcript_parts).strip()
+        # Prefer the locked (actually-decoded) language over the session prior.
+        detected_language = (
+            self._locked_language or self._language_hint or "unknown"
+        )
+        if not had_audio and not final_text:
+            self._reset_stream_state()
+            return []
+        self._reset_stream_state()
+        return [
+            TranscriptionSegment(
+                text=final_text,
+                is_final=True,
+                detected_language=detected_language,
+            )
+        ]
+
+    def _partial_interval_seconds(self) -> float:
+        if self._device == "cpu":
+            return self._config.cpu_partial_interval_seconds
+        return self._config.partial_interval_seconds
+
+    def _maybe_transcribe(self) -> list[TranscriptionSegment]:
+        cfg = self._config
+        bytes_per_second = cfg.bytes_per_second
+        pending_seconds = len(self._audio_buffer) / bytes_per_second
+        if pending_seconds < cfg.min_transcribe_seconds:
+            return []
+
+        tail_bytes = int(cfg.trailing_silence_seconds * bytes_per_second)
+        trailing_silent = (
+            len(self._audio_buffer) >= tail_bytes
+            and self._energy.rms(bytes(self._audio_buffer[-tail_bytes:]))
+            < cfg.silence_rms
+        )
+
+        if pending_seconds >= cfg.max_utterance_seconds:
+            # Force a final commit instead of silently trimming forever —
+            # otherwise continuous noise/speech never yields transcript:final.
+            forced_end = True
+        else:
+            forced_end = False
+
+        utterance_ended = trailing_silent or forced_end
+        pcm = bytes(self._audio_buffer)
+        if utterance_ended:
+            body = (
+                bytes(self._audio_buffer[:-tail_bytes])
+                if trailing_silent and len(self._audio_buffer) > tail_bytes
+                else bytes(self._audio_buffer)
+            )
+            if not body or not self._energy.buffer_has_speech(body):
+                self._audio_buffer.clear()
+                self._bytes_since_transcribe = 0
+                self._current_hypothesis = ""
+                return []
+            pcm = body
+        elif not self._energy.buffer_has_speech(pcm):
+            if pending_seconds > 2.0:
+                keep = int(0.5 * bytes_per_second)
+                del self._audio_buffer[:-keep]
+            self._bytes_since_transcribe = 0
+            return []
+        elif not self._energy.has_recent_speech(pcm) and not utterance_ended:
+            return []
+
+        now = time.monotonic()
+        partial_interval = self._partial_interval_seconds()
+        partial_due = (
+            partial_interval > 0
+            and self._bytes_since_transcribe
+            >= int(partial_interval * bytes_per_second)
+            and (now - self._last_transcribe_time) >= partial_interval
+        )
+        if not (utterance_ended or partial_due):
+            return []
+
+        self._bytes_since_transcribe = 0
+        self._last_transcribe_time = now
+        hypothesis = self._run_whisper(pcm, is_final=utterance_ended)
+        if utterance_ended:
+            if hypothesis:
+                self._append_deduplicated(hypothesis)
+            elif self._current_hypothesis:
+                # Last good partial if the final window was rejected.
+                self._append_deduplicated(self._current_hypothesis)
+            committed = " ".join(self._transcript_parts).strip()
+            self._transcript_parts.clear()
+            self._current_hypothesis = ""
+            self._audio_buffer.clear()
+            if not committed:
+                return []
+            return [
+                TranscriptionSegment(
+                    text=committed,
+                    is_final=True,
+                    detected_language=self._locked_language
+                    or self._language_hint
+                    or "unknown",
+                )
+            ]
+
+        self._current_hypothesis = hypothesis
+        if not hypothesis:
+            return []
+        return [
+            TranscriptionSegment(
+                text=hypothesis,
+                is_final=False,
+                detected_language=self._locked_language
+                or self._language_hint
+                or "unknown",
+            )
+        ]
+
+    def _transcribe_kwargs(
+        self, language: str | None, *, is_final: bool = False
+    ) -> dict[str, Any]:
+        cfg = self._config
+        beam = cfg.beam_size if is_final else cfg.partial_beam_size
+        kwargs: dict[str, Any] = {
+            "language": language,
+            "beam_size": max(1, int(beam)),
+            "vad_filter": cfg.vad_filter,
+            "condition_on_previous_text": False,
+            "compression_ratio_threshold": cfg.compression_ratio_threshold,
+            "no_speech_threshold": cfg.no_speech_threshold,
+            "log_prob_threshold": cfg.logprob_threshold,
+            "temperature": 0.0,
+            # Stable static stem + ≤5 hotwords — never full question text.
+            "initial_prompt": self._initial_prompt(language),
+        }
+        if cfg.vad_filter:
+            kwargs["vad_parameters"] = cfg.vad_parameters
+        return kwargs
+
+    def _run_whisper(self, pcm_data: bytes, *, is_final: bool = False) -> str:
+        import numpy as np  # type: ignore[import-untyped]
+
+        cfg = self._config
+        try:
+            pcm_data = self._energy.trim_silence(pcm_data)
+            usable = len(pcm_data) - (len(pcm_data) % self._bytes_per_sample)
+            min_bytes = int(cfg.min_transcribe_seconds * cfg.bytes_per_second)
+            if usable < min_bytes:
+                return ""
+            audio_array = np.frombuffer(pcm_data[:usable], dtype=np.int16)
+            audio_input = audio_array.astype(np.float32) / 32768.0
+
+            # Decode uses only the *locked* language: None until auto-detected
+            # (or set eagerly when STT_FORCE_LANGUAGE=true). The session hint is
+            # applied separately as the initial-prompt prior inside
+            # _transcribe_kwargs → _initial_prompt.
+            language = self._locked_language
+            segments, info = self._model.transcribe(  # type: ignore[union-attr]
+                audio_input,
+                **self._transcribe_kwargs(language, is_final=is_final),
+            )
+            segment_list = list(segments)
+
+            if language is None:
+                self._locked_language = self._resolve_supported_language(info)
+                whisper_language = getattr(info, "language", None)
+                # Rebuild the conditioning prompt with the detected language stem
+                # (it was cached from the session-language prior).
+                self._cached_initial_prompt = None
+                if self._locked_language is not None:
+                    logger.info(
+                        "Transcription language locked to '%s' "
+                        "(whisper detected '%s' with probability %.2f)",
+                        self._locked_language,
+                        whisper_language,
+                        getattr(info, "language_probability", 0.0) or 0.0,
+                    )
+                if (
+                    whisper_language != self._locked_language
+                    and self._locked_language is not None
+                    and segment_list
+                ):
+                    segments, info = self._model.transcribe(  # type: ignore[union-attr]
+                        audio_input,
+                        **self._transcribe_kwargs(
+                            self._locked_language, is_final=is_final
+                        ),
+                    )
+                    segment_list = list(segments)
+
+            accepted: list[str] = []
+            rejected_dbg: list[str] = []
+            for segment in segment_list:
+                no_speech = getattr(segment, "no_speech_prob", None)
+                avg_logprob = getattr(segment, "avg_logprob", None)
+                text = str(getattr(segment, "text", "")).strip()
+                if (
+                    isinstance(no_speech, (int, float))
+                    and no_speech > cfg.segment_no_speech_reject
+                ):
+                    rejected_dbg.append(
+                        f"no_speech={no_speech:.2f} text={text[:40]!r}"
+                    )
+                    continue
+                # Soft logprob gate: keep short real speech when no_speech is low
+                # (utterance energy already passed; avoid false rejects of short /
+                # non-native answers near the logprob floor).
+                soft_keep = (
+                    isinstance(no_speech, (int, float))
+                    and no_speech < 0.45
+                    and len(text.split()) >= 2
+                )
+                if (
+                    isinstance(avg_logprob, (int, float))
+                    and avg_logprob < cfg.logprob_threshold
+                    and not soft_keep
+                ):
+                    rejected_dbg.append(
+                        f"logprob={avg_logprob:.2f} text={text[:40]!r}"
+                    )
+                    continue
+                if text and not is_degenerate_hypothesis(text):
+                    accepted.append(text)
+                elif text:
+                    rejected_dbg.append(f"degenerate text={text[:40]!r}")
+
+            result = normalize_hypothesis(" ".join(accepted))
+            audio_s = usable / cfg.bytes_per_second
+            if result and is_degenerate_hypothesis(result):
+                logger.info(
+                    "Rejected degenerate Whisper hypothesis (%.1fs audio): %s",
+                    audio_s,
+                    result[:120],
+                )
+                return ""
+            if result:
+                logger.info(
+                    "Whisper hypothesis (%.1fs audio): %s",
+                    audio_s,
+                    result[:200],
+                )
+            elif segment_list:
+                logger.info(
+                    "Whisper returned %d segment(s) but none accepted (%.1fs audio): %s",
+                    len(segment_list),
+                    audio_s,
+                    "; ".join(rejected_dbg[:4]) or "(empty texts)",
+                )
+            return result
+        except Exception as exc:
+            logger.error("faster-whisper transcription error: %s", exc)
+            return ""
+
+    def _append_deduplicated(self, text: str) -> None:
+        if not self._transcript_parts:
+            self._transcript_parts.append(text)
+            return
+        previous_words = " ".join(self._transcript_parts).split()
+        current_words = text.split()
+        max_overlap = min(len(previous_words), len(current_words), 20)
+        overlap = 0
+        for size in range(max_overlap, 0, -1):
+            previous_tail = [
+                word.casefold().strip(".,!?;:") for word in previous_words[-size:]
+            ]
+            current_head = [
+                word.casefold().strip(".,!?;:") for word in current_words[:size]
+            ]
+            if previous_tail == current_head:
+                overlap = size
+                break
+        remainder = " ".join(current_words[overlap:]).strip()
+        if remainder:
+            self._transcript_parts.append(remainder)
+
+    @staticmethod
+    def _resolve_supported_language(info: object) -> str | None:
+        detected = getattr(info, "language", None)
+        if detected in SUPPORTED_LANGUAGES:
+            return detected
+        all_probs = getattr(info, "all_language_probs", None) or []
+        supported_probs = [
+            (lang, prob) for lang, prob in all_probs if lang in SUPPORTED_LANGUAGES
+        ]
+        if supported_probs:
+            return max(supported_probs, key=lambda item: item[1])[0]
+        return None
+
+    def _reset_stream_state(self) -> None:
+        if self._decoder is not None:
+            self._decoder.close()
+            self._decoder = None
+        self._audio_buffer.clear()
+        self._format = None
+        self._bytes_since_transcribe = 0
+        self._last_transcribe_time = 0.0
+        self._current_hypothesis = ""
+        self._transcript_parts.clear()
+        self._pending_container_bytes.clear()
+        self._language_hint = None
+        self._locked_language = None
+        # Keep hotwords across reset within the same stream engine copy;
+        # create_stream_engine starts clean. Shared parent may retain catalog.
+        self._cached_initial_prompt = None
+
+    def reset(self) -> None:
+        self._reset_stream_state()

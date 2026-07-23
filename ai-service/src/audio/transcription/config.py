@@ -1,0 +1,257 @@
+"""Streaming STT configuration (env-backed, immutable)."""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+from typing import Any, Sequence
+
+
+SUPPORTED_LANGUAGES = ("vi", "en")
+
+CPU_HEAVY_MODELS = frozenset(
+    {
+        "medium",
+        "large",
+        "large-v1",
+        "large-v2",
+        "large-v3",
+        "distil-large-v2",
+        "distil-large-v3",
+    }
+)
+# Prefer base on CPU (small is often missing from local HF cache; docs recommend base).
+CPU_FALLBACK_MODEL = "base"
+
+# Cap speech_pad_ms — higher values add latency before Whisper sees audio.
+MAX_SPEECH_PAD_MS = 600
+
+_DEFAULT_VAD_PARAMETERS: dict[str, Any] = {
+    # Softer than 0.35 so non-native / hesitant speech is not clipped;
+    # pad preserves fricatives at utterance edges (must stay ≤ MAX_SPEECH_PAD_MS).
+    "threshold": 0.2,
+    "min_speech_duration_ms": 250,
+    "max_speech_duration_s": float("inf"),
+    "min_silence_duration_ms": 400,
+    "speech_pad_ms": 600,
+}
+
+# Static stems only — never inject full question text (CT2 cache + attention pollution).
+# Keep stems SHORT and non-sentential so Whisper does not echo them as "transcript".
+INITIAL_PROMPT_STEMS: dict[str, str] = {
+    "en": "IT interview. Technical terms:",
+    "vi": "Phỏng vấn IT. Thuật ngữ kỹ thuật:",
+}
+
+# Backward-compatible alias used by older imports/tests.
+INITIAL_PROMPTS = INITIAL_PROMPT_STEMS
+
+MAX_STT_HOTWORDS = 12
+
+# Prefer well-known tech tokens when extracting from JD / competencies.
+_TECH_HOTWORD_CANDIDATES = (
+    "Docker",
+    "Kubernetes",
+    "K8s",
+    "React",
+    "ReactJS",
+    "Nodejs",
+    "Node.js",
+    "TypeScript",
+    "JavaScript",
+    "Python",
+    "Java",
+    "Go",
+    "Golang",
+    "CQRS",
+    "GraphQL",
+    "PostgreSQL",
+    "MongoDB",
+    "Redis",
+    "AWS",
+    "Azure",
+    "GCP",
+    "Kafka",
+    "gRPC",
+    "Spring",
+    "Django",
+    "FastAPI",
+    "Next.js",
+    "Vue",
+    "Angular",
+    "CI/CD",
+    "Terraform",
+    "Linux",
+    "Microservices",
+)
+
+
+def _env_bool(name: str, default: str = "false") -> bool:
+    return os.environ.get(name, default).strip().lower() in ("1", "true", "yes")
+
+
+def _env_float(name: str, default: str) -> float:
+    return float(os.environ.get(name, default))
+
+
+def _env_int(name: str, default: str) -> int:
+    return int(os.environ.get(name, default))
+
+
+def _clamp_vad_parameters(params: dict[str, Any]) -> dict[str, Any]:
+    out = dict(params)
+    pad = out.get("speech_pad_ms", MAX_SPEECH_PAD_MS)
+    try:
+        pad_i = int(pad)
+    except (TypeError, ValueError):
+        pad_i = MAX_SPEECH_PAD_MS
+    out["speech_pad_ms"] = min(max(0, pad_i), MAX_SPEECH_PAD_MS)
+    return out
+
+
+def normalize_hotwords(hotwords: Sequence[str] | None, *, limit: int = MAX_STT_HOTWORDS) -> list[str]:
+    """Dedupe and truncate hotwords for a stable Whisper initial_prompt."""
+    if not hotwords:
+        return []
+    seen: set[str] = set()
+    result: list[str] = []
+    for raw in hotwords:
+        token = re.sub(r"\s+", " ", str(raw or "").strip())
+        if not token or len(token) > 40:
+            continue
+        key = token.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(token)
+        if len(result) >= limit:
+            break
+    return result
+
+
+def extract_jd_hotwords(
+    *sources: str | Sequence[str] | None,
+    limit: int = MAX_STT_HOTWORDS,
+) -> list[str]:
+    """Pick up to `limit` tech hotwords from JD text / competency lists."""
+    blob_parts: list[str] = []
+    for source in sources:
+        if source is None:
+            continue
+        if isinstance(source, str):
+            blob_parts.append(source)
+        else:
+            blob_parts.extend(str(item) for item in source if item)
+    blob = " ".join(blob_parts)
+    if not blob.strip():
+        return []
+
+    found: list[str] = []
+    seen: set[str] = set()
+    for candidate in _TECH_HOTWORD_CANDIDATES:
+        pattern = re.compile(rf"(?<![A-Za-z0-9]){re.escape(candidate)}(?![A-Za-z0-9])", re.I)
+        if pattern.search(blob):
+            key = candidate.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            # Canonical spelling from the catalog (not JD casing noise).
+            found.append(candidate.replace("Node.js", "Nodejs").replace("ReactJS", "React"))
+            if len(found) >= limit:
+                return found
+    return found
+
+
+def build_initial_prompt(
+    language: str | None,
+    hotwords: Sequence[str] | None = None,
+) -> str:
+    """Stable Whisper conditioning prompt: static stem + optional Keywords line.
+
+    Must stay stable for the stream lifetime to avoid CTranslate2 cache churn
+    and attention pollution from full question text.
+    """
+    lang = (language or "").strip().lower()
+    if lang not in INITIAL_PROMPT_STEMS:
+        lang = "en"
+    stem = INITIAL_PROMPT_STEMS[lang]
+    words = normalize_hotwords(hotwords)
+    if not words:
+        return stem
+    return f"{stem} Keywords: {', '.join(words)}."
+
+
+@dataclass(frozen=True)
+class StreamConfig:
+    """Utterance pacing, energy floors, and Whisper decode thresholds."""
+
+    vad_filter: bool = True
+    vad_parameters: dict[str, Any] = field(
+        default_factory=lambda: _clamp_vad_parameters(dict(_DEFAULT_VAD_PARAMETERS))
+    )
+    # Lower min window → Whisper sees speech sooner (less endpointing latency).
+    min_transcribe_seconds: float = 1.0
+    min_speech_seconds: float = 0.7
+    # GPU partial cadence (seconds between partials).
+    partial_interval_seconds: float = 2.0
+    # CPU partials: greedy decode makes 2s cadence affordable in realtime.
+    cpu_partial_interval_seconds: float = 2.0
+    max_utterance_seconds: float = 16.0
+    context_keep_seconds: float = 10.0
+    # Dual-Timer formula: server 0.9s + client post-final grace 0.2s = 1.1s.
+    trailing_silence_seconds: float = 0.9
+    speech_rms: float = 350.0
+    silence_rms: float = 500.0
+    # Whisper decode gate (segment-level reject uses segment_no_speech_reject).
+    no_speech_threshold: float = 0.6
+    compression_ratio_threshold: float = 1.9
+    logprob_threshold: float = -1.5
+    # Only drop segments that are almost certainly non-speech (was 0.7 — too eager).
+    segment_no_speech_reject: float = 0.85
+    # Beam search is the dominant CPU cost. Partials use greedy (beam=1) for
+    # snappy live captions; the committed final uses a small beam for accuracy.
+    beam_size: int = 2
+    partial_beam_size: int = 1
+    # When False (default) the session language is only a *prior* for the initial
+    # prompt: the decode language is auto-detected (restricted to vi/en) on the
+    # first confident utterance and then locked. This prevents a mis-configured
+    # session language (e.g. en) from force-garbling the other language (vi).
+    # Set STT_FORCE_LANGUAGE=true to hard-lock decoding to the session language.
+    force_language: bool = False
+    sample_rate: int = 16_000
+    bytes_per_sample: int = 2
+
+    @property
+    def finalize_max_seconds(self) -> float:
+        return self.max_utterance_seconds
+
+    @property
+    def bytes_per_second(self) -> int:
+        return self.sample_rate * self.bytes_per_sample
+
+    @classmethod
+    def from_env(cls) -> StreamConfig:
+        vad_params = _clamp_vad_parameters(dict(_DEFAULT_VAD_PARAMETERS))
+        return cls(
+            vad_filter=_env_bool("STT_VAD_FILTER", "true"),
+            vad_parameters=vad_params,
+            cpu_partial_interval_seconds=_env_float("STT_CPU_PARTIAL_INTERVAL", "2"),
+            partial_interval_seconds=_env_float("STT_PARTIAL_INTERVAL", "2"),
+            max_utterance_seconds=_env_float("STT_MAX_UTTERANCE_SECONDS", "16"),
+            trailing_silence_seconds=_env_float("STT_TRAILING_SILENCE_SECONDS", "0.9"),
+            min_transcribe_seconds=_env_float("STT_MIN_TRANSCRIBE_SECONDS", "1.0"),
+            speech_rms=_env_float("STT_SPEECH_RMS", "350"),
+            silence_rms=_env_float("STT_SILENCE_RMS", "500"),
+            no_speech_threshold=_env_float("STT_NO_SPEECH_THRESHOLD", "0.6"),
+            compression_ratio_threshold=_env_float(
+                "STT_COMPRESSION_RATIO_THRESHOLD", "1.9"
+            ),
+            logprob_threshold=_env_float("STT_LOGPROB_THRESHOLD", "-1.5"),
+            segment_no_speech_reject=_env_float(
+                "STT_SEGMENT_NO_SPEECH_REJECT", "0.85"
+            ),
+            beam_size=_env_int("STT_BEAM_SIZE", "2"),
+            partial_beam_size=_env_int("STT_PARTIAL_BEAM_SIZE", "1"),
+            force_language=_env_bool("STT_FORCE_LANGUAGE", "false"),
+        )

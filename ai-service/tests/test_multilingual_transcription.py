@@ -36,6 +36,16 @@ from audio.transcription import (
 import ai_service_pb2 as pb2
 
 
+@pytest.fixture(autouse=True)
+def _disable_real_model_download(monkeypatch):
+    """Unit tests must not download or initialize an STT model."""
+    monkeypatch.setattr(
+        WhisperTranscriptionEngine,
+        "_try_load_model",
+        lambda self: None,
+    )
+
+
 # ============================================================
 # Custom Engines for Testing
 # ============================================================
@@ -180,7 +190,7 @@ class TestFailedTranscriptionNeverFabricates:
         """
         engine = WhisperTranscriptionEngine(model_name="base")
 
-        # This test is only meaningful if whisper is not available
+        # This test is only meaningful if faster-whisper is not available
         assume(not engine._loaded)
 
         segments = engine.feed_chunk(audio_data)
@@ -207,7 +217,7 @@ class TestFailedTranscriptionNeverFabricates:
         """
         engine = WhisperTranscriptionEngine(model_name="base")
 
-        # This test is only meaningful if whisper is not available
+        # This test is only meaningful if faster-whisper is not available
         assume(not engine._loaded)
 
         # Feed all chunks
