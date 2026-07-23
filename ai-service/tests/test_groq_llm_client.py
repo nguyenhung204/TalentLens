@@ -21,7 +21,7 @@ class TestGroqLLMClientInit:
     def test_init_with_explicit_api_key(self) -> None:
         client = GroqLLMClient(api_key="test-key")
         assert client._api_key == "test-key"
-        assert client._model == "meta-llama/llama-4-scout-17b-16e-instruct"
+        assert client._model == "openai/gpt-oss-120b"
         assert client._base_url == "https://api.groq.com/openai/v1"
         assert client._timeout == 120.0
 
@@ -52,7 +52,8 @@ class TestGroqLLMClientInit:
 
     def test_free_models_constant(self) -> None:
         assert len(GroqLLMClient.FREE_MODELS) == 5
-        assert GroqLLMClient.FREE_MODELS[0] == "meta-llama/llama-4-scout-17b-16e-instruct"
+        assert GroqLLMClient.FREE_MODELS[0] == "openai/gpt-oss-120b"
+        assert "openai/gpt-oss-20b" in GroqLLMClient.FREE_MODELS
         assert "llama-3.1-8b-instant" in GroqLLMClient.FREE_MODELS
 
 
@@ -157,7 +158,7 @@ class TestGenerateJson:
         assert result == {"result": "ok"}
         assert call_count == 2
 
-    def test_all_models_rate_limited_raises_error(self) -> None:
+    def test_all_models_unavailable_raises_error(self) -> None:
         client = GroqLLMClient(
             api_key="test-key",
             model="model-a",
@@ -170,10 +171,78 @@ class TestGenerateJson:
             raise httpx.HTTPStatusError("429", request=resp.request, response=resp)
 
         with patch.object(client._client, "post", side_effect=mock_post):
-            with pytest.raises(GroqLLMClientError, match="All models rate limited"):
+            with pytest.raises(GroqLLMClientError, match="All models unavailable"):
                 client.generate_json("sys", "user")
 
-    def test_non_429_http_error_raises_immediately(self) -> None:
+    def test_fallback_on_404(self) -> None:
+        client = GroqLLMClient(
+            api_key="test-key",
+            model="deprecated-model",
+            fallback_models=["fallback-model"],
+        )
+
+        call_count = 0
+
+        def mock_post(url: str, json: dict) -> httpx.Response:
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                resp = httpx.Response(404, text='{"error":{"code":"model_not_found"}}')
+                resp.request = httpx.Request("POST", url)
+                raise httpx.HTTPStatusError(
+                    "404", request=resp.request, response=resp
+                )
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": '{"result": "ok"}'}}]},
+                request=httpx.Request("POST", url),
+            )
+
+        with patch.object(client._client, "post", side_effect=mock_post):
+            result = client.generate_json("sys", "user")
+
+        assert result == {"result": "ok"}
+        assert call_count == 2
+
+    def test_fallback_on_json_validate_failed(self) -> None:
+        client = GroqLLMClient(
+            api_key="test-key",
+            model="primary-model",
+            fallback_models=["fallback-model"],
+        )
+
+        call_count = 0
+
+        def mock_post(url: str, json: dict) -> httpx.Response:
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                resp = httpx.Response(
+                    400,
+                    json={
+                        "error": {
+                            "message": "Failed to validate JSON",
+                            "code": "json_validate_failed",
+                        }
+                    },
+                )
+                resp.request = httpx.Request("POST", url)
+                raise httpx.HTTPStatusError(
+                    "400", request=resp.request, response=resp
+                )
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": '{"result": "ok"}'}}]},
+                request=httpx.Request("POST", url),
+            )
+
+        with patch.object(client._client, "post", side_effect=mock_post):
+            result = client.generate_json("sys", "user")
+
+        assert result == {"result": "ok"}
+        assert call_count == 2
+
+    def test_non_fallback_http_error_raises_immediately(self) -> None:
         client = GroqLLMClient(
             api_key="test-key",
             model="model-a",
