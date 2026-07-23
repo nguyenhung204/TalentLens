@@ -1,0 +1,1592 @@
+{
+  "source": "https://luyenphongvan.online/c/career-non-tech",
+  "license_note": "Content is attributed to its source URL. Verify source terms before redistribution or commercial use.",
+  "crawled_at": "2026-07-21T05:40:15.295567+00:00",
+  "count": 60,
+  "questions": [
+    {
+      "source_id": 1091,
+      "source_url": "https://luyenphongvan.online/q/1091-hay-gioi-thieu-ve-ban-than-ban",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Lộ Trình Sự Nghiệp",
+      "level": "beginner",
+      "question_text_vi": "Hãy giới thiệu về bản thân bạn.",
+      "question_text_en": "Tell me about yourself.",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** một bản tóm tắt 60-90 giây liên quan đến công việc, không phải tiểu sử đời tư. Công thức \"hiện tại → quá khứ → tương lai\": bạn đang làm gì, đã làm được gì nổi bật, và vì sao muốn vị trí này.\n\n**Tránh:** kể lể từ thời sinh viên, hoặc đọc lại nguyên CV.\n\n**Trả lời mẫu:** \"Hiện tại tôi là Frontend dev 3 năm, chủ yếu React/TypeScript ở một công ty fintech. Dự án gần nhất tôi tối ưu thời gian load trang checkout giảm 40%. Tôi muốn chuyển sang vị trí này vì được làm product quy mô lớn hơn và đi sâu về performance — đúng thứ tôi đang theo đuổi.\"",
+      "expected_answer_en": "**What they're assessing:** a 60-90 second job-relevant summary, not your life story. Use the present → past → future formula: what you do now, a standout result, and why this role.\n\n**Avoid:** starting from university, or reciting your whole CV.\n\n**Sample answer:** \"I'm a frontend developer with 3 years of experience, mostly React/TypeScript at a fintech company. Most recently I cut our checkout page load time by 40%. I'm drawn to this role because it means working on a larger-scale product with a real focus on performance — exactly what I want to grow into.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "lộ-trình-sự-nghiệp"
+      ],
+      "references": [
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        },
+        {
+          "label": "Glints — Điểm mạnh, điểm yếu khi phỏng vấn",
+          "url": "https://glints.com/vn/blog/noi-ve-diem-yeu-khi-phong-van-sao-cho-chuan/"
+        }
+      ]
+    },
+    {
+      "source_id": 1096,
+      "source_url": "https://luyenphongvan.online/q/1096-tai-sao-ban-chon-nganh-it",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Lộ Trình Sự Nghiệp",
+      "level": "beginner",
+      "question_text_vi": "Tại sao bạn chọn ngành IT?",
+      "question_text_en": "Why did you choose a career in IT?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** một lý do chân thực và cụ thể, cho thấy bạn gắn bó lâu dài chứ không chạy theo lương.\n\n**Tránh:** lý do quá tổng quát (\"vì IT lương cao\", \"vì xu hướng\").\n\n**Trả lời mẫu:** \"Tôi thích cảm giác biến một ý tưởng thành sản phẩm chạy được mà người khác dùng hàng ngày. Lần đầu tự build một web app nhỏ cho cửa hàng của gia đình, thấy nó thật sự tiết kiệm thời gian cho mọi người — từ đó tôi biết mình muốn làm nghề này lâu dài.\"",
+      "expected_answer_en": "**What they're assessing:** a genuine, specific motivation that signals long-term commitment, not just chasing salary.\n\n**Avoid:** generic reasons (\"IT pays well\", \"it's trending\").\n\n**Sample answer:** \"I love turning an idea into something real that people use every day. The first time I built a small web app for my family's shop and saw it actually save everyone time, I knew this was what I wanted to do long-term.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "lộ-trình-sự-nghiệp"
+      ],
+      "references": [
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1097,
+      "source_url": "https://luyenphongvan.online/q/1097-ban-thay-minh-o-dau-trong-5-nam-toi",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Lộ Trình Sự Nghiệp",
+      "level": "beginner",
+      "question_text_vi": "Bạn thấy mình ở đâu trong 5 năm tới?",
+      "question_text_en": "Where do you see yourself in 5 years?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn có định hướng, và định hướng đó khớp với con đường công ty có thể cho. Chia 2 mốc: ngắn hạn (kỹ thuật) và dài hạn (chiều sâu hoặc leadership).\n\n**Tránh:** nói \"muốn làm quản lý\" khi vị trí thuần kỹ thuật, hoặc trả lời mơ hồ \"chưa biết\".\n\n**Trả lời mẫu:** \"1-2 năm tới tôi muốn vững vai trò full-stack và làm chủ được cả phần backend. 3-5 năm tôi muốn thành người mà team tin tưởng về mặt kỹ thuật — tech lead hoặc chuyên gia một mảng sâu, tùy hướng công ty cần.\"",
+      "expected_answer_en": "**What they're assessing:** that you have direction, and it aligns with a path the company can offer. Split it into short-term (technical) and long-term (depth or leadership).\n\n**Avoid:** saying \"I want to manage\" for a purely technical role, or a vague \"not sure yet\".\n\n**Sample answer:** \"In 1-2 years I want to become a solid full-stack developer and really own the backend too. In 3-5 years I want to be someone the team trusts technically — a tech lead or a deep specialist, depending on where the company needs me.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "lộ-trình-sự-nghiệp"
+      ],
+      "references": [
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1098,
+      "source_url": "https://luyenphongvan.online/q/1098-lo-trinh-tu-junior-len-senior-la-gi-theo-ban",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Lộ Trình Sự Nghiệp",
+      "level": "intermediate",
+      "question_text_vi": "Lộ trình từ Junior lên Senior là gì theo bạn?",
+      "question_text_en": "What does the path from Junior to Senior look like in your view?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn hiểu Senior không chỉ là \"code giỏi hơn\" mà là phạm vi ảnh hưởng và tính tự chủ tăng dần. Nêu 3 mốc kèm thứ thay đổi ở mỗi mốc.\n\n**Trả lời mẫu:** \"Junior (0-2 năm): học nền tảng, code dưới sự review. Middle (2-5 năm): làm việc độc lập, tự chịu trách nhiệm một module, review code người khác. Senior (5+ năm): thiết kế kiến trúc, cân nhắc trade-off, và nâng cả team lên qua mentoring. Điểm chuyển không phải số năm, mà là khi bạn được tin giao những quyết định mơ hồ hơn.\"",
+      "expected_answer_en": "**What they're assessing:** that you understand Senior is about growing scope and autonomy, not just \"coding better\". Give 3 milestones and what changes at each.\n\n**Sample answer:** \"Junior (0-2 yrs): learn the fundamentals, code under review. Mid-level (2-5 yrs): work independently, own a module, review others' code. Senior (5+ yrs): design architecture, weigh trade-offs, and lift the whole team through mentoring. The real transition isn't years — it's when you're trusted with increasingly ambiguous decisions.\"",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "lộ-trình-sự-nghiệp"
+      ],
+      "references": [
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1099,
+      "source_url": "https://luyenphongvan.online/q/1099-dieu-gi-khien-ban-hung-thu-voi-vi-tri-nay-vi-sao-la-cong-ty-nay-chu-khong-phai-n",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Lộ Trình Sự Nghiệp",
+      "level": "beginner",
+      "question_text_vi": "Điều gì khiến bạn hứng thú với vị trí này? Vì sao là công ty này chứ không phải nơi khác?",
+      "question_text_en": "What excites you about this position — why here over other companies?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn đã tìm hiểu công ty thật, không rải CV đại trà. Nêu 2-3 yếu tố cụ thể từ JD/sản phẩm/team.\n\n**Tránh:** \"vì công ty nổi tiếng\", \"vì lương\" — và đừng chê công ty lớn để khen công ty này.\n\n**Trả lời mẫu:** \"Tôi thích stack TypeScript/React và việc team chỉ 5 người — nghĩa là tôi thấy được tác động trực tiếp của mình lên product. Tôi cũng theo dõi blog kỹ thuật của công ty và thích cách các bạn ưu tiên chất lượng code. So với một corp lớn, ở đây tôi học nhanh hơn và làm chủ nhiều hơn.\"",
+      "expected_answer_en": "**What they're assessing:** that you actually researched the company, not mass-applied. Name 2-3 concrete things from the JD/product/team.\n\n**Avoid:** \"because it's famous\" or \"for the pay\" — and don't bash big companies to flatter this one.\n\n**Sample answer:** \"I like the TypeScript/React stack and that the team is only 5 people — it means I see the direct impact of my work on the product. I've also followed your engineering blog and like how you prioritize code quality. Compared to a large corp, I'd learn faster and own more here.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "lộ-trình-sự-nghiệp"
+      ],
+      "references": [
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1100,
+      "source_url": "https://luyenphongvan.online/q/1100-ban-muon-phat-trien-theo-huong-nao-fullstack-backend-frontend-hay-khac",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Lộ Trình Sự Nghiệp",
+      "level": "beginner",
+      "question_text_vi": "Bạn muốn phát triển theo hướng nào: Fullstack, Backend, Frontend hay khác?",
+      "question_text_en": "Which direction do you want to develop in: Fullstack, Backend, Frontend, or other?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn có chính kiến về hướng đi và lý do kỹ thuật đằng sau, đồng thời đủ linh hoạt với nhu cầu thực tế.\n\n**Tránh:** \"gì cũng được\".\n\n**Trả lời mẫu:** \"Tôi theo hướng Backend vì thích thiết kế database, tối ưu API và xử lý hệ thống chịu tải. Nhưng tôi vẫn giữ được kỹ năng frontend để hiểu toàn cảnh sản phẩm — điều đó giúp tôi thiết kế API mà phía client thực sự dễ dùng.\"",
+      "expected_answer_en": "**What they're assessing:** that you have a point of view with technical reasoning, while staying flexible to real needs.\n\n**Avoid:** \"anything works\".\n\n**Sample answer:** \"I'm focusing on Backend because I enjoy database design, API optimization, and handling load. But I keep my frontend skills sharp to see the whole product — it helps me design APIs the client side actually finds easy to use.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "lộ-trình-sự-nghiệp"
+      ],
+      "references": [
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1103,
+      "source_url": "https://luyenphongvan.online/q/1103-ban-uu-tien-cai-gi-hon-luong-cao-hay-hoc-hoi-nhieu",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Lộ Trình Sự Nghiệp",
+      "level": "intermediate",
+      "question_text_vi": "Bạn ưu tiên cái gì hơn: lương cao hay học hỏi nhiều?",
+      "question_text_en": "What do you prioritize more: high salary or continuous learning?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** một câu trả lời cân bằng và thành thật, phù hợp với giai đoạn sự nghiệp của bạn.\n\n**Tránh:** nói \"tôi không quan tâm lương\" (thiếu thật) hoặc \"lương là tất cả\" (thiếu cam kết).\n\n**Trả lời mẫu:** \"Lương đủ sống và công bằng là điều kiện cần. Nhưng ở giai đoạn này tôi ưu tiên môi trường cho tôi học và đảm nhận việc khó, vì kỹ năng tăng thì giá trị — và cả lương — sẽ tăng theo một cách bền vững hơn.\"",
+      "expected_answer_en": "**What they're assessing:** a balanced, honest answer that fits your career stage.\n\n**Avoid:** \"I don't care about salary\" (not credible) or \"salary is everything\" (no commitment).\n\n**Sample answer:** \"Fair, livable pay is a baseline. But at this stage I prioritize an environment that lets me learn and take on hard problems — as my skills grow, my value, and my pay, grow with it more sustainably.\"",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "lộ-trình-sự-nghiệp"
+      ],
+      "references": [
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1104,
+      "source_url": "https://luyenphongvan.online/q/1104-neu-cong-viec-khong-cho-ban-co-hoi-phat-trien-hoac-khong-duoc-thang-tien-sau-2-n",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Lộ Trình Sự Nghiệp",
+      "level": "advanced",
+      "question_text_vi": "Nếu công việc không cho bạn cơ hội phát triển hoặc không được thăng tiến sau 2 năm, bạn sẽ làm gì?",
+      "question_text_en": "What if the job stops growing you, or you are not promoted after 2 years?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn chủ động, biết tự tạo cơ hội và trao đổi thẳng thắn trước khi nghĩ đến chuyện rời đi.\n\n**Tránh:** trả lời như tối hậu thư (\"không lên thì tôi nghỉ\").\n\n**Trả lời mẫu:** \"Trước tiên tôi sẽ hỏi rõ tiêu chí thăng tiến và lộ trình ngay từ đầu, rồi theo dõi tiến độ định kỳ với manager. Nếu thấy mình chững lại, tôi chủ động nhận thêm việc khó hoặc side project để mở rộng kỹ năng. Chỉ khi đã trao đổi nghiêm túc mà thực sự không còn dư địa phát triển, tôi mới cân nhắc cơ hội khác.\"",
+      "expected_answer_en": "**What they're assessing:** that you take ownership, create your own opportunities, and talk openly before thinking about leaving.\n\n**Avoid:** sounding like an ultimatum (\"promote me or I quit\").\n\n**Sample answer:** \"First I'd clarify the promotion criteria and roadmap upfront and review progress regularly with my manager. If I felt stuck, I'd proactively take on harder work or side projects to stretch my skills. Only after a serious conversation showing there's genuinely no room to grow would I consider other opportunities.\"",
+      "tags": [
+        "career-non-tech",
+        "advanced",
+        "lộ-trình-sự-nghiệp"
+      ],
+      "references": [
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1106,
+      "source_url": "https://luyenphongvan.online/q/1106-tai-sao-ban-roi-cong-ty-cu-dieu-gi-khien-ban-kho-chiu-nhat-o-do",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Lộ Trình Sự Nghiệp",
+      "level": "beginner",
+      "question_text_vi": "Tại sao bạn rời công ty cũ? Điều gì khiến bạn khó chịu nhất ở đó?",
+      "question_text_en": "Why are you leaving your current company — and what frustrated you most there?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** lý do hướng tới (\"đi tìm gì\") chứ không phải chạy trốn, và khi nói về điểm chưa hài lòng thì gắn vào quy trình/kỹ thuật, không phải con người.\n\n**Tránh:** nói xấu sếp, đồng nghiệp hay công ty cũ — đây là cờ đỏ lớn nhất.\n\n**Trả lời mẫu:** \"Tôi học được nhiều ở công ty cũ, nhưng họ tập trung mảng marketing còn tôi muốn đi sâu về fintech. Điều khiến tôi sốt ruột là chưa có CI/CD và quy trình review nên deploy chậm và rủi ro — tôi muốn một môi trường có nền tảng DevOps tốt hơn để làm việc hiệu quả hơn.\"",
+      "expected_answer_en": "**What they're assessing:** a forward-looking reason (what you're moving toward), not an escape, and that any frustration is framed around process/tech, not people.\n\n**Avoid:** badmouthing your manager, colleagues, or former employer — the biggest red flag.\n\n**Sample answer:** \"I learned a lot there, but they focused on marketing tech while I want to go deep on fintech. What frustrated me was the lack of CI/CD and review process, which made deploys slow and risky — I want an environment with stronger DevOps fundamentals so I can work more effectively.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "lộ-trình-sự-nghiệp"
+      ],
+      "references": [
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1113,
+      "source_url": "https://luyenphongvan.online/q/1113-cach-ban-giai-thich-mot-khai-niem-ky-thuat-phuc-tap-cho-nguoi-khong-ranh-ky-thua",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Soft Skills & Teamwork",
+      "level": "intermediate",
+      "question_text_vi": "Cách bạn giải thích một khái niệm kỹ thuật phức tạp cho người không rành kỹ thuật?",
+      "question_text_en": "How do you explain a complex technical concept to a non-technical person?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn biết bỏ jargon và dùng hình ảnh quen thuộc — kỹ năng cốt lõi khi làm việc với PM, sales, khách hàng.\n\n**Tránh:** giải thích bằng thuật ngữ kỹ thuật khác.\n\n**Trả lời mẫu:** \"Tôi bắt đầu từ kết quả họ quan tâm, rồi dùng một hình dung quen thuộc. Ví dụ giải thích database index: \\\"giống như mục lục cuối sách — thay vì lật từng trang, bạn nhảy thẳng tới đúng trang cần.\\\" Sau đó tôi hỏi lại xem họ đã hình dung được chưa rồi mới đi sâu hơn nếu cần.\"",
+      "expected_answer_en": "**What they're assessing:** that you can drop jargon and use familiar analogies — a core skill for working with PMs, sales, and clients.\n\n**Avoid:** explaining with more technical terms.\n\n**Sample answer:** \"I start from the outcome they care about, then use a familiar analogy. To explain a database index: \\\"it's like the index at the back of a book — instead of reading every page, you jump straight to the right one.\\\" Then I check they've got the picture before going deeper if needed.\"",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "soft-skills-&-teamwork"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1116,
+      "source_url": "https://luyenphongvan.online/q/1116-hay-ke-ve-lan-ban-lam-viec-nhom-thanh-cong",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Soft Skills & Teamwork",
+      "level": "beginner",
+      "question_text_vi": "Hãy kể về lần bạn làm việc nhóm thành công.",
+      "question_text_en": "Tell me about a time you worked successfully as part of a team.",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** vai trò cụ thể của bạn trong kết quả chung, không phải \"cả team cùng cố gắng\". Trả lời theo STAR.\n\n**Trả lời mẫu (STAR):**\n\n- **Tình huống:** team 5 người, deadline 1 tháng cho release v2.0.\n- **Nhiệm vụ:** tôi phụ trách module thanh toán và phối hợp tiến độ chung.\n- **Hành động:** tôi đề xuất chia task rõ ràng, daily standup 10 phút, và peer review chéo.\n- **Kết quả:** ship đúng hạn, không có bug nghiêm trọng trong tháng đầu; sau đó team giữ luôn cách làm này.",
+      "expected_answer_en": "**What they're assessing:** your specific role in the shared result, not \"the whole team tried hard\". Answer with STAR.\n\n**Sample answer (STAR):**\n\n- **Situation:** a 5-person team, one-month deadline for the v2.0 release.\n- **Task:** I owned the payments module and helped coordinate overall progress.\n- **Action:** I proposed a clear task breakdown, a 10-minute daily standup, and cross peer reviews.\n- **Result:** we shipped on time with no major bugs in the first month, and the team kept that way of working afterward.",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "soft-skills-&-teamwork"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1117,
+      "source_url": "https://luyenphongvan.online/q/1117-hay-ke-ve-lan-ban-co-xung-dot-voi-dong-nghiep",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Soft Skills & Teamwork",
+      "level": "intermediate",
+      "question_text_vi": "Hãy kể về lần bạn có xung đột với đồng nghiệp.",
+      "question_text_en": "Tell me about a time you had a conflict with a colleague.",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn xử lý bất đồng chuyên nghiệp, đặt việc chung trên cái tôi — không phải bạn \"thắng\".\n\n**Tránh:** kể xấu đồng nghiệp, hoặc nói \"tôi chưa từng xung đột\" (nghe né tránh).\n\n**Trả lời mẫu (STAR):**\n\n- **Tình huống:** tôi và một backend dev bất đồng về việc validate dữ liệu ở client hay server.\n- **Nhiệm vụ:** cần chốt một hướng trước demo 2 ngày tới.\n- **Hành động:** tôi hẹn 1-1 15 phút, đưa số liệu (payload, edge case) thay vì tranh luận quan điểm, và đề xuất validate cả hai phía vì lý do bảo mật.\n- **Kết quả:** cả hai đồng ý, ship đúng hạn, và đưa quy ước này vào checklist review.",
+      "expected_answer_en": "**What they're assessing:** that you handle disagreement professionally, putting the work above ego — not that you \"won\".\n\n**Avoid:** badmouthing the colleague, or \"I never have conflicts\" (sounds evasive).\n\n**Sample answer (STAR):**\n\n- **Situation:** a backend dev and I disagreed on whether to validate data on the client or the server.\n- **Task:** we had to settle on one approach before a demo two days out.\n- **Action:** I set up a 15-minute 1-on-1, brought data (payload size, edge cases) instead of arguing opinions, and proposed validating on both sides for security.\n- **Result:** we both agreed, shipped on time, and added the convention to our review checklist.",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "soft-skills-&-teamwork"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1118,
+      "source_url": "https://luyenphongvan.online/q/1118-khi-mot-thanh-vien-trong-team-khong-hoan-thanh-task-ban-se-lam-gi",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Soft Skills & Teamwork",
+      "level": "intermediate",
+      "question_text_vi": "Khi một thành viên trong team không hoàn thành task, bạn sẽ làm gì?",
+      "question_text_en": "What do you do when a teammate fails to complete their task?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn hỗ trợ trước, phán xét sau, và minh bạch khi ảnh hưởng tới tiến độ chung.\n\n**Tránh:** nhảy thẳng vào chỉ trích hoặc mách sếp ngay.\n\n**Trả lời mẫu:** \"Đầu tiên tôi hỏi xem bạn ấy có đang bị chặn ở đâu và tôi giúp được gì — đôi khi chỉ là thiếu context hoặc kẹt một dependency. Nếu việc trễ ảnh hưởng tới release, tôi sẽ cùng bạn ấy báo manager một cách minh bạch và đề xuất phương án (giãn scope, chia lại task), thay vì để vỡ deadline trong im lặng.\"",
+      "expected_answer_en": "**What they're assessing:** that you support first, judge later, and stay transparent when it affects the team.\n\n**Avoid:** jumping to criticism or escalating to the boss immediately.\n\n**Sample answer:** \"First I check what's blocking them and how I can help — sometimes it's just missing context or a stuck dependency. If the delay puts the release at risk, I'd raise it transparently with the manager together and propose options (trim scope, re-split tasks), rather than letting a deadline quietly slip.\"",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "soft-skills-&-teamwork"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1119,
+      "source_url": "https://luyenphongvan.online/q/1119-ban-thich-lam-viec-nhom-hay-lam-viec-mot-minh-hon",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Soft Skills & Teamwork",
+      "level": "beginner",
+      "question_text_vi": "Bạn thích làm việc nhóm hay làm việc một mình hơn?",
+      "question_text_en": "Do you prefer working in a team or alone?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn làm tốt cả hai và biết khi nào cần cái nào.\n\n**Tránh:** chọn cực đoan một phía — nghe như khó hợp tác hoặc không tự chủ được.\n\n**Trả lời mẫu:** \"Tôi cần cả hai. Làm một mình cho tôi sự tập trung sâu để giải quyết vấn đề khó. Làm nhóm giúp tôi va chạm ý tưởng và học từ người khác — nhiều quyết định kiến trúc tốt nhất của tôi đến từ một cuộc tranh luận lành mạnh với đồng nghiệp.\"",
+      "expected_answer_en": "**What they're assessing:** that you do both well and know when each fits.\n\n**Avoid:** picking an extreme — it sounds like you're hard to collaborate with, or can't work independently.\n\n**Sample answer:** \"I need both. Working alone gives me deep focus for hard problems. Working in a team lets me stress-test ideas and learn from others — some of my best architecture decisions came out of a healthy debate with a colleague.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "soft-skills-&-teamwork"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1120,
+      "source_url": "https://luyenphongvan.online/q/1120-cach-ban-ung-xu-voi-mot-senior-dev-review-code-rat-khat-khe",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Soft Skills & Teamwork",
+      "level": "intermediate",
+      "question_text_vi": "Cách bạn ứng xử với một senior dev review code rất khắt khe?",
+      "question_text_en": "How do you handle a very strict senior developer during code review?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn coi review khắt khe là cơ hội học, biết tách phản hồi khỏi cái tôi, nhưng vẫn dám trao đổi khi không đồng ý.\n\n**Tránh:** tỏ ra phòng thủ, hoặc sửa cho qua mà không hiểu vì sao.\n\n**Trả lời mẫu:** \"Tôi hỏi lý do đằng sau mỗi comment — hiểu cái \\\"vì sao\\\" giúp tôi viết code tốt hơn lần sau chứ không chỉ pass review lần này. Nếu tôi không đồng ý, tôi đưa luận điểm kèm dữ liệu và trao đổi trên tinh thần cùng tìm giải pháp tốt nhất, không phải bảo vệ code của mình.\"",
+      "expected_answer_en": "**What they're assessing:** that you treat strict reviews as learning, separate feedback from ego, but still speak up when you disagree.\n\n**Avoid:** getting defensive, or silently changing things without understanding why.\n\n**Sample answer:** \"I ask for the reasoning behind each comment — understanding the \\\"why\\\" helps me write better code next time, not just pass this review. If I disagree, I make my case with data and discuss it as finding the best solution together, not defending my code.\"",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "soft-skills-&-teamwork"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1121,
+      "source_url": "https://luyenphongvan.online/q/1121-ban-da-tung-mentor-hoac-kem-cap-mot-junior-developer-chua",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Soft Skills & Teamwork",
+      "level": "intermediate",
+      "question_text_vi": "Bạn đã từng mentor hoặc kèm cặp một junior developer chưa?",
+      "question_text_en": "Have you ever mentored or coached a junior developer?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn biết nâng người khác lên, kể cả khi chưa làm mentor chính thức. Dạy lại là dấu hiệu bạn hiểu sâu.\n\n**Tránh:** trả lời cụt \"chưa\".\n\n**Trả lời mẫu:** \"Chưa chính thức, nhưng tôi thường ngồi cùng junior khi họ kẹt — tôi không sửa hộ mà hỏi dẫn dắt để họ tự tìm ra. Tôi cũng viết lại vài lỗi hay gặp thành note ngắn cho team. Việc dạy lại buộc tôi phải hiểu thật sâu, nên tôi muốn phát triển kỹ năng mentor một cách bài bản hơn.\"",
+      "expected_answer_en": "**What they're assessing:** that you can lift others up, even informally. Teaching is a sign of deep understanding.\n\n**Avoid:** a flat \"no\".\n\n**Sample answer:** \"Not formally, but I often pair with juniors when they're stuck — I don't fix it for them, I ask guiding questions so they find it themselves. I also turned a few common mistakes into short team notes. Teaching forces me to really understand things, so I'd like to develop mentoring more formally.\"",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "soft-skills-&-teamwork"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1122,
+      "source_url": "https://luyenphongvan.online/q/1122-khi-deadline-gap-va-ap-luc-team-cao-ban-xu-ly-the-nao",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Soft Skills & Teamwork",
+      "level": "intermediate",
+      "question_text_vi": "Khi deadline gấp và áp lực team cao, bạn xử lý thế nào?",
+      "question_text_en": "How do you handle tight deadlines and high team pressure?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn giữ được bình tĩnh, sắp xếp ưu tiên và giao tiếp minh bạch thay vì cố ôm hết.\n\n**Tránh:** \"tôi làm thêm giờ tới khi xong\" — nghe như không biết quản lý.\n\n**Trả lời mẫu (STAR):**\n\n- **Tình huống:** trước release, đội phát sinh thêm bug critical mà thời gian không đủ.\n- **Hành động:** tôi cùng team xếp lại ưu tiên — fix critical trước, đề xuất lùi các feature không thiết yếu, và update PM mỗi ngày để không ai bất ngờ.\n- **Kết quả:** ship đúng phần quan trọng đúng hạn, phần còn lại vào sprint sau; PM đánh giá cao sự minh bạch.",
+      "expected_answer_en": "**What they're assessing:** that you stay calm, prioritize, and communicate transparently instead of trying to absorb everything.\n\n**Avoid:** \"I just work overtime until it's done\" — it signals poor management.\n\n**Sample answer (STAR):**\n\n- **Situation:** before a release, we found extra critical bugs with not enough time.\n- **Action:** I helped the team re-prioritize — critical fixes first, proposed deferring non-essential features, and updated the PM daily so no one was surprised.\n- **Result:** we shipped the essential parts on time and moved the rest to the next sprint; the PM valued the transparency.",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "soft-skills-&-teamwork"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1123,
+      "source_url": "https://luyenphongvan.online/q/1123-ban-da-tung-dung-ra-dan-dat-mot-project-hoac-task-lon-chua",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Soft Skills & Teamwork",
+      "level": "advanced",
+      "question_text_vi": "Bạn đã từng đứng ra dẫn dắt một project hoặc task lớn chưa?",
+      "question_text_en": "Have you ever led a large project or task?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** leadership ở mức này là *plan → chia việc → review → giao tiếp*, không phải \"tự code hết\".\n\n**Tránh:** mô tả như bạn làm mọi thứ một mình.\n\n**Trả lời mẫu (STAR):**\n\n- **Tình huống:** team cần refactor một codebase lớn đang nợ kỹ thuật nặng.\n- **Nhiệm vụ:** tôi được giao dẫn dắt.\n- **Hành động:** tôi chia nhỏ phạm vi, giao từng phần phù hợp với điểm mạnh mỗi người, review tiến độ hàng tuần và báo cáo stakeholder rõ ràng.\n- **Kết quả:** hoàn thành đúng kế hoạch mà không chặn release; quan trọng hơn, cả team nắm được codebase mới.",
+      "expected_answer_en": "**What they're assessing:** that leadership here means *plan → delegate → review → communicate*, not \"code it all yourself\".\n\n**Avoid:** describing it as a solo effort.\n\n**Sample answer (STAR):**\n\n- **Situation:** the team needed to refactor a large codebase with heavy tech debt.\n- **Task:** I was asked to lead it.\n- **Action:** I broke down the scope, delegated parts to people's strengths, reviewed progress weekly, and reported clearly to stakeholders.\n- **Result:** we finished on plan without blocking releases — and just as importantly, the whole team understood the new codebase.",
+      "tags": [
+        "career-non-tech",
+        "advanced",
+        "soft-skills-&-teamwork"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1124,
+      "source_url": "https://luyenphongvan.online/q/1124-neu-ca-team-khong-dong-y-voi-y-kien-cua-ban-ban-se-lam-gi",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Soft Skills & Teamwork",
+      "level": "advanced",
+      "question_text_vi": "Nếu cả team không đồng ý với ý kiến của bạn, bạn sẽ làm gì?",
+      "question_text_en": "What do you do when the whole team disagrees with your idea?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn tranh luận bằng lý lẽ và dữ liệu, nhưng khi tập thể đã quyết thì theo và làm hết mình, không phá ngầm.\n\n**Tránh:** tỏ ra cố chấp hoặc ngược lại quá dễ bỏ chính kiến.\n\n**Trả lời mẫu:** \"Tôi trình bày luận điểm kèm dữ liệu để mọi người hiểu rõ. Nếu team vẫn chọn hướng khác, tôi tôn trọng quyết định chung và thực hiện hết mình. Tôi cũng đề xuất đặt mốc đánh giá lại, để nếu hướng đó chưa ổn thì cả team có dữ liệu để điều chỉnh, chứ không phải để chứng minh ai đúng.\"",
+      "expected_answer_en": "**What they're assessing:** you argue with reasoning and data, but once the group decides, you follow it and give full effort without undermining it.\n\n**Avoid:** seeming stubborn, or conversely dropping your view too easily.\n\n**Sample answer:** \"I make my case with data so everyone understands it. If the team still picks another path, I respect the shared decision and give it my full effort. I also suggest a checkpoint to revisit it, so if it isn't working the team has data to adjust — not to prove who was right.\"",
+      "tags": [
+        "career-non-tech",
+        "advanced",
+        "soft-skills-&-teamwork"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1126,
+      "source_url": "https://luyenphongvan.online/q/1126-ke-ve-project-ma-ban-tu-hao-nhat",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Behavioral & Tình Huống",
+      "level": "beginner",
+      "question_text_vi": "Kể về project mà bạn tự hào nhất.",
+      "question_text_en": "Tell me about the project you are most proud of.",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** vai trò cụ thể của bạn, thử thách thật và kết quả đo được.\n\n**Tránh:** mô tả công nghệ chung chung mà không nói bạn đã làm gì.\n\n**Trả lời mẫu (STAR):**\n\n- **Tình huống:** nền tảng e-commerce bị chậm khi traffic tăng.\n- **Nhiệm vụ:** tôi phụ trách thiết kế lại phần backend chịu tải.\n- **Hành động:** tôi thêm caching, tối ưu truy vấn và đánh index hợp lý, đo trước/sau từng bước.\n- **Kết quả:** thời gian phản hồi giảm 10 lần, hệ thống trụ được mùa sale — đây là lần tôi thấy rõ tác động kỹ thuật lên kinh doanh.",
+      "expected_answer_en": "**What they're assessing:** your specific role, a real challenge, and a measurable result.\n\n**Avoid:** describing the tech generically without saying what you did.\n\n**Sample answer (STAR):**\n\n- **Situation:** an e-commerce platform slowed down as traffic grew.\n- **Task:** I owned redesigning the backend for load.\n- **Action:** I added caching, optimized queries, and indexed properly, measuring before/after at each step.\n- **Result:** response time dropped 10x and the system held up through a sale season — it's where I really saw engineering impact the business.",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "behavioral-&-tình-huống"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1127,
+      "source_url": "https://luyenphongvan.online/q/1127-ban-da-tung-gap-mot-bug-nghiem-trong-tren-production-chua-ban-xu-ly-the-nao",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Behavioral & Tình Huống",
+      "level": "beginner",
+      "question_text_vi": "Bạn đã từng gặp một bug nghiêm trọng trên production chưa? Bạn xử lý thế nào?",
+      "question_text_en": "Have you ever faced a critical production bug? How did you handle it?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn giữ bình tĩnh, ưu tiên khôi phục dịch vụ trước, rồi mới tìm nguyên nhân gốc và rút bài học.\n\n**Tránh:** kể như một sự cố nghiêm trọng mà không có quy trình.\n\n**Trả lời mẫu (STAR):**\n\n- **Tình huống:** một truy vấn DB chậm khiến người dùng không load được dữ liệu trong giờ cao điểm.\n- **Hành động:** tôi giảm thiểu trước (bật cache tạm để khôi phục dịch vụ), sau đó tìm nguyên nhân là thiếu index và thêm vào.\n- **Kết quả:** khôi phục trong ~30 phút; sau đó tôi thêm cảnh báo monitor query chậm để bắt sớm lần sau. Bài học: luôn có alert cho slow query.",
+      "expected_answer_en": "**What they're assessing:** that you stay calm, restore service first, then find the root cause and learn.\n\n**Avoid:** telling it as a disaster with no process.\n\n**Sample answer (STAR):**\n\n- **Situation:** a slow DB query left users unable to load data at peak hours.\n- **Action:** I mitigated first (temporary cache to restore service), then traced it to a missing index and added it.\n- **Result:** recovered in ~30 minutes; afterward I added a slow-query monitor alert to catch it earlier. Lesson: always alert on slow queries.",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "behavioral-&-tình-huống"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1128,
+      "source_url": "https://luyenphongvan.online/q/1128-khi-deadline-gap-ban-chap-nhan-cat-bo-dieu-gi",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Behavioral & Tình Huống",
+      "level": "intermediate",
+      "question_text_vi": "Khi deadline gấp, bạn chấp nhận cắt bỏ điều gì?",
+      "question_text_en": "Under a tight deadline, what do you cut?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn phân biệt được giữa nợ kỹ thuật tạm thời (chấp nhận được) và chất lượng/an toàn (không bao giờ cắt), và có kế hoạch trả nợ.\n\n**Tránh:** \"tôi không cắt gì cả\" (thiếu thực tế) hoặc cắt cả testing/security.\n\n**Trả lời mẫu:** \"Tôi có thể tạm hoãn việc viết unit test đầy đủ hoặc refactor cho đẹp, nhưng vẫn test tay kỹ các luồng chính và không bao giờ bỏ qua bảo mật hay xử lý lỗi. Quan trọng là tôi ghi lại phần nợ đó và đặt lịch trả ngay sprint sau, không để nó trôi luôn.\"",
+      "expected_answer_en": "**What they're assessing:** that you distinguish temporary tech debt (acceptable) from quality/safety (never cut), and have a payback plan.\n\n**Avoid:** \"I cut nothing\" (unrealistic) or cutting testing/security.\n\n**Sample answer:** \"I might defer full unit tests or a nice refactor, but I still manually test the main flows and never skip security or error handling. The key is I document that debt and schedule paying it off the next sprint, so it doesn't silently linger.\"",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "behavioral-&-tình-huống"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1129,
+      "source_url": "https://luyenphongvan.online/q/1129-ban-da-tung-tu-choi-mot-task-vi-thay-khong-kha-thi-trong-thoi-gian-cho-phep-chua",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Behavioral & Tình Huống",
+      "level": "intermediate",
+      "question_text_vi": "Bạn đã từng từ chối một task vì thấy không khả thi trong thời gian cho phép chưa?",
+      "question_text_en": "Have you ever pushed back on a task as not feasible in the time given?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn dám nói lên rủi ro một cách dựa trên dữ liệu và đưa phương án thay thế, không chỉ nói \"không\".\n\n**Tránh:** tỏ ra dễ dãi gật bừa, hoặc cứng nhắc từ chối.\n\n**Trả lời mẫu (STAR):**\n\n- **Tình huống:** PM muốn một feature trong 5 ngày, tôi ước lượng cần 2 tuần để làm đúng.\n- **Hành động:** tôi trình bày rõ rủi ro nếu làm vội (bug, bảo trì khó), rồi đề xuất phương án 1 tuần với scope thu gọn — ship phần lõi trước, phần phụ làm sau.\n- **Kết quả:** PM chọn phương án thu gọn; chúng tôi giao đúng hạn mà không phải gánh nợ kỹ thuật nặng.",
+      "expected_answer_en": "**What they're assessing:** that you raise risks with data and offer alternatives, not just say \"no\".\n\n**Avoid:** either nodding along, or rigidly refusing.\n\n**Sample answer (STAR):**\n\n- **Situation:** the PM wanted a feature in 5 days; I estimated 2 weeks to do it right.\n- **Action:** I clearly laid out the risks of rushing (bugs, hard maintenance), then proposed a 1-week version with reduced scope — ship the core first, the extras later.\n- **Result:** the PM chose the reduced scope; we delivered on time without heavy tech debt.",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "behavioral-&-tình-huống"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1131,
+      "source_url": "https://luyenphongvan.online/q/1131-ban-da-tung-refactor-mot-codebase-lon-chua-cach-tiep-can-cua-ban",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Behavioral & Tình Huống",
+      "level": "intermediate",
+      "question_text_vi": "Bạn đã từng refactor một codebase lớn chưa? Cách tiếp cận của bạn?",
+      "question_text_en": "Have you ever refactored a large codebase? What was your approach?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** một chiến lược an toàn, không \"đập đi xây lại\" liều lĩnh. Nguyên tắc cốt lõi: có lưới an toàn trước khi đụng dao.\n\n**Trả lời mẫu (STAR):**\n\n- **Tình huống:** module thanh toán cũ rối, khó thêm tính năng.\n- **Hành động:** tôi viết test bao phủ hành vi hiện tại trước, refactor từng phần nhỏ, chạy test liên tục, và deploy theo từng bước thay vì một lần lớn.\n- **Kết quả:** code dễ mở rộng hơn, không gây sự cố cho người dùng; team áp dụng luôn quy trình \"test trước khi refactor\" này.",
+      "expected_answer_en": "**What they're assessing:** a safe strategy, not a reckless rewrite. The core principle: a safety net before you touch anything.\n\n**Sample answer (STAR):**\n\n- **Situation:** the old payments module was tangled and hard to extend.\n- **Action:** I wrote tests to capture current behavior first, refactored in small pieces, ran tests continuously, and deployed incrementally rather than in one big bang.\n- **Result:** the code became easier to extend with no user-facing incidents; the team adopted this \"test before refactor\" habit.",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "behavioral-&-tình-huống"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1132,
+      "source_url": "https://luyenphongvan.online/q/1132-ban-giai-quyet-mot-van-de-ve-performance-nhu-the-nao",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Behavioral & Tình Huống",
+      "level": "intermediate",
+      "question_text_vi": "Bạn giải quyết một vấn đề về performance như thế nào?",
+      "question_text_en": "How do you approach a performance problem?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn đo trước khi sửa, tìm đúng bottleneck thay vì phỏng đoán.\n\n**Tránh:** \"tôi tối ưu code\" chung chung mà không có cách xác định nguyên nhân.\n\n**Trả lời mẫu (STAR):**\n\n- **Tình huống:** một trang load chậm bị khách phàn nàn.\n- **Hành động:** tôi profile bằng DevTools, xác định một API call là điểm nghẽn (chứ không phải render), thêm cache và gộp request.\n- **Kết quả:** trang nhanh hơn ~3 lần; tôi đặt thêm metric để theo dõi và phát hiện hồi quy sớm. Quy trình của tôi luôn là: đo → tìm nghẽn → sửa → đo lại.",
+      "expected_answer_en": "**What they're assessing:** that you measure before fixing and find the real bottleneck instead of guessing.\n\n**Avoid:** a generic \"I optimize the code\" with no method.\n\n**Sample answer (STAR):**\n\n- **Situation:** a page loaded slowly and customers complained.\n- **Action:** I profiled with DevTools, found a single API call was the bottleneck (not rendering), added caching and batched requests.\n- **Result:** the page got ~3x faster; I added a metric to track it and catch regressions early. My process is always: measure → find the bottleneck → fix → measure again.",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "behavioral-&-tình-huống"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1133,
+      "source_url": "https://luyenphongvan.online/q/1133-ban-da-tung-tranh-luan-voi-ba-pm-ve-mot-requirement-chua",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Behavioral & Tình Huống",
+      "level": "advanced",
+      "question_text_vi": "Bạn đã từng tranh luận với BA/PM về một requirement chưa?",
+      "question_text_en": "Have you ever pushed back on a requirement from a BA or PM?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn push back chuyên nghiệp — dùng dữ liệu, đề xuất phương án, biết khi nào escalate và khi nào nhượng bộ.\n\n**Tránh:** \"tôi cứ làm theo yêu cầu\" (thụ động) hoặc \"tôi tự quyết\" (vượt quyền).\n\n**Trả lời mẫu (STAR):**\n\n- **Tình huống:** PM yêu cầu một tính năng mà theo tôi sẽ gây nhầm lẫn cho người dùng và tốn nhiều effort.\n- **Hành động:** tôi hỏi rõ mục tiêu kinh doanh đằng sau, rồi đề xuất một cách đơn giản hơn đạt cùng mục tiêu, kèm ước lượng effort của cả hai phương án.\n- **Kết quả:** PM chọn phương án đơn giản hơn; chúng tôi tiết kiệm một tuần và trải nghiệm người dùng tốt hơn.",
+      "expected_answer_en": "**What they're assessing:** that you push back professionally — with data, with alternatives, knowing when to escalate vs. compromise.\n\n**Avoid:** \"I just build what's asked\" (passive) or \"I decide myself\" (overstepping).\n\n**Sample answer (STAR):**\n\n- **Situation:** a PM asked for a feature I thought would confuse users and cost a lot of effort.\n- **Action:** I asked about the underlying business goal, then proposed a simpler way to reach the same goal, with effort estimates for both.\n- **Result:** the PM chose the simpler option; we saved a week and shipped a better user experience.",
+      "tags": [
+        "career-non-tech",
+        "advanced",
+        "behavioral-&-tình-huống"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1134,
+      "source_url": "https://luyenphongvan.online/q/1134-ke-ve-mot-project-tung-that-bai-va-bai-hoc-lon-nhat-ban-rut-ra",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Behavioral & Tình Huống",
+      "level": "intermediate",
+      "question_text_vi": "Kể về một project từng thất bại — và bài học lớn nhất bạn rút ra.",
+      "question_text_en": "Tell me about a project that failed — and the biggest lesson from it.",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn dám nhận thất bại, nhìn ra nguyên nhân và thay đổi cách làm sau đó. Đây cũng là câu \"bài học quý giá nhất\".\n\n**Tránh:** đổ lỗi hoàn cảnh, hoặc chọn thất bại giả \"tôi làm quá kỹ\".\n\n**Trả lời mẫu (STAR):**\n\n- **Tình huống:** một project tôi tham gia trễ 2 tháng.\n- **Nhiệm vụ:** phần tôi phụ trách bị đánh giá thấp về độ phức tạp.\n- **Hành động:** tôi nhận phần trách nhiệm của mình, ngồi lại phân tích vì sao ước lượng sai.\n- **Kết quả:** tôi học cách đào sâu requirement từ đầu và luôn cộng thêm buffer 20%. Bài học đó giúp các ước lượng sau của tôi sát hơn hẳn — đây là bài học giá trị nhất tôi từng có.",
+      "expected_answer_en": "**What they're assessing:** that you can own failure, see the cause, and change how you work after. This doubles as \"your most valuable lesson\".\n\n**Avoid:** blaming circumstances, or a fake failure like \"I worked too hard\".\n\n**Sample answer (STAR):**\n\n- **Situation:** a project I was on slipped by 2 months.\n- **Task:** my part was badly underestimated in complexity.\n- **Action:** I owned my share and sat down to analyze why the estimate was wrong.\n- **Result:** I learned to dig into requirements upfront and always add a 20% buffer. That lesson made my later estimates much more accurate — the most valuable lesson I've had.",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "behavioral-&-tình-huống"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1135,
+      "source_url": "https://luyenphongvan.online/q/1135-khi-ban-mac-loi-trong-code-ban-xu-ly-the-nao",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Behavioral & Tình Huống",
+      "level": "beginner",
+      "question_text_vi": "Khi bạn mắc lỗi trong code, bạn xử lý thế nào?",
+      "question_text_en": "How do you handle making a mistake in your code?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn minh bạch, fix nhanh và phòng ngừa tái phạm — vì che giấu bug luôn tệ hơn.\n\n**Tránh:** tỏ ra bạn không bao giờ sai.\n\n**Trả lời mẫu:** \"Tôi báo ngay cho team thay vì giấu, vì giấu chỉ làm hậu quả lớn hơn. Tôi fix nhanh nhất có thể, rồi tìm nguyên nhân gốc và thêm test hoặc cảnh báo để lỗi tương tự không lặp lại. Tôi xem mỗi lỗi là một cách để hệ thống và bản thân chắc chắn hơn.\"",
+      "expected_answer_en": "**What they're assessing:** that you're transparent, fix fast, and prevent recurrence — because hiding a bug is always worse.\n\n**Avoid:** pretending you never make mistakes.\n\n**Sample answer:** \"I tell the team right away instead of hiding it, because hiding only makes the impact bigger. I fix it as fast as I can, then find the root cause and add a test or alert so the same thing can't recur. I treat each mistake as a way to make the system — and myself — more solid.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "behavioral-&-tình-huống"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1136,
+      "source_url": "https://luyenphongvan.online/q/1136-ban-da-tung-dua-phan-hoi-phe-binh-cho-dong-nghiep-chua",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Behavioral & Tình Huống",
+      "level": "intermediate",
+      "question_text_vi": "Bạn đã từng đưa phản hồi/phê bình cho đồng nghiệp chưa?",
+      "question_text_en": "Have you ever given feedback or criticism to a colleague?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn phản hồi mang tính xây dựng — riêng tư, cụ thể, kèm giải pháp — chứ không mơ hồ hay công khai làm mất mặt.\n\n**Tránh:** né tránh phản hồi vì sợ va chạm.\n\n**Trả lời mẫu:** \"Tôi đưa phản hồi trong 1-1, nói cụ thể về vấn đề chứ không về con người, và luôn kèm một hướng cải thiện. Ví dụ thay vì \\\"code khó đọc\\\", tôi nói \\\"hàm này dài 200 dòng, tách ra theo bước sẽ dễ test hơn\\\". Cách này giúp người nghe tiếp thu mà không thấy bị tấn công.\"",
+      "expected_answer_en": "**What they're assessing:** that your feedback is constructive — private, specific, with a solution — not vague or publicly embarrassing.\n\n**Avoid:** dodging feedback to avoid friction.\n\n**Sample answer:** \"I give feedback in a 1-on-1, specific to the issue not the person, always with a path to improve. Instead of \\\"this code is hard to read\\\", I'd say \\\"this 200-line function would be easier to test if we split it by step\\\". That way it lands without feeling like an attack.\"",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "behavioral-&-tình-huống"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1138,
+      "source_url": "https://luyenphongvan.online/q/1138-ban-da-tung-thay-doi-quan-diem-ve-mot-cach-tiep-can-ky-thuat-chua",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Behavioral & Tình Huống",
+      "level": "advanced",
+      "question_text_vi": "Bạn đã từng thay đổi quan điểm về một cách tiếp cận kỹ thuật chưa?",
+      "question_text_en": "Have you ever changed your mind about a technical approach?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** sự cởi mở thay đổi khi có bằng chứng mới — dấu hiệu của tư duy senior.\n\n**Tránh:** tỏ ra mình luôn đúng, hoặc đổi ý mà không có lý do.\n\n**Trả lời mẫu:** \"Tôi từng tin microservices luôn tốt hơn monolith. Nhưng sau khi vận hành một hệ thống microservices nhỏ với team ít người, tôi thấy chi phí vận hành lấn át lợi ích. Giờ tôi chọn theo bối cảnh: bắt đầu bằng monolith gọn, tách service khi thật sự cần. Bằng chứng thực tế quan trọng hơn niềm tin có sẵn.\"",
+      "expected_answer_en": "**What they're assessing:** openness to change when new evidence appears — a sign of senior thinking.\n\n**Avoid:** acting like you're always right, or flip-flopping with no reason.\n\n**Sample answer:** \"I used to believe microservices were always better than a monolith. But after running a small microservices setup with a tiny team, I saw the operational cost outweigh the benefits. Now I decide by context: start with a lean monolith, split out services when truly needed. Real evidence matters more than a prior belief.\"",
+      "tags": [
+        "career-non-tech",
+        "advanced",
+        "behavioral-&-tình-huống"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1139,
+      "source_url": "https://luyenphongvan.online/q/1139-ban-xu-ly-phan-hoi-tieu-cuc-nhu-the-nao",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Behavioral & Tình Huống",
+      "level": "intermediate",
+      "question_text_vi": "Bạn xử lý phản hồi tiêu cực như thế nào?",
+      "question_text_en": "How do you handle negative feedback?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn tiếp nhận không phòng thủ, suy ngẫm và biến thành hành động cải thiện.\n\n**Tránh:** tỏ ra bị tổn thương hoặc phản bác ngay.\n\n**Trả lời mẫu:** \"Tôi cảm ơn người góp ý và cố tách cảm xúc khỏi nội dung. Tôi hỏi lại cho rõ nếu chưa hiểu, rồi chọn ra một việc cụ thể để cải thiện thay vì cố sửa tất cả cùng lúc. Thực tế, những phản hồi khó nghe nhất lại giúp tôi tiến bộ nhanh nhất.\"",
+      "expected_answer_en": "**What they're assessing:** that you take it without getting defensive, reflect, and turn it into action.\n\n**Avoid:** appearing hurt or pushing back immediately.\n\n**Sample answer:** \"I thank the person and try to separate the emotion from the content. I ask clarifying questions if needed, then pick one concrete thing to improve rather than fixing everything at once. Honestly, the hardest feedback to hear has helped me grow the fastest.\"",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "behavioral-&-tình-huống"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1140,
+      "source_url": "https://luyenphongvan.online/q/1140-ban-da-tung-phai-chon-giua-hai-cach-tiep-can-ky-thuat-chua",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Behavioral & Tình Huống",
+      "level": "intermediate",
+      "question_text_vi": "Bạn đã từng phải chọn giữa hai cách tiếp cận kỹ thuật chưa?",
+      "question_text_en": "Have you ever had to choose between two technical approaches?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn quyết định dựa trên tiêu chí rõ ràng (performance, bảo trì, kỹ năng team, thời gian) chứ không theo cảm tính hay trend.\n\n**Tránh:** nói một cách \"luôn tốt hơn\".\n\n**Trả lời mẫu (STAR):**\n\n- **Tình huống:** cần chọn giữa microservices và monolith cho một sản phẩm mới.\n- **Hành động:** tôi cân nhắc team chỉ 4 người, cần ra mắt nhanh, và độ phức tạp vận hành — rồi chọn monolith với ranh giới module rõ.\n- **Kết quả:** ra mắt đúng hạn; chúng tôi tách service đầu tiên 1 năm sau khi thật sự cần scale. Quyết định khớp với bối cảnh, không chạy theo xu hướng.",
+      "expected_answer_en": "**What they're assessing:** that you decide on clear criteria (performance, maintainability, team skill, time), not vibes or trends.\n\n**Avoid:** calling one approach \"always better\".\n\n**Sample answer (STAR):**\n\n- **Situation:** choosing between microservices and a monolith for a new product.\n- **Action:** I weighed our 4-person team, the need to launch fast, and operational complexity — then chose a monolith with clear module boundaries.\n- **Result:** we launched on time and extracted the first service a year later when we genuinely needed to scale. The decision fit the context, not the trend.",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "behavioral-&-tình-huống"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1141,
+      "source_url": "https://luyenphongvan.online/q/1141-co-3-task-nhung-chi-1-ngay-ban-uu-tien-the-nao",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Behavioral & Tình Huống",
+      "level": "beginner",
+      "question_text_vi": "Có 3 task nhưng chỉ 1 ngày, bạn ưu tiên thế nào?",
+      "question_text_en": "You have 3 tasks but only 1 day — how do you prioritize?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn có khung ưu tiên rõ và biết giao tiếp khi không kịp tất cả.\n\n**Tránh:** \"tôi cố làm hết\" — thiếu thực tế.\n\n**Trả lời mẫu:** \"Đầu tiên tôi hỏi PM đâu là việc ảnh hưởng lớn nhất tới business. Nếu không rõ, tôi dùng ma trận khẩn cấp/quan trọng — làm việc vừa khẩn vừa quan trọng trước. Quan trọng không kém: tôi báo sớm rằng chỉ kịp 1-2 việc trong ngày để mọi người chủ động, thay vì để cuối ngày mới vỡ lẽ.\"",
+      "expected_answer_en": "**What they're assessing:** a clear prioritization framework and that you communicate when you can't do it all.\n\n**Avoid:** \"I'll try to finish everything\" — unrealistic.\n\n**Sample answer:** \"First I ask the PM which has the biggest business impact. If it's unclear, I use an urgent/important matrix — urgent-and-important first. Just as important: I flag early that only 1-2 will fit in the day so people can plan, rather than surfacing it at the last minute.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "behavioral-&-tình-huống"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1142,
+      "source_url": "https://luyenphongvan.online/q/1142-ban-da-tung-de-xuat-mot-y-tuong-moi-ma-kho-trien-khai-chua",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Behavioral & Tình Huống",
+      "level": "advanced",
+      "question_text_vi": "Bạn đã từng đề xuất một ý tưởng mới mà khó triển khai chưa?",
+      "question_text_en": "Have you ever proposed a new idea that was hard to implement?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn không chỉ có ý tưởng mà còn biết thuyết phục bằng POC và phân tích chi phí/lợi ích, rồi để team tự quyết.\n\n**Tránh:** mô tả ý tưởng mà không nói cách bạn đưa nó tới quyết định.\n\n**Trả lời mẫu (STAR):**\n\n- **Tình huống:** tôi thấy hệ thống có thể nhanh hơn nhiều nếu thêm một caching layer, nhưng team e ngại độ phức tạp.\n- **Hành động:** tôi làm một POC nhỏ để chứng minh tính khả thi, rồi trình bày giá trị (giảm tải DB) so với effort.\n- **Kết quả:** team đồng ý áp dụng; tôi viết lại lý do quyết định thành tài liệu để người sau hiểu vì sao.",
+      "expected_answer_en": "**What they're assessing:** that you don't just have ideas — you persuade with a POC and cost/benefit, then let the team decide.\n\n**Avoid:** describing the idea without how you drove it to a decision.\n\n**Sample answer (STAR):**\n\n- **Situation:** I saw the system could be much faster with a caching layer, but the team worried about the complexity.\n- **Action:** I built a small POC to prove feasibility, then presented the value (reduced DB load) versus the effort.\n- **Result:** the team agreed to adopt it; I documented the decision rationale so future readers understand why.",
+      "tags": [
+        "career-non-tech",
+        "advanced",
+        "behavioral-&-tình-huống"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1143,
+      "source_url": "https://luyenphongvan.online/q/1143-ban-ky-vong-muc-luong-bao-nhieu-co-muc-toi-thieu-khong",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Lương & Đãi Ngộ",
+      "level": "beginner",
+      "question_text_vi": "Bạn kỳ vọng mức lương bao nhiêu? Có mức tối thiểu không?",
+      "question_text_en": "What are your salary expectations? Do you have a minimum?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn đã khảo sát thị trường và đưa ra một khoảng hợp lý, đồng thời khéo hỏi ngược ngân sách của công ty.\n\n**Tránh:** tự \"neo\" mình ở một con số tối thiểu quá sớm, hoặc nói \"bao nhiêu cũng được\".\n\n**Trả lời mẫu:** \"Dựa trên báo cáo lương (ITviec Salary Report, VietnamWorks) và 3 năm kinh nghiệm của tôi, khoảng tôi mong đợi là 20-25 triệu/tháng. Nhưng tôi linh hoạt và muốn biết khoảng ngân sách công ty dành cho vị trí này để mình trao đổi cho sát.\" Đừng vội tiết lộ mức tối thiểu — hỏi range trước giúp bạn có lợi thế thương lượng.\"",
+      "expected_answer_en": "**What they're assessing:** that you researched the market and give a reasonable range, while tactfully asking the company's budget back.\n\n**Avoid:** anchoring yourself to a minimum too early, or \"anything works\".\n\n**Sample answer:** \"Based on salary reports (Glassdoor, TopDev) and my 3 years of experience, my expected range is 20-25M VND/month. But I'm flexible and would like to know the budget for this role so we can align.\" Don't rush to reveal a minimum — asking for the range first gives you negotiating leverage.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "lương-&-đãi-ngộ"
+      ],
+      "references": [
+        {
+          "label": "VietnamWorks — Trả lời câu hỏi mức lương mong muốn",
+          "url": "https://www.vietnamworks.com/hrinsider/bat-mi-cach-tra-loi-muc-luong-mong-muon-kheo-leo-va-khon-ngoan.html"
+        },
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1145,
+      "source_url": "https://luyenphongvan.online/q/1145-neu-cong-ty-offer-thap-hon-ky-vong-ban-co-nhan-khong",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Lương & Đãi Ngộ",
+      "level": "intermediate",
+      "question_text_vi": "Nếu công ty offer thấp hơn kỳ vọng, bạn có nhận không?",
+      "question_text_en": "If the company offers below your expectation, would you accept?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn linh hoạt nhưng biết giới hạn, và biết thương lượng phần đãi ngộ ngoài lương cứng.\n\n**Tránh:** chấp nhận ngay vô điều kiện (mất giá) hoặc từ chối thẳng (cứng nhắc).\n\n**Trả lời mẫu:** \"Nếu chênh trong khoảng 10% và tôi thật sự thích cơ hội, tôi sẵn sàng trao đổi. Nếu thấp hơn nhiều, tôi sẽ hỏi về các phần khác để bù đắp — thời gian linh hoạt, ngân sách học tập, review lương sau 6 tháng, hay cổ phần. Tôi nhìn tổng đãi ngộ và lộ trình, không chỉ con số khởi điểm.\"",
+      "expected_answer_en": "**What they're assessing:** that you're flexible but know your limits, and can negotiate beyond base pay.\n\n**Avoid:** accepting unconditionally (undersells you) or refusing flatly (rigid).\n\n**Sample answer:** \"If it's within about 10% and I genuinely like the opportunity, I'm open to discussing. If it's well below, I'd ask about other components to compensate — flexible hours, a learning budget, a 6-month salary review, or equity. I look at total compensation and trajectory, not just the starting number.\"",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "lương-&-đãi-ngộ"
+      ],
+      "references": [
+        {
+          "label": "VietnamWorks — Trả lời câu hỏi mức lương mong muốn",
+          "url": "https://www.vietnamworks.com/hrinsider/bat-mi-cach-tra-loi-muc-luong-mong-muon-kheo-leo-va-khon-ngoan.html"
+        },
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1146,
+      "source_url": "https://luyenphongvan.online/q/1146-phuc-loi-nao-quan-trong-nhat-voi-ban",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Lương & Đãi Ngộ",
+      "level": "beginner",
+      "question_text_vi": "Phúc lợi nào quan trọng nhất với bạn?",
+      "question_text_en": "Which benefits matter most to you?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn có thứ tự ưu tiên rõ và thực tế, hướng tới giá trị lâu dài chứ không phải perk ngắn hạn.\n\n**Tránh:** liệt kê tất cả mọi thứ (không có ưu tiên).\n\n**Trả lời mẫu:** \"Ba thứ quan trọng nhất với tôi là lương cơ bản công bằng, bảo hiểm sức khỏe, và ngân sách học tập (course, hội thảo). Sự linh hoạt về remote là điểm cộng tốt. Tôi quan tâm những thứ giúp tôi làm việc bền vững và phát triển hơn là các perk vui mắt nhất thời.\"",
+      "expected_answer_en": "**What they're assessing:** clear, realistic priorities aimed at long-term value, not short-term perks.\n\n**Avoid:** listing everything (no priorities).\n\n**Sample answer:** \"My top three are fair base pay, health insurance, and a learning budget (courses, conferences). Remote flexibility is a nice plus. I care about things that help me work sustainably and grow, more than flashy short-term perks.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "lương-&-đãi-ngộ"
+      ],
+      "references": [
+        {
+          "label": "VietnamWorks — Trả lời câu hỏi mức lương mong muốn",
+          "url": "https://www.vietnamworks.com/hrinsider/bat-mi-cach-tra-loi-muc-luong-mong-muon-kheo-leo-va-khon-ngoan.html"
+        },
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1147,
+      "source_url": "https://luyenphongvan.online/q/1147-ban-muon-lam-viec-tu-xa-khong-bao-nhieu-ngay-moi-tuan",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Culture Fit",
+      "level": "beginner",
+      "question_text_vi": "Bạn muốn làm việc từ xa không? Bao nhiêu ngày mỗi tuần?",
+      "question_text_en": "Do you want to work remotely? How many days a week?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** sở thích thật của bạn, và nó có khớp với chính sách công ty không. Mô hình hybrid đang phổ biến nhất.\n\n**Tránh:** đặt điều kiện cứng nhắc trước khi hiểu cách công ty vận hành.\n\n**Trả lời mẫu:** \"Tôi thích mô hình hybrid — khoảng 3 ngày ở văn phòng để hợp tác và gắn kết team, 2 ngày ở nhà cho phần việc cần tập trung sâu. Nhưng tôi linh hoạt theo nhịp của team; điều tôi quan tâm là kết quả công việc hơn là chỗ ngồi.\"",
+      "expected_answer_en": "**What they're assessing:** your real preference and whether it fits company policy. Hybrid is the most common now.\n\n**Avoid:** setting rigid conditions before understanding how the company operates.\n\n**Sample answer:** \"I prefer a hybrid model — about 3 days in the office for collaboration and team bonding, 2 days at home for deep-focus work. But I'm flexible to the team's rhythm; I care about outcomes more than where I sit.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "culture-fit"
+      ],
+      "references": [
+        {
+          "label": "VietnamWorks — Cultural Fit là gì và vì sao quan trọng",
+          "url": "https://www.vietnamworks.com/hrinsider/em-ban-da-thuc-su-hieu-het-cultural-fit-va-ly-do-tai-sao-no-lai-quan-trong.html"
+        },
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1150,
+      "source_url": "https://luyenphongvan.online/q/1150-ban-da-tung-dam-phan-luong-thanh-cong-chua",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Lương & Đãi Ngộ",
+      "level": "intermediate",
+      "question_text_vi": "Bạn đã từng đàm phán lương thành công chưa?",
+      "question_text_en": "Have you ever successfully negotiated your salary?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn đàm phán dựa trên giá trị đã tạo ra và dữ liệu thị trường, đúng thời điểm — không phải đòi hỏi cảm tính.\n\n**Tránh:** kể như một cuộc mặc cả căng thẳng.\n\n**Trả lời mẫu:** \"Có. Sau khi tôi nhận thêm trách nhiệm và liên tục giao kết quả tốt, tôi chuẩn bị một danh sách đóng góp cụ thể kèm dữ liệu lương thị trường, rồi đề xuất tăng vào kỳ review. Tôi được tăng 15%. Mấu chốt là tôi thương lượng bằng giá trị đã chứng minh và chọn đúng thời điểm, chứ không chỉ vì \\\"đã lâu chưa tăng\\\".\"",
+      "expected_answer_en": "**What they're assessing:** that you negotiate on value delivered and market data, at the right time — not on emotion.\n\n**Avoid:** telling it as a tense haggle.\n\n**Sample answer:** \"Yes. After I took on more responsibility and consistently delivered, I prepared a list of concrete contributions with market salary data, then proposed a raise at review time. I got a 15% increase. The key was negotiating on proven value and good timing, not just \\\"it's been a while\\\".\"",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "lương-&-đãi-ngộ"
+      ],
+      "references": [
+        {
+          "label": "VietnamWorks — Trả lời câu hỏi mức lương mong muốn",
+          "url": "https://www.vietnamworks.com/hrinsider/bat-mi-cach-tra-loi-muc-luong-mong-muon-kheo-leo-va-khon-ngoan.html"
+        },
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1152,
+      "source_url": "https://luyenphongvan.online/q/1152-ban-thich-luong-co-dinh-hay-co-phan-thuong-bien-doi",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Lương & Đãi Ngộ",
+      "level": "intermediate",
+      "question_text_vi": "Bạn thích lương cố định hay có phần thưởng biến đổi?",
+      "question_text_en": "Do you prefer a fixed salary or a variable bonus component?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn cân bằng giữa ổn định và động lực, hiểu trade-off.\n\n**Tránh:** chọn cực đoan mà không có lý do.\n\n**Trả lời mẫu:** \"Tôi ưu tiên lương cứng ổn định làm nền, cộng thêm thưởng theo hiệu suất/dự án và thưởng Tết (tháng 13). Lương cứng cho tôi sự an tâm để tập trung làm tốt; phần thưởng gắn nỗ lực của tôi với kết quả chung. Miễn là tiêu chí thưởng minh bạch và nằm trong tầm ảnh hưởng của tôi.\"",
+      "expected_answer_en": "**What they're assessing:** that you balance stability and motivation and understand the trade-offs.\n\n**Avoid:** an extreme with no reasoning.\n\n**Sample answer:** \"I prefer a solid fixed base salary, plus performance/project bonuses and the 13th-month (Tet) bonus. The fixed part gives me security to focus on great work; the bonus ties my effort to outcomes — as long as the criteria are transparent and within my influence.\"",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "lương-&-đãi-ngộ"
+      ],
+      "references": [
+        {
+          "label": "VietnamWorks — Trả lời câu hỏi mức lương mong muốn",
+          "url": "https://www.vietnamworks.com/hrinsider/bat-mi-cach-tra-loi-muc-luong-mong-muon-kheo-leo-va-khon-ngoan.html"
+        },
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1153,
+      "source_url": "https://luyenphongvan.online/q/1153-phong-cach-lam-viec-cua-ban-la-gi",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Culture Fit",
+      "level": "beginner",
+      "question_text_vi": "Phong cách làm việc của bạn là gì?",
+      "question_text_en": "What is your working style?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** mô tả cụ thể kèm ví dụ, để họ hình dung bạn có hợp với cách team vận hành không.\n\n**Tránh:** tính từ rỗng như \"tôi chăm chỉ\".\n\n**Trả lời mẫu:** \"Tôi thiên về có tổ chức và chủ động — thích lên kế hoạch trước khi bắt tay, chia việc thành mốc rõ ràng và update tiến độ thường xuyên để team đồng bộ. Tôi cũng thích làm việc trong các vòng lặp ngắn: làm, lấy feedback sớm, rồi điều chỉnh.\"",
+      "expected_answer_en": "**What they're assessing:** a concrete description with examples, so they can picture whether you fit how the team works.\n\n**Avoid:** empty adjectives like \"I'm hardworking\".\n\n**Sample answer:** \"I lean organized and proactive — I plan before diving in, break work into clear milestones, and update progress often to keep the team aligned. I also like working in short loops: build, get feedback early, then adjust.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "culture-fit"
+      ],
+      "references": [
+        {
+          "label": "VietnamWorks — Cultural Fit là gì và vì sao quan trọng",
+          "url": "https://www.vietnamworks.com/hrinsider/em-ban-da-thuc-su-hieu-het-cultural-fit-va-ly-do-tai-sao-no-lai-quan-trong.html"
+        },
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1154,
+      "source_url": "https://luyenphongvan.online/q/1154-ban-lam-viec-hieu-qua-nhat-trong-moi-truong-nhu-the-nao",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Culture Fit",
+      "level": "beginner",
+      "question_text_vi": "Bạn làm việc hiệu quả nhất trong môi trường như thế nào?",
+      "question_text_en": "In what kind of environment do you work best?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** môi trường lý tưởng của bạn có khớp với thực tế công ty không — đây là cách họ kiểm tra mức độ phù hợp hai chiều.\n\n**Tránh:** mô tả môi trường hoàn toàn ngược với những gì công ty có.\n\n**Trả lời mẫu:** \"Tôi làm tốt nhất ở môi trường hợp tác nhưng vẫn có khoảng thời gian yên tĩnh để tập trung sâu. Lý tưởng là standup ngắn buổi sáng để đồng bộ, rồi những khối thời gian không bị gián đoạn để code. Một văn hóa giao tiếp cởi mở, hỏi được tự nhiên, cũng rất quan trọng với tôi.\"",
+      "expected_answer_en": "**What they're assessing:** whether your ideal environment matches reality here — a two-way fit check.\n\n**Avoid:** describing the opposite of what the company offers.\n\n**Sample answer:** \"I work best in a collaborative environment that still has quiet time for deep focus. Ideally a short morning standup to sync, then uninterrupted blocks to code. An open communication culture where asking questions is natural matters a lot to me too.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "culture-fit"
+      ],
+      "references": [
+        {
+          "label": "VietnamWorks — Cultural Fit là gì và vì sao quan trọng",
+          "url": "https://www.vietnamworks.com/hrinsider/em-ban-da-thuc-su-hieu-het-cultural-fit-va-ly-do-tai-sao-no-lai-quan-trong.html"
+        },
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1155,
+      "source_url": "https://luyenphongvan.online/q/1155-ban-thich-phong-cach-quan-ly-nao",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Culture Fit",
+      "level": "intermediate",
+      "question_text_vi": "Bạn thích phong cách quản lý nào?",
+      "question_text_en": "What management style do you prefer?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn biết mình cần gì ở manager để làm việc tốt, và đủ linh hoạt để thích nghi.\n\n**Tránh:** mô tả nghe như bạn cần bị giám sát hoặc không chịu được phản hồi.\n\n**Trả lời mẫu:** \"Tôi hợp với phong cách coaching — manager đưa định hướng và kỳ vọng rõ, nhưng tin tưởng giao quyền tự chủ trong cách thực hiện. Tôi thích phản hồi đều đặn, kể cả phản hồi thẳng thắn, vì tôi muốn luôn biết mình đang ở đâu để cải thiện.\"",
+      "expected_answer_en": "**What they're assessing:** that you know what you need from a manager to do well, and can adapt.\n\n**Avoid:** sounding like you need close supervision or can't take feedback.\n\n**Sample answer:** \"I work well with a coaching style — a manager who sets clear direction and expectations but trusts me with autonomy on the how. I like regular feedback, including direct feedback, because I want to always know where I stand and how to improve.\"",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "culture-fit"
+      ],
+      "references": [
+        {
+          "label": "VietnamWorks — Cultural Fit là gì và vì sao quan trọng",
+          "url": "https://www.vietnamworks.com/hrinsider/em-ban-da-thuc-su-hieu-het-cultural-fit-va-ly-do-tai-sao-no-lai-quan-trong.html"
+        },
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1157,
+      "source_url": "https://luyenphongvan.online/q/1157-ban-da-tung-lam-viec-tu-xa-toan-thoi-gian-chua-cam-nhan-the-nao",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Culture Fit",
+      "level": "beginner",
+      "question_text_vi": "Bạn đã từng làm việc từ xa toàn thời gian chưa? Cảm nhận thế nào?",
+      "question_text_en": "Have you ever worked fully remote? How was it?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn tự nhận thức được điểm mạnh/yếu của bản thân khi remote, và thành thật về trade-off.\n\n**Tránh:** tô hồng hoàn toàn (\"remote lúc nào cũng tuyệt\").\n\n**Trả lời mẫu:** \"Tôi từng remote toàn thời gian 3 tháng. Năng suất cho việc cần tập trung rất tốt, nhưng về lâu dài tôi thấy hơi tách biệt và nhớ những trao đổi tự nhiên với team. Vì vậy hybrid là điểm cân bằng tốt nhất với tôi — và tôi chủ động giữ kết nối qua các buổi sync ngắn khi làm remote.\"",
+      "expected_answer_en": "**What they're assessing:** that you're self-aware about your strengths/weaknesses when remote, and honest about trade-offs.\n\n**Avoid:** painting it as all upside (\"remote is always great\").\n\n**Sample answer:** \"I worked fully remote for 3 months. Productivity for focus work was great, but over time I felt a bit isolated and missed the natural exchanges with the team. So hybrid is the best balance for me — and I proactively stay connected through short syncs when working remotely.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "culture-fit"
+      ],
+      "references": [
+        {
+          "label": "VietnamWorks — Cultural Fit là gì và vì sao quan trọng",
+          "url": "https://www.vietnamworks.com/hrinsider/em-ban-da-thuc-su-hieu-het-cultural-fit-va-ly-do-tai-sao-no-lai-quan-trong.html"
+        },
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1158,
+      "source_url": "https://luyenphongvan.online/q/1158-ban-thich-cong-ty-kieu-nao-startup-scale-up-hay-tap-doan-lon",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Culture Fit",
+      "level": "intermediate",
+      "question_text_vi": "Bạn thích công ty kiểu nào: startup, scale-up hay tập đoàn lớn?",
+      "question_text_en": "Which do you prefer: a startup, a scale-up, or a large corporation?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn hiểu sự khác biệt và lựa chọn của bạn khớp với chính loại hình công ty đang phỏng vấn.\n\n**Tránh:** khen kiểu công ty ngược hẳn với nơi bạn đang ứng tuyển.\n\n**Trả lời mẫu:** \"Tôi hợp nhất với scale-up — đủ nguồn lực để làm sản phẩm chất lượng, nhưng vẫn đủ nhỏ để thấy rõ tác động của mình. Startup đôi khi quá hỗn loạn, tập đoàn lớn lại nhiều tầng nấc. Đó cũng là một lý do tôi thấy công ty mình rất phù hợp.\" (Điều chỉnh theo đúng loại hình công ty bạn ứng tuyển.)",
+      "expected_answer_en": "**What they're assessing:** that you understand the differences and your choice matches the very company interviewing you.\n\n**Avoid:** praising the opposite of where you're applying.\n\n**Sample answer:** \"I fit best with a scale-up — enough resources to build quality, but still small enough to see my impact. Startups can be too chaotic, large corps too layered. That's one reason this company feels like a strong fit.\" (Adjust to the company type you're applying to.)",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "culture-fit"
+      ],
+      "references": [
+        {
+          "label": "VietnamWorks — Cultural Fit là gì và vì sao quan trọng",
+          "url": "https://www.vietnamworks.com/hrinsider/em-ban-da-thuc-su-hieu-het-cultural-fit-va-ly-do-tai-sao-no-lai-quan-trong.html"
+        },
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1160,
+      "source_url": "https://luyenphongvan.online/q/1160-van-hoa-cong-ty-quan-trong-voi-ban-khong-cong-ty-nay-hop-voi-ban-o-diem-nao",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Culture Fit",
+      "level": "intermediate",
+      "question_text_vi": "Văn hóa công ty quan trọng với bạn không? Công ty này hợp với bạn ở điểm nào?",
+      "question_text_en": "Does company culture matter to you? How does this company fit you?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** văn hóa thật sự quan trọng với bạn, và bạn đã tìm hiểu giá trị của công ty để chỉ ra điểm khớp cụ thể.\n\n**Tránh:** khen chung chung \"tôi thích văn hóa công ty\" mà không nói được điểm nào.\n\n**Trả lời mẫu:** \"Rất quan trọng — văn hóa định hình cách mình làm việc, hợp tác và phát triển. Tìm hiểu trước, tôi thấy công ty đề cao tinh thần học hỏi và ownership. Cả hai khớp với cách tôi làm việc: tôi thích môi trường được tự chủ và khuyến khích chia sẻ kiến thức, thay vì làm việc trong các silo tách biệt.\"",
+      "expected_answer_en": "**What they're assessing:** that culture genuinely matters to you and you researched the company's values enough to name a specific fit.\n\n**Avoid:** a generic \"I like the culture\" with no specifics.\n\n**Sample answer:** \"Very much — culture shapes how we work, collaborate, and grow. From my research, this company emphasizes a learning mindset and ownership. Both match how I work: I thrive with autonomy and knowledge-sharing, rather than working in isolated silos.\"",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "culture-fit"
+      ],
+      "references": [
+        {
+          "label": "VietnamWorks — Cultural Fit là gì và vì sao quan trọng",
+          "url": "https://www.vietnamworks.com/hrinsider/em-ban-da-thuc-su-hieu-het-cultural-fit-va-ly-do-tai-sao-no-lai-quan-trong.html"
+        },
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1162,
+      "source_url": "https://luyenphongvan.online/q/1162-ban-co-du-dinh-gan-bo-lau-dai-voi-cong-ty-khong",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Culture Fit",
+      "level": "beginner",
+      "question_text_vi": "Bạn có dự định gắn bó lâu dài với công ty không?",
+      "question_text_en": "Do you plan to stay long-term at this company?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** một câu trả lời tích cực nhưng thực tế, kèm điều kiện khiến bạn muốn ở lại.\n\n**Tránh:** hứa hẹn \"cả đời\" (không đáng tin) hoặc tỏ ra sắp nhảy việc.\n\n**Trả lời mẫu:** \"Tôi không thích nhảy việc liên tục và muốn xây chiều sâu ở một nơi. Tôi dự định gắn bó 3-4 năm hoặc hơn, miễn là tôi còn được phát triển, công việc còn ý nghĩa và lộ trình rõ ràng. Đó cũng là những thứ tôi đang tìm hiểu ở vị trí này.\"",
+      "expected_answer_en": "**What they're assessing:** a positive but realistic answer, with the conditions that would make you stay.\n\n**Avoid:** promising \"forever\" (not credible) or sounding like you'll job-hop.\n\n**Sample answer:** \"I don't like job-hopping and prefer to build depth in one place. I'd plan to stay 3-4 years or more, as long as I keep growing, the work stays meaningful, and there's a clear path — which is exactly what I'm exploring about this role.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "culture-fit"
+      ],
+      "references": [
+        {
+          "label": "VietnamWorks — Cultural Fit là gì và vì sao quan trọng",
+          "url": "https://www.vietnamworks.com/hrinsider/em-ban-da-thuc-su-hieu-het-cultural-fit-va-ly-do-tai-sao-no-lai-quan-trong.html"
+        },
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1163,
+      "source_url": "https://luyenphongvan.online/q/1163-can-bang-cong-viec-cuoc-song-quan-trong-the-nao-voi-ban-ban-co-lo-ve-van-hoa-lam",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Culture Fit",
+      "level": "beginner",
+      "question_text_vi": "Cân bằng công việc - cuộc sống quan trọng thế nào với bạn? Bạn có lo về văn hóa làm việc quá sức không?",
+      "question_text_en": "How important is work-life balance? Are you worried about an overwork culture here?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn coi trọng sự bền vững nhưng thực tế về đặc thù ngành, và biết hỏi ngược một cách chuyên nghiệp về workload.\n\n**Tránh:** nghe như ngại làm thêm bất cứ lúc nào, hoặc ngược lại chấp nhận burnout.\n\n**Trả lời mẫu:** \"Quan trọng, vì làm bền mới đi xa. Tôi hiểu đôi lúc cần tăng tốc trước release, và tôi sẵn sàng. Tôi kỳ vọng nhịp 8-9 tiếng/ngày là chuẩn, OT có bù hợp lý. Cho tôi hỏi lại: team thường có hay bị vỡ deadline không, và cơ cấu nhân sự có đủ để tránh quá tải không?\"",
+      "expected_answer_en": "**What they're assessing:** that you value sustainability but are realistic about the industry, and can professionally ask back about workload.\n\n**Avoid:** sounding unwilling to ever do extra, or conversely accepting burnout.\n\n**Sample answer:** \"Important — sustainable pace is how you go far. I understand crunch before a release happens, and I'm willing to step up. I'd expect an 8-9 hour day as the norm with fair compensation for overtime. Can I ask: how often does the team miss deadlines, and is the staffing enough to avoid overload?\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "culture-fit"
+      ],
+      "references": [
+        {
+          "label": "VietnamWorks — Cultural Fit là gì và vì sao quan trọng",
+          "url": "https://www.vietnamworks.com/hrinsider/em-ban-da-thuc-su-hieu-het-cultural-fit-va-ly-do-tai-sao-no-lai-quan-trong.html"
+        },
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1164,
+      "source_url": "https://luyenphongvan.online/q/1164-ban-lam-gi-ngoai-gio-code",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Culture Fit",
+      "level": "beginner",
+      "question_text_vi": "Bạn làm gì ngoài giờ code?",
+      "question_text_en": "What do you do outside of coding?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn là người cân bằng, có đời sống ngoài công việc giúp bạn tái tạo năng lượng — một câu hỏi phá băng.\n\n**Tránh:** trả lời \"tôi chỉ code\" (nghe dễ burnout) hoặc kể lể quá riêng tư.\n\n**Trả lời mẫu:** \"Tôi chơi bóng rổ cuối tuần, đọc blog kỹ thuật và thỉnh thoảng đi meetup developer. Có hoạt động ngoài màn hình giúp tôi nạp lại năng lượng và thật ra lại nghĩ ra giải pháp tốt hơn khi quay lại công việc.\"",
+      "expected_answer_en": "**What they're assessing:** that you're balanced and have a life outside work that recharges you — an icebreaker.\n\n**Avoid:** \"I just code\" (sounds burnout-prone) or oversharing.\n\n**Sample answer:** \"I play basketball on weekends, read engineering blogs, and occasionally go to developer meetups. Having activities away from the screen recharges me and honestly helps me come back with better solutions.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "culture-fit"
+      ],
+      "references": [
+        {
+          "label": "VietnamWorks — Cultural Fit là gì và vì sao quan trọng",
+          "url": "https://www.vietnamworks.com/hrinsider/em-ban-da-thuc-su-hieu-het-cultural-fit-va-ly-do-tai-sao-no-lai-quan-trong.html"
+        },
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 1166,
+      "source_url": "https://luyenphongvan.online/q/1166-ban-cap-nhat-kien-thuc-va-hoc-cong-nghe-moi-bang-cach-nao",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Học Hỏi & Phát Triển",
+      "level": "beginner",
+      "question_text_vi": "Bạn cập nhật kiến thức và học công nghệ mới bằng cách nào?",
+      "question_text_en": "How do you keep up to date and learn new technologies?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** một quy trình học cụ thể, kết hợp lý thuyết và thực hành, chứ không chỉ \"đọc cho biết\".\n\n**Tránh:** trả lời chung chung \"tôi tự học trên mạng\".\n\n**Trả lời mẫu:** \"Tôi đọc documentation chính thức trước để nắm nền, rồi build ngay một project nhỏ để áp dụng — ví dụ tôi học Go bằng cách viết một CLI tool. Tôi theo dõi vài engineering blog (Netflix, Uber), dev.to, và học best practice qua việc review code của senior. Việc làm tay là phần quan trọng nhất, vì chỉ đọc thì rất nhanh quên.\"",
+      "expected_answer_en": "**What they're assessing:** a concrete learning process combining theory and practice, not just \"reading for awareness\".\n\n**Avoid:** a generic \"I self-study online\".\n\n**Sample answer:** \"I read the official docs first to get the foundation, then build a small project to apply it — e.g. I learned Go by writing a CLI tool. I follow a few engineering blogs (Netflix, Uber), dev.to, and pick up best practices from senior code reviews. The hands-on part matters most, because reading alone fades fast.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "học-hỏi-&-phát-triển"
+      ],
+      "references": [
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1167,
+      "source_url": "https://luyenphongvan.online/q/1167-side-project-gan-day-nhat-cua-ban-la-gi",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Học Hỏi & Phát Triển",
+      "level": "beginner",
+      "question_text_vi": "Side project gần đây nhất của bạn là gì?",
+      "question_text_en": "What is your most recent side project?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** sự chủ động học hỏi và bạn thật sự đã hoàn thành một thứ gì đó. Side project thể hiện tinh thần tự học tốt hơn chứng chỉ.\n\n**Tránh:** kể một ý tưởng dang dở mà không có kết quả.\n\n**Trả lời mẫu:** \"Gần nhất tôi build một app theo dõi chi tiêu cá nhân bằng React + Node, có deploy thật để dùng hàng ngày. Qua đó tôi hiểu sâu hơn về state management và quy trình deploy production. Tôi thích side project vì được thử công nghệ mới mà không sợ rủi ro như trên hệ thống công ty.\"",
+      "expected_answer_en": "**What they're assessing:** proactive learning and that you actually finished something. Side projects show self-learning better than certificates.\n\n**Avoid:** an unfinished idea with no result.\n\n**Sample answer:** \"Most recently I built a personal expense-tracking app with React + Node, deployed for real and used daily. It deepened my understanding of state management and production deployment. I like side projects because I can try new tech without the risk of a company system.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "học-hỏi-&-phát-triển"
+      ],
+      "references": [
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1172,
+      "source_url": "https://luyenphongvan.online/q/1172-ban-co-mentor-khong-moi-quan-he-do-dien-ra-the-nao",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Học Hỏi & Phát Triển",
+      "level": "intermediate",
+      "question_text_vi": "Bạn có mentor không? Mối quan hệ đó diễn ra thế nào?",
+      "question_text_en": "Do you have a mentor? What is that relationship like?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn chủ động tận dụng mentoring và biến nó thành hành động, chứ không thụ động chờ được chỉ dạy.\n\n**Tránh:** \"không có ai\" mà không nói cách bạn vẫn tự tìm người học hỏi.\n\n**Trả lời mẫu:** \"Tôi có một mentor là senior dev, mỗi tháng 1-1 một lần. Tôi luôn chuẩn bị sẵn câu hỏi cụ thể trước buổi gặp và thực hiện ngay phản hồi sau đó, rồi báo lại kết quả ở buổi sau. Cách đó khiến mối quan hệ thật sự hiệu quả cho cả hai, chứ không chỉ là trò chuyện chung chung.\"",
+      "expected_answer_en": "**What they're assessing:** that you proactively use mentoring and turn it into action, not passively wait to be taught.\n\n**Avoid:** \"no one\" without saying how you still seek people to learn from.\n\n**Sample answer:** \"I have a senior dev mentor, with monthly 1-on-1s. I always come prepared with specific questions and act on the feedback right after, then report back next time. That makes the relationship genuinely productive for both of us, not just casual chat.\"",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "học-hỏi-&-phát-triển"
+      ],
+      "references": [
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 1175,
+      "source_url": "https://luyenphongvan.online/q/1175-ban-co-bao-gio-cam-thay-bi-tut-hau-voi-cac-xu-huong-cong-nghe-khong",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Học Hỏi & Phát Triển",
+      "level": "intermediate",
+      "question_text_vi": "Bạn có bao giờ cảm thấy \"bị tụt hậu\" với các xu hướng công nghệ không?",
+      "question_text_en": "Do you ever feel like you are falling behind on tech trends?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn thực tế về FOMO công nghệ và có chiến lược học khôn ngoan — tập trung nền tảng thay vì chạy theo mọi trend.\n\n**Tránh:** tỏ ra bạn biết hết mọi thứ, hoặc lo lắng thái quá.\n\n**Trả lời mẫu:** \"Đôi khi có, nhất là khi mỗi tuần lại có một framework mới. Nhưng tôi học cách tập trung vào kỹ năng nền tảng — cấu trúc dữ liệu, thiết kế hệ thống, nguyên lý phần mềm — vì chúng chuyển giao được giữa các công nghệ, còn trend thì đến rồi đi. Tôi chọn học sâu một thứ thật sự cần thay vì lướt qua mười thứ.\"",
+      "expected_answer_en": "**What they're assessing:** that you're realistic about tech FOMO and have a smart learning strategy — focus on fundamentals over chasing every trend.\n\n**Avoid:** claiming you know everything, or excessive anxiety.\n\n**Sample answer:** \"Sometimes, especially when there's a new framework every week. But I've learned to focus on fundamentals — data structures, system design, software principles — because they transfer across technologies while trends come and go. I'd rather learn one thing deeply that I actually need than skim ten.\"",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "học-hỏi-&-phát-triển"
+      ],
+      "references": [
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 13014,
+      "source_url": "https://luyenphongvan.online/q/13014-vi-sao-chung-toi-nen-tuyen-ban",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Lộ Trình Sự Nghiệp",
+      "level": "intermediate",
+      "question_text_vi": "Vì sao chúng tôi nên tuyển bạn?",
+      "question_text_en": "Why should we hire you?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn ghép được kỹ năng của mình với đúng nhu cầu trong JD, bằng bằng chứng chứ không tự khen.\n\n**Tránh:** liệt kê tính từ (\"chăm chỉ, nhiệt huyết\") mà không có dẫn chứng.\n\n**Trả lời mẫu:** \"JD cần người vừa làm được performance vừa giao tiếp với team product. Đó đúng là thứ tôi đã làm: lần gần nhất tôi giảm 40% thời gian load và tự trình bày phương án với PM để chốt scope. Tôi mang đúng bộ kỹ năng các bạn đang thiếu, và có thể bắt nhịp nhanh.\"",
+      "expected_answer_en": "**What they're assessing:** that you can match your skills to the specific need in the JD, with evidence rather than self-praise.\n\n**Avoid:** listing adjectives (\"hardworking, passionate\") with no proof.\n\n**Sample answer:** \"The JD needs someone who can do performance work and also communicate with the product team. That's exactly what I've done: I recently cut load time by 40% and presented the plan to the PM to lock scope. I bring the exact skill set you're missing, and I can ramp up fast.\"",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "lộ-trình-sự-nghiệp"
+      ],
+      "references": [
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        },
+        {
+          "label": "Glints — Điểm mạnh, điểm yếu khi phỏng vấn",
+          "url": "https://glints.com/vn/blog/noi-ve-diem-yeu-khi-phong-van-sao-cho-chuan/"
+        }
+      ]
+    },
+    {
+      "source_id": 13015,
+      "source_url": "https://luyenphongvan.online/q/13015-ban-co-cau-hoi-nao-cho-chung-toi-khong",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Lộ Trình Sự Nghiệp",
+      "level": "beginner",
+      "question_text_vi": "Bạn có câu hỏi nào cho chúng tôi không?",
+      "question_text_en": "Do you have any questions for us?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn thật sự quan tâm và đã suy nghĩ về vị trí. Luôn chuẩn bị 2-3 câu hỏi thông minh.\n\n**Tránh:** \"không, anh/chị nói rõ hết rồi\" — nghe như thờ ơ; và đừng hỏi lương/nghỉ phép ngay ở vòng đầu.\n\n**Trả lời mẫu (hỏi ngược):** \"Thành công ở vị trí này trong 6 tháng đầu trông như thế nào?\" · \"Thử thách kỹ thuật lớn nhất team đang đối mặt là gì?\" · \"Quy trình review code và release của team ra sao?\" Những câu này cho thấy bạn nghĩ về việc đóng góp, không chỉ nhận việc.\"",
+      "expected_answer_en": "**What they're assessing:** genuine interest and that you've thought about the role. Always prepare 2-3 sharp questions.\n\n**Avoid:** \"no, you covered everything\" — it reads as indifferent; and don't ask about salary/leave in an early round.\n\n**Sample answer (questions to ask back):** \"What does success in this role look like in the first 6 months?\" · \"What's the biggest technical challenge the team faces right now?\" · \"What does the team's code review and release process look like?\" These show you're thinking about contributing, not just getting hired.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "lộ-trình-sự-nghiệp"
+      ],
+      "references": [
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 13016,
+      "source_url": "https://luyenphongvan.online/q/13016-diem-manh-va-diem-yeu-lon-nhat-cua-ban-la-gi",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Soft Skills & Teamwork",
+      "level": "beginner",
+      "question_text_vi": "Điểm mạnh và điểm yếu lớn nhất của bạn là gì?",
+      "question_text_en": "What are your greatest strengths and weaknesses?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** điểm mạnh khớp với công việc (kèm bằng chứng), và điểm yếu thật kèm cách bạn đang khắc phục.\n\n**Tránh:** điểm yếu giả như \"tôi quá cầu toàn\" — ai cũng biết đó là né tránh.\n\n**Trả lời mẫu:** \"Điểm mạnh của tôi là chia vấn đề lớn thành các bước nhỏ rõ ràng — nhờ vậy team tôi ước lượng sát hơn. Điểm yếu: tôi từng ngại nhờ giúp đỡ và tự ôm việc quá lâu. Tôi đang sửa bằng cách đặt mốc \\\"kẹt quá 30 phút thì hỏi\\\", và nó giúp tôi giao việc tốt hơn hẳn.\"",
+      "expected_answer_en": "**What they're assessing:** a strength relevant to the job (with proof), and a real weakness plus how you're fixing it.\n\n**Avoid:** fake weaknesses like \"I'm too much of a perfectionist\" — everyone sees through it.\n\n**Sample answer:** \"My strength is breaking big problems into clear small steps — it's helped my team estimate more accurately. My weakness: I used to avoid asking for help and held onto problems too long. I fixed it with a \\\"stuck for 30 minutes, ask\\\" rule, and it's made me much better at delegating.\"",
+      "tags": [
+        "career-non-tech",
+        "beginner",
+        "soft-skills-&-teamwork"
+      ],
+      "references": [
+        {
+          "label": "Glints — Điểm mạnh, điểm yếu khi phỏng vấn",
+          "url": "https://glints.com/vn/blog/noi-ve-diem-yeu-khi-phong-van-sao-cho-chuan/"
+        },
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    },
+    {
+      "source_id": 13017,
+      "source_url": "https://luyenphongvan.online/q/13017-ke-ve-lan-ban-phai-lam-viec-voi-mot-stakeholder-hoac-nguoi-kho-tinh",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Behavioral & Tình Huống",
+      "level": "intermediate",
+      "question_text_vi": "Kể về lần bạn phải làm việc với một stakeholder hoặc người khó tính.",
+      "question_text_en": "Tell me about a time you worked with a difficult stakeholder or person.",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn giữ chuyên nghiệp, tìm hiểu động cơ phía sau hành vi khó chịu, và xây được lòng tin.\n\n**Tránh:** mô tả người kia như \"kẻ xấu\" mà không nói bạn đã làm gì để cải thiện quan hệ.\n\n**Trả lời mẫu (STAR):**\n\n- **Tình huống:** một stakeholder liên tục đổi yêu cầu và gắt khi tiến độ chậm.\n- **Hành động:** tôi hẹn một buổi để hiểu áp lực của họ — hóa ra họ bị sếp ép. Tôi đề xuất gửi update ngắn 2 lần/tuần và chốt scope bằng văn bản.\n- **Kết quả:** số lần đổi yêu cầu giảm hẳn, quan hệ dịu lại, và dự án về đích đúng hạn.",
+      "expected_answer_en": "**What they're assessing:** that you stay professional, understand the motive behind difficult behavior, and build trust.\n\n**Avoid:** painting the other person as a \"villain\" without saying what you did to improve things.\n\n**Sample answer (STAR):**\n\n- **Situation:** a stakeholder kept changing requirements and got sharp when progress slowed.\n- **Action:** I set up a session to understand their pressure — they were being squeezed by their boss. I proposed short updates twice a week and locking scope in writing.\n- **Result:** requirement changes dropped sharply, the relationship eased, and the project landed on time.",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "behavioral-&-tình-huống"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 13018,
+      "source_url": "https://luyenphongvan.online/q/13018-ke-ve-lan-ban-nhan-trach-nhiem-vuot-ngoai-vai-tro-duoc-giao-ownership",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Behavioral & Tình Huống",
+      "level": "advanced",
+      "question_text_vi": "Kể về lần bạn nhận trách nhiệm vượt ngoài vai trò được giao (ownership).",
+      "question_text_en": "Tell me about a time you took ownership beyond your assigned role.",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn chủ động bịt một lỗ hổng dù không ai bảo, vì lợi ích chung — đúng tinh thần ownership.\n\n**Tránh:** kể chuyện ôm việc lung tung gây giẫm chân người khác.\n\n**Trả lời mẫu (STAR):**\n\n- **Tình huống:** không ai sở hữu quy trình deploy, nên mỗi lần release đều lộn xộn và hay lỗi.\n- **Hành động:** dù không thuộc nhiệm vụ, tôi tự viết tài liệu quy trình và một script tự động hóa các bước thủ công, rồi hướng dẫn lại team.\n- **Kết quả:** thời gian deploy giảm một nửa, gần như không còn lỗi do thao tác tay; sau đó nó thành quy trình chuẩn của team.",
+      "expected_answer_en": "**What they're assessing:** that you proactively close a gap nobody asked you to, for the common good — true ownership.\n\n**Avoid:** a story of grabbing random work and stepping on others.\n\n**Sample answer (STAR):**\n\n- **Situation:** nobody owned the deploy process, so every release was messy and error-prone.\n- **Action:** though it wasn't my job, I wrote the process docs and a script to automate the manual steps, then walked the team through it.\n- **Result:** deploy time halved and manual-error incidents nearly vanished; it became the team's standard process.",
+      "tags": [
+        "career-non-tech",
+        "advanced",
+        "behavioral-&-tình-huống"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 13019,
+      "source_url": "https://luyenphongvan.online/q/13019-ban-xu-ly-the-nao-khi-nhan-nhieu-yeu-cau-mau-thuan-cung-luc-tu-nhieu-nguoi",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Behavioral & Tình Huống",
+      "level": "intermediate",
+      "question_text_vi": "Bạn xử lý thế nào khi nhận nhiều yêu cầu mâu thuẫn cùng lúc từ nhiều người?",
+      "question_text_en": "How do you handle conflicting requests from multiple people at once?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** bạn không âm thầm gánh hết hay tự ý chọn, mà làm rõ ưu tiên một cách minh bạch giữa các bên.\n\n**Tránh:** \"tôi làm cho người to tiếng nhất\" hoặc cố làm hết rồi vỡ.\n\n**Trả lời mẫu:** \"Tôi liệt kê các yêu cầu kèm thời gian cần thiết, rồi đưa ra để các bên cùng thấy bức tranh chung. Tôi hỏi đâu là việc ảnh hưởng lớn nhất tới mục tiêu chung và đề xuất thứ tự — thường người yêu cầu sẽ tự điều chỉnh khi thấy đánh đổi. Nếu vẫn kẹt, tôi để manager hoặc PM làm trọng tài, vì việc ưu tiên là quyết định của họ chứ không phải của riêng tôi.\"",
+      "expected_answer_en": "**What they're assessing:** that you don't silently absorb it all or decide alone, but clarify priorities transparently across the parties.\n\n**Avoid:** \"I do whatever the loudest person wants\" or trying to do everything and breaking.\n\n**Sample answer:** \"I list the requests with the time each needs and put it in front of everyone so they see the whole picture. I ask which has the biggest impact on the shared goal and propose an order — usually requesters adjust once they see the trade-offs. If we're still stuck, I let the manager or PM arbitrate, since prioritization is their call, not mine alone.\"",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "behavioral-&-tình-huống"
+      ],
+      "references": [
+        {
+          "label": "TopDev — Phỏng vấn hành vi (Behavioral, STAR)",
+          "url": "https://topdev.vn/blog/phong-van-hanh-vi-behavioral-based-interview/"
+        },
+        {
+          "label": "Viblo — Câu hỏi phỏng vấn hành vi thường gặp",
+          "url": "https://viblo.asia/p/interview-tu-a-den-y-phan-1-cac-cau-hoi-ve-hanh-vi-trong-phong-van-thuong-gap-lam-the-nao-de-tra-loi-no-OeVKBM0d5kW"
+        }
+      ]
+    },
+    {
+      "source_id": 13020,
+      "source_url": "https://luyenphongvan.online/q/13020-ban-dinh-nghia-thanh-cong-trong-cong-viec-nhu-the-nao",
+      "source": "luyenphongvan.online",
+      "category": "Career & Non-Tech",
+      "subcategory": "Culture Fit",
+      "level": "intermediate",
+      "question_text_vi": "Bạn định nghĩa \"thành công\" trong công việc như thế nào?",
+      "question_text_en": "How do you define success in your work?",
+      "expected_answer_vi": "**Nhà PV muốn nghe:** giá trị thật của bạn, và nó có khớp với cách công ty đo lường thành công không.\n\n**Tránh:** định nghĩa chỉ xoay quanh chức danh hoặc tiền.\n\n**Trả lời mẫu:** \"Với tôi, thành công là giải quyết được vấn đề thật cho người dùng và thấy mình giỏi hơn so với năm trước. Cụ thể hơn: sản phẩm tôi làm tạo ra giá trị đo được, đồng đội tin tưởng giao cho tôi việc khó, và tôi giúp được người khác trong team đi lên. Chức danh và lương là kết quả đi kèm, không phải thước đo chính.\"",
+      "expected_answer_en": "**What they're assessing:** your genuine values, and whether they align with how the company measures success.\n\n**Avoid:** defining success only by title or money.\n\n**Sample answer:** \"To me, success is solving real problems for users and being better than I was a year ago. Concretely: the product I work on creates measurable value, teammates trust me with hard problems, and I help others on the team level up. Title and pay follow from that — they're not the main measure.\"",
+      "tags": [
+        "career-non-tech",
+        "intermediate",
+        "culture-fit"
+      ],
+      "references": [
+        {
+          "label": "VietnamWorks — Cultural Fit là gì và vì sao quan trọng",
+          "url": "https://www.vietnamworks.com/hrinsider/em-ban-da-thuc-su-hieu-het-cultural-fit-va-ly-do-tai-sao-no-lai-quan-trong.html"
+        },
+        {
+          "label": "ITviec — Kỹ năng phỏng vấn IT",
+          "url": "https://itviec.com/blog/ung-tuyen-va-thang-tien/phong-van-it/"
+        }
+      ]
+    }
+  ]
+}
