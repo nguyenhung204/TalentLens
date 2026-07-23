@@ -18,7 +18,7 @@ export default function AnalyticsPage() {
   // Check admin role on mount; redirect non-admin users
   useEffect(() => {
     if (!user || !user.roles.includes('admin')) {
-      router.replace('/dashboard');
+      router.replace('/');
       return;
     }
     setAccessChecked(true);
@@ -69,9 +69,7 @@ export default function AnalyticsPage() {
               type="date"
               value={filters.periodStart}
               onChange={(e) => setFilters({ periodStart: e.target.value })}
-              className="w-full rounded-lg border border-foreground/10 bg-background px-3 py-2.5 text-foreground
-                focus:outline-none focus:ring-2 focus:ring-accent/60 focus:border-accent
-                transition-colors"
+              className="field-control"
             />
           </div>
 
@@ -88,9 +86,7 @@ export default function AnalyticsPage() {
               type="date"
               value={filters.periodEnd}
               onChange={(e) => setFilters({ periodEnd: e.target.value })}
-              className="w-full rounded-lg border border-foreground/10 bg-background px-3 py-2.5 text-foreground
-                focus:outline-none focus:ring-2 focus:ring-accent/60 focus:border-accent
-                transition-colors"
+              className="field-control"
             />
           </div>
 
@@ -110,9 +106,7 @@ export default function AnalyticsPage() {
                   granularity: e.target.value as 'daily' | 'weekly' | 'monthly',
                 })
               }
-              className="w-full rounded-lg border border-foreground/10 bg-background px-3 py-2.5 text-foreground
-                focus:outline-none focus:ring-2 focus:ring-accent/60 focus:border-accent
-                transition-colors"
+              className="field-control"
             >
               <option value="daily">Daily</option>
               <option value="weekly">Weekly</option>

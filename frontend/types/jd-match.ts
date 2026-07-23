@@ -115,4 +115,4 @@ export interface JdMatchResult {
   radar_scores: RadarScores | null;
 }
 
-export type JdMatchMode = 'by_title' | 'by_jd_text';
+export type JdMatchMode = 'by_jd_text';

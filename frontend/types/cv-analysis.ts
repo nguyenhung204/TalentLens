@@ -1,58 +1,8 @@
-export interface ATSWeights {
-  structure: number;
-  readability: number;
-  completeness: number;
-  keyword_coverage: number;
-}
-
-export interface ScoringComponent {
-  factor: string;
-  score: number;
-  weight: number;
-  weighted_contribution: number;
-}
-
-export interface ATSCompatibility {
-  overall_score: number;
-  structure_score: number;
-  readability_score: number;
-  completeness_score: number;
-  keyword_coverage_score: number;
-  weights: ATSWeights;
-  scoring_breakdown: ScoringComponent[];
-}
-
-export interface LayoutEvaluation {
-  quality_rating: 'poor' | 'fair' | 'good' | 'excellent';
-  section_ordering_assessment: string;
-  content_density_assessment: string;
-  whitespace_balance_assessment: string;
-  information_hierarchy_assessment: string;
-  missing_sections: string[];
-  commentary: string;
-}
-
 export interface EvidenceReference {
   evidence_type: string;
   source_text: string;
   conclusion_reference: string;
   evidence_status: 'sufficient' | 'insufficient_evidence';
-}
-
-export interface WeaknessItem {
-  weakness_type: string;
-  severity: 'critical' | 'major' | 'minor';
-  description: string;
-  affected_section: string;
-  evidence: EvidenceReference;
-}
-
-export interface ImprovementSuggestion {
-  section_reference: string;
-  issue: string;
-  recommendation: string;
-  priority: number;
-  related_weakness_type: string | null;
 }
 
 export interface JobMatchWeights {
@@ -113,46 +63,92 @@ export interface CompetencyProfile {
   insufficient_evidence: boolean;
 }
 
-export interface FlaggedEntry {
-  entry_text: string;
-  before_example: string;
-  after_example: string;
+export interface HrStrengthItem {
+  claim: string;
+  evidence: string;
 }
 
-export interface QuantifiableAchievementResult {
-  quantifiable_coverage_ratio: number;
-  total_entries: number;
-  entries_with_quantifiable: number;
-  flagged_entries: FlaggedEntry[];
+export interface HrRiskFlag {
+  code: string;
+  severity: 'critical' | 'major' | 'minor' | string;
+  description: string;
+  evidence: string;
 }
 
-export interface CvCompletenessReport {
-  contact_info: boolean;
-  summary: boolean;
-  skills: boolean;
-  experience: boolean;
-  education: boolean;
-  projects: boolean;
-  completeness_status: 'complete' | 'incomplete';
+export interface HrInterviewProbe {
+  question: string;
+  target_skill: string;
+  why: string;
+  difficulty: 'easy' | 'medium' | 'hard' | string;
+}
+
+export interface HrJdGap {
+  requirement: string;
+  importance: 'critical' | 'recommended' | 'optional' | string;
+  evidence_sought: string;
+}
+
+export interface HrSeniorityFit {
+  expected: string;
+  detected: string;
+  gap: string;
+  evidence: string[];
+}
+
+export interface HrExperienceFit {
+  cv_years: number | null;
+  jd_required_years: number | null;
+  gap_years: number | null;
+  assessment: 'meets' | 'below' | 'exceeds' | 'unknown' | string;
+}
+
+export interface HrLayoutAssessment {
+  quality_rating: 'poor' | 'fair' | 'good' | 'excellent' | string;
   missing_sections: string[];
+  commentary: string;
 }
 
+export interface HrJdWeakness {
+  category:
+    | 'skill_gap'
+    | 'experience_years'
+    | 'responsibility_gap'
+    | 'seniority_gap'
+    | string;
+  description: string;
+  severity: 'critical' | 'major' | 'minor' | string;
+  cv_evidence: string;
+  jd_requirement: string;
+}
+
+export type HireRecommendation = 'advance' | 'interview' | 'hold' | 'reject';
+
+export interface HrBriefing {
+  hire_recommendation: HireRecommendation | string;
+  recommendation_rationale: string;
+  fit_score: number | null;
+  seniority_fit: HrSeniorityFit | null;
+  experience_fit: HrExperienceFit | null;
+  layout: HrLayoutAssessment | null;
+  top_strengths: HrStrengthItem[];
+  risk_flags: HrRiskFlag[];
+  interview_probes: HrInterviewProbe[];
+  jd_gaps: HrJdGap[];
+  jd_weaknesses: HrJdWeakness[];
+}
+
+/** HR-facing analysis contract returned by GET /cv/:id/analysis */
 export interface CvAnalysisResult {
   user_id: string;
   file_id: string;
   language: 'en' | 'vi';
   analysis_confidence: number;
-  ats_compatibility: ATSCompatibility;
-  layout_evaluation: LayoutEvaluation;
-  weakness_report: WeaknessItem[];
-  improvement_suggestions: ImprovementSuggestion[];
-  cv_completeness: CvCompletenessReport;
-  quantifiable_achievement: QuantifiableAchievementResult;
   skills_analysis: SkillsAnalysis;
   competency_profile: CompetencyProfile;
   evidence_support: EvidenceReference[];
   job_match_report: JobMatchReport | null;
   missing_skills_analysis: MissingSkillsAnalysis | null;
+  hr_briefing?: HrBriefing | null;
   analysis_duration_ms: number;
   created_at: string;
 }
