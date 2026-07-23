@@ -59,6 +59,8 @@ type SessionCompletedPayload struct {
 	SessionID          string      `json:"sessionId"`
 	Summary            interface{} `json:"summary"`
 	Scores             interface{} `json:"scores"`
+	OverallScore       float32     `json:"overall_score,omitempty"`
+	DurationSeconds    int         `json:"duration_seconds,omitempty"`
 	CurrentSubPhase    string      `json:"currentSubPhase,omitempty"`
 	LanguagePreference string      `json:"languagePreference,omitempty"`
 }
@@ -174,6 +176,7 @@ func (p *Producer) PublishSessionCompleted(ctx context.Context, sessionID string
 		SessionID:          sessionID,
 		Summary:            summary,
 		Scores:             scores,
+		OverallScore:       overallScoreFromSummary(summary),
 		CurrentSubPhase:    currentSubPhase,
 		LanguagePreference: languagePreference,
 	}
@@ -357,4 +360,25 @@ func (p *Producer) publishEvent(ctx context.Context, span trace.Span, topic stri
 	}
 
 	return nil
+}
+
+func overallScoreFromSummary(summary interface{}) float32 {
+	if summary == nil {
+		return 0
+	}
+	b, err := json.Marshal(summary)
+	if err != nil {
+		return 0
+	}
+	var m map[string]interface{}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return 0
+	}
+	if v, ok := m["overallScore"].(float64); ok {
+		return float32(v)
+	}
+	if v, ok := m["overall_score"].(float64); ok {
+		return float32(v)
+	}
+	return 0
 }

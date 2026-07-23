@@ -19,6 +19,7 @@ import (
 // Topics the Workflow Service subscribes to.
 const (
 	TopicSessionCreated       = "session.created"
+	TopicSessionMediaReady    = "session.media_ready"
 	TopicCVProcessed          = "cv.processed"
 	TopicJDAnalyzed           = "job_description.analyzed"
 	TopicUserProfileChanged   = "user.profile.changed"
@@ -61,11 +62,13 @@ func DefaultConsumerConfig() ConsumerConfig {
 	return ConsumerConfig{
 		Brokers: brokers,
 		GroupID: ConsumerGroupID,
+		// session.created is intentionally omitted — workflows start only via
+		// gRPC InitiateWorkflow from the API Gateway (avoids dual start).
 		Topics: []string{
-			TopicSessionCreated,
 			TopicCVProcessed,
 			TopicJDAnalyzed,
 			TopicUserProfileChanged,
+			TopicSessionMediaReady,
 		},
 		IdempotentStoreTTL:             DefaultTTL,
 		IdempotentStoreCleanupInterval: DefaultCleanupInterval,
@@ -199,17 +202,20 @@ func (c *Consumer) processMessage(ctx context.Context, reader *kafkago.Reader, m
 	spanCtx, span := tracing.StartKafkaConsumerSpan(ctx, msg, fmt.Sprintf("kafka.consume.%s", msg.Topic), extractSessionID(msg))
 	defer span.End()
 
-	// Process based on topic
+	// Process based on topic. session.created is handled only via gRPC InitiateWorkflow.
 	var processErr error
 	switch msg.Topic {
-	case TopicSessionCreated:
-		processErr = c.handleSessionCreated(spanCtx, msg)
 	case TopicCVProcessed:
 		processErr = c.handleCVProcessed(spanCtx, msg)
 	case TopicJDAnalyzed:
 		processErr = c.handleJDAnalyzed(spanCtx, msg)
 	case TopicUserProfileChanged:
 		processErr = c.handleUserProfileChanged(spanCtx, msg)
+	case TopicSessionMediaReady:
+		processErr = c.handleSessionMediaReady(spanCtx, msg)
+	case TopicSessionCreated:
+		log.Printf("Ignoring session.created on Kafka (workflow started via gRPC only): session may be in payload")
+		processErr = nil
 	default:
 		log.Printf("Unknown topic: %s", msg.Topic)
 	}
@@ -313,6 +319,46 @@ func (c *Consumer) handleUserProfileChanged(ctx context.Context, msg kafkago.Mes
 
 	c.readModel.ApplyUserProfileChanged(payload.UserID, payload.Fields, timestamp)
 	log.Printf("Read model updated: user.profile.changed (userId=%s)", payload.UserID)
+	return nil
+}
+
+// MediaReadyPayload is the payload for session.media_ready events.
+type MediaReadyPayload struct {
+	SessionID string `json:"sessionId"`
+	Revision  int    `json:"revision"`
+}
+
+// handleSessionMediaReady signals the running InterviewWorkflow that media is ready.
+func (c *Consumer) handleSessionMediaReady(ctx context.Context, msg kafkago.Message) error {
+	var payload MediaReadyPayload
+	if err := json.Unmarshal(msg.Value, &payload); err != nil {
+		var envelope struct {
+			Payload MediaReadyPayload `json:"payload"`
+		}
+		if err2 := json.Unmarshal(msg.Value, &envelope); err2 != nil {
+			return fmt.Errorf("failed to unmarshal session.media_ready: %w", err)
+		}
+		payload = envelope.Payload
+	}
+
+	if payload.SessionID == "" {
+		return fmt.Errorf("session.media_ready missing sessionId")
+	}
+
+	if c.temporalClient == nil {
+		log.Printf("Temporal unavailable, cannot signal media_ready for session %s", payload.SessionID)
+		return nil
+	}
+
+	workflowID := "interview-" + payload.SessionID
+	err := c.temporalClient.SignalWorkflow(ctx, workflowID, "", "media_ready", map[string]interface{}{
+		"revision": payload.Revision,
+	})
+	if err != nil {
+		return fmt.Errorf("signal media_ready for session %s: %w", payload.SessionID, err)
+	}
+
+	log.Printf("media_ready signal sent for session %s (revision=%d)", payload.SessionID, payload.Revision)
 	return nil
 }
 

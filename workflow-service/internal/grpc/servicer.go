@@ -116,6 +116,45 @@ func (s *WorkflowServicer) SubmitAnswer(ctx context.Context, req *pb.AnswerSubmi
 	}, nil
 }
 
+// NotifyCandidateEvent sends a candidate_event signal to the running workflow
+// (event_type: "joined" when the candidate enters the room, "ready" when they
+// confirm they are ready to begin after the greeting).
+func (s *WorkflowServicer) NotifyCandidateEvent(ctx context.Context, req *pb.CandidateEventRequest) (*pb.CandidateEventAck, error) {
+	ctx = tracing.ExtractTraceContextFromGRPC(ctx)
+	ctx, span := tracing.StartSpanWithSessionID(ctx, "WorkflowService.NotifyCandidateEvent", req.GetSessionId())
+	defer span.End()
+
+	eventType := req.GetEventType()
+	span.SetAttributes(attribute.String("workflow.candidate_event_type", eventType))
+
+	if s.temporalClient == nil {
+		return nil, fmt.Errorf("Temporal unavailable: cannot notify candidate event for session %s", req.GetSessionId())
+	}
+
+	if eventType != "joined" && eventType != "ready" {
+		return nil, fmt.Errorf("invalid candidate event_type %q (expected joined|ready)", eventType)
+	}
+
+	workflowID := "interview-" + req.GetSessionId()
+
+	err := s.temporalClient.SignalWorkflow(ctx, workflowID, "",
+		bgworkflow.CandidateEventSignalName,
+		bgworkflow.CandidateEventSignal{
+			EventType: eventType,
+		},
+	)
+	if err != nil {
+		log.Printf("Failed to signal candidate event on workflow %s: %v", workflowID, err)
+		return nil, fmt.Errorf("signal workflow: %w", err)
+	}
+
+	log.Printf("CandidateEvent signal sent: workflowId=%s eventType=%s", workflowID, eventType)
+
+	return &pb.CandidateEventAck{
+		Acknowledged: true,
+	}, nil
+}
+
 // GetAnalytics returns aggregated analytics data for a specified time range.
 func (s *WorkflowServicer) GetAnalytics(ctx context.Context, req *pb.AnalyticsQuery) (*pb.AnalyticsResponse, error) {
 	ctx = tracing.ExtractTraceContextFromGRPC(ctx)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -28,10 +29,20 @@ const (
 // InitTracer initializes the OpenTelemetry TracerProvider with an OTLP gRPC exporter
 // pointing to the OTel Collector. It returns a shutdown function that should be called
 // on application exit to flush remaining spans.
+//
+// If OTEL_EXPORTER_OTLP_ENDPOINT is unset, empty, "none", or "disabled", tracing is
+// disabled: spans become no-ops and nothing is exported.
 func InitTracer(ctx context.Context) (func(context.Context) error, error) {
-	collectorEndpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
-	if collectorEndpoint == "" {
-		collectorEndpoint = "otel-collector:4317"
+	collectorEndpoint := strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
+	switch strings.ToLower(collectorEndpoint) {
+	case "", "none", "disabled":
+		// Keep propagators so trace context still flows through, but don't export.
+		otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+			propagation.TraceContext{},
+			propagation.Baggage{},
+		))
+		log.Printf("OpenTelemetry tracing disabled (OTEL_EXPORTER_OTLP_ENDPOINT not set)")
+		return func(context.Context) error { return nil }, nil
 	}
 
 	// Create OTLP gRPC exporter
