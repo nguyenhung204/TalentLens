@@ -172,60 +172,7 @@ export class CvAnalysisService {
   }
 
   /**
-   * Mode 1: Match CV against target role + level using RAG knowledge base.
-   * Publishes event to AI service for processing, then returns result.
-   */
-  async matchByTitle(
-    userId: string,
-    fileId: string,
-    targetRole: string,
-    yearsExperience: number,
-    language: string = 'en',
-  ): Promise<Record<string, unknown>> {
-    await this.verifyCvOwnership(userId, fileId);
-
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-
-      await this.outboxService.publishEvent(client, {
-        aggregateType: 'cv_analysis',
-        aggregateId: fileId,
-        eventType: 'cv.jd_match.requested',
-        topic: 'cv.jd_match.requested',
-        payload: {
-          userId,
-          fileId,
-          mode: 'by_title',
-          targetRole,
-          yearsExperience,
-          language,
-        },
-      });
-
-      await client.query('COMMIT');
-
-      this.logger.log(
-        `JD match (by_title) triggered: user=${userId}, file=${fileId}, ` +
-        `role=${targetRole}, years=${yearsExperience}`,
-      );
-
-      return {
-        message: 'JD match analysis triggered.',
-        mode: 'by_title',
-        targetRole,
-        yearsExperience,
-      };
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
-
-  /**
-   * Mode 2: Match CV against actual JD text using LLM + RAG.
+   * Match CV against actual JD text using LLM + RAG.
    * Publishes event to AI service for processing, then returns result.
    */
   async matchByJdText(

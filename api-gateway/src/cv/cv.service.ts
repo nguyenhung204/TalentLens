@@ -10,6 +10,10 @@ import { FileService } from '../files/file.service';
 import { OutboxService } from '../outbox/outbox.service';
 import { PG_POOL } from './pg.provider';
 import { CvDocument, CvUploadResponse, CvProcessedEvent } from './interfaces';
+import {
+  extractContactFromStructured,
+  extractSkillsFromStructured,
+} from './cv-contact.util';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
 const ALLOWED_EXTENSION = '.pdf';
@@ -145,7 +149,15 @@ export class CvService {
    */
   async getCvDocument(userId: string, fileId: string): Promise<CvDocument> {
     const result = await this.pool.query(
-      'SELECT * FROM cv_documents WHERE id = $1 AND user_id = $2',
+      `SELECT cv.* FROM cv_documents cv
+       WHERE cv.id = $1
+         AND (
+           cv.user_id = $2
+           OR EXISTS (
+             SELECT 1 FROM organization_members om
+             WHERE om.org_id = cv.organization_id AND om.user_id = $2
+           )
+         )`,
       [fileId, userId],
     );
 
@@ -191,5 +203,55 @@ export class CvService {
     }
 
     this.logger.log(`CV processed event handled for fileId: ${fileId}`);
+
+    await this.handleImportItemUpdate(fileId, structuredData);
+  }
+
+  private async handleImportItemUpdate(
+    fileId: string,
+    structuredData: Record<string, unknown>,
+  ): Promise<void> {
+    const itemRes = await this.pool.query(
+      `SELECT * FROM cv_import_items WHERE cv_document_id = $1`,
+      [fileId],
+    );
+    const item = itemRes.rows[0];
+    if (!item) return;
+
+    const extracted = extractContactFromStructured(structuredData);
+    const skills = extractSkillsFromStructured(structuredData);
+
+    let status = extracted.email && extracted.fullName ? 'ready' : 'needs_review';
+
+    if (extracted.email) {
+      const dup = await this.pool.query(
+        `SELECT 1 FROM candidates c
+         JOIN campaign_candidates cc ON cc.candidate_id = c.id
+         WHERE cc.campaign_id = $1 AND lower(c.email) = lower($2)`,
+        [item.campaign_id, extracted.email],
+      );
+      if (dup.rows[0]) status = 'duplicate';
+    }
+
+    await this.pool.query(
+      `UPDATE cv_import_items SET
+         status = $1,
+         extracted_email = $2,
+         extracted_full_name = $3,
+         extracted_phone = $4,
+         extracted_skills = $5,
+         structured_preview = $6,
+         updated_at = NOW()
+       WHERE id = $7`,
+      [
+        status,
+        extracted.email || null,
+        extracted.fullName || null,
+        extracted.phone || null,
+        skills,
+        JSON.stringify(structuredData),
+        item.id,
+      ],
+    );
   }
 }

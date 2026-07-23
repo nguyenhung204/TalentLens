@@ -16,8 +16,9 @@ import {
 } from '@nestjs/common';
 import { Observable, interval, switchMap, takeWhile, map, startWith, of, concat, EMPTY } from 'rxjs';
 import { CvAnalysisService } from './cv-analysis.service';
-import { TriggerAnalysisDto, TriggerTitleMatchDto, TriggerJdTextMatchDto } from './dto';
+import { TriggerAnalysisDto, TriggerJdTextMatchDto } from './dto';
 import { CvAnalysisResult } from './interfaces';
+import { toHrFacingAnalysis } from './hr-facing';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 
@@ -47,7 +48,7 @@ export class CvAnalysisController {
       res.setHeader('X-Analysis-Language', actualLanguage);
     }
 
-    return data;
+    return toHrFacingAnalysis(data);
   }
 
   /**
@@ -83,15 +84,10 @@ export class CvAnalysisController {
     const language = this.resolveLanguage(lang, acceptLanguage);
     const userId = user.sub;
 
-    // Section keys for progressive delivery
+    // Section keys for progressive delivery (HR-facing only)
     const sectionOrder = [
-      'ats_compatibility',
-      'layout_evaluation',
-      'cv_completeness',
-      'weakness_report',
-      'improvement_suggestions',
+      'hr_briefing',
       'skills_analysis',
-      'quantifiable_achievement',
       'competency_profile',
       'job_match_report',
       'missing_skills_analysis',
@@ -105,7 +101,8 @@ export class CvAnalysisController {
         attempts++;
 
         try {
-          const { data } = await this.cvAnalysisService.getAnalysis(userId, fileId, language);
+          const { data: raw } = await this.cvAnalysisService.getAnalysis(userId, fileId, language);
+          const data = toHrFacingAnalysis(raw);
 
           // Analysis is ready — stream sections progressively
           clearInterval(poll);
@@ -159,10 +156,10 @@ export class CvAnalysisController {
           const messages = [
             'Extracting CV content...',
             'Parsing sections...',
-            'Analyzing skills...',
-            'Evaluating ATS compatibility...',
-            'Generating improvement suggestions...',
-            'Finalizing analysis...',
+            'Analyzing skills evidence...',
+            'Building hiring risks & probes...',
+            'Scoring role fit...',
+            'Finalizing recruiter briefing...',
           ];
           const msgIndex = Math.min(Math.floor(attempts / 3), messages.length - 1);
 
@@ -208,32 +205,8 @@ export class CvAnalysisController {
   }
 
   /**
-   * Mode 1: Analyze CV fitness for a target Job Title + Level.
-   * Uses RAG knowledge base to determine expected skills and grade the CV.
-   */
-  @Post(':fileId/match/by-title')
-  @HttpCode(HttpStatus.OK)
-  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
-  async matchByTitle(
-    @CurrentUser() user: JwtPayload,
-    @Param('fileId') fileId: string,
-    @Body() dto: TriggerTitleMatchDto,
-    @Query('lang') lang: string | undefined,
-    @Headers('accept-language') acceptLanguage: string | undefined,
-  ): Promise<Record<string, unknown>> {
-    const language = this.resolveLanguage(lang, acceptLanguage);
-    return this.cvAnalysisService.matchByTitle(
-      user.sub,
-      fileId,
-      dto.targetRole,
-      dto.yearsExperience,
-      language,
-    );
-  }
-
-  /**
-   * Mode 2: Analyze CV fitness against actual JD text (paste or upload).
-   * Parses JD, extracts requirements, scores CV with ATS + level matching.
+   * Analyze CV fitness against actual JD text (paste).
+   * Match-by-title / position mode has been removed.
    */
   @Post(':fileId/match/by-jd')
   @HttpCode(HttpStatus.OK)

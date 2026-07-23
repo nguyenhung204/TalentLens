@@ -3,69 +3,81 @@ export interface CvAnalysisResult {
   file_id: string;
   language: string;
   analysis_confidence: number;
-  ats_compatibility: ATSCompatibilityResult;
-  layout_evaluation: LayoutEvaluation;
-  weakness_report: WeaknessItem[];
-  improvement_suggestions: ImprovementSuggestion[];
-  cv_completeness: CVCompletenessReport;
-  quantifiable_achievement: QuantifiableAchievementResult;
   skills_analysis: SkillsAnalysisResult;
   competency_profile: CompetencyProfile;
   evidence_support: EvidenceReference[];
   job_match_report: JobMatchReport | null;
   missing_skills_analysis: MissingSkillsAnalysis | null;
+  hr_briefing?: HrBriefing | null;
   analysis_duration_ms: number;
   created_at: string;
 }
 
-export interface ATSCompatibilityResult {
-  overall_score: number;
-  structure_score: number;
-  readability_score: number;
-  completeness_score: number;
-  keyword_coverage_score: number;
-  weights: ATSWeights;
-  scoring_breakdown: ScoringComponent[];
+export interface HrStrengthItem {
+  claim: string;
+  evidence: string;
 }
 
-export interface ATSWeights {
-  structure: number;
-  readability: number;
-  completeness: number;
-  keyword_coverage: number;
+export interface HrRiskFlag {
+  code: string;
+  severity: string;
+  description: string;
+  evidence: string;
 }
 
-export interface ScoringComponent {
-  factor: string;
-  score: number;
-  weight: number;
-  weighted_contribution: number;
+export interface HrInterviewProbe {
+  question: string;
+  target_skill: string;
+  why: string;
+  difficulty: string;
 }
 
-export interface LayoutEvaluation {
+export interface HrJdGap {
+  requirement: string;
+  importance: string;
+  evidence_sought: string;
+}
+
+export interface HrSeniorityFit {
+  expected: string;
+  detected: string;
+  gap: string;
+  evidence: string[];
+}
+
+export interface HrExperienceFit {
+  cv_years: number | null;
+  jd_required_years: number | null;
+  gap_years: number | null;
+  assessment: string;
+}
+
+export interface HrLayoutAssessment {
   quality_rating: string;
-  section_ordering_assessment: string;
-  content_density_assessment: string;
-  whitespace_balance_assessment: string;
-  information_hierarchy_assessment: string;
   missing_sections: string[];
   commentary: string;
 }
 
-export interface WeaknessItem {
-  weakness_type: string;
-  severity: string;
+export interface HrJdWeakness {
+  category: string;
   description: string;
-  affected_section: string;
-  evidence: EvidenceReference;
+  severity: string;
+  cv_evidence: string;
+  jd_requirement: string;
 }
 
-export interface ImprovementSuggestion {
-  section_reference: string;
-  issue: string;
-  recommendation: string;
-  priority: number;
-  related_weakness_type: string | null;
+export interface HrBriefing {
+  hire_recommendation: string;
+  recommendation_rationale: string;
+  fit_score: number | null;
+  seniority_fit: HrSeniorityFit | null;
+  experience_fit?: HrExperienceFit | null;
+  layout?: HrLayoutAssessment | null;
+  top_strengths: HrStrengthItem[];
+  risk_flags: HrRiskFlag[];
+  interview_probes: HrInterviewProbe[];
+  jd_gaps: HrJdGap[];
+  jd_weaknesses?: HrJdWeakness[];
 }
 
 export interface JobMatchReport {
@@ -98,30 +110,6 @@ export interface MissingSkillItem {
   importance_score: number;
   importance_confidence: number;
   source_in_jd: string;
-}
-
-export interface QuantifiableAchievementResult {
-  quantifiable_coverage_ratio: number;
-  total_entries: number;
-  entries_with_quantifiable: number;
-  flagged_entries: FlaggedEntry[];
-}
-
-export interface FlaggedEntry {
-  entry_text: string;
-  before_example: string;
-  after_example: string;
-}
-
-export interface CVCompletenessReport {
-  contact_info: boolean;
-  summary: boolean;
-  skills: boolean;
-  experience: boolean;
-  education: boolean;
-  projects: boolean;
-  completeness_status: string;
-  missing_sections: string[];
 }
 
 export interface SkillsAnalysisResult {
