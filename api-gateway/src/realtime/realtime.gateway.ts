@@ -55,6 +55,13 @@ export class RealtimeGateway
     { questionText: string; questionId: string; topic?: string; voiceId: string }
   >();
 
+  /**
+   * Sessions currently proctor-paused. In-flight workflow soft-turns must not
+   * start new TTS after interrupt (client also drops chunks, but cancel+skip
+   * here stops the "keeps talking after Esc" path at the source).
+   */
+  private readonly ttsSuspendedSessions = new Set<string>();
+
   constructor(
     private readonly jwtService: JwtService,
     private readonly audioStreamManager: AudioStreamManager,
@@ -236,13 +243,21 @@ export class RealtimeGateway
     // Stop any in-flight greeting/question TTS so audio does not keep playing
     // while the candidate sees the "interview paused" modal.
     if (payload?.sessionId) {
+      this.ttsSuspendedSessions.add(payload.sessionId);
       this.audioStreamManager.cancelTTS(payload.sessionId);
+      this.logger.log(
+        `Session ${payload.sessionId} interrupted — TTS suspended/cancelled`,
+      );
     }
     this.server.to(`user:${userId}`).emit('session:interrupted', payload);
   }
 
   /** Notify client that session can resume from checkpoint. */
   sendSessionResumed(userId: string, payload: SessionResumedPayload): void {
+    if (payload?.sessionId) {
+      this.ttsSuspendedSessions.delete(payload.sessionId);
+      this.logger.log(`Session ${payload.sessionId} resumed — TTS unsuspended`);
+    }
     this.server.to(`user:${userId}`).emit('session:resumed', payload);
   }
 
@@ -260,6 +275,7 @@ export class RealtimeGateway
   /** Notify client that interview ended (no realtime evaluation). */
   sendSessionComplete(userId: string, sessionId: string): void {
     this.lastQuestionBySession.delete(sessionId);
+    this.ttsSuspendedSessions.delete(sessionId);
     this.server.to(`user:${userId}`).emit('session:complete', { sessionId });
   }
 
@@ -596,6 +612,13 @@ export class RealtimeGateway
    * Called when a new interview question is generated and needs to be spoken.
    */
   requestTTS(userId: string, sessionId: string, text: string, voiceId = 'default'): void {
+    if (this.ttsSuspendedSessions.has(sessionId)) {
+      this.logger.log(
+        `Skipping TTS for paused/interrupted session ${sessionId}`,
+      );
+      return;
+    }
+
     const ttsRequest: TTSRequest = {
       text,
       voiceId,

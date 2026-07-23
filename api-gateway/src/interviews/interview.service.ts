@@ -549,7 +549,10 @@ export class InterviewService {
       }
 
       if (status === 'paused') {
-        // Already paused — log additional reasons without incrementing attempt
+        // Already paused — log additional reasons without incrementing attempt,
+        // but still cancel any in-flight TTS that may have started from a
+        // late workflow event.
+        this.audioStreamManager?.cancelTTS?.(sessionId);
         await client.query(
           `INSERT INTO session_interrupt_events
            (session_id, attempt_number, question_index, reasons, client_metadata)
@@ -621,7 +624,10 @@ export class InterviewService {
         last_interrupt_reason: reasonText,
       };
 
-      // Notify client via WebSocket
+      // Notify client via WebSocket (also cancelTTS + latch TTS suspend)
+      this.logger.log(
+        `Interrupting session ${sessionId}: status=${status}, attempt=${attemptCount}/${maxAttempts}, reasons=${reasonText}`,
+      );
       this.realtimeGateway.sendSessionInterrupted(userId, {
         sessionId,
         status,
