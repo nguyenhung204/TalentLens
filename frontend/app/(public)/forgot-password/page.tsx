@@ -44,7 +44,7 @@ export default function ForgotPasswordPage() {
             {t('forgotPassword.title')}
           </h1>
           <p className="mt-2 text-sm text-foreground/60">
-            AI Interview Platform
+            TalentLens
           </p>
         </div>
 

@@ -49,7 +49,8 @@ export default function LoginPage() {
         sessionStorage.removeItem('redirect_after_login');
         router.push(redirectPath);
       } else {
-        router.push('/dashboard');
+        // "/" routes by role: HR -> /campaigns, candidates -> /candidate
+        router.push('/');
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : t('login.error');
@@ -66,7 +67,7 @@ export default function LoginPage() {
             <span className="text-sm font-bold text-white">AI</span>
           </div>
           <span className="text-sm font-semibold text-white/90">
-            Interview Platform
+            TalentLens
           </span>
         </div>
 
@@ -81,7 +82,7 @@ export default function LoginPage() {
         </div>
 
         <p className="text-xs text-white/40">
-          © 2024 AI Interview Platform
+          © 2024 TalentLens
         </p>
       </div>
 

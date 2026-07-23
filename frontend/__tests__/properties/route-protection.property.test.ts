@@ -8,13 +8,12 @@ import React from 'react';
  * Feature: full-frontend-platform
  */
 
-// Navigation items as defined in the sidebar component
+// Navigation items visible to an admin user (HR + admin items)
 const navItems = [
-  { href: '/dashboard', labelKey: 'nav.dashboard' },
-  { href: '/profile', labelKey: 'nav.profile' },
-  { href: '/cv', labelKey: 'nav.cv' },
-  { href: '/job-descriptions', labelKey: 'nav.jobDescriptions' },
-  { href: '/interview/setup', labelKey: 'nav.interview' },
+  { href: '/campaigns', labelKey: 'nav.campaigns' },
+  { href: '/question-bank', labelKey: 'nav.questionBank' },
+  { href: '/candidates', labelKey: 'nav.candidates' },
+  { href: '/organization', labelKey: 'nav.organization' },
   { href: '/admin/analytics', labelKey: 'nav.analytics' },
 ];
 
@@ -38,7 +37,9 @@ vi.mock('next/navigation', () => ({
 vi.mock('@phosphor-icons/react', () => ({
   House: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
   User: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
-  FileArrowUp: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
+  Buildings: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
+  Question: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
+  UsersThree: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
   Briefcase: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
   Microphone: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
   ChartBar: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
@@ -118,13 +119,13 @@ describe('Property 19: Navigation active state', () => {
             // The matching link should have aria-current="page"
             expect(link.getAttribute('aria-current')).toBe('page');
             // Should have active styling class
-            expect(link.className).toContain('bg-accent/10');
+            expect(link.className).toContain('bg-accent-subtle');
             expect(link.className).toContain('text-accent');
           } else {
             // Non-matching links should NOT have aria-current
             expect(link.getAttribute('aria-current')).toBeNull();
             // Should NOT have active styling class
-            expect(link.className).not.toContain('bg-accent/10');
+            expect(link.className).not.toContain('bg-accent-subtle');
           }
         }
 
@@ -159,7 +160,7 @@ describe('Property 19: Navigation active state', () => {
           if (href === item.href) {
             // The parent link should be marked active for sub-routes
             expect(link.getAttribute('aria-current')).toBe('page');
-            expect(link.className).toContain('bg-accent/10');
+            expect(link.className).toContain('bg-accent-subtle');
           } else {
             // Other links should not be active (unless pathname also matches another item's prefix)
             const matchesOther = mockPathname === href || mockPathname.startsWith(href + '/');

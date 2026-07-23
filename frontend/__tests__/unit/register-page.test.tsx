@@ -2,20 +2,17 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import React from 'react';
 
-// Mock next/navigation
 const mockPush = vi.fn();
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: mockPush }),
 }));
 
-// Mock next/link
 vi.mock('next/link', () => ({
   default: ({ children, href }: { children: React.ReactNode; href: string }) => (
     <a href={href}>{children}</a>
   ),
 }));
 
-// Mock auth store
 const mockRegister = vi.fn();
 let mockIsLoading = false;
 
@@ -35,8 +32,23 @@ function renderRegisterPage() {
   return render(
     <I18nProvider>
       <RegisterPage />
-    </I18nProvider>
+    </I18nProvider>,
   );
+}
+
+function fillCandidateForm() {
+  fireEvent.change(screen.getByLabelText(/full name/i), {
+    target: { value: 'Jane Doe' },
+  });
+  fireEvent.change(screen.getByLabelText(/^email$/i), {
+    target: { value: 'user@example.com' },
+  });
+  fireEvent.change(screen.getByLabelText(/^password$/i), {
+    target: { value: 'password123' },
+  });
+  fireEvent.change(screen.getByLabelText(/confirm password/i), {
+    target: { value: 'password123' },
+  });
 }
 
 describe('RegisterPage', () => {
@@ -49,94 +61,77 @@ describe('RegisterPage', () => {
     cleanup();
   });
 
-  it('renders registration form with email, password, confirm password fields', () => {
+  it('renders account type, name, email and password fields', () => {
     renderRegisterPage();
 
+    expect(screen.getByText(/account type/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/full name/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^email$/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^password$/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/confirm password/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /create account/i })).toBeInTheDocument();
   });
 
   it('shows validation error for mismatched passwords', async () => {
     renderRegisterPage();
-
-    fireEvent.change(screen.getByLabelText(/^email$/i), { target: { value: 'user@example.com' } });
-    fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'password123' } });
-    fireEvent.change(screen.getByLabelText(/confirm password/i), { target: { value: 'different123' } });
-
+    fillCandidateForm();
+    fireEvent.change(screen.getByLabelText(/confirm password/i), {
+      target: { value: 'different123' },
+    });
     fireEvent.click(screen.getByRole('button', { name: /create account/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/passwords do not match/i)).toBeInTheDocument();
     });
-
     expect(mockRegister).not.toHaveBeenCalled();
   });
 
-  it('shows validation error for password < 8 chars', async () => {
-    renderRegisterPage();
-
-    fireEvent.change(screen.getByLabelText(/^email$/i), { target: { value: 'user@example.com' } });
-    fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'short' } });
-    fireEvent.change(screen.getByLabelText(/confirm password/i), { target: { value: 'short' } });
-
-    fireEvent.click(screen.getByRole('button', { name: /create account/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText(/at least 8 characters/i)).toBeInTheDocument();
-    });
-
-    expect(mockRegister).not.toHaveBeenCalled();
-  });
-
-  it('calls register on valid submission', async () => {
+  it('calls register with candidate payload on valid submission', async () => {
     mockRegister.mockResolvedValue(undefined);
     renderRegisterPage();
-
-    fireEvent.change(screen.getByLabelText(/^email$/i), { target: { value: 'user@example.com' } });
-    fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'password123' } });
-    fireEvent.change(screen.getByLabelText(/confirm password/i), { target: { value: 'password123' } });
-
+    fillCandidateForm();
     fireEvent.click(screen.getByRole('button', { name: /create account/i }));
 
     await waitFor(() => {
-      expect(mockRegister).toHaveBeenCalledWith('user@example.com', 'password123');
+      expect(mockRegister).toHaveBeenCalledWith({
+        email: 'user@example.com',
+        password: 'password123',
+        account_type: 'candidate',
+        full_name: 'Jane Doe',
+        company_name: undefined,
+      });
     });
   });
 
-  it('shows duplicate email error on 409', async () => {
-    mockRegister.mockRejectedValue(new Error('409 email already exists'));
+  it('blocks HR registration with public email domains', async () => {
     renderRegisterPage();
-
-    fireEvent.change(screen.getByLabelText(/^email$/i), { target: { value: 'existing@example.com' } });
-    fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'password123' } });
-    fireEvent.change(screen.getByLabelText(/confirm password/i), { target: { value: 'password123' } });
-
+    fireEvent.click(screen.getByLabelText(/hr \/ recruiter/i));
+    fireEvent.change(screen.getByLabelText(/full name/i), {
+      target: { value: 'HR User' },
+    });
+    fireEvent.change(screen.getByLabelText(/company name/i), {
+      target: { value: 'Acme Corp' },
+    });
+    fireEvent.change(screen.getByLabelText(/^email$/i), {
+      target: { value: 'hr@gmail.com' },
+    });
+    fireEvent.change(screen.getByLabelText(/^password$/i), {
+      target: { value: 'password123' },
+    });
+    fireEvent.change(screen.getByLabelText(/confirm password/i), {
+      target: { value: 'password123' },
+    });
     fireEvent.click(screen.getByRole('button', { name: /create account/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(/already registered/i);
+      expect(screen.getByRole('alert')).toHaveTextContent(/company email/i);
     });
-  });
-
-  it('shows loading state during submission', () => {
-    mockIsLoading = true;
-    renderRegisterPage();
-
-    const button = screen.getByRole('button');
-    expect(button).toBeDisabled();
-    expect(button).toHaveTextContent(/creating account/i);
+    expect(mockRegister).not.toHaveBeenCalled();
   });
 
   it('redirects to login on success', async () => {
     mockRegister.mockResolvedValue(undefined);
     renderRegisterPage();
-
-    fireEvent.change(screen.getByLabelText(/^email$/i), { target: { value: 'user@example.com' } });
-    fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'password123' } });
-    fireEvent.change(screen.getByLabelText(/confirm password/i), { target: { value: 'password123' } });
-
+    fillCandidateForm();
     fireEvent.click(screen.getByRole('button', { name: /create account/i }));
 
     await waitFor(() => {

@@ -127,7 +127,7 @@ describe('LoginPage', () => {
     expect(button).toHaveTextContent(/signing in/i);
   });
 
-  it('redirects to dashboard on successful login', async () => {
+  it('redirects to role-based home on successful login', async () => {
     mockLogin.mockResolvedValue(undefined);
     renderLoginPage();
 
@@ -140,7 +140,7 @@ describe('LoginPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
 
     await waitFor(() => {
-      expect(mockPush).toHaveBeenCalledWith('/dashboard');
+      expect(mockPush).toHaveBeenCalledWith('/');
     });
   });
 });

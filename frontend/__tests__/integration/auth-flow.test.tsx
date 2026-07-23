@@ -129,9 +129,9 @@ describe('Auth Flow Integration', () => {
         expect(getRefreshToken()).toBe(refreshTokenValue);
       });
 
-      // Should redirect to dashboard
+      // Should redirect to role-based home
       await waitFor(() => {
-        expect(mockPush).toHaveBeenCalledWith('/dashboard');
+        expect(mockPush).toHaveBeenCalledWith('/');
       });
 
       // Auth store should be updated

@@ -12,13 +12,21 @@ export interface AuthUser {
   roles: string[];
 }
 
+export interface RegisterPayload {
+  email: string;
+  password: string;
+  account_type: 'candidate' | 'hr';
+  full_name: string;
+  company_name?: string;
+}
+
 export interface AuthStore {
   isAuthenticated: boolean;
   isLoading: boolean;
   user: AuthUser | null;
 
   login: (email: string, password: string) => Promise<void>;
-  register: (email: string, password: string) => Promise<void>;
+  register: (payload: RegisterPayload) => Promise<void>;
   forgotPassword: (email: string) => Promise<void>;
   logout: () => void;
   restoreSession: () => void;
@@ -96,13 +104,13 @@ export const useAuthStore = create<AuthStore>((set) => ({
     }
   },
 
-  register: async (email: string, password: string) => {
+  register: async (payload: RegisterPayload) => {
     set({ isLoading: true });
     try {
       const response = await apiFetch('/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify(payload),
       });
 
       if (!response.ok) {
