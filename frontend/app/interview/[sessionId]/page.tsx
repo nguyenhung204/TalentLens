@@ -10,7 +10,7 @@ export default async function InterviewRoomPage({ params }: InterviewRoomPagePro
 
   // Validate sessionId exists
   if (!sessionId || sessionId.trim() === '') {
-    redirect('/interview/setup');
+    redirect('/');
   }
 
   return <InterviewRoomShell sessionId={sessionId} />;

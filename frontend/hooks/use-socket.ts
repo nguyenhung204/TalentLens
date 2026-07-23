@@ -44,7 +44,8 @@ export function useSocket({ token, sessionId }: UseSocketOptions): UseSocketRetu
   );
 
   useEffect(() => {
-    const socket = io('http://localhost:3000/interview', {
+    const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+    const socket = io(`${apiBase}/interview`, {
       auth: { token },
       reconnection: true,
       reconnectionDelay: INITIAL_DELAY,

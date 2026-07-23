@@ -111,13 +111,13 @@ export default function InterviewLayout({ children }: { children: React.ReactNod
       <header className="flex h-14 shrink-0 items-center border-b border-border bg-surface px-6">
         <nav aria-label="Main navigation">
           <Link
-            href="/interview/setup"
+            href="/"
             className="flex items-center gap-2 text-sm font-semibold tracking-tight text-foreground hover:text-accent transition-colors rounded"
           >
             <div className="flex h-6 w-6 items-center justify-center rounded bg-accent">
               <span className="text-[10px] font-bold text-white">AI</span>
             </div>
-            Interview Platform
+            TalentLens
           </Link>
         </nav>
       </header>

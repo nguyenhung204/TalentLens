@@ -28,8 +28,8 @@ export default function SessionErrorBoundary({
           Interview session error
         </h1>
         <p className="text-sm text-foreground/60">
-          An error occurred during the interview session. You can retry or start
-          a new interview.
+          An error occurred during the interview session. You can retry or
+          reopen your invite link.
         </p>
         <div className="mt-2 flex items-center gap-3">
           <button
@@ -40,11 +40,11 @@ export default function SessionErrorBoundary({
             Retry
           </button>
           <Link
-            href="/interview/setup"
+            href="/"
             className="inline-flex items-center gap-2 rounded-lg border border-foreground/20 px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-foreground/5 focus:outline-none focus:ring-2 focus:ring-accent/50"
           >
             <ArrowCounterClockwise size={16} weight="bold" />
-            Start Over
+            Go home
           </Link>
         </div>
       </div>

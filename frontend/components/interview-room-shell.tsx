@@ -1,89 +1,430 @@
 'use client';
 
+import { useEffect, useRef, useState, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
 import { useInterviewSession } from '@/hooks/use-interview-session';
+import { useInterviewMedia } from '@/hooks/use-interview-media';
+import { useProctorGuard, enterFullscreen } from '@/hooks/use-proctor-guard';
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
-import { getToken } from '@/lib/api-client';
-import { AudioControls } from './audio-controls';
+import { getToken, apiFetch } from '@/lib/api-client';
+import { useI18n } from '@/lib/i18n';
+import { deriveTurnPhase, orbStateForPhase } from '@/lib/interview/turn-state-machine';
+import { AiOrb } from './ai-orb';
+import { TranscriptSubtitle } from './transcript-subtitle';
+import { InterviewPausedOverlay } from './interview-paused-overlay';
 import { ConnectionStatus } from './connection-status';
-import { SessionProgress } from './session-progress';
-import { QuestionDisplay } from './question-display';
-import { TranscriptPanel } from './transcript-panel';
-import { EvaluationPanel } from './evaluation-panel';
+import { showToast } from './toast-stack';
 
 interface InterviewRoomShellProps {
   sessionId: string;
 }
 
-/**
- * Interview room orchestrator — composes child components
- * following Single Responsibility. Each panel handles its own
- * presentation logic; this shell only wires data + layout.
- */
+type RoomGate =
+  | 'idle'
+  | 'starting'
+  | 'awaiting_fullscreen'
+  | 'active'
+  | 'paused'
+  | 'forfeited'
+  | 'completed';
+
 export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const token = getToken() ?? '';
-
-  const { isRecording, permissionDenied, audioLevel, isPlaying, startRecording, stopRecording } =
-    useInterviewSession({ token, sessionId });
+  const router = useRouter();
+  const { t } = useI18n();
 
   const connectionStatus = useInterviewSessionStore((s) => s.connectionStatus);
-  const phase = useInterviewSessionStore((s) => s.phase);
-  const questions = useInterviewSessionStore((s) => s.questions);
   const currentQuestion = useInterviewSessionStore((s) => s.currentQuestion);
   const currentQuestionIndex = useInterviewSessionStore((s) => s.currentQuestionIndex);
-  const totalQuestions = useInterviewSessionStore((s) => s.totalQuestions);
   const partialTranscript = useInterviewSessionStore((s) => s.partialTranscript);
   const transcriptHistory = useInterviewSessionStore((s) => s.transcriptHistory);
-  const evaluations = useInterviewSessionStore((s) => s.evaluations);
-  const interviewPhase = useInterviewSessionStore((s) => s.interviewPhase);
+  const phase = useInterviewSessionStore((s) => s.phase);
+
+  const [roomGate, setRoomGate] = useState<RoomGate>('idle');
+  const [attemptsRemaining, setAttemptsRemaining] = useState(3);
+  const [interruptReasons, setInterruptReasons] = useState<string[]>([]);
+  const [resumeBusy, setResumeBusy] = useState(false);
+  const [needsFullscreen, setNeedsFullscreen] = useState(false);
+  const [readyEnabled, setReadyEnabled] = useState(false);
+  const [readySent, setReadySent] = useState(false);
+  const gateStartedRef = useRef(false);
+  const joinedSentRef = useRef(false);
+
+  const lastFinal =
+    transcriptHistory.length > 0
+      ? transcriptHistory[transcriptHistory.length - 1].text
+      : undefined;
+
+  const {
+    isPlaying,
+    isRecording: micRecording,
+    audioLevel,
+    startRecording: startMic,
+    stopRecording: stopMic,
+    stopPlayback,
+    pauseIncomingAudio,
+    resumeIncomingAudio,
+    sendReady,
+    sendJoined,
+    unlockAudio,
+  } = useInterviewSession({ token, sessionId, autoStartMic: roomGate === 'active' });
+
+  const isTTSPlaying = useInterviewSessionStore((s) => s.isTTSPlaying);
+  const isProcessing = useInterviewSessionStore((s) => s.isProcessing);
+  const isGreeting = currentQuestion?.topic === 'greeting';
+
+  // Enable "I'm ready" when TTS finishes OR after 3s fallback (autoplay blocked / TTS failed).
+  useEffect(() => {
+    if (!isGreeting || readySent) {
+      return;
+    }
+    setReadyEnabled(false);
+    const timer = window.setTimeout(() => setReadyEnabled(true), 3000);
+    return () => window.clearTimeout(timer);
+  }, [isGreeting, currentQuestion?.questionId, readySent]);
+
+  useEffect(() => {
+    if (isGreeting && !isTTSPlaying && !readySent) {
+      setReadyEnabled(true);
+    }
+  }, [isGreeting, isTTSPlaying, readySent]);
+
+  useEffect(() => {
+    if (!isGreeting) {
+      setReadySent(false);
+    }
+  }, [isGreeting]);
+
+  const {
+    cameraStream,
+    screenStream,
+    startRecording: startMedia,
+    stopRecording: stopMedia,
+    finalizeManifest,
+  } = useInterviewMedia({
+    sessionId,
+    questionIndex: currentQuestionIndex,
+    onError: (msg) => showToast(msg, 'error'),
+  });
+
+  const stopAllAudio = useCallback(() => {
+    pauseIncomingAudio();
+    void stopMic();
+  }, [pauseIncomingAudio, stopMic]);
+
+  const handleInterrupt = useCallback(
+    (result: { forfeited: boolean; attemptsRemaining: number; reasons: string[] }) => {
+      setInterruptReasons(result.reasons);
+      // attemptsRemaining < 0 means the interrupt API call failed and the
+      // server-side count is unknown — keep the last known value.
+      if (result.attemptsRemaining >= 0) {
+        setAttemptsRemaining(result.attemptsRemaining);
+      }
+      setRoomGate(result.forfeited ? 'forfeited' : 'paused');
+      stopAllAudio();
+    },
+    [stopAllAudio],
+  );
+
+  const { resetGuard } = useProctorGuard({
+    sessionId,
+    questionIndex: currentQuestionIndex,
+    enabled: roomGate === 'active',
+    screenStream,
+    cameraStream,
+    onInterrupt: handleInterrupt,
+    onStopMedia: () => {
+      void stopMedia();
+      stopAllAudio();
+      // Optimistic pause: flip gate immediately so autoStartMic stops and the
+      // pause modal can show before the interrupt HTTP round-trip finishes.
+      setRoomGate((g) => (g === 'active' ? 'paused' : g));
+    },
+  });
+
+  const turnPhase = deriveTurnPhase({
+    active: roomGate === 'active',
+    ttsPlaying: isPlaying,
+    processing: isProcessing,
+    recording: micRecording,
+    greeting: isGreeting,
+  });
+  const aiState =
+    turnPhase === 'idle' && roomGate === 'starting'
+      ? 'processing'
+      : orbStateForPhase(turnPhase);
+
+  const showListeningChrome =
+    roomGate === 'active' && !isGreeting && !isPlaying && !isProcessing;
+
+  /** AI greeting only after camera + entire-screen share + fullscreen are ready. */
+  const beginInterviewAfterMedia = useCallback(async () => {
+    if (!joinedSentRef.current) {
+      joinedSentRef.current = true;
+      sendJoined();
+    }
+    await startMic();
+    setNeedsFullscreen(false);
+    setRoomGate('active');
+  }, [sendJoined, startMic]);
+
+  const startRoom = useCallback(async () => {
+    if (gateStartedRef.current) return;
+    gateStartedRef.current = true;
+    // Unlock AudioContext inside the user gesture before permission prompts.
+    unlockAudio();
+    setRoomGate('starting');
+    try {
+      await apiFetch(`/interviews/sessions/${sessionId}/start`, { method: 'POST' });
+      // Screen share first (user request), then fullscreen. If the browser
+      // drops fullscreen after the share prompt, block until they re-enter —
+      // and do NOT signal joined / start TTS until then.
+      await startMedia();
+      await enterFullscreen();
+      if (!document.fullscreenElement) {
+        setNeedsFullscreen(true);
+        setRoomGate('awaiting_fullscreen');
+        return;
+      }
+      await beginInterviewAfterMedia();
+    } catch (e) {
+      gateStartedRef.current = false;
+      joinedSentRef.current = false;
+      setRoomGate('idle');
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => {});
+      }
+      showToast(
+        e instanceof Error && e.message === 'ENTIRE_SCREEN_REQUIRED'
+          ? 'Please share your entire screen, not a tab or window.'
+          : 'Could not start interview recording.',
+        'error',
+      );
+    }
+  }, [sessionId, startMedia, unlockAudio, beginInterviewAfterMedia]);
+
+  const handleReady = useCallback(() => {
+    if (readySent) return;
+    setReadySent(true);
+    // Barge-in only: stop greeting audio without latching proctor-pause.
+    // pauseIncomingAudio() would leave TTS suspended and drop Q1 speech
+    // (fullscreen → "only listens"). Gateway cancelTTS on session:ready
+    // drops in-flight greeting chunks server-side.
+    stopPlayback();
+    sendReady();
+  }, [readySent, sendReady, stopPlayback]);
+
+  const handleEnterFullscreen = useCallback(async () => {
+    const ok = await enterFullscreen();
+    if (!ok || !document.fullscreenElement) return;
+    if (roomGate === 'awaiting_fullscreen') {
+      try {
+        await beginInterviewAfterMedia();
+      } catch {
+        showToast('Could not start interview recording.', 'error');
+        setRoomGate('idle');
+        gateStartedRef.current = false;
+        joinedSentRef.current = false;
+      }
+      return;
+    }
+    setNeedsFullscreen(false);
+  }, [roomGate, beginInterviewAfterMedia]);
+
+  const handleResume = useCallback(async () => {
+    setResumeBusy(true);
+    try {
+      const res = await apiFetch(`/interviews/sessions/${sessionId}/resume`, {
+        method: 'POST',
+      });
+      if (!res.ok) throw new Error('Resume failed');
+      const checkpoint = await res.json();
+      setAttemptsRemaining(checkpoint.attempts_remaining);
+      resetGuard();
+      gateStartedRef.current = false;
+      await startMedia();
+      await enterFullscreen();
+      if (!document.fullscreenElement) {
+        setNeedsFullscreen(true);
+        setRoomGate('awaiting_fullscreen');
+        return;
+      }
+      await startMic();
+      setNeedsFullscreen(false);
+      resumeIncomingAudio();
+      setRoomGate('active');
+      setInterruptReasons([]);
+    } catch {
+      showToast('Could not resume interview.', 'error');
+    } finally {
+      setResumeBusy(false);
+    }
+  }, [sessionId, resetGuard, startMedia, startMic, resumeIncomingAudio]);
+
+  useEffect(() => {
+    if (phase === 'completed' && roomGate === 'active') {
+      void (async () => {
+        await stopMedia();
+        await stopMic();
+        await finalizeManifest();
+        setRoomGate('completed');
+        router.push(`/interview/${sessionId}/complete`);
+      })();
+    }
+  }, [phase, roomGate, stopMedia, stopMic, finalizeManifest, router, sessionId]);
+
+  // Callback ref: the <video> element only mounts once roomGate becomes
+  // 'active', which happens after cameraStream is set — so a plain useEffect
+  // keyed on cameraStream would run before the element exists and never
+  // attach the stream.
+  const attachCameraVideo = useCallback(
+    (el: HTMLVideoElement | null) => {
+      if (el && cameraStream && el.srcObject !== cameraStream) {
+        el.srcObject = cameraStream;
+      }
+    },
+    [cameraStream],
+  );
 
   return (
-    <div className="flex h-[calc(100vh-3.5rem)] flex-col overflow-hidden">
-      {/* Status bar */}
-      <div className="flex shrink-0 items-center justify-between border-b border-foreground/8 bg-foreground/[0.02] px-6 py-3">
-        <SessionProgress
-          currentQuestionIndex={currentQuestionIndex}
-          totalQuestions={totalQuestions}
-          interviewPhase={interviewPhase}
-          isCompleted={phase === 'completed'}
-        />
+    <div className="relative flex h-[calc(100vh-3.5rem)] flex-col overflow-hidden bg-background">
+      {/* Ambient depth for the interview stage (not the HR product shell). */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 -z-10"
+        style={{
+          background:
+            'radial-gradient(60% 50% at 50% 38%, rgba(13,148,136,0.10) 0%, rgba(13,148,136,0) 70%)',
+        }}
+      />
+
+      {/* Top bar */}
+      <div className="flex shrink-0 items-center justify-between border-b border-foreground/8 px-6 py-3">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-6 w-6 items-center justify-center rounded-md bg-accent/12 text-accent">
+            <span className="h-2 w-2 rounded-full bg-accent" />
+          </span>
+          <span className="text-xs font-medium text-foreground">
+            TalentLens
+          </span>
+          <span className="text-xs text-muted">
+            {isGreeting ? '· Welcome' : `· Question ${currentQuestionIndex}`}
+          </span>
+        </div>
         <ConnectionStatus status={connectionStatus} />
       </div>
 
-      {/* Split-panel layout */}
-      <div className="grid flex-1 grid-cols-1 overflow-hidden md:grid-cols-2">
-        {/* Left: Questions + Evaluations */}
-        <article className="flex flex-col gap-6 overflow-y-auto border-r border-foreground/8 p-6">
-          <QuestionDisplay
-            currentQuestion={currentQuestion}
-            questions={questions}
-            isTTSPlaying={isPlaying}
-          />
-          <EvaluationPanel evaluations={evaluations} questions={questions} />
-        </article>
+      {/* Interview center stage */}
+      <div className="flex flex-1 flex-col items-center justify-center gap-8 px-4">
+        <AiOrb state={aiState} audioLevel={audioLevel} />
 
-        {/* Right: Transcript + Audio controls */}
-        <article className="flex flex-col overflow-hidden p-6">
-          <div className="flex-1 overflow-y-auto">
-            <TranscriptPanel
-              transcriptHistory={transcriptHistory}
-              partialTranscript={partialTranscript}
-            />
-          </div>
-
-          <section
-            aria-label="Audio controls"
-            className="shrink-0 border-t border-foreground/8 pt-4 mt-4"
+        {currentQuestion && (
+          <div
+            className={
+              isGreeting
+                ? 'mx-auto max-w-xl rounded-2xl border border-border/60 bg-surface/60 px-6 py-5 text-center backdrop-blur-sm'
+                : 'max-w-xl text-center'
+            }
           >
-            <AudioControls
-              isRecording={isRecording}
-              audioLevel={audioLevel}
-              permissionDenied={permissionDenied}
-              onStartRecording={startRecording}
-              onStopRecording={stopRecording}
-            />
-          </section>
-        </article>
+            <p
+              className={
+                isGreeting
+                  ? 'text-base leading-relaxed text-foreground'
+                  : 'text-sm leading-relaxed text-muted'
+              }
+            >
+              {currentQuestion.questionText}
+            </p>
+          </div>
+        )}
+
+        {isGreeting && roomGate === 'active' && (
+          <button
+            type="button"
+            disabled={!readyEnabled || readySent}
+            onClick={handleReady}
+            className="rounded-md bg-accent px-6 py-2.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {readySent ? 'Starting…' : "I'm ready · Tôi đã sẵn sàng"}
+          </button>
+        )}
+
+        <TranscriptSubtitle
+          partialTranscript={partialTranscript}
+          lastFinal={lastFinal}
+          thinking={isProcessing && !isPlaying}
+          listening={showListeningChrome}
+        />
       </div>
+
+      {/* Camera PiP */}
+      {cameraStream && roomGate === 'active' && (
+        <div className="pointer-events-none fixed bottom-6 right-6 z-40 overflow-hidden rounded-lg border-2 border-accent/30 shadow-lg">
+          <video
+            ref={attachCameraVideo}
+            autoPlay
+            muted
+            playsInline
+            className="h-56 w-80 object-cover mirror"
+            style={{ transform: 'scaleX(-1)' }}
+          />
+        </div>
+      )}
+
+      {/* Start gate */}
+      {roomGate === 'idle' && (
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-background/90">
+          <div className="max-w-md rounded-lg border border-border bg-surface p-8 text-center">
+            <h2 className="text-lg font-semibold">Ready to begin?</h2>
+            <p className="mt-2 text-sm text-muted">
+              Camera and entire-screen recording are required. The session runs in
+              fullscreen. Leaving the screen will pause the interview.
+            </p>
+            <button
+              type="button"
+              onClick={() => void startRoom()}
+              className="mt-6 rounded-md bg-accent px-6 py-2.5 text-sm font-medium text-white hover:bg-accent-hover"
+            >
+              Start interview
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Fullscreen gate: shown when share/media succeeded but fullscreen did
+          not stick. AI has not been signaled yet (awaiting_fullscreen), or
+          fullscreen was lost while active. */}
+      {(roomGate === 'awaiting_fullscreen' ||
+        (roomGate === 'active' && needsFullscreen)) && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/95 backdrop-blur-sm">
+          <div className="mx-4 max-w-md rounded-lg border border-border bg-surface p-8 text-center shadow-lg">
+            <h2 className="text-lg font-semibold text-foreground">
+              {t('interview.fullscreenRequiredTitle')}
+            </h2>
+            <p className="mt-2 text-sm text-muted">
+              {t('interview.fullscreenRequiredDetail')}
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleEnterFullscreen()}
+              className="mt-6 w-full rounded-md bg-accent px-4 py-2.5 text-sm font-medium text-white hover:bg-accent-hover"
+            >
+              {t('interview.fullscreenButton')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {(roomGate === 'paused' || roomGate === 'forfeited') && (
+        <InterviewPausedOverlay
+          forfeited={roomGate === 'forfeited'}
+          attemptsRemaining={attemptsRemaining}
+          reasons={interruptReasons}
+          onResume={() => void handleResume()}
+          onExit={() => router.push('/')}
+          busy={resumeBusy}
+        />
+      )}
     </div>
   );
 }

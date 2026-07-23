@@ -29,7 +29,7 @@ export default function InterviewErrorBoundary({
         </h1>
         <p className="text-sm text-foreground/60">
           Something went wrong during the interview flow. You can retry or go
-          back to setup.
+          back home.
         </p>
         <div className="mt-2 flex items-center gap-3">
           <button
@@ -40,11 +40,11 @@ export default function InterviewErrorBoundary({
             Retry
           </button>
           <Link
-            href="/interview/setup"
+            href="/"
             className="inline-flex items-center gap-2 rounded-lg border border-foreground/20 px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-foreground/5 focus:outline-none focus:ring-2 focus:ring-accent/50"
           >
             <ArrowLeft size={16} weight="bold" />
-            Go to Setup
+            Go home
           </Link>
         </div>
       </div>

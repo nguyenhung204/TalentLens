@@ -13,6 +13,8 @@ export interface InterviewSessionStore {
   flowState: 'READY' | 'WAIT';
   isRecording: boolean;
   isTTSPlaying: boolean;
+  /** True after silence-gated commit until first TTS chunk / next question / fail. */
+  isProcessing: boolean;
 
   // Questions & Evaluation
   currentQuestion: SessionQuestion | null;
@@ -35,6 +37,7 @@ export interface InterviewSessionStore {
   addFinalTranscript: (text: string) => void;
   setRecording: (recording: boolean) => void;
   setTTSPlaying: (playing: boolean) => void;
+  setProcessing: (processing: boolean) => void;
   completeSession: () => void;
   reset: () => void;
 }
@@ -51,6 +54,7 @@ const initialState = {
   flowState: 'WAIT' as const,
   isRecording: false,
   isTTSPlaying: false,
+  isProcessing: false,
 
   // Questions & Evaluation
   currentQuestion: null,
@@ -73,11 +77,25 @@ export const useInterviewSessionStore = create<InterviewSessionStore>((set) => (
   setFlowState: (state) => set({ flowState: state }),
 
   addQuestion: (question) =>
-    set((prev) => ({
-      questions: [...prev.questions, question],
-      currentQuestion: question,
-      currentQuestionIndex: prev.currentQuestionIndex + 1,
-    })),
+    set((prev) => {
+      // Server may replay the last question on rejoin — ignore duplicates.
+      if (prev.questions.some((q) => q.questionId === question.questionId)) {
+        return prev;
+      }
+      const isSoftTurn =
+        question.topic === 'greeting' ||
+        question.topic === 'encourage' ||
+        question.topic === 'clarify' ||
+        question.topic === 'acknowledge';
+      return {
+        questions: [...prev.questions, question],
+        currentQuestion: question,
+        // Soft turns (greeting / encourage / clarify) do not advance the main counter.
+        currentQuestionIndex: isSoftTurn
+          ? prev.currentQuestionIndex
+          : prev.currentQuestionIndex + 1,
+      };
+    }),
 
   addEvaluation: (questionId, evaluation) =>
     set((prev) => {
@@ -100,6 +118,8 @@ export const useInterviewSessionStore = create<InterviewSessionStore>((set) => (
   setRecording: (recording) => set({ isRecording: recording }),
 
   setTTSPlaying: (playing) => set({ isTTSPlaying: playing }),
+
+  setProcessing: (processing) => set({ isProcessing: processing }),
 
   completeSession: () => set({ phase: 'completed' }),
 

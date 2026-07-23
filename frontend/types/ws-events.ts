@@ -6,6 +6,7 @@ export interface TranscriptPayload {
 export interface SessionQuestionPayload {
   questionText: string;
   questionId: string;
+  topic?: string;
 }
 
 export interface SessionEvaluationPayload {
@@ -19,4 +20,8 @@ export interface StreamStatusPayload {
 
 export interface StreamDataLossPayload {
   droppedBytes: number;
+}
+
+export interface SessionProcessingPayload {
+  sessionId: string;
 }

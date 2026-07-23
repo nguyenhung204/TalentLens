@@ -2,6 +2,7 @@ export interface SessionQuestion {
   questionId: string;
   questionText: string;
   receivedAt: number; // timestamp
+  topic?: string;
 }
 
 export interface SessionEvaluation {

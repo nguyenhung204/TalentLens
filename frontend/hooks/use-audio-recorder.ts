@@ -2,12 +2,18 @@
 
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
+import { acquireInterviewMicrophone } from '@/lib/media-constraints';
 
 /**
  * Pure function to determine if an audio chunk should be forwarded
- * based on the current flow state. Exported for property testing.
+ * based on the current flow state and half-duplex TTS gate.
+ * Exported for property testing.
  */
-export function shouldForwardChunk(flowState: string): boolean {
+export function shouldForwardChunk(
+  flowState: string,
+  isTTSPlaying = false,
+): boolean {
+  if (isTTSPlaying) return false;
   return flowState === 'READY';
 }
 
@@ -18,6 +24,10 @@ interface UseAudioRecorderOptions {
 interface UseAudioRecorderReturn {
   startRecording: () => Promise<void>;
   stopRecording: () => void;
+  /** Pause MediaRecorder without releasing the mic (used while TTS plays). */
+  pauseSending: () => void;
+  /** Start a fresh MediaRecorder on the existing mic stream (new WebM header). */
+  resumeSending: () => void;
   isRecording: boolean;
   permissionDenied: boolean;
   audioLevel: number;
@@ -40,18 +50,24 @@ export function useAudioRecorder({ onChunk }: UseAudioRecorderOptions): UseAudio
   const analyserRef = useRef<AnalyserNode | null>(null);
   const animationFrameRef = useRef<number | null>(null);
   const onChunkRef = useRef(onChunk);
+  const mimeTypeRef = useRef('audio/webm;codecs=opus');
 
   // Keep the callback ref up to date without re-running effects
   useEffect(() => {
     onChunkRef.current = onChunk;
   }, [onChunk]);
 
-  // Read flowState from the store for gating
+  // Read flowState / TTS gate from the store for half-duplex chunk dropping
   const flowState = useInterviewSessionStore((state) => state.flowState);
+  const isTTSPlaying = useInterviewSessionStore((state) => state.isTTSPlaying);
   const flowStateRef = useRef(flowState);
+  const isTTSPlayingRef = useRef(isTTSPlaying);
   useEffect(() => {
     flowStateRef.current = flowState;
   }, [flowState]);
+  useEffect(() => {
+    isTTSPlayingRef.current = isTTSPlaying;
+  }, [isTTSPlaying]);
 
   /**
    * Compute audio level from AnalyserNode for visualization.
@@ -92,7 +108,7 @@ export function useAudioRecorder({ onChunk }: UseAudioRecorderOptions): UseAudio
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await acquireInterviewMicrophone();
       streamRef.current = stream;
       setPermissionDenied(false);
 
@@ -113,14 +129,15 @@ export function useAudioRecorder({ onChunk }: UseAudioRecorderOptions): UseAudio
       if (typeof MediaRecorder.isTypeSupported === 'function' && !MediaRecorder.isTypeSupported(mimeType)) {
         mimeType = 'audio/webm';
       }
+      mimeTypeRef.current = mimeType;
 
       const mediaRecorder = new MediaRecorder(stream, { mimeType });
       mediaRecorderRef.current = mediaRecorder;
 
       mediaRecorder.ondataavailable = (event: BlobEvent) => {
         if (event.data.size > 0) {
-          // Gate chunk forwarding based on flow state
-          if (shouldForwardChunk(flowStateRef.current)) {
+          // Half-duplex: drop while TTS plays; also gate on flow state.
+          if (shouldForwardChunk(flowStateRef.current, isTTSPlayingRef.current)) {
             onChunkRef.current(event.data);
           }
         }
@@ -131,6 +148,46 @@ export function useAudioRecorder({ onChunk }: UseAudioRecorderOptions): UseAudio
     } catch {
       // getUserMedia was denied or failed
       setPermissionDenied(true);
+    }
+  }, []);
+
+  /**
+   * Stop MediaRecorder only — keep the mic stream alive. Used while the AI
+   * speaks so we do not send WebM mid-stream fragments (which lose the EBML
+   * header and get mis-detected as PCM) or capture speaker echo.
+   */
+  const pauseSending = useCallback(() => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.ondataavailable = null;
+      recorder.stop();
+    }
+    mediaRecorderRef.current = null;
+  }, []);
+
+  /**
+   * Start a new MediaRecorder on the existing mic stream. A fresh recorder
+   * emits a new WebM/EBML header so the AI service can decode correctly.
+   */
+  const resumeSending = useCallback(() => {
+    const stream = streamRef.current;
+    if (!stream || mediaRecorderRef.current) return;
+
+    const mimeType = mimeTypeRef.current || 'audio/webm;codecs=opus';
+    try {
+      const mediaRecorder = new MediaRecorder(stream, { mimeType });
+      mediaRecorderRef.current = mediaRecorder;
+      mediaRecorder.ondataavailable = (event: BlobEvent) => {
+        if (
+          event.data.size > 0 &&
+          shouldForwardChunk(flowStateRef.current, isTTSPlayingRef.current)
+        ) {
+          onChunkRef.current(event.data);
+        }
+      };
+      mediaRecorder.start(250);
+    } catch (error) {
+      console.warn('Failed to resume MediaRecorder after TTS:', error);
     }
   }, []);
 
@@ -177,6 +234,8 @@ export function useAudioRecorder({ onChunk }: UseAudioRecorderOptions): UseAudio
   return {
     startRecording,
     stopRecording,
+    pauseSending,
+    resumeSending,
     isRecording,
     permissionDenied,
     audioLevel,
