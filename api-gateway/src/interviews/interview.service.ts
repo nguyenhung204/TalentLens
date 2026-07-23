@@ -549,10 +549,9 @@ export class InterviewService {
       }
 
       if (status === 'paused') {
-        // Already paused — log additional reasons without incrementing attempt,
-        // but still cancel any in-flight TTS that may have started from a
-        // late workflow event.
-        this.audioStreamManager?.cancelTTS?.(sessionId);
+        // Already paused — log additional reasons without incrementing attempt.
+        // Re-assert TTS suspend in case a late workflow soft-turn started audio.
+        this.realtimeGateway.ensureTtsSuspended(sessionId);
         await client.query(
           `INSERT INTO session_interrupt_events
            (session_id, attempt_number, question_index, reasons, client_metadata)

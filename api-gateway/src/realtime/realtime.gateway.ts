@@ -235,6 +235,13 @@ export class RealtimeGateway
     this.server.to(`user:${userId}`).emit('stream:data_loss', payload);
   }
 
+  /** Latch TTS suspend + cancel in-flight stream (idempotent). */
+  ensureTtsSuspended(sessionId: string): void {
+    if (!sessionId) return;
+    this.ttsSuspendedSessions.add(sessionId);
+    this.audioStreamManager.cancelTTS(sessionId);
+  }
+
   /** Notify client that session was interrupted due to proctoring violation. */
   sendSessionInterrupted(
     userId: string,
@@ -243,8 +250,7 @@ export class RealtimeGateway
     // Stop any in-flight greeting/question TTS so audio does not keep playing
     // while the candidate sees the "interview paused" modal.
     if (payload?.sessionId) {
-      this.ttsSuspendedSessions.add(payload.sessionId);
-      this.audioStreamManager.cancelTTS(payload.sessionId);
+      this.ensureTtsSuspended(payload.sessionId);
       this.logger.log(
         `Session ${payload.sessionId} interrupted — TTS suspended/cancelled`,
       );
