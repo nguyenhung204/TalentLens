@@ -37,7 +37,9 @@ vi.mock('@/stores/auth-store', () => ({
 vi.mock('@phosphor-icons/react', () => ({
   House: (props: Record<string, unknown>) => <span data-testid="icon-house" {...props} />,
   User: (props: Record<string, unknown>) => <span data-testid="icon-user" {...props} />,
-  FileArrowUp: (props: Record<string, unknown>) => <span data-testid="icon-file" {...props} />,
+  Buildings: (props: Record<string, unknown>) => <span data-testid="icon-buildings" {...props} />,
+  Question: (props: Record<string, unknown>) => <span data-testid="icon-question" {...props} />,
+  UsersThree: (props: Record<string, unknown>) => <span data-testid="icon-users" {...props} />,
   Briefcase: (props: Record<string, unknown>) => <span data-testid="icon-briefcase" {...props} />,
   Microphone: (props: Record<string, unknown>) => <span data-testid="icon-microphone" {...props} />,
   ChartBar: (props: Record<string, unknown>) => <span data-testid="icon-chart" {...props} />,
@@ -78,11 +80,11 @@ describe('Responsive Behavior', () => {
       expect(aside).toHaveClass('lg:flex');
     });
 
-    it('sidebar has lg:w-60 class for desktop width', () => {
+    it('sidebar has lg:w-56 class for desktop width', () => {
       renderWithI18n(<Sidebar />);
 
       const aside = screen.getByRole('complementary', { name: /main navigation/i });
-      expect(aside).toHaveClass('lg:w-60');
+      expect(aside).toHaveClass('lg:w-56');
     });
   });
 
@@ -125,7 +127,7 @@ describe('Responsive Behavior', () => {
       const { default: LoginPage } = await import('@/app/(public)/login/page');
       renderWithI18n(<LoginPage />);
 
-      const emailInput = screen.getByPlaceholderText('you@example.com');
+      const emailInput = screen.getByPlaceholderText('you@company.com');
       const passwordInput = screen.getByPlaceholderText('••••••••');
 
       expect(emailInput).toHaveClass('w-full');
@@ -145,63 +147,59 @@ describe('Responsive Behavior', () => {
       renderWithI18n(<RegisterPage />);
 
       const emailInput = screen.getByPlaceholderText('you@example.com');
-      const passwordInputs = screen.getAllByPlaceholderText('••••••••');
+      const passwordInput = screen.getByLabelText(/^password$/i);
+      const confirmInput = screen.getByLabelText(/confirm password/i);
 
       expect(emailInput).toHaveClass('w-full');
-      passwordInputs.forEach((input) => {
-        expect(input).toHaveClass('w-full');
-      });
+      expect(passwordInput).toHaveClass('w-full');
+      expect(confirmInput).toHaveClass('w-full');
     });
   });
 
   describe('Sidebar shows correct navigation links', () => {
-    it('displays Dashboard, Profile, CV Upload, Job Descriptions, and Interview links', () => {
+    it('shows only the candidate home link for candidate users', () => {
       renderWithI18n(<Sidebar />);
 
-      expect(screen.getByText('Dashboard')).toBeInTheDocument();
-      expect(screen.getByText('Profile')).toBeInTheDocument();
-      expect(screen.getByText('CV Upload')).toBeInTheDocument();
-      expect(screen.getByText('Job Descriptions')).toBeInTheDocument();
-      expect(screen.getByText('Interview')).toBeInTheDocument();
+      expect(screen.getByText('Home').closest('a')).toHaveAttribute('href', '/candidate');
+      expect(screen.queryByText('Campaigns')).not.toBeInTheDocument();
     });
 
-    it('sidebar links have correct hrefs', () => {
+    it('shows HR links for recruiter users', () => {
+      mockUser = { email: 'hr@example.com', roles: ['recruiter'] };
       renderWithI18n(<Sidebar />);
 
-      expect(screen.getByText('Dashboard').closest('a')).toHaveAttribute('href', '/dashboard');
-      expect(screen.getByText('Profile').closest('a')).toHaveAttribute('href', '/profile');
-      expect(screen.getByText('CV Upload').closest('a')).toHaveAttribute('href', '/cv');
-      expect(screen.getByText('Job Descriptions').closest('a')).toHaveAttribute('href', '/job-descriptions');
-      expect(screen.getByText('Interview').closest('a')).toHaveAttribute('href', '/interview/setup');
+      expect(screen.getByText('Campaigns').closest('a')).toHaveAttribute('href', '/campaigns');
+      expect(screen.queryByText('Question Bank')).not.toBeInTheDocument();
+      expect(screen.getByText('Candidates').closest('a')).toHaveAttribute('href', '/candidates');
+      expect(screen.getByText('Organization').closest('a')).toHaveAttribute('href', '/organization');
+      expect(screen.queryByText('Home')).not.toBeInTheDocument();
+    });
+
+    it('shows Question Bank for admin users', () => {
+      mockUser = { email: 'admin@example.com', roles: ['admin', 'recruiter'] };
+      renderWithI18n(<Sidebar />);
+
+      expect(screen.getByText('Question Bank').closest('a')).toHaveAttribute('href', '/question-bank');
     });
   });
 
   describe('Mobile drawer shows same navigation links when opened', () => {
-    it('displays same nav links as sidebar when opened', () => {
+    it('shows HR links for recruiter users', () => {
+      mockUser = { email: 'hr@example.com', roles: ['recruiter'] };
       renderWithI18n(<MobileDrawer isOpen={true} onClose={vi.fn()} />);
 
-      expect(screen.getByText('Dashboard')).toBeInTheDocument();
-      expect(screen.getByText('Profile')).toBeInTheDocument();
-      expect(screen.getByText('CV Upload')).toBeInTheDocument();
-      expect(screen.getByText('Job Descriptions')).toBeInTheDocument();
-      expect(screen.getByText('Interview')).toBeInTheDocument();
-    });
-
-    it('mobile drawer links have correct hrefs', () => {
-      renderWithI18n(<MobileDrawer isOpen={true} onClose={vi.fn()} />);
-
-      expect(screen.getByText('Dashboard').closest('a')).toHaveAttribute('href', '/dashboard');
-      expect(screen.getByText('Profile').closest('a')).toHaveAttribute('href', '/profile');
-      expect(screen.getByText('CV Upload').closest('a')).toHaveAttribute('href', '/cv');
-      expect(screen.getByText('Job Descriptions').closest('a')).toHaveAttribute('href', '/job-descriptions');
-      expect(screen.getByText('Interview').closest('a')).toHaveAttribute('href', '/interview/setup');
+      expect(screen.getByText('Campaigns').closest('a')).toHaveAttribute('href', '/campaigns');
+      expect(screen.queryByText('Question Bank')).not.toBeInTheDocument();
+      expect(screen.getByText('Candidates').closest('a')).toHaveAttribute('href', '/candidates');
+      expect(screen.getByText('Organization').closest('a')).toHaveAttribute('href', '/organization');
     });
 
     it('mobile drawer closes on link click', () => {
+      mockUser = { email: 'hr@example.com', roles: ['recruiter'] };
       const onClose = vi.fn();
       renderWithI18n(<MobileDrawer isOpen={true} onClose={onClose} />);
 
-      fireEvent.click(screen.getByText('Profile'));
+      fireEvent.click(screen.getByText('Campaigns'));
       expect(onClose).toHaveBeenCalledTimes(1);
     });
   });

@@ -54,24 +54,13 @@ describe('Property 5: Flow state gates audio chunk forwarding', () => {
     );
   });
 
-  it('flow state gating is consistent across READY and WAIT states', () => {
-    /**
-     * Validates: Requirements 3.4, 3.5
-     */
+  it('shouldForwardChunk returns false when TTS is playing even if READY', () => {
     fc.assert(
-      fc.property(
-        fc.uint8Array(),
-        fc.constantFrom('READY', 'WAIT'),
-        (_chunk, flowState) => {
-          const result = shouldForwardChunk(flowState);
-          if (flowState === 'READY') {
-            expect(result).toBe(true);
-          } else {
-            expect(result).toBe(false);
-          }
-        }
-      ),
-      { numRuns: 100 }
+      fc.property(fc.uint8Array(), (_chunk) => {
+        expect(shouldForwardChunk('READY', true)).toBe(false);
+        expect(shouldForwardChunk('READY', false)).toBe(true);
+      }),
+      { numRuns: 50 },
     );
   });
 });

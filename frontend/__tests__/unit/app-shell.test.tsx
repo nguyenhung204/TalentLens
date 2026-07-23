@@ -42,7 +42,9 @@ vi.mock('@/stores/auth-store', () => ({
 vi.mock('@phosphor-icons/react', () => ({
   House: (props: Record<string, unknown>) => <span data-testid="icon-house" {...props} />,
   User: (props: Record<string, unknown>) => <span data-testid="icon-user" {...props} />,
-  FileArrowUp: (props: Record<string, unknown>) => <span data-testid="icon-file" {...props} />,
+  Buildings: (props: Record<string, unknown>) => <span data-testid="icon-buildings" {...props} />,
+  Question: (props: Record<string, unknown>) => <span data-testid="icon-question" {...props} />,
+  UsersThree: (props: Record<string, unknown>) => <span data-testid="icon-users" {...props} />,
   Briefcase: (props: Record<string, unknown>) => <span data-testid="icon-briefcase" {...props} />,
   Microphone: (props: Record<string, unknown>) => <span data-testid="icon-microphone" {...props} />,
   ChartBar: (props: Record<string, unknown>) => <span data-testid="icon-chart" {...props} />,
@@ -72,15 +74,29 @@ describe('Sidebar', () => {
     cleanup();
   });
 
-  it('renders all standard navigation links for non-admin user', () => {
+  it('renders the candidate home link for candidate users', () => {
     mockUser = { email: 'user@example.com', roles: ['candidate'] };
     renderWithI18n(<Sidebar />);
 
-    expect(screen.getByText('Dashboard')).toBeInTheDocument();
-    expect(screen.getByText('Profile')).toBeInTheDocument();
-    expect(screen.getByText('CV Upload')).toBeInTheDocument();
-    expect(screen.getByText('Job Descriptions')).toBeInTheDocument();
-    expect(screen.getByText('Interview')).toBeInTheDocument();
+    expect(screen.getByText('Home')).toBeInTheDocument();
+    expect(screen.queryByText('Campaigns')).not.toBeInTheDocument();
+  });
+
+  it('renders HR navigation links for recruiter users', () => {
+    mockUser = { email: 'hr@example.com', roles: ['recruiter'] };
+    renderWithI18n(<Sidebar />);
+
+    expect(screen.getByText('Campaigns')).toBeInTheDocument();
+    expect(screen.queryByText('Question Bank')).not.toBeInTheDocument();
+    expect(screen.getByText('Candidates')).toBeInTheDocument();
+    expect(screen.getByText('Organization')).toBeInTheDocument();
+  });
+
+  it('shows Question Bank for admin users', () => {
+    mockUser = { email: 'admin@example.com', roles: ['admin', 'recruiter'] };
+    renderWithI18n(<Sidebar />);
+
+    expect(screen.getByText('Question Bank')).toBeInTheDocument();
   });
 
   it('shows Analytics link for admin users', () => {
@@ -98,15 +114,15 @@ describe('Sidebar', () => {
   });
 
   it('highlights the active link based on current path', () => {
-    mockPathname = '/profile';
-    mockUser = { email: 'user@example.com', roles: ['candidate'] };
+    mockPathname = '/question-bank';
+    mockUser = { email: 'admin@example.com', roles: ['admin', 'recruiter'] };
     renderWithI18n(<Sidebar />);
 
-    const profileLink = screen.getByText('Profile').closest('a');
-    expect(profileLink).toHaveAttribute('aria-current', 'page');
+    const questionBankLink = screen.getByText('Question Bank').closest('a');
+    expect(questionBankLink).toHaveAttribute('aria-current', 'page');
 
-    const dashboardLink = screen.getByText('Dashboard').closest('a');
-    expect(dashboardLink).not.toHaveAttribute('aria-current');
+    const campaignsLink = screen.getByText('Campaigns').closest('a');
+    expect(campaignsLink).not.toHaveAttribute('aria-current');
   });
 });
 

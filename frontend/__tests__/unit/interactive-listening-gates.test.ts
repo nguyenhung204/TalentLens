@@ -1,0 +1,66 @@
+import { describe, it, expect } from 'vitest';
+import {
+  isJunkTranscript,
+  isSubstantiveAnswer,
+  mergeAnswerSegments,
+  buildCommitText,
+  NO_SPEECH_SILENCE_MS,
+  END_TURN_SILENCE_MS,
+  POST_FINAL_GRACE_MS,
+  MAX_TURN_LISTEN_MS,
+} from '@/hooks/use-interview-session';
+
+describe('interactive interview transcript gates', () => {
+  it('rejects mic-check and hallucination junk', () => {
+    expect(isJunkTranscript('Hello?')).toBe(true);
+    expect(isJunkTranscript('thanks for watching')).toBe(true);
+    expect(isJunkTranscript('alo alo')).toBe(true);
+    expect(isJunkTranscript('')).toBe(true);
+    expect(
+      isJunkTranscript(
+        'The candidate is answering in English. The candidate is answering in English.',
+      ),
+    ).toBe(true);
+    expect(
+      isJunkTranscript(
+        "I'd like to thank you for your support, and thank you for your support.",
+      ),
+    ).toBe(true);
+  });
+
+  it('accepts real answers at the 4-word / 25-char floor', () => {
+    expect(isSubstantiveAnswer('I used Docker and Kubernetes')).toBe(true);
+    expect(isSubstantiveAnswer('React and TypeScript daily')).toBe(true);
+    expect(isSubstantiveAnswer('Why choose Redis here?')).toBe(true);
+    expect(isSubstantiveAnswer('This answer is long enough without four words')).toBe(
+      true,
+    );
+  });
+
+  it('rejects empty and tiny non-answers', () => {
+    expect(isSubstantiveAnswer('ok')).toBe(false);
+    expect(isSubstantiveAnswer('hi')).toBe(false);
+    expect(isSubstantiveAnswer('I use Docker')).toBe(false);
+  });
+
+  it('merges answer segments without duplicating overlapping finals', () => {
+    expect(mergeAnswerSegments('', 'I built APIs')).toBe('I built APIs');
+    expect(mergeAnswerSegments('I built APIs', 'with NestJS')).toBe(
+      'I built APIs with NestJS',
+    );
+    expect(mergeAnswerSegments('I built APIs', 'I built APIs')).toBe('I built APIs');
+  });
+
+  it('builds commit text from buffer plus latest partial', () => {
+    expect(buildCommitText('I used Redis', 'for caching sessions')).toBe(
+      'I used Redis for caching sessions',
+    );
+  });
+
+  it('exposes dual-timer and hard-cap constants', () => {
+    expect(NO_SPEECH_SILENCE_MS).toBe(10_000);
+    expect(END_TURN_SILENCE_MS).toBe(1_100);
+    expect(POST_FINAL_GRACE_MS).toBe(200);
+    expect(MAX_TURN_LISTEN_MS).toBe(180_000);
+  });
+});

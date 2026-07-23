@@ -66,25 +66,25 @@ describe('AnalyticsPage', () => {
   // --- Role-based access control ---
 
   describe('role-based access control', () => {
-    it('redirects non-admin users to dashboard', () => {
+    it('redirects non-admin users to home', () => {
       mockUser = { email: 'user@example.com', roles: ['candidate'] };
       renderAnalytics();
 
-      expect(mockReplace).toHaveBeenCalledWith('/dashboard');
+      expect(mockReplace).toHaveBeenCalledWith('/');
     });
 
-    it('redirects users with no roles to dashboard', () => {
+    it('redirects users with no roles to home', () => {
       mockUser = { email: 'user@example.com', roles: [] };
       renderAnalytics();
 
-      expect(mockReplace).toHaveBeenCalledWith('/dashboard');
+      expect(mockReplace).toHaveBeenCalledWith('/');
     });
 
     it('redirects when user is null', () => {
       mockUser = null;
       renderAnalytics();
 
-      expect(mockReplace).toHaveBeenCalledWith('/dashboard');
+      expect(mockReplace).toHaveBeenCalledWith('/');
     });
 
     it('does not redirect admin users', () => {

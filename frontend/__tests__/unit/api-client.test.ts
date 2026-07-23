@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
-import { apiFetch, setToken, getToken, setRefreshToken, getRefreshToken, clearTokens, createSession, getJobDescriptions, getSessionResults } from '@/lib/api-client';
+import { apiFetch, setToken, getToken, setRefreshToken, getRefreshToken, clearTokens } from '@/lib/api-client';
 
 describe('api-client', () => {
   const mockFetch = vi.fn();
@@ -47,7 +47,7 @@ describe('api-client', () => {
       await apiFetch('/test');
 
       expect(mockFetch).toHaveBeenCalledWith(
-        'http://localhost:3000/test',
+        'http://localhost:3001/test',
         expect.objectContaining({
           headers: expect.any(Headers),
         }),
@@ -81,7 +81,7 @@ describe('api-client', () => {
 
       expect(result.status).toBe(200);
       // Verify refresh was called
-      expect(mockFetch.mock.calls[1][0]).toBe('http://localhost:3000/auth/refresh');
+      expect(mockFetch.mock.calls[1][0]).toBe('http://localhost:3001/auth/refresh');
       const refreshBody = JSON.parse(mockFetch.mock.calls[1][1].body);
       expect(refreshBody.refreshToken).toBe('my-refresh-token');
       // Verify retry was called with new token
@@ -128,72 +128,4 @@ describe('api-client', () => {
     });
   });
 
-  describe('createSession', () => {
-    it('sends POST with correct payload and returns response', async () => {
-      const mockResponse = {
-        id: 'session-123',
-        user_id: 'user-1',
-        job_description_id: 'jd-1',
-        cv_document_id: null,
-        status: 'created',
-        started_at: null,
-        completed_at: null,
-        duration_seconds: null,
-        overall_score: null,
-        summary: null,
-        created_at: '2024-01-01T00:00:00Z',
-      };
-      mockFetch.mockResolvedValue(new Response(JSON.stringify(mockResponse), { status: 201 }));
-
-      const result = await createSession({ job_description_id: 'jd-1', language_preference: 'en' });
-
-      expect(result).toEqual(mockResponse);
-      const [url, options] = mockFetch.mock.calls[0];
-      expect(url).toBe('http://localhost:3000/interviews/sessions');
-      expect(options.method).toBe('POST');
-      expect(JSON.parse(options.body)).toEqual({ job_description_id: 'jd-1', language_preference: 'en' });
-    });
-
-    it('throws error on non-ok response', async () => {
-      mockFetch.mockResolvedValue(
-        new Response(JSON.stringify({ message: 'Invalid JD' }), { status: 400 }),
-      );
-
-      await expect(createSession({ job_description_id: 'bad', language_preference: 'en' })).rejects.toThrow('Invalid JD');
-    });
-  });
-
-  describe('getJobDescriptions', () => {
-    it('fetches and returns job descriptions', async () => {
-      const mockJDs = [
-        { id: '1', title: 'Engineer', company: 'Acme', description: 'Build things' },
-      ];
-      mockFetch.mockResolvedValue(new Response(JSON.stringify(mockJDs), { status: 200 }));
-
-      const result = await getJobDescriptions();
-
-      expect(result).toEqual(mockJDs);
-      expect(mockFetch.mock.calls[0][0]).toBe('http://localhost:3000/job-descriptions');
-    });
-  });
-
-  describe('getSessionResults', () => {
-    it('fetches results for a given session ID', async () => {
-      const mockResults = {
-        sessionId: 'sess-1',
-        overallScore: 7.5,
-        durationSeconds: 1200,
-        scores: [],
-        summary: {},
-      };
-      mockFetch.mockResolvedValue(new Response(JSON.stringify(mockResults), { status: 200 }));
-
-      const result = await getSessionResults('sess-1');
-
-      expect(result).toEqual(mockResults);
-      expect(mockFetch.mock.calls[0][0]).toBe(
-        'http://localhost:3000/interviews/sessions/sess-1/results',
-      );
-    });
-  });
 });
