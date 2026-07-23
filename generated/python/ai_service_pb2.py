@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x10\x61i_service.proto\x12\nai_service\"\x96\x01\n\x0fQuestionRequest\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12\x1c\n\x14job_description_text\x18\x02 \x01(\t\x12\x14\n\x0c\x63ompetencies\x18\x03 \x03(\t\x12#\n\x07\x63v_data\x18\x04 \x01(\x0b\x32\x12.ai_service.CVData\x12\x16\n\x0equestion_index\x18\x05 \x01(\x05\"Q\n\x06\x43VData\x12\x0e\n\x06skills\x18\x01 \x03(\t\x12\x12\n\nexperience\x18\x02 \x03(\t\x12\x11\n\teducation\x18\x03 \x03(\t\x12\x10\n\x08raw_text\x18\x04 \x01(\t\"g\n\x10QuestionResponse\x12\x13\n\x0bquestion_id\x18\x01 \x01(\t\x12\x15\n\rquestion_text\x18\x02 \x01(\t\x12\r\n\x05topic\x18\x03 \x01(\t\x12\x18\n\x10\x64ifficulty_level\x18\x04 \x01(\t\"\x9c\x01\n\x11\x45valuationRequest\x12\x13\n\x0bquestion_id\x18\x01 \x01(\t\x12\x12\n\nsession_id\x18\x02 \x01(\t\x12\x15\n\rquestion_text\x18\x03 \x01(\t\x12\x13\n\x0b\x61nswer_text\x18\x04 \x01(\t\x12\x1c\n\x14job_description_text\x18\x05 \x01(\t\x12\x14\n\x0c\x63ompetencies\x18\x06 \x03(\t\"\x89\x01\n\x12\x45valuationResponse\x12\r\n\x05score\x18\x01 \x01(\x02\x12\x11\n\tstrengths\x18\x02 \x03(\t\x12\x12\n\nweaknesses\x18\x03 \x03(\t\x12\x1f\n\x17improvement_suggestions\x18\x04 \x03(\t\x12\x1c\n\x14\x66ollow_up_suggestion\x18\x05 \x01(\t\"Y\n\nAudioChunk\x12\x0c\n\x04\x64\x61ta\x18\x01 \x01(\x0c\x12\x12\n\nsession_id\x18\x02 \x01(\t\x12\x17\n\x0fsequence_number\x18\x03 \x01(\x05\x12\x10\n\x08is_final\x18\x04 \x01(\x08\"\xbd\x01\n\x0b\x41udioResult\x12\x38\n\rtranscription\x18\x01 \x01(\x0b\x32\x1f.ai_service.TranscriptionResultH\x00\x12\x35\n\x0c\x66low_control\x18\x02 \x01(\x0b\x32\x1d.ai_service.FlowControlSignalH\x00\x12\x33\n\x08\x61ssembly\x18\x03 \x01(\x0b\x32\x1f.ai_service.AudioAssemblyResultH\x00\x42\x08\n\x06result\"P\n\x13TranscriptionResult\x12\x0c\n\x04text\x18\x01 \x01(\t\x12\x10\n\x08is_final\x18\x02 \x01(\x08\x12\x19\n\x11\x64\x65tected_language\x18\x03 \x01(\t\"?\n\x11\x46lowControlSignal\x12*\n\x06signal\x18\x01 \x01(\x0e\x32\x1a.ai_service.FlowSignalType\"\x80\x01\n\x13\x41udioAssemblyResult\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12\x13\n\x0bquestion_id\x18\x02 \x01(\t\x12\x12\n\nminio_path\x18\x03 \x01(\t\x12\x13\n\x0b\x64uration_ms\x18\x04 \x01(\x03\x12\x17\n\x0f\x66ile_size_bytes\x18\x05 \x01(\x03\"@\n\nTTSRequest\x12\x0c\n\x04text\x18\x01 \x01(\t\x12\x10\n\x08voice_id\x18\x02 \x01(\t\x12\x12\n\nsession_id\x18\x03 \x01(\t\"i\n\x15SessionSummaryRequest\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12<\n\x15questions_and_answers\x18\x02 \x03(\x0b\x32\x1d.ai_service.QuestionAndAnswer\"c\n\x11QuestionAndAnswer\x12\x13\n\x0bquestion_id\x18\x01 \x01(\t\x12\x15\n\rquestion_text\x18\x02 \x01(\t\x12\x13\n\x0b\x61nswer_text\x18\x03 \x01(\t\x12\r\n\x05score\x18\x04 \x01(\x02\"\xc0\x01\n\x16SessionSummaryResponse\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12\x15\n\roverall_score\x18\x02 \x01(\x02\x12\x1a\n\x12performance_rating\x18\x03 \x01(\t\x12\x14\n\x0csummary_text\x18\x04 \x01(\t\x12\x11\n\tstrengths\x18\x05 \x03(\t\x12\x1d\n\x15\x61reas_for_improvement\x18\x06 \x03(\t\x12\x17\n\x0frecommendations\x18\x07 \x03(\t*G\n\x0e\x46lowSignalType\x12 \n\x1c\x46LOW_SIGNAL_TYPE_UNSPECIFIED\x10\x00\x12\t\n\x05READY\x10\x01\x12\x08\n\x04WAIT\x10\x02\x32\x91\x03\n\tAIService\x12M\n\x10GenerateQuestion\x12\x1b.ai_service.QuestionRequest\x1a\x1c.ai_service.QuestionResponse\x12O\n\x0e\x45valuateAnswer\x12\x1d.ai_service.EvaluationRequest\x1a\x1e.ai_service.EvaluationResponse\x12\x42\n\x0bStreamAudio\x12\x16.ai_service.AudioChunk\x1a\x17.ai_service.AudioResult(\x01\x30\x01\x12?\n\x0bGenerateTTS\x12\x16.ai_service.TTSRequest\x1a\x16.ai_service.AudioChunk0\x01\x12_\n\x16GenerateSessionSummary\x12!.ai_service.SessionSummaryRequest\x1a\".ai_service.SessionSummaryResponseB#Z!github.com/ai-interview/generatedb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x10\x61i_service.proto\x12\nai_service\"\xab\x01\n\x0fQuestionRequest\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12\x1c\n\x14job_description_text\x18\x02 \x01(\t\x12\x14\n\x0c\x63ompetencies\x18\x03 \x03(\t\x12#\n\x07\x63v_data\x18\x04 \x01(\x0b\x32\x12.ai_service.CVData\x12\x16\n\x0equestion_index\x18\x05 \x01(\x05\x12\x13\n\x0bis_greeting\x18\x06 \x01(\x08\"Q\n\x06\x43VData\x12\x0e\n\x06skills\x18\x01 \x03(\t\x12\x12\n\nexperience\x18\x02 \x03(\t\x12\x11\n\teducation\x18\x03 \x03(\t\x12\x10\n\x08raw_text\x18\x04 \x01(\t\"g\n\x10QuestionResponse\x12\x13\n\x0bquestion_id\x18\x01 \x01(\t\x12\x15\n\rquestion_text\x18\x02 \x01(\t\x12\r\n\x05topic\x18\x03 \x01(\t\x12\x18\n\x10\x64ifficulty_level\x18\x04 \x01(\t\"\x9c\x01\n\x11\x45valuationRequest\x12\x13\n\x0bquestion_id\x18\x01 \x01(\t\x12\x12\n\nsession_id\x18\x02 \x01(\t\x12\x15\n\rquestion_text\x18\x03 \x01(\t\x12\x13\n\x0b\x61nswer_text\x18\x04 \x01(\t\x12\x1c\n\x14job_description_text\x18\x05 \x01(\t\x12\x14\n\x0c\x63ompetencies\x18\x06 \x03(\t\"\x89\x01\n\x12\x45valuationResponse\x12\r\n\x05score\x18\x01 \x01(\x02\x12\x11\n\tstrengths\x18\x02 \x03(\t\x12\x12\n\nweaknesses\x18\x03 \x03(\t\x12\x1f\n\x17improvement_suggestions\x18\x04 \x03(\t\x12\x1c\n\x14\x66ollow_up_suggestion\x18\x05 \x01(\t\"Y\n\nAudioChunk\x12\x0c\n\x04\x64\x61ta\x18\x01 \x01(\x0c\x12\x12\n\nsession_id\x18\x02 \x01(\t\x12\x17\n\x0fsequence_number\x18\x03 \x01(\x05\x12\x10\n\x08is_final\x18\x04 \x01(\x08\"\xbd\x01\n\x0b\x41udioResult\x12\x38\n\rtranscription\x18\x01 \x01(\x0b\x32\x1f.ai_service.TranscriptionResultH\x00\x12\x35\n\x0c\x66low_control\x18\x02 \x01(\x0b\x32\x1d.ai_service.FlowControlSignalH\x00\x12\x33\n\x08\x61ssembly\x18\x03 \x01(\x0b\x32\x1f.ai_service.AudioAssemblyResultH\x00\x42\x08\n\x06result\"P\n\x13TranscriptionResult\x12\x0c\n\x04text\x18\x01 \x01(\t\x12\x10\n\x08is_final\x18\x02 \x01(\x08\x12\x19\n\x11\x64\x65tected_language\x18\x03 \x01(\t\"?\n\x11\x46lowControlSignal\x12*\n\x06signal\x18\x01 \x01(\x0e\x32\x1a.ai_service.FlowSignalType\"\x80\x01\n\x13\x41udioAssemblyResult\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12\x13\n\x0bquestion_id\x18\x02 \x01(\t\x12\x12\n\nminio_path\x18\x03 \x01(\t\x12\x13\n\x0b\x64uration_ms\x18\x04 \x01(\x03\x12\x17\n\x0f\x66ile_size_bytes\x18\x05 \x01(\x03\"@\n\nTTSRequest\x12\x0c\n\x04text\x18\x01 \x01(\t\x12\x10\n\x08voice_id\x18\x02 \x01(\t\x12\x12\n\nsession_id\x18\x03 \x01(\t\"i\n\x15SessionSummaryRequest\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12<\n\x15questions_and_answers\x18\x02 \x03(\x0b\x32\x1d.ai_service.QuestionAndAnswer\"c\n\x11QuestionAndAnswer\x12\x13\n\x0bquestion_id\x18\x01 \x01(\t\x12\x15\n\rquestion_text\x18\x02 \x01(\t\x12\x13\n\x0b\x61nswer_text\x18\x03 \x01(\t\x12\r\n\x05score\x18\x04 \x01(\x02\"\xc0\x01\n\x16SessionSummaryResponse\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12\x15\n\roverall_score\x18\x02 \x01(\x02\x12\x1a\n\x12performance_rating\x18\x03 \x01(\t\x12\x14\n\x0csummary_text\x18\x04 \x01(\t\x12\x11\n\tstrengths\x18\x05 \x03(\t\x12\x1d\n\x15\x61reas_for_improvement\x18\x06 \x03(\t\x12\x17\n\x0frecommendations\x18\x07 \x03(\t\".\n\x10\x43onversationTurn\x12\x0c\n\x04role\x18\x01 \x01(\t\x12\x0c\n\x04text\x18\x02 \x01(\t\"\x99\x02\n\x14RouteNextTurnRequest\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12\x1b\n\x13language_preference\x18\x02 \x01(\t\x12\x1d\n\x15\x63urrent_question_text\x18\x03 \x01(\t\x12\x13\n\x0b\x61nswer_text\x18\x04 \x01(\t\x12:\n\x14\x63onversation_history\x18\x05 \x03(\x0b\x32\x1c.ai_service.ConversationTurn\x12\x1c\n\x14job_description_text\x18\x06 \x01(\t\x12\x12\n\ncv_summary\x18\x07 \x01(\t\x12\x17\n\x0f\x65ncourage_count\x18\x08 \x01(\x05\x12\x15\n\rclarify_count\x18\t \x01(\x05\"L\n\x15RouteNextTurnResponse\x12\x0e\n\x06\x61\x63tion\x18\x01 \x01(\t\x12\x13\n\x0bspoken_text\x18\x02 \x01(\t\x12\x0e\n\x06reason\x18\x03 \x01(\t*G\n\x0e\x46lowSignalType\x12 \n\x1c\x46LOW_SIGNAL_TYPE_UNSPECIFIED\x10\x00\x12\t\n\x05READY\x10\x01\x12\x08\n\x04WAIT\x10\x02\x32\xe7\x03\n\tAIService\x12M\n\x10GenerateQuestion\x12\x1b.ai_service.QuestionRequest\x1a\x1c.ai_service.QuestionResponse\x12O\n\x0e\x45valuateAnswer\x12\x1d.ai_service.EvaluationRequest\x1a\x1e.ai_service.EvaluationResponse\x12\x42\n\x0bStreamAudio\x12\x16.ai_service.AudioChunk\x1a\x17.ai_service.AudioResult(\x01\x30\x01\x12?\n\x0bGenerateTTS\x12\x16.ai_service.TTSRequest\x1a\x16.ai_service.AudioChunk0\x01\x12_\n\x16GenerateSessionSummary\x12!.ai_service.SessionSummaryRequest\x1a\".ai_service.SessionSummaryResponse\x12T\n\rRouteNextTurn\x12 .ai_service.RouteNextTurnRequest\x1a!.ai_service.RouteNextTurnResponseB#Z!github.com/ai-interview/generatedb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -32,36 +32,42 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'ai_service_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
   _globals['DESCRIPTOR']._serialized_options = b'Z!github.com/ai-interview/generated'
-  _globals['_FLOWSIGNALTYPE']._serialized_start=1702
-  _globals['_FLOWSIGNALTYPE']._serialized_end=1773
+  _globals['_FLOWSIGNALTYPE']._serialized_start=2133
+  _globals['_FLOWSIGNALTYPE']._serialized_end=2204
   _globals['_QUESTIONREQUEST']._serialized_start=33
-  _globals['_QUESTIONREQUEST']._serialized_end=183
-  _globals['_CVDATA']._serialized_start=185
-  _globals['_CVDATA']._serialized_end=266
-  _globals['_QUESTIONRESPONSE']._serialized_start=268
-  _globals['_QUESTIONRESPONSE']._serialized_end=371
-  _globals['_EVALUATIONREQUEST']._serialized_start=374
-  _globals['_EVALUATIONREQUEST']._serialized_end=530
-  _globals['_EVALUATIONRESPONSE']._serialized_start=533
-  _globals['_EVALUATIONRESPONSE']._serialized_end=670
-  _globals['_AUDIOCHUNK']._serialized_start=672
-  _globals['_AUDIOCHUNK']._serialized_end=761
-  _globals['_AUDIORESULT']._serialized_start=764
-  _globals['_AUDIORESULT']._serialized_end=953
-  _globals['_TRANSCRIPTIONRESULT']._serialized_start=955
-  _globals['_TRANSCRIPTIONRESULT']._serialized_end=1035
-  _globals['_FLOWCONTROLSIGNAL']._serialized_start=1037
-  _globals['_FLOWCONTROLSIGNAL']._serialized_end=1100
-  _globals['_AUDIOASSEMBLYRESULT']._serialized_start=1103
-  _globals['_AUDIOASSEMBLYRESULT']._serialized_end=1231
-  _globals['_TTSREQUEST']._serialized_start=1233
-  _globals['_TTSREQUEST']._serialized_end=1297
-  _globals['_SESSIONSUMMARYREQUEST']._serialized_start=1299
-  _globals['_SESSIONSUMMARYREQUEST']._serialized_end=1404
-  _globals['_QUESTIONANDANSWER']._serialized_start=1406
-  _globals['_QUESTIONANDANSWER']._serialized_end=1505
-  _globals['_SESSIONSUMMARYRESPONSE']._serialized_start=1508
-  _globals['_SESSIONSUMMARYRESPONSE']._serialized_end=1700
-  _globals['_AISERVICE']._serialized_start=1776
-  _globals['_AISERVICE']._serialized_end=2177
+  _globals['_QUESTIONREQUEST']._serialized_end=204
+  _globals['_CVDATA']._serialized_start=206
+  _globals['_CVDATA']._serialized_end=287
+  _globals['_QUESTIONRESPONSE']._serialized_start=289
+  _globals['_QUESTIONRESPONSE']._serialized_end=392
+  _globals['_EVALUATIONREQUEST']._serialized_start=395
+  _globals['_EVALUATIONREQUEST']._serialized_end=551
+  _globals['_EVALUATIONRESPONSE']._serialized_start=554
+  _globals['_EVALUATIONRESPONSE']._serialized_end=691
+  _globals['_AUDIOCHUNK']._serialized_start=693
+  _globals['_AUDIOCHUNK']._serialized_end=782
+  _globals['_AUDIORESULT']._serialized_start=785
+  _globals['_AUDIORESULT']._serialized_end=974
+  _globals['_TRANSCRIPTIONRESULT']._serialized_start=976
+  _globals['_TRANSCRIPTIONRESULT']._serialized_end=1056
+  _globals['_FLOWCONTROLSIGNAL']._serialized_start=1058
+  _globals['_FLOWCONTROLSIGNAL']._serialized_end=1121
+  _globals['_AUDIOASSEMBLYRESULT']._serialized_start=1124
+  _globals['_AUDIOASSEMBLYRESULT']._serialized_end=1252
+  _globals['_TTSREQUEST']._serialized_start=1254
+  _globals['_TTSREQUEST']._serialized_end=1318
+  _globals['_SESSIONSUMMARYREQUEST']._serialized_start=1320
+  _globals['_SESSIONSUMMARYREQUEST']._serialized_end=1425
+  _globals['_QUESTIONANDANSWER']._serialized_start=1427
+  _globals['_QUESTIONANDANSWER']._serialized_end=1526
+  _globals['_SESSIONSUMMARYRESPONSE']._serialized_start=1529
+  _globals['_SESSIONSUMMARYRESPONSE']._serialized_end=1721
+  _globals['_CONVERSATIONTURN']._serialized_start=1723
+  _globals['_CONVERSATIONTURN']._serialized_end=1769
+  _globals['_ROUTENEXTTURNREQUEST']._serialized_start=1772
+  _globals['_ROUTENEXTTURNREQUEST']._serialized_end=2053
+  _globals['_ROUTENEXTTURNRESPONSE']._serialized_start=2055
+  _globals['_ROUTENEXTTURNRESPONSE']._serialized_end=2131
+  _globals['_AISERVICE']._serialized_start=2207
+  _globals['_AISERVICE']._serialized_end=2694
 # @@protoc_insertion_point(module_scope)

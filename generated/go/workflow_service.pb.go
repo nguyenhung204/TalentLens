@@ -401,6 +401,110 @@ func (x *AnswerAcknowledgement) GetNextAction() string {
 	return ""
 }
 
+// Candidate lifecycle event for greeting / ready-gate coordination.
+type CandidateEventRequest struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	EventType string `protobuf:"bytes,2,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"` // "joined" or "ready"
+}
+
+func (x *CandidateEventRequest) Reset() {
+	*x = CandidateEventRequest{}
+	if protoimpl.UnsafeEnabled {
+		mi := &file_workflow_service_proto_msgTypes[5]
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		ms.StoreMessageInfo(mi)
+	}
+}
+
+func (x *CandidateEventRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CandidateEventRequest) ProtoMessage() {}
+
+func (x *CandidateEventRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_workflow_service_proto_msgTypes[5]
+	if protoimpl.UnsafeEnabled && x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CandidateEventRequest.ProtoReflect.Descriptor instead.
+func (*CandidateEventRequest) Descriptor() ([]byte, []int) {
+	return file_workflow_service_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *CandidateEventRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *CandidateEventRequest) GetEventType() string {
+	if x != nil {
+		return x.EventType
+	}
+	return ""
+}
+
+// Acknowledgement of candidate event signal delivery.
+type CandidateEventAck struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	Acknowledged bool `protobuf:"varint,1,opt,name=acknowledged,proto3" json:"acknowledged,omitempty"`
+}
+
+func (x *CandidateEventAck) Reset() {
+	*x = CandidateEventAck{}
+	if protoimpl.UnsafeEnabled {
+		mi := &file_workflow_service_proto_msgTypes[6]
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		ms.StoreMessageInfo(mi)
+	}
+}
+
+func (x *CandidateEventAck) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CandidateEventAck) ProtoMessage() {}
+
+func (x *CandidateEventAck) ProtoReflect() protoreflect.Message {
+	mi := &file_workflow_service_proto_msgTypes[6]
+	if protoimpl.UnsafeEnabled && x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CandidateEventAck.ProtoReflect.Descriptor instead.
+func (*CandidateEventAck) Descriptor() ([]byte, []int) {
+	return file_workflow_service_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *CandidateEventAck) GetAcknowledged() bool {
+	if x != nil {
+		return x.Acknowledged
+	}
+	return false
+}
+
 // Query for analytics data within a time range.
 type AnalyticsQuery struct {
 	state         protoimpl.MessageState
@@ -415,7 +519,7 @@ type AnalyticsQuery struct {
 func (x *AnalyticsQuery) Reset() {
 	*x = AnalyticsQuery{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_workflow_service_proto_msgTypes[5]
+		mi := &file_workflow_service_proto_msgTypes[7]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -428,7 +532,7 @@ func (x *AnalyticsQuery) String() string {
 func (*AnalyticsQuery) ProtoMessage() {}
 
 func (x *AnalyticsQuery) ProtoReflect() protoreflect.Message {
-	mi := &file_workflow_service_proto_msgTypes[5]
+	mi := &file_workflow_service_proto_msgTypes[7]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -441,7 +545,7 @@ func (x *AnalyticsQuery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnalyticsQuery.ProtoReflect.Descriptor instead.
 func (*AnalyticsQuery) Descriptor() ([]byte, []int) {
-	return file_workflow_service_proto_rawDescGZIP(), []int{5}
+	return file_workflow_service_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *AnalyticsQuery) GetPeriodStart() string {
@@ -480,7 +584,7 @@ type AnalyticsResponse struct {
 func (x *AnalyticsResponse) Reset() {
 	*x = AnalyticsResponse{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_workflow_service_proto_msgTypes[6]
+		mi := &file_workflow_service_proto_msgTypes[8]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -493,7 +597,7 @@ func (x *AnalyticsResponse) String() string {
 func (*AnalyticsResponse) ProtoMessage() {}
 
 func (x *AnalyticsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_workflow_service_proto_msgTypes[6]
+	mi := &file_workflow_service_proto_msgTypes[8]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -506,7 +610,7 @@ func (x *AnalyticsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnalyticsResponse.ProtoReflect.Descriptor instead.
 func (*AnalyticsResponse) Descriptor() ([]byte, []int) {
-	return file_workflow_service_proto_rawDescGZIP(), []int{6}
+	return file_workflow_service_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *AnalyticsResponse) GetTotalSessions() int64 {
@@ -553,7 +657,7 @@ type WorkflowStatusRequest struct {
 func (x *WorkflowStatusRequest) Reset() {
 	*x = WorkflowStatusRequest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_workflow_service_proto_msgTypes[7]
+		mi := &file_workflow_service_proto_msgTypes[9]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -566,7 +670,7 @@ func (x *WorkflowStatusRequest) String() string {
 func (*WorkflowStatusRequest) ProtoMessage() {}
 
 func (x *WorkflowStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_workflow_service_proto_msgTypes[7]
+	mi := &file_workflow_service_proto_msgTypes[9]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -579,7 +683,7 @@ func (x *WorkflowStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkflowStatusRequest.ProtoReflect.Descriptor instead.
 func (*WorkflowStatusRequest) Descriptor() ([]byte, []int) {
-	return file_workflow_service_proto_rawDescGZIP(), []int{7}
+	return file_workflow_service_proto_rawDescGZIP(), []int{9}
 }
 
 func (m *WorkflowStatusRequest) GetIdentifier() isWorkflowStatusRequest_Identifier {
@@ -635,7 +739,7 @@ type WorkflowStatusResponse struct {
 func (x *WorkflowStatusResponse) Reset() {
 	*x = WorkflowStatusResponse{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_workflow_service_proto_msgTypes[8]
+		mi := &file_workflow_service_proto_msgTypes[10]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -648,7 +752,7 @@ func (x *WorkflowStatusResponse) String() string {
 func (*WorkflowStatusResponse) ProtoMessage() {}
 
 func (x *WorkflowStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_workflow_service_proto_msgTypes[8]
+	mi := &file_workflow_service_proto_msgTypes[10]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -661,7 +765,7 @@ func (x *WorkflowStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkflowStatusResponse.ProtoReflect.Descriptor instead.
 func (*WorkflowStatusResponse) Descriptor() ([]byte, []int) {
-	return file_workflow_service_proto_rawDescGZIP(), []int{8}
+	return file_workflow_service_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *WorkflowStatusResponse) GetWorkflowId() string {
@@ -741,7 +845,16 @@ var file_workflow_service_proto_rawDesc = []byte{
 	0x65, 0x64, 0x67, 0x65, 0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x08, 0x52, 0x0c, 0x61, 0x63, 0x6b,
 	0x6e, 0x6f, 0x77, 0x6c, 0x65, 0x64, 0x67, 0x65, 0x64, 0x12, 0x1f, 0x0a, 0x0b, 0x6e, 0x65, 0x78,
 	0x74, 0x5f, 0x61, 0x63, 0x74, 0x69, 0x6f, 0x6e, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x0a,
-	0x6e, 0x65, 0x78, 0x74, 0x41, 0x63, 0x74, 0x69, 0x6f, 0x6e, 0x22, 0x93, 0x01, 0x0a, 0x0e, 0x41,
+	0x6e, 0x65, 0x78, 0x74, 0x41, 0x63, 0x74, 0x69, 0x6f, 0x6e, 0x22, 0x55, 0x0a, 0x15, 0x43, 0x61,
+	0x6e, 0x64, 0x69, 0x64, 0x61, 0x74, 0x65, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x52, 0x65, 0x71, 0x75,
+	0x65, 0x73, 0x74, 0x12, 0x1d, 0x0a, 0x0a, 0x73, 0x65, 0x73, 0x73, 0x69, 0x6f, 0x6e, 0x5f, 0x69,
+	0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x09, 0x73, 0x65, 0x73, 0x73, 0x69, 0x6f, 0x6e,
+	0x49, 0x64, 0x12, 0x1d, 0x0a, 0x0a, 0x65, 0x76, 0x65, 0x6e, 0x74, 0x5f, 0x74, 0x79, 0x70, 0x65,
+	0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x09, 0x65, 0x76, 0x65, 0x6e, 0x74, 0x54, 0x79, 0x70,
+	0x65, 0x22, 0x37, 0x0a, 0x11, 0x43, 0x61, 0x6e, 0x64, 0x69, 0x64, 0x61, 0x74, 0x65, 0x45, 0x76,
+	0x65, 0x6e, 0x74, 0x41, 0x63, 0x6b, 0x12, 0x22, 0x0a, 0x0c, 0x61, 0x63, 0x6b, 0x6e, 0x6f, 0x77,
+	0x6c, 0x65, 0x64, 0x67, 0x65, 0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x08, 0x52, 0x0c, 0x61, 0x63,
+	0x6b, 0x6e, 0x6f, 0x77, 0x6c, 0x65, 0x64, 0x67, 0x65, 0x64, 0x22, 0x93, 0x01, 0x0a, 0x0e, 0x41,
 	0x6e, 0x61, 0x6c, 0x79, 0x74, 0x69, 0x63, 0x73, 0x51, 0x75, 0x65, 0x72, 0x79, 0x12, 0x21, 0x0a,
 	0x0c, 0x70, 0x65, 0x72, 0x69, 0x6f, 0x64, 0x5f, 0x73, 0x74, 0x61, 0x72, 0x74, 0x18, 0x01, 0x20,
 	0x01, 0x28, 0x09, 0x52, 0x0b, 0x70, 0x65, 0x72, 0x69, 0x6f, 0x64, 0x53, 0x74, 0x61, 0x72, 0x74,
@@ -786,7 +899,7 @@ var file_workflow_service_proto_rawDesc = []byte{
 	0x52, 0x49, 0x54, 0x59, 0x5f, 0x55, 0x4e, 0x53, 0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45, 0x44,
 	0x10, 0x00, 0x12, 0x09, 0x0a, 0x05, 0x44, 0x41, 0x49, 0x4c, 0x59, 0x10, 0x01, 0x12, 0x0a, 0x0a,
 	0x06, 0x57, 0x45, 0x45, 0x4b, 0x4c, 0x59, 0x10, 0x02, 0x12, 0x0b, 0x0a, 0x07, 0x4d, 0x4f, 0x4e,
-	0x54, 0x48, 0x4c, 0x59, 0x10, 0x03, 0x32, 0x90, 0x03, 0x0a, 0x0f, 0x57, 0x6f, 0x72, 0x6b, 0x66,
+	0x54, 0x48, 0x4c, 0x59, 0x10, 0x03, 0x32, 0xf6, 0x03, 0x0a, 0x0f, 0x57, 0x6f, 0x72, 0x6b, 0x66,
 	0x6c, 0x6f, 0x77, 0x53, 0x65, 0x72, 0x76, 0x69, 0x63, 0x65, 0x12, 0x61, 0x0a, 0x10, 0x49, 0x6e,
 	0x69, 0x74, 0x69, 0x61, 0x74, 0x65, 0x57, 0x6f, 0x72, 0x6b, 0x66, 0x6c, 0x6f, 0x77, 0x12, 0x25,
 	0x2e, 0x77, 0x6f, 0x72, 0x6b, 0x66, 0x6c, 0x6f, 0x77, 0x5f, 0x73, 0x65, 0x72, 0x76, 0x69, 0x63,
@@ -799,22 +912,28 @@ var file_workflow_service_proto_rawDesc = []byte{
 	0x2e, 0x41, 0x6e, 0x73, 0x77, 0x65, 0x72, 0x53, 0x75, 0x62, 0x6d, 0x69, 0x73, 0x73, 0x69, 0x6f,
 	0x6e, 0x1a, 0x27, 0x2e, 0x77, 0x6f, 0x72, 0x6b, 0x66, 0x6c, 0x6f, 0x77, 0x5f, 0x73, 0x65, 0x72,
 	0x76, 0x69, 0x63, 0x65, 0x2e, 0x41, 0x6e, 0x73, 0x77, 0x65, 0x72, 0x41, 0x63, 0x6b, 0x6e, 0x6f,
-	0x77, 0x6c, 0x65, 0x64, 0x67, 0x65, 0x6d, 0x65, 0x6e, 0x74, 0x12, 0x55, 0x0a, 0x0c, 0x47, 0x65,
-	0x74, 0x41, 0x6e, 0x61, 0x6c, 0x79, 0x74, 0x69, 0x63, 0x73, 0x12, 0x20, 0x2e, 0x77, 0x6f, 0x72,
-	0x6b, 0x66, 0x6c, 0x6f, 0x77, 0x5f, 0x73, 0x65, 0x72, 0x76, 0x69, 0x63, 0x65, 0x2e, 0x41, 0x6e,
-	0x61, 0x6c, 0x79, 0x74, 0x69, 0x63, 0x73, 0x51, 0x75, 0x65, 0x72, 0x79, 0x1a, 0x23, 0x2e, 0x77,
+	0x77, 0x6c, 0x65, 0x64, 0x67, 0x65, 0x6d, 0x65, 0x6e, 0x74, 0x12, 0x64, 0x0a, 0x14, 0x4e, 0x6f,
+	0x74, 0x69, 0x66, 0x79, 0x43, 0x61, 0x6e, 0x64, 0x69, 0x64, 0x61, 0x74, 0x65, 0x45, 0x76, 0x65,
+	0x6e, 0x74, 0x12, 0x27, 0x2e, 0x77, 0x6f, 0x72, 0x6b, 0x66, 0x6c, 0x6f, 0x77, 0x5f, 0x73, 0x65,
+	0x72, 0x76, 0x69, 0x63, 0x65, 0x2e, 0x43, 0x61, 0x6e, 0x64, 0x69, 0x64, 0x61, 0x74, 0x65, 0x45,
+	0x76, 0x65, 0x6e, 0x74, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x1a, 0x23, 0x2e, 0x77, 0x6f,
+	0x72, 0x6b, 0x66, 0x6c, 0x6f, 0x77, 0x5f, 0x73, 0x65, 0x72, 0x76, 0x69, 0x63, 0x65, 0x2e, 0x43,
+	0x61, 0x6e, 0x64, 0x69, 0x64, 0x61, 0x74, 0x65, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x41, 0x63, 0x6b,
+	0x12, 0x55, 0x0a, 0x0c, 0x47, 0x65, 0x74, 0x41, 0x6e, 0x61, 0x6c, 0x79, 0x74, 0x69, 0x63, 0x73,
+	0x12, 0x20, 0x2e, 0x77, 0x6f, 0x72, 0x6b, 0x66, 0x6c, 0x6f, 0x77, 0x5f, 0x73, 0x65, 0x72, 0x76,
+	0x69, 0x63, 0x65, 0x2e, 0x41, 0x6e, 0x61, 0x6c, 0x79, 0x74, 0x69, 0x63, 0x73, 0x51, 0x75, 0x65,
+	0x72, 0x79, 0x1a, 0x23, 0x2e, 0x77, 0x6f, 0x72, 0x6b, 0x66, 0x6c, 0x6f, 0x77, 0x5f, 0x73, 0x65,
+	0x72, 0x76, 0x69, 0x63, 0x65, 0x2e, 0x41, 0x6e, 0x61, 0x6c, 0x79, 0x74, 0x69, 0x63, 0x73, 0x52,
+	0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x12, 0x66, 0x0a, 0x11, 0x47, 0x65, 0x74, 0x57, 0x6f,
+	0x72, 0x6b, 0x66, 0x6c, 0x6f, 0x77, 0x53, 0x74, 0x61, 0x74, 0x75, 0x73, 0x12, 0x27, 0x2e, 0x77,
 	0x6f, 0x72, 0x6b, 0x66, 0x6c, 0x6f, 0x77, 0x5f, 0x73, 0x65, 0x72, 0x76, 0x69, 0x63, 0x65, 0x2e,
-	0x41, 0x6e, 0x61, 0x6c, 0x79, 0x74, 0x69, 0x63, 0x73, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73,
-	0x65, 0x12, 0x66, 0x0a, 0x11, 0x47, 0x65, 0x74, 0x57, 0x6f, 0x72, 0x6b, 0x66, 0x6c, 0x6f, 0x77,
-	0x53, 0x74, 0x61, 0x74, 0x75, 0x73, 0x12, 0x27, 0x2e, 0x77, 0x6f, 0x72, 0x6b, 0x66, 0x6c, 0x6f,
-	0x77, 0x5f, 0x73, 0x65, 0x72, 0x76, 0x69, 0x63, 0x65, 0x2e, 0x57, 0x6f, 0x72, 0x6b, 0x66, 0x6c,
-	0x6f, 0x77, 0x53, 0x74, 0x61, 0x74, 0x75, 0x73, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x1a,
-	0x28, 0x2e, 0x77, 0x6f, 0x72, 0x6b, 0x66, 0x6c, 0x6f, 0x77, 0x5f, 0x73, 0x65, 0x72, 0x76, 0x69,
-	0x63, 0x65, 0x2e, 0x57, 0x6f, 0x72, 0x6b, 0x66, 0x6c, 0x6f, 0x77, 0x53, 0x74, 0x61, 0x74, 0x75,
-	0x73, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x42, 0x23, 0x5a, 0x21, 0x67, 0x69, 0x74,
-	0x68, 0x75, 0x62, 0x2e, 0x63, 0x6f, 0x6d, 0x2f, 0x61, 0x69, 0x2d, 0x69, 0x6e, 0x74, 0x65, 0x72,
-	0x76, 0x69, 0x65, 0x77, 0x2f, 0x67, 0x65, 0x6e, 0x65, 0x72, 0x61, 0x74, 0x65, 0x64, 0x62, 0x06,
-	0x70, 0x72, 0x6f, 0x74, 0x6f, 0x33,
+	0x57, 0x6f, 0x72, 0x6b, 0x66, 0x6c, 0x6f, 0x77, 0x53, 0x74, 0x61, 0x74, 0x75, 0x73, 0x52, 0x65,
+	0x71, 0x75, 0x65, 0x73, 0x74, 0x1a, 0x28, 0x2e, 0x77, 0x6f, 0x72, 0x6b, 0x66, 0x6c, 0x6f, 0x77,
+	0x5f, 0x73, 0x65, 0x72, 0x76, 0x69, 0x63, 0x65, 0x2e, 0x57, 0x6f, 0x72, 0x6b, 0x66, 0x6c, 0x6f,
+	0x77, 0x53, 0x74, 0x61, 0x74, 0x75, 0x73, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x42,
+	0x23, 0x5a, 0x21, 0x67, 0x69, 0x74, 0x68, 0x75, 0x62, 0x2e, 0x63, 0x6f, 0x6d, 0x2f, 0x61, 0x69,
+	0x2d, 0x69, 0x6e, 0x74, 0x65, 0x72, 0x76, 0x69, 0x65, 0x77, 0x2f, 0x67, 0x65, 0x6e, 0x65, 0x72,
+	0x61, 0x74, 0x65, 0x64, 0x62, 0x06, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x33,
 }
 
 var (
@@ -830,7 +949,7 @@ func file_workflow_service_proto_rawDescGZIP() []byte {
 }
 
 var file_workflow_service_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_workflow_service_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_workflow_service_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_workflow_service_proto_goTypes = []interface{}{
 	(Granularity)(0),               // 0: workflow_service.Granularity
 	(*ConversationEntry)(nil),      // 1: workflow_service.ConversationEntry
@@ -838,26 +957,30 @@ var file_workflow_service_proto_goTypes = []interface{}{
 	(*WorkflowInitResponse)(nil),   // 3: workflow_service.WorkflowInitResponse
 	(*AnswerSubmission)(nil),       // 4: workflow_service.AnswerSubmission
 	(*AnswerAcknowledgement)(nil),  // 5: workflow_service.AnswerAcknowledgement
-	(*AnalyticsQuery)(nil),         // 6: workflow_service.AnalyticsQuery
-	(*AnalyticsResponse)(nil),      // 7: workflow_service.AnalyticsResponse
-	(*WorkflowStatusRequest)(nil),  // 8: workflow_service.WorkflowStatusRequest
-	(*WorkflowStatusResponse)(nil), // 9: workflow_service.WorkflowStatusResponse
+	(*CandidateEventRequest)(nil),  // 6: workflow_service.CandidateEventRequest
+	(*CandidateEventAck)(nil),      // 7: workflow_service.CandidateEventAck
+	(*AnalyticsQuery)(nil),         // 8: workflow_service.AnalyticsQuery
+	(*AnalyticsResponse)(nil),      // 9: workflow_service.AnalyticsResponse
+	(*WorkflowStatusRequest)(nil),  // 10: workflow_service.WorkflowStatusRequest
+	(*WorkflowStatusResponse)(nil), // 11: workflow_service.WorkflowStatusResponse
 }
 var file_workflow_service_proto_depIdxs = []int32{
-	0, // 0: workflow_service.AnalyticsQuery.granularity:type_name -> workflow_service.Granularity
-	2, // 1: workflow_service.WorkflowService.InitiateWorkflow:input_type -> workflow_service.WorkflowInitRequest
-	4, // 2: workflow_service.WorkflowService.SubmitAnswer:input_type -> workflow_service.AnswerSubmission
-	6, // 3: workflow_service.WorkflowService.GetAnalytics:input_type -> workflow_service.AnalyticsQuery
-	8, // 4: workflow_service.WorkflowService.GetWorkflowStatus:input_type -> workflow_service.WorkflowStatusRequest
-	3, // 5: workflow_service.WorkflowService.InitiateWorkflow:output_type -> workflow_service.WorkflowInitResponse
-	5, // 6: workflow_service.WorkflowService.SubmitAnswer:output_type -> workflow_service.AnswerAcknowledgement
-	7, // 7: workflow_service.WorkflowService.GetAnalytics:output_type -> workflow_service.AnalyticsResponse
-	9, // 8: workflow_service.WorkflowService.GetWorkflowStatus:output_type -> workflow_service.WorkflowStatusResponse
-	5, // [5:9] is the sub-list for method output_type
-	1, // [1:5] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	0,  // 0: workflow_service.AnalyticsQuery.granularity:type_name -> workflow_service.Granularity
+	2,  // 1: workflow_service.WorkflowService.InitiateWorkflow:input_type -> workflow_service.WorkflowInitRequest
+	4,  // 2: workflow_service.WorkflowService.SubmitAnswer:input_type -> workflow_service.AnswerSubmission
+	6,  // 3: workflow_service.WorkflowService.NotifyCandidateEvent:input_type -> workflow_service.CandidateEventRequest
+	8,  // 4: workflow_service.WorkflowService.GetAnalytics:input_type -> workflow_service.AnalyticsQuery
+	10, // 5: workflow_service.WorkflowService.GetWorkflowStatus:input_type -> workflow_service.WorkflowStatusRequest
+	3,  // 6: workflow_service.WorkflowService.InitiateWorkflow:output_type -> workflow_service.WorkflowInitResponse
+	5,  // 7: workflow_service.WorkflowService.SubmitAnswer:output_type -> workflow_service.AnswerAcknowledgement
+	7,  // 8: workflow_service.WorkflowService.NotifyCandidateEvent:output_type -> workflow_service.CandidateEventAck
+	9,  // 9: workflow_service.WorkflowService.GetAnalytics:output_type -> workflow_service.AnalyticsResponse
+	11, // 10: workflow_service.WorkflowService.GetWorkflowStatus:output_type -> workflow_service.WorkflowStatusResponse
+	6,  // [6:11] is the sub-list for method output_type
+	1,  // [1:6] is the sub-list for method input_type
+	1,  // [1:1] is the sub-list for extension type_name
+	1,  // [1:1] is the sub-list for extension extendee
+	0,  // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_workflow_service_proto_init() }
@@ -927,7 +1050,7 @@ func file_workflow_service_proto_init() {
 			}
 		}
 		file_workflow_service_proto_msgTypes[5].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*AnalyticsQuery); i {
+			switch v := v.(*CandidateEventRequest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -939,7 +1062,7 @@ func file_workflow_service_proto_init() {
 			}
 		}
 		file_workflow_service_proto_msgTypes[6].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*AnalyticsResponse); i {
+			switch v := v.(*CandidateEventAck); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -951,7 +1074,7 @@ func file_workflow_service_proto_init() {
 			}
 		}
 		file_workflow_service_proto_msgTypes[7].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*WorkflowStatusRequest); i {
+			switch v := v.(*AnalyticsQuery); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -963,6 +1086,30 @@ func file_workflow_service_proto_init() {
 			}
 		}
 		file_workflow_service_proto_msgTypes[8].Exporter = func(v interface{}, i int) interface{} {
+			switch v := v.(*AnalyticsResponse); i {
+			case 0:
+				return &v.state
+			case 1:
+				return &v.sizeCache
+			case 2:
+				return &v.unknownFields
+			default:
+				return nil
+			}
+		}
+		file_workflow_service_proto_msgTypes[9].Exporter = func(v interface{}, i int) interface{} {
+			switch v := v.(*WorkflowStatusRequest); i {
+			case 0:
+				return &v.state
+			case 1:
+				return &v.sizeCache
+			case 2:
+				return &v.unknownFields
+			default:
+				return nil
+			}
+		}
+		file_workflow_service_proto_msgTypes[10].Exporter = func(v interface{}, i int) interface{} {
 			switch v := v.(*WorkflowStatusResponse); i {
 			case 0:
 				return &v.state
@@ -975,7 +1122,7 @@ func file_workflow_service_proto_init() {
 			}
 		}
 	}
-	file_workflow_service_proto_msgTypes[7].OneofWrappers = []interface{}{
+	file_workflow_service_proto_msgTypes[9].OneofWrappers = []interface{}{
 		(*WorkflowStatusRequest_WorkflowId)(nil),
 		(*WorkflowStatusRequest_SessionId)(nil),
 	}
@@ -985,7 +1132,7 @@ func file_workflow_service_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: file_workflow_service_proto_rawDesc,
 			NumEnums:      1,
-			NumMessages:   9,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

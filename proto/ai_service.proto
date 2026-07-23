@@ -22,6 +22,10 @@ service AIService {
 
   // Generates a comprehensive session summary after all questions are answered.
   rpc GenerateSessionSummary(SessionSummaryRequest) returns (SessionSummaryResponse);
+
+  // Live interviewer router: decide encourage | clarify | next from answer context.
+  // Does NOT score; returns a spoken reply in the campaign language.
+  rpc RouteNextTurn(RouteNextTurnRequest) returns (RouteNextTurnResponse);
 }
 
 // Request to generate an interview question.
@@ -31,6 +35,7 @@ message QuestionRequest {
   repeated string competencies = 3;
   CVData cv_data = 4;
   int32 question_index = 5;  // Current question number in the session
+  bool is_greeting = 6;      // When true, generate a greeting turn (not a technical question)
 }
 
 // Structured CV data for question generation context.
@@ -143,4 +148,33 @@ message SessionSummaryResponse {
   repeated string strengths = 5;
   repeated string areas_for_improvement = 6;
   repeated string recommendations = 7;
+}
+
+// One turn of live conversation history for RouteNextTurn.
+message ConversationTurn {
+  string role = 1;  // "assistant" | "candidate"
+  string text = 2;
+}
+
+// Request for context-aware live routing (encourage / clarify / redirect / next).
+message RouteNextTurnRequest {
+  string session_id = 1;
+  string language_preference = 2;  // "en" | "vi"
+  string current_question_text = 3;
+  string answer_text = 4;  // empty when candidate was silent
+  repeated ConversationTurn conversation_history = 5;
+  string job_description_text = 6;
+  string cv_summary = 7;
+  // Read-only hints (workflow owns caps); not mutated by the AI service.
+  int32 encourage_count = 8;
+  int32 clarify_count = 9;
+  // Consecutive redirect soft-turns on the current main question (workflow-owned).
+  int32 consecutive_redirect_count = 10;
+}
+
+// Response from RouteNextTurn — structured action + spoken reply.
+message RouteNextTurnResponse {
+  string action = 1;       // "encourage" | "clarify" | "redirect" | "next"
+  string spoken_text = 2;  // What the AI says to the candidate
+  string reason = 3;       // Short internal rationale (logging only)
 }

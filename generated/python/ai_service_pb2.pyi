@@ -17,18 +17,20 @@ READY: FlowSignalType
 WAIT: FlowSignalType
 
 class QuestionRequest(_message.Message):
-    __slots__ = ("session_id", "job_description_text", "competencies", "cv_data", "question_index")
+    __slots__ = ("session_id", "job_description_text", "competencies", "cv_data", "question_index", "is_greeting")
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     JOB_DESCRIPTION_TEXT_FIELD_NUMBER: _ClassVar[int]
     COMPETENCIES_FIELD_NUMBER: _ClassVar[int]
     CV_DATA_FIELD_NUMBER: _ClassVar[int]
     QUESTION_INDEX_FIELD_NUMBER: _ClassVar[int]
+    IS_GREETING_FIELD_NUMBER: _ClassVar[int]
     session_id: str
     job_description_text: str
     competencies: _containers.RepeatedScalarFieldContainer[str]
     cv_data: CVData
     question_index: int
-    def __init__(self, session_id: _Optional[str] = ..., job_description_text: _Optional[str] = ..., competencies: _Optional[_Iterable[str]] = ..., cv_data: _Optional[_Union[CVData, _Mapping]] = ..., question_index: _Optional[int] = ...) -> None: ...
+    is_greeting: bool
+    def __init__(self, session_id: _Optional[str] = ..., job_description_text: _Optional[str] = ..., competencies: _Optional[_Iterable[str]] = ..., cv_data: _Optional[_Union[CVData, _Mapping]] = ..., question_index: _Optional[int] = ..., is_greeting: _Optional[bool] = ...) -> None: ...
 
 class CVData(_message.Message):
     __slots__ = ("skills", "experience", "education", "raw_text")
@@ -183,3 +185,43 @@ class SessionSummaryResponse(_message.Message):
     areas_for_improvement: _containers.RepeatedScalarFieldContainer[str]
     recommendations: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, session_id: _Optional[str] = ..., overall_score: _Optional[float] = ..., performance_rating: _Optional[str] = ..., summary_text: _Optional[str] = ..., strengths: _Optional[_Iterable[str]] = ..., areas_for_improvement: _Optional[_Iterable[str]] = ..., recommendations: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class ConversationTurn(_message.Message):
+    __slots__ = ("role", "text")
+    ROLE_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    role: str
+    text: str
+    def __init__(self, role: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
+
+class RouteNextTurnRequest(_message.Message):
+    __slots__ = ("session_id", "language_preference", "current_question_text", "answer_text", "conversation_history", "job_description_text", "cv_summary", "encourage_count", "clarify_count")
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    LANGUAGE_PREFERENCE_FIELD_NUMBER: _ClassVar[int]
+    CURRENT_QUESTION_TEXT_FIELD_NUMBER: _ClassVar[int]
+    ANSWER_TEXT_FIELD_NUMBER: _ClassVar[int]
+    CONVERSATION_HISTORY_FIELD_NUMBER: _ClassVar[int]
+    JOB_DESCRIPTION_TEXT_FIELD_NUMBER: _ClassVar[int]
+    CV_SUMMARY_FIELD_NUMBER: _ClassVar[int]
+    ENCOURAGE_COUNT_FIELD_NUMBER: _ClassVar[int]
+    CLARIFY_COUNT_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    language_preference: str
+    current_question_text: str
+    answer_text: str
+    conversation_history: _containers.RepeatedCompositeFieldContainer[ConversationTurn]
+    job_description_text: str
+    cv_summary: str
+    encourage_count: int
+    clarify_count: int
+    def __init__(self, session_id: _Optional[str] = ..., language_preference: _Optional[str] = ..., current_question_text: _Optional[str] = ..., answer_text: _Optional[str] = ..., conversation_history: _Optional[_Iterable[_Union[ConversationTurn, _Mapping]]] = ..., job_description_text: _Optional[str] = ..., cv_summary: _Optional[str] = ..., encourage_count: _Optional[int] = ..., clarify_count: _Optional[int] = ...) -> None: ...
+
+class RouteNextTurnResponse(_message.Message):
+    __slots__ = ("action", "spoken_text", "reason")
+    ACTION_FIELD_NUMBER: _ClassVar[int]
+    SPOKEN_TEXT_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    action: str
+    spoken_text: str
+    reason: str
+    def __init__(self, action: _Optional[str] = ..., spoken_text: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...

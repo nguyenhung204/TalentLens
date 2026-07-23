@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x16workflow_service.proto\x12\x10workflow_service\"/\n\x11\x43onversationEntry\x12\x0c\n\x04role\x18\x01 \x01(\t\x12\x0c\n\x04text\x18\x02 \x01(\t\"\x85\x01\n\x13WorkflowInitRequest\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12\x0f\n\x07user_id\x18\x02 \x01(\t\x12\r\n\x05jd_id\x18\x03 \x01(\t\x12\r\n\x05\x63v_id\x18\x04 \x01(\t\x12\x1b\n\x13language_preference\x18\x05 \x01(\t\x12\x0e\n\x06has_cv\x18\x06 \x01(\x08\";\n\x14WorkflowInitResponse\x12\x13\n\x0bworkflow_id\x18\x01 \x01(\t\x12\x0e\n\x06status\x18\x02 \x01(\t\"k\n\x10\x41nswerSubmission\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12\x13\n\x0bquestion_id\x18\x02 \x01(\t\x12\x13\n\x0b\x61nswer_text\x18\x03 \x01(\t\x12\x19\n\x11\x61nswer_audio_path\x18\x04 \x01(\t\"B\n\x15\x41nswerAcknowledgement\x12\x14\n\x0c\x61\x63knowledged\x18\x01 \x01(\x08\x12\x13\n\x0bnext_action\x18\x02 \x01(\t\"n\n\x0e\x41nalyticsQuery\x12\x14\n\x0cperiod_start\x18\x01 \x01(\t\x12\x12\n\nperiod_end\x18\x02 \x01(\t\x12\x32\n\x0bgranularity\x18\x03 \x01(\x0e\x32\x1d.workflow_service.Granularity\"x\n\x11\x41nalyticsResponse\x12\x16\n\x0etotal_sessions\x18\x01 \x01(\x03\x12\x1a\n\x12\x63ompleted_sessions\x18\x02 \x01(\x03\x12\x18\n\x10\x61verage_duration\x18\x03 \x01(\x01\x12\x15\n\raverage_score\x18\x04 \x01(\x01\"R\n\x15WorkflowStatusRequest\x12\x15\n\x0bworkflow_id\x18\x01 \x01(\tH\x00\x12\x14\n\nsession_id\x18\x02 \x01(\tH\x00\x42\x0c\n\nidentifier\"\x80\x01\n\x16WorkflowStatusResponse\x12\x13\n\x0bworkflow_id\x18\x01 \x01(\t\x12\x12\n\nsession_id\x18\x02 \x01(\t\x12\x0e\n\x06status\x18\x03 \x01(\t\x12\x15\n\rcurrent_phase\x18\x04 \x01(\t\x12\x16\n\x0equestion_index\x18\x05 \x01(\x05*N\n\x0bGranularity\x12\x1b\n\x17GRANULARITY_UNSPECIFIED\x10\x00\x12\t\n\x05\x44\x41ILY\x10\x01\x12\n\n\x06WEEKLY\x10\x02\x12\x0b\n\x07MONTHLY\x10\x03\x32\x90\x03\n\x0fWorkflowService\x12\x61\n\x10InitiateWorkflow\x12%.workflow_service.WorkflowInitRequest\x1a&.workflow_service.WorkflowInitResponse\x12[\n\x0cSubmitAnswer\x12\".workflow_service.AnswerSubmission\x1a\'.workflow_service.AnswerAcknowledgement\x12U\n\x0cGetAnalytics\x12 .workflow_service.AnalyticsQuery\x1a#.workflow_service.AnalyticsResponse\x12\x66\n\x11GetWorkflowStatus\x12\'.workflow_service.WorkflowStatusRequest\x1a(.workflow_service.WorkflowStatusResponseB#Z!github.com/ai-interview/generatedb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x16workflow_service.proto\x12\x10workflow_service\"/\n\x11\x43onversationEntry\x12\x0c\n\x04role\x18\x01 \x01(\t\x12\x0c\n\x04text\x18\x02 \x01(\t\"\x85\x01\n\x13WorkflowInitRequest\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12\x0f\n\x07user_id\x18\x02 \x01(\t\x12\r\n\x05jd_id\x18\x03 \x01(\t\x12\r\n\x05\x63v_id\x18\x04 \x01(\t\x12\x1b\n\x13language_preference\x18\x05 \x01(\t\x12\x0e\n\x06has_cv\x18\x06 \x01(\x08\";\n\x14WorkflowInitResponse\x12\x13\n\x0bworkflow_id\x18\x01 \x01(\t\x12\x0e\n\x06status\x18\x02 \x01(\t\"k\n\x10\x41nswerSubmission\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12\x13\n\x0bquestion_id\x18\x02 \x01(\t\x12\x13\n\x0b\x61nswer_text\x18\x03 \x01(\t\x12\x19\n\x11\x61nswer_audio_path\x18\x04 \x01(\t\"B\n\x15\x41nswerAcknowledgement\x12\x14\n\x0c\x61\x63knowledged\x18\x01 \x01(\x08\x12\x13\n\x0bnext_action\x18\x02 \x01(\t\"?\n\x15\x43\x61ndidateEventRequest\x12\x12\n\nsession_id\x18\x01 \x01(\t\x12\x12\n\nevent_type\x18\x02 \x01(\t\")\n\x11\x43\x61ndidateEventAck\x12\x14\n\x0c\x61\x63knowledged\x18\x01 \x01(\x08\"n\n\x0e\x41nalyticsQuery\x12\x14\n\x0cperiod_start\x18\x01 \x01(\t\x12\x12\n\nperiod_end\x18\x02 \x01(\t\x12\x32\n\x0bgranularity\x18\x03 \x01(\x0e\x32\x1d.workflow_service.Granularity\"x\n\x11\x41nalyticsResponse\x12\x16\n\x0etotal_sessions\x18\x01 \x01(\x03\x12\x1a\n\x12\x63ompleted_sessions\x18\x02 \x01(\x03\x12\x18\n\x10\x61verage_duration\x18\x03 \x01(\x01\x12\x15\n\raverage_score\x18\x04 \x01(\x01\"R\n\x15WorkflowStatusRequest\x12\x15\n\x0bworkflow_id\x18\x01 \x01(\tH\x00\x12\x14\n\nsession_id\x18\x02 \x01(\tH\x00\x42\x0c\n\nidentifier\"\x80\x01\n\x16WorkflowStatusResponse\x12\x13\n\x0bworkflow_id\x18\x01 \x01(\t\x12\x12\n\nsession_id\x18\x02 \x01(\t\x12\x0e\n\x06status\x18\x03 \x01(\t\x12\x15\n\rcurrent_phase\x18\x04 \x01(\t\x12\x16\n\x0equestion_index\x18\x05 \x01(\x05*N\n\x0bGranularity\x12\x1b\n\x17GRANULARITY_UNSPECIFIED\x10\x00\x12\t\n\x05\x44\x41ILY\x10\x01\x12\n\n\x06WEEKLY\x10\x02\x12\x0b\n\x07MONTHLY\x10\x03\x32\xf6\x03\n\x0fWorkflowService\x12\x61\n\x10InitiateWorkflow\x12%.workflow_service.WorkflowInitRequest\x1a&.workflow_service.WorkflowInitResponse\x12[\n\x0cSubmitAnswer\x12\".workflow_service.AnswerSubmission\x1a\'.workflow_service.AnswerAcknowledgement\x12\x64\n\x14NotifyCandidateEvent\x12\'.workflow_service.CandidateEventRequest\x1a#.workflow_service.CandidateEventAck\x12U\n\x0cGetAnalytics\x12 .workflow_service.AnalyticsQuery\x1a#.workflow_service.AnalyticsResponse\x12\x66\n\x11GetWorkflowStatus\x12\'.workflow_service.WorkflowStatusRequest\x1a(.workflow_service.WorkflowStatusResponseB#Z!github.com/ai-interview/generatedb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -32,8 +32,8 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'workflow_service_pb2', _glo
 if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
   _globals['DESCRIPTOR']._serialized_options = b'Z!github.com/ai-interview/generated'
-  _globals['_GRANULARITY']._serialized_start=916
-  _globals['_GRANULARITY']._serialized_end=994
+  _globals['_GRANULARITY']._serialized_start=1024
+  _globals['_GRANULARITY']._serialized_end=1102
   _globals['_CONVERSATIONENTRY']._serialized_start=44
   _globals['_CONVERSATIONENTRY']._serialized_end=91
   _globals['_WORKFLOWINITREQUEST']._serialized_start=94
@@ -44,14 +44,18 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_ANSWERSUBMISSION']._serialized_end=397
   _globals['_ANSWERACKNOWLEDGEMENT']._serialized_start=399
   _globals['_ANSWERACKNOWLEDGEMENT']._serialized_end=465
-  _globals['_ANALYTICSQUERY']._serialized_start=467
-  _globals['_ANALYTICSQUERY']._serialized_end=577
-  _globals['_ANALYTICSRESPONSE']._serialized_start=579
-  _globals['_ANALYTICSRESPONSE']._serialized_end=699
-  _globals['_WORKFLOWSTATUSREQUEST']._serialized_start=701
-  _globals['_WORKFLOWSTATUSREQUEST']._serialized_end=783
-  _globals['_WORKFLOWSTATUSRESPONSE']._serialized_start=786
-  _globals['_WORKFLOWSTATUSRESPONSE']._serialized_end=914
-  _globals['_WORKFLOWSERVICE']._serialized_start=997
-  _globals['_WORKFLOWSERVICE']._serialized_end=1397
+  _globals['_CANDIDATEEVENTREQUEST']._serialized_start=467
+  _globals['_CANDIDATEEVENTREQUEST']._serialized_end=530
+  _globals['_CANDIDATEEVENTACK']._serialized_start=532
+  _globals['_CANDIDATEEVENTACK']._serialized_end=573
+  _globals['_ANALYTICSQUERY']._serialized_start=575
+  _globals['_ANALYTICSQUERY']._serialized_end=685
+  _globals['_ANALYTICSRESPONSE']._serialized_start=687
+  _globals['_ANALYTICSRESPONSE']._serialized_end=807
+  _globals['_WORKFLOWSTATUSREQUEST']._serialized_start=809
+  _globals['_WORKFLOWSTATUSREQUEST']._serialized_end=891
+  _globals['_WORKFLOWSTATUSRESPONSE']._serialized_start=894
+  _globals['_WORKFLOWSTATUSRESPONSE']._serialized_end=1022
+  _globals['_WORKFLOWSERVICE']._serialized_start=1105
+  _globals['_WORKFLOWSERVICE']._serialized_end=1607
 # @@protoc_insertion_point(module_scope)

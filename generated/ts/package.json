@@ -1,15 +1,11 @@
 {
   "name": "ts",
   "version": "1.0.0",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "description": "",
+  "private": true,
   "dependencies": {
-    "@grpc/grpc-js": "^1.14.4"
+    "@bufbuild/protobuf": "2.12.0",
+    "@grpc/grpc-js": "^1.14.4",
+    "@nestjs/microservices": "^11.0.1",
+    "rxjs": "^7.8.1"
   }
 }

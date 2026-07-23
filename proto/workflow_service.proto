@@ -13,6 +13,9 @@ service WorkflowService {
   // Submits a candidate's answer for evaluation within the active workflow.
   rpc SubmitAnswer(AnswerSubmission) returns (AnswerAcknowledgement);
 
+  // Notifies the workflow of a candidate lifecycle event (joined room / ready to start).
+  rpc NotifyCandidateEvent(CandidateEventRequest) returns (CandidateEventAck);
+
   // Retrieves aggregated analytics data for a specified time range.
   rpc GetAnalytics(AnalyticsQuery) returns (AnalyticsResponse);
 
@@ -54,6 +57,17 @@ message AnswerSubmission {
 message AnswerAcknowledgement {
   bool acknowledged = 1;
   string next_action = 2;  // e.g., "next_question", "evaluation", "summary"
+}
+
+// Candidate lifecycle event for greeting / ready-gate coordination.
+message CandidateEventRequest {
+  string session_id = 1;
+  string event_type = 2;  // "joined" or "ready"
+}
+
+// Acknowledgement of candidate event signal delivery.
+message CandidateEventAck {
+  bool acknowledged = 1;
 }
 
 // Query for analytics data within a time range.

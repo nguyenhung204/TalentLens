@@ -61,6 +61,11 @@ class AIServiceStub:
                 request_serializer=ai__service__pb2.SessionSummaryRequest.SerializeToString,
                 response_deserializer=ai__service__pb2.SessionSummaryResponse.FromString,
                 _registered_method=True)
+        self.RouteNextTurn = channel.unary_unary(
+                '/ai_service.AIService/RouteNextTurn',
+                request_serializer=ai__service__pb2.RouteNextTurnRequest.SerializeToString,
+                response_deserializer=ai__service__pb2.RouteNextTurnResponse.FromString,
+                _registered_method=True)
 
 
 class AIServiceServicer:
@@ -104,6 +109,14 @@ class AIServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def RouteNextTurn(self, request, context):
+        """Live interviewer router: decide encourage | clarify | next from answer context.
+        Does NOT score; returns a spoken reply in the campaign language.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_AIServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -131,6 +144,11 @@ def add_AIServiceServicer_to_server(servicer, server):
                     servicer.GenerateSessionSummary,
                     request_deserializer=ai__service__pb2.SessionSummaryRequest.FromString,
                     response_serializer=ai__service__pb2.SessionSummaryResponse.SerializeToString,
+            ),
+            'RouteNextTurn': grpc.unary_unary_rpc_method_handler(
+                    servicer.RouteNextTurn,
+                    request_deserializer=ai__service__pb2.RouteNextTurnRequest.FromString,
+                    response_serializer=ai__service__pb2.RouteNextTurnResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -270,6 +288,33 @@ class AIService:
             '/ai_service.AIService/GenerateSessionSummary',
             ai__service__pb2.SessionSummaryRequest.SerializeToString,
             ai__service__pb2.SessionSummaryResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RouteNextTurn(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ai_service.AIService/RouteNextTurn',
+            ai__service__pb2.RouteNextTurnRequest.SerializeToString,
+            ai__service__pb2.RouteNextTurnResponse.FromString,
             options,
             channel_credentials,
             insecure,

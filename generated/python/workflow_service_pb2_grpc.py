@@ -46,6 +46,11 @@ class WorkflowServiceStub:
                 request_serializer=workflow__service__pb2.AnswerSubmission.SerializeToString,
                 response_deserializer=workflow__service__pb2.AnswerAcknowledgement.FromString,
                 _registered_method=True)
+        self.NotifyCandidateEvent = channel.unary_unary(
+                '/workflow_service.WorkflowService/NotifyCandidateEvent',
+                request_serializer=workflow__service__pb2.CandidateEventRequest.SerializeToString,
+                response_deserializer=workflow__service__pb2.CandidateEventAck.FromString,
+                _registered_method=True)
         self.GetAnalytics = channel.unary_unary(
                 '/workflow_service.WorkflowService/GetAnalytics',
                 request_serializer=workflow__service__pb2.AnalyticsQuery.SerializeToString,
@@ -77,6 +82,13 @@ class WorkflowServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def NotifyCandidateEvent(self, request, context):
+        """Notifies the workflow of a candidate lifecycle event (joined room / ready to start).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def GetAnalytics(self, request, context):
         """Retrieves aggregated analytics data for a specified time range.
         """
@@ -103,6 +115,11 @@ def add_WorkflowServiceServicer_to_server(servicer, server):
                     servicer.SubmitAnswer,
                     request_deserializer=workflow__service__pb2.AnswerSubmission.FromString,
                     response_serializer=workflow__service__pb2.AnswerAcknowledgement.SerializeToString,
+            ),
+            'NotifyCandidateEvent': grpc.unary_unary_rpc_method_handler(
+                    servicer.NotifyCandidateEvent,
+                    request_deserializer=workflow__service__pb2.CandidateEventRequest.FromString,
+                    response_serializer=workflow__service__pb2.CandidateEventAck.SerializeToString,
             ),
             'GetAnalytics': grpc.unary_unary_rpc_method_handler(
                     servicer.GetAnalytics,
@@ -171,6 +188,33 @@ class WorkflowService:
             '/workflow_service.WorkflowService/SubmitAnswer',
             workflow__service__pb2.AnswerSubmission.SerializeToString,
             workflow__service__pb2.AnswerAcknowledgement.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def NotifyCandidateEvent(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/workflow_service.WorkflowService/NotifyCandidateEvent',
+            workflow__service__pb2.CandidateEventRequest.SerializeToString,
+            workflow__service__pb2.CandidateEventAck.FromString,
             options,
             channel_credentials,
             insecure,

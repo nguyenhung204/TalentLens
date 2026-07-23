@@ -19,10 +19,11 @@ import (
 const _ = grpc.SupportPackageIsVersion7
 
 const (
-	WorkflowService_InitiateWorkflow_FullMethodName  = "/workflow_service.WorkflowService/InitiateWorkflow"
-	WorkflowService_SubmitAnswer_FullMethodName      = "/workflow_service.WorkflowService/SubmitAnswer"
-	WorkflowService_GetAnalytics_FullMethodName      = "/workflow_service.WorkflowService/GetAnalytics"
-	WorkflowService_GetWorkflowStatus_FullMethodName = "/workflow_service.WorkflowService/GetWorkflowStatus"
+	WorkflowService_InitiateWorkflow_FullMethodName     = "/workflow_service.WorkflowService/InitiateWorkflow"
+	WorkflowService_SubmitAnswer_FullMethodName         = "/workflow_service.WorkflowService/SubmitAnswer"
+	WorkflowService_NotifyCandidateEvent_FullMethodName = "/workflow_service.WorkflowService/NotifyCandidateEvent"
+	WorkflowService_GetAnalytics_FullMethodName         = "/workflow_service.WorkflowService/GetAnalytics"
+	WorkflowService_GetWorkflowStatus_FullMethodName    = "/workflow_service.WorkflowService/GetWorkflowStatus"
 )
 
 // WorkflowServiceClient is the client API for WorkflowService service.
@@ -33,6 +34,8 @@ type WorkflowServiceClient interface {
 	InitiateWorkflow(ctx context.Context, in *WorkflowInitRequest, opts ...grpc.CallOption) (*WorkflowInitResponse, error)
 	// Submits a candidate's answer for evaluation within the active workflow.
 	SubmitAnswer(ctx context.Context, in *AnswerSubmission, opts ...grpc.CallOption) (*AnswerAcknowledgement, error)
+	// Notifies the workflow of a candidate lifecycle event (joined room / ready to start).
+	NotifyCandidateEvent(ctx context.Context, in *CandidateEventRequest, opts ...grpc.CallOption) (*CandidateEventAck, error)
 	// Retrieves aggregated analytics data for a specified time range.
 	GetAnalytics(ctx context.Context, in *AnalyticsQuery, opts ...grpc.CallOption) (*AnalyticsResponse, error)
 	// Gets the current status and phase of a workflow.
@@ -65,6 +68,15 @@ func (c *workflowServiceClient) SubmitAnswer(ctx context.Context, in *AnswerSubm
 	return out, nil
 }
 
+func (c *workflowServiceClient) NotifyCandidateEvent(ctx context.Context, in *CandidateEventRequest, opts ...grpc.CallOption) (*CandidateEventAck, error) {
+	out := new(CandidateEventAck)
+	err := c.cc.Invoke(ctx, WorkflowService_NotifyCandidateEvent_FullMethodName, in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *workflowServiceClient) GetAnalytics(ctx context.Context, in *AnalyticsQuery, opts ...grpc.CallOption) (*AnalyticsResponse, error) {
 	out := new(AnalyticsResponse)
 	err := c.cc.Invoke(ctx, WorkflowService_GetAnalytics_FullMethodName, in, out, opts...)
@@ -91,6 +103,8 @@ type WorkflowServiceServer interface {
 	InitiateWorkflow(context.Context, *WorkflowInitRequest) (*WorkflowInitResponse, error)
 	// Submits a candidate's answer for evaluation within the active workflow.
 	SubmitAnswer(context.Context, *AnswerSubmission) (*AnswerAcknowledgement, error)
+	// Notifies the workflow of a candidate lifecycle event (joined room / ready to start).
+	NotifyCandidateEvent(context.Context, *CandidateEventRequest) (*CandidateEventAck, error)
 	// Retrieves aggregated analytics data for a specified time range.
 	GetAnalytics(context.Context, *AnalyticsQuery) (*AnalyticsResponse, error)
 	// Gets the current status and phase of a workflow.
@@ -107,6 +121,9 @@ func (UnimplementedWorkflowServiceServer) InitiateWorkflow(context.Context, *Wor
 }
 func (UnimplementedWorkflowServiceServer) SubmitAnswer(context.Context, *AnswerSubmission) (*AnswerAcknowledgement, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SubmitAnswer not implemented")
+}
+func (UnimplementedWorkflowServiceServer) NotifyCandidateEvent(context.Context, *CandidateEventRequest) (*CandidateEventAck, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method NotifyCandidateEvent not implemented")
 }
 func (UnimplementedWorkflowServiceServer) GetAnalytics(context.Context, *AnalyticsQuery) (*AnalyticsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetAnalytics not implemented")
@@ -163,6 +180,24 @@ func _WorkflowService_SubmitAnswer_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _WorkflowService_NotifyCandidateEvent_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CandidateEventRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkflowServiceServer).NotifyCandidateEvent(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WorkflowService_NotifyCandidateEvent_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkflowServiceServer).NotifyCandidateEvent(ctx, req.(*CandidateEventRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _WorkflowService_GetAnalytics_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(AnalyticsQuery)
 	if err := dec(in); err != nil {
@@ -213,6 +248,10 @@ var WorkflowService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SubmitAnswer",
 			Handler:    _WorkflowService_SubmitAnswer_Handler,
+		},
+		{
+			MethodName: "NotifyCandidateEvent",
+			Handler:    _WorkflowService_NotifyCandidateEvent_Handler,
 		},
 		{
 			MethodName: "GetAnalytics",

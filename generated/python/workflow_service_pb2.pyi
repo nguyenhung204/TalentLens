@@ -68,6 +68,20 @@ class AnswerAcknowledgement(_message.Message):
     next_action: str
     def __init__(self, acknowledged: _Optional[bool] = ..., next_action: _Optional[str] = ...) -> None: ...
 
+class CandidateEventRequest(_message.Message):
+    __slots__ = ("session_id", "event_type")
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    EVENT_TYPE_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    event_type: str
+    def __init__(self, session_id: _Optional[str] = ..., event_type: _Optional[str] = ...) -> None: ...
+
+class CandidateEventAck(_message.Message):
+    __slots__ = ("acknowledged",)
+    ACKNOWLEDGED_FIELD_NUMBER: _ClassVar[int]
+    acknowledged: bool
+    def __init__(self, acknowledged: _Optional[bool] = ...) -> None: ...
+
 class AnalyticsQuery(_message.Message):
     __slots__ = ("period_start", "period_end", "granularity")
     PERIOD_START_FIELD_NUMBER: _ClassVar[int]
