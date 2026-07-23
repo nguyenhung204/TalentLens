@@ -10,6 +10,7 @@ export interface TranscriptPayload {
 export interface SessionQuestionPayload {
   questionText: string;
   questionId: string;
+  topic?: string;
 }
 
 export interface SessionEvaluationPayload {
@@ -23,6 +24,27 @@ export interface StreamStatusPayload {
 
 export interface StreamDataLossPayload {
   droppedBytes: number;
+}
+
+export interface SessionInterruptedPayload {
+  sessionId: string;
+  status: string;
+  attemptCount: number;
+  maxAttempts: number;
+  attemptsRemaining: number;
+  forfeited: boolean;
+  reasons: string[];
+  questionIndex: number;
+}
+
+export interface SessionResumedPayload {
+  sessionId: string;
+  currentQuestionIndex: number;
+  attemptsRemaining: number;
+}
+
+export interface SessionProcessingPayload {
+  sessionId: string;
 }
 
 export interface AuthenticatedSocket {

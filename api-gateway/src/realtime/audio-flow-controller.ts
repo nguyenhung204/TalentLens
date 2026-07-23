@@ -26,8 +26,10 @@ export interface AudioFlowCallbacks {
   onForward: (chunk: Buffer) => void;
   /** Called when buffer overflow occurs and oldest chunks are dropped. */
   onDataLoss: (droppedBytes: number) => void;
-  /** Called when no audio chunks are received for > 5 seconds. */
+  /** Called when no audio chunks are received for > inactivity timeout. */
   onInactivityDisconnect: () => void;
+  /** Called when audio resumes after an inactivity mark (optional). */
+  onActivityResume?: () => void;
 }
 
 /**
@@ -36,9 +38,11 @@ export interface AudioFlowCallbacks {
 export const MAX_BUFFER_SIZE = 10 * 1024 * 1024;
 
 /**
- * Inactivity timeout in milliseconds (5 seconds).
+ * Inactivity timeout in milliseconds.
+ * Half-duplex pauses the mic during TTS (~few seconds); 5s was too aggressive
+ * and flipped the UI to "Disconnected" mid-interview.
  */
-export const INACTIVITY_TIMEOUT_MS = 5000;
+export const INACTIVITY_TIMEOUT_MS = 45_000;
 
 /**
  * AudioFlowController manages audio buffering and flow control for a single session.
@@ -63,6 +67,8 @@ export class AudioFlowController {
   private currentBufferSize = 0;
   private lastChunkTimestamp: number = 0;
   private inactivityTimer: ReturnType<typeof setTimeout> | null = null;
+  private inactivityPaused = false;
+  private markedInactive = false;
   private readonly logger = new Logger(AudioFlowController.name);
   private disposed = false;
 
@@ -110,6 +116,11 @@ export class AudioFlowController {
 
     const now = Date.now();
     this.lastChunkTimestamp = now;
+    // Mic resumed after intentional TTS pause — clear "Disconnected" UI.
+    if (this.markedInactive) {
+      this.markedInactive = false;
+      this.callbacks.onActivityResume?.();
+    }
     this.resetInactivityTimer();
 
     if (this.state === FlowState.READY) {
@@ -149,7 +160,30 @@ export class AudioFlowController {
     if (this.disposed) {
       return;
     }
+    this.inactivityPaused = false;
+    this.markedInactive = false;
     this.lastChunkTimestamp = Date.now();
+    this.resetInactivityTimer();
+  }
+
+  /**
+   * Pause inactivity detection (e.g. while TTS plays and FE stops MediaRecorder).
+   */
+  pauseInactivityDetection(): void {
+    this.inactivityPaused = true;
+    this.clearInactivityTimer();
+  }
+
+  /**
+   * Resume inactivity detection after an intentional pause.
+   */
+  resumeInactivityDetection(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.inactivityPaused = false;
+    this.lastChunkTimestamp = Date.now();
+    this.markedInactive = false;
     this.resetInactivityTimer();
   }
 
@@ -228,11 +262,15 @@ export class AudioFlowController {
    */
   private resetInactivityTimer(): void {
     this.clearInactivityTimer();
+    if (this.inactivityPaused || this.disposed) {
+      return;
+    }
 
     this.inactivityTimer = setTimeout(() => {
-      if (!this.disposed) {
+      if (!this.disposed && !this.inactivityPaused) {
+        this.markedInactive = true;
         this.logger.warn(
-          `Session ${this.sessionId}: inactivity timeout (>5s since last chunk)`,
+          `Session ${this.sessionId}: inactivity timeout (>${INACTIVITY_TIMEOUT_MS}ms since last chunk)`,
         );
         this.callbacks.onInactivityDisconnect();
       }

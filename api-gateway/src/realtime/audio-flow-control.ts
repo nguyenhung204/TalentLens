@@ -9,7 +9,7 @@
  * The inactivity threshold in milliseconds.
  * If no audio chunk is received within this period, a disconnection notification is triggered.
  */
-export const INACTIVITY_THRESHOLD_MS = 5000;
+export const INACTIVITY_THRESHOLD_MS = 45_000;
 
 /**
  * Maximum audio buffer size in bytes (10MB).

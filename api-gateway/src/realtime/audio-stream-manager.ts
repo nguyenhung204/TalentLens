@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { ClientDuplexStream } from '@grpc/grpc-js';
+import { ClientDuplexStream, ClientReadableStream, Metadata } from '@grpc/grpc-js';
 import { GrpcClientService } from '../grpc-client/grpc-client.service';
 import {
   AudioChunk,
@@ -50,6 +50,11 @@ interface SessionStream {
 export class AudioStreamManager {
   private readonly logger = new Logger(AudioStreamManager.name);
   private readonly activeStreams = new Map<string, SessionStream>();
+  /** In-flight TTS streams per session, so they can be cancelled on barge-in. */
+  private readonly activeTtsStreams = new Map<
+    string,
+    ClientReadableStream<AudioChunk>
+  >();
 
   constructor(private readonly grpcClient: GrpcClientService) {}
 
@@ -60,15 +65,35 @@ export class AudioStreamManager {
   getOrCreateStream(
     sessionId: string,
     callbacks: AudioStreamCallbacks,
+    languagePreference?: string,
+    sttHotwords?: string[],
   ): SessionStream {
     const existing = this.activeStreams.get(sessionId);
     if (existing) {
       return existing;
     }
 
-    this.logger.log(`Creating gRPC audio stream for session ${sessionId}`);
+    this.logger.log(
+      `Creating gRPC audio stream for session ${sessionId}` +
+        (languagePreference ? ` (language: ${languagePreference})` : '') +
+        (sttHotwords?.length ? ` (hotwords: ${sttHotwords.join(',')})` : ''),
+    );
 
-    const stream = this.grpcClient.createAudioStream();
+    // Forward the session language so the STT engine can force the
+    // transcription language instead of auto-detecting per partial.
+    // Hotwords are set once at stream open (stable Whisper initial_prompt).
+    let metadata: Metadata | undefined;
+    if (languagePreference || (sttHotwords && sttHotwords.length > 0)) {
+      metadata = new Metadata();
+      if (languagePreference) {
+        metadata.set('x-language-preference', languagePreference);
+      }
+      if (sttHotwords && sttHotwords.length > 0) {
+        metadata.set('x-stt-hotwords', sttHotwords.slice(0, 12).join(','));
+      }
+    }
+
+    const stream = this.grpcClient.createAudioStream({ metadata });
     const sessionStream: SessionStream = {
       stream,
       sequenceNumber: 0,
@@ -107,8 +132,15 @@ export class AudioStreamManager {
     audioData: Buffer,
     callbacks: AudioStreamCallbacks,
     isFinal = false,
+    languagePreference?: string,
+    sttHotwords?: string[],
   ): void {
-    const sessionStream = this.getOrCreateStream(sessionId, callbacks);
+    const sessionStream = this.getOrCreateStream(
+      sessionId,
+      callbacks,
+      languagePreference,
+      sttHotwords,
+    );
     sessionStream.sequenceNumber += 1;
 
     const chunk: AudioChunk = {
@@ -144,7 +176,12 @@ export class AudioStreamManager {
       `Starting TTS stream for session ${request.sessionId}: "${request.text.substring(0, 50)}..."`,
     );
 
+    // Barge-in safety: never let two TTS streams for the same session talk over
+    // each other. Cancel any previous one before starting a new turn.
+    this.cancelTTS(request.sessionId);
+
     const ttsStream = this.grpcClient.createTTSStream(request);
+    this.activeTtsStreams.set(request.sessionId, ttsStream);
 
     ttsStream.on('data', (chunk: AudioChunk) => {
       callbacks.onTTSAudio(Buffer.from(chunk.data));
@@ -154,13 +191,40 @@ export class AudioStreamManager {
       this.logger.error(
         `TTS stream error for session ${request.sessionId}: ${error.message}`,
       );
+      if (this.activeTtsStreams.get(request.sessionId) === ttsStream) {
+        this.activeTtsStreams.delete(request.sessionId);
+      }
       callbacks.onError(error);
     });
 
     ttsStream.on('end', () => {
       this.logger.debug(`TTS stream completed for session ${request.sessionId}`);
+      if (this.activeTtsStreams.get(request.sessionId) === ttsStream) {
+        this.activeTtsStreams.delete(request.sessionId);
+      }
       callbacks.onEnd();
     });
+  }
+
+  /**
+   * Cancel the in-flight TTS stream for a session (barge-in / interrupt).
+   * No-op if there is no active TTS stream. Returns true if one was cancelled.
+   */
+  cancelTTS(sessionId: string): boolean {
+    const ttsStream = this.activeTtsStreams.get(sessionId);
+    if (!ttsStream) return false;
+    this.logger.log(`Cancelling in-flight TTS stream for session ${sessionId}`);
+    this.activeTtsStreams.delete(sessionId);
+    try {
+      ttsStream.cancel();
+    } catch (error) {
+      this.logger.warn(
+        `Failed to cancel TTS stream for session ${sessionId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+    return true;
   }
 
   /**

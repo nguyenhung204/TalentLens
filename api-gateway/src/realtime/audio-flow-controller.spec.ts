@@ -257,17 +257,17 @@ describe('AudioFlowController', () => {
     });
   });
 
-  describe('inactivity detection (5-second timeout)', () => {
-    it('should emit disconnection notification after 5 seconds of inactivity', () => {
+  describe('inactivity detection (INACTIVITY_TIMEOUT_MS)', () => {
+    it('should emit disconnection notification after inactivity timeout', () => {
       controller.startInactivityDetection();
 
-      // Advance time by 5 seconds
+      // Advance time by full inactivity timeout
       jest.advanceTimersByTime(INACTIVITY_TIMEOUT_MS);
 
       expect(callbacks.onInactivityDisconnect).toHaveBeenCalledTimes(1);
     });
 
-    it('should not emit disconnection before 5 seconds', () => {
+    it('should not emit disconnection before inactivity timeout', () => {
       controller.startInactivityDetection();
 
       jest.advanceTimersByTime(INACTIVITY_TIMEOUT_MS - 1);
@@ -278,18 +278,18 @@ describe('AudioFlowController', () => {
     it('should reset inactivity timer on each chunk received', () => {
       controller.startInactivityDetection();
 
-      // Advance 4 seconds
-      jest.advanceTimersByTime(4000);
+      // Advance just under the timeout
+      jest.advanceTimersByTime(INACTIVITY_TIMEOUT_MS - 1000);
 
       // Receive a chunk - should reset the timer
       controller.handleChunk(Buffer.from('audio'));
 
-      // Advance 4 more seconds (total 8s from start, but only 4s from last chunk)
-      jest.advanceTimersByTime(4000);
+      // Advance again just under the timeout from last chunk
+      jest.advanceTimersByTime(INACTIVITY_TIMEOUT_MS - 1000);
 
       expect(callbacks.onInactivityDisconnect).not.toHaveBeenCalled();
 
-      // Advance 1 more second (5s from last chunk)
+      // Advance past the remaining window since last chunk
       jest.advanceTimersByTime(1000);
 
       expect(callbacks.onInactivityDisconnect).toHaveBeenCalledTimes(1);

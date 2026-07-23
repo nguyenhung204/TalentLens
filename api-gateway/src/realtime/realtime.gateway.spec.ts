@@ -1,6 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { RealtimeGateway } from './realtime.gateway';
 import { JwtService } from '../auth/jwt.service';
+import { InterviewService } from '../interviews/interview.service';
+import { GrpcClientService } from '../grpc-client/grpc-client.service';
 import { AudioStreamManager } from './audio-stream-manager';
 import { FlowState } from './audio-flow-controller';
 import { Server, Socket } from 'socket.io';
@@ -41,6 +43,10 @@ describe('RealtimeGateway', () => {
     destroyAll: jest.fn(),
   };
 
+  const mockInterviewService = {
+    getSession: jest.fn().mockResolvedValue({ language_preference: 'vi' }),
+  };
+
   const createMockSocket = (overrides: Partial<Socket> = {}): Socket => {
     const socket = {
       id: 'test-socket-id',
@@ -77,6 +83,11 @@ describe('RealtimeGateway', () => {
         RealtimeGateway,
         { provide: JwtService, useValue: mockJwtService },
         { provide: AudioStreamManager, useValue: mockAudioStreamManager },
+        { provide: InterviewService, useValue: mockInterviewService },
+        {
+          provide: GrpcClientService,
+          useValue: { callNotifyCandidateEvent: jest.fn().mockResolvedValue({ acknowledged: true }) },
+        },
       ],
     }).compile();
 
@@ -224,6 +235,8 @@ describe('RealtimeGateway', () => {
         'session-1',
         audioData,
         expect.any(Object),
+        false,
+        undefined,
       );
     });
 
@@ -347,32 +360,60 @@ describe('RealtimeGateway', () => {
   });
 
   describe('handleSessionJoin', () => {
-    it('should allow authenticated client to join a session room', () => {
+    it('should allow authenticated client to join a session room', async () => {
       const client = createMockSocket();
       client.data = { userId: 'user-123' };
 
-      gateway.handleSessionJoin(client, { sessionId: 'session-abc' });
+      await gateway.handleSessionJoin(client, { sessionId: 'session-abc' });
 
       expect(client.data.sessionId).toBe('session-abc');
       expect(client.join).toHaveBeenCalledWith('session:session-abc');
     });
 
-    it('should reject unauthenticated client', () => {
+    it('should resolve and store the session language preference', async () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123' };
+      mockInterviewService.getSession.mockResolvedValueOnce({
+        language_preference: 'vi',
+      });
+
+      await gateway.handleSessionJoin(client, { sessionId: 'session-abc' });
+
+      expect(mockInterviewService.getSession).toHaveBeenCalledWith(
+        'session-abc',
+      );
+      expect(client.data.languagePreference).toBe('vi');
+    });
+
+    it('should still join when session lookup fails', async () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123' };
+      mockInterviewService.getSession.mockRejectedValueOnce(
+        new Error('not found'),
+      );
+
+      await gateway.handleSessionJoin(client, { sessionId: 'session-abc' });
+
+      expect(client.data.sessionId).toBe('session-abc');
+      expect(client.data.languagePreference).toBeUndefined();
+    });
+
+    it('should reject unauthenticated client', async () => {
       const client = createMockSocket();
       client.data = {};
 
-      expect(() => {
-        gateway.handleSessionJoin(client, { sessionId: 'session-abc' });
-      }).toThrow('Not authenticated');
+      await expect(
+        gateway.handleSessionJoin(client, { sessionId: 'session-abc' }),
+      ).rejects.toThrow('Not authenticated');
     });
 
-    it('should reject missing session ID', () => {
+    it('should reject missing session ID', async () => {
       const client = createMockSocket();
       client.data = { userId: 'user-123' };
 
-      expect(() => {
-        gateway.handleSessionJoin(client, { sessionId: '' });
-      }).toThrow('Session ID required');
+      await expect(
+        gateway.handleSessionJoin(client, { sessionId: '' }),
+      ).rejects.toThrow('Session ID required');
     });
   });
 

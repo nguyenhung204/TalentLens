@@ -151,11 +151,9 @@ describe('AudioStreamManager', () => {
       manager.getOrCreateStream('session-1', mockCallbacks);
 
       // Simulate AI Service sending a partial transcription
+      // (@grpc/proto-loader returns oneof fields directly on the object)
       mockDuplexStream.emit('data', {
-        result: {
-          $case: 'transcription',
-          transcription: { text: 'Hello wor', isFinal: false },
-        },
+        transcription: { text: 'Hello wor', isFinal: false },
       });
 
       expect(mockCallbacks.onTranscriptPartial).toHaveBeenCalledWith('Hello wor');
@@ -166,10 +164,7 @@ describe('AudioStreamManager', () => {
       manager.getOrCreateStream('session-1', mockCallbacks);
 
       mockDuplexStream.emit('data', {
-        result: {
-          $case: 'transcription',
-          transcription: { text: 'Hello world', isFinal: true },
-        },
+        transcription: { text: 'Hello world', isFinal: true },
       });
 
       expect(mockCallbacks.onTranscriptFinal).toHaveBeenCalledWith('Hello world');
@@ -180,10 +175,7 @@ describe('AudioStreamManager', () => {
       manager.getOrCreateStream('session-1', mockCallbacks);
 
       mockDuplexStream.emit('data', {
-        result: {
-          $case: 'flowControl',
-          flowControl: { signal: FlowSignalType.READY },
-        },
+        flowControl: { signal: FlowSignalType.READY },
       });
 
       expect(mockCallbacks.onFlowControl).toHaveBeenCalledWith(FlowState.READY);
@@ -193,10 +185,7 @@ describe('AudioStreamManager', () => {
       manager.getOrCreateStream('session-1', mockCallbacks);
 
       mockDuplexStream.emit('data', {
-        result: {
-          $case: 'flowControl',
-          flowControl: { signal: FlowSignalType.WAIT },
-        },
+        flowControl: { signal: FlowSignalType.WAIT },
       });
 
       expect(mockCallbacks.onFlowControl).toHaveBeenCalledWith(FlowState.WAIT);
@@ -206,15 +195,12 @@ describe('AudioStreamManager', () => {
       manager.getOrCreateStream('session-1', mockCallbacks);
 
       mockDuplexStream.emit('data', {
-        result: {
-          $case: 'assembly',
-          assembly: {
-            sessionId: 'session-1',
-            questionId: 'q-001',
-            minioPath: 's3://bucket/audio/session-1/q-001.wav',
-            durationMs: 5000,
-            fileSizeBytes: 80000,
-          },
+        assembly: {
+          sessionId: 'session-1',
+          questionId: 'q-001',
+          minioPath: 's3://bucket/audio/session-1/q-001.wav',
+          durationMs: 5000,
+          fileSizeBytes: 80000,
         },
       });
 

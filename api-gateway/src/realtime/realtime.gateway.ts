@@ -9,15 +9,20 @@ import {
   ConnectedSocket,
   WsException,
 } from '@nestjs/websockets';
-import { Logger } from '@nestjs/common';
+import { forwardRef, Inject, Logger } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
 import { JwtService } from '../auth/jwt.service';
+import { InterviewService } from '../interviews/interview.service';
+import { GrpcClientService } from '../grpc-client/grpc-client.service';
 import {
   TranscriptPayload,
   SessionQuestionPayload,
   SessionEvaluationPayload,
   StreamStatusPayload,
   StreamDataLossPayload,
+  SessionInterruptedPayload,
+  SessionResumedPayload,
+  SessionProcessingPayload,
 } from './interfaces';
 import { AudioFlowController, FlowState } from './audio-flow-controller';
 import { AudioStreamManager, AudioStreamCallbacks } from './audio-stream-manager';
@@ -40,9 +45,22 @@ export class RealtimeGateway
   /** Per-session audio flow controllers for buffering and flow control. */
   private readonly flowControllers = new Map<string, AudioFlowController>();
 
+  /**
+   * Last question/greeting emitted per session, so late joiners (socket
+   * reconnect, page reload, joined-gate timeout) can have it replayed
+   * instead of losing it forever.
+   */
+  private readonly lastQuestionBySession = new Map<
+    string,
+    { questionText: string; questionId: string; topic?: string; voiceId: string }
+  >();
+
   constructor(
     private readonly jwtService: JwtService,
     private readonly audioStreamManager: AudioStreamManager,
+    @Inject(forwardRef(() => InterviewService))
+    private readonly interviewService: InterviewService,
+    private readonly grpcClientService: GrpcClientService,
   ) {}
 
   afterInit(): void {
@@ -133,6 +151,8 @@ export class RealtimeGateway
       const controller = this.getOrCreateFlowController(
         sessionId,
         client.data.userId,
+        client.data.languagePreference,
+        client.data.sttHotwords,
       );
       controller.handleChunk(Buffer.isBuffer(data) ? data : Buffer.from(data));
     } else {
@@ -171,8 +191,9 @@ export class RealtimeGateway
     userId: string,
     questionText: string,
     questionId: string,
+    topic?: string,
   ): void {
-    const payload: SessionQuestionPayload = { questionText, questionId };
+    const payload: SessionQuestionPayload = { questionText, questionId, topic };
     this.server.to(`user:${userId}`).emit('session:question', payload);
   }
 
@@ -207,14 +228,49 @@ export class RealtimeGateway
     this.server.to(`user:${userId}`).emit('stream:data_loss', payload);
   }
 
+  /** Notify client that session was interrupted due to proctoring violation. */
+  sendSessionInterrupted(
+    userId: string,
+    payload: SessionInterruptedPayload,
+  ): void {
+    // Stop any in-flight greeting/question TTS so audio does not keep playing
+    // while the candidate sees the "interview paused" modal.
+    if (payload?.sessionId) {
+      this.audioStreamManager.cancelTTS(payload.sessionId);
+    }
+    this.server.to(`user:${userId}`).emit('session:interrupted', payload);
+  }
+
+  /** Notify client that session can resume from checkpoint. */
+  sendSessionResumed(userId: string, payload: SessionResumedPayload): void {
+    this.server.to(`user:${userId}`).emit('session:resumed', payload);
+  }
+
+  /**
+   * Positive heartbeat: the candidate's answer reached the workflow and the
+   * next turn is being generated. Lets the client show "thinking" with
+   * confidence instead of guessing whether the pipeline died.
+   */
+  sendSessionProcessing(userId: string, sessionId: string): void {
+    this.server
+      .to(`user:${userId}`)
+      .emit('session:processing', { sessionId } as SessionProcessingPayload);
+  }
+
+  /** Notify client that interview ended (no realtime evaluation). */
+  sendSessionComplete(userId: string, sessionId: string): void {
+    this.lastQuestionBySession.delete(sessionId);
+    this.server.to(`user:${userId}`).emit('session:complete', { sessionId });
+  }
+
   /**
    * Allow a client to join a specific session room.
    */
   @SubscribeMessage('session:join')
-  handleSessionJoin(
+  async handleSessionJoin(
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { sessionId: string },
-  ): void {
+  ): Promise<void> {
     if (!client.data?.userId) {
       throw new WsException('Not authenticated');
     }
@@ -225,9 +281,199 @@ export class RealtimeGateway
 
     client.data.sessionId = data.sessionId;
     client.join(`session:${data.sessionId}`);
+
+    // Resolve the session's language preference so the STT stream can be
+    // created with a forced transcription language instead of auto-detect.
+    // Hotwords (≤5 JD tech terms) are hydrated once for a stable Whisper prompt.
+    try {
+      const session = await this.interviewService.getSession(data.sessionId);
+      client.data.languagePreference = session?.language_preference;
+      client.data.sttHotwords =
+        await this.interviewService.getSttHotwordsForSession(data.sessionId);
+    } catch {
+      client.data.languagePreference = undefined;
+      client.data.sttHotwords = undefined;
+    }
+
     this.logger.log(
-      `Client ${client.id} joined session ${data.sessionId}`,
+      `Client ${client.id} joined session ${data.sessionId}` +
+        (client.data.languagePreference
+          ? ` (language: ${client.data.languagePreference})`
+          : '') +
+        (Array.isArray(client.data.sttHotwords) && client.data.sttHotwords.length
+          ? ` (hotwords: ${client.data.sttHotwords.join(',')})`
+          : ''),
     );
+  }
+
+  /**
+   * Candidate has pressed Start and unlocked audio — safe to emit greeting/TTS.
+   * Separated from session:join so greeting is not generated before Autoplay unlock.
+   */
+  @SubscribeMessage('session:joined')
+  async handleSessionJoined(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { sessionId?: string },
+  ): Promise<void> {
+    if (!client.data?.userId) {
+      throw new WsException('Not authenticated');
+    }
+
+    const sessionId = data?.sessionId ?? client.data.sessionId;
+    if (!sessionId) {
+      throw new WsException('Session ID required');
+    }
+
+    try {
+      await this.grpcClientService.callNotifyCandidateEvent({
+        sessionId,
+        eventType: 'joined',
+      });
+      this.logger.log(
+        `Client ${client.id} signaled joined (ready for greeting) for session ${sessionId}`,
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `Failed to notify candidate joined for session ${sessionId}: ${message}`,
+      );
+      // The workflow is gone (completed, timed out, or errored) — no greeting
+      // or question will ever arrive. Tell the client instead of leaving it
+      // in a listening state forever.
+      if (/already completed|not found/i.test(message)) {
+        client.emit('session:complete', { sessionId });
+        return;
+      }
+    }
+
+    // Replay the pending question/greeting if it was emitted before this
+    // client was connected (e.g. joined-gate timeout or socket reconnect).
+    const pending = this.lastQuestionBySession.get(sessionId);
+    if (pending) {
+      const userId = client.data.userId as string;
+      this.logger.log(
+        `Replaying pending question ${pending.questionId} (topic=${pending.topic ?? 'n/a'}) to session ${sessionId}`,
+      );
+      this.sendSessionQuestion(
+        userId,
+        pending.questionText,
+        pending.questionId,
+        pending.topic,
+      );
+      try {
+        this.requestTTS(userId, sessionId, pending.questionText, pending.voiceId);
+      } catch (error) {
+        this.logger.warn(
+          `Replay TTS failed for session ${sessionId}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+  }
+
+  /**
+   * Remember the latest question/greeting for a session so it can be
+   * replayed to clients that join after it was emitted.
+   */
+  cacheSessionQuestion(
+    sessionId: string,
+    entry: { questionText: string; questionId: string; topic?: string; voiceId: string },
+  ): void {
+    this.lastQuestionBySession.set(sessionId, entry);
+  }
+
+  /**
+   * Candidate confirmed they are ready to begin after the greeting turn.
+   */
+  @SubscribeMessage('session:ready')
+  async handleSessionReady(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { sessionId?: string },
+  ): Promise<void> {
+    if (!client.data?.userId) {
+      throw new WsException('Not authenticated');
+    }
+
+    const sessionId = data?.sessionId ?? client.data.sessionId;
+    if (!sessionId) {
+      throw new WsException('Session ID required');
+    }
+
+    // Barge-in: candidate pressed "I'm ready" — stop the greeting TTS so late
+    // chunks don't keep playing under the first question.
+    this.audioStreamManager.cancelTTS(sessionId);
+
+    try {
+      await this.grpcClientService.callNotifyCandidateEvent({
+        sessionId,
+        eventType: 'ready',
+      });
+      this.logger.log(
+        `Client ${client.id} signaled ready for session ${sessionId}`,
+      );
+    } catch (error) {
+      this.logger.error(
+        `Failed to notify candidate ready for session ${sessionId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      throw new WsException('Failed to signal ready');
+    }
+  }
+
+  /**
+   * Candidate silence timeout — forward empty answer so the workflow can
+   * RouteNextTurn (encourage / clarify / next) without a transcript.
+   *
+   * sessionId MUST come from authenticated socket join (client.data), never
+   * from the client payload (IDOR prevention).
+   */
+  @SubscribeMessage('session:no_answer')
+  async handleSessionNoAnswer(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { questionId?: string; questionIndex?: number },
+  ): Promise<void> {
+    const userId = client.data?.userId as string | undefined;
+    if (!userId) {
+      throw new WsException('Not authenticated');
+    }
+
+    const sessionId = client.data.sessionId as string | undefined;
+    if (!sessionId) {
+      throw new WsException('Must join a session before signaling no_answer');
+    }
+
+    const questionId = data?.questionId;
+    if (!questionId) {
+      throw new WsException('questionId required');
+    }
+
+    try {
+      const session = await this.interviewService.getSession(sessionId);
+      if (session.user_id !== userId) {
+        throw new WsException('Forbidden');
+      }
+
+      await this.grpcClientService.callSubmitAnswer({
+        sessionId,
+        questionId,
+        answerText: '',
+        answerAudioPath: '',
+      });
+      this.logger.log(
+        `Client ${client.id} signaled no_answer for session ${sessionId} question ${questionId}`,
+      );
+    } catch (error) {
+      if (error instanceof WsException) {
+        throw error;
+      }
+      this.logger.warn(
+        `Failed to forward no_answer for session ${sessionId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   /**
@@ -265,6 +511,8 @@ export class RealtimeGateway
   private getOrCreateFlowController(
     sessionId: string,
     userId: string,
+    languagePreference?: string,
+    sttHotwords?: string[],
   ): AudioFlowController {
     let controller = this.flowControllers.get(sessionId);
     if (!controller) {
@@ -277,6 +525,9 @@ export class RealtimeGateway
             sessionId,
             chunk,
             callbacks,
+            false,
+            languagePreference,
+            sttHotwords,
           );
         },
         onDataLoss: (droppedBytes: number) => {
@@ -284,6 +535,9 @@ export class RealtimeGateway
         },
         onInactivityDisconnect: () => {
           this.sendStreamStatus(userId, 'disconnected');
+        },
+        onActivityResume: () => {
+          this.sendStreamStatus(userId, 'connected');
         },
       });
       controller.startInactivityDetection();
@@ -348,17 +602,35 @@ export class RealtimeGateway
       sessionId,
     };
 
+    // FE pauses MediaRecorder during TTS — do not treat that gap as disconnect.
+    const controller = this.flowControllers.get(sessionId);
+    controller?.pauseInactivityDetection();
+
+    const ttsStartedAt = Date.now();
+    let firstChunkLogged = false;
+
     this.audioStreamManager.generateTTS(ttsRequest, {
       onTTSAudio: (audioData: Buffer) => {
+        if (!firstChunkLogged) {
+          firstChunkLogged = true;
+          this.logger.log(
+            `[slo] tts_first_byte session=${sessionId} ms=${Date.now() - ttsStartedAt} ` +
+              `chars=${text.length}`,
+          );
+        }
         this.sendAudioResponse(userId, audioData);
       },
       onError: (error: Error) => {
         this.logger.error(
           `TTS error for session ${sessionId}: ${error.message}`,
         );
+        this.flowControllers.get(sessionId)?.resumeInactivityDetection();
+        this.sendStreamStatus(userId, 'connected');
       },
       onEnd: () => {
         this.logger.debug(`TTS completed for session ${sessionId}`);
+        this.flowControllers.get(sessionId)?.resumeInactivityDetection();
+        this.sendStreamStatus(userId, 'connected');
       },
     });
   }
