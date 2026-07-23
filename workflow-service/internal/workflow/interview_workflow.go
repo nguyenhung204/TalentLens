@@ -32,8 +32,10 @@ package workflow
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
+	"go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 )
@@ -46,6 +48,18 @@ const (
 	// CommandSignalName is the signal name for workflow commands (skip, end).
 	CommandSignalName = "workflow_command"
 
+	// MediaReadySignalName is sent when client finalizes media manifest.
+	MediaReadySignalName = "media_ready"
+
+	// CandidateEventSignalName is sent when the candidate joins the room or is ready.
+	CandidateEventSignalName = "candidate_event"
+
+	// CandidateJoinedTimeout is how long greeting waits for the candidate to join the room.
+	CandidateJoinedTimeout = 2 * time.Minute
+
+	// CandidateReadyTimeout is how long greeting waits for the candidate to click ready.
+	CandidateReadyTimeout = 5 * time.Minute
+
 	// DefaultSessionTimeout is the default maximum duration of an interview session.
 	DefaultSessionTimeout = 30 * time.Minute
 
@@ -57,12 +71,13 @@ const (
 type InterviewPhase string
 
 const (
-	PhaseGreeting    InterviewPhase = "greeting"
-	PhaseQuestioning InterviewPhase = "questioning"
-	PhaseEvaluation  InterviewPhase = "evaluation"
-	PhaseSummary     InterviewPhase = "summary"
-	PhaseError       InterviewPhase = "error"
-	PhaseCompleted   InterviewPhase = "completed"
+	PhaseGreeting       InterviewPhase = "greeting"
+	PhaseQuestioning    InterviewPhase = "questioning"
+	PhaseEvaluation     InterviewPhase = "evaluation"
+	PhaseAwaitingMedia  InterviewPhase = "awaiting_media"
+	PhaseSummary        InterviewPhase = "summary"
+	PhaseError          InterviewPhase = "error"
+	PhaseCompleted      InterviewPhase = "completed"
 )
 
 // WorkflowInput contains the input parameters for starting an interview workflow.
@@ -108,6 +123,12 @@ type WorkflowState struct {
 	HasCV               bool                `json:"hasCv"`
 	CurrentSubPhase     string              `json:"currentSubPhase"` // "cv_discovery", "warm_up", "structured"
 	ConversationHistory []ConversationEntry `json:"conversationHistory"`
+	PendingAnswers      []PendingAnswer     `json:"pendingAnswers"`
+
+	// Soft-turn caps (mutated only in the workflow; activity receives read-only hints).
+	EncourageCount       int `json:"encourageCount"`
+	ClarifyCount         int `json:"clarifyCount"`
+	ConsecutiveRedirects int `json:"consecutiveRedirects"`
 }
 
 // QuestionRecord stores a generated question within the workflow state.
@@ -115,6 +136,7 @@ type QuestionRecord struct {
 	QuestionID      string    `json:"questionId"`
 	QuestionText    string    `json:"questionText"`
 	Text            string    `json:"text"` // Alias for QuestionText (used by state machine tests)
+	AnswerText      string    `json:"answerText,omitempty"`
 	Topic           string    `json:"topic"`
 	DifficultyLevel string    `json:"difficultyLevel"`
 	GeneratedAt     time.Time `json:"generatedAt"`
@@ -143,6 +165,26 @@ type SubmitAnswerSignal struct {
 // CommandSignal represents a workflow command signal (skip, end).
 type CommandSignal struct {
 	Command string `json:"command"` // "skip" or "end"
+}
+
+// MediaReadySignal indicates client finalized camera/screen uploads.
+type MediaReadySignal struct {
+	Revision int `json:"revision"`
+}
+
+// CandidateEventSignal is sent when the candidate joins the interview room
+// or confirms they are ready to begin after the greeting.
+type CandidateEventSignal struct {
+	EventType string `json:"eventType"` // "joined" or "ready"
+}
+
+// PendingAnswer stores an answer awaiting deferred batch evaluation.
+type PendingAnswer struct {
+	QuestionID      string `json:"questionId"`
+	QuestionText    string `json:"questionText"`
+	AnswerText      string `json:"answerText"`
+	AnswerAudioPath string `json:"answerAudioPath,omitempty"`
+	QuestionIndex   int    `json:"questionIndex"`
 }
 
 // WorkflowResult is the output of a completed interview workflow.
@@ -239,25 +281,45 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 
 	// Activity options with retry policy: 3 retries, exponential backoff
 	activityOpts := workflow.ActivityOptions{
-		StartToCloseTimeout: 30 * time.Second,
+		StartToCloseTimeout: 45 * time.Second,
 		RetryPolicy:         defaultRetryPolicy(),
 	}
 	actCtx := workflow.WithActivityOptions(ctx, activityOpts)
 
+	// Offline scoring/summary — tolerate slower LLM without failing the session.
+	evalOpts := workflow.ActivityOptions{
+		StartToCloseTimeout: 120 * time.Second,
+		RetryPolicy:         defaultRetryPolicy(),
+	}
+	evalCtx := workflow.WithActivityOptions(ctx, evalOpts)
+
 	// Set up signal channels
 	answerCh := workflow.GetSignalChannel(ctx, SubmitAnswerSignalName)
 	commandCh := workflow.GetSignalChannel(ctx, CommandSignalName)
+	mediaReadyCh := workflow.GetSignalChannel(ctx, MediaReadySignalName)
+	candidateEventCh := workflow.GetSignalChannel(ctx, CandidateEventSignalName)
 
 	// Set up session timeout using workflow.NewTimer (integrates directly with selectors).
 	// This replaces the workflow.Go+Sleep pattern to avoid coroutine blocking issues.
 	timerCtx, cancelTimer := workflow.WithCancel(ctx)
 	sessionTimer := workflow.NewTimer(timerCtx, sessionTimeout)
 
+	emitQOpts := workflow.ActivityOptions{
+		StartToCloseTimeout: 10 * time.Second,
+		RetryPolicy: &temporal.RetryPolicy{
+			MaximumAttempts: 3,
+		},
+	}
+	emitQCtx := workflow.WithActivityOptions(ctx, emitQOpts)
+
 	// --- PHASE: Greeting ---
 	logger.Info("Entering greeting phase", "sessionId", state.SessionID)
 
-	// Execute greeting activity (generates initial greeting/question)
-	var firstQuestion QuestionRecord
+	// Wait until the candidate has joined the interview room (WebSocket session:join).
+	// Without this gate, greeting/TTS can be emitted into the void before the client connects.
+	waitForCandidateEvent(ctx, candidateEventCh, "joined", CandidateJoinedTimeout, logger, state.SessionID)
+
+	var greeting QuestionRecord
 	err := workflow.ExecuteActivity(actCtx, GenerateQuestionActivityName, GenerateQuestionInput{
 		SessionID:           state.SessionID,
 		JDID:                state.JDID,
@@ -267,7 +329,8 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 		InterviewPhase:      state.CurrentSubPhase,
 		ConversationHistory: state.ConversationHistory,
 		HasCV:               state.HasCV,
-	}).Get(ctx, &firstQuestion)
+		IsGreeting:          true,
+	}).Get(ctx, &greeting)
 
 	if err != nil {
 		logger.Error("Greeting phase failed", "error", err)
@@ -275,17 +338,47 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 		return handleActivityFailure(ctx, actCtx, state, "greeting", "GenerateQuestion", err)
 	}
 
+	// Emit greeting for WebSocket + TTS delivery. Greeting is not counted toward MaxQuestions.
+	_ = workflow.ExecuteActivity(emitQCtx, EmitQuestionGeneratedActivityName, EmitQuestionGeneratedInput{
+		SessionID:          state.SessionID,
+		UserID:             state.UserID,
+		QuestionID:         greeting.QuestionID,
+		QuestionText:       greeting.QuestionText,
+		Topic:              "greeting",
+		CurrentSubPhase:    state.CurrentSubPhase,
+		LanguagePreference: state.LanguagePreference,
+	}).Get(ctx, nil)
+
+	// Wait for candidate to confirm ready (UI button) before asking Q1.
+	waitForCandidateEvent(ctx, candidateEventCh, "ready", CandidateReadyTimeout, logger, state.SessionID)
+
+	// First real interview question (index 1). Greeting used index 0.
+	var firstQuestion QuestionRecord
+	err = workflow.ExecuteActivity(actCtx, GenerateQuestionActivityName, GenerateQuestionInput{
+		SessionID:           state.SessionID,
+		JDID:                state.JDID,
+		CVID:                state.CVID,
+		QuestionIndex:       1,
+		LanguagePreference:  state.LanguagePreference,
+		InterviewPhase:      state.CurrentSubPhase,
+		ConversationHistory: state.ConversationHistory,
+		HasCV:               state.HasCV,
+		IsGreeting:          false,
+	}).Get(ctx, &firstQuestion)
+
+	if err != nil {
+		logger.Error("First question generation failed", "error", err)
+		cancelTimer()
+		return handleActivityFailure(ctx, actCtx, state, "questioning", "GenerateQuestion", err)
+	}
+
 	state.Questions = append(state.Questions, firstQuestion)
 	state.QuestionIndex = 1
+	state.ConversationHistory = append(state.ConversationHistory, ConversationEntry{
+		Role: "interviewer",
+		Text: firstQuestion.QuestionText,
+	})
 
-	// Emit question_generated event to Kafka for WebSocket delivery
-	emitQOpts := workflow.ActivityOptions{
-		StartToCloseTimeout: 10 * time.Second,
-		RetryPolicy: &temporal.RetryPolicy{
-			MaximumAttempts: 3,
-		},
-	}
-	emitQCtx := workflow.WithActivityOptions(ctx, emitQOpts)
 	_ = workflow.ExecuteActivity(emitQCtx, EmitQuestionGeneratedActivityName, EmitQuestionGeneratedInput{
 		SessionID:          state.SessionID,
 		UserID:             state.UserID,
@@ -306,7 +399,7 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 		// Use selector to wait for signals or timeout
 		selector := workflow.NewSelector(ctx)
 
-		// Handle answer submission signal
+		// Handle answer submission signal (including empty answer / no_answer)
 		selector.AddReceive(answerCh, func(c workflow.ReceiveChannel, more bool) {
 			var signal SubmitAnswerSignal
 			c.Receive(ctx, &signal)
@@ -315,87 +408,216 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 				"sessionId", state.SessionID,
 				"questionId", signal.QuestionID,
 				"questionIndex", state.QuestionIndex,
+				"answerLen", len(signal.AnswerText),
 			)
 
-			// --- PHASE: Evaluation (per answer) ---
-			state.CurrentPhase = PhaseEvaluation
-			logger.Info("Entering evaluation phase", "sessionId", state.SessionID, "questionIndex", state.QuestionIndex)
-
-			var evaluation EvaluationRecord
-			evalErr := workflow.ExecuteActivity(actCtx, EvaluateAnswerActivityName, EvaluateAnswerInput{
-				SessionID:          state.SessionID,
-				QuestionID:         signal.QuestionID,
-				QuestionText:       getQuestionText(state, signal.QuestionID),
-				AnswerText:         signal.AnswerText,
-				JDID:               state.JDID,
-				LanguagePreference: state.LanguagePreference,
-			}).Get(ctx, &evaluation)
-
-			if evalErr != nil {
-				logger.Error("Evaluation activity failed", "error", evalErr)
-				result, _ := handleActivityFailure(ctx, actCtx, state, "evaluation", "EvaluateAnswer", evalErr)
-				// Set state to error and exit loop
-				state.CurrentPhase = PhaseError
-				state.ErrorMessage = result.ErrorMessage
-				questioningDone = true
-				return
+			currentQuestionText := getQuestionText(state, signal.QuestionID)
+			if currentQuestionText == "" && len(state.Questions) > 0 {
+				currentQuestionText = state.Questions[len(state.Questions)-1].QuestionText
 			}
 
-			evaluation.QuestionID = signal.QuestionID
-			evaluation.AnswerText = signal.AnswerText
-			state.Evaluations = append(state.Evaluations, evaluation)
+			state.ConversationHistory = append(state.ConversationHistory, ConversationEntry{
+				Role: "candidate",
+				Text: signal.AnswerText,
+			})
 
-			// Emit evaluation_completed event to Kafka for real-time WebSocket delivery
-			emitEvalOpts := workflow.ActivityOptions{
-				StartToCloseTimeout: 10 * time.Second,
-				RetryPolicy: &temporal.RetryPolicy{
-					MaximumAttempts: 3,
-				},
+			// Only persist non-empty answers for deferred batch evaluation.
+			// Soft-turn IDs (encourage/clarify) and gateway DB UUIDs map to the
+			// current main question so evaluations join questions by id.
+			if strings.TrimSpace(signal.AnswerText) != "" {
+				pendingQID := signal.QuestionID
+				if len(state.Questions) > 0 {
+					pendingQID = state.Questions[len(state.Questions)-1].QuestionID
+				}
+				upsertPendingAnswer(&state.PendingAnswers, PendingAnswer{
+					QuestionID:      pendingQID,
+					QuestionText:    currentQuestionText,
+					AnswerText:      signal.AnswerText,
+					AnswerAudioPath: signal.AnswerAudioPath,
+					QuestionIndex:   state.QuestionIndex,
+				})
 			}
-			emitEvalCtx := workflow.WithActivityOptions(ctx, emitEvalOpts)
-			_ = workflow.ExecuteActivity(emitEvalCtx, EmitEvaluationCompletedActivityName, EmitEvaluationCompletedInput{
+
+			var route RouteNextTurnResult
+			routeErr := workflow.ExecuteActivity(actCtx, RouteNextTurnActivityName, RouteNextTurnInput{
 				SessionID:              state.SessionID,
-				QuestionID:             signal.QuestionID,
-				QuestionIndex:          state.QuestionIndex - 1,
-				Score:                  evaluation.Score,
-				Strengths:              evaluation.Strengths,
-				Weaknesses:             evaluation.Weaknesses,
-				ImprovementSuggestions: evaluation.ImprovementSuggestions,
-				FollowUpSuggestion:     evaluation.FollowUpSuggestion,
 				LanguagePreference:     state.LanguagePreference,
-			}).Get(ctx, nil)
-
-			// Check if max questions reached
-			if state.QuestionIndex >= state.MaxQuestions {
-				questioningDone = true
-				return
+				CurrentQuestionText:    currentQuestionText,
+				AnswerText:             signal.AnswerText,
+				ConversationHistory:    state.ConversationHistory,
+				EncourageCount:         state.EncourageCount,
+				ClarifyCount:           state.ClarifyCount,
+				ConsecutiveRedirects:   state.ConsecutiveRedirects,
+				JDID:                   state.JDID,
+				CVID:                   state.CVID,
+			}).Get(ctx, &route)
+			if routeErr != nil {
+				logger.Warn("RouteNextTurn activity failed; forcing next", "error", routeErr)
+				route = RouteNextTurnResult{
+					Action:     "next",
+					SpokenText: routeFallbackSpoken(state.LanguagePreference),
+					Reason:     "workflow_activity_error",
+				}
 			}
 
-			// Generate next question
-			state.CurrentPhase = PhaseQuestioning
-			var nextQuestion QuestionRecord
-			genErr := workflow.ExecuteActivity(actCtx, GenerateQuestionActivityName, GenerateQuestionInput{
-				SessionID:           state.SessionID,
-				JDID:                state.JDID,
-				CVID:                state.CVID,
-				QuestionIndex:       state.QuestionIndex,
-				LanguagePreference:  state.LanguagePreference,
-				InterviewPhase:      state.CurrentSubPhase,
-				ConversationHistory: state.ConversationHistory,
-				HasCV:               state.HasCV,
-			}).Get(ctx, &nextQuestion)
-
-			if genErr != nil {
-				logger.Error("Question generation failed", "error", genErr)
-				result, _ := handleActivityFailure(ctx, actCtx, state, "questioning", "GenerateQuestion", genErr)
-				state.CurrentPhase = PhaseError
-				state.ErrorMessage = result.ErrorMessage
-				questioningDone = true
-				return
+			action := applyRouteCaps(
+				route.Action,
+				state.EncourageCount,
+				state.ClarifyCount,
+				state.ConsecutiveRedirects,
+			)
+			spoken := strings.TrimSpace(route.SpokenText)
+			if spoken == "" {
+				spoken = routeFallbackSpoken(state.LanguagePreference)
+			}
+			// Caps remapped encourage→clarify: spoken was written for encourage — replace.
+			if action == "clarify" && strings.EqualFold(strings.TrimSpace(route.Action), "encourage") {
+				spoken = clarifyFallbackSpoken(state.LanguagePreference)
+			}
+			// Second consecutive redirect → force next with HR boundary phrase.
+			if action == "next" && strings.EqualFold(strings.TrimSpace(route.Action), "redirect") {
+				spoken = redirectBarrierSpoken(state.LanguagePreference)
+				logger.Info("[slo] redirect_cap_forced_next",
+					"sessionId", state.SessionID,
+					"questionId", signal.QuestionID,
+					"consecutiveRedirects", state.ConsecutiveRedirects,
+					"routeAction", route.Action,
+					"reason", route.Reason,
+				)
 			}
 
-			state.Questions = append(state.Questions, nextQuestion)
-			state.QuestionIndex++
+			logger.Info("[slo] route_next_turn",
+				"sessionId", state.SessionID,
+				"questionId", signal.QuestionID,
+				"routeAction", route.Action,
+				"appliedAction", action,
+				"encourageCount", state.EncourageCount,
+				"clarifyCount", state.ClarifyCount,
+				"consecutiveRedirects", state.ConsecutiveRedirects,
+				"reason", route.Reason,
+			)
+
+			switch action {
+			case "encourage":
+				state.EncourageCount++
+				state.ConsecutiveRedirects = 0
+				state.ConversationHistory = append(state.ConversationHistory, ConversationEntry{
+					Role: "interviewer",
+					Text: spoken,
+				})
+				softID := fmt.Sprintf("%s-encourage-%d", signal.QuestionID, state.EncourageCount)
+				_ = workflow.ExecuteActivity(emitQCtx, EmitQuestionGeneratedActivityName, EmitQuestionGeneratedInput{
+					SessionID:          state.SessionID,
+					UserID:             state.UserID,
+					QuestionID:         softID,
+					QuestionText:       spoken,
+					Topic:              "encourage",
+					CurrentSubPhase:    state.CurrentSubPhase,
+					LanguagePreference: state.LanguagePreference,
+				}).Get(ctx, nil)
+				return
+
+			case "clarify":
+				state.ClarifyCount++
+				state.ConsecutiveRedirects = 0
+				state.ConversationHistory = append(state.ConversationHistory, ConversationEntry{
+					Role: "interviewer",
+					Text: spoken,
+				})
+				softID := fmt.Sprintf("%s-clarify-%d", signal.QuestionID, state.ClarifyCount)
+				_ = workflow.ExecuteActivity(emitQCtx, EmitQuestionGeneratedActivityName, EmitQuestionGeneratedInput{
+					SessionID:          state.SessionID,
+					UserID:             state.UserID,
+					QuestionID:         softID,
+					QuestionText:       spoken,
+					Topic:              "clarify",
+					CurrentSubPhase:    state.CurrentSubPhase,
+					LanguagePreference: state.LanguagePreference,
+				}).Get(ctx, nil)
+				return
+
+			case "redirect":
+				state.ConsecutiveRedirects++
+				logger.Info("[slo] redirect_soft_turn",
+					"sessionId", state.SessionID,
+					"questionId", signal.QuestionID,
+					"consecutiveRedirects", state.ConsecutiveRedirects,
+				)
+				state.ConversationHistory = append(state.ConversationHistory, ConversationEntry{
+					Role: "interviewer",
+					Text: spoken,
+				})
+				softID := fmt.Sprintf("%s-redirect-%d", signal.QuestionID, state.ConsecutiveRedirects)
+				_ = workflow.ExecuteActivity(emitQCtx, EmitQuestionGeneratedActivityName, EmitQuestionGeneratedInput{
+					SessionID:          state.SessionID,
+					UserID:             state.UserID,
+					QuestionID:         softID,
+					QuestionText:       spoken,
+					Topic:              "redirect",
+					CurrentSubPhase:    state.CurrentSubPhase,
+					LanguagePreference: state.LanguagePreference,
+				}).Get(ctx, nil)
+				return
+
+			default:
+				// Reset soft-turn caps when advancing to the next main question
+				state.EncourageCount = 0
+				state.ClarifyCount = 0
+				state.ConsecutiveRedirects = 0
+
+				if state.QuestionIndex >= state.MaxQuestions {
+					questioningDone = true
+					return
+				}
+
+				nextIndex := state.QuestionIndex + 1
+				state.CurrentPhase = PhaseQuestioning
+				var nextQuestion QuestionRecord
+				genErr := workflow.ExecuteActivity(actCtx, GenerateQuestionActivityName, GenerateQuestionInput{
+					SessionID:           state.SessionID,
+					JDID:                state.JDID,
+					CVID:                state.CVID,
+					QuestionIndex:       nextIndex,
+					LanguagePreference:  state.LanguagePreference,
+					InterviewPhase:      state.CurrentSubPhase,
+					ConversationHistory: state.ConversationHistory,
+					HasCV:               state.HasCV,
+					IsGreeting:          false,
+				}).Get(ctx, &nextQuestion)
+
+				if genErr != nil {
+					logger.Error("Question generation failed", "error", genErr)
+					result, _ := handleActivityFailure(ctx, actCtx, state, "questioning", "GenerateQuestion", genErr)
+					state.CurrentPhase = PhaseError
+					state.ErrorMessage = result.ErrorMessage
+					questioningDone = true
+					return
+				}
+
+				// Prepend LLM acknowledge into the next main question for a single TTS turn.
+				emitText := nextQuestion.QuestionText
+				if spoken != "" {
+					emitText = prependAcknowledge(spoken, nextQuestion.QuestionText)
+					nextQuestion.QuestionText = emitText
+				}
+
+				state.Questions = append(state.Questions, nextQuestion)
+				state.QuestionIndex = nextIndex
+				state.ConversationHistory = append(state.ConversationHistory, ConversationEntry{
+					Role: "interviewer",
+					Text: emitText,
+				})
+
+				_ = workflow.ExecuteActivity(emitQCtx, EmitQuestionGeneratedActivityName, EmitQuestionGeneratedInput{
+					SessionID:          state.SessionID,
+					UserID:             state.UserID,
+					QuestionID:         nextQuestion.QuestionID,
+					QuestionText:       emitText,
+					Topic:              nextQuestion.Topic,
+					CurrentSubPhase:    state.CurrentSubPhase,
+					LanguagePreference: state.LanguagePreference,
+				}).Get(ctx, nil)
+			}
 		})
 
 		// Handle command signal (skip, end)
@@ -418,16 +640,18 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 					return
 				}
 
+				nextIndex := state.QuestionIndex + 1
 				var nextQuestion QuestionRecord
 				genErr := workflow.ExecuteActivity(actCtx, GenerateQuestionActivityName, GenerateQuestionInput{
 					SessionID:           state.SessionID,
 					JDID:                state.JDID,
 					CVID:                state.CVID,
-					QuestionIndex:       state.QuestionIndex,
+					QuestionIndex:       nextIndex,
 					LanguagePreference:  state.LanguagePreference,
 					InterviewPhase:      state.CurrentSubPhase,
 					ConversationHistory: state.ConversationHistory,
 					HasCV:               state.HasCV,
+					IsGreeting:          false,
 				}).Get(ctx, &nextQuestion)
 
 				if genErr != nil {
@@ -440,7 +664,17 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 				}
 
 				state.Questions = append(state.Questions, nextQuestion)
-				state.QuestionIndex++
+				state.QuestionIndex = nextIndex
+
+				_ = workflow.ExecuteActivity(emitQCtx, EmitQuestionGeneratedActivityName, EmitQuestionGeneratedInput{
+					SessionID:          state.SessionID,
+					UserID:             state.UserID,
+					QuestionID:         nextQuestion.QuestionID,
+					QuestionText:       nextQuestion.QuestionText,
+					Topic:              nextQuestion.Topic,
+					CurrentSubPhase:    state.CurrentSubPhase,
+					LanguagePreference: state.LanguagePreference,
+				}).Get(ctx, nil)
 			}
 		})
 
@@ -480,12 +714,73 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 		}, nil
 	}
 
+	// --- PHASE: Awaiting media ---
+	state.CurrentPhase = PhaseAwaitingMedia
+	logger.Info("Awaiting media manifest", "sessionId", state.SessionID)
+
+	mediaTimeout := workflow.NewTimer(ctx, 15*time.Minute)
+	mediaReceived := false
+	for !mediaReceived {
+		selector := workflow.NewSelector(ctx)
+		selector.AddReceive(mediaReadyCh, func(c workflow.ReceiveChannel, more bool) {
+			var sig MediaReadySignal
+			c.Receive(ctx, &sig)
+			logger.Info("Media ready signal received", "sessionId", state.SessionID, "revision", sig.Revision)
+			mediaReceived = true
+		})
+		selector.AddFuture(mediaTimeout, func(f workflow.Future) {
+			err := f.Get(ctx, nil)
+			if err == nil {
+				logger.Warn("Media ready timeout — proceeding with evaluation", "sessionId", state.SessionID)
+				mediaReceived = true
+			}
+		})
+		selector.Select(ctx)
+	}
+
+	// --- PHASE: Batch evaluation (post-interview) ---
+	state.CurrentPhase = PhaseEvaluation
+	logger.Info("Batch evaluating answers", "sessionId", state.SessionID, "count", len(state.PendingAnswers))
+
+	for _, pending := range state.PendingAnswers {
+		var evaluation EvaluationRecord
+		evalErr := workflow.ExecuteActivity(evalCtx, EvaluateAnswerActivityName, EvaluateAnswerInput{
+			SessionID:          state.SessionID,
+			QuestionID:         pending.QuestionID,
+			QuestionText:       pending.QuestionText,
+			AnswerText:         pending.AnswerText,
+			JDID:               state.JDID,
+			LanguagePreference: state.LanguagePreference,
+		}).Get(ctx, &evaluation)
+
+		if evalErr != nil {
+			logger.Error("Batch evaluation failed", "error", evalErr, "questionId", pending.QuestionID)
+			result, _ := handleActivityFailure(ctx, evalCtx, state, "evaluation", "EvaluateAnswer", evalErr)
+			state.CurrentPhase = PhaseError
+			state.ErrorMessage = result.ErrorMessage
+			now := workflow.Now(ctx)
+			state.CompletedAt = &now
+			return &WorkflowResult{
+				SessionID:    state.SessionID,
+				FinalPhase:   PhaseError,
+				Questions:    state.Questions,
+				Evaluations:  state.Evaluations,
+				ErrorMessage: state.ErrorMessage,
+				CompletedAt:  now,
+			}, nil
+		}
+
+		evaluation.QuestionID = pending.QuestionID
+		evaluation.AnswerText = pending.AnswerText
+		state.Evaluations = append(state.Evaluations, evaluation)
+	}
+
 	// --- PHASE: Summary ---
 	state.CurrentPhase = PhaseSummary
 	logger.Info("Entering summary phase", "sessionId", state.SessionID, "questionsAnswered", len(state.Evaluations))
 
 	var summary SessionSummary
-	err = workflow.ExecuteActivity(actCtx, GenerateSessionSummaryActivityName, GenerateSessionSummaryInput{
+	err = workflow.ExecuteActivity(evalCtx, GenerateSessionSummaryActivityName, GenerateSessionSummaryInput{
 		SessionID:          state.SessionID,
 		Evaluations:        state.Evaluations,
 		Questions:          state.Questions,
@@ -494,7 +789,7 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 
 	if err != nil {
 		logger.Error("Summary generation failed", "error", err)
-		return handleActivityFailure(ctx, actCtx, state, "summary", "GenerateSessionSummary", err)
+		return handleActivityFailure(ctx, evalCtx, state, "summary", "GenerateSessionSummary", err)
 	}
 
 	// --- PHASE: Completed ---
@@ -514,12 +809,26 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 	}
 	emitCtx := workflow.WithActivityOptions(ctx, emitOpts)
 
-	// Build scores from evaluations
+	// Build scores from evaluations (include answer text for persistence / HR review).
 	scores := make([]ScoreEntry, 0, len(state.Evaluations))
 	for _, eval := range state.Evaluations {
+		qIndex := questionIndexForID(state.Questions, state.PendingAnswers, eval.QuestionID)
+		qText := getQuestionText(state, eval.QuestionID)
+		if qText == "" {
+			qText = getQuestionTextByID(state.Questions, eval.QuestionID)
+		}
 		scores = append(scores, ScoreEntry{
-			QuestionID: eval.QuestionID,
-			Score:      eval.Score,
+			QuestionID:    eval.QuestionID,
+			QuestionIndex: qIndex,
+			QuestionText:  qText,
+			AnswerText:    eval.AnswerText,
+			Score:         eval.Score,
+			Feedback: map[string]interface{}{
+				"strengths":              eval.Strengths,
+				"weaknesses":             eval.Weaknesses,
+				"improvementSuggestions": eval.ImprovementSuggestions,
+				"followUpSuggestion":     eval.FollowUpSuggestion,
+			},
 		})
 	}
 
@@ -544,10 +853,12 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 		"overallScore", summary.OverallScore,
 	)
 
+	questionsWithAnswers := attachAnswersToQuestions(state.Questions, state.Evaluations)
+
 	return &WorkflowResult{
 		SessionID:   state.SessionID,
 		FinalPhase:  PhaseCompleted,
-		Questions:   state.Questions,
+		Questions:   questionsWithAnswers,
 		Evaluations: state.Evaluations,
 		Summary:     &summary,
 		CompletedAt: now,
@@ -621,6 +932,52 @@ func handleActivityFailure(
 	}, nil
 }
 
+// waitForCandidateEvent blocks until the given candidate event type is received
+// or the timeout elapses (fallback so the workflow never hangs forever).
+func waitForCandidateEvent(
+	ctx workflow.Context,
+	ch workflow.ReceiveChannel,
+	eventType string,
+	timeout time.Duration,
+	logger log.Logger,
+	sessionID string,
+) {
+	timer := workflow.NewTimer(ctx, timeout)
+	received := false
+	timedOut := false
+
+	for !received && !timedOut {
+		selector := workflow.NewSelector(ctx)
+		selector.AddReceive(ch, func(c workflow.ReceiveChannel, more bool) {
+			var sig CandidateEventSignal
+			c.Receive(ctx, &sig)
+			if sig.EventType == eventType {
+				received = true
+				logger.Info("Candidate event received",
+					"sessionId", sessionID,
+					"eventType", eventType,
+				)
+			} else {
+				logger.Info("Ignoring candidate event",
+					"sessionId", sessionID,
+					"eventType", sig.EventType,
+					"waitingFor", eventType,
+				)
+			}
+		})
+		selector.AddFuture(timer, func(f workflow.Future) {
+			_ = f.Get(ctx, nil)
+			timedOut = true
+			logger.Warn("Timed out waiting for candidate event; continuing",
+				"sessionId", sessionID,
+				"eventType", eventType,
+				"timeout", timeout,
+			)
+		})
+		selector.Select(ctx)
+	}
+}
+
 // getQuestionText looks up the question text by ID from the workflow state.
 func getQuestionText(state *WorkflowState, questionID string) string {
 	for _, q := range state.Questions {
@@ -629,4 +986,103 @@ func getQuestionText(state *WorkflowState, questionID string) string {
 		}
 	}
 	return ""
+}
+
+// upsertPendingAnswer keeps the latest answer per main question id.
+func upsertPendingAnswer(pending *[]PendingAnswer, a PendingAnswer) {
+	for i := range *pending {
+		if (*pending)[i].QuestionID == a.QuestionID {
+			(*pending)[i] = a
+			return
+		}
+	}
+	*pending = append(*pending, a)
+}
+
+// attachAnswersToQuestions copies candidate answers onto question records for
+// the workflow result (Temporal UI / debugging).
+func attachAnswersToQuestions(questions []QuestionRecord, evals []EvaluationRecord) []QuestionRecord {
+	byID := make(map[string]string, len(evals))
+	for _, e := range evals {
+		byID[e.QuestionID] = e.AnswerText
+	}
+	out := make([]QuestionRecord, len(questions))
+	copy(out, questions)
+	for i := range out {
+		if out[i].Text == "" {
+			out[i].Text = out[i].QuestionText
+		}
+		if a, ok := byID[out[i].QuestionID]; ok {
+			out[i].AnswerText = a
+		}
+	}
+	return out
+}
+
+func questionIndexForID(questions []QuestionRecord, pending []PendingAnswer, questionID string) int {
+	for _, p := range pending {
+		if p.QuestionID == questionID && p.QuestionIndex > 0 {
+			return p.QuestionIndex
+		}
+	}
+	// hr-q-N → N; otherwise 1-based position among main questions.
+	mainIdx := 0
+	for _, q := range questions {
+		if q.Topic == "greeting" || q.Topic == "encourage" || q.Topic == "clarify" || q.Topic == "redirect" || q.Topic == "acknowledge" {
+			continue
+		}
+		mainIdx++
+		if q.QuestionID == questionID {
+			return mainIdx
+		}
+	}
+	return mainIdx
+}
+
+// applyRouteCaps enforces max 1 encourage, 1 clarify, and 1 consecutive redirect
+// per main question. Caps are owned by the workflow (not the activity).
+// When encourage is exhausted, prefer clarify (if unused) before forcing next.
+// A second consecutive redirect is forced to next (HR boundary).
+func applyRouteCaps(action string, encourageCount, clarifyCount, consecutiveRedirects int) string {
+	normalized := strings.ToLower(strings.TrimSpace(action))
+	switch normalized {
+	case "encourage":
+		if encourageCount >= 1 {
+			if clarifyCount == 0 {
+				return "clarify"
+			}
+			return "next"
+		}
+		return "encourage"
+	case "clarify":
+		if clarifyCount >= 1 {
+			return "next"
+		}
+		return "clarify"
+	case "redirect":
+		if consecutiveRedirects >= 1 {
+			return "next"
+		}
+		return "redirect"
+	default:
+		return "next"
+	}
+}
+
+// prependAcknowledge merges a short spoken bridge into the next main question
+// so the gateway emits a single TTS turn (no intermediate acknowledge action).
+func prependAcknowledge(spoken, questionText string) string {
+	ack := strings.TrimSpace(spoken)
+	q := strings.TrimSpace(questionText)
+	if ack == "" {
+		return q
+	}
+	if q == "" {
+		return ack
+	}
+	// Avoid duplicating if the model already included the question.
+	if strings.Contains(strings.ToLower(ack), strings.ToLower(q)) {
+		return ack
+	}
+	return ack + " " + q
 }

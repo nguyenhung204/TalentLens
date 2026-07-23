@@ -28,6 +28,16 @@ func stubEmitSessionCompleted(ctx context.Context, input EmitSessionCompletedInp
 func stubEmitWorkflowStepFailed(ctx context.Context, event WorkflowStepFailedEvent) error {
 	return nil
 }
+func stubEmitQuestionGenerated(ctx context.Context, input EmitQuestionGeneratedInput) error {
+	return nil
+}
+func stubRouteNextTurn(ctx context.Context, input RouteNextTurnInput) (*RouteNextTurnResult, error) {
+	return &RouteNextTurnResult{
+		Action:     "next",
+		SpokenText: "Thank you. Let's continue.",
+		Reason:     "stub",
+	}, nil
+}
 
 // registerTestActivities registers all activity stubs in the test environment
 // so that OnActivity mocking by string name works correctly.
@@ -37,6 +47,18 @@ func registerTestActivities(env *testsuite.TestWorkflowEnvironment) {
 	env.RegisterActivityWithOptions(stubGenerateSessionSummary, activity.RegisterOptions{Name: GenerateSessionSummaryActivityName})
 	env.RegisterActivityWithOptions(stubEmitSessionCompleted, activity.RegisterOptions{Name: EmitSessionCompletedActivityName})
 	env.RegisterActivityWithOptions(stubEmitWorkflowStepFailed, activity.RegisterOptions{Name: EmitWorkflowStepFailedActivityName})
+	env.RegisterActivityWithOptions(stubEmitQuestionGenerated, activity.RegisterOptions{Name: EmitQuestionGeneratedActivityName})
+	env.RegisterActivityWithOptions(stubRouteNextTurn, activity.RegisterOptions{Name: RouteNextTurnActivityName})
+}
+
+// signalCandidateGates sends joined + ready so the greeting phase can proceed in tests.
+func signalCandidateGates(env *testsuite.TestWorkflowEnvironment) {
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(CandidateEventSignalName, CandidateEventSignal{EventType: "joined"})
+	}, time.Millisecond*10)
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(CandidateEventSignalName, CandidateEventSignal{EventType: "ready"})
+	}, time.Millisecond*50)
 }
 
 // TestInterviewWorkflow_HappyPath tests the complete workflow from greeting through summary.
@@ -79,6 +101,12 @@ func TestInterviewWorkflow_HappyPath(t *testing.T) {
 
 	// Mock EmitSessionCompleted activity (fire-and-forget)
 	env.OnActivity(EmitSessionCompletedActivityName, mock.Anything, mock.Anything).Return(nil)
+	env.OnActivity(EmitQuestionGeneratedActivityName, mock.Anything, mock.Anything).Return(nil)
+	env.OnActivity(RouteNextTurnActivityName, mock.Anything, mock.Anything).Return(
+		&RouteNextTurnResult{Action: "next", SpokenText: "Thanks, next question."}, nil,
+	)
+
+	signalCandidateGates(env)
 
 	// Submit an answer signal after a short delay
 	env.RegisterDelayedCallback(func() {
@@ -111,7 +139,7 @@ func TestInterviewWorkflow_HappyPath(t *testing.T) {
 	assert.Equal(t, PhaseCompleted, result.FinalPhase)
 	assert.NotNil(t, result.Summary)
 	assert.Equal(t, float32(8.5), result.Summary.OverallScore)
-	assert.Len(t, result.Questions, 2) // Greeting question + next question generated after evaluation
+	assert.Len(t, result.Questions, 2) // Q1 + next question after first answer (greeting not counted)
 	assert.Len(t, result.Evaluations, 1)
 }
 
@@ -121,7 +149,7 @@ func TestInterviewWorkflow_SessionTimeout(t *testing.T) {
 	env := testSuite.NewTestWorkflowEnvironment()
 	registerTestActivities(env)
 
-	// Mock GenerateQuestion activity (only greeting)
+	// Mock GenerateQuestion activity (greeting + Q1)
 	env.OnActivity(GenerateQuestionActivityName, mock.Anything, mock.Anything).Return(
 		&QuestionRecord{
 			QuestionID:      "q-0",
@@ -130,6 +158,9 @@ func TestInterviewWorkflow_SessionTimeout(t *testing.T) {
 			DifficultyLevel: "easy",
 		}, nil,
 	)
+	env.OnActivity(EmitQuestionGeneratedActivityName, mock.Anything, mock.Anything).Return(nil)
+
+	signalCandidateGates(env)
 
 	// Mock GenerateSessionSummary activity (called after timeout)
 	env.OnActivity(GenerateSessionSummaryActivityName, mock.Anything, mock.Anything).Return(
@@ -142,6 +173,7 @@ func TestInterviewWorkflow_SessionTimeout(t *testing.T) {
 			Recommendations:     []string{},
 		}, nil,
 	)
+	env.OnActivity(EmitSessionCompletedActivityName, mock.Anything, mock.Anything).Return(nil)
 
 	// Execute workflow with a very short timeout
 	env.ExecuteWorkflow(InterviewWorkflow, WorkflowInput{
@@ -176,6 +208,8 @@ func TestInterviewWorkflow_ActivityFailure(t *testing.T) {
 	// Mock EmitWorkflowStepFailed activity
 	env.OnActivity(EmitWorkflowStepFailedActivityName, mock.Anything, mock.Anything).Return(nil)
 
+	signalCandidateGates(env)
+
 	// Execute workflow
 	env.ExecuteWorkflow(InterviewWorkflow, WorkflowInput{
 		SessionID:  "session-fail",
@@ -194,31 +228,37 @@ func TestInterviewWorkflow_ActivityFailure(t *testing.T) {
 	assert.Contains(t, result.ErrorMessage, "greeting")
 }
 
-// TestInterviewWorkflow_EvaluationFailure tests error transition when evaluation fails.
-func TestInterviewWorkflow_EvaluationFailure(t *testing.T) {
+// TestInterviewWorkflow_NextQuestionFailureAfterAnswer tests error transition when
+// generating the next question fails after an answer is routed.
+func TestInterviewWorkflow_NextQuestionFailureAfterAnswer(t *testing.T) {
 	testSuite := &testsuite.WorkflowTestSuite{}
 	env := testSuite.NewTestWorkflowEnvironment()
 	registerTestActivities(env)
 
-	// Mock GenerateQuestion to succeed
+	callCount := 0
 	env.OnActivity(GenerateQuestionActivityName, mock.Anything, mock.Anything).Return(
-		&QuestionRecord{
-			QuestionID:      "q-0",
-			QuestionText:    "Describe your skills.",
-			Topic:           "skills",
-			DifficultyLevel: "medium",
-		}, nil,
+		func(ctx context.Context, input GenerateQuestionInput) (*QuestionRecord, error) {
+			callCount++
+			// greeting + first real question succeed; next after answer fails
+			if callCount <= 2 {
+				return &QuestionRecord{
+					QuestionID:      "q-0",
+					QuestionText:    "Describe your skills.",
+					Topic:           "skills",
+					DifficultyLevel: "medium",
+				}, nil
+			}
+			return nil, assert.AnError
+		},
 	)
-
-	// Mock EvaluateAnswer to fail
-	env.OnActivity(EvaluateAnswerActivityName, mock.Anything, mock.Anything).Return(
-		(*EvaluationRecord)(nil), assert.AnError,
+	env.OnActivity(EmitQuestionGeneratedActivityName, mock.Anything, mock.Anything).Return(nil)
+	env.OnActivity(RouteNextTurnActivityName, mock.Anything, mock.Anything).Return(
+		&RouteNextTurnResult{Action: "next", SpokenText: "Thanks."}, nil,
 	)
-
-	// Mock EmitWorkflowStepFailed activity
 	env.OnActivity(EmitWorkflowStepFailedActivityName, mock.Anything, mock.Anything).Return(nil)
 
-	// Submit answer that will trigger failed evaluation
+	signalCandidateGates(env)
+
 	env.RegisterDelayedCallback(func() {
 		env.SignalWorkflow(SubmitAnswerSignalName, SubmitAnswerSignal{
 			QuestionID: "q-0",
@@ -227,10 +267,10 @@ func TestInterviewWorkflow_EvaluationFailure(t *testing.T) {
 	}, time.Millisecond*100)
 
 	env.ExecuteWorkflow(InterviewWorkflow, WorkflowInput{
-		SessionID:  "session-eval-fail",
-		UserID:     "user-456",
-		JDID:       "jd-789",
-		CVID:       "cv-012",
+		SessionID: "session-next-fail",
+		UserID:    "user-456",
+		JDID:      "jd-789",
+		CVID:      "cv-012",
 	})
 
 	assert.True(t, env.IsWorkflowCompleted())
@@ -239,8 +279,8 @@ func TestInterviewWorkflow_EvaluationFailure(t *testing.T) {
 	var result WorkflowResult
 	assert.NoError(t, env.GetWorkflowResult(&result))
 	assert.Equal(t, PhaseError, result.FinalPhase)
-	assert.Contains(t, result.ErrorMessage, "EvaluateAnswer")
-	assert.Contains(t, result.ErrorMessage, "evaluation")
+	assert.Contains(t, result.ErrorMessage, "GenerateQuestion")
+	assert.Contains(t, result.ErrorMessage, "questioning")
 }
 
 // TestInterviewWorkflow_SkipCommand tests the skip command signal.
@@ -271,6 +311,10 @@ func TestInterviewWorkflow_SkipCommand(t *testing.T) {
 			SummaryText:       "Skipped questions.",
 		}, nil,
 	)
+	env.OnActivity(EmitQuestionGeneratedActivityName, mock.Anything, mock.Anything).Return(nil)
+	env.OnActivity(EmitSessionCompletedActivityName, mock.Anything, mock.Anything).Return(nil)
+
+	signalCandidateGates(env)
 
 	// Send skip command, then end
 	env.RegisterDelayedCallback(func() {
@@ -295,7 +339,7 @@ func TestInterviewWorkflow_SkipCommand(t *testing.T) {
 	var result WorkflowResult
 	assert.NoError(t, env.GetWorkflowResult(&result))
 	assert.Equal(t, PhaseCompleted, result.FinalPhase)
-	// Should have greeting question + skipped-to question = 2 questions
+	// Q1 + skipped-to next question (greeting not counted)
 	assert.Len(t, result.Questions, 2)
 }
 
@@ -335,6 +379,13 @@ func TestInterviewWorkflow_MaxQuestionsReached(t *testing.T) {
 			SummaryText:       "Completed all questions.",
 		}, nil,
 	)
+	env.OnActivity(EmitQuestionGeneratedActivityName, mock.Anything, mock.Anything).Return(nil)
+	env.OnActivity(EmitSessionCompletedActivityName, mock.Anything, mock.Anything).Return(nil)
+	env.OnActivity(RouteNextTurnActivityName, mock.Anything, mock.Anything).Return(
+		&RouteNextTurnResult{Action: "next", SpokenText: "Thanks."}, nil,
+	)
+
+	signalCandidateGates(env)
 
 	// Set MaxQuestions to 2, send 2 answers
 	env.RegisterDelayedCallback(func() {

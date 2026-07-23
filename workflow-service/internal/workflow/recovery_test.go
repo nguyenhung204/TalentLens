@@ -69,6 +69,12 @@ func TestWorkflowReplayDeterminism(t *testing.T) {
 		)
 
 		env.OnActivity(EmitSessionCompletedActivityName, mock.Anything, mock.Anything).Return(nil)
+		env.OnActivity(EmitQuestionGeneratedActivityName, mock.Anything, mock.Anything).Return(nil)
+		env.OnActivity(RouteNextTurnActivityName, mock.Anything, mock.Anything).Return(
+			&RouteNextTurnResult{Action: "next", SpokenText: "Thanks."}, nil,
+		)
+
+		signalCandidateGates(env)
 
 		// Same signals at the same time offsets — answer then end
 		env.RegisterDelayedCallback(func() {
@@ -133,6 +139,8 @@ func TestWorkflowRecoveryAfterActivityFailure(t *testing.T) {
 		)
 		env.OnActivity(EmitWorkflowStepFailedActivityName, mock.Anything, mock.Anything).Return(nil)
 
+		signalCandidateGates(env)
+
 		env.ExecuteWorkflow(InterviewWorkflow, WorkflowInput{
 			SessionID: "session-fail-replay",
 			UserID:    "user-fail",
@@ -192,6 +200,8 @@ func TestTemporalServerUnavailabilityHandling(t *testing.T) {
 			return nil
 		},
 	)
+
+	signalCandidateGates(env)
 
 	env.ExecuteWorkflow(InterviewWorkflow, WorkflowInput{
 		SessionID: "session-unavail",
@@ -267,6 +277,12 @@ func TestCheckpointPreservesPhaseTransitions(t *testing.T) {
 			return nil
 		},
 	)
+	env.OnActivity(EmitQuestionGeneratedActivityName, mock.Anything, mock.Anything).Return(nil)
+	env.OnActivity(RouteNextTurnActivityName, mock.Anything, mock.Anything).Return(
+		&RouteNextTurnResult{Action: "next", SpokenText: "Thanks."}, nil,
+	)
+
+	signalCandidateGates(env)
 
 	// Answer and end to go through all phases
 	env.RegisterDelayedCallback(func() {
@@ -320,4 +336,6 @@ func registerRecoveryTestActivities(env *testsuite.TestWorkflowEnvironment) {
 	env.RegisterActivityWithOptions(stubGenerateSessionSummary, activity.RegisterOptions{Name: GenerateSessionSummaryActivityName})
 	env.RegisterActivityWithOptions(stubEmitSessionCompleted, activity.RegisterOptions{Name: EmitSessionCompletedActivityName})
 	env.RegisterActivityWithOptions(stubEmitWorkflowStepFailed, activity.RegisterOptions{Name: EmitWorkflowStepFailedActivityName})
+	env.RegisterActivityWithOptions(stubEmitQuestionGenerated, activity.RegisterOptions{Name: EmitQuestionGeneratedActivityName})
+	env.RegisterActivityWithOptions(stubRouteNextTurn, activity.RegisterOptions{Name: RouteNextTurnActivityName})
 }
