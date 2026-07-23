@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { InterviewController } from './interview.controller';
 import { InterviewService } from './interview.service';
@@ -11,7 +11,12 @@ import { RealtimeGatewayModule } from '../realtime';
 import { pgPoolProvider } from './pg.provider';
 
 @Module({
-  imports: [ConfigModule, OutboxModule, GrpcClientModule, RealtimeGatewayModule],
+  imports: [
+    ConfigModule,
+    OutboxModule,
+    GrpcClientModule,
+    forwardRef(() => RealtimeGatewayModule),
+  ],
   controllers: [InterviewController],
   providers: [
     pgPoolProvider,

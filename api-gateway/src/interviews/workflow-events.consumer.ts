@@ -23,6 +23,7 @@ export interface QuestionGeneratedEvent {
   questionText: string;
   topic?: string;
   difficultyLevel?: string;
+  languagePreference?: string;
 }
 
 /**
@@ -153,14 +154,43 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
     }
 
     this.logger.debug(
-      `Forwarding question to client: session=${event.sessionId}, questionId=${event.questionId}`,
+      `Forwarding question to client: session=${event.sessionId}, questionId=${event.questionId}, topic=${event.topic ?? 'n/a'}`,
     );
+
+    // Voice for Piper TTS, selected by language.
+    const voiceId =
+      event.languagePreference === 'vi' || event.languagePreference === 'en'
+        ? event.languagePreference
+        : 'default';
+
+    // Cache so late joiners (reconnect / joined-gate timeout) get a replay.
+    this.realtimeGateway.cacheSessionQuestion(event.sessionId, {
+      questionText: event.questionText,
+      questionId: event.questionId,
+      topic: event.topic,
+      voiceId,
+    });
 
     this.realtimeGateway.sendSessionQuestion(
       event.userId,
       event.questionText,
       event.questionId,
+      event.topic,
     );
+    try {
+      this.realtimeGateway.requestTTS(
+        event.userId,
+        event.sessionId,
+        event.questionText,
+        voiceId,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `TTS request failed for session ${event.sessionId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   private async handleEvaluationCompleted(

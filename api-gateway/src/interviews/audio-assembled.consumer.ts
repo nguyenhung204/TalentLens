@@ -14,15 +14,52 @@ import { IdempotentConsumerService } from '../kafka';
 const TOPIC = 'audio.assembled';
 const GROUP_ID = 'api-gateway-audio-assembled';
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Returns true for errors where a Kafka retry is likely to succeed
+ * (network failures, Postgres connection/resource errors). Data errors
+ * (e.g. invalid uuid syntax, 22P02) are NOT transient: retrying the same
+ * message would fail forever and wedge the consumer group.
+ */
+function isTransientError(error: unknown): boolean {
+  const code = (error as { code?: unknown })?.code;
+  if (typeof code !== 'string') return false;
+  return (
+    ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN'].includes(
+      code,
+    ) ||
+    code.startsWith('08') || // PG class 08: connection exceptions
+    code.startsWith('53') || // PG class 53: insufficient resources
+    code.startsWith('57') // PG class 57: operator intervention (shutdown, etc.)
+  );
+}
+
 /**
  * Payload shape for audio.assembled events from the AI Service.
+ * The AI Service publishes snake_case keys; camelCase is accepted for
+ * backwards compatibility with older producers.
  */
 export interface AudioAssembledEvent {
   event_id?: string;
   sessionId: string;
   questionId: string;
   minioPath: string;
-  durationMs: number;
+  durationMs?: number;
+}
+
+/** Normalize a raw Kafka payload (snake_case or camelCase) into AudioAssembledEvent. */
+function normalizeAudioAssembledEvent(
+  raw: Record<string, unknown>,
+): AudioAssembledEvent {
+  return {
+    event_id: (raw.event_id ?? raw.eventId) as string | undefined,
+    sessionId: (raw.sessionId ?? raw.session_id) as string,
+    questionId: (raw.questionId ?? raw.question_id) as string,
+    minioPath: (raw.minioPath ?? raw.minio_path) as string,
+    durationMs: (raw.durationMs ?? raw.duration_ms) as number | undefined,
+  };
 }
 
 /**
@@ -99,9 +136,9 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
     }
 
     try {
-      const event = JSON.parse(
-        message.value.toString(),
-      ) as AudioAssembledEvent;
+      const event = normalizeAudioAssembledEvent(
+        JSON.parse(message.value.toString()) as Record<string, unknown>,
+      );
 
       // Idempotent processing: skip if already handled
       const eventId = event.event_id ?? message.key?.toString() ?? '';
@@ -122,38 +159,69 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
         return;
       }
 
-      // Update the interview_qa record with the audio path
-      const result = await this.pool.query(
-        `UPDATE interview_qa
-         SET answer_audio_path = $1
-         WHERE session_id = $2 AND id = $3`,
-        [event.minioPath, event.sessionId, event.questionId],
-      );
+      let matched = false;
+
+      if (UUID_REGEX.test(event.questionId)) {
+        // questionId is a UUID: match against the interview_qa row id
+        const result = await this.pool.query(
+          `UPDATE interview_qa
+           SET answer_audio_path = $1
+           WHERE session_id = $2 AND id = $3`,
+          [event.minioPath, event.sessionId, event.questionId],
+        );
+        matched = (result.rowCount ?? 0) > 0;
+      }
 
       // If questionId is not the QA row UUID but rather matches by index,
       // try updating by session_id and question_index as a fallback
-      if (result.rowCount === 0) {
-        await this.pool.query(
-          `UPDATE interview_qa
-           SET answer_audio_path = $1
-           WHERE session_id = $2 AND question_index = $3`,
-          [event.minioPath, event.sessionId, parseInt(event.questionId, 10)],
+      if (!matched) {
+        const questionIndex = parseInt(event.questionId, 10);
+        if (Number.isInteger(questionIndex)) {
+          const result = await this.pool.query(
+            `UPDATE interview_qa
+             SET answer_audio_path = $1
+             WHERE session_id = $2 AND question_index = $3`,
+            [event.minioPath, event.sessionId, questionIndex],
+          );
+          matched = (result.rowCount ?? 0) > 0;
+        }
+      }
+
+      if (!matched) {
+        // TODO(audio-linkage): the AI Service currently labels assemblies with
+        // a synthetic id derived from the audio chunk sequence number
+        // (e.g. "q-1", see ai-service/src/ai_servicer.py StreamAudio), which
+        // matches neither interview_qa.id (uuid) nor question_index. Linking
+        // these recordings requires the gateway/proto to carry the real
+        // question identifier on the audio stream. Skip (do not rethrow):
+        // retrying can never succeed and would wedge the consumer group.
+        this.logger.warn(
+          `Skipping audio.assembled event: no interview_qa row matched ` +
+            `session ${event.sessionId}, question ${event.questionId}`,
+        );
+      } else {
+        this.logger.debug(
+          `Updated audio path for session ${event.sessionId}, question ${event.questionId}`,
         );
       }
 
-      // Mark as processed after successful handling
+      // Mark as processed after handling (including skips) so the poison
+      // message is not re-delivered
       if (eventId) {
         await this.idempotentService.markAsProcessed(eventId, TOPIC);
       }
-
-      this.logger.debug(
-        `Updated audio path for session ${event.sessionId}, question ${event.questionId}`,
-      );
     } catch (error) {
       this.logger.error(
         `Failed to process audio.assembled event: ${error instanceof Error ? error.message : String(error)}`,
       );
-      throw error;
+      // Only rethrow (and let KafkaJS retry the offset) when a retry can
+      // actually succeed; malformed payloads are dropped above instead.
+      if (isTransientError(error)) {
+        throw error;
+      }
+      this.logger.warn(
+        'Dropping non-retryable audio.assembled event to avoid poisoning the consumer group',
+      );
     }
   }
 }

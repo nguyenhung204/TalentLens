@@ -80,13 +80,15 @@ describe('AudioAssembledConsumer', () => {
       expect(mockPool.query).not.toHaveBeenCalled();
     });
 
+    const QA_UUID = '326dff9b-1c2d-4e5f-8a9b-0c1d2e3f4a5b';
+
     it('should skip duplicate events (idempotent check)', async () => {
       mockIdempotentService.isAlreadyProcessed.mockResolvedValueOnce(true);
 
       const event = {
         event_id: 'evt-123',
         sessionId: 'session-1',
-        questionId: 'qa-1',
+        questionId: QA_UUID,
         minioPath: 's3://bucket/audio/file.wav',
         durationMs: 5000,
       };
@@ -100,14 +102,38 @@ describe('AudioAssembledConsumer', () => {
       expect(mockPool.query).not.toHaveBeenCalled();
     });
 
+    it('should accept snake_case payloads from the AI Service', async () => {
+      mockPool.query.mockResolvedValueOnce({ rowCount: 1 });
+
+      const event = {
+        event_id: 'evt-snake',
+        session_id: 'session-1',
+        question_id: QA_UUID,
+        minio_path: `s3://bucket/users/u1/audio/session-1/${QA_UUID}.wav`,
+        duration_ms: 8000,
+      };
+
+      const payload = createPayload(event);
+      await (consumer as any).handleMessage(payload);
+
+      expect(mockPool.query).toHaveBeenCalledWith(
+        expect.stringContaining('UPDATE interview_qa'),
+        [event.minio_path, event.session_id, event.question_id],
+      );
+      expect(mockIdempotentService.markAsProcessed).toHaveBeenCalledWith(
+        'evt-snake',
+        'audio.assembled',
+      );
+    });
+
     it('should update interview_qa with audio path on valid event', async () => {
       mockPool.query.mockResolvedValueOnce({ rowCount: 1 });
 
       const event = {
         event_id: 'evt-456',
         sessionId: 'session-1',
-        questionId: 'qa-1',
-        minioPath: 's3://bucket/users/u1/audio/session-1/qa-1.wav',
+        questionId: QA_UUID,
+        minioPath: `s3://bucket/users/u1/audio/session-1/${QA_UUID}.wav`,
         durationMs: 8000,
       };
 
@@ -124,10 +150,8 @@ describe('AudioAssembledConsumer', () => {
       );
     });
 
-    it('should fallback to question_index update when UUID match fails', async () => {
-      // First query (by id) returns 0 rows
-      mockPool.query.mockResolvedValueOnce({ rowCount: 0 });
-      // Second query (by question_index) succeeds
+    it('should fallback to question_index update for numeric questionId', async () => {
+      // questionId is not a UUID, so only the question_index query runs
       mockPool.query.mockResolvedValueOnce({ rowCount: 1 });
 
       const event = {
@@ -141,11 +165,99 @@ describe('AudioAssembledConsumer', () => {
       const payload = createPayload(event);
       await (consumer as any).handleMessage(payload);
 
-      expect(mockPool.query).toHaveBeenCalledTimes(2);
+      expect(mockPool.query).toHaveBeenCalledTimes(1);
       expect(mockPool.query).toHaveBeenLastCalledWith(
         expect.stringContaining('question_index'),
         [event.minioPath, event.sessionId, 3],
       );
+      expect(mockIdempotentService.markAsProcessed).toHaveBeenCalledWith(
+        'evt-789',
+        'audio.assembled',
+      );
+    });
+
+    it('should skip non-UUID, non-numeric questionId without querying or throwing', async () => {
+      const event = {
+        event_id: 'evt-poison',
+        sessionId: 'session-3',
+        questionId: 'q-1', // synthetic ai-service label — poison message
+        minioPath: 's3://bucket/audio/poison.wav',
+        durationMs: 1000,
+      };
+
+      const payload = createPayload(event);
+      await expect(
+        (consumer as any).handleMessage(payload),
+      ).resolves.toBeUndefined();
+
+      expect(mockPool.query).not.toHaveBeenCalled();
+      // Still marked processed so the message is never re-delivered
+      expect(mockIdempotentService.markAsProcessed).toHaveBeenCalledWith(
+        'evt-poison',
+        'audio.assembled',
+      );
+    });
+
+    it('should not throw when a UUID questionId matches no rows', async () => {
+      mockPool.query.mockResolvedValue({ rowCount: 0 });
+
+      const event = {
+        event_id: 'evt-nomatch',
+        sessionId: 'session-4',
+        questionId: QA_UUID,
+        minioPath: 's3://bucket/audio/orphan.wav',
+        durationMs: 2000,
+      };
+
+      const payload = createPayload(event);
+      await expect(
+        (consumer as any).handleMessage(payload),
+      ).resolves.toBeUndefined();
+
+      expect(mockIdempotentService.markAsProcessed).toHaveBeenCalledWith(
+        'evt-nomatch',
+        'audio.assembled',
+      );
+    });
+
+    it('should swallow non-transient DB errors (e.g. invalid uuid syntax)', async () => {
+      const pgDataError = Object.assign(
+        new Error('invalid input syntax for type uuid: "q-1"'),
+        { code: '22P02' },
+      );
+      mockPool.query.mockRejectedValueOnce(pgDataError);
+
+      const event = {
+        event_id: 'evt-dataerr',
+        sessionId: 'session-5',
+        questionId: QA_UUID,
+        minioPath: 's3://bucket/audio/file.wav',
+      };
+
+      const payload = createPayload(event);
+      await expect(
+        (consumer as any).handleMessage(payload),
+      ).resolves.toBeUndefined();
+    });
+
+    it('should rethrow transient errors so KafkaJS retries', async () => {
+      const connError = Object.assign(new Error('connection refused'), {
+        code: 'ECONNREFUSED',
+      });
+      mockPool.query.mockRejectedValueOnce(connError);
+
+      const event = {
+        event_id: 'evt-transient',
+        sessionId: 'session-6',
+        questionId: QA_UUID,
+        minioPath: 's3://bucket/audio/file.wav',
+      };
+
+      const payload = createPayload(event);
+      await expect((consumer as any).handleMessage(payload)).rejects.toThrow(
+        'connection refused',
+      );
+      expect(mockIdempotentService.markAsProcessed).not.toHaveBeenCalled();
     });
 
     it('should skip events missing required fields', async () => {
@@ -168,7 +280,7 @@ describe('AudioAssembledConsumer', () => {
       const event = {
         // no event_id field
         sessionId: 'session-1',
-        questionId: 'qa-1',
+        questionId: QA_UUID,
         minioPath: 's3://bucket/audio/file.wav',
         durationMs: 5000,
       };

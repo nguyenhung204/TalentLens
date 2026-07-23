@@ -1,7 +1,9 @@
 import {
   Controller,
   Post,
+  Get,
   Body,
+  Param,
   HttpCode,
   HttpStatus,
   UsePipes,
@@ -10,7 +12,13 @@ import {
 import { InterviewService } from './interview.service';
 import { CreateSessionDto } from './dto/create-session.dto';
 import { SubmitAnswerDto } from './dto/submit-answer.dto';
-import { InterviewSession, InterviewQA } from './interfaces';
+import { InterruptSessionDto } from './dto/interrupt-session.dto';
+import {
+  InterviewSession,
+  InterviewQA,
+  SessionCheckpoint,
+  InterruptResult,
+} from './interfaces';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 
@@ -36,5 +44,51 @@ export class InterviewController {
     @Body() dto: SubmitAnswerDto,
   ): Promise<InterviewQA> {
     return this.interviewService.submitAnswer(user.sub, dto);
+  }
+
+  @Get('sessions/:sessionId/checkpoint')
+  async getCheckpoint(
+    @CurrentUser() user: JwtPayload,
+    @Param('sessionId') sessionId: string,
+  ): Promise<SessionCheckpoint> {
+    return this.interviewService.getCheckpoint(user.sub, sessionId);
+  }
+
+  @Post('sessions/:sessionId/start')
+  @HttpCode(HttpStatus.OK)
+  async startInterview(
+    @CurrentUser() user: JwtPayload,
+    @Param('sessionId') sessionId: string,
+  ): Promise<InterviewSession> {
+    return this.interviewService.startInterview(user.sub, sessionId);
+  }
+
+  @Post('sessions/:sessionId/interrupt')
+  @HttpCode(HttpStatus.OK)
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
+  async interruptSession(
+    @CurrentUser() user: JwtPayload,
+    @Param('sessionId') sessionId: string,
+    @Body() dto: InterruptSessionDto,
+  ): Promise<InterruptResult> {
+    return this.interviewService.interruptSession(user.sub, sessionId, dto);
+  }
+
+  @Post('sessions/:sessionId/resume')
+  @HttpCode(HttpStatus.OK)
+  async resumeSession(
+    @CurrentUser() user: JwtPayload,
+    @Param('sessionId') sessionId: string,
+  ): Promise<SessionCheckpoint> {
+    return this.interviewService.resumeSession(user.sub, sessionId);
+  }
+
+  @Post('sessions/:sessionId/awaiting-media')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async markAwaitingMedia(
+    @CurrentUser() user: JwtPayload,
+    @Param('sessionId') sessionId: string,
+  ): Promise<void> {
+    await this.interviewService.markAwaitingMedia(user.sub, sessionId);
   }
 }

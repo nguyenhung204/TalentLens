@@ -17,6 +17,7 @@ import { InterviewService } from './interview.service';
 import { OutboxService } from '../outbox';
 import { PG_POOL } from './pg.provider';
 import { GrpcClientService } from '../grpc-client';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 
 describe('InterviewService', () => {
   let service: InterviewService;
@@ -50,12 +51,19 @@ describe('InterviewService', () => {
       callInitiateWorkflow: jest.fn().mockResolvedValue({ workflowId: 'wf-123', status: 'initiated' }),
     };
 
+    const mockRealtimeGateway = {
+      sendSessionProcessing: jest.fn(),
+      sendSessionInterrupted: jest.fn(),
+      sendSessionResumed: jest.fn(),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         InterviewService,
         { provide: PG_POOL, useValue: mockPool },
         { provide: OutboxService, useValue: mockOutboxService },
         { provide: GrpcClientService, useValue: mockGrpcClientService },
+        { provide: RealtimeGateway, useValue: mockRealtimeGateway },
       ],
     }).compile();
 

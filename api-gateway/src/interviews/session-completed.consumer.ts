@@ -87,12 +87,55 @@ export class SessionCompletedConsumer implements OnModuleInit, OnModuleDestroy {
     }
 
     try {
-      const event = JSON.parse(message.value.toString()) as SessionCompletedEvent & {
+      const raw = JSON.parse(message.value.toString()) as Record<string, unknown> & {
         event_id?: string;
+        payload?: Record<string, unknown>;
+      };
+
+      // Support DomainEvent envelope ({ payload: {...} }) and flat payloads.
+      const body = (raw.payload ?? raw) as Record<string, unknown>;
+      const summary =
+        body.summary && typeof body.summary === 'object'
+          ? (body.summary as Record<string, unknown>)
+          : {};
+
+      const scoresRaw = Array.isArray(body.scores) ? body.scores : [];
+      const scores = scoresRaw.map((entry: Record<string, unknown>, i: number) => ({
+        question_index:
+          typeof entry.question_index === 'number'
+            ? entry.question_index
+            : typeof entry.questionIndex === 'number'
+              ? entry.questionIndex
+              : i + 1,
+        question_text: String(entry.question_text ?? entry.questionText ?? ''),
+        answer_text: String(entry.answer_text ?? entry.answerText ?? ''),
+        score: Number(entry.score ?? 0),
+        feedback:
+          entry.feedback && typeof entry.feedback === 'object'
+            ? (entry.feedback as Record<string, unknown>)
+            : {},
+      }));
+
+      const event: SessionCompletedEvent = {
+        sessionId: String(body.sessionId ?? body.session_id ?? ''),
+        summary,
+        overall_score: Number(
+          body.overall_score ??
+            body.overallScore ??
+            summary.overallScore ??
+            summary.overall_score ??
+            0,
+        ),
+        duration_seconds: Number(body.duration_seconds ?? body.durationSeconds ?? 0),
+        scores,
       };
 
       // Idempotent processing: skip if already handled
-      const eventId = event.event_id ?? message.key?.toString() ?? '';
+      const eventId =
+        (typeof raw.event_id === 'string' && raw.event_id) ||
+        (typeof body.event_id === 'string' && body.event_id) ||
+        message.key?.toString() ||
+        '';
       if (
         eventId &&
         (await this.idempotentService.isAlreadyProcessed(eventId))
