@@ -1,0 +1,50 @@
+# GPU override for the ai-service (faster-whisper / CTranslate2).
+#
+# The base image is universal: it already ships the CUDA runtime libraries, so
+# no image recreate is needed to switch between CPU and GPU — only this overlay
+# and a container recreate.
+#
+# IMPORTANT: `deploy.resources.reservations.devices` alone is the Swarm/Compose
+# Spec form. Plain `docker compose up` on some setups ignores it, so this file
+# also sets `gpus: all` (maps to `docker run --gpus all`) plus the NVIDIA
+# env vars Docker Desktop / nvidia-container-toolkit expect.
+#
+# Usage (Windows + Docker Desktop / WSL2, or Linux with nvidia-container-toolkit):
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --force-recreate ai-service
+#
+# Requirements:
+#   - NVIDIA driver on the host (Windows driver is enough for WSL2).
+#   - Docker Desktop: Settings → Resources → Enable GPU support (WSL2).
+#   - Or nvidia-container-toolkit on native Linux.
+#
+# Verify the GPU is visible inside the container:
+#   docker exec interview-ai-service python -c \
+#     "import ctranslate2; print('CUDA devices:', ctranslate2.get_cuda_device_count())"
+#   # Expect >= 1. If 0, this overlay was not applied or Docker has no GPU access.
+
+services:
+  ai-service:
+    environment:
+      WHISPER_DEVICE: cuda
+      WHISPER_COMPUTE_TYPE: float16
+      # On GPU the `base` model is the accuracy bottleneck: it mis-transcribes
+      # Vietnamese / accented English into garbage. large-v3 is near-realtime on
+      # a CUDA/float16 device for the short (1-16s) utterances we decode and is
+      # dramatically more accurate for both vi and en. Pulled once into the
+      # ./data/huggingface volume (HF_HUB_OFFLINE=0), cached for later restarts.
+      # Override with WHISPER_MODEL=medium if the GPU has < 6 GB VRAM.
+      WHISPER_MODEL: ${WHISPER_MODEL:-large-v3}
+      # GPU decode is cheap — use a wider beam on the committed final for accuracy.
+      STT_BEAM_SIZE: ${STT_BEAM_SIZE:-5}
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    # Compose / `docker run --gpus` equivalent — required for non-Swarm `compose up`.
+    gpus: all
+    # Compose Spec form (also used by Swarm). Harmless alongside `gpus: all`.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

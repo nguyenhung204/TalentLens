@@ -1,9 +1,36 @@
-FROM node:20-alpine
+# syntax=docker/dockerfile:1.7
+
+FROM node:20-alpine AS builder
+
 WORKDIR /app
+
 COPY package*.json ./
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci
+
 COPY . .
-ENV NEXT_PUBLIC_API_URL=http://localhost:3001
+
+ENV NEXT_PUBLIC_API_URL=http://localhost:3001 \
+    NEXT_TELEMETRY_DISABLED=1
+
 RUN npm run build
+
+FROM node:20-alpine
+
+WORKDIR /app
+
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0
+
+# Standalone output contains server.js plus only the traced node_modules;
+# public/ and .next/static are not bundled and must be copied alongside it.
+COPY --from=builder --chown=node:node /app/.next/standalone ./
+COPY --from=builder --chown=node:node /app/.next/static ./.next/static
+COPY --from=builder --chown=node:node /app/public ./public
+
+USER node
+
 EXPOSE 3000
-CMD ["npm", "start"]
+
+CMD ["node", "server.js"]

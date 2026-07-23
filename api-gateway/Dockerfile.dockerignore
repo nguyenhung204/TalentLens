@@ -1,0 +1,15 @@
+# Allowlist: only what the api-gateway build actually needs from the root context.
+**
+!api-gateway/package.json
+!api-gateway/package-lock.json
+!api-gateway/nest-cli.json
+!api-gateway/tsconfig.json
+!api-gateway/tsconfig.build.json
+!api-gateway/src
+!api-gateway/src/**
+!generated/ts
+!generated/ts/**
+!proto
+!proto/**
+
+api-gateway/src/**/*.spec.ts

@@ -1,0 +1,13 @@
+# Allowlist: only what the ai-service build actually needs from the root context.
+**
+!ai-service/pyproject.toml
+!ai-service/docker-entrypoint.sh
+!ai-service/src
+!ai-service/src/**
+!generated/python
+!generated/python/**
+
+# Training/eval data and caches are not runtime assets.
+ai-service/src/**/*.jsonl
+ai-service/src/**/__pycache__
+ai-service/src/**/*.pyc

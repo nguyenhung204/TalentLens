@@ -9,6 +9,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
       POSTGRES_DB: interview_platform
     ports:
+      # Host 5432 is often reserved by Windows Hyper-V (excluded range ~5429-5528).
+      # Containers still talk to postgres:5432 on the internal network.
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -71,20 +73,20 @@ services:
       - interview-net
 
   minio:
-    image: quay.io/minio/minio:latest
-    container_name: interview-minio
+    image: firstfinger/minio:latest-amd64
+    container_name: minio-server
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin123}
       MINIO_API_CORS_ALLOW_ORIGIN: "*"
-    command: server /data --console-address ":9001"
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "9000:9000"  # MinIO API
+      - "9001:9001"  # MinIO Console (basic)
+      - "9002:9002"  # MinIO Admin Console (full-featured)
     volumes:
       - minio_data:/data
     healthcheck:
-      test: ["CMD-SHELL", "mc ready local || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9000/minio/health/live || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -98,31 +100,24 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      - DB=postgresql
+      - DB=postgres12
       - DB_PORT=5432
-      - POSTGRES_USER=temporal
-      - POSTGRES_PWD=${TEMPORAL_DB_PASSWORD:-temporal_secret}
+      - POSTGRES_USER=interview
+      - POSTGRES_PWD=${POSTGRES_PASSWORD:-interview_secret}
       - POSTGRES_SEEDS=postgres
       - DYNAMIC_CONFIG_FILE_PATH=config/dynamicconfig/development-sql.yaml
     volumes:
       - ./docker/temporal-config/dynamicconfig:/etc/temporal/config/dynamicconfig
     ports:
-      - "7233:7233"
+      # Host 7233 is often reserved by Windows Hyper-V excluded ranges.
+      # In-compose clients still use temporal:7233.
+      - "17233:7233"
     healthcheck:
-      test:
-        [
-          "CMD",
-          "temporal",
-          "operator",
-          "cluster",
-          "health",
-          "--address",
-          "localhost:7233",
-        ]
+      test: ["CMD-SHELL", "nc -z 0.0.0.0 7233 || nc -z `hostname -I | cut -d' ' -f1` 7233 || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 20
-      start_period: 30s
+      start_period: 60s
     networks:
       - interview-net
 
@@ -131,7 +126,7 @@ services:
     container_name: interview-temporal-ui
     depends_on:
       temporal:
-        condition: service_healthy
+        condition: service_started
     environment:
       - TEMPORAL_ADDRESS=temporal:7233
       - TEMPORAL_CORS_ORIGINS=http://localhost:3000
@@ -154,8 +149,8 @@ services:
       - |
         mc alias set local http://minio:9000 ${MINIO_ROOT_USER:-minioadmin} ${MINIO_ROOT_PASSWORD:-minioadmin123} &&
         mc mb local/interview-platform --ignore-existing &&
-        mc anonymous set public local/interview-platform &&
-        echo "MinIO bucket initialized"
+        mc anonymous set none local/interview-platform &&
+        echo "MinIO private bucket initialized (presigned URLs required)"
     networks:
       - interview-net
 
@@ -203,16 +198,61 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin123}
       MINIO_BUCKET: interview-platform
-      OLLAMA_URL: http://host.docker.internal:11434
       GROQ_API_KEY: ${GROQ_API_KEY}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      # Live interview LLM — OpenAI ChatGPT (gpt-4o-mini for low latency).
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      INTERVIEW_LLM_BASE_URL: ${INTERVIEW_LLM_BASE_URL:-https://api.openai.com/v1}
+      INTERVIEW_LLM_MODEL: ${INTERVIEW_LLM_MODEL:-gpt-4o-mini}
+      INTERVIEW_LLM_TIMEOUT: ${INTERVIEW_LLM_TIMEOUT:-45}
+      INTERVIEW_GROQ_MODEL: ${INTERVIEW_GROQ_MODEL:-openai/gpt-oss-120b}
+      INTERVIEW_GROQ_FALLBACK_MODELS: ${INTERVIEW_GROQ_FALLBACK_MODELS:-openai/gpt-oss-20b,llama-3.1-8b-instant,llama-3.3-70b-versatile,qwen/qwen3-32b}
+      LLM_PROVIDER: groq
       DB_HOST: postgres
       DB_PORT: "5432"
       DB_NAME: interview_platform
       DB_USER: interview
       DB_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
+      TTS_DISABLED: ${TTS_DISABLED:-false}
+      # edge (default) | piper. Piper falls back to edge on model/permission errors.
+      TTS_PROVIDER: ${TTS_PROVIDER:-edge}
+      PIPER_VOICE_DIR: /app/data/piper_voices
+      PIPER_VOICE_VI: ${PIPER_VOICE_VI:-vi_VN-vais1000-medium}
+      PIPER_VOICE_EN: ${PIPER_VOICE_EN:-en_US-lessac-medium}
       TRANSCRIPTION_STUB: ${TRANSCRIPTION_STUB:-false}
       WHISPER_MODEL: ${WHISPER_MODEL:-base}
+      # "auto" degrades to CPU/int8 when no GPU is exposed. Enable the GPU by
+      # layering docker-compose.gpu.yml (see that file), which pins cuda/float16.
+      WHISPER_DEVICE: ${WHISPER_DEVICE:-auto}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-}
+      # Prefer local HF cache; set HF_HUB_OFFLINE=1 after the first download to
+      # hard-fail instead of probing huggingface.co on every restart.
+      HF_HOME: /opt/app-home/.cache/huggingface
+      HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
+      WHISPER_LOCAL_FILES_ONLY: ${WHISPER_LOCAL_FILES_ONLY:-0}
+      # Optional — raises HF rate limits / speeds authenticated downloads.
+      HF_TOKEN: ${HF_TOKEN:-}
+      HUGGING_FACE_HUB_TOKEN: ${HF_TOKEN:-}
+      STT_SPEECH_RMS: ${STT_SPEECH_RMS:-350}
+      STT_SILENCE_RMS: ${STT_SILENCE_RMS:-500}
+      STT_VAD_FILTER: ${STT_VAD_FILTER:-true}
+      STT_CPU_PARTIAL_INTERVAL: ${STT_CPU_PARTIAL_INTERVAL:-0}
+      STT_NO_SPEECH_THRESHOLD: ${STT_NO_SPEECH_THRESHOLD:-0.6}
+      STT_COMPRESSION_RATIO_THRESHOLD: ${STT_COMPRESSION_RATIO_THRESHOLD:-1.9}
+      STT_LOGPROB_THRESHOLD: ${STT_LOGPROB_THRESHOLD:-"-1.5"}
+      STT_SEGMENT_NO_SPEECH_REJECT: ${STT_SEGMENT_NO_SPEECH_REJECT:-0.85}
+      STT_MAX_UTTERANCE_SECONDS: ${STT_MAX_UTTERANCE_SECONDS:-16}
+      STT_BEAM_SIZE: ${STT_BEAM_SIZE:-3}
       OTEL_EXPORTER_OTLP_ENDPOINT: ""
+    volumes:
+      # Piper ONNX voices — lazy-downloaded from HF on first use (do NOT bake into image).
+      # On Linux hosts ensure the container user can write:
+      #   mkdir -p ./data/piper_voices && sudo chown -R 10001:10001 ./data/piper_voices
+      - ./data/piper_voices:/app/data/piper_voices
+      # Persistent Hugging Face / faster-whisper cache (Whisper + Piper metadata).
+      # Survives container recreate so restarts do not re-query huggingface.co.
+      #   mkdir -p ./data/huggingface && sudo chown -R 10001:10001 ./data/huggingface
+      - ./data/huggingface:/opt/app-home/.cache/huggingface
     ports:
       - "50051:50051"
     depends_on:
@@ -230,8 +270,10 @@ services:
         ]
       interval: 10s
       timeout: 5s
-      retries: 5
-      start_period: 15s
+      # Whisper may still be downloading in the background; keep the window wide
+      # so dependents are not killed while the first model load finishes.
+      retries: 12
+      start_period: 180s
     networks:
       - interview-net
 
@@ -246,6 +288,11 @@ services:
       TEMPORAL_HOST: temporal:7233
       TEMPORAL_NAMESPACE: default
       AI_SERVICE_URL: ai-service:50051
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: interview_platform
+      DB_USER: interview
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
       OTEL_EXPORTER_OTLP_ENDPOINT: ""
     ports:
       - "50052:50052"
@@ -255,8 +302,10 @@ services:
       kafka-init:
         condition: service_completed_successfully
       temporal:
-        condition: service_healthy
+        condition: service_started
       ai-service:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
     healthcheck:
       test:
