@@ -1,7 +1,4 @@
-import type { CreateSessionRequest, CreateSessionResponse, JobDescription } from '@/types/api';
-import type { SessionResults } from '@/types/results';
-
-const BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
+const BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
 // Module-level token storage
 let token: string | null = null;
@@ -145,48 +142,3 @@ export async function apiFetch(path: string, options?: RequestInit): Promise<Res
   return response;
 }
 
-/**
- * POST /interviews/sessions — create a new interview session.
- */
-export async function createSession(request: CreateSessionRequest): Promise<CreateSessionResponse> {
-  const response = await apiFetch('/interviews/sessions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  });
-
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(body.message || `Session creation failed (${response.status})`);
-  }
-
-  return response.json();
-}
-
-/**
- * GET /job-descriptions — fetch available job descriptions.
- */
-export async function getJobDescriptions(): Promise<JobDescription[]> {
-  const response = await apiFetch('/job-descriptions');
-
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(body.message || `Failed to fetch job descriptions (${response.status})`);
-  }
-
-  return response.json();
-}
-
-/**
- * GET /interviews/sessions/:sessionId/results — fetch session results.
- */
-export async function getSessionResults(sessionId: string): Promise<SessionResults> {
-  const response = await apiFetch(`/interviews/sessions/${sessionId}/results`);
-
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(body.message || `Failed to fetch session results (${response.status})`);
-  }
-
-  return response.json();
-}

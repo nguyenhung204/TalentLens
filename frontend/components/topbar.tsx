@@ -26,7 +26,7 @@ export function Topbar({ onMenuToggle }: TopbarProps) {
             <span className="text-[10px] font-semibold text-white">AI</span>
           </div>
           <span className="text-sm font-semibold text-foreground">
-            Interview
+            TalentLens
           </span>
         </div>
       </div>

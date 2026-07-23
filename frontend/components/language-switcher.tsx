@@ -4,7 +4,11 @@ import { Globe } from '@phosphor-icons/react';
 import { useI18n } from '@/lib/i18n';
 
 export function LanguageSwitcher() {
-  const { locale, setLocale } = useI18n();
+  const { locale, setLocale, locked } = useI18n();
+
+  // When the locale is pinned (e.g. the candidate interview flow), switching
+  // is disabled — the interview language is the single source of truth.
+  if (locked) return null;
 
   return (
     <button
