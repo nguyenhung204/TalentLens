@@ -8,7 +8,6 @@ from src.cv_analysis.analyzers.models import (
     SkillClassification,
     SkillsResult,
     SummaryResult,
-    ATSResult,
     WeaknessCode,
     WeaknessItem,
 )
@@ -42,14 +41,12 @@ def minimal_inputs():
         skills=[],
     )
     summary = SummaryResult(cv_type="EXPERIENCE_BASED", quality_rating="good")
-    ats = ATSResult()
     return {
         "preprocessed": preprocessed,
         "cv_type": "EXPERIENCE_BASED",
         "summary": summary,
         "experience": [],
         "projects": [],
-        "ats": ats,
     }
 
 

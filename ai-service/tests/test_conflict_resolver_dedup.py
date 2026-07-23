@@ -9,7 +9,6 @@ from src.cv_analysis.analyzers.models import (
     SkillsResult,
     SummaryResult,
     SectionAnalysis,
-    ATSResult,
 )
 from src.cv_analysis.preprocessing.models import PreprocessedCV
 from src.cv_analysis.validation_v2.conflict_resolver import cross_validate
@@ -38,14 +37,12 @@ def minimal_inputs():
         skills=[],
     )
     summary = SummaryResult(cv_type="EXPERIENCE_BASED", quality_rating="good")
-    ats = ATSResult()
     return {
         "preprocessed": preprocessed,
         "cv_type": "EXPERIENCE_BASED",
         "summary": summary,
         "experience": [],
         "projects": [],
-        "ats": ats,
     }
 
 

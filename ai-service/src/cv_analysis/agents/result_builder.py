@@ -9,24 +9,21 @@ from ..config import CVAnalysisConfig
 from ..models import (
     AnalysisConfidenceResult,
     AnalysisResult,
-    ATSCompatibilityResult,
-    ATSWeights,
     CompetencyProfile,
     CVCompletenessReport,
     DomainProficiency,
     EvidenceReference,
-    ImprovementSuggestion,
+    HrRiskFlag,
     InterviewQuestion,
     JobMatchReport,
-    LayoutEvaluation,
     MissingSkillsAnalysis,
     QuantifiableAchievementResult,
-    ScoringComponent,
     SkillAssessment,
     SkillsAnalysisResult,
-    WeaknessItem,
 )
 from ..rule_based import RuleBasedAnalyzers
+from ..types import JDAnalysisResult
+from ..hr_briefing import build_hr_briefing
 
 
 class ResultBuilder:
@@ -61,81 +58,10 @@ class ResultBuilder:
         missing_skills_analysis: MissingSkillsAnalysis | None,
         start_time: float,
         interview_questions: list[InterviewQuestion] | None = None,
+        experience_entries: list[str] | None = None,
+        jd_analysis_result: JDAnalysisResult | None = None,
     ) -> AnalysisResult:
         """Build an AnalysisResult from rule-based + LLM results for a given language."""
-        # Extract LLM sub-scores
-        structure_score = llm_result.get("ats_sub_scores", {}).get("structure", 0)
-        readability_score = llm_result.get("ats_sub_scores", {}).get("readability", 0)
-        keyword_coverage_score = llm_result.get("ats_sub_scores", {}).get(
-            "keyword_coverage", 0
-        )
-
-        # Compute ATS score using rule-based calculator
-        weights = ATSWeights(
-            structure=self._config.ats_structure_weight,
-            readability=self._config.ats_readability_weight,
-            completeness=self._config.ats_completeness_weight,
-            keyword_coverage=self._config.ats_keyword_coverage_weight,
-        )
-
-        overall_ats = RuleBasedAnalyzers.compute_ats_score(
-            structure_score=structure_score,
-            readability_score=readability_score,
-            completeness_score=completeness_score,
-            keyword_coverage_score=keyword_coverage_score,
-            weights=weights,
-        )
-
-        scoring_breakdown = [
-            ScoringComponent(
-                factor="structure",
-                score=structure_score,
-                weight=weights.structure,
-                weighted_contribution=round(weights.structure * structure_score, 2),
-            ),
-            ScoringComponent(
-                factor="readability",
-                score=readability_score,
-                weight=weights.readability,
-                weighted_contribution=round(weights.readability * readability_score, 2),
-            ),
-            ScoringComponent(
-                factor="completeness",
-                score=completeness_score,
-                weight=weights.completeness,
-                weighted_contribution=round(weights.completeness * completeness_score, 2),
-            ),
-            ScoringComponent(
-                factor="keyword_coverage",
-                score=keyword_coverage_score,
-                weight=weights.keyword_coverage,
-                weighted_contribution=round(
-                    weights.keyword_coverage * keyword_coverage_score, 2
-                ),
-            ),
-        ]
-
-        ats_compatibility = ATSCompatibilityResult(
-            overall_score=overall_ats,
-            structure_score=structure_score,
-            readability_score=readability_score,
-            completeness_score=completeness_score,
-            keyword_coverage_score=keyword_coverage_score,
-            weights=weights,
-            scoring_breakdown=scoring_breakdown,
-        )
-
-        # Parse layout evaluation from LLM
-        layout_evaluation = self.parse_layout_evaluation(
-            llm_result, completeness_report.missing_sections
-        )
-
-        # Parse weaknesses from LLM
-        weakness_report = self.parse_weakness_report(llm_result, employment_gaps)
-
-        # Parse improvement suggestions from LLM (finalization happens after job match)
-        llm_suggestions = self.parse_improvement_suggestions(llm_result)
-
         # Parse competency profile from LLM
         competency_profile = self.parse_competency_profile(llm_result)
 
@@ -146,9 +72,12 @@ class ResultBuilder:
         skills_analysis = self.apply_llm_skill_overrides(skills_analysis, llm_result)
 
         # Sanitize: ensure items in unsupported actually have classification="unsupported"
-        # LLM override may change classification without moving item between arrays
-        truly_unsupported = [a for a in skills_analysis.unsupported if a.classification == "unsupported"]
-        promoted = [a for a in skills_analysis.unsupported if a.classification != "unsupported"]
+        truly_unsupported = [
+            a for a in skills_analysis.unsupported if a.classification == "unsupported"
+        ]
+        promoted = [
+            a for a in skills_analysis.unsupported if a.classification != "unsupported"
+        ]
         skills_analysis = SkillsAnalysisResult(
             well_evidenced=skills_analysis.well_evidenced + promoted,
             unsupported=truly_unsupported,
@@ -156,15 +85,31 @@ class ResultBuilder:
             experience_duration=skills_analysis.experience_duration,
         )
 
-        # Finalize suggestions with all scores available
-        job_match_score = job_match_report.overall_job_match_score if job_match_report else None
-        improvement_suggestions = self.finalize_suggestions(
-            llm_suggestions,
-            ats_score=overall_ats,
-            job_match_score=job_match_score,
-            quantifiable_ratio=quantifiable_result.quantifiable_coverage_ratio,
-        )
+        # Screening risks: CV-internal quality issues detected deterministically
+        # (employment gaps). LLM-detected risks arrive directly on
+        # ``hr_briefing.risk_flags`` and are merged in during enrichment.
+        stage_risks = self.build_employment_gap_risks(employment_gaps)
 
+        cv_years = (
+            RuleBasedAnalyzers.estimate_total_experience_years(experience_entries)
+            if experience_entries
+            else None
+        )
+        jd_required_years = self._extract_jd_required_years(jd_analysis_result)
+
+        hr_briefing = build_hr_briefing(
+            skills_analysis=skills_analysis,
+            competency_profile=competency_profile,
+            evidence_support=evidence_support,
+            interview_questions=interview_questions or [],
+            job_match_report=job_match_report,
+            missing_skills_analysis=missing_skills_analysis,
+            llm_result=llm_result,
+            stage_risks=stage_risks,
+            cv_years=cv_years,
+            jd_required_years=jd_required_years,
+            missing_sections=completeness_report.missing_sections,
+        )
         # Calculate duration
         duration_ms = int((time.time() - start_time) * 1000)
         timestamp = datetime.now(timezone.utc).isoformat()
@@ -174,10 +119,6 @@ class ResultBuilder:
             file_id=file_id,
             language=language,
             analysis_confidence=confidence_result.overall_confidence,
-            ats_compatibility=ats_compatibility,
-            layout_evaluation=layout_evaluation,
-            weakness_report=weakness_report,
-            improvement_suggestions=improvement_suggestions,
             cv_completeness=completeness_report,
             quantifiable_achievement=quantifiable_result,
             skills_analysis=skills_analysis,
@@ -186,6 +127,7 @@ class ResultBuilder:
             job_match_report=job_match_report,
             missing_skills_analysis=missing_skills_analysis,
             interview_questions=interview_questions or [],
+            hr_briefing=hr_briefing,
             analysis_duration_ms=duration_ms,
             created_at=timestamp,
         )
@@ -195,234 +137,38 @@ class ResultBuilder:
 
         return result
 
-    def parse_layout_evaluation(
-        self, llm_result: dict, missing_sections: list[str]
-    ) -> LayoutEvaluation:
-        """Parse layout evaluation from LLM response."""
-        layout = llm_result.get("layout_evaluation", {})
-        return LayoutEvaluation(
-            quality_rating=layout.get("quality_rating", "poor"),
-            section_ordering_assessment=layout.get(
-                "section_ordering_assessment", ""
-            ),
-            content_density_assessment=layout.get(
-                "content_density_assessment", ""
-            ),
-            whitespace_balance_assessment=layout.get(
-                "whitespace_balance_assessment", ""
-            ),
-            information_hierarchy_assessment=layout.get(
-                "information_hierarchy_assessment", ""
-            ),
-            missing_sections=missing_sections,
-            commentary=layout.get("commentary", ""),
-        )
-
-    def parse_weakness_report(
-        self, llm_result: dict, employment_gaps: list
-    ) -> list[WeaknessItem]:
-        """Parse weakness report from LLM response, merging with rule-based gap detection."""
-        weaknesses: list[WeaknessItem] = []
-
-        # Add employment gap weaknesses from rule-based detection
-        for gap in employment_gaps:
-            weaknesses.append(
-                WeaknessItem(
-                    weakness_type="employment_gap",
-                    severity="major",
-                    description=(
-                        f"Employment gap of {gap.gap_months} months "
-                        f"detected between {gap.gap_start} and {gap.gap_end}."
-                    ),
-                    affected_section="Experience",
-                    evidence=EvidenceReference(
-                        evidence_type="experience_entry",
-                        source_text=f"Gap: {gap.gap_start} to {gap.gap_end}",
-                        conclusion_reference="Employment gap detected via date analysis",
-                        evidence_status="sufficient",
-                    ),
-                )
-            )
-
-        # Add LLM-detected weaknesses (with validation)
-        for w in llm_result.get("weaknesses", []):
-            evidence_data = w.get("evidence", {})
-            source_text = evidence_data.get("source_text", "")[:300]
-            weakness_type = w.get("weakness_type", "vague_description")
-            affected_section = w.get("affected_section", "")
-
-            # Validate: "inconsistent_dates" must cite text with actual dates
-            if "date" in weakness_type.lower() or "inconsistent_date" in weakness_type:
-                import re
-                date_pattern = re.compile(r'\d{1,2}/\d{4}|\d{4}\s*[-–]\s*\d{4}|\d{2}/\d{2}/\d{4}')
-                if not date_pattern.search(source_text):
-                    continue  # Skip — evidence doesn't contain actual dates
-
-            # Validate: weakness about skills shouldn't cite summary/contact sections
-            if weakness_type == "missing_context" and affected_section.lower() in ("summary", "contact"):
-                continue
-
-            evidence = EvidenceReference(
-                evidence_type=evidence_data.get("evidence_type", "matched_cv_section"),
-                source_text=source_text,
-                conclusion_reference=evidence_data.get("conclusion_reference", ""),
-                evidence_status=evidence_data.get("evidence_status", "sufficient"),
-            )
-            weaknesses.append(
-                WeaknessItem(
-                    weakness_type=weakness_type,
-                    severity=w.get("severity", "minor"),
-                    description=w.get("description", ""),
-                    affected_section=affected_section,
-                    evidence=evidence,
-                )
-            )
-
-        # Enforce max weaknesses limit
-        weaknesses = weaknesses[: self._config.max_weaknesses]
-
-        # Sort by severity if more than 10 items
-        if len(weaknesses) > 10:
-            severity_order = {"critical": 0, "major": 1, "minor": 2}
-            weaknesses.sort(key=lambda w: severity_order.get(w.severity, 3))
-
-        return weaknesses
-
-    def parse_improvement_suggestions(
-        self, llm_result: dict
-    ) -> list[ImprovementSuggestion]:
-        """Parse improvement suggestions from LLM response."""
-        suggestions: list[ImprovementSuggestion] = []
-
-        for s in llm_result.get("improvement_suggestions", []):
-            recommendation = s.get("recommendation", "")[:200]
-            suggestions.append(
-                ImprovementSuggestion(
-                    section_reference=s.get("section_reference", "General"),
-                    issue=s.get("issue", ""),
-                    recommendation=recommendation,
-                    priority=s.get("priority", len(suggestions) + 1),
-                    related_weakness_type=s.get("related_weakness_type"),
-                )
-            )
-
-        return suggestions
-
-    def finalize_suggestions(
-        self,
-        llm_suggestions: list[ImprovementSuggestion],
-        ats_score: int,
-        job_match_score: int | None,
-        quantifiable_ratio: int,
-    ) -> list[ImprovementSuggestion]:
-        """Post-process suggestions: deduplicate, add conditional, enforce bounds and ordering."""
-        # 1. Remove duplicates by (section_reference, issue) combination
-        seen: set[tuple[str, str]] = set()
-        unique_suggestions: list[ImprovementSuggestion] = []
-        for s in llm_suggestions:
-            key = (s.section_reference, s.issue)
-            if key not in seen:
-                seen.add(key)
-                unique_suggestions.append(s)
-
-        # 2. Add conditional suggestions based on scores
-        if ats_score < self._config.low_ats_threshold:
-            has_ats = any(
-                (s.related_weakness_type and "ats" in s.related_weakness_type.lower())
-                or (s.section_reference == "General" and "ats" in s.issue.lower())
-                for s in unique_suggestions
-            )
-            if not has_ats:
-                unique_suggestions.append(
-                    ImprovementSuggestion(
-                        section_reference="General",
-                        issue="Low ATS compatibility score detected",
-                        recommendation="Use standard section headers, avoid tables/graphics, and include role-relevant keywords to improve ATS parsing.",
-                        priority=1,
-                        related_weakness_type="ats_compatibility",
-                    )
-                )
-
-        if job_match_score is not None and job_match_score < self._config.low_job_match_threshold:
-            has_job_match = any(
-                "job" in s.issue.lower() or "match" in s.issue.lower()
-                or (s.related_weakness_type and "job" in s.related_weakness_type.lower())
-                for s in unique_suggestions
-            )
-            if not has_job_match:
-                unique_suggestions.append(
-                    ImprovementSuggestion(
-                        section_reference="Skills",
-                        issue="Low job match score - missing skills from job description",
-                        recommendation="Incorporate missing skills from the job description into your skills and experience sections.",
-                        priority=2,
-                        related_weakness_type="job_match",
-                    )
-                )
-
-        if quantifiable_ratio < self._config.low_quantifiable_coverage_threshold:
-            has_quantifiable = any(
-                "quantif" in s.issue.lower() or "metric" in s.issue.lower()
-                or "measur" in s.issue.lower()
-                for s in unique_suggestions
-            )
-            if not has_quantifiable:
-                unique_suggestions.append(
-                    ImprovementSuggestion(
-                        section_reference="Experience",
-                        issue="Low quantifiable achievement coverage",
-                        recommendation="Add measurable achievements with specific numbers, percentages, or metrics to experience entries.",
-                        priority=2,
-                        related_weakness_type="vague_description",
-                    )
-                )
-
-        # 3. Ensure minimum of 3 suggestions with best-practice fallbacks
-        best_practice_suggestions = [
-            ImprovementSuggestion(
-                section_reference="Experience",
-                issue="Experience entries could benefit from quantified results",
-                recommendation="Quantify achievements with specific numbers and metrics.",
-                priority=3,
-                related_weakness_type=None,
-            ),
-            ImprovementSuggestion(
-                section_reference="Experience",
-                issue="Experience descriptions lack strong action verbs",
-                recommendation="Add action verbs to experience descriptions.",
-                priority=4,
-                related_weakness_type=None,
-            ),
-            ImprovementSuggestion(
-                section_reference="Skills",
-                issue="Skills lack supporting evidence in experience or projects",
-                recommendation="Ensure each skill is evidenced in experience or projects.",
-                priority=5,
-                related_weakness_type=None,
-            ),
+    @staticmethod
+    def _extract_jd_required_years(jd_analysis_result: JDAnalysisResult | None) -> float | None:
+        """Extract a required years-of-experience figure from JD analysis, if mentioned."""
+        if jd_analysis_result is None:
+            return None
+        texts = [
+            getattr(jd_analysis_result, "experience_level", "") or "",
+            *(getattr(jd_analysis_result, "key_responsibilities", None) or []),
+            *(getattr(jd_analysis_result, "competencies", None) or []),
         ]
+        return RuleBasedAnalyzers.extract_years_mentioned(texts)
 
-        bp_index = 0
-        while len(unique_suggestions) < self._config.min_suggestions and bp_index < len(best_practice_suggestions):
-            candidate = best_practice_suggestions[bp_index]
-            key = (candidate.section_reference, candidate.issue)
-            if key not in seen:
-                seen.add(key)
-                unique_suggestions.append(candidate)
-            bp_index += 1
+    def build_employment_gap_risks(self, employment_gaps: list) -> list[HrRiskFlag]:
+        """Build CV-internal screening risk flags from rule-based employment gaps.
 
-        # 4. Enforce 200 character limit on recommendation
-        for s in unique_suggestions:
-            if len(s.recommendation) > 200:
-                s.recommendation = s.recommendation[:200]
-
-        # 5. Sort by priority (1 = highest)
-        unique_suggestions.sort(key=lambda s: s.priority)
-
-        # 6. Truncate to max_suggestions
-        unique_suggestions = unique_suggestions[: self._config.max_suggestions]
-
-        return unique_suggestions
+        These are deterministic quality/consistency issues on the CV itself —
+        distinct from JD-relative weaknesses, which live under
+        ``HrBriefing.jd_weaknesses``. LLM-detected risks are merged separately
+        via ``hr_briefing.risk_flags`` during enrichment.
+        """
+        return [
+            HrRiskFlag(
+                code="employment_gap",
+                severity="major",
+                description=(
+                    f"Employment gap of {gap.gap_months} months "
+                    f"detected between {gap.gap_start} and {gap.gap_end}."
+                ),
+                evidence=f"Gap: {gap.gap_start} to {gap.gap_end}",
+            )
+            for gap in employment_gaps
+        ][: self._config.max_weaknesses]
 
     def parse_competency_profile(self, llm_result: dict) -> CompetencyProfile:
         """Parse competency profile from LLM response."""
@@ -582,7 +328,7 @@ class ResultBuilder:
     def ensure_evidence_completeness(self, result: AnalysisResult) -> AnalysisResult:
         """Ensure every major conclusion has at least one EvidenceReference.
 
-        Validates all evidence references, checks skill assessments, weaknesses,
+        Validates all evidence references, checks skill assessments,
         competency profile, and missing requirements for evidence completeness.
         Collects all evidence into the evidence_support list.
         """
@@ -640,14 +386,7 @@ class ResultBuilder:
                 assessment.evidence.append(ref)
             all_evidence.extend(assessment.evidence)
 
-        # --- 3. Check weaknesses ---
-        for weakness in result.weakness_report:
-            self._validate_evidence_reference(weakness.evidence)
-            if not weakness.evidence.source_text:
-                weakness.evidence.evidence_status = "insufficient_evidence"
-            all_evidence.append(weakness.evidence)
-
-        # --- 4. Check competency profile ---
+        # --- 3. Check competency profile ---
         if result.competency_profile.primary_domain is not None:
             domain = result.competency_profile.primary_domain
             for ref in domain.evidence:
@@ -677,7 +416,7 @@ class ResultBuilder:
                 domain.evidence.append(ref)
             all_evidence.extend(domain.evidence)
 
-        # --- 5. Check missing requirements (if job_match_report exists) ---
+        # --- 4. Check missing requirements (if job_match_report exists) ---
         if result.job_match_report is not None:
             for req in result.job_match_report.missing_requirements:
                 ref = EvidenceReference(
@@ -688,7 +427,7 @@ class ResultBuilder:
                 )
                 all_evidence.append(ref)
 
-        # --- 6. Collect all evidence into evidence_support ---
+        # --- 5. Collect all evidence into evidence_support ---
         result.evidence_support = all_evidence
 
         return result

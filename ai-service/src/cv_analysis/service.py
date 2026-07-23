@@ -229,6 +229,8 @@ class CVAnalysisService:
             missing_skills_analysis=missing_skills_analysis,
             start_time=start_time,
             interview_questions=interview_questions,
+            experience_entries=experience_entries,
+            jd_analysis_result=jd_analysis_result,
         )
 
         # Store result (both slots get same result for now — dual-language can be added later)
@@ -390,18 +392,6 @@ Return ONLY the JSON object."""
     # --- Backward-compatible delegation methods for tests ---
     # These delegate to the new agent modules but preserve the old interface.
 
-    def _finalize_suggestions(
-        self,
-        llm_suggestions: list,
-        ats_score: int,
-        job_match_score: int | None,
-        quantifiable_ratio: int,
-    ) -> list:
-        """Delegate to ResultBuilder.finalize_suggestions."""
-        return self._result_builder.finalize_suggestions(
-            llm_suggestions, ats_score, job_match_score, quantifiable_ratio
-        )
-
     def _compute_job_match(
         self,
         structured_data: dict[str, list[str]],
@@ -409,18 +399,6 @@ Return ONLY the JSON object."""
     ) -> tuple:
         """Delegate to JobMatchAnalyzer.compute."""
         return self._job_match_analyzer.compute(structured_data, jd_analysis_result)
-
-    def _parse_layout_evaluation(self, llm_result: dict, missing_sections: list[str]):
-        """Delegate to ResultBuilder.parse_layout_evaluation."""
-        return self._result_builder.parse_layout_evaluation(llm_result, missing_sections)
-
-    def _parse_weakness_report(self, llm_result: dict, employment_gaps: list) -> list:
-        """Delegate to ResultBuilder.parse_weakness_report."""
-        return self._result_builder.parse_weakness_report(llm_result, employment_gaps)
-
-    def _parse_improvement_suggestions(self, llm_result: dict) -> list:
-        """Delegate to ResultBuilder.parse_improvement_suggestions."""
-        return self._result_builder.parse_improvement_suggestions(llm_result)
 
     def _parse_competency_profile(self, llm_result: dict):
         """Delegate to ResultBuilder.parse_competency_profile."""

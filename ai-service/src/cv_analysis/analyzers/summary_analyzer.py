@@ -57,17 +57,17 @@ async def analyze_summary(
     if knowledge_store:
         rag_context = knowledge_store.get_action_verbs_context(target_role)
 
-    system_prompt = f"""You are a senior technical CV coach. Analyze the Summary/Objective section.
+    system_prompt = f"""You are a senior technical recruiter screening a CV for hiring decisions.
 
 {lang_instructions}
 
 {weakness_schema}
 
-WRITING QUALITY REFERENCE (use these as examples of strong phrasing):
+WRITING QUALITY REFERENCE (use to judge clarity of claims):
 {rag_context}
 
-CONTEXT: You have access to what the candidate ALREADY wrote in other sections.
-Use this to give PERSONALIZED suggestions, not generic advice.
+CONTEXT: You can see what the candidate already wrote in other sections.
+Use this to flag hiring risks and interview probes — NOT to coach the candidate on rewriting their CV.
 {skills_context}
 {projects_context}
 {exp_context}
@@ -80,7 +80,7 @@ Return a JSON object:
     {{
       "code": "<WeaknessCode enum>",
       "original_text": "<exact quote from summary, max 200 chars>",
-      "suggestion": "<personalized actionable fix, max 200 chars>",
+      "suggestion": "<hiring note or interview probe for recruiters, max 200 chars>",
       "severity": "minor" | "major"
     }}
   ]
@@ -90,15 +90,15 @@ CV TYPE CLASSIFICATION:
 - EXPERIENCE_BASED: CV has formal employment (experience_count > 0)
 - PROJECT_BASED: Only projects, no formal jobs (experience_count = 0)
 
-CRITICAL RULES FOR SUGGESTIONS:
-1. NEVER suggest "add project details" or "describe technologies" if the candidate ALREADY has detailed projects/experience in their CV body. Their summary is a SUMMARY — it's supposed to be brief.
-2. Instead, suggest pulling SPECIFIC keywords from their actual skills into the summary.
-   - GOOD: "Replace generic 'various frameworks' with your strongest: NestJS, Kafka, Redis"
-   - BAD: "Describe specific projects and technologies used"
-3. Every suggestion must reference the candidate's ACTUAL skills/projects by name.
-4. NEVER fabricate metrics, scores, or examples. No "e.g." with invented content.
-5. Focus on: keyword optimization, role alignment, removing filler phrases.
-6. If the summary already mentions specific technologies that match the candidate's skills, rate it higher — don't penalize brevity.
+CRITICAL RULES FOR SUGGESTIONS (recruiter audience):
+1. Write for the hiring team. Never say "you should rewrite…" or "add X to your CV".
+2. Frame notes as: screening risks, evidence gaps, or interview probes.
+   - GOOD: "Probe depth of NestJS/Kafka claims — summary is generic relative to skills list"
+   - BAD: "Replace generic 'various frameworks' with your strongest: NestJS, Kafka"
+3. Every note must reference the candidate's ACTUAL skills/projects by name when relevant.
+4. NEVER fabricate metrics, scores, or examples.
+5. Focus on: role alignment, unverifiable claims, missing seniority signals.
+6. If the summary already mentions specific technologies that match the candidate's skills, rate it higher.
 """
 
     user_prompt = f"""Analyze this CV summary for a {target_role} position:

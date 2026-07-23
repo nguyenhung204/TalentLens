@@ -1,4 +1,4 @@
-"""Tests for CVAnalysisService."""
+﻿"""Tests for CVAnalysisService."""
 
 from unittest.mock import MagicMock, patch
 
@@ -16,56 +16,41 @@ def mock_groq_client():
     """Create a mock GroqLLMClient that returns a realistic LLM response."""
     client = MagicMock(spec=GroqLLMClient)
     client.generate_json.return_value = {
-        "ats_sub_scores": {
-            "structure": 75,
-            "readability": 80,
-            "keyword_coverage": 60,
-        },
-        "layout_evaluation": {
-            "quality_rating": "good",
-            "section_ordering_assessment": "Standard chronological ordering",
-            "content_density_assessment": "Adequate content density",
-            "whitespace_balance_assessment": "Well-balanced whitespace",
-            "information_hierarchy_assessment": "Clear hierarchy",
-            "commentary": "Overall well-structured CV.",
-        },
-        "weaknesses": [
-            {
-                "weakness_type": "vague_description",
-                "severity": "major",
-                "description": "Experience entry lacks specific metrics",
-                "affected_section": "Experience",
-                "evidence": {
-                    "evidence_type": "experience_entry",
-                    "source_text": "Worked on backend systems",
-                    "conclusion_reference": "Vague description without metrics",
-                    "evidence_status": "sufficient",
+        "hr_briefing": {
+            "hire_recommendation": "interview",
+            "recommendation_rationale": "Solid backend evidence with a few screening risks to probe.",
+            "fit_score": None,
+            "seniority_fit": None,
+            "experience_fit": {
+                "cv_years": None,
+                "jd_required_years": None,
+                "assessment": "unknown",
+            },
+            "layout": {
+                "quality_rating": "good",
+                "missing_sections": [],
+                "commentary": "Overall well-structured CV.",
+            },
+            "top_strengths": [],
+            "risk_flags": [
+                {
+                    "code": "vague_description",
+                    "severity": "major",
+                    "description": "Experience entry lacks specific metrics",
+                    "evidence": "Worked on backend systems",
                 },
-            },
-        ],
-        "improvement_suggestions": [
-            {
-                "section_reference": "Experience",
-                "issue": "Lack of quantifiable achievements in experience entries",
-                "recommendation": "Add metrics like percentages, user counts, or revenue numbers.",
-                "priority": 1,
-                "related_weakness_type": "vague_description",
-            },
-            {
-                "section_reference": "Skills",
-                "issue": "Skills listed without evidence in experience section",
-                "recommendation": "Reference specific projects where each skill was applied.",
-                "priority": 2,
-                "related_weakness_type": "unsupported_skill",
-            },
-            {
-                "section_reference": "Summary",
-                "issue": "Summary is too generic",
-                "recommendation": "Add specific role targets and years of experience.",
-                "priority": 3,
-                "related_weakness_type": None,
-            },
-        ],
+            ],
+            "interview_probes": [
+                {
+                    "question": "Walk through a project where you applied FastAPI in production.",
+                    "target_skill": "FastAPI",
+                    "why": "Validate depth of claimed backend experience.",
+                    "difficulty": "medium",
+                },
+            ],
+            "jd_gaps": [],
+            "jd_weaknesses": [],
+        },
         "competency_profile": {
             "primary_domain": {
                 "domain": "Backend",
@@ -144,7 +129,21 @@ def sample_structured_data():
 
 
 class TestAnalyzeSync:
-    """Tests for the analyze_sync orchestration method."""
+    """Tests for analyze orchestration.
+
+    LLM-parsing assertions use ``_analyze_sync_v1`` because the default
+    ``analyze_sync`` route prefers the V2 stage pipeline (rule/stage scores),
+    which does not consume the mock TechnicalReviewer JSON fixture 1:1.
+    """
+
+    def _analyze_v1(self, service, structured_data, **kwargs):
+        return service._analyze_sync_v1(
+            user_id=kwargs.get("user_id", "user-1"),
+            file_id=kwargs.get("file_id", "file-1"),
+            structured_data=structured_data,
+            jd_analysis_result=kwargs.get("jd_analysis_result"),
+            language_preference=kwargs.get("language_preference", "en"),
+        )
 
     def test_returns_analysis_result(self, service, sample_structured_data):
         """analyze_sync returns a complete AnalysisResult."""
@@ -158,6 +157,7 @@ class TestAnalyzeSync:
         assert result.user_id == "user-1"
         assert result.file_id == "file-1"
         assert result.language == "en"
+        assert result.hr_briefing is not None
 
     def test_sets_timestamp_and_duration(self, service, sample_structured_data):
         """analyze_sync populates duration and timestamp."""
@@ -171,31 +171,9 @@ class TestAnalyzeSync:
         assert result.created_at != ""
         assert "T" in result.created_at  # ISO format
 
-    def test_computes_ats_score_from_weights(self, service, sample_structured_data):
-        """ATS overall score is computed using configured weights."""
-        result = service.analyze_sync(
-            user_id="user-1",
-            file_id="file-1",
-            structured_data=sample_structured_data,
-        )
-
-        ats = result.ats_compatibility
-        # completeness_score = 6/6 * 100 = 100 (all sections present)
-        # structure=75, readability=80, completeness=100, keyword_coverage=60
-        # expected = round(0.30*75 + 0.25*80 + 0.25*100 + 0.20*60) = round(22.5 + 20 + 25 + 12) = 80
-        assert ats.overall_score == 80
-        assert ats.structure_score == 75
-        assert ats.readability_score == 80
-        assert ats.completeness_score == 100
-        assert ats.keyword_coverage_score == 60
-
     def test_completeness_report_all_sections_present(self, service, sample_structured_data):
         """Completeness report shows all sections present when data has all sections."""
-        result = service.analyze_sync(
-            user_id="user-1",
-            file_id="file-1",
-            structured_data=sample_structured_data,
-        )
+        result = self._analyze_v1(service, sample_structured_data)
 
         cr = result.cv_completeness
         assert cr.completeness_status == "complete"
@@ -211,11 +189,7 @@ class TestAnalyzeSync:
             "skills": ["Python"],
         }
 
-        result = service.analyze_sync(
-            user_id="user-1",
-            file_id="file-1",
-            structured_data=data,
-        )
+        result = self._analyze_v1(service, data)
 
         cr = result.cv_completeness
         assert cr.completeness_status == "incomplete"
@@ -223,49 +197,26 @@ class TestAnalyzeSync:
         assert "summary" in cr.missing_sections
 
     def test_layout_evaluation_parsed(self, service, sample_structured_data):
-        """Layout evaluation is parsed from LLM response."""
-        result = service.analyze_sync(
-            user_id="user-1",
-            file_id="file-1",
-            structured_data=sample_structured_data,
-        )
+        """Layout assessment is parsed from LLM response into hr_briefing.layout."""
+        result = self._analyze_v1(service, sample_structured_data)
 
-        layout = result.layout_evaluation
+        assert result.hr_briefing is not None
+        layout = result.hr_briefing.layout
+        assert layout is not None
         assert layout.quality_rating == "good"
         assert layout.commentary == "Overall well-structured CV."
 
     def test_weakness_report_includes_llm_weaknesses(self, service, sample_structured_data):
-        """Weaknesses from LLM are included in the report."""
-        result = service.analyze_sync(
-            user_id="user-1",
-            file_id="file-1",
-            structured_data=sample_structured_data,
-        )
+        """Risk flags from LLM are included in hr_briefing.risk_flags."""
+        result = self._analyze_v1(service, sample_structured_data)
 
-        assert len(result.weakness_report) >= 1
-        types = [w.weakness_type for w in result.weakness_report]
-        assert "vague_description" in types
-
-    def test_improvement_suggestions_parsed(self, service, sample_structured_data):
-        """Improvement suggestions are parsed from LLM and bounded."""
-        result = service.analyze_sync(
-            user_id="user-1",
-            file_id="file-1",
-            structured_data=sample_structured_data,
-        )
-
-        suggestions = result.improvement_suggestions
-        assert 3 <= len(suggestions) <= 10
-        assert suggestions[0].priority == 1
-        assert len(suggestions[0].recommendation) <= 200
+        assert result.hr_briefing is not None
+        assert len(result.hr_briefing.risk_flags) >= 1
+        assert any(r.code == "vague_description" for r in result.hr_briefing.risk_flags)
 
     def test_competency_profile_parsed(self, service, sample_structured_data):
         """Competency profile is parsed from LLM with primary and secondary domains."""
-        result = service.analyze_sync(
-            user_id="user-1",
-            file_id="file-1",
-            structured_data=sample_structured_data,
-        )
+        result = self._analyze_v1(service, sample_structured_data)
 
         profile = result.competency_profile
         assert profile.primary_domain is not None
@@ -277,49 +228,23 @@ class TestAnalyzeSync:
 
     def test_evidence_support_parsed(self, service, sample_structured_data):
         """Evidence references from LLM are included."""
-        result = service.analyze_sync(
-            user_id="user-1",
-            file_id="file-1",
-            structured_data=sample_structured_data,
-        )
+        result = self._analyze_v1(service, sample_structured_data)
 
         assert len(result.evidence_support) >= 1
         assert result.evidence_support[0].evidence_type == "experience_entry"
 
     def test_job_match_is_none_without_jd(self, service, sample_structured_data):
         """Job match report and missing skills are None without JD."""
-        result = service.analyze_sync(
-            user_id="user-1",
-            file_id="file-1",
-            structured_data=sample_structured_data,
-            jd_analysis_result=None,
-        )
+        result = self._analyze_v1(service, sample_structured_data)
 
         assert result.job_match_report is None
         assert result.missing_skills_analysis is None
 
     def test_confidence_is_between_zero_and_one(self, service, sample_structured_data):
         """Analysis confidence is computed and within [0.0, 1.0]."""
-        result = service.analyze_sync(
-            user_id="user-1",
-            file_id="file-1",
-            structured_data=sample_structured_data,
-        )
+        result = self._analyze_v1(service, sample_structured_data)
 
         assert 0.0 <= result.analysis_confidence <= 1.0
-
-    def test_scoring_breakdown_has_four_components(self, service, sample_structured_data):
-        """ATS scoring breakdown contains exactly 4 components."""
-        result = service.analyze_sync(
-            user_id="user-1",
-            file_id="file-1",
-            structured_data=sample_structured_data,
-        )
-
-        breakdown = result.ats_compatibility.scoring_breakdown
-        assert len(breakdown) == 4
-        factors = {c.factor for c in breakdown}
-        assert factors == {"structure", "readability", "completeness", "keyword_coverage"}
 
 
 class TestLLMFallback:
@@ -331,7 +256,7 @@ class TestLLMFallback:
         client.generate_json.side_effect = GroqLLMClientError("Connection refused")
 
         service = CVAnalysisService(client, repository, config)
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data={"skills": ["Python"], "experience": ["Developer at Corp"]},
@@ -342,23 +267,24 @@ class TestLLMFallback:
         assert result.cv_completeness is not None
         assert result.quantifiable_achievement is not None
         assert result.skills_analysis is not None
-        # LLM-dependent scores should be zero/fallback
-        assert result.ats_compatibility.structure_score == 0
-        assert result.ats_compatibility.readability_score == 0
+        # LLM-dependent hr_briefing still falls back to a usable default
+        assert result.hr_briefing is not None
+        assert result.hr_briefing.hire_recommendation is not None
 
-    def test_fallback_provides_minimum_suggestions(self, repository, config):
-        """Fallback provides at least 3 suggestions."""
+    def test_fallback_provides_minimum_probes(self, repository, config):
+        """Fallback still provides at least one interview probe."""
         client = MagicMock(spec=GroqLLMClient)
         client.generate_json.side_effect = GroqLLMClientError("Timeout")
 
         service = CVAnalysisService(client, repository, config)
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data={"experience": ["Developer"]},
         )
 
-        assert len(result.improvement_suggestions) >= 3
+        assert result.hr_briefing is not None
+        assert len(result.hr_briefing.interview_probes) >= 1
 
 
 class TestEmptyInput:
@@ -399,13 +325,13 @@ class TestLLMRetryHandling:
         )
 
         service = CVAnalysisService(client, repository, config)
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data={"skills": ["Python"]},
         )
 
-        # 2 calls per language × 2 attempts = 4 calls total
+        # 2 calls per language Ă— 2 attempts = 4 calls total
         assert client.generate_json.call_count == 4
         assert isinstance(result, AnalysisResult)
         assert service.last_failure_reason == "llm_timeout"
@@ -420,7 +346,7 @@ class TestLLMRetryHandling:
         )
 
         service = CVAnalysisService(client, repository, config)
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data={"skills": ["Python"]},
@@ -439,7 +365,7 @@ class TestLLMRetryHandling:
         )
 
         service = CVAnalysisService(client, repository, config)
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data={"skills": ["Python"]},
@@ -464,7 +390,7 @@ class TestLLMRetryHandling:
         )
 
         service = CVAnalysisService(client, repository, config)
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data={"skills": ["Python"]},
@@ -482,7 +408,7 @@ class TestLLMRetryHandling:
         )
 
         service = CVAnalysisService(client, repository, config)
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data={"skills": ["Python"]},
@@ -498,34 +424,34 @@ class TestLLMRetryHandling:
         client = MagicMock(spec=GroqLLMClient)
         # First call fails, second succeeds (for each language)
         good_response = {
-            "ats_sub_scores": {"structure": 70, "readability": 80, "keyword_coverage": 60},
-            "layout_evaluation": {
-                "quality_rating": "good",
-                "section_ordering_assessment": "OK",
-                "content_density_assessment": "OK",
-                "whitespace_balance_assessment": "OK",
-                "information_hierarchy_assessment": "OK",
-                "commentary": "Good CV.",
+            "hr_briefing": {
+                "hire_recommendation": "interview",
+                "recommendation_rationale": "Retry succeeded.",
+                "fit_score": None,
+                "seniority_fit": None,
+                "experience_fit": {"cv_years": None, "jd_required_years": None, "assessment": "unknown"},
+                "layout": {"quality_rating": "good", "missing_sections": [], "commentary": "Good CV."},
+                "top_strengths": [],
+                "risk_flags": [],
+                "interview_probes": [
+                    {"question": "Q1", "target_skill": "General", "why": "Why", "difficulty": "medium"},
+                ],
+                "jd_gaps": [],
+                "jd_weaknesses": [],
             },
-            "weaknesses": [],
-            "improvement_suggestions": [
-                {"section_reference": "General", "issue": "Issue 1", "recommendation": "Fix it.", "priority": 1, "related_weakness_type": None},
-                {"section_reference": "General", "issue": "Issue 2", "recommendation": "Fix it too.", "priority": 2, "related_weakness_type": None},
-                {"section_reference": "General", "issue": "Issue 3", "recommendation": "And this.", "priority": 3, "related_weakness_type": None},
-            ],
             "competency_profile": {"primary_domain": None, "secondary_domains": [], "insufficient_evidence": True},
             "evidence_references": [],
         }
         timeout_error = GroqLLMClientError(
             "Groq API timeout after 120s", model="llama"
         )
-        # Pattern: fail, succeed, fail, succeed (2 languages × 2 attempts)
+        # Pattern: fail, succeed, fail, succeed (2 languages Ă— 2 attempts)
         client.generate_json.side_effect = [
             timeout_error, good_response, timeout_error, good_response
         ]
 
         service = CVAnalysisService(client, repository, config)
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data={"skills": ["Python"]},
@@ -534,8 +460,7 @@ class TestLLMRetryHandling:
         assert isinstance(result, AnalysisResult)
         # No failure reason set since retry succeeded
         assert service.last_failure_reason is None
-        # LLM-provided score is used
-        assert result.ats_compatibility.structure_score == 70
+        assert result.hr_briefing is not None
 
     def test_failure_reason_reset_between_calls(self, repository, config):
         """last_failure_reason is reset on each new analyze_sync call."""
@@ -545,7 +470,7 @@ class TestLLMRetryHandling:
         )
 
         service = CVAnalysisService(client, repository, config)
-        service.analyze_sync(
+        service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data={"skills": ["Python"]},
@@ -554,21 +479,28 @@ class TestLLMRetryHandling:
 
         # Now call succeeds
         good_response = {
-            "ats_sub_scores": {"structure": 70, "readability": 80, "keyword_coverage": 60},
-            "layout_evaluation": {"quality_rating": "good", "section_ordering_assessment": "", "content_density_assessment": "", "whitespace_balance_assessment": "", "information_hierarchy_assessment": "", "commentary": ""},
-            "weaknesses": [],
-            "improvement_suggestions": [
-                {"section_reference": "General", "issue": "Issue 1", "recommendation": "Fix.", "priority": 1, "related_weakness_type": None},
-                {"section_reference": "General", "issue": "Issue 2", "recommendation": "Fix.", "priority": 2, "related_weakness_type": None},
-                {"section_reference": "General", "issue": "Issue 3", "recommendation": "Fix.", "priority": 3, "related_weakness_type": None},
-            ],
+            "hr_briefing": {
+                "hire_recommendation": "interview",
+                "recommendation_rationale": "OK.",
+                "fit_score": None,
+                "seniority_fit": None,
+                "experience_fit": {"cv_years": None, "jd_required_years": None, "assessment": "unknown"},
+                "layout": {"quality_rating": "good", "missing_sections": [], "commentary": ""},
+                "top_strengths": [],
+                "risk_flags": [],
+                "interview_probes": [
+                    {"question": "Q1", "target_skill": "General", "why": "Why", "difficulty": "medium"},
+                ],
+                "jd_gaps": [],
+                "jd_weaknesses": [],
+            },
             "competency_profile": {"primary_domain": None, "secondary_domains": [], "insufficient_evidence": True},
             "evidence_references": [],
         }
         client.generate_json.side_effect = None
         client.generate_json.return_value = good_response
 
-        service.analyze_sync(
+        service._analyze_sync_v1(
             user_id="user-2",
             file_id="file-2",
             structured_data={"skills": ["Python"]},
@@ -599,7 +531,7 @@ class TestJobMatchAnalysis:
 
     def test_returns_none_when_no_jd(self, service, sample_structured_data):
         """Returns (None, None) when jd_analysis_result is None."""
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data=sample_structured_data,
@@ -613,7 +545,7 @@ class TestJobMatchAnalysis:
         jd = self._make_jd_result(
             required_skills=[], competencies=[], key_responsibilities=[]
         )
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data=sample_structured_data,
@@ -628,7 +560,7 @@ class TestJobMatchAnalysis:
             required_skills=["Python", "Java"],
             competencies=["Docker", "Rust"],
         )
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data=sample_structured_data,
@@ -645,7 +577,7 @@ class TestJobMatchAnalysis:
         jd = self._make_jd_result(
             required_skills=["Python", "FastAPI", "Java", "Rust"],
         )
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data=sample_structured_data,
@@ -673,7 +605,7 @@ class TestJobMatchAnalysis:
                 "Manage database operations",
             ],
         )
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data=data,
@@ -692,7 +624,7 @@ class TestJobMatchAnalysis:
             competencies=["Docker", "Scala"],
             key_responsibilities=["Build microservices"],
         )
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data=sample_structured_data,
@@ -711,7 +643,7 @@ class TestJobMatchAnalysis:
     def test_weights_in_report_match_config(self, service, sample_structured_data):
         """JobMatchWeights in report match config values."""
         jd = self._make_jd_result(required_skills=["Python"])
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data=sample_structured_data,
@@ -730,7 +662,7 @@ class TestJobMatchAnalysis:
             competencies=["Docker", "Scala"],
             key_responsibilities=["Build microservices", "Lead sales team"],
         )
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data=sample_structured_data,
@@ -755,7 +687,7 @@ class TestJobMatchAnalysis:
             competencies=["Scala"],
             key_responsibilities=["Lead sales team"],
         )
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data=sample_structured_data,
@@ -774,7 +706,7 @@ class TestJobMatchAnalysis:
             required_skills=["Rust", "Go"],
             competencies=["Scala"],
         )
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data=sample_structured_data,
@@ -785,7 +717,7 @@ class TestJobMatchAnalysis:
 
         skill_map = {s.skill_name: s for s in msa.missing_skills}
 
-        # required_skills → importance_score=3, confidence=1.0
+        # required_skills â†’ importance_score=3, confidence=1.0
         assert skill_map["Rust"].importance_score == 3
         assert skill_map["Rust"].importance_confidence == 1.0
         assert skill_map["Rust"].source_in_jd == "required_skills"
@@ -793,7 +725,7 @@ class TestJobMatchAnalysis:
         assert skill_map["Go"].importance_score == 3
         assert skill_map["Go"].importance_confidence == 1.0
 
-        # competencies → importance_score=2, confidence=0.8
+        # competencies â†’ importance_score=2, confidence=0.8
         assert skill_map["Scala"].importance_score == 2
         assert skill_map["Scala"].importance_confidence == 0.8
         assert skill_map["Scala"].source_in_jd == "competencies"
@@ -804,7 +736,7 @@ class TestJobMatchAnalysis:
             required_skills=["Python", "Docker"],
             competencies=["FastAPI"],
         )
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data=sample_structured_data,
@@ -829,7 +761,7 @@ class TestJobMatchAnalysis:
             required_skills=["Python", "Docker"],
             key_responsibilities=["Build microservices"],
         )
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data=data,
@@ -848,7 +780,7 @@ class TestJobMatchAnalysis:
             competencies=["leadership", "communication"],
             key_responsibilities=["Build systems", "Manage teams"],
         )
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="user-1",
             file_id="file-1",
             structured_data=sample_structured_data,
@@ -865,8 +797,13 @@ class TestJobMatchAnalysis:
 class TestDualLanguageGeneration:
     """Tests for dual-language generation (task 6.2)."""
 
-    def test_calls_llm_three_times_for_chained_agents(self, mock_groq_client, repository, config):
-        """analyze_sync calls the Groq API 3 times: skill verification + technical review + interview."""
+    def test_calls_llm_twice_for_v2_stage2_analyzers(self, mock_groq_client, repository, config):
+        """analyze_sync (V2 pipeline) calls Stage 2 analyzers: summary + skills evaluator.
+
+        Experience/projects batch analyzers are skipped (0 calls) when there are no
+        experience/project sections. ATS scoring was removed, dropping the call count
+        from 3 to 2 for this skills-only input.
+        """
         service = CVAnalysisService(mock_groq_client, repository, config)
         service.analyze_sync(
             user_id="user-1",
@@ -874,8 +811,7 @@ class TestDualLanguageGeneration:
             structured_data={"skills": ["Python"]},
         )
 
-        # Agent 1 (context matcher) + Agent 2 (technical reviewer) + Agent 3 (interview generator)
-        assert mock_groq_client.generate_json.call_count == 3
+        assert mock_groq_client.generate_json.call_count == 2
 
     def test_stores_both_language_slots_in_repository(self, mock_groq_client, repository, config):
         """Both language slots are populated in the repository (same result for now)."""

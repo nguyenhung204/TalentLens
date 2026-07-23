@@ -62,10 +62,13 @@ def _make_consumer_with_mocks() -> tuple[AIKafkaConsumer, MagicMock, MagicMock]:
     # Build a mock AnalysisResult
     result = MagicMock()
     result.analysis_confidence = 0.85
-    result.ats_compatibility.overall_score = 72
+    result.hr_briefing = MagicMock()
+    result.hr_briefing.hire_recommendation = "interview"
+    result.hr_briefing.fit_score = 72
+    result.hr_briefing.risk_flags = [MagicMock()]
+    result.hr_briefing.interview_probes = [MagicMock(), MagicMock()]
+    result.hr_briefing.jd_weaknesses = []
     result.job_match_report = None
-    result.weakness_report = [MagicMock()]
-    result.improvement_suggestions = [MagicMock(), MagicMock()]
     result.analysis_duration_ms = 500
     mock_cv_analysis_service.analyze_sync.return_value = result
 

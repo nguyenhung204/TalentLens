@@ -1,6 +1,6 @@
 """Tests for RuleBasedAnalyzers."""
 
-from src.cv_analysis.models import ATSWeights, CVCompletenessReport
+from src.cv_analysis.models import CVCompletenessReport
 from src.cv_analysis.rule_based import RuleBasedAnalyzers
 
 
@@ -140,65 +140,62 @@ class TestComputeCompleteness:
         assert result.contact_info is True
 
 
-class TestComputeAtsScore:
-    """Tests for the compute_ats_score static method."""
+class TestEstimateTotalExperienceYears:
+    """Tests for the estimate_total_experience_years static method."""
 
-    def test_default_weights_all_scores_equal(self):
-        weights = ATSWeights()
-        result = RuleBasedAnalyzers.compute_ats_score(80, 80, 80, 80, weights)
-        assert result == 80
+    def test_no_entries_returns_none(self):
+        assert RuleBasedAnalyzers.estimate_total_experience_years([]) is None
 
-    def test_all_zeros_returns_zero(self):
-        weights = ATSWeights()
-        result = RuleBasedAnalyzers.compute_ats_score(0, 0, 0, 0, weights)
-        assert result == 0
+    def test_year_only_dates_return_none(self):
+        entries = ["Company A | Engineer | 2019 - 2021. Did work."]
+        assert RuleBasedAnalyzers.estimate_total_experience_years(entries) is None
 
-    def test_all_hundreds_returns_hundred(self):
-        weights = ATSWeights()
-        result = RuleBasedAnalyzers.compute_ats_score(100, 100, 100, 100, weights)
-        assert result == 100
+    def test_single_range_computes_years(self):
+        entries = ["Company A | Engineer | 1/2020 - 1/2022. Did work."]
+        result = RuleBasedAnalyzers.estimate_total_experience_years(entries)
+        assert result == 2.0
 
-    def test_weighted_formula_applied_correctly(self):
-        weights = ATSWeights(structure=0.30, readability=0.25, completeness=0.25, keyword_coverage=0.20)
-        # 0.30*70 + 0.25*60 + 0.25*80 + 0.20*90 = 21 + 15 + 20 + 18 = 74
-        result = RuleBasedAnalyzers.compute_ats_score(70, 60, 80, 90, weights)
-        assert result == 74
+    def test_overlapping_ranges_not_double_counted(self):
+        entries = [
+            "Company A | Engineer | 1/2020 - 1/2022. Did work.",
+            "Company B | Freelance | 6/2020 - 6/2021. Side project.",
+        ]
+        result = RuleBasedAnalyzers.estimate_total_experience_years(entries)
+        assert result == 2.0
 
-    def test_result_clamped_to_zero_minimum(self):
-        # Negative scores would produce negative result without clamping
-        weights = ATSWeights()
-        result = RuleBasedAnalyzers.compute_ats_score(-50, -50, -50, -50, weights)
-        assert result == 0
+    def test_sequential_ranges_summed(self):
+        entries = [
+            "Company A | Engineer | 1/2018 - 1/2020. Did work.",
+            "Company B | Engineer | 2/2020 - 2/2022. Did work.",
+        ]
+        result = RuleBasedAnalyzers.estimate_total_experience_years(entries)
+        assert result == 4.0
 
-    def test_result_clamped_to_hundred_maximum(self):
-        # Scores above 100 would exceed 100 without clamping
-        weights = ATSWeights()
-        result = RuleBasedAnalyzers.compute_ats_score(200, 200, 200, 200, weights)
-        assert result == 100
 
-    def test_rounding_applied(self):
-        # 0.30*33 + 0.25*33 + 0.25*33 + 0.20*33 = 33.0
-        weights = ATSWeights()
-        result = RuleBasedAnalyzers.compute_ats_score(33, 33, 33, 33, weights)
-        assert result == 33
+class TestExtractYearsMentioned:
+    """Tests for the extract_years_mentioned static method."""
 
-    def test_rounding_halfway_rounds_to_even(self):
-        # Python's round() uses banker's rounding
-        weights = ATSWeights(structure=0.50, readability=0.50, completeness=0.0, keyword_coverage=0.0)
-        # 0.50*51 + 0.50*50 = 25.5 + 25.0 = 50.5 -> rounds to 50 (banker's rounding)
-        result = RuleBasedAnalyzers.compute_ats_score(51, 50, 0, 0, weights)
-        assert result == 50
+    def test_no_years_mentioned_returns_none(self):
+        assert RuleBasedAnalyzers.extract_years_mentioned(["No experience requirement here."]) is None
 
-    def test_custom_weights(self):
-        weights = ATSWeights(structure=0.10, readability=0.10, completeness=0.10, keyword_coverage=0.70)
-        # 0.10*50 + 0.10*50 + 0.10*50 + 0.70*100 = 5 + 5 + 5 + 70 = 85
-        result = RuleBasedAnalyzers.compute_ats_score(50, 50, 50, 100, weights)
-        assert result == 85
+    def test_empty_list_returns_none(self):
+        assert RuleBasedAnalyzers.extract_years_mentioned([]) is None
 
-    def test_returns_int_type(self):
-        weights = ATSWeights()
-        result = RuleBasedAnalyzers.compute_ats_score(75, 80, 65, 90, weights)
-        assert isinstance(result, int)
+    def test_range_returns_lower_bound(self):
+        result = RuleBasedAnalyzers.extract_years_mentioned(["Requires 3-5 years of experience."])
+        assert result == 3.0
+
+    def test_plus_notation(self):
+        result = RuleBasedAnalyzers.extract_years_mentioned(["5+ years in backend development."])
+        assert result == 5.0
+
+    def test_at_least_notation(self):
+        result = RuleBasedAnalyzers.extract_years_mentioned(["At least 4 years of relevant experience."])
+        assert result == 4.0
+
+    def test_simple_mention(self):
+        result = RuleBasedAnalyzers.extract_years_mentioned(["2 years experience preferred."])
+        assert result == 2.0
 
 
 class TestDetectEmploymentGaps:

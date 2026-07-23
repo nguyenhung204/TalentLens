@@ -62,56 +62,37 @@ def _make_vietnamese_llm_result(tech_terms: list[str]) -> dict:
     """Build a mock LLM response in Vietnamese with technical terms preserved."""
     terms_str = ", ".join(tech_terms) if tech_terms else "Python"
     return {
-        "ats_sub_scores": {
-            "structure": 70,
-            "readability": 65,
-            "keyword_coverage": 60,
-        },
-        "layout_evaluation": {
-            "quality_rating": "good",
-            "section_ordering_assessment": "Bố cục được sắp xếp hợp lý với các phần chính",
-            "content_density_assessment": "Mật độ nội dung phù hợp",
-            "whitespace_balance_assessment": "Khoảng trắng cân đối",
-            "information_hierarchy_assessment": "Phân cấp thông tin rõ ràng",
-            "commentary": f"CV có cấu trúc tốt, thể hiện kinh nghiệm với {terms_str}. Cần cải thiện phần mô tả.",
-        },
-        "weaknesses": [
-            {
-                "weakness_type": "vague_description",
-                "severity": "major",
-                "description": f"Mô tả kinh nghiệm với {terms_str} thiếu số liệu cụ thể và thành tựu đo lường được.",
-                "affected_section": "Experience",
-                "evidence": {
-                    "evidence_type": "experience_entry",
-                    "source_text": f"Làm việc với {terms_str} trong dự án lớn",
-                    "conclusion_reference": "Mô tả mơ hồ thiếu thành tựu",
-                    "evidence_status": "sufficient",
+        "hr_briefing": {
+            "hire_recommendation": "interview",
+            "recommendation_rationale": f"Có kinh nghiệm với {terms_str}, cần xác minh thêm trong buổi phỏng vấn.",
+            "fit_score": None,
+            "seniority_fit": None,
+            "experience_fit": {"cv_years": None, "jd_required_years": None, "assessment": "unknown"},
+            "layout": {
+                "quality_rating": "good",
+                "missing_sections": [],
+                "commentary": f"CV có cấu trúc tốt, thể hiện kinh nghiệm với {terms_str}. Cần cải thiện phần mô tả.",
+            },
+            "top_strengths": [],
+            "risk_flags": [
+                {
+                    "code": "vague_description",
+                    "severity": "major",
+                    "description": f"Mô tả kinh nghiệm với {terms_str} thiếu số liệu cụ thể và thành tựu đo lường được.",
+                    "evidence": f"Làm việc với {terms_str} trong dự án lớn",
                 },
-            },
-        ],
-        "improvement_suggestions": [
-            {
-                "section_reference": "Experience",
-                "issue": f"Mô tả kinh nghiệm {terms_str} chưa có số liệu cụ thể",
-                "recommendation": "Thêm số liệu cụ thể: tỷ lệ phần trăm, doanh thu, số lượng người dùng",
-                "priority": 1,
-                "related_weakness_type": "vague_description",
-            },
-            {
-                "section_reference": "Skills",
-                "issue": "Kỹ năng chưa được phân loại theo mức độ thành thạo",
-                "recommendation": "Phân loại kỹ năng thành các nhóm: chuyên môn, trung bình, cơ bản",
-                "priority": 2,
-                "related_weakness_type": None,
-            },
-            {
-                "section_reference": "Summary",
-                "issue": "Tóm tắt chuyên môn chưa nêu rõ mục tiêu nghề nghiệp",
-                "recommendation": "Thêm mục tiêu nghề nghiệp rõ ràng và định hướng phát triển",
-                "priority": 3,
-                "related_weakness_type": None,
-            },
-        ],
+            ],
+            "interview_probes": [
+                {
+                    "question": f"Hãy trình bày chi tiết một dự án đã sử dụng {terms_str}.",
+                    "target_skill": terms_str,
+                    "why": f"Xác minh chiều sâu kinh nghiệm thực tế với {terms_str}.",
+                    "difficulty": "medium",
+                },
+            ],
+            "jd_gaps": [],
+            "jd_weaknesses": [],
+        },
         "competency_profile": {
             "primary_domain": {
                 "domain": "Backend",
@@ -144,56 +125,37 @@ def _make_english_llm_result(tech_terms: list[str]) -> dict:
     """Build a mock LLM response in English with technical terms preserved."""
     terms_str = ", ".join(tech_terms) if tech_terms else "Python"
     return {
-        "ats_sub_scores": {
-            "structure": 70,
-            "readability": 65,
-            "keyword_coverage": 60,
-        },
-        "layout_evaluation": {
-            "quality_rating": "good",
-            "section_ordering_assessment": "Sections are well-organized with logical flow",
-            "content_density_assessment": "Content density is appropriate",
-            "whitespace_balance_assessment": "Whitespace is well balanced",
-            "information_hierarchy_assessment": "Information hierarchy is clear",
-            "commentary": f"The CV is well-structured, showcasing experience with {terms_str}. Description improvements needed.",
-        },
-        "weaknesses": [
-            {
-                "weakness_type": "vague_description",
-                "severity": "major",
-                "description": f"Experience descriptions with {terms_str} lack quantifiable metrics and measurable achievements.",
-                "affected_section": "Experience",
-                "evidence": {
-                    "evidence_type": "experience_entry",
-                    "source_text": f"Worked with {terms_str} on large projects",
-                    "conclusion_reference": "Vague description lacking achievements",
-                    "evidence_status": "sufficient",
+        "hr_briefing": {
+            "hire_recommendation": "interview",
+            "recommendation_rationale": f"Has experience with {terms_str}, worth probing further in interview.",
+            "fit_score": None,
+            "seniority_fit": None,
+            "experience_fit": {"cv_years": None, "jd_required_years": None, "assessment": "unknown"},
+            "layout": {
+                "quality_rating": "good",
+                "missing_sections": [],
+                "commentary": f"The CV is well-structured, showcasing experience with {terms_str}. Description improvements needed.",
+            },
+            "top_strengths": [],
+            "risk_flags": [
+                {
+                    "code": "vague_description",
+                    "severity": "major",
+                    "description": f"Experience descriptions with {terms_str} lack quantifiable metrics and measurable achievements.",
+                    "evidence": f"Worked with {terms_str} on large projects",
                 },
-            },
-        ],
-        "improvement_suggestions": [
-            {
-                "section_reference": "Experience",
-                "issue": f"Experience with {terms_str} lacks quantifiable metrics",
-                "recommendation": "Add specific metrics: percentages, revenue, user counts",
-                "priority": 1,
-                "related_weakness_type": "vague_description",
-            },
-            {
-                "section_reference": "Skills",
-                "issue": "Skills not categorized by proficiency level",
-                "recommendation": "Categorize skills into groups: expert, intermediate, basic",
-                "priority": 2,
-                "related_weakness_type": None,
-            },
-            {
-                "section_reference": "Summary",
-                "issue": "Professional summary lacks clear career objective",
-                "recommendation": "Add a clear career objective and growth direction",
-                "priority": 3,
-                "related_weakness_type": None,
-            },
-        ],
+            ],
+            "interview_probes": [
+                {
+                    "question": f"Walk through a project where you used {terms_str} end to end.",
+                    "target_skill": terms_str,
+                    "why": f"Validate depth of claimed experience with {terms_str}.",
+                    "difficulty": "medium",
+                },
+            ],
+            "jd_gaps": [],
+            "jd_weaknesses": [],
+        },
         "competency_profile": {
             "primary_domain": {
                 "domain": "Backend",
@@ -294,7 +256,7 @@ class TestPropertyBilingualOutputCorrectness:
         # Mock the Groq client to return Vietnamese content
         service._groq_client.generate_json.return_value = vi_llm_result
 
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="test-user",
             file_id="test-file",
             structured_data=structured_data,
@@ -303,21 +265,21 @@ class TestPropertyBilingualOutputCorrectness:
 
         # Check that Vietnamese result contains Vietnamese diacritical characters
         # in non-technical prose fields
-        prose_fields = []
+        briefing = result.hr_briefing
+        prose_fields = [briefing.recommendation_rationale]
 
         # Layout commentary
-        prose_fields.append(result.layout_evaluation.commentary)
-        prose_fields.append(result.layout_evaluation.section_ordering_assessment)
-        prose_fields.append(result.layout_evaluation.content_density_assessment)
+        if briefing.layout:
+            prose_fields.append(briefing.layout.commentary)
 
-        # Weakness descriptions
-        for w in result.weakness_report:
-            prose_fields.append(w.description)
+        # Risk flag descriptions
+        for r in briefing.risk_flags:
+            prose_fields.append(r.description)
 
-        # Improvement suggestions
-        for s in result.improvement_suggestions:
-            prose_fields.append(s.issue)
-            prose_fields.append(s.recommendation)
+        # Interview probes
+        for p in briefing.interview_probes:
+            prose_fields.append(p.question)
+            prose_fields.append(p.why)
 
         # At least one non-technical prose field must contain Vietnamese diacritics
         has_vietnamese = any(
@@ -347,7 +309,7 @@ class TestPropertyBilingualOutputCorrectness:
         # Mock: English for both calls (en first, vi second in analyze_sync)
         service._groq_client.generate_json.return_value = en_llm_result
 
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="test-user",
             file_id="test-file",
             structured_data=structured_data,
@@ -356,23 +318,21 @@ class TestPropertyBilingualOutputCorrectness:
 
         # Check that English result does NOT contain Vietnamese diacritical chars
         # in non-technical prose
-        prose_fields = []
+        briefing = result.hr_briefing
+        prose_fields = [briefing.recommendation_rationale]
 
         # Layout commentary
-        prose_fields.append(result.layout_evaluation.commentary)
-        prose_fields.append(result.layout_evaluation.section_ordering_assessment)
-        prose_fields.append(result.layout_evaluation.content_density_assessment)
-        prose_fields.append(result.layout_evaluation.whitespace_balance_assessment)
-        prose_fields.append(result.layout_evaluation.information_hierarchy_assessment)
+        if briefing.layout:
+            prose_fields.append(briefing.layout.commentary)
 
-        # Weakness descriptions
-        for w in result.weakness_report:
-            prose_fields.append(w.description)
+        # Risk flag descriptions
+        for r in briefing.risk_flags:
+            prose_fields.append(r.description)
 
-        # Improvement suggestions (issue + recommendation)
-        for s in result.improvement_suggestions:
-            prose_fields.append(s.issue)
-            prose_fields.append(s.recommendation)
+        # Interview probes
+        for p in briefing.interview_probes:
+            prose_fields.append(p.question)
+            prose_fields.append(p.why)
 
         for field in prose_fields:
             if field:
@@ -398,7 +358,7 @@ class TestPropertyBilingualOutputCorrectness:
 
         service._groq_client.generate_json.return_value = vi_llm_result
 
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="test-user",
             file_id="test-file",
             structured_data=structured_data,
@@ -406,13 +366,17 @@ class TestPropertyBilingualOutputCorrectness:
         )
 
         # Collect all text content from the result
-        all_text_fields = []
-        all_text_fields.append(result.layout_evaluation.commentary)
-        for w in result.weakness_report:
-            all_text_fields.append(w.description)
-        for s in result.improvement_suggestions:
-            all_text_fields.append(s.issue)
-            all_text_fields.append(s.recommendation)
+        briefing = result.hr_briefing
+        all_text_fields = [briefing.recommendation_rationale]
+        if briefing.layout:
+            all_text_fields.append(briefing.layout.commentary)
+        for r in briefing.risk_flags:
+            all_text_fields.append(r.description)
+            all_text_fields.append(r.evidence)
+        for p in briefing.interview_probes:
+            all_text_fields.append(p.question)
+            all_text_fields.append(p.target_skill)
+            all_text_fields.append(p.why)
         for e in result.evidence_support:
             all_text_fields.append(e.source_text)
 
@@ -441,7 +405,7 @@ class TestPropertyBilingualOutputCorrectness:
 
         service._groq_client.generate_json.return_value = en_llm_result
 
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="test-user",
             file_id="test-file",
             structured_data=structured_data,
@@ -449,13 +413,17 @@ class TestPropertyBilingualOutputCorrectness:
         )
 
         # Collect all text content from the result
-        all_text_fields = []
-        all_text_fields.append(result.layout_evaluation.commentary)
-        for w in result.weakness_report:
-            all_text_fields.append(w.description)
-        for s in result.improvement_suggestions:
-            all_text_fields.append(s.issue)
-            all_text_fields.append(s.recommendation)
+        briefing = result.hr_briefing
+        all_text_fields = [briefing.recommendation_rationale]
+        if briefing.layout:
+            all_text_fields.append(briefing.layout.commentary)
+        for r in briefing.risk_flags:
+            all_text_fields.append(r.description)
+            all_text_fields.append(r.evidence)
+        for p in briefing.interview_probes:
+            all_text_fields.append(p.question)
+            all_text_fields.append(p.target_skill)
+            all_text_fields.append(p.why)
         for e in result.evidence_support:
             all_text_fields.append(e.source_text)
 

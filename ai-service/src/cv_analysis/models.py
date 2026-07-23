@@ -6,39 +6,6 @@ from dataclasses import dataclass, field
 
 
 @dataclass
-class ATSWeights:
-    """Configurable weights for ATS compatibility scoring components."""
-
-    structure: float = 0.30
-    readability: float = 0.25
-    completeness: float = 0.25
-    keyword_coverage: float = 0.20
-
-
-@dataclass
-class ScoringComponent:
-    """Individual factor contribution to the ATS composite score."""
-
-    factor: str
-    score: int
-    weight: float
-    weighted_contribution: float
-
-
-@dataclass
-class ATSCompatibilityResult:
-    """ATS compatibility scoring breakdown."""
-
-    overall_score: int  # 0–100
-    structure_score: int  # 0–100
-    readability_score: int  # 0–100
-    completeness_score: int  # 0–100
-    keyword_coverage_score: int  # 0–100
-    weights: ATSWeights
-    scoring_breakdown: list[ScoringComponent]
-
-
-@dataclass
 class EvidenceReference:
     """Traceable reference linking a conclusion to CV content."""
 
@@ -47,42 +14,6 @@ class EvidenceReference:
     source_text: str  # Max 300 characters
     conclusion_reference: str  # What conclusion this evidence supports
     evidence_status: str  # "sufficient" or "insufficient_evidence"
-
-
-@dataclass
-class LayoutEvaluation:
-    """CV layout and structure quality assessment."""
-
-    quality_rating: str  # "poor", "fair", "good", "excellent"
-    section_ordering_assessment: str
-    content_density_assessment: str
-    whitespace_balance_assessment: str
-    information_hierarchy_assessment: str
-    missing_sections: list[str]
-    commentary: str
-
-
-@dataclass
-class WeaknessItem:
-    """Single weakness identified in the CV."""
-
-    weakness_type: str  # "vague_description", "employment_gap", "missing_contact",
-    # "inconsistent_dates", "unsupported_skill"
-    severity: str  # "critical", "major", "minor"
-    description: str
-    affected_section: str
-    evidence: EvidenceReference
-
-
-@dataclass
-class ImprovementSuggestion:
-    """Actionable improvement recommendation."""
-
-    section_reference: str  # e.g., "Summary", "Skills", "Experience"
-    issue: str  # One sentence identifying the issue
-    recommendation: str  # Max 200 characters
-    priority: int  # 1 = highest priority
-    related_weakness_type: str | None = None
 
 
 @dataclass
@@ -242,6 +173,100 @@ class InterviewQuestion:
 
 
 @dataclass
+class HrStrengthItem:
+    """A recruiter-facing strength claim with evidence."""
+
+    claim: str
+    evidence: str
+
+
+@dataclass
+class HrRiskFlag:
+    """Hiring risk / screening flag for recruiters."""
+
+    code: str
+    severity: str  # "critical" | "major" | "minor"
+    description: str
+    evidence: str
+
+
+@dataclass
+class HrInterviewProbe:
+    """Interview probe HR should ask in a live screen."""
+
+    question: str
+    target_skill: str
+    why: str
+    difficulty: str  # "easy" | "medium" | "hard"
+
+
+@dataclass
+class HrJdGap:
+    """JD requirement not evidenced on the CV."""
+
+    requirement: str
+    importance: str  # "critical" | "recommended" | "optional"
+    evidence_sought: str
+
+
+@dataclass
+class HrSeniorityFit:
+    """Seniority / level alignment vs role expectation."""
+
+    expected: str
+    detected: str
+    gap: str
+    evidence: list[str] = field(default_factory=list)
+
+
+@dataclass
+class HrExperienceFit:
+    """Years-of-experience comparison: CV vs JD-required years."""
+
+    cv_years: float | None = None
+    jd_required_years: float | None = None
+    gap_years: float | None = None  # jd_required_years - cv_years, when both known
+    assessment: str = "unknown"  # "meets" | "below" | "exceeds" | "unknown"
+
+
+@dataclass
+class HrJdWeakness:
+    """A CV-vs-JD relative weakness — fit gap, not candidate coaching."""
+
+    category: str  # "skill_gap" | "experience_years" | "responsibility_gap" | "seniority_gap"
+    description: str
+    severity: str  # "critical" | "major" | "minor"
+    cv_evidence: str = ""
+    jd_requirement: str = ""
+
+
+@dataclass
+class HrLayoutAssessment:
+    """CV layout/structure quality — nested under HrBriefing."""
+
+    quality_rating: str  # "poor", "fair", "good", "excellent"
+    missing_sections: list[str] = field(default_factory=list)
+    commentary: str = ""
+
+
+@dataclass
+class HrBriefing:
+    """Recruiter decision brief — not candidate coaching."""
+
+    hire_recommendation: str  # "advance" | "interview" | "hold" | "reject"
+    recommendation_rationale: str
+    fit_score: int | None = None
+    seniority_fit: HrSeniorityFit | None = None
+    experience_fit: HrExperienceFit | None = None
+    layout: HrLayoutAssessment | None = None
+    top_strengths: list[HrStrengthItem] = field(default_factory=list)
+    risk_flags: list[HrRiskFlag] = field(default_factory=list)
+    interview_probes: list[HrInterviewProbe] = field(default_factory=list)
+    jd_gaps: list[HrJdGap] = field(default_factory=list)
+    jd_weaknesses: list[HrJdWeakness] = field(default_factory=list)
+
+
+@dataclass
 class AnalysisResult:
     """Complete CV analysis output."""
 
@@ -249,10 +274,6 @@ class AnalysisResult:
     file_id: str
     language: str  # "en" or "vi"
     analysis_confidence: float  # 0.0 to 1.0
-    ats_compatibility: ATSCompatibilityResult
-    layout_evaluation: LayoutEvaluation
-    weakness_report: list[WeaknessItem]
-    improvement_suggestions: list[ImprovementSuggestion]
     cv_completeness: CVCompletenessReport
     quantifiable_achievement: QuantifiableAchievementResult
     skills_analysis: SkillsAnalysisResult
@@ -261,5 +282,6 @@ class AnalysisResult:
     interview_questions: list[InterviewQuestion] = field(default_factory=list)
     job_match_report: JobMatchReport | None = None  # None when no JD provided
     missing_skills_analysis: MissingSkillsAnalysis | None = None  # None when no JD provided
+    hr_briefing: HrBriefing | None = None
     analysis_duration_ms: int = 0
     created_at: str = ""  # ISO 8601 timestamp

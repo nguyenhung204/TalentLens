@@ -505,7 +505,7 @@ class CVExtractorService:
 Return a JSON object with these keys, each containing a list of strings:
 
 {
-  "contact_info": ["email address", "phone number", "location", "linkedin/portfolio URLs"],
+  "contact_info": ["candidate's full name (ALWAYS the first item)", "email address", "phone number", "location", "linkedin/portfolio URLs"],
   "summary": ["the full professional summary/objective paragraph(s)"],
   "skills": ["skill or technology name"],
   "experience": ["one string per job/role containing: company name, role title, date range, and all bullet points for that role joined together"],

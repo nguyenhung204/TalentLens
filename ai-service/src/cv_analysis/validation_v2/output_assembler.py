@@ -86,26 +86,26 @@ def _sanitize_hallucinated_metrics(text: str) -> str:
 
     return text
 
+
 from ..models import (
     AnalysisResult,
-    AnalysisConfidenceResult,
-    ATSCompatibilityResult,
     CVCompletenessReport,
     CompetencyProfile,
     DomainProficiency,
     EvidenceReference,
-    ImprovementSuggestion,
-    LayoutEvaluation,
+    HrLayoutAssessment,
+    HrRiskFlag,
     QuantifiableAchievementResult,
-    ScoringComponent,
     SkillAssessment,
     SkillsAnalysisResult,
-    WeaknessItem as LegacyWeaknessItem,
-    ATSWeights,
 )
+from ..hr_briefing import build_hr_briefing
+from ..rule_based import RuleBasedAnalyzers
 from ..analyzers.models import (
-    WeaknessItem, SkillsResult, ATSResult,
-    SummaryResult, SectionAnalysis,
+    SectionAnalysis,
+    SkillsResult,
+    SummaryResult,
+    WeaknessItem,
 )
 from ..preprocessing.models import PreprocessedCV
 
@@ -119,13 +119,15 @@ def assemble_final_result(
     experience_results: list[SectionAnalysis],
     project_results: list[SectionAnalysis],
     skills_result: SkillsResult,
-    ats_result: ATSResult,
     weaknesses: list[WeaknessItem],
     start_time: float,
 ) -> AnalysisResult:
     """Assemble final AnalysisResult matching the legacy JSON schema.
 
-    Maps new Stage 2 outputs back to the existing frontend contract.
+    Maps new Stage 2 outputs back to the existing frontend contract. There is
+    no separate ATS score, layout report, or candidate-coaching suggestion
+    list — CV-internal quality issues surface as HR briefing risk flags, and
+    layout is nested under ``hr_briefing.layout``.
     """
     # === Skills Analysis ===
     well_evidenced = [
@@ -163,12 +165,15 @@ def assemble_final_result(
         experience_duration=None,
     )
 
-    # === Weakness Report (convert to legacy format) ===
+    # === Screening risks (CV-internal quality issues) ===
     # Final phantom company guardrail — filter at assembly level
     _phantom_kw = ("no company", "unknown company", "at unknown", "(no company")
     filtered_weaknesses = [
         w for w in weaknesses
-        if not any(kw in w.original_text.lower() + " " + w.suggestion.lower() for kw in _phantom_kw)
+        if not any(
+            kw in w.original_text.lower() + " " + w.suggestion.lower()
+            for kw in _phantom_kw
+        )
     ]
 
     # Bug fix: If CV has NO experience sections (project-based/student CV),
@@ -181,62 +186,34 @@ def assemble_final_result(
             w for w in filtered_weaknesses
             if not _entry_targets_absent_section(w.entry_id, absent)
         ]
-    weakness_report = [
-        LegacyWeaknessItem(
-            weakness_type=w.code.value.lower(),
-            severity=w.severity,
-            description=_sanitize_hallucinated_metrics(w.suggestion),
-            affected_section=w.entry_id.split("_")[0] if "_" in w.entry_id else w.entry_id,
-            evidence=EvidenceReference(
-                evidence_type="matched_cv_section",
-                source_text=_truncate_at_word_boundary(w.original_text, 300),
-                conclusion_reference=_sanitize_hallucinated_metrics(
-                    _truncate_at_word_boundary(w.suggestion, 200)
-                ),
-                evidence_status="sufficient",
-            ),
+
+    # These are CV-internal quality issues (vague descriptions, missing
+    # quantifiable metrics, etc.) — surfaced as HR screening risk flags, not
+    # candidate-facing coaching suggestions.
+    stage_risks: list[HrRiskFlag] = []
+    for w in filtered_weaknesses:
+        desc = _sanitize_hallucinated_metrics(w.suggestion)
+        evidence = _truncate_at_word_boundary(w.original_text, 300)
+        weakness_type = (
+            w.code.value.lower() if hasattr(w.code, "value") else str(w.code).lower()
         )
-        for w in filtered_weaknesses
-    ]
-
-    # === ATS Compatibility ===
-    overall_ats = round(
-        ats_result.structure_score * 0.3
-        + ats_result.readability_score * 0.25
-        + 100 * 0.25  # completeness (all sections present)
-        + ats_result.keyword_coverage_score * 0.2
-    )
-
-    ats_compatibility = ATSCompatibilityResult(
-        overall_score=overall_ats,
-        structure_score=ats_result.structure_score,
-        readability_score=ats_result.readability_score,
-        completeness_score=100,
-        keyword_coverage_score=ats_result.keyword_coverage_score,
-        scoring_breakdown=[
-            ScoringComponent(factor="structure", score=ats_result.structure_score, weight=0.3, weighted_contribution=round(ats_result.structure_score * 0.3, 1)),
-            ScoringComponent(factor="readability", score=ats_result.readability_score, weight=0.25, weighted_contribution=round(ats_result.readability_score * 0.25, 1)),
-            ScoringComponent(factor="completeness", score=100, weight=0.25, weighted_contribution=25.0),
-            ScoringComponent(factor="keyword_coverage", score=ats_result.keyword_coverage_score, weight=0.2, weighted_contribution=round(ats_result.keyword_coverage_score * 0.2, 1)),
-        ],
-        weights=ATSWeights(),
-    )
-
-    # === Layout Evaluation ===
-    layout_evaluation = LayoutEvaluation(
-        quality_rating=summary_result.quality_rating,
-        section_ordering_assessment="CV follows standard structure with clear section headers.",
-        content_density_assessment=ats_result.commentary or "Content density is appropriate.",
-        whitespace_balance_assessment="Whitespace usage is adequate for readability.",
-        information_hierarchy_assessment="Important information is prominently displayed.",
-        commentary=ats_result.commentary or "Overall CV structure is acceptable.",
-        missing_sections=[],
-    )
+        stage_risks.append(
+            HrRiskFlag(
+                code=weakness_type,
+                severity=w.severity if w.severity in ("critical", "major", "minor") else "minor",
+                description=desc or w.original_text[:200],
+                evidence=evidence,
+            )
+        )
 
     # === Competency Profile ===
     competency_profile = CompetencyProfile(
         primary_domain=DomainProficiency(
-            domain=preprocessed.target_role.split()[0] if preprocessed.target_role else "Backend",
+            domain=(
+                preprocessed.target_role.split()[0]
+                if preprocessed.target_role
+                else "Backend"
+            ),
             proficiency_level="intermediate",
             confidence_score=0.7,
             evidence=[],
@@ -256,27 +233,12 @@ def assemble_final_result(
                 evidence_status="sufficient",
             ))
 
-    # === Improvement Suggestions ===
-    suggestions = []
-    for w in weaknesses[:8]:
-        # Skip suggestions targeting sections that don't exist in this CV
-        if absent and _entry_targets_absent_section(w.entry_id, absent):
-            continue
-
-        issue_text = _truncate_at_word_boundary(w.original_text, 150)
-        suggestion_text = _sanitize_hallucinated_metrics(
-            _truncate_at_word_boundary(w.suggestion, 250)
+    # === Completeness / quantifiable (metrics only, no rewrite coaching) ===
+    missing_sections = sorted(
+        preprocessed.section_presence.absent_sections.intersection(
+            {"contact", "summary", "skills", "experience", "education", "projects"}
         )
-
-        suggestions.append(ImprovementSuggestion(
-            section_reference=w.entry_id.split("_")[0].capitalize() if "_" in w.entry_id else w.entry_id.capitalize(),
-            issue=issue_text,
-            recommendation=suggestion_text,
-            priority=1 if w.severity == "major" else 2,
-            related_weakness_type=w.code.value.lower(),
-        ))
-
-    # === Completeness ===
+    )
     completeness = CVCompletenessReport(
         contact_info=bool(preprocessed.contact_info),
         summary=bool(preprocessed.summary),
@@ -284,11 +246,10 @@ def assemble_final_result(
         experience=bool(preprocessed.experience_sections),
         education=bool(preprocessed.education),
         projects=bool(preprocessed.project_sections),
-        missing_sections=[],
-        completeness_status="complete",
+        missing_sections=missing_sections,
+        completeness_status="complete" if not missing_sections else "incomplete",
     )
 
-    # === Quantifiable ===
     quantifiable = QuantifiableAchievementResult(
         total_entries=preprocessed.quantifiable_total,
         entries_with_quantifiable=preprocessed.quantifiable_count,
@@ -296,11 +257,39 @@ def assemble_final_result(
         flagged_entries=[],
     )
 
-    # === Confidence ===
     total_skills = len(well_evidenced) + len(unsupported)
     confidence_score = len(well_evidenced) / max(total_skills, 1) * 0.8 + 0.1
-
     elapsed_ms = int((time.time() - start_time) * 1000)
+
+    from datetime import datetime, timezone
+
+    # Estimate CV years from experience section date ranges. No JD is
+    # available in this pipeline (JD matching is a separate on-demand mode),
+    # so jd_required_years stays None per spec.
+    cv_years = RuleBasedAnalyzers.estimate_total_experience_years(
+        [s.date_range for s in preprocessed.experience_sections if s.date_range]
+    )
+
+    # Stage 2 summary classification is the best available layout signal.
+    stage_layout = HrLayoutAssessment(
+        quality_rating=summary_result.quality_rating,
+        missing_sections=missing_sections,
+        commentary=f"Detected CV type: {summary_result.cv_type.lower().replace('_', ' ')}.",
+    )
+
+    hr_briefing = build_hr_briefing(
+        skills_analysis=skills_analysis,
+        competency_profile=competency_profile,
+        evidence_support=evidence_support,
+        interview_questions=[],
+        job_match_report=None,
+        missing_skills_analysis=None,
+        stage_risks=stage_risks,
+        stage_layout=stage_layout,
+        cv_years=cv_years,
+        jd_required_years=None,
+        missing_sections=missing_sections,
+    )
 
     return AnalysisResult(
         user_id=user_id,
@@ -308,16 +297,14 @@ def assemble_final_result(
         language=language,
         cv_completeness=completeness,
         skills_analysis=skills_analysis,
-        weakness_report=weakness_report,
-        improvement_suggestions=suggestions,
-        ats_compatibility=ats_compatibility,
-        layout_evaluation=layout_evaluation,
         competency_profile=competency_profile,
         evidence_support=evidence_support,
         analysis_confidence=confidence_score,
         analysis_duration_ms=elapsed_ms,
-        interview_questions=[],  # Kept separate, not refactored
+        interview_questions=[],
         job_match_report=None,
         missing_skills_analysis=None,
         quantifiable_achievement=quantifiable,
+        hr_briefing=hr_briefing,
+        created_at=datetime.now(timezone.utc).isoformat(),
     )

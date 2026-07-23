@@ -62,19 +62,12 @@
 - Di chuyển: "Di chuyển hệ thống monolith sang microservices trên Kubernetes"
 - Tự động hóa: "Tự động hóa quy trình deploy bằng Terraform + GitHub Actions"
 
-## Mức lương kỳ vọng theo level (2024-2025, HCM/HN)
+## Khi đánh giá level phù hợp với JD
 
-### Context để đánh giá level phù hợp:
-- Fresher (0-1 năm): 8-15 triệu VND
-- Junior (1-2 năm): 15-25 triệu VND
-- Mid-level (2-4 năm): 25-45 triệu VND
-- Senior (4-7 năm): 45-80 triệu VND
-- Lead/Principal (7+ năm): 80-150+ triệu VND
-- Product company thường trả cao hơn outsourcing 30-50%
-
-### Khi đánh giá CV level mismatch:
-- Nếu CV có 2 năm kinh nghiệm nhưng target "Senior" → Gợi ý adjust expectation
-- Nếu CV có 5 năm nhưng thiếu leadership evidence → Gợi ý bổ sung mentoring/architecture decisions
+- So khớp năm kinh nghiệm và scope trách nhiệm với level JD yêu cầu
+- Nếu CV có 2 năm kinh nghiệm nhưng target Senior → ghi rõ khoảng cách level
+- Nếu CV có 5 năm nhưng thiếu leadership evidence → gợi ý bổ sung mentoring / architecture decisions
+- Không dùng mức lương kỳ vọng để chấm điểm hoặc xếp hạng ứng viên
 
 ## Keyword phổ biến trong JD Việt Nam
 

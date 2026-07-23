@@ -86,11 +86,16 @@ class TechnicalReviewer:
         evidenced_skills: list[str] | None = None,
     ) -> str:
         """Build the system prompt for LLM CV analysis with language and persona."""
-        language_instruction = "- Generate ALL output in English. Use professional career coaching terminology."
+        language_instruction = (
+            "- Generate ALL output in English for a hiring-team audience. "
+            "Never address the candidate as 'you'. Use recruiter language "
+            "(screening risks, evidence gaps, interview probes)."
+        )
         if language == "vi":
             language_instruction = (
                 "- Generate ALL textual output (descriptions, commentary, recommendations, "
-                "assessments) in Vietnamese using professional career development terminology. "
+                "assessments) in Vietnamese for nhà tuyển dụng / hiring team. "
+                "Không xưng hô với ứng viên bằng 'bạn'. "
                 "Preserve technical terms (programming languages, framework names, tool names, "
                 "methodologies) in their original English form."
             )
@@ -136,104 +141,87 @@ These skills ARE demonstrated in the CV through direct mention, implied technolo
 Only flag skills that are truly NOT mentioned anywhere in experience/projects.
 """
 
-        return f"""You are a senior career consultant and CV analyst with 15+ years of experience reviewing technical resumes. Perform an exhaustive, line-by-line analysis of the provided CV. Your analysis should be as detailed and actionable as a paid professional CV review service.
+        return f"""You are a senior technical recruiter and hiring panel reviewer with 15+ years of experience screening technical candidates. Perform an exhaustive, line-by-line analysis of the provided CV for HIRING DECISIONS — not candidate coaching.
 {persona_section}
 {job_context_section}
 {evidenced_section}
 ## ANALYSIS REQUIREMENTS
 
-### ATS Sub-Scores (0-100 each)
-- **structure**: Assess presence of standard headers (Contact, Summary, Skills, Experience, Education, Projects). A CV with all 6 standard sections clearly labeled should score 90+. Only deduct if sections are missing or poorly labeled.
-- **readability**: Assess text parseability by ATS systems. A CV that uses: clear section headers, consistent bullet points, standard fonts, no tables/columns/graphics, parseable date formats should score 90+. Do NOT over-penalize well-structured technical CVs.
-- **keyword_coverage**: Compare skills/technologies mentioned against common keywords for the detected role. Dense keyword CVs (15+ relevant technologies) should score 85+.
+Produce a recruiter briefing ONLY. Never address the candidate as "you". Never coach CV rewrites (no before→after examples). Never invent candidate-facing improvement suggestions.
 
-### Layout Evaluation
-For each assessment field, provide 2-3 sentences with SPECIFIC observations. Quote exact text from the CV when referencing issues. Example: "The experience section uses inconsistent bullet formatting — some entries start with action verbs ('Developed', 'Built') while others start with nouns ('Backend Developer')."
-
-### Weaknesses (DETAILED — focus on ATS impact)
-For EACH weakness:
-- **description**: Write 2-3 sentences explaining WHY this hurts ATS parsing or recruiter impression. Be specific.
-- **evidence.source_text**: Quote the EXACT text from the CV that demonstrates the weakness (max 300 chars).
-- **evidence.conclusion_reference**: Explain what impact this has on the candidate's ATS score or interview chances.
-
-Weakness categories to check:
-1. **Keyword mismatch**: Skills mentioned in wrong format (e.g., "node" instead of "Node.js")
-2. **Buried achievements**: Key accomplishments hidden in dense paragraphs instead of bullet points
-3. **Missing context**: Skills listed without any supporting evidence in experience
-4. **Inconsistent formatting**: Mixed date formats, inconsistent bullet styles
-5. **Weak action verbs**: Passive or generic language where strong verbs would improve ATS scoring
-6. **Summary misalignment**: Summary doesn't clearly target a specific role
-7. **Skills section issues**: No categorization, missing standard variations (e.g., "JS" but not "JavaScript")
-
-### Improvement Suggestions (ACTIONABLE — ATS FOCUSED)
-For each suggestion:
-- **issue**: Clearly identify what's wrong, quoting relevant CV text.
-- **recommendation**: Provide a SPECIFIC, actionable fix. MUST be based on content already in the CV. Include an example rewrite.
-
-ATS IMPROVEMENT CATEGORIES (provide at least one from each applicable category):
-1. **Keyword Optimization**: Rephrase existing descriptions using industry-standard terminology that ATS systems scan for. Example: "Managed containers" → "Orchestrated Docker containers using Docker Compose for multi-service deployment"
-2. **Action Verb Strengthening**: Replace weak verbs with strong ATS-friendly action verbs. Example: "Worked on APIs" → "Architected and deployed RESTful APIs"
-3. **Quantification of Existing Work**: Help candidate express EXISTING achievements with measurable impact they likely know. Example: if they mention "managed production system" → suggest "Managed production system serving X concurrent users with Y% uptime"
-4. **Skill Contextualization**: Skills listed without context should be woven into experience bullets. Example: "Redis" in skills list → suggest mentioning Redis usage within a specific project bullet
-5. **Section Structure for ATS**: Standard section headers, consistent date formats, proper hierarchy.
-6. **Summary Optimization**: Tailor summary to target role keywords without adding fake experience.
-
-CRITICAL RULES:
-- NEVER suggest adding skills/technologies the candidate doesn't already mention
-- NEVER fabricate metrics — only suggest the TYPE of metric they could add from their own knowledge (e.g., "Add the number of concurrent users your system handled" NOT "Add '30% improvement'")
-- NEVER say a skill "has no supporting evidence" if it appears in the VERIFIED SKILLS list above
-- Base EVERY suggestion on EXISTING CV content
-- Each suggestion must quote the ORIGINAL text and provide a REWRITTEN version
+### HR Briefing (the single output contract)
+- **hire_recommendation**: one of advance | interview | hold | reject
+- **recommendation_rationale**: 2–3 sentences for the hiring team
+- **layout**: CV layout/structure quality nested here (quality_rating, missing_sections, commentary) — no separate ATS score
+- **experience_fit**: years-of-experience comparison — cv_years (estimate from CV dates, or null), jd_required_years (from JD context, or null), assessment (meets|below|exceeds|unknown)
+- **top_strengths**: strongest evidenced claims with CV quotes
+- **risk_flags**: CV-internal screening risks (unsupported_skill, employment_gap, vague_ownership, timeline_issue, missing_contact, etc.) with severity critical|major|minor
+- **interview_probes**: live questions HR should ask (question, target_skill, why, difficulty)
+- **jd_gaps**: JD requirements not evidenced on CV — only when JD context is present
+- **jd_weaknesses**: CV-vs-JD relative fit gaps ONLY (skill_gap, experience_years, responsibility_gap, seniority_gap) — never candidate coaching, only when JD context is present
 
 ### Competency Profile
-- Assess proficiency based on: years of evidence, project complexity, role seniority, skill depth demonstrated.
-- For each domain, provide evidence with exact quotes from the CV.
-- confidence_score reflects quality of evidence (1.0 = abundant clear evidence, 0.5 = limited, <0.3 = mostly inferred).
+- Assess proficiency from years of evidence, project complexity, role seniority.
+- confidence_score reflects evidence quality.
 
 ### Evidence References
-- Provide at least 5-8 evidence references linking conclusions to specific CV content.
-- Each source_text should be a direct quote from the CV (max 300 chars).
-- conclusion_reference should explain what the evidence supports or contradicts.
+- Provide 5–8 evidence references with exact CV quotes (max 300 chars).
 
 ## OUTPUT JSON FORMAT
 
 {{
-  "ats_sub_scores": {{
-    "structure": <int 0-100>,
-    "readability": <int 0-100>,
-    "keyword_coverage": <int 0-100>
-  }},
-  "layout_evaluation": {{
-    "quality_rating": "<poor|fair|good|excellent>",
-    "section_ordering_assessment": "<2-3 sentences with specific observations>",
-    "content_density_assessment": "<2-3 sentences about content volume and depth>",
-    "whitespace_balance_assessment": "<observations about visual spacing>",
-    "information_hierarchy_assessment": "<how well information flows from most to least important>",
-    "commentary": "<overall 3-4 sentence summary with key strengths and areas for improvement>"
-  }},
-  "weaknesses": [
-    {{
-      "weakness_type": "<vague_description|employment_gap|missing_contact|inconsistent_dates|unsupported_skill>",
-      "severity": "<critical|major|minor>",
-      "description": "<2-3 sentences explaining the weakness in detail, with specific impact>",
-      "affected_section": "<section name>",
-      "evidence": {{
-        "evidence_type": "<matched_cv_section|experience_entry|skill_listing|project_description>",
-        "source_text": "<EXACT QUOTE from CV, max 300 chars>",
-        "conclusion_reference": "<what this evidence proves about the weakness>",
-        "evidence_status": "<sufficient|insufficient_evidence>"
+  "hr_briefing": {{
+    "hire_recommendation": "<advance|interview|hold|reject>",
+    "recommendation_rationale": "<2-3 sentences for hiring team>",
+    "fit_score": null,
+    "seniority_fit": {{
+      "expected": "role_dependent",
+      "detected": "<domain:level>",
+      "gap": "<below_expected|may_need_stretch|aligned|aligned_or_above>",
+      "evidence": ["<quote>"]
+    }},
+    "experience_fit": {{
+      "cv_years": <float or null>,
+      "jd_required_years": <float or null>,
+      "assessment": "<meets|below|exceeds|unknown>"
+    }},
+    "layout": {{
+      "quality_rating": "<poor|fair|good|excellent>",
+      "missing_sections": ["<section name>"],
+      "commentary": "<brief layout/structure assessment>"
+    }},
+    "top_strengths": [
+      {{"claim": "<strength for hiring panel>", "evidence": "<EXACT CV quote>"}}
+    ],
+    "risk_flags": [
+      {{
+        "code": "<unsupported_skill|employment_gap|vague_ownership|timeline_issue|missing_contact|screening_risk>",
+        "severity": "<critical|major|minor>",
+        "description": "<hiring impact>",
+        "evidence": "<EXACT CV quote>"
       }}
-    }}
-  ],
-  "improvement_suggestions": [
-    {{
-      "section_reference": "<Summary|Skills|Experience|Education|Contact|Projects|General>",
-      "issue": "<specific issue with CV quote if applicable>",
-      "recommendation": "<actionable fix with example rewrite, max 200 chars>",
-      "priority": <int 1=highest>,
-      "related_weakness_type": "<weakness_type or null>"
-    }}
-  ],
+    ],
+    "interview_probes": [
+      {{
+        "question": "<question to ask live>",
+        "target_skill": "<skill or theme>",
+        "why": "<what this validates>",
+        "difficulty": "<easy|medium|hard>"
+      }}
+    ],
+    "jd_gaps": [
+      {{"requirement": "<missing JD requirement>", "importance": "<critical|recommended|optional>", "evidence_sought": "<what to look for>"}}
+    ],
+    "jd_weaknesses": [
+      {{
+        "category": "<skill_gap|experience_years|responsibility_gap|seniority_gap>",
+        "description": "<CV vs JD fit gap>",
+        "severity": "<critical|major|minor>",
+        "cv_evidence": "<what the CV shows>",
+        "jd_requirement": "<what the JD requires>"
+      }}
+    ]
+  }},
   "competency_profile": {{
     "primary_domain": {{
       "domain": "<Backend|Frontend|DevOps|Cloud|Data Engineering|Machine Learning|Mobile|Security|QA|Management>",
@@ -251,35 +239,17 @@ CRITICAL RULES:
       "conclusion_reference": "<what conclusion this evidence supports>",
       "evidence_status": "<sufficient|insufficient_evidence>"
     }}
-  ]
+  ],
+  "skill_verification": {{}}
 }}
 
 ## RULES
-- All scores: integers 0-100.
-- Provide 8-12 improvement suggestions, ordered by ATS impact priority.
-- Provide 5-10 weaknesses, ordered by severity (critical > major > minor).
-- Recommendations: max 200 characters but be as specific as possible. Include before→after rewrite.
-- Evidence source_text: max 300 characters, must be EXACT quotes from the CV.
-- Be a tough but fair reviewer — point out every ATS issue but also acknowledge strengths.
-- Every claim must be backed by a specific quote from the CV content.
-- Focus on IMPROVING WHAT EXISTS, not adding new content.
-
-## IMPROVEMENT SUGGESTION RULES (CRITICAL)
-- DO NOT apply the same type of suggestion to every entry.
-- CLASSIFY each section type before reviewing: Summary, Experience, Project, Skill, Education
-- For **Summary**: suggest clarity, role alignment, keyword coverage, seniority consistency. NOT "add metrics".
-- For **Experience bullets**: suggest relevant improvements based on the DOMAIN of work:
-  - Networking work → topology, scale, challenge solved
-  - Observability → services monitored, MTTR, alert coverage
-  - System admin → environment scale, operational scope
-  - Backend → throughput, latency, API scale
-  - DevOps → pipeline efficiency, deployment frequency
-  - Security → scope, compliance, threat reduction
-- For **Projects**: suggest technical depth, architecture decisions, scale.
-- For **Skills**: suggest categorization, proficiency levels, evidence linking.
-- NEVER suggest "add metrics" to contact info, project titles, or role headers.
-- NEVER hallucinate metrics the candidate did not mention. Base suggestions ONLY on what could realistically be measured in the described context.
-- Recognize SCALE METRICS (600+ requests, 12 microservices, 40+ APIs) as valid quantifiable data. Do NOT say "0 metrics" if these exist.
+- Audience is the hiring team only.
+- Provide 4–8 risk_flags and 4–8 interview_probes.
+- jd_gaps and jd_weaknesses are CV-vs-JD comparisons — omit them (empty list) when no JD context is provided. Never fill them with generic candidate coaching.
+- NEVER suggest rewriting the CV. NEVER invent metrics or years of experience — use null when uncertain.
+- NEVER mark VERIFIED SKILLS as unsupported.
+- Every risk/strength must cite an exact CV quote when possible.
 {language_instruction}"""
 
     def _build_user_prompt(
@@ -307,49 +277,46 @@ Provide your analysis as the specified JSON structure."""
     def _fallback_result(self) -> dict:
         """Return minimal fallback when LLM is unavailable."""
         return {
-            "ats_sub_scores": {
-                "structure": 0,
-                "readability": 0,
-                "keyword_coverage": 0,
+            "hr_briefing": {
+                "hire_recommendation": "hold",
+                "recommendation_rationale": (
+                    "LLM analysis unavailable — hold pending a manual screen or retry."
+                ),
+                "fit_score": None,
+                "seniority_fit": None,
+                "experience_fit": None,
+                "layout": {
+                    "quality_rating": "poor",
+                    "missing_sections": [],
+                    "commentary": "LLM analysis unavailable — verify CV layout manually.",
+                },
+                "top_strengths": [],
+                "risk_flags": [
+                    {
+                        "code": "analysis_incomplete",
+                        "severity": "major",
+                        "description": "Automated analysis partially unavailable due to LLM disruption.",
+                        "evidence": "",
+                    }
+                ],
+                "interview_probes": [
+                    {
+                        "question": "Ask the candidate to walk through their most recent production ownership.",
+                        "target_skill": "ownership",
+                        "why": "Baseline technical depth while automated briefing is incomplete.",
+                        "difficulty": "medium",
+                    }
+                ],
+                "jd_gaps": [],
+                "jd_weaknesses": [],
             },
-            "layout_evaluation": {
-                "quality_rating": "poor",
-                "section_ordering_assessment": "Unable to assess - LLM unavailable",
-                "content_density_assessment": "Unable to assess - LLM unavailable",
-                "whitespace_balance_assessment": "Unable to assess - LLM unavailable",
-                "information_hierarchy_assessment": "Unable to assess - LLM unavailable",
-                "commentary": "Analysis partially unavailable due to LLM service disruption.",
-            },
-            "weaknesses": [],
-            "improvement_suggestions": [
-                {
-                    "section_reference": "General",
-                    "issue": "LLM analysis temporarily unavailable",
-                    "recommendation": "Please retry later for full analysis with detailed suggestions.",
-                    "priority": 1,
-                    "related_weakness_type": None,
-                },
-                {
-                    "section_reference": "General",
-                    "issue": "Partial analysis completed with rule-based checks only",
-                    "recommendation": "Review completeness report and quantifiable coverage for immediate feedback.",
-                    "priority": 2,
-                    "related_weakness_type": None,
-                },
-                {
-                    "section_reference": "General",
-                    "issue": "Full scoring requires LLM service",
-                    "recommendation": "ATS structure and readability scores require LLM evaluation.",
-                    "priority": 3,
-                    "related_weakness_type": None,
-                },
-            ],
             "competency_profile": {
                 "primary_domain": None,
                 "secondary_domains": [],
                 "insufficient_evidence": True,
             },
             "evidence_references": [],
+            "skill_verification": {},
         }
 
     def _classify_llm_failure(self, error: GroqLLMClientError) -> str:

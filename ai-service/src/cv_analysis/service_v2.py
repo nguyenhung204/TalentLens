@@ -1,8 +1,7 @@
 """CV Analysis Service V2 — 3-Stage Pipeline with RAG-grounded knowledge.
 
-Supports two additional analysis modes:
-- Mode 1: analyze_by_title — Score CV fitness for a target role + level
-- Mode 2: analyze_by_jd_text — Score CV against actual JD text
+Also supports pasted-JD matching:
+- analyze_by_jd_text — Score CV against actual JD text
 """
 
 from __future__ import annotations
@@ -18,7 +17,6 @@ from .analyzers.summary_analyzer import analyze_summary
 from .analyzers.experience_batch import analyze_experience_batch
 from .analyzers.projects_batch import analyze_projects_batch
 from .analyzers.skills_evaluator import evaluate_skills
-from .analyzers.ats_scorer import score_ats
 from .analyzers.jd_match_analyzer import JDMatchAnalyzerService, JDMatchResult
 from .validation_v2.conflict_resolver import cross_validate
 from .validation_v2.output_assembler import assemble_final_result
@@ -46,9 +44,7 @@ def _load_knowledge_store() -> ATSKnowledgeStore | None:
 class CVAnalysisServiceV2:
     """3-Stage Pipeline for CV Analysis with RAG-grounded LLM calls.
 
-    Also provides two JD matching modes:
-    - analyze_by_title: CV vs target role + level
-    - analyze_by_jd_text: CV vs actual JD text
+    Also provides pasted-JD matching via analyze_by_jd_text (CV vs actual JD text).
     """
 
     def __init__(self, groq_client: GroqLLMClient) -> None:
@@ -108,9 +104,9 @@ class CVAnalysisServiceV2:
             f"proj={len(preprocessed.project_sections)}"
         )
 
-        # ===== STAGE 2: Semantic Analysis (5 parallel LLM calls with RAG) =====
+        # ===== STAGE 2: Semantic Analysis (4 parallel LLM calls with RAG) =====
         async with _LLM_SEMAPHORE:
-            summary_result, exp_results, proj_results, skills_result, ats_result = \
+            summary_result, exp_results, proj_results, skills_result = \
                 await asyncio.gather(
                     analyze_summary(
                         self._groq_client,
@@ -146,11 +142,6 @@ class CVAnalysisServiceV2:
                         language,
                         knowledge_store=self._knowledge_store,
                     ),
-                    score_ats(
-                        self._groq_client,
-                        preprocessed,
-                        knowledge_store=self._knowledge_store,
-                    ),
                 )
 
         logger.info(
@@ -167,7 +158,6 @@ class CVAnalysisServiceV2:
             experience=exp_results,
             projects=proj_results,
             skills=skills_result,
-            ats=ats_result,
         )
 
         # ===== Assemble Final Output =====
@@ -180,7 +170,6 @@ class CVAnalysisServiceV2:
             experience_results=exp_results,
             project_results=proj_results,
             skills_result=skills_result,
-            ats_result=ats_result,
             weaknesses=weaknesses,
             start_time=start_time,
         )
@@ -189,39 +178,6 @@ class CVAnalysisServiceV2:
         logger.info(f"CV Analysis V2 complete: {elapsed}ms, weaknesses={len(weaknesses)}")
 
         return result
-
-    def analyze_by_title_sync(
-        self,
-        structured_data: dict[str, list[str]],
-        target_role: str,
-        years_experience: int,
-        language: str = "en",
-    ) -> JDMatchResult:
-        """Mode 1: Score CV fitness for a target role + level (sync wrapper)."""
-        try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                import concurrent.futures
-                with concurrent.futures.ThreadPoolExecutor() as pool:
-                    future = pool.submit(
-                        asyncio.run,
-                        self._jd_match_analyzer.analyze_by_title(
-                            structured_data, target_role, years_experience, language,
-                        ),
-                    )
-                    return future.result(timeout=30)
-            else:
-                return loop.run_until_complete(
-                    self._jd_match_analyzer.analyze_by_title(
-                        structured_data, target_role, years_experience, language,
-                    )
-                )
-        except RuntimeError:
-            return asyncio.run(
-                self._jd_match_analyzer.analyze_by_title(
-                    structured_data, target_role, years_experience, language,
-                )
-            )
 
     def analyze_by_jd_text_sync(
         self,

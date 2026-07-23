@@ -29,56 +29,37 @@ from messaging.consumer import AIKafkaConsumer
 def _valid_llm_response() -> dict:
     """Return a valid LLM JSON response for CV analysis."""
     return {
-        "ats_sub_scores": {
-            "structure": 75,
-            "readability": 80,
-            "keyword_coverage": 65,
-        },
-        "layout_evaluation": {
-            "quality_rating": "good",
-            "section_ordering_assessment": "Well organized sections",
-            "content_density_assessment": "Appropriate density",
-            "whitespace_balance_assessment": "Balanced whitespace",
-            "information_hierarchy_assessment": "Clear hierarchy",
-            "commentary": "Good layout overall.",
-        },
-        "weaknesses": [
-            {
-                "weakness_type": "vague_description",
-                "severity": "minor",
-                "description": "Experience entry lacks specifics",
-                "affected_section": "Experience",
-                "evidence": {
-                    "evidence_type": "experience_entry",
-                    "source_text": "Worked on various projects",
-                    "conclusion_reference": "Vague description detected",
-                    "evidence_status": "sufficient",
+        "hr_briefing": {
+            "hire_recommendation": "interview",
+            "recommendation_rationale": "Solid backend evidence; a couple of screening risks to probe.",
+            "fit_score": None,
+            "seniority_fit": None,
+            "experience_fit": {"cv_years": None, "jd_required_years": None, "assessment": "unknown"},
+            "layout": {
+                "quality_rating": "good",
+                "missing_sections": [],
+                "commentary": "Good layout overall.",
+            },
+            "top_strengths": [],
+            "risk_flags": [
+                {
+                    "code": "vague_description",
+                    "severity": "minor",
+                    "description": "Experience entry lacks specifics",
+                    "evidence": "Worked on various projects",
                 },
-            }
-        ],
-        "improvement_suggestions": [
-            {
-                "section_reference": "Experience",
-                "issue": "Vague descriptions in experience entries",
-                "recommendation": "Add quantifiable metrics to each bullet point.",
-                "priority": 1,
-                "related_weakness_type": "vague_description",
-            },
-            {
-                "section_reference": "Skills",
-                "issue": "Skills not cross-referenced with experience",
-                "recommendation": "Link each skill to a project or role where you used it.",
-                "priority": 2,
-                "related_weakness_type": "unsupported_skill",
-            },
-            {
-                "section_reference": "Summary",
-                "issue": "Summary could be more targeted",
-                "recommendation": "Tailor summary to target role with key achievements.",
-                "priority": 3,
-                "related_weakness_type": None,
-            },
-        ],
+            ],
+            "interview_probes": [
+                {
+                    "question": "Walk through the architecture of a recent backend project.",
+                    "target_skill": "backend architecture",
+                    "why": "Validate depth of claimed backend experience.",
+                    "difficulty": "medium",
+                },
+            ],
+            "jd_gaps": [],
+            "jd_weaknesses": [],
+        },
         "competency_profile": {
             "primary_domain": {
                 "domain": "Backend",
@@ -187,12 +168,13 @@ class TestHappyPathEventFlow:
         assert published_payload["userId"] == "user-123"
         assert published_payload["fileId"] == "file-456"
         assert "analysisConfidence" in published_payload
-        assert "atsScore" in published_payload
-        assert "weaknessCount" in published_payload
-        assert "suggestionCount" in published_payload
+        assert "hireRecommendation" in published_payload
+        assert "riskFlagCount" in published_payload
+        assert "probeCount" in published_payload
+        assert "jdWeaknessCount" in published_payload
         assert "analysisDurationMs" in published_payload
-        assert isinstance(published_payload["atsScore"], int)
-        assert 0 <= published_payload["atsScore"] <= 100
+        assert isinstance(published_payload["riskFlagCount"], int)
+        assert isinstance(published_payload["probeCount"], int)
 
     def test_result_stored_in_repository(self, integration_setup):
         consumer, service, producer, idempotent_store, repository = integration_setup

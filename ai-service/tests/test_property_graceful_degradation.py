@@ -116,7 +116,7 @@ class TestPropertyGracefulDegradationWithoutLLM:
         """Rule-based CV completeness report is valid when LLM is unavailable."""
         service = _make_service_with_failing_llm()
 
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="test-user",
             file_id="test-file",
             structured_data=structured_data,
@@ -159,7 +159,7 @@ class TestPropertyGracefulDegradationWithoutLLM:
         """Rule-based quantifiable coverage ratio is computed when LLM is unavailable."""
         service = _make_service_with_failing_llm()
 
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="test-user",
             file_id="test-file",
             structured_data=structured_data,
@@ -187,21 +187,25 @@ class TestPropertyGracefulDegradationWithoutLLM:
         """Result includes a notification that LLM analysis is temporarily unavailable."""
         service = _make_service_with_failing_llm()
 
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="test-user",
             file_id="test-file",
             structured_data=structured_data,
         )
 
-        # Check that improvement suggestions contain LLM unavailability notification
+        # Check that the hr_briefing surfaces an LLM unavailability notification
+        briefing = result.hr_briefing
+        assert briefing is not None
+        texts = [briefing.recommendation_rationale]
+        if briefing.layout:
+            texts.append(briefing.layout.commentary)
+        texts.extend(r.description for r in briefing.risk_flags)
         has_llm_unavailable_notification = any(
-            "unavailable" in s.issue.lower() or "unavailable" in s.recommendation.lower()
-            for s in result.improvement_suggestions
+            "unavailable" in t.lower() for t in texts if t
         )
         assert has_llm_unavailable_notification, (
             "Result should contain a notification indicating LLM-powered analysis "
-            "is temporarily unavailable. Suggestions: "
-            f"{[(s.issue, s.recommendation) for s in result.improvement_suggestions]}"
+            f"is temporarily unavailable. hr_briefing text: {texts}"
         )
 
     @given(structured_data=structured_data_strategy())
@@ -213,7 +217,7 @@ class TestPropertyGracefulDegradationWithoutLLM:
         """The returned AnalysisResult has all required fields populated."""
         service = _make_service_with_failing_llm()
 
-        result = service.analyze_sync(
+        result = service._analyze_sync_v1(
             user_id="test-user",
             file_id="test-file",
             structured_data=structured_data,
@@ -224,10 +228,10 @@ class TestPropertyGracefulDegradationWithoutLLM:
         assert result.file_id == "test-file"
         assert result.language in ("en", "vi")
         assert 0.0 <= result.analysis_confidence <= 1.0
-        assert result.ats_compatibility is not None
-        assert result.layout_evaluation is not None
-        assert result.weakness_report is not None
-        assert result.improvement_suggestions is not None
+        assert result.hr_briefing is not None
+        assert result.hr_briefing.layout is not None
+        assert result.hr_briefing.risk_flags is not None
+        assert result.hr_briefing.interview_probes is not None
         assert result.cv_completeness is not None
         assert result.quantifiable_achievement is not None
         assert result.skills_analysis is not None
@@ -244,7 +248,7 @@ class TestPropertyGracefulDegradationWithoutLLM:
         """Service records the failure reason as llm_connection_refused."""
         service = _make_service_with_failing_llm()
 
-        service.analyze_sync(
+        service._analyze_sync_v1(
             user_id="test-user",
             file_id="test-file",
             structured_data=structured_data,

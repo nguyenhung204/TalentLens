@@ -3,8 +3,6 @@
 from .models import (
     AnalysisConfidenceResult,
     AnalysisResult,
-    ATSCompatibilityResult,
-    ATSWeights,
     CompetencyProfile,
     ConfidenceFactors,
     CVCompletenessReport,
@@ -12,24 +10,30 @@ from .models import (
     EmploymentGap,
     EvidenceReference,
     FlaggedEntry,
-    ImprovementSuggestion,
+    HrBriefing,
+    HrExperienceFit,
+    HrInterviewProbe,
+    HrJdGap,
+    HrJdWeakness,
+    HrLayoutAssessment,
+    HrRiskFlag,
+    HrSeniorityFit,
+    HrStrengthItem,
     JobMatchReport,
     JobMatchWeights,
-    LayoutEvaluation,
     MissingRequirement,
     MissingSkillItem,
     MissingSkillsAnalysis,
     QuantifiableAchievementResult,
-    ScoringComponent,
     SkillAssessment,
     SkillsAnalysisResult,
-    WeaknessItem,
 )
 from .config import CVAnalysisConfig
 from .service import CVAnalysisService
 from .repository import AnalysisRepository
 from .rule_based import RuleBasedAnalyzers
 from .groq_client import GroqLLMClient, GroqLLMClientError
+from .llm_provider import LLMClient, LocalFTClient, create_llm_client
 from .types import JDAnalysisResult
 from .skill_graph import SkillNormalizer
 from .agents import ContextMatcher, TechnicalReviewer, ResultBuilder, ResultValidator
@@ -38,8 +42,6 @@ from .job_match import JobMatchAnalyzer
 __all__ = [
     "AnalysisConfidenceResult",
     "AnalysisResult",
-    "ATSCompatibilityResult",
-    "ATSWeights",
     "CompetencyProfile",
     "ConfidenceFactors",
     "ContextMatcher",
@@ -52,12 +54,22 @@ __all__ = [
     "FlaggedEntry",
     "GroqLLMClient",
     "GroqLLMClientError",
-    "ImprovementSuggestion",
+    "HrBriefing",
+    "HrExperienceFit",
+    "HrInterviewProbe",
+    "HrJdGap",
+    "HrJdWeakness",
+    "HrLayoutAssessment",
+    "HrRiskFlag",
+    "HrSeniorityFit",
+    "HrStrengthItem",
+    "LLMClient",
+    "LocalFTClient",
+    "create_llm_client",
     "JDAnalysisResult",
     "JobMatchAnalyzer",
     "JobMatchReport",
     "JobMatchWeights",
-    "LayoutEvaluation",
     "MissingRequirement",
     "MissingSkillItem",
     "MissingSkillsAnalysis",
@@ -66,10 +78,8 @@ __all__ = [
     "ResultBuilder",
     "ResultValidator",
     "RuleBasedAnalyzers",
-    "ScoringComponent",
     "SkillAssessment",
     "SkillNormalizer",
     "SkillsAnalysisResult",
     "TechnicalReviewer",
-    "WeaknessItem",
 ]

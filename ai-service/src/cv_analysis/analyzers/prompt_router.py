@@ -7,13 +7,14 @@ def get_language_instructions(language: str) -> str:
     """Get language-specific instructions for LLM output."""
     if language == "vi":
         return (
-            "Generate ALL textual output (descriptions, suggestions, commentary) in Vietnamese. "
+            "Generate ALL textual output (descriptions, hiring notes, interview probes) in Vietnamese. "
             "Preserve technical terms (programming languages, framework names, tools) in English. "
-            "Use Vietnamese action verbs: 'Thiết kế', 'Triển khai', 'Tối ưu hóa', 'Xây dựng'."
+            "Audience is the hiring team / recruiter — never address the candidate as 'you'/'bạn'."
         )
     return (
-        "Generate ALL output in English. Use professional career coaching terminology. "
-        "Use strong action verbs: 'Architected', 'Engineered', 'Orchestrated', 'Implemented'."
+        "Generate ALL output in English using professional recruiter / hiring-manager terminology. "
+        "Audience is the hiring team — never address the candidate as 'you'. "
+        "Prefer phrases like 'Probe in interview…', 'Risk:…', 'Evidence gap:…'."
     )
 
 

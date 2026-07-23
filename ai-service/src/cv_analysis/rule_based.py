@@ -11,7 +11,6 @@ if TYPE_CHECKING:
 
 from .models import (
     AnalysisConfidenceResult,
-    ATSWeights,
     ConfidenceFactors,
     CVCompletenessReport,
     EmploymentGap,
@@ -89,25 +88,58 @@ class RuleBasedAnalyzers:
         )
 
     @staticmethod
-    def compute_ats_score(
-        structure_score: int,
-        readability_score: int,
-        completeness_score: int,
-        keyword_coverage_score: int,
-        weights: ATSWeights,
-    ) -> int:
-        """Compute weighted ATS compatibility score from sub-scores.
+    def estimate_total_experience_years(entries: list[str]) -> float | None:
+        """Estimate total years of professional experience from date ranges.
 
-        Applies the formula: round(w1*s1 + w2*s2 + w3*s3 + w4*s4)
-        and clamps the result to [0, 100].
+        Merges overlapping/adjacent ranges (e.g. concurrent roles) before
+        summing so overlapping employment isn't double-counted. Returns None
+        when no month-level date information is available.
         """
-        raw = (
-            weights.structure * structure_score
-            + weights.readability * readability_score
-            + weights.completeness * completeness_score
-            + weights.keyword_coverage * keyword_coverage_score
-        )
-        return max(0, min(100, round(raw)))
+        ranges = _parse_date_ranges_from_headers(entries)
+        if not ranges:
+            legacy = _parse_date_ranges(entries)
+            if not legacy:
+                return None
+            ranges = [("", s, e) for s, e in legacy]
+
+        intervals = sorted((s, e) for _, s, e in ranges)
+        merged: list[list[date]] = []
+        for start, end in intervals:
+            if merged and start <= merged[-1][1]:
+                if end > merged[-1][1]:
+                    merged[-1][1] = end
+            else:
+                merged.append([start, end])
+
+        total_months = sum(_months_between(s, e) for s, e in merged)
+        if total_months <= 0:
+            return None
+        return round(total_months / 12.0, 1)
+
+    @staticmethod
+    def extract_years_mentioned(texts: list[str]) -> float | None:
+        """Extract a required years-of-experience figure mentioned in text.
+
+        Tries a range ("3-5 years" -> 3), "N+ years", "at least N years", then
+        a bare "N years" mention, in that priority order. Returns None when no
+        year figure is found — callers must not invent a value.
+        """
+        combined = " ".join(t for t in texts if t)
+        if not combined:
+            return None
+        m = _YEARS_RANGE.search(combined)
+        if m:
+            return float(m.group(1))
+        m = _YEARS_PLUS.search(combined)
+        if m:
+            return float(m.group(1))
+        m = _YEARS_MIN.search(combined)
+        if m:
+            return float(m.group(1))
+        m = _YEARS_SIMPLE.search(combined)
+        if m:
+            return float(m.group(1))
+        return None
 
     @staticmethod
     def compute_confidence(
@@ -180,9 +212,8 @@ class RuleBasedAnalyzers:
         experience_entries: list[str],
     ) -> QuantifiableAchievementResult:
         """Count how many experience entries contain quantifiable data.
-        
-        Only computes the ratio. Does NOT generate suggestions —
-        that's the LLM's job via improvement_suggestions.
+
+        Only computes the ratio — never generates candidate coaching text.
         """
         if not experience_entries:
             return QuantifiableAchievementResult(
@@ -749,6 +780,12 @@ _PRESENT_PATTERN = re.compile(r"\b(present|current|now)\b", re.IGNORECASE)
 # Range separator pattern: requires at least one space around hyphen to avoid
 # splitting inside ISO dates like "2020-01"
 _RANGE_SEP = re.compile(r"\s+[-\u2013\u2014]\s+|\s+to\s+", re.IGNORECASE)
+
+# --- Years-of-experience mention patterns (for JD requirement extraction) ---
+_YEARS_RANGE = re.compile(r"\b(\d+)\s*[-\u2013\u2014]\s*(\d+)\s*\+?\s*years?\b", re.IGNORECASE)
+_YEARS_PLUS = re.compile(r"\b(\d+)\s*\+\s*years?\b", re.IGNORECASE)
+_YEARS_MIN = re.compile(r"\b(?:at least|minimum of|min\.?)\s*(\d+)\s*years?\b", re.IGNORECASE)
+_YEARS_SIMPLE = re.compile(r"\b(\d+)\s*years?\b", re.IGNORECASE)
 
 
 def _parse_month_year(text: str) -> date | None:

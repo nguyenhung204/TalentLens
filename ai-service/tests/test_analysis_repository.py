@@ -3,13 +3,11 @@
 from src.cv_analysis.repository import AnalysisRepository
 from src.cv_analysis.models import (
     AnalysisResult,
-    ATSCompatibilityResult,
-    ATSWeights,
     CVCompletenessReport,
     CompetencyProfile,
-    LayoutEvaluation,
+    HrBriefing,
+    HrLayoutAssessment,
     QuantifiableAchievementResult,
-    ScoringComponent,
     SkillsAnalysisResult,
 )
 
@@ -21,31 +19,15 @@ def _make_analysis_result(user_id: str, file_id: str, language: str) -> Analysis
         file_id=file_id,
         language=language,
         analysis_confidence=0.85,
-        ats_compatibility=ATSCompatibilityResult(
-            overall_score=75,
-            structure_score=80,
-            readability_score=70,
-            completeness_score=75,
-            keyword_coverage_score=72,
-            weights=ATSWeights(),
-            scoring_breakdown=[
-                ScoringComponent(factor="structure", score=80, weight=0.30, weighted_contribution=24.0),
-                ScoringComponent(factor="readability", score=70, weight=0.25, weighted_contribution=17.5),
-                ScoringComponent(factor="completeness", score=75, weight=0.25, weighted_contribution=18.75),
-                ScoringComponent(factor="keyword_coverage", score=72, weight=0.20, weighted_contribution=14.4),
-            ],
+        hr_briefing=HrBriefing(
+            hire_recommendation="interview",
+            recommendation_rationale="Solid overall fit.",
+            layout=HrLayoutAssessment(
+                quality_rating="good",
+                missing_sections=[],
+                commentary="Good layout overall.",
+            ),
         ),
-        layout_evaluation=LayoutEvaluation(
-            quality_rating="good",
-            section_ordering_assessment="Well organized",
-            content_density_assessment="Appropriate",
-            whitespace_balance_assessment="Balanced",
-            information_hierarchy_assessment="Clear",
-            missing_sections=[],
-            commentary="Good layout overall.",
-        ),
-        weakness_report=[],
-        improvement_suggestions=[],
         cv_completeness=CVCompletenessReport(
             contact_info=True,
             summary=True,

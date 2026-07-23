@@ -8,22 +8,16 @@ from src.cv_analysis.repository import AnalysisRepository
 from src.cv_analysis.config import CVAnalysisConfig
 from src.cv_analysis.models import (
     AnalysisResult,
-    ATSCompatibilityResult,
-    ATSWeights,
     CompetencyProfile,
     CVCompletenessReport,
     DomainProficiency,
     EvidenceReference,
-    ImprovementSuggestion,
     JobMatchReport,
     JobMatchWeights,
-    LayoutEvaluation,
     MissingRequirement,
     QuantifiableAchievementResult,
-    ScoringComponent,
     SkillAssessment,
     SkillsAnalysisResult,
-    WeaknessItem,
 )
 from src.cv_analysis.service import CVAnalysisService
 from src.cv_analysis.groq_client import GroqLLMClient
@@ -45,28 +39,6 @@ def _make_minimal_result(**overrides) -> AnalysisResult:
         file_id="file-1",
         language="en",
         analysis_confidence=0.7,
-        ats_compatibility=ATSCompatibilityResult(
-            overall_score=70,
-            structure_score=70,
-            readability_score=70,
-            completeness_score=70,
-            keyword_coverage_score=70,
-            weights=ATSWeights(),
-            scoring_breakdown=[
-                ScoringComponent(factor="structure", score=70, weight=0.30, weighted_contribution=21.0),
-            ],
-        ),
-        layout_evaluation=LayoutEvaluation(
-            quality_rating="good",
-            section_ordering_assessment="OK",
-            content_density_assessment="OK",
-            whitespace_balance_assessment="OK",
-            information_hierarchy_assessment="OK",
-            missing_sections=[],
-            commentary="OK",
-        ),
-        weakness_report=[],
-        improvement_suggestions=[],
         cv_completeness=CVCompletenessReport(
             contact_info=True, summary=True, skills=True,
             experience=True, education=True, projects=True,
@@ -249,78 +221,6 @@ class TestSkillAssessmentEvidence:
         assert assessment.evidence[0].evidence_type == "experience_entry"
 
 
-class TestWeaknessEvidence:
-    """Tests for weakness evidence completeness."""
-
-    def test_weakness_with_empty_source_text_marked_insufficient(self, service):
-        """Weakness with empty source_text in evidence is marked insufficient."""
-        result = _make_minimal_result(
-            weakness_report=[
-                WeaknessItem(
-                    weakness_type="vague_description",
-                    severity="major",
-                    description="Vague entry",
-                    affected_section="Experience",
-                    evidence=EvidenceReference(
-                        evidence_type="experience_entry",
-                        source_text="",
-                        conclusion_reference="Weakness evidence",
-                        evidence_status="sufficient",
-                    ),
-                )
-            ]
-        )
-
-        updated = service._ensure_evidence_completeness(result)
-        weakness_evidence = updated.weakness_report[0].evidence
-        assert weakness_evidence.evidence_status == "insufficient_evidence"
-
-    def test_weakness_with_valid_evidence_not_changed(self, service):
-        """Weakness with valid evidence keeps its status."""
-        result = _make_minimal_result(
-            weakness_report=[
-                WeaknessItem(
-                    weakness_type="employment_gap",
-                    severity="major",
-                    description="Gap detected",
-                    affected_section="Experience",
-                    evidence=EvidenceReference(
-                        evidence_type="experience_entry",
-                        source_text="Gap: Jan 2020 to Aug 2020",
-                        conclusion_reference="Gap evidence",
-                        evidence_status="sufficient",
-                    ),
-                )
-            ]
-        )
-
-        updated = service._ensure_evidence_completeness(result)
-        weakness_evidence = updated.weakness_report[0].evidence
-        assert weakness_evidence.evidence_status == "sufficient"
-
-    def test_weakness_with_invalid_evidence_type_fixed(self, service):
-        """Weakness evidence with invalid type gets corrected."""
-        result = _make_minimal_result(
-            weakness_report=[
-                WeaknessItem(
-                    weakness_type="missing_contact",
-                    severity="critical",
-                    description="No email",
-                    affected_section="Contact",
-                    evidence=EvidenceReference(
-                        evidence_type="bogus_type",
-                        source_text="Contact section",
-                        conclusion_reference="Missing contact",
-                        evidence_status="sufficient",
-                    ),
-                )
-            ]
-        )
-
-        updated = service._ensure_evidence_completeness(result)
-        assert updated.weakness_report[0].evidence.evidence_type == "matched_cv_section"
-
-
 class TestCompetencyProfileEvidence:
     """Tests for competency profile evidence completeness."""
 
@@ -457,7 +357,7 @@ class TestEvidenceAggregation:
     """Tests for collecting all evidence into evidence_support."""
 
     def test_all_evidence_aggregated(self, service):
-        """Evidence from skills, weaknesses, and profile are all collected."""
+        """Evidence from skills and profile are all collected alongside existing evidence_support."""
         result = _make_minimal_result(
             skills_analysis=SkillsAnalysisResult(
                 well_evidenced=[
@@ -477,20 +377,6 @@ class TestEvidenceAggregation:
                 unsupported=[],
                 implicit=[],
             ),
-            weakness_report=[
-                WeaknessItem(
-                    weakness_type="vague_description",
-                    severity="minor",
-                    description="Vague",
-                    affected_section="Experience",
-                    evidence=EvidenceReference(
-                        evidence_type="experience_entry",
-                        source_text="Worked on things",
-                        conclusion_reference="Vague weakness",
-                        evidence_status="sufficient",
-                    ),
-                )
-            ],
             competency_profile=CompetencyProfile(
                 primary_domain=DomainProficiency(
                     domain="Backend",
@@ -519,8 +405,8 @@ class TestEvidenceAggregation:
         )
 
         updated = service._ensure_evidence_completeness(result)
-        # Should contain: 1 original + 1 skill + 1 weakness + 1 domain = 4
-        assert len(updated.evidence_support) == 4
+        # Should contain: 1 original + 1 skill + 1 domain = 3
+        assert len(updated.evidence_support) == 3
 
     def test_evidence_types_all_valid_after_processing(self, service):
         """All evidence_type values in final result are from the valid set."""
@@ -559,19 +445,13 @@ class TestEvidenceAggregation:
         """No source_text in final evidence exceeds 300 characters."""
         long_text = "X" * 400
         result = _make_minimal_result(
-            weakness_report=[
-                WeaknessItem(
-                    weakness_type="vague_description",
-                    severity="minor",
-                    description="Test",
-                    affected_section="Experience",
-                    evidence=EvidenceReference(
-                        evidence_type="experience_entry",
-                        source_text=long_text,
-                        conclusion_reference="Test",
-                        evidence_status="sufficient",
-                    ),
-                )
+            evidence_support=[
+                EvidenceReference(
+                    evidence_type="experience_entry",
+                    source_text=long_text,
+                    conclusion_reference="Test",
+                    evidence_status="sufficient",
+                ),
             ],
         )
 

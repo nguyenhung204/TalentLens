@@ -1,7 +1,7 @@
-"""JDAnalyzerService - Job Description analysis using LLM (Ollama).
+"""JDAnalyzerService - Job Description analysis using Groq Cloud.
 
 Extracts competencies, required skills, experience level, and key responsibilities
-from a job description text using the Ollama LLM HTTP API.
+from a job description text using structured LLM output.
 
 Requirements validated: 7.3, 7.4, 7.5
 - Extracts key skills, requirements, and competencies from text using the LLM
@@ -11,21 +11,21 @@ Requirements validated: 7.3, 7.4, 7.5
 
 from __future__ import annotations
 
-import json
 import logging
+import os
 import time
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
-import httpx
+if TYPE_CHECKING:
+    from cv_analysis.llm_provider import LLMClient
 
 logger = logging.getLogger(__name__)
 
 # Maximum allowed processing time in seconds (Requirement 7.5)
 MAX_PROCESSING_TIME_SECONDS = 20.0
 
-# Default Ollama model for JD analysis
-DEFAULT_MODEL = "llama3.2"
+DEFAULT_MODEL = "openai/gpt-oss-120b"
 
 # System prompt for structured JD extraction
 SYSTEM_PROMPT = """You are an expert HR analyst. Given a job description, extract and return a JSON object with the following fields:
@@ -55,36 +55,29 @@ class JDAnalysisResult:
 
 
 class JDAnalyzerService:
-    """Analyzes job descriptions using Ollama LLM to extract structured competency data.
-
-    Uses the Ollama HTTP API to send the job description text to a local LLM,
-    then parses the structured output into a JDAnalysisResult.
-
-    Configuration:
-        ollama_url: Base URL for Ollama API (default: http://ollama:11434)
-        model: Ollama model name to use (default: llama3.2)
-    """
+    """Analyzes job descriptions using Groq structured output."""
 
     def __init__(
         self,
-        ollama_url: str = "http://ollama:11434",
-        model: str = DEFAULT_MODEL,
+        llm_client: LLMClient | None = None,
         timeout: float = MAX_PROCESSING_TIME_SECONDS,
     ) -> None:
-        """Initialize the JD Analyzer service.
+        from cv_analysis.groq_client import GroqLLMClient
 
-        Args:
-            ollama_url: Base URL for the Ollama HTTP API.
-            model: Name of the Ollama model to use for analysis.
-            timeout: Maximum time in seconds to wait for LLM response.
-        """
-        self._ollama_url = ollama_url.rstrip("/")
-        self._model = model
+        model = os.environ.get("GROQ_MODEL", DEFAULT_MODEL)
         self._timeout = timeout
-        self._client = httpx.Client(timeout=httpx.Timeout(timeout, connect=5.0))
+        self._llm_client = llm_client or GroqLLMClient(
+            api_key=os.environ.get("GROQ_API_KEY", ""),
+            model=model,
+            base_url=os.environ.get(
+                "GROQ_BASE_URL", "https://api.groq.com/openai/v1"
+            ),
+            timeout=timeout,
+        )
         logger.info(
-            f"JDAnalyzerService initialized: ollama_url={self._ollama_url}, "
-            f"model={self._model}, timeout={self._timeout}s"
+            "JDAnalyzerService initialized with Groq: model=%s, timeout=%ss",
+            model,
+            self._timeout,
         )
 
     def analyze(self, jd_id: str, description_text: str) -> JDAnalysisResult:
@@ -100,11 +93,21 @@ class JDAnalyzerService:
         Raises:
             JDAnalysisError: If the analysis fails (timeout, LLM error, parse error).
         """
+        from cv_analysis.groq_client import GroqLLMClientError
+
         start_time = time.monotonic()
 
         try:
-            raw_response = self._call_ollama(description_text)
-            parsed = self._parse_response(raw_response)
+            parsed = self._validate_and_normalize(
+                self._llm_client.generate_json(
+                    system_prompt=SYSTEM_PROMPT,
+                    user_prompt=USER_PROMPT_TEMPLATE.format(
+                        description_text=description_text
+                    ),
+                    temperature=0.1,
+                    max_tokens=2048,
+                )
+            )
 
             processing_time_ms = int((time.monotonic() - start_time) * 1000)
 
@@ -127,108 +130,12 @@ class JDAnalyzerService:
             )
             return result
 
-        except httpx.TimeoutException as e:
+        except GroqLLMClientError as e:
             processing_time_ms = int((time.monotonic() - start_time) * 1000)
             raise JDAnalysisError(
-                f"LLM request timed out after {processing_time_ms}ms: {e}",
+                f"Groq JD analysis failed after {processing_time_ms}ms: {e}",
                 jd_id=jd_id,
             ) from e
-        except httpx.HTTPStatusError as e:
-            processing_time_ms = int((time.monotonic() - start_time) * 1000)
-            raise JDAnalysisError(
-                f"Ollama API returned HTTP {e.response.status_code}: {e.response.text}",
-                jd_id=jd_id,
-            ) from e
-        except httpx.HTTPError as e:
-            processing_time_ms = int((time.monotonic() - start_time) * 1000)
-            raise JDAnalysisError(
-                f"HTTP error communicating with Ollama: {e}",
-                jd_id=jd_id,
-            ) from e
-
-    def _call_ollama(self, description_text: str) -> str:
-        """Send the job description to Ollama and return the raw LLM response text.
-
-        Uses the /api/generate endpoint with streaming disabled for simplicity.
-
-        Args:
-            description_text: The job description text.
-
-        Returns:
-            The raw text response from the LLM.
-        """
-        url = f"{self._ollama_url}/api/generate"
-        payload = {
-            "model": self._model,
-            "prompt": USER_PROMPT_TEMPLATE.format(description_text=description_text),
-            "system": SYSTEM_PROMPT,
-            "stream": False,
-            "options": {
-                "temperature": 0.1,  # Low temperature for structured extraction
-                "num_predict": 2048,  # Enough tokens for structured output
-            },
-        }
-
-        logger.debug(f"Calling Ollama: model={self._model}, text_length={len(description_text)}")
-        response = self._client.post(url, json=payload)
-        response.raise_for_status()
-
-        data = response.json()
-        return data.get("response", "")
-
-    def _parse_response(self, raw_response: str) -> dict[str, Any]:
-        """Parse the LLM response into a structured dictionary.
-
-        Attempts to extract JSON from the response, handling cases where
-        the LLM may include extra text around the JSON.
-
-        Args:
-            raw_response: The raw text from the LLM.
-
-        Returns:
-            A dictionary with competencies, required_skills, experience_level,
-            and key_responsibilities.
-
-        Raises:
-            JDAnalysisError: If the response cannot be parsed as valid JSON.
-        """
-        text = raw_response.strip()
-
-        # Try direct JSON parse first
-        try:
-            parsed = json.loads(text)
-            return self._validate_and_normalize(parsed)
-        except json.JSONDecodeError:
-            pass
-
-        # Try to find JSON within the response (between { and })
-        start_idx = text.find("{")
-        end_idx = text.rfind("}")
-        if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
-            json_candidate = text[start_idx : end_idx + 1]
-            try:
-                parsed = json.loads(json_candidate)
-                return self._validate_and_normalize(parsed)
-            except json.JSONDecodeError:
-                pass
-
-        # Try to find JSON within markdown code blocks
-        if "```" in text:
-            code_blocks = text.split("```")
-            for block in code_blocks:
-                block = block.strip()
-                if block.startswith("json"):
-                    block = block[4:].strip()
-                if block.startswith("{"):
-                    try:
-                        parsed = json.loads(block)
-                        return self._validate_and_normalize(parsed)
-                    except json.JSONDecodeError:
-                        continue
-
-        raise JDAnalysisError(
-            f"Failed to parse LLM response as JSON. Raw response: {text[:500]}"
-        )
 
     def _validate_and_normalize(self, parsed: dict[str, Any]) -> dict[str, Any]:
         """Validate and normalize the parsed JSON into expected structure.
@@ -273,8 +180,10 @@ class JDAnalyzerService:
         return result
 
     def shutdown(self) -> None:
-        """Close the HTTP client and release resources."""
-        self._client.close()
+        """Close the owned Groq HTTP client when supported."""
+        close = getattr(self._llm_client, "close", None)
+        if callable(close):
+            close()
         logger.info("JDAnalyzerService shut down")
 
 

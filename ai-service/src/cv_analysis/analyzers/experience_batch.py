@@ -43,7 +43,7 @@ async def analyze_experience_batch(
     for s in sections:
         entries_xml += f"<entry id=\"{s.entry_id}\">\n{s.raw_text}\n</entry>\n\n"
 
-    system_prompt = f"""You are a senior CV analyst evaluating work experience entries for a {target_role} position.
+    system_prompt = f"""You are a senior technical recruiter evaluating work experience entries for a {target_role} hire.
 
 {lang_instructions}
 
@@ -65,7 +65,7 @@ Return a JSON object:
         {{
           "code": "<WeaknessCode>",
           "original_text": "<exact quote from THIS entry, max 200 chars>",
-          "suggestion": "<rewrite or fix, max 200 chars>",
+          "suggestion": "<hiring note / interview probe, max 200 chars>",
           "severity": "minor" | "major"
         }}
       ],
@@ -75,11 +75,11 @@ Return a JSON object:
 }}
 
 RULES:
-- Every suggestion must be an ACTIONABLE REWRITE: tell the candidate which specific phrase to change and what to replace it with.
-- Format suggestions as: "Replace '[quoted phrase]' with '[improved version]'" or "Add [type of metric] after '[quoted phrase]'"
-- NEVER fabricate metrics or numbers. Use [number], [percentage], [timeframe] as placeholders.
-- NEVER use "e.g." or "for example" followed by invented content.
-- NEVER give generic advice like "add more details" or "describe technologies". Be SPECIFIC about which words to change.
+- Audience is the hiring team — never address the candidate as "you".
+- Every suggestion must help a recruiter screen or interview: risk, evidence gap, or probe.
+- Format: "Risk: …" / "Evidence gap: …" / "Probe in interview: …"
+- NEVER fabricate metrics or numbers.
+- NEVER give candidate rewrite coaching like "Replace 'X' with 'Y'".
 - original_text MUST be an exact quote from the entry being analyzed.
 - Each entry is analyzed in complete isolation.
 """

@@ -42,7 +42,7 @@ async def analyze_projects_batch(
     for s in sections:
         entries_xml += f"<project id=\"{s.entry_id}\">\n{s.raw_text}\n</project>\n\n"
 
-    system_prompt = f"""You are a senior CV analyst evaluating project entries for a {target_role} position.
+    system_prompt = f"""You are a senior technical recruiter evaluating project entries for a {target_role} hire.
 
 {lang_instructions}
 
@@ -52,7 +52,7 @@ COMMON PROJECT SECTION MISTAKES (use as reference for identifying issues):
 {weakness_context}
 
 STRICT ISOLATION: Analyze each <project> independently. Do NOT reference other projects.
-Focus on: technical depth, architecture decisions, scale, impact.
+Focus on: technical depth, architecture decisions, scale, impact — as hiring signals.
 
 Return a JSON object:
 {{
@@ -64,7 +64,7 @@ Return a JSON object:
         {{
           "code": "<WeaknessCode>",
           "original_text": "<exact quote from THIS project, max 200 chars>",
-          "suggestion": "<fix, max 200 chars>",
+          "suggestion": "<hiring note / interview probe, max 200 chars>",
           "severity": "minor" | "major"
         }}
       ],
@@ -76,11 +76,10 @@ Return a JSON object:
 RULES:
 - NEVER reference skills or details from other projects.
 - original_text MUST be from the project being analyzed.
-- Every suggestion must be an ACTIONABLE REWRITE: tell the candidate which specific phrase to change.
-- Format: "Replace '[quoted phrase]' with '[improved version with [number] placeholder]'"
-- NEVER fabricate metrics or numbers. Use [number], [percentage], [timeframe] as placeholders.
-- NEVER use "e.g." or "for example" with invented content.
-- NEVER give generic advice like "add details" or "describe technologies". Be SPECIFIC.
+- Audience is the hiring team — never address the candidate as "you".
+- Every suggestion must help screening/interviewing: "Risk: …", "Evidence gap: …", "Probe: …".
+- NEVER give candidate rewrite coaching like "Replace 'X' with 'Y'".
+- NEVER fabricate metrics or numbers.
 """
 
     user_prompt = f"""Analyze these project entries:\n\n{entries_xml}"""

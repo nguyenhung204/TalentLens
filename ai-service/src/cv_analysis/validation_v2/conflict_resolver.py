@@ -6,7 +6,7 @@ import re
 
 from ..analyzers.models import (
     WeaknessCode, WeaknessItem, SectionAnalysis,
-    SkillsResult, ATSResult, SummaryResult,
+    SkillsResult, SummaryResult,
 )
 from ..preprocessing.models import PreprocessedCV
 
@@ -29,7 +29,6 @@ def cross_validate(
     experience: list[SectionAnalysis],
     projects: list[SectionAnalysis],
     skills: SkillsResult,
-    ats: ATSResult,
 ) -> tuple[list[WeaknessItem], SkillsResult]:
     """Run deterministic cross-validation rules on all Stage 2 outputs.
 

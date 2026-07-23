@@ -208,34 +208,6 @@ class JDMatchAnalyzerService:
         self._groq_client = groq_client
         self._knowledge_store = knowledge_store
 
-    async def analyze_by_title(
-        self,
-        structured_data: dict[str, list[str]],
-        target_role: str,
-        years_experience: int,
-        language: str = "en",
-    ) -> JDMatchResult:
-        """Mode 1: Analyze CV fitness for a target Job Title + Level."""
-        rag_context = self._build_role_context(target_role, years_experience)
-        cv_summary = self._build_cv_summary(structured_data)
-        expected_level = ATSKnowledgeStore._estimate_level(years_experience)
-
-        system_prompt = self._build_system_prompt(language, mode="title")
-        user_prompt = self._build_title_prompt(
-            cv_summary, target_role, years_experience, expected_level, rag_context,
-        )
-
-        raw = self._groq_client.generate_json(
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            temperature=0.15,
-        )
-
-        result = self._parse_enriched_result(raw, expected_level)
-        # Enrich with deterministic checks (no LLM needed — faster, more accurate)
-        self._enrich_deterministic(result, structured_data, jd_text=None, jd_reqs=None)
-        return result
-
     async def analyze_by_jd_text(
         self,
         structured_data: dict[str, list[str]],
@@ -271,9 +243,9 @@ class JDMatchAnalyzerService:
 
     # ─── Prompts ──────────────────────────────────────────────────
 
-    def _build_system_prompt(self, language: str, mode: str) -> str:
+    def _build_system_prompt(self, language: str, mode: str = "jd") -> str:
         lang_note = "Respond in Vietnamese." if language == "vi" else "Respond in English."
-        return f"""You are a senior IT recruiter with 10+ years of hiring experience. Evaluate CV-to-role fit with FULL TRANSPARENCY.
+        return f"""You are a senior IT recruiter with 10+ years of hiring experience. Evaluate CV-to-JD fit with FULL TRANSPARENCY.
 
 {lang_note}
 
@@ -281,31 +253,16 @@ CRITICAL RULES:
 1. Every score MUST have reasoning — explain WHY this number, not just the number
 2. Every skill assessment MUST cite evidence from the CV or state "not found in CV"
 3. Never fabricate information. If something isn't in the CV, say so clearly
-4. Recommendations MUST be specific and actionable (not vague like "improve skills")
+4. Include years-of-experience alignment vs the JD requirement when stated
 5. Use the knowledge base as ground truth for what skills/experience are expected
 
 SCORING METHODOLOGY (you MUST follow this):
 - skills_score = (matched_required_skills / total_required_skills) × 100
 - experience_score = evaluate depth + relevance + years alignment (0-100)
-- keyword_score = (relevant_ATS_keywords_found / expected_keywords) × 100
+- keyword_score = (relevant_JD_keywords_found / expected_keywords) × 100
 - overall_score = skills × 0.40 + experience × 0.35 + keywords × 0.25
 
 Return ONLY a valid JSON object matching the schema exactly."""
-
-    def _build_title_prompt(
-        self, cv_summary: str, target_role: str, years: int,
-        expected_level: str, rag_context: str,
-    ) -> str:
-        return f"""Evaluate this CV for: {target_role} ({years} years, {expected_level} level)
-
-=== INDUSTRY STANDARDS (ground truth) ===
-{rag_context}
-
-=== CANDIDATE CV ===
-{cv_summary}
-
-Return this exact JSON structure:
-{self._get_response_schema()}"""
 
     def _build_jd_prompt(
         self, cv_summary: str, jd_text: str, jd_reqs: dict,
@@ -385,14 +342,14 @@ Return this exact JSON structure:
     {
       "priority": <1-5>,
       "category": "<skills_gap|experience|keywords|formatting|level>",
-      "title": "<short title>",
-      "description": "<what to improve and why it matters>",
+      "title": "<short title for recruiters>",
+      "description": "<hiring risk or interview focus and why it matters>",
       "current_state": "<what the CV currently shows>",
-      "suggested_change": "<specific action to take>",
+      "suggested_change": "<recruiter action: probe / verify / screen-out risk — never coach the candidate to rewrite>",
       "impact": "<high|medium|low>"
     }
   ],
-  "summary_verdict": "<1-2 sentence overall assessment>",
+  "summary_verdict": "<1-2 sentence overall hiring assessment>",
   "top_strengths": ["<strength with built-in reasoning>"],
   "critical_gaps": ["<gap with built-in reasoning>"],
   "ats_keywords_to_add": ["<keyword1>", "<keyword2>"]

@@ -7,11 +7,18 @@ from dataclasses import dataclass
 class CVAnalysisConfig:
     """Configuration for CV analysis scoring weights and thresholds."""
 
+    # LLM provider: "groq" (default) or "local_ft" (OpenAI-compatible fine-tuned endpoint)
+    llm_provider: str = "groq"
+
     # Groq API settings
     groq_api_key: str = ""
-    groq_model: str = "meta-llama/llama-4-scout-17b-16e-instruct"
+    groq_model: str = "openai/gpt-oss-120b"
     groq_base_url: str = "https://api.groq.com/openai/v1"
     groq_fallback_models: list[str] | None = None  # Defaults to GroqLLMClient.FREE_MODELS
+
+    # Local fine-tuned model (vLLM / TGI / Ollama OpenAI shim)
+    local_ft_base_url: str = "http://host.docker.internal:8000/v1"
+    local_ft_model: str = "cv-evaluator-lora"
 
     # ATS scoring weights (must sum to 1.0)
     ats_structure_weight: float = 0.30
