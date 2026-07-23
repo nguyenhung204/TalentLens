@@ -115,7 +115,7 @@ func TestEmailNotificationPayloadWithMetadata(t *testing.T) {
 
 	payload := EmailNotificationPayload{
 		To:         "candidate@example.com",
-		Subject:    "Welcome to AI Interview Platform",
+		Subject:    "Welcome to TalentLens",
 		Body:       "Your account has been created.",
 		TemplateID: "welcome-email",
 		Metadata: map[string]interface{}{

@@ -13,9 +13,10 @@ import (
 
 // mockAIServiceClient implements pb.AIServiceClient for testing.
 type mockAIServiceClient struct {
-	generateQuestionFunc        func(ctx context.Context, in *pb.QuestionRequest, opts ...grpc.CallOption) (*pb.QuestionResponse, error)
-	evaluateAnswerFunc          func(ctx context.Context, in *pb.EvaluationRequest, opts ...grpc.CallOption) (*pb.EvaluationResponse, error)
-	generateSessionSummaryFunc  func(ctx context.Context, in *pb.SessionSummaryRequest, opts ...grpc.CallOption) (*pb.SessionSummaryResponse, error)
+	generateQuestionFunc       func(ctx context.Context, in *pb.QuestionRequest, opts ...grpc.CallOption) (*pb.QuestionResponse, error)
+	evaluateAnswerFunc         func(ctx context.Context, in *pb.EvaluationRequest, opts ...grpc.CallOption) (*pb.EvaluationResponse, error)
+	generateSessionSummaryFunc func(ctx context.Context, in *pb.SessionSummaryRequest, opts ...grpc.CallOption) (*pb.SessionSummaryResponse, error)
+	routeNextTurnFunc          func(ctx context.Context, in *pb.RouteNextTurnRequest, opts ...grpc.CallOption) (*pb.RouteNextTurnResponse, error)
 }
 
 func (m *mockAIServiceClient) GenerateQuestion(ctx context.Context, in *pb.QuestionRequest, opts ...grpc.CallOption) (*pb.QuestionResponse, error) {
@@ -45,6 +46,17 @@ func (m *mockAIServiceClient) GenerateSessionSummary(ctx context.Context, in *pb
 		return m.generateSessionSummaryFunc(ctx, in, opts...)
 	}
 	return &pb.SessionSummaryResponse{}, nil
+}
+
+func (m *mockAIServiceClient) RouteNextTurn(ctx context.Context, in *pb.RouteNextTurnRequest, opts ...grpc.CallOption) (*pb.RouteNextTurnResponse, error) {
+	if m.routeNextTurnFunc != nil {
+		return m.routeNextTurnFunc(ctx, in, opts...)
+	}
+	return &pb.RouteNextTurnResponse{
+		Action:     "next",
+		SpokenText: "Thank you. Let's move on to the next question.",
+		Reason:     "mock_default",
+	}, nil
 }
 
 func TestGenerateQuestion_Success(t *testing.T) {
@@ -366,6 +378,66 @@ func TestEmitWorkflowStepFailed_Success(t *testing.T) {
 
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
+	}
+}
+
+func TestRouteNextTurn_Success(t *testing.T) {
+	mock := &mockAIServiceClient{
+		routeNextTurnFunc: func(ctx context.Context, in *pb.RouteNextTurnRequest, opts ...grpc.CallOption) (*pb.RouteNextTurnResponse, error) {
+			if in.GetLanguagePreference() != "vi" {
+				t.Errorf("expected language vi, got %s", in.GetLanguagePreference())
+			}
+			if in.GetEncourageCount() != 0 {
+				t.Errorf("activity must receive read-only counts, got encourage=%d", in.GetEncourageCount())
+			}
+			return &pb.RouteNextTurnResponse{
+				Action:     "clarify",
+				SpokenText: "Bạn có thể nêu ví dụ cụ thể hơn không?",
+				Reason:     "vague",
+			}, nil
+		},
+	}
+	activities := NewInterviewActivitiesWithClient(mock, nil)
+
+	result, err := activities.RouteNextTurn(context.Background(), RouteNextTurnInput{
+		SessionID:           "session-1",
+		LanguagePreference:  "vi",
+		CurrentQuestionText: "Kể về dự án gần đây.",
+		AnswerText:          "Làm backend.",
+		EncourageCount:      0,
+		ClarifyCount:        0,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result.Action != "clarify" {
+		t.Fatalf("action=%s want clarify", result.Action)
+	}
+	if result.SpokenText == "" {
+		t.Fatal("expected spoken text")
+	}
+}
+
+func TestRouteNextTurn_InvalidActionNormalized(t *testing.T) {
+	mock := &mockAIServiceClient{
+		routeNextTurnFunc: func(ctx context.Context, in *pb.RouteNextTurnRequest, opts ...grpc.CallOption) (*pb.RouteNextTurnResponse, error) {
+			return &pb.RouteNextTurnResponse{
+				Action:     "score",
+				SpokenText: "You scored 9.",
+			}, nil
+		},
+	}
+	activities := NewInterviewActivitiesWithClient(mock, nil)
+
+	result, err := activities.RouteNextTurn(context.Background(), RouteNextTurnInput{
+		SessionID:          "session-1",
+		LanguagePreference: "en",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result.Action != "next" {
+		t.Fatalf("invalid action should normalize to next, got %s", result.Action)
 	}
 }
 

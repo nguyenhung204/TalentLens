@@ -8,7 +8,9 @@ import (
 	"math"
 	"os"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf16"
 
 	pb "github.com/ai-interview/generated"
 	"github.com/ai-interview/workflow-service/internal/kafka"
@@ -16,6 +18,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
+	"go.temporal.io/sdk/activity"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 )
@@ -25,7 +28,9 @@ const (
 	defaultAIServiceURL = "ai-service:50051"
 
 	// grpcDeadline is the per-call deadline for gRPC calls to the AI Service.
-	grpcDeadline = 30 * time.Second
+	// EvaluateAnswer / summary can wait on slower LLM providers; keep above
+	// typical Flash latency but under Temporal StartToClose for those activities.
+	grpcDeadline = 90 * time.Second
 
 	// maxRetryAttempts is the maximum number of retry attempts for transient gRPC errors.
 	maxRetryAttempts = 3
@@ -121,13 +126,38 @@ func (a *InterviewActivities) GenerateQuestion(ctx context.Context, input Genera
 	)
 
 	req := &pb.QuestionRequest{
-		SessionId:     input.SessionID,
-		QuestionIndex: int32(input.QuestionIndex),
-		// Note: JDID and CVID are passed as context; the AI Service resolves
-		// full JD text and CV data from its own read model or cache.
-		JobDescriptionText: input.JDID,
-		Competencies:       nil, // Will be populated by AI Service based on JDID
-		CvData:             nil, // Will be populated by AI Service based on CVID
+		SessionId:          input.SessionID,
+		QuestionIndex:      int32(input.QuestionIndex),
+		JobDescriptionText: input.JobDescriptionText,
+		Competencies:       input.Competencies,
+		CvData:             parseCVDataJSON(input.CvDataJSON),
+		IsGreeting:         input.IsGreeting,
+	}
+
+	// Soft-hydrate from Postgres when caller only passed IDs
+	if req.JobDescriptionText == "" || (!input.IsGreeting && input.HasCV && req.CvData == nil) {
+		hydrated, herr := HydrateSessionContext(ctx, input.JDID, input.CVID, input.SessionID, input.QuestionIndex)
+		if herr == nil && hydrated != nil {
+			if req.JobDescriptionText == "" {
+				req.JobDescriptionText = hydrated.JobDescriptionText
+			}
+			if len(req.Competencies) == 0 {
+				req.Competencies = hydrated.Competencies
+			}
+			if !input.IsGreeting && req.CvData == nil {
+				req.CvData = parseCVDataJSON(hydrated.CvDataJSON)
+			}
+			// HR-prescribed question: return directly without LLM generate (never for greeting)
+			if !input.IsGreeting && hydrated.QuestionText != "" {
+				span.SetStatus(codes.Ok, "hr-question-bank")
+				return &QuestionRecord{
+					QuestionID:      fmt.Sprintf("hr-q-%d", input.QuestionIndex),
+					QuestionText:    hydrated.QuestionText,
+					Topic:           hydrated.QuestionSource,
+					DifficultyLevel: "medium",
+				}, nil
+			}
+		}
 	}
 
 	// Attach bilingual interview flow metadata to gRPC context
@@ -157,6 +187,129 @@ func (a *InterviewActivities) GenerateQuestion(ctx context.Context, input Genera
 	}, nil
 }
 
+// RouteNextTurn calls the AI Service to decide encourage | clarify | next.
+// Pure I/O: does not mutate workflow state or counters.
+func (a *InterviewActivities) RouteNextTurn(ctx context.Context, input RouteNextTurnInput) (*RouteNextTurnResult, error) {
+	ctx, span := tracing.StartActivitySpan(ctx, "workflow.activity.route_next_turn", input.SessionID)
+	defer span.End()
+
+	span.SetAttributes(
+		attribute.String("activity.language_preference", input.LanguagePreference),
+		attribute.Int("activity.encourage_count", input.EncourageCount),
+		attribute.Int("activity.clarify_count", input.ClarifyCount),
+	)
+
+	jdText := input.JobDescriptionText
+	cvSummary := input.CvSummary
+	if jdText == "" || cvSummary == "" {
+		hydrated, herr := HydrateSessionContext(ctx, input.JDID, input.CVID, input.SessionID, 0)
+		if herr == nil && hydrated != nil {
+			if jdText == "" {
+				jdText = hydrated.JobDescriptionText
+			}
+			if cvSummary == "" && hydrated.CvDataJSON != "" {
+				cvSummary = hydrated.CvDataJSON
+				if len(cvSummary) > 800 {
+					cvSummary = cvSummary[:800]
+				}
+			}
+		}
+	}
+
+	history := make([]*pb.ConversationTurn, 0, len(input.ConversationHistory))
+	for _, entry := range input.ConversationHistory {
+		role := entry.Role
+		if role == "interviewer" {
+			role = "assistant"
+		}
+		history = append(history, &pb.ConversationTurn{
+			Role: role,
+			Text: entry.Text,
+		})
+	}
+
+	req := &pb.RouteNextTurnRequest{
+		SessionId:            input.SessionID,
+		LanguagePreference:   input.LanguagePreference,
+		CurrentQuestionText:  input.CurrentQuestionText,
+		AnswerText:           input.AnswerText,
+		ConversationHistory:  history,
+		JobDescriptionText:   jdText,
+		CvSummary:            cvSummary,
+		EncourageCount:       int32(input.EncourageCount),
+		ClarifyCount:         int32(input.ClarifyCount),
+	}
+
+	// Soft short-circuit: second consecutive off-topic → boundary + next
+	// without spending an LLM call (workflow also caps redirect→next).
+	if input.ConsecutiveRedirects >= 1 {
+		activity.GetLogger(ctx).Info(
+			"[slo] consecutive_redirect_cap",
+			"sessionId", input.SessionID,
+			"consecutiveRedirects", input.ConsecutiveRedirects,
+		)
+		return &RouteNextTurnResult{
+			Action:     "next",
+			SpokenText: redirectBarrierSpoken(input.LanguagePreference),
+			Reason:     "consecutive_redirect_cap",
+		}, nil
+	}
+
+	resp, err := retryGRPCCall(ctx, span, "RouteNextTurn", func(callCtx context.Context) (*pb.RouteNextTurnResponse, error) {
+		return a.aiClient.RouteNextTurn(callCtx, req)
+	})
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "RouteNextTurn failed after retries")
+		// Safe fallback so the workflow can still advance
+		fallback := routeFallbackSpoken(input.LanguagePreference)
+		return &RouteNextTurnResult{
+			Action:     "next",
+			SpokenText: fallback,
+			Reason:     "activity_grpc_fallback",
+		}, nil
+	}
+
+	action := strings.ToLower(strings.TrimSpace(resp.GetAction()))
+	spoken := strings.TrimSpace(resp.GetSpokenText())
+	if action != "encourage" && action != "clarify" && action != "redirect" && action != "next" {
+		action = "next"
+	}
+	if spoken == "" {
+		spoken = routeFallbackSpoken(input.LanguagePreference)
+		action = "next"
+	}
+
+	span.SetAttributes(attribute.String("route.action", action))
+	span.SetStatus(codes.Ok, "")
+	return &RouteNextTurnResult{
+		Action:     action,
+		SpokenText: spoken,
+		Reason:     resp.GetReason(),
+	}, nil
+}
+
+func routeFallbackSpoken(lang string) string {
+	if lang == "vi" {
+		return "Cảm ơn bạn. Chúng ta sẽ chuyển sang câu hỏi tiếp theo."
+	}
+	return "Thank you. Let's move on to the next question."
+}
+
+func clarifyFallbackSpoken(lang string) string {
+	if lang == "vi" {
+		return "Bạn có thể chia sẻ thêm một ví dụ cụ thể được không?"
+	}
+	return "Could you share a bit more detail or a concrete example?"
+}
+
+func redirectBarrierSpoken(lang string) string {
+	if lang == "vi" {
+		return "Những nội dung đó chúng ta có thể trao đổi sau với HR. Bây giờ hãy chuyển sang câu hỏi tiếp theo."
+	}
+	return "We can discuss those details later with HR. Let's move on to the next question."
+}
+
 // EvaluateAnswer is a Temporal activity that calls the AI Service via gRPC to
 // evaluate a candidate's answer and return structured feedback. It implements
 // gRPC retry logic with exponential backoff (up to 3 attempts) and enforces a
@@ -177,8 +330,27 @@ func (a *InterviewActivities) EvaluateAnswer(ctx context.Context, input Evaluate
 		SessionId:          input.SessionID,
 		QuestionText:       input.QuestionText,
 		AnswerText:         input.AnswerText,
-		JobDescriptionText: input.JDID,
-		Competencies:       nil, // Will be populated by AI Service based on JD context
+		JobDescriptionText: input.JobDescriptionText,
+		Competencies:       input.Competencies,
+	}
+
+	if req.JobDescriptionText == "" {
+		hydrated, herr := HydrateSessionContext(ctx, input.JDID, "", input.SessionID, 0)
+		if herr == nil && hydrated != nil {
+			req.JobDescriptionText = hydrated.JobDescriptionText
+			if len(req.Competencies) == 0 {
+				req.Competencies = hydrated.Competencies
+			}
+			if input.ExpectedAnswer == "" && hydrated.ExpectedAnswer != "" {
+				// Fold expected answer into JD context for semantic eval
+				req.JobDescriptionText = req.JobDescriptionText +
+					"\n\nExpected answer / rubric:\n" + hydrated.ExpectedAnswer
+			}
+		}
+	}
+	if input.ExpectedAnswer != "" {
+		req.JobDescriptionText = req.JobDescriptionText +
+			"\n\nExpected answer / rubric:\n" + input.ExpectedAnswer
 	}
 
 	// Attach language preference metadata to gRPC context
@@ -380,13 +552,20 @@ func (a *InterviewActivities) EmitSessionCompleted(ctx context.Context, input Em
 		return nil
 	}
 
-	// Build scores as a simple slice of {questionId, score} maps
+	// Build scores for gateway persistence (question + answer + feedback).
 	scores := make([]map[string]interface{}, 0, len(input.Scores))
 	for _, s := range input.Scores {
-		scores = append(scores, map[string]interface{}{
-			"questionId": s.QuestionID,
-			"score":      s.Score,
-		})
+		entry := map[string]interface{}{
+			"questionId":     s.QuestionID,
+			"question_index": s.QuestionIndex,
+			"question_text":  s.QuestionText,
+			"answer_text":    s.AnswerText,
+			"score":          s.Score,
+		}
+		if s.Feedback != nil {
+			entry["feedback"] = s.Feedback
+		}
+		scores = append(scores, entry)
 	}
 
 	if err := a.kafkaProducer.PublishSessionCompleted(ctx, input.SessionID, input.Summary, scores, input.CurrentSubPhase, input.LanguagePreference); err != nil {
@@ -420,11 +599,34 @@ func buildBilingualMetadata(languagePreference, interviewPhase string, hasCV boo
 	if len(conversationHistory) > 0 {
 		historyJSON, err := json.Marshal(conversationHistory)
 		if err == nil {
-			md.Set("x-conversation-history", string(historyJSON))
+			// gRPC metadata values must be printable ASCII (0x20-0x7E).
+			// json.Marshal emits raw UTF-8 for non-ASCII (ellipsis, smart quotes,
+			// Vietnamese, etc.) which crashes GenerateQuestion mid-interview.
+			md.Set("x-conversation-history", escapeJSONToPrintableASCII(string(historyJSON)))
 		}
 	}
 
 	return md
+}
+
+// escapeJSONToPrintableASCII rewrites non-ASCII runes as JSON \uXXXX escapes so
+// the result remains valid JSON and legal gRPC metadata.
+func escapeJSONToPrintableASCII(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 16)
+	for _, r := range s {
+		if r >= 0x20 && r <= 0x7E {
+			b.WriteRune(r)
+			continue
+		}
+		if r < 0x10000 {
+			fmt.Fprintf(&b, "\\u%04x", r)
+			continue
+		}
+		r1, r2 := utf16.EncodeRune(r)
+		fmt.Fprintf(&b, "\\u%04x\\u%04x", r1, r2)
+	}
+	return b.String()
 }
 
 // getQuestionTextByID looks up question text by ID from a slice of QuestionRecords.
@@ -522,4 +724,46 @@ func isRetryableError(err error) bool {
 	}
 	// Delegate to the shared transient error check
 	return isTransientError(err)
+}
+
+// parseCVDataJSON maps stored CV structured JSON into the AI Service CVData proto.
+func parseCVDataJSON(raw string) *pb.CVData {
+	if raw == "" || raw == "{}" {
+		return nil
+	}
+	var generic map[string]interface{}
+	if err := json.Unmarshal([]byte(raw), &generic); err != nil {
+		return &pb.CVData{RawText: raw}
+	}
+	out := &pb.CVData{RawText: raw}
+	if skills, ok := generic["skills"].([]interface{}); ok {
+		for _, s := range skills {
+			if str, ok := s.(string); ok {
+				out.Skills = append(out.Skills, str)
+			}
+		}
+	}
+	if exp, ok := generic["experience"].([]interface{}); ok {
+		for _, e := range exp {
+			switch v := e.(type) {
+			case string:
+				out.Experience = append(out.Experience, v)
+			case map[string]interface{}:
+				b, _ := json.Marshal(v)
+				out.Experience = append(out.Experience, string(b))
+			}
+		}
+	}
+	if edu, ok := generic["education"].([]interface{}); ok {
+		for _, e := range edu {
+			switch v := e.(type) {
+			case string:
+				out.Education = append(out.Education, v)
+			case map[string]interface{}:
+				b, _ := json.Marshal(v)
+				out.Education = append(out.Education, string(b))
+			}
+		}
+	}
+	return out
 }

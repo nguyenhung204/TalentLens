@@ -27,6 +27,10 @@ const (
 
 	// ScheduleReminderActivityName is the activity that schedules interview reminders.
 	ScheduleReminderActivityName = "ScheduleReminder"
+
+	// RouteNextTurnActivityName is the pure I/O activity that asks the AI service
+	// how to continue the live interview (encourage | clarify | next).
+	RouteNextTurnActivityName = "RouteNextTurn"
 )
 
 // GenerateQuestionInput is the input for the GenerateQuestion activity.
@@ -39,16 +43,50 @@ type GenerateQuestionInput struct {
 	InterviewPhase      string              `json:"interviewPhase"`                // "cv_discovery", "warm_up", "structured"
 	ConversationHistory []ConversationEntry `json:"conversationHistory,omitempty"` // Previous conversation turns
 	HasCV               bool                `json:"hasCv"`
+	IsGreeting          bool                `json:"isGreeting,omitempty"` // When true, generate greeting turn (not a technical question)
+	// Hydrated context (loaded from Postgres by activity — never pass IDs as text)
+	JobDescriptionText string   `json:"jobDescriptionText,omitempty"`
+	Competencies       []string `json:"competencies,omitempty"`
+	CvDataJSON         string   `json:"cvDataJson,omitempty"`
+	ExpectedAnswer     string   `json:"expectedAnswer,omitempty"`
+	QuestionTextPreset string   `json:"questionTextPreset,omitempty"` // HR bank question — skip LLM generate
+}
+
+// RouteNextTurnInput is the input for the RouteNextTurn activity (pure I/O).
+// Counters are read-only hints; the workflow owns caps and mutation.
+type RouteNextTurnInput struct {
+	SessionID              string              `json:"sessionId"`
+	LanguagePreference     string              `json:"languagePreference"`
+	CurrentQuestionText    string              `json:"currentQuestionText"`
+	AnswerText             string              `json:"answerText"`
+	ConversationHistory    []ConversationEntry `json:"conversationHistory,omitempty"`
+	JobDescriptionText     string              `json:"jobDescriptionText,omitempty"`
+	CvSummary              string              `json:"cvSummary,omitempty"`
+	EncourageCount         int                 `json:"encourageCount"`
+	ClarifyCount           int                 `json:"clarifyCount"`
+	ConsecutiveRedirects   int                 `json:"consecutiveRedirects"`
+	JDID                   string              `json:"jdId,omitempty"`
+	CVID                   string              `json:"cvId,omitempty"`
+}
+
+// RouteNextTurnResult is the validated action returned by RouteNextTurn.
+type RouteNextTurnResult struct {
+	Action     string `json:"action"` // encourage | clarify | redirect | next
+	SpokenText string `json:"spokenText"`
+	Reason     string `json:"reason,omitempty"`
 }
 
 // EvaluateAnswerInput is the input for the EvaluateAnswer activity.
 type EvaluateAnswerInput struct {
-	SessionID          string `json:"sessionId"`
-	QuestionID         string `json:"questionId"`
-	QuestionText       string `json:"questionText"`
-	AnswerText         string `json:"answerText"`
-	JDID               string `json:"jdId"`
-	LanguagePreference string `json:"languagePreference"` // "en" or "vi"
+	SessionID          string   `json:"sessionId"`
+	QuestionID         string   `json:"questionId"`
+	QuestionText       string   `json:"questionText"`
+	AnswerText         string   `json:"answerText"`
+	JDID               string   `json:"jdId"`
+	LanguagePreference string   `json:"languagePreference"` // "en" or "vi"
+	JobDescriptionText string   `json:"jobDescriptionText,omitempty"`
+	Competencies       []string `json:"competencies,omitempty"`
+	ExpectedAnswer     string   `json:"expectedAnswer,omitempty"`
 }
 
 // GenerateSessionSummaryInput is the input for the GenerateSessionSummary activity.
@@ -70,8 +108,12 @@ type EmitSessionCompletedInput struct {
 
 // ScoreEntry represents an individual question score in the session completion event.
 type ScoreEntry struct {
-	QuestionID string  `json:"questionId"`
-	Score      float32 `json:"score"`
+	QuestionID    string                 `json:"questionId"`
+	QuestionIndex int                    `json:"question_index"`
+	QuestionText  string                 `json:"question_text"`
+	AnswerText    string                 `json:"answer_text"`
+	Score         float32                `json:"score"`
+	Feedback      map[string]interface{} `json:"feedback,omitempty"`
 }
 
 // EmitEvaluationCompletedInput is the input for the EmitEvaluationCompleted activity.

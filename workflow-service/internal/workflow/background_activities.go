@@ -2,10 +2,14 @@ package workflow
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"fmt"
 	"log"
+	"os"
 	"time"
 
+	_ "github.com/lib/pq"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
@@ -123,14 +127,12 @@ func (a *BackgroundActivities) SendEmail(ctx context.Context, payload EmailNotif
 	return nil
 }
 
-// WriteAuditLog writes an audit log entry. This is a stub implementation;
-// real audit logging (database, external service, etc.) will be configured later.
+// WriteAuditLog persists an audit log entry to Postgres audit_logs when DB is available.
 func (a *BackgroundActivities) WriteAuditLog(ctx context.Context, payload AuditLogPayload) error {
 	info := activity.GetInfo(ctx)
 	log.Printf("[WriteAuditLog] Activity attempt %d: action=%s, userId=%s, resource=%s, resourceId=%s",
 		info.Attempt, payload.Action, payload.UserID, payload.Resource, payload.ResourceID)
 
-	// Validate required fields
 	if payload.Action == "" {
 		return fmt.Errorf("audit log action is required")
 	}
@@ -141,16 +143,60 @@ func (a *BackgroundActivities) WriteAuditLog(ctx context.Context, payload AuditL
 		return fmt.Errorf("audit log resource is required")
 	}
 
-	// Default timestamp to now if not provided
 	timestamp := payload.Timestamp
 	if timestamp == "" {
 		timestamp = time.Now().UTC().Format(time.RFC3339)
 	}
 
-	// Stub: In production, persist to a dedicated audit log store (database, ELK, etc.).
-	// For now, log the entry and return success.
+	detailsJSON, _ := json.Marshal(payload.Details)
+	if err := persistAuditLog(ctx, payload, string(detailsJSON), timestamp); err != nil {
+		log.Printf("[WriteAuditLog] DB persist failed (falling back to log): %v", err)
+	}
+
 	log.Printf("[WriteAuditLog] Audit entry recorded: action=%s, userId=%s, resource=%s, resourceId=%s, timestamp=%s",
 		payload.Action, payload.UserID, payload.Resource, payload.ResourceID, timestamp)
 
 	return nil
+}
+
+func persistAuditLog(ctx context.Context, payload AuditLogPayload, detailsJSON, timestamp string) error {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		host := os.Getenv("DB_HOST")
+		if host == "" {
+			return fmt.Errorf("no DATABASE_URL / DB_HOST configured")
+		}
+		port := os.Getenv("DB_PORT")
+		if port == "" {
+			port = "5432"
+		}
+		user := os.Getenv("DB_USER")
+		if user == "" {
+			user = "interview"
+		}
+		pass := os.Getenv("DB_PASSWORD")
+		if pass == "" {
+			pass = "interview_secret"
+		}
+		name := os.Getenv("DB_NAME")
+		if name == "" {
+			name = "interview_platform"
+		}
+		dsn = fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable", user, pass, host, port, name)
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	var resourceID interface{}
+	if payload.ResourceID != "" {
+		resourceID = payload.ResourceID
+	}
+	_, err = db.ExecContext(ctx, `
+		INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, payload, created_at)
+		VALUES ($1::uuid, $2, $3, $4::uuid, $5::jsonb, $6::timestamptz)
+	`, payload.UserID, payload.Action, payload.Resource, resourceID, detailsJSON, timestamp)
+	return err
 }
