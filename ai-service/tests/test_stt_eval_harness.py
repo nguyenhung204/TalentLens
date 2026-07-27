@@ -81,10 +81,18 @@ def test_build_initial_prompt_static_plus_hotwords() -> None:
     prompt = build_initial_prompt(
         "en", ["Docker", "Kubernetes", "React", "Nodejs", "CQRS", "EXTRA"]
     )
-    assert "IT interview" in prompt
-    assert "Keywords: Docker, Kubernetes, React, Nodejs, CQRS" in prompt
-    assert "EXTRA" not in prompt
-    # Must not embed full question prose or echo-prone candidate sentences
+    # No echo-prone sentence stem — Keywords only (role compounds + JD).
+    assert "IT interview" not in prompt
+    assert "Professional IT interview" not in prompt
+    assert "Technical terms" not in prompt
+    assert prompt.startswith("Keywords:")
+    assert "backend developer" in prompt
+    assert "frontend developer" in prompt
+    assert "Docker" in prompt
+    assert "Kubernetes" in prompt
+    empty_jd = build_initial_prompt("en", [])
+    assert empty_jd.startswith("Keywords:")
+    assert "backend developer" in empty_jd
     assert "Tell me about" not in prompt
     assert "candidate is answering" not in prompt.lower()
 
@@ -100,7 +108,7 @@ def test_extract_jd_hotwords_caps_at_limit() -> None:
         "FastAPI Angular Vue experience"
     )
     words = extract_jd_hotwords(jd)
-    assert len(words) <= 12
+    assert len(words) <= 18
     assert "Docker" in words
 
 

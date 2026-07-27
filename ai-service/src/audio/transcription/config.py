@@ -10,9 +10,9 @@ from typing import Any, Sequence
 
 SUPPORTED_LANGUAGES = ("vi", "en")
 
+# large* still auto-downgrade on CPU; medium is allowed (slower realtime, user choice).
 CPU_HEAVY_MODELS = frozenset(
     {
-        "medium",
         "large",
         "large-v1",
         "large-v2",
@@ -21,33 +21,46 @@ CPU_HEAVY_MODELS = frozenset(
         "distil-large-v3",
     }
 )
-# Prefer base on CPU (small is often missing from local HF cache; docs recommend base).
+# Prefer base when a heavy model is forced onto CPU (e.g. CUDA unavailable).
 CPU_FALLBACK_MODEL = "base"
 
 # Cap speech_pad_ms — higher values add latency before Whisper sees audio.
 MAX_SPEECH_PAD_MS = 600
 
 _DEFAULT_VAD_PARAMETERS: dict[str, Any] = {
-    # Softer than 0.35 so non-native / hesitant speech is not clipped;
-    # pad preserves fricatives at utterance edges (must stay ≤ MAX_SPEECH_PAD_MS).
-    "threshold": 0.2,
+    # Region detect — keep slightly under infer_min_vad_prob so edges are
+    # found, while the hard gate (infer_min_vad_prob=0.50) blocks breath/noise.
+    "threshold": 0.45,
     "min_speech_duration_ms": 250,
     "max_speech_duration_s": float("inf"),
     "min_silence_duration_ms": 400,
     "speech_pad_ms": 600,
 }
 
-# Static stems only — never inject full question text (CT2 cache + attention pollution).
-# Keep stems SHORT and non-sentential so Whisper does not echo them as "transcript".
+# Prefer NO sentence-style stem. Phrases like "IT interview." / "Professional
+# IT interview." were being echoed by Whisper as the entire transcript
+# (especially on short / noisy windows), drowning real candidate speech.
 INITIAL_PROMPT_STEMS: dict[str, str] = {
-    "en": "IT interview. Technical terms:",
-    "vi": "Phỏng vấn IT. Thuật ngữ kỹ thuật:",
+    "en": "",
+    "vi": "",
 }
 
 # Backward-compatible alias used by older imports/tests.
 INITIAL_PROMPTS = INITIAL_PROMPT_STEMS
 
-MAX_STT_HOTWORDS = 12
+MAX_STT_HOTWORDS = 18
+
+# Always-on role / architecture compounds. Vietnamese-accent English often
+# splits "backend" → "back and"; priming these phrases steers Whisper without
+# a full sentence stem (which used to echo into the transcript).
+ROLE_ARCHITECTURE_HOTWORDS: tuple[str, ...] = (
+    "backend developer",
+    "frontend developer",
+    "fullstack",
+    "software engineer",
+    "microservices",
+    "systems architecture",
+)
 
 # Prefer well-known tech tokens when extracting from JD / competencies.
 _TECH_HOTWORD_CANDIDATES = (
@@ -167,19 +180,23 @@ def build_initial_prompt(
     language: str | None,
     hotwords: Sequence[str] | None = None,
 ) -> str:
-    """Stable Whisper conditioning prompt: static stem + optional Keywords line.
+    """Stable Whisper conditioning prompt: role compounds + optional JD keywords.
 
-    Must stay stable for the stream lifetime to avoid CTranslate2 cache churn
-    and attention pollution from full question text.
+    Never use a sentence stem like "Professional IT interview." — Whisper was
+    echoing those stems as the transcript. Role compounds stay as Keywords
+    entries so Self-Attention can bias "back and" → "backend" without echo.
+    Must stay stable for the stream lifetime to avoid prompt-cache churn.
     """
-    lang = (language or "").strip().lower()
-    if lang not in INITIAL_PROMPT_STEMS:
-        lang = "en"
-    stem = INITIAL_PROMPT_STEMS[lang]
-    words = normalize_hotwords(hotwords)
+    del language  # reserved for future per-lang keyword framing
+    jd_slots = max(0, MAX_STT_HOTWORDS - len(ROLE_ARCHITECTURE_HOTWORDS))
+    jd_words = normalize_hotwords(hotwords, limit=jd_slots)
+    words = normalize_hotwords(
+        [*ROLE_ARCHITECTURE_HOTWORDS, *jd_words],
+        limit=MAX_STT_HOTWORDS,
+    )
     if not words:
-        return stem
-    return f"{stem} Keywords: {', '.join(words)}."
+        return ""
+    return f"Keywords: {', '.join(words)}."
 
 
 @dataclass(frozen=True)
@@ -203,8 +220,17 @@ class StreamConfig:
     trailing_silence_seconds: float = 0.9
     speech_rms: float = 350.0
     silence_rms: float = 500.0
+    # Hard floor before GPU infer — below this is ambient noise / near-silence.
+    infer_min_rms: float = 400.0
+    # Silero max speech probability across the window must clear this gate.
+    # Real speech is typically >0.8; breath/fan/keys sit ~0.35–0.45.
+    infer_min_vad_prob: float = 0.50
     # Whisper decode gate (segment-level reject uses segment_no_speech_reject).
-    no_speech_threshold: float = 0.6
+    # Raised from 0.6 so silence hallucinations abort inside whisper.cpp sooner.
+    no_speech_threshold: float = 0.72
+    # whisper.cpp entropy gate — high entropy ≈ gibberish / hallucination tokens.
+    # 2.2 is tighter than the upstream 2.4 default (cuts KENI/JEMI noise loops).
+    entropy_threshold: float = 2.2
     compression_ratio_threshold: float = 1.9
     logprob_threshold: float = -1.5
     # Only drop segments that are almost certainly non-speech (was 0.7 — too eager).
@@ -243,7 +269,10 @@ class StreamConfig:
             min_transcribe_seconds=_env_float("STT_MIN_TRANSCRIBE_SECONDS", "1.0"),
             speech_rms=_env_float("STT_SPEECH_RMS", "350"),
             silence_rms=_env_float("STT_SILENCE_RMS", "500"),
-            no_speech_threshold=_env_float("STT_NO_SPEECH_THRESHOLD", "0.6"),
+            infer_min_rms=_env_float("STT_INFER_MIN_RMS", "400"),
+            infer_min_vad_prob=_env_float("STT_INFER_MIN_VAD_PROB", "0.50"),
+            no_speech_threshold=_env_float("STT_NO_SPEECH_THRESHOLD", "0.72"),
+            entropy_threshold=_env_float("STT_ENTROPY_THRESHOLD", "2.2"),
             compression_ratio_threshold=_env_float(
                 "STT_COMPRESSION_RATIO_THRESHOLD", "1.9"
             ),

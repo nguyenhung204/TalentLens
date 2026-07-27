@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useCallback, useRef } from 'react';
+import { useEffect, useCallback, useRef, useMemo } from 'react';
 import { useSocket } from './use-socket';
 import { useAudioRecorder } from './use-audio-recorder';
 import { useTTSPlayer } from './use-tts-player';
@@ -86,7 +86,10 @@ export function useInterviewSession({
     questionsRef.current = questions;
   }, [questions]);
 
-  const socket = useSocket({ token, sessionId });
+  const { emit: socketEmit, on: socketOn, off: socketOff } = useSocket({
+    token,
+    sessionId,
+  });
 
   const onChunk = useCallback(
     (chunk: Blob) => {
@@ -95,10 +98,10 @@ export function useInterviewSession({
       chunk.arrayBuffer().then((buffer) => {
         const latest = useInterviewSessionStore.getState();
         if (latest.isTTSPlaying || latest.isProcessing) return;
-        socket.emit('audio:chunk', buffer);
+        socketEmit('audio:chunk', buffer);
       });
     },
-    [socket],
+    [socketEmit],
   );
 
   const {
@@ -284,6 +287,9 @@ export function useInterviewSession({
   }, [clearProcessingSafetyTimer, setProcessing]);
 
   const emitNoAnswer = useCallback(() => {
+    // Never advance the workflow while the room is proctor-paused — submit
+    // would 400 (session paused) and soft-turns would keep stacking silently.
+    if (proctorPausedRef.current) return;
     if (isProcessingRef.current) return;
     const state = useInterviewSessionStore.getState();
     if (state.isTTSPlaying) return;
@@ -298,7 +304,7 @@ export function useInterviewSession({
     beginProcessing();
     resetAnswerBuffers();
     setPartialTranscript('');
-    socket.emit('session:no_answer', {
+    socketEmit('session:no_answer', {
       questionId: turnId,
       questionIndex: state.currentQuestionIndex,
     });
@@ -318,10 +324,11 @@ export function useInterviewSession({
         mainQuestionId: main.questionId,
       });
     }
-  }, [socket, sessionId, beginProcessing, resetAnswerBuffers, setPartialTranscript]);
+  }, [socketEmit, sessionId, beginProcessing, resetAnswerBuffers, setPartialTranscript]);
 
   const submitAnswerFromTranscript = useCallback(
     async (answerText: string) => {
+      if (proctorPausedRef.current) return false;
       if (isProcessingRef.current) return false;
       const trimmed = answerText.trim();
       if (!isSubstantiveAnswer(trimmed)) return false;
@@ -453,6 +460,7 @@ export function useInterviewSession({
   }, [retrySubmitAnswer]);
 
   const advanceOnListenTimeout = useCallback(() => {
+    if (proctorPausedRef.current) return;
     if (isProcessingRef.current) return;
     const latest = useInterviewSessionStore.getState();
     if (latest.isTTSPlaying || latest.isProcessing) return;
@@ -465,7 +473,11 @@ export function useInterviewSession({
     );
     if (isSubstantiveAnswer(commitText)) {
       void submitAnswerFromTranscript(commitText).then((ok) => {
-        if (!ok && !isProcessingRef.current) emitNoAnswer();
+        // Do not fall through to no_answer on paused-session 400s or while
+        // proctor is latched — that races interrupt and advances ghost turns.
+        if (!ok && !isProcessingRef.current && !proctorPausedRef.current) {
+          emitNoAnswer();
+        }
       });
       return;
     }
@@ -474,6 +486,7 @@ export function useInterviewSession({
 
   const armSilenceTimer = useCallback(() => {
     clearSilenceTimer();
+    if (proctorPausedRef.current) return;
     if (isProcessingRef.current) return;
     const state = useInterviewSessionStore.getState();
     const question = state.currentQuestion;
@@ -504,6 +517,7 @@ export function useInterviewSession({
    */
   const armPostFinalGrace = useCallback(() => {
     clearSilenceTimer();
+    if (proctorPausedRef.current) return;
     if (isProcessingRef.current) return;
     const state = useInterviewSessionStore.getState();
     const question = state.currentQuestion;
@@ -524,6 +538,7 @@ export function useInterviewSession({
   /** Does not reset on partials — guarantees progress even with STT hallucinations. */
   const armMaxListenTimer = useCallback(() => {
     clearMaxListenTimer();
+    if (proctorPausedRef.current) return;
     if (isProcessingRef.current) return;
     const state = useInterviewSessionStore.getState();
     const question = state.currentQuestion;
@@ -541,6 +556,7 @@ export function useInterviewSession({
   }, [clearMaxListenTimer, advanceOnListenTimeout]);
 
   const armListenTimers = useCallback(() => {
+    if (proctorPausedRef.current) return;
     armSilenceTimer();
     armMaxListenTimer();
   }, [armSilenceTimer, armMaxListenTimer]);
@@ -550,6 +566,8 @@ export function useInterviewSession({
   }, [armListenTimers]);
 
   // When TTS starts: clear timers. When TTS stops and not processing: re-arm listen.
+  // If an answer was already buffered while TTS/gates blocked commit, use the
+  // short post-final grace so we do not sit idle until max-listen / stream death.
   useEffect(() => {
     if (isTTSPlaying) {
       clearListenTimers();
@@ -560,18 +578,23 @@ export function useInterviewSession({
       return;
     }
     const question = useInterviewSessionStore.getState().currentQuestion;
-    if (question && question.topic !== 'greeting') {
-      armListenTimers();
+    if (!question || question.topic === 'greeting') {
+      return;
     }
-  }, [isTTSPlaying, clearListenTimers, armListenTimers, endProcessing]);
+    if (hasSubstantiveSpeechRef.current && isSubstantiveAnswer(answerBufferRef.current)) {
+      armPostFinalGrace();
+      return;
+    }
+    armListenTimers();
+  }, [isTTSPlaying, clearListenTimers, armListenTimers, armPostFinalGrace, endProcessing]);
 
   const sendReady = useCallback(() => {
-    socket.emit('session:ready', { sessionId });
-  }, [socket, sessionId]);
+    socketEmit('session:ready', { sessionId });
+  }, [socketEmit, sessionId]);
 
   const sendJoined = useCallback(() => {
-    socket.emit('session:joined', { sessionId });
-  }, [socket, sessionId]);
+    socketEmit('session:joined', { sessionId });
+  }, [socketEmit, sessionId]);
 
   const onDataLossNotification = useCallback((message: string) => {
     if (typeof window !== 'undefined') {
@@ -581,7 +604,11 @@ export function useInterviewSession({
     }
   }, []);
 
-  useFlowControl({ socket, onDataLossNotification });
+  const flowSocket = useMemo(
+    () => ({ on: socketOn, off: socketOff }),
+    [socketOn, socketOff],
+  );
+  useFlowControl({ socket: flowSocket, onDataLossNotification });
 
   const autoStartedRef = useRef(false);
   useEffect(() => {
@@ -665,6 +692,12 @@ export function useInterviewSession({
       suspendPlayback();
     };
 
+    const handleSessionResumed = () => {
+      proctorPausedRef.current = false;
+      suppressTtsRef.current = false;
+      resumePlayback();
+    };
+
     const handlePartialTranscript = (payload: unknown) => {
       if (isProcessingRef.current) return;
       const state = useInterviewSessionStore.getState();
@@ -695,9 +728,21 @@ export function useInterviewSession({
     };
 
     const handleFinalTranscript = (payload: unknown) => {
-      if (isProcessingRef.current) return;
+      if (isProcessingRef.current) {
+        console.info('[interview] transcript:final ignored (processing)', {
+          preview: String((payload as { text?: string })?.text ?? '').slice(0, 80),
+        });
+        return;
+      }
       const state = useInterviewSessionStore.getState();
-      if (state.isTTSPlaying || state.isProcessing) return;
+      if (state.isTTSPlaying || state.isProcessing) {
+        console.info('[interview] transcript:final ignored (tts/processing gate)', {
+          isTTSPlaying: state.isTTSPlaying,
+          isProcessing: state.isProcessing,
+          preview: String((payload as { text?: string })?.text ?? '').slice(0, 80),
+        });
+        return;
+      }
 
       const data = payload as { text: string };
       const text = (data.text || '').trim();
@@ -719,7 +764,7 @@ export function useInterviewSession({
         hasSubstantiveSpeechRef.current = true;
         lastFinalAtRef.current = Date.now();
         syncDraftTranscript();
-        // Server already waited trailing_silence (~1.2s). Only arm 600ms grace.
+        // Server already waited trailing_silence. Only arm short client grace.
         armPostFinalGrace();
         return;
       }
@@ -762,27 +807,32 @@ export function useInterviewSession({
       }
     };
 
-    socket.on('session:question', handleQuestion);
-    socket.on('session:interrupted', handleSessionInterrupted);
-    socket.on('session:processing', handleSessionProcessing);
-    socket.on('transcript:partial', handlePartialTranscript);
-    socket.on('transcript:final', handleFinalTranscript);
-    socket.on('audio:response', handleAudioResponse);
-    socket.on('session:complete', handleSessionComplete);
+    socketOn('session:question', handleQuestion);
+    socketOn('session:interrupted', handleSessionInterrupted);
+    socketOn('session:resumed', handleSessionResumed);
+    socketOn('session:processing', handleSessionProcessing);
+    socketOn('transcript:partial', handlePartialTranscript);
+    socketOn('transcript:final', handleFinalTranscript);
+    socketOn('audio:response', handleAudioResponse);
+    socketOn('session:complete', handleSessionComplete);
 
     return () => {
-      socket.off('session:question', handleQuestion);
-      socket.off('session:interrupted', handleSessionInterrupted);
-      socket.off('session:processing', handleSessionProcessing);
-      socket.off('transcript:partial', handlePartialTranscript);
-      socket.off('transcript:final', handleFinalTranscript);
-      socket.off('audio:response', handleAudioResponse);
-      socket.off('session:complete', handleSessionComplete);
-      clearListenTimers();
+      socketOff('session:question', handleQuestion);
+      socketOff('session:interrupted', handleSessionInterrupted);
+      socketOff('session:resumed', handleSessionResumed);
+      socketOff('session:processing', handleSessionProcessing);
+      socketOff('transcript:partial', handlePartialTranscript);
+      socketOff('transcript:final', handleFinalTranscript);
+      socketOff('audio:response', handleAudioResponse);
+      socketOff('session:complete', handleSessionComplete);
+      // Do NOT clearListenTimers here — this effect rebinds when handler
+      // identities change; wiping Dual-Timer mid-grace caused the AI freeze
+      // after transcript:final (no POST / RouteNextTurn).
       clearProcessingSafetyTimer();
     };
   }, [
-    socket,
+    socketOn,
+    socketOff,
     sessionId,
     addQuestion,
     setPartialTranscript,
@@ -791,7 +841,6 @@ export function useInterviewSession({
     suspendPlayback,
     resumePlayback,
     completeSession,
-    clearListenTimers,
     clearProcessingSafetyTimer,
     armListenTimers,
     armSilenceTimer,
@@ -800,6 +849,14 @@ export function useInterviewSession({
     resetAnswerBuffers,
     syncDraftTranscript,
   ]);
+
+  // Session teardown only — never clear Dual-Timer on socket rebind.
+  useEffect(() => {
+    return () => {
+      clearListenTimers();
+      clearProcessingSafetyTimer();
+    };
+  }, [clearListenTimers, clearProcessingSafetyTimer]);
 
   const pauseIncomingAudio = useCallback(() => {
     proctorPausedRef.current = true;

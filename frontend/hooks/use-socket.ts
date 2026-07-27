@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef, useCallback, useMemo } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
 import type { StreamStatusPayload } from '@/types/ws-events';
@@ -105,5 +105,7 @@ export function useSocket({ token, sessionId }: UseSocketOptions): UseSocketRetu
     socketRef.current?.off(event, handler);
   }, []);
 
-  return { emit, on, off };
+  // Stable identity — a fresh object each render rebinds interview session
+  // listeners and was clearing Dual-Timer commit timers mid-grace (AI "freeze").
+  return useMemo(() => ({ emit, on, off }), [emit, on, off]);
 }

@@ -258,7 +258,15 @@ export class AudioStreamManager {
     // (not wrapped in result.$case like ts-proto)
     if (result.transcription) {
       const transcription = result.transcription;
-      if (transcription.isFinal) {
+      // Defensive: proto-loader camelCases is_final → isFinal, but tolerate
+      // snake_case if a loader keepCase flip ever ships.
+      const isFinal = Boolean(
+        transcription.isFinal ?? transcription.is_final,
+      );
+      if (isFinal) {
+        this.logger.debug(
+          `transcript:final session=${sessionId} len=${String(transcription.text ?? '').length}`,
+        );
         callbacks.onTranscriptFinal(transcription.text);
       } else {
         callbacks.onTranscriptPartial(transcription.text);
