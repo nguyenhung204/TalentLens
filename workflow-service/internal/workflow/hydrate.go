@@ -55,6 +55,62 @@ type HydratedContext struct {
 	QuestionSource     string
 }
 
+// PrescribedBankIndex maps a workflow QuestionIndex to a 0-based campaign /
+// invite questions_snapshot index.
+//
+// The interview workflow reserves QuestionIndex 0 for the greeting turn and
+// starts real questions at 1. Prescribed questions are stored 0-based, so
+// workflow index N (N >= 1) loads bank item N-1. Index 0 (greeting) has no
+// prescribed question.
+func PrescribedBankIndex(questionIndex int) (bankIndex int, ok bool) {
+	if questionIndex <= 0 {
+		return 0, false
+	}
+	return questionIndex - 1, true
+}
+
+// CountPrescribedQuestions returns how many HR/campaign questions are bound to
+// the session (invite snapshot preferred, else live campaign_questions).
+// Returns 0 when unknown / empty so callers can keep DefaultMaxQuestions.
+func CountPrescribedQuestions(ctx context.Context, sessionID string) (int, error) {
+	if sessionID == "" {
+		return 0, nil
+	}
+	db, err := getHydrateDB()
+	if err != nil {
+		return 0, err
+	}
+
+	var snapshot []byte
+	err = db.QueryRowContext(ctx, `
+		SELECT COALESCE(i.questions_snapshot, '[]'::jsonb)
+		FROM interview_sessions s
+		JOIN invites i ON i.id = s.invite_id
+		WHERE s.id = $1
+	`, sessionID).Scan(&snapshot)
+	if err == nil && len(snapshot) > 0 && string(snapshot) != "[]" && string(snapshot) != "null" {
+		var items []json.RawMessage
+		if json.Unmarshal(snapshot, &items) == nil && len(items) > 0 {
+			return len(items), nil
+		}
+	}
+
+	var count int
+	err = db.QueryRowContext(ctx, `
+		SELECT COUNT(*)::int
+		FROM interview_sessions s
+		JOIN campaign_questions cq ON cq.campaign_id = s.campaign_id
+		WHERE s.id = $1
+	`, sessionID).Scan(&count)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return 0, nil
+		}
+		return 0, err
+	}
+	return count, nil
+}
+
 // HydrateSessionContext loads JD text, competencies, CV structured data, and
 // optional campaign question for the given session / indices.
 func HydrateSessionContext(ctx context.Context, jdID, cvID, sessionID string, questionIndex int) (*HydratedContext, error) {
@@ -107,7 +163,8 @@ func HydrateSessionContext(ctx context.Context, jdID, cvID, sessionID string, qu
 		}
 	}
 
-	if sessionID != "" {
+	bankIndex, hasBank := PrescribedBankIndex(questionIndex)
+	if sessionID != "" && hasBank {
 		loaded := false
 		var snapshot []byte
 		err := db.QueryRowContext(ctx, `
@@ -123,8 +180,8 @@ func HydrateSessionContext(ctx context.Context, jdID, cvID, sessionID string, qu
 				Source         string `json:"source"`
 				SortOrder      int    `json:"sort_order"`
 			}
-			if json.Unmarshal(snapshot, &items) == nil && questionIndex >= 0 && questionIndex < len(items) {
-				item := items[questionIndex]
+			if json.Unmarshal(snapshot, &items) == nil && bankIndex < len(items) {
+				item := items[bankIndex]
 				out.QuestionText = item.QuestionText
 				out.ExpectedAnswer = item.ExpectedAnswer
 				out.QuestionSource = item.Source
@@ -141,7 +198,7 @@ func HydrateSessionContext(ctx context.Context, jdID, cvID, sessionID string, qu
 				WHERE s.id = $1
 				ORDER BY cq.sort_order ASC, cq.created_at ASC
 				OFFSET $2 LIMIT 1
-			`, sessionID, questionIndex).Scan(&qText, &expected, &source)
+			`, sessionID, bankIndex).Scan(&qText, &expected, &source)
 			if err == nil {
 				out.QuestionText = qText.String
 				out.ExpectedAnswer = expected.String

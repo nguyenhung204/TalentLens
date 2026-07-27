@@ -398,15 +398,20 @@ type UserProfileChangedPayload struct {
 // DefaultWorkflowStarter is the default implementation that starts an InterviewWorkflow
 // via the Temporal client. It creates the workflow with a deterministic ID based on the
 // session ID and routes it to the interview task queue.
+//
+// Callers that can resolve MaxQuestions (e.g. from questions_snapshot) should wrap this
+// or pass a custom WorkflowStarter — this default leaves MaxQuestions unset so the
+// workflow applies DefaultMaxQuestions.
 func DefaultWorkflowStarter(ctx context.Context, temporalClient client.Client, payload SessionCreatedPayload) error {
 	workflowOptions := client.StartWorkflowOptions{
 		ID:        fmt.Sprintf("interview-%s", payload.SessionID),
 		TaskQueue: worker.InterviewTaskQueue,
 	}
 
-	// We pass the payload fields directly. The workflow package's WorkflowInput struct
-	// has the same JSON shape, so Temporal will deserialize it correctly on the worker side.
-	input := map[string]string{
+	// Use a typed-shaped map so optional numeric fields (maxQuestions) deserialize
+	// correctly on the worker. Keep MaxQuestions omitted here to avoid an import
+	// cycle with the workflow package; main wires a starter that sets it.
+	input := map[string]interface{}{
 		"sessionId": payload.SessionID,
 		"userId":    payload.UserID,
 		"jdId":      payload.JDID,

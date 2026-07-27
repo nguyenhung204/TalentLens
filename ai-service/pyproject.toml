@@ -26,14 +26,19 @@ dependencies = [
     "langchain-huggingface>=0.0.3",
     "langchain-text-splitters>=0.2.0",
     "faiss-cpu>=1.7.4",
-    # sentence-transformers is the remaining torch consumer; STT no longer needs
-    # torch since faster-whisper runs on CTranslate2.
+    # sentence-transformers remains the only torch consumer (MiniLM embeddings).
+    # STT runs on whisper.cpp via pywhispercpp — no CTranslate2 / faster-whisper.
     "sentence-transformers>=2.2.0",
-    # STT via CTranslate2. The CUDA runtime libs are intentionally NOT listed here
-    # (they would bloat CPU-only installs). The Docker image bakes them via the
-    # Dockerfile INCLUDE_CUDA build arg; for local GPU dev outside Docker run:
-    #   pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12>=9.0,<10"
-    "faster-whisper>=1.0.0",
+    # STT via whisper.cpp. GPU wheels are built in the Dockerfile with
+    # GGML_CUDA=1 (INCLUDE_CUDA=1); PyPI wheels are CPU-only.
+    "pywhispercpp>=1.3.0",
+    # pywhispercpp runtime deps (not always pulled when the extension is
+    # copied from the CUDA build venv into the app venv).
+    "platformdirs>=3.0.0",
+    "requests>=2.28.0",
+    "tqdm>=4.65.0",
+    # Decode-time Silero VAD (stateful ONNX) — no torch.
+    "onnxruntime>=1.16.0",
     # Explicit dependency: browser WebM/Ogg streams are decoded incrementally
     # through PyAV before fixed-window Whisper inference.
     "av",

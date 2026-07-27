@@ -28,6 +28,12 @@ export function isJunkTranscript(text: string): boolean {
     folded.includes('ứng viên đang trả lời') ||
     folded.includes('professional it interview') ||
     folded.includes('buổi phỏng vấn it chuyên nghiệp') ||
+    // Legacy stems: "IT interview. Technical terms:" / "Phỏng vấn IT. …"
+    /^(it interview\.?|phỏng vấn it\.?)(\s|$)/i.test(trimmed) ||
+    /^(it interview\.?\s*)+$/i.test(trimmed) ||
+    /^(it interview\.?\s*)*(technical terms:?\.?\s*)+$/i.test(trimmed) ||
+    /^(phỏng vấn it\.?\s*)*(thuật ngữ kỹ thuật:?\.?\s*)+$/i.test(trimmed) ||
+    /^keywords:\s*.+$/i.test(trimmed) ||
     folded.includes('thank you for your support') ||
     folded.includes('thanks for your support') ||
     folded.includes('thanks for watching') ||

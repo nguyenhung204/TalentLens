@@ -280,4 +280,93 @@ describe('InterviewService', () => {
       expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
     });
   });
+
+  describe('getSttHotwordsForSession', () => {
+    const sessionId = 'session-hw-1';
+    const jdId = 'jd-hw-1';
+    const cvId = 'cv-hw-1';
+
+    it('should merge intersection first with canonicalize', async () => {
+      // getSession
+      mockPool.query.mockResolvedValueOnce({
+        rows: [
+          {
+            id: sessionId,
+            job_description_id: jdId,
+            cv_document_id: cvId,
+          },
+        ],
+      });
+      // JD: competencies drive order; aliases must canonicalize
+      mockPool.query.mockResolvedValueOnce({
+        rows: [
+          {
+            description_text: 'We use Docker daily.',
+            competencies: {
+              skills: ['K8s', 'Node.js', 'Docker', 'ReactJS', 'TypeScript'],
+            },
+          },
+        ],
+      });
+      // CV skills overlap on K8s/Node/React; unique Python
+      mockPool.query.mockResolvedValueOnce({
+        rows: [
+          {
+            structured_data: {
+              skills: ['Kubernetes', 'Nodejs', 'React', 'Python'],
+            },
+          },
+        ],
+      });
+
+      const hotwords = await service.getSttHotwordsForSession(sessionId);
+
+      // intersection (JD order) → JD only → CV only
+      expect(hotwords).toEqual([
+        'Kubernetes', // K8s ∩ CV
+        'Nodejs', // Node.js ∩ CV
+        'React', // ReactJS ∩ CV
+        'Docker', // JD only
+        'TypeScript', // JD only
+        'Python', // CV only
+      ]);
+      expect(hotwords.length).toBeLessThanOrEqual(12);
+
+      expect(mockPool.query).toHaveBeenCalledTimes(3);
+      expect(mockPool.query).toHaveBeenNthCalledWith(
+        3,
+        expect.stringContaining('cv_documents'),
+        [cvId],
+      );
+    });
+
+    it('should return JD only when cv_document_id is null', async () => {
+      mockPool.query.mockResolvedValueOnce({
+        rows: [
+          {
+            id: sessionId,
+            job_description_id: jdId,
+            cv_document_id: null,
+          },
+        ],
+      });
+      mockPool.query.mockResolvedValueOnce({
+        rows: [
+          {
+            description_text: null,
+            competencies: { skills: ['Docker', 'Kafka', 'AWS'] },
+          },
+        ],
+      });
+
+      const hotwords = await service.getSttHotwordsForSession(sessionId);
+
+      expect(hotwords).toEqual(['Docker', 'Kafka', 'AWS']);
+      expect(mockPool.query).toHaveBeenCalledTimes(2);
+      expect(mockPool.query).not.toHaveBeenCalledWith(
+        expect.stringContaining('cv_documents'),
+        expect.anything(),
+      );
+    });
+  });
 });

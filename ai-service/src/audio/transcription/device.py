@@ -1,38 +1,73 @@
-"""Device / compute-type resolution for faster-whisper."""
+"""Device resolution for whisper.cpp (no CTranslate2)."""
 
 from __future__ import annotations
 
+import logging
 import os
+import shutil
+import subprocess
+
+logger = logging.getLogger(__name__)
 
 
 def cuda_is_available() -> bool:
-    """True when CTranslate2 sees at least one CUDA device."""
-    try:
-        import ctranslate2  # type: ignore[import-untyped]
+    """True when an NVIDIA GPU is visible to the process.
 
-        return ctranslate2.get_cuda_device_count() > 0
-    except Exception:
+    Prefer a lightweight nvidia-smi probe; fall back to CUDA_VISIBLE_DEVICES /
+    NVIDIA_VISIBLE_DEVICES hints used by compose GPU overlays.
+    """
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES", "").strip()
+    if visible == "-1":
+        return False
+    nvidia_visible = os.environ.get("NVIDIA_VISIBLE_DEVICES", "").strip().lower()
+    if nvidia_visible in ("", "void", "none"):
+        # Still allow nvidia-smi when compose did not set the env (bare metal).
+        pass
+    elif nvidia_visible == "-1":
         return False
 
+    smi = shutil.which("nvidia-smi")
+    if smi:
+        try:
+            result = subprocess.run(
+                [smi, "-L"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            if result.returncode == 0 and "GPU " in (result.stdout or ""):
+                return True
+        except Exception:  # noqa: BLE001
+            logger.debug("nvidia-smi probe failed", exc_info=True)
 
-def is_missing_hf_cache_error(exc: BaseException) -> bool:
-    """True when Whisper/HF failed because weights are not on disk."""
+    # Last resort: WHISPER_DEVICE forced to cuda by compose when gpus are attached.
+    return False
+
+
+def is_missing_model_error(exc: BaseException) -> bool:
+    """True when GGML weights are missing on disk."""
     msg = str(exc).lower()
     needles = (
-        "cached snapshot",
-        "local disk",
-        "local_files_only",
-        "couldn't find them in the cached",
-        "cannot find an appropriate cached",
-        "not found in cache",
-        "hf_hub_offline",
+        "no such file",
+        "not found",
+        "cannot open",
+        "failed to open",
+        "unable to open",
+        "ggml",
+        "model path",
+        "does not exist",
     )
     return any(n in msg for n in needles)
 
 
+# Backward-compatible alias used by older imports/tests.
+is_missing_hf_cache_error = is_missing_model_error
+
+
 def is_cuda_runtime_error(exc: BaseException) -> bool:
     """True when the failure looks like a CUDA/driver/runtime problem."""
-    if is_missing_hf_cache_error(exc):
+    if is_missing_model_error(exc):
         return False
     msg = str(exc).lower()
     needles = (
@@ -43,6 +78,8 @@ def is_cuda_runtime_error(exc: BaseException) -> bool:
         "no gpu",
         "out of memory",
         "cudnn_status",
+        "ggml-cuda",
+        "failed to initialize cuda",
     )
     return any(n in msg for n in needles)
 
@@ -51,7 +88,11 @@ def resolve_device_and_compute_type(
     device: str | None = None,
     compute_type: str | None = None,
 ) -> tuple[str, str]:
-    """Resolve device and compute_type (args > env > auto-detect)."""
+    """Resolve device and a legacy compute_type label (args > env > auto).
+
+    ``compute_type`` is retained for env/API compatibility but quantization for
+    whisper.cpp lives in the GGML filename (e.g. Q5_0), not CT2 compute types.
+    """
     device = device or os.environ.get("WHISPER_DEVICE", "auto")
     device = device.strip().lower()
     if device not in ("cuda", "cpu"):
@@ -60,6 +101,7 @@ def resolve_device_and_compute_type(
     compute_type = compute_type or os.environ.get("WHISPER_COMPUTE_TYPE", "")
     compute_type = compute_type.strip().lower()
     if not compute_type:
+        # Legacy labels for compose/tests — real precision is in the GGML filename.
         compute_type = "float16" if device == "cuda" else "int8"
 
     return device, compute_type

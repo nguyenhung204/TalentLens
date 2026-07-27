@@ -78,7 +78,26 @@ func main() {
 
 	var kafkaConsumer *kafkaconsumer.Consumer
 	if workerPool != nil {
-		kafkaConsumer = kafkaconsumer.NewConsumer(kafkaCfg, workerPool.Client(), readModel, kafkaconsumer.DefaultWorkflowStarter)
+		// Resolve MaxQuestions from invite/campaign bank so Kafka-started
+		// workflows do not ignore HR-selected question counts (default 5).
+		starter := func(ctx context.Context, tc client.Client, payload kafkaconsumer.SessionCreatedPayload) error {
+			maxQuestions := 0
+			if n, err := bgworkflow.CountPrescribedQuestions(ctx, payload.SessionID); err == nil && n > 0 {
+				maxQuestions = n
+			}
+			_, err := tc.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
+				ID:        "interview-" + payload.SessionID,
+				TaskQueue: worker.InterviewTaskQueue,
+			}, "InterviewWorkflow", bgworkflow.WorkflowInput{
+				SessionID:    payload.SessionID,
+				UserID:       payload.UserID,
+				JDID:         payload.JDID,
+				CVID:         payload.CVID,
+				MaxQuestions: maxQuestions,
+			})
+			return err
+		}
+		kafkaConsumer = kafkaconsumer.NewConsumer(kafkaCfg, workerPool.Client(), readModel, starter)
 	} else {
 		// Without Temporal, start consumer in read-model-only mode (no workflow triggers)
 		kafkaConsumer = kafkaconsumer.NewConsumer(kafkaCfg, nil, readModel, nil)

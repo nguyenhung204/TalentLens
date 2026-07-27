@@ -13,8 +13,11 @@ import { useInterviewSessionStore } from '@/stores/interview-session-store';
  * (proctor stopPlayback). HTMLAudio is far more reliable under that focus model.
  *
  * Hard wall-clock cap: never leave isTTSPlaying true longer than MAX_TTS_MS.
+ * Per-chunk: if onended never fires (common under fullscreen focus quirks),
+ * advance using audio.duration so the mic is not muted for the full MAX_TTS_MS.
  */
-const MAX_TTS_MS = 45_000;
+const MAX_TTS_MS = 20_000;
+const CHUNK_WATCHDOG_PAD_MS = 750;
 
 function chunkToBlob(chunk: ArrayBuffer): Blob {
   const u8 = new Uint8Array(chunk);
@@ -45,6 +48,7 @@ export function useTTSPlayer() {
   const playingRef = useRef(false);
   const generationRef = useRef(0);
   const maxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chunkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /**
    * Single source of truth for "audio must stay silent" (proctor pause,
    * fullscreen exit, interrupt, barge-in). While suspended: incoming chunks
@@ -62,6 +66,13 @@ export function useTTSPlayer() {
     }
   }, []);
 
+  const clearChunkTimer = useCallback(() => {
+    if (chunkTimerRef.current) {
+      clearTimeout(chunkTimerRef.current);
+      chunkTimerRef.current = null;
+    }
+  }, []);
+
   const revokeUrl = useCallback(() => {
     if (objectUrlRef.current) {
       URL.revokeObjectURL(objectUrlRef.current);
@@ -70,6 +81,7 @@ export function useTTSPlayer() {
   }, []);
 
   const stopCurrentAudio = useCallback(() => {
+    clearChunkTimer();
     const audio = audioRef.current;
     if (audio) {
       audio.onended = null;
@@ -84,15 +96,16 @@ export function useTTSPlayer() {
       audioRef.current = null;
     }
     revokeUrl();
-  }, [revokeUrl]);
+  }, [clearChunkTimer, revokeUrl]);
 
   const markIdle = useCallback(() => {
     playingRef.current = false;
     clearMaxTimer();
+    clearChunkTimer();
     queueRef.current = [];
     stopCurrentAudio();
     setTTSPlaying(false);
-  }, [clearMaxTimer, setTTSPlaying, stopCurrentAudio]);
+  }, [clearChunkTimer, clearMaxTimer, setTTSPlaying, stopCurrentAudio]);
 
   const armMaxTimer = useCallback(
     (generation: number) => {
@@ -117,6 +130,7 @@ export function useTTSPlayer() {
       if (suspendedRef.current) {
         playingRef.current = false;
         clearMaxTimer();
+        clearChunkTimer();
         queueRef.current = [];
         stopCurrentAudio();
         setTTSPlaying(false);
@@ -127,6 +141,7 @@ export function useTTSPlayer() {
       if (!next) {
         playingRef.current = false;
         clearMaxTimer();
+        clearChunkTimer();
         setTTSPlaying(false);
         return;
       }
@@ -137,20 +152,37 @@ export function useTTSPlayer() {
       const audio = new Audio(url);
       audioRef.current = audio;
 
-      audio.onended = () => {
-        revokeUrl();
-        audioRef.current = null;
-        playNextRef.current?.(generation);
-      };
-      audio.onerror = () => {
-        console.error('[useTTSPlayer] HTMLAudio playback error, skipping chunk');
+      const advance = () => {
+        clearChunkTimer();
+        if (generation !== generationRef.current) return;
         revokeUrl();
         audioRef.current = null;
         playNextRef.current?.(generation);
       };
 
+      audio.onended = advance;
+      audio.onerror = () => {
+        console.error('[useTTSPlayer] HTMLAudio playback error, skipping chunk');
+        advance();
+      };
+      audio.onloadedmetadata = () => {
+        if (generation !== generationRef.current) return;
+        const dur = audio.duration;
+        if (!Number.isFinite(dur) || dur <= 0) return;
+        clearChunkTimer();
+        chunkTimerRef.current = setTimeout(() => {
+          chunkTimerRef.current = null;
+          if (generation !== generationRef.current) return;
+          console.warn(
+            '[useTTSPlayer] chunk watchdog — onended missed; forcing advance so mic can open',
+          );
+          advance();
+        }, dur * 1000 + CHUNK_WATCHDOG_PAD_MS);
+      };
+
       void audio.play().catch((err) => {
         console.error('[useTTSPlayer] audio.play() failed:', err);
+        clearChunkTimer();
         revokeUrl();
         audioRef.current = null;
         // Do not leave mic muted if autoplay is blocked.
@@ -158,7 +190,7 @@ export function useTTSPlayer() {
         markIdle();
       });
     };
-  }, [clearMaxTimer, markIdle, revokeUrl, setTTSPlaying, stopCurrentAudio]);
+  }, [clearChunkTimer, clearMaxTimer, markIdle, revokeUrl, setTTSPlaying, stopCurrentAudio]);
 
   const unlockAudio = useCallback(() => {
     // Warm an Audio element inside the user gesture so later play() is allowed.

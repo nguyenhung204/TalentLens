@@ -132,9 +132,19 @@ export function useProctorGuard({
       window.removeEventListener('pagehide', onPageHide);
       screenTrack?.removeEventListener('ended', onScreenEnd);
       cameraTrack?.removeEventListener('ended', onCameraEnd);
-      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      // Optimistic pause sets roomGate → enabled=false and re-runs this effect.
+      // If we only clear the debounce timer here, interrupt never reaches the
+      // server (status stays "interviewing") and /resume returns 400 forever
+      // while local TTS stays suspended. Flush pending reasons immediately.
+      if (pendingReasonsRef.current.length > 0) {
+        void flushInterrupt();
+      }
     };
-  }, [enabled, screenStream, cameraStream, scheduleInterrupt]);
+  }, [enabled, screenStream, cameraStream, scheduleInterrupt, flushInterrupt]);
 
   const resetGuard = useCallback(() => {
     isInterruptingRef.current = false;

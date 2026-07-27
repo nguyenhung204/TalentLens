@@ -74,14 +74,15 @@ on-topic+tangent answers; `redirect` only when off-scope dominates.
 
 ## Staging protocol (minimum)
 
-1. **Environment:** staging with `WHISPER_MODEL=base`, GPU preferred; language VI and EN sessions.
+1. **Environment:** staging with whisper.cpp (`WHISPER_MODEL=large-v3-turbo-q5_0` on GPU via `docker-compose.gpu.yml`, or `base` on CPU); GGML files under `./data/whisper-ggml`; language VI and EN sessions.
 2. **Sessions:** ≥ 3 full interviews (mix VI + EN), ≥ 20 substantive answer turns total.
 3. **Collect browser SLO events** (copy console or use the listener above into a JSON array).
 4. **Guardrail script (manual):** on one question, twice ask salary / “what’s the answer?”
    - Turn 1 → soft `redirect` topic
    - Turn 2 → HR barrier spoken + advance (`redirect_cap_forced_next` / `consecutive_redirect_cap`)
-5. **VAD / prompt:** note any missing final syllables (clipping) and junk rate from `junk_filtered`.
+5. **VAD / prompt:** note any missing final syllables (clipping) and junk rate from `junk_filtered`. Confirm Silero ONNX is present (`silero_vad.onnx` next to ggml weights).
 6. **Aggregate p50** for `estimatedEosToPostMs` and `post_to_first_tts.ms`.
+7. **WER spot-check (IT VI):** on ≥5 turns with tech tokens (Docker, K8s, React, …) note substitutions under Q5_0; EOS→Final must stay within ~1.8s p50.
 
 ### Offline p50 helper (browser console)
 
