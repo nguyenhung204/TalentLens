@@ -2,7 +2,7 @@
 
 Validates:
 - StubTranscriptionEngine accumulates chunks and emits partials/finals correctly
-- WhisperTranscriptionEngine (faster-whisper) handles missing model gracefully
+- WhisperTranscriptionEngine (whisper.cpp) handles missing model gracefully
 - Device/compute_type auto-selection logic (cuda float16 / cpu int8)
 - TranscriptionService orchestrates gRPC bidirectional streaming
 - TranscriptionService emits partial results as they become available
@@ -185,57 +185,35 @@ class TestDeviceComputeTypeSelection:
 class TestWhisperTranscriptionEngine:
     """Tests for the WhisperTranscriptionEngine (graceful degradation)."""
 
-    def test_instantiate_whisper_prefers_local_cache(self, monkeypatch):
-        import sys
-        import types
-
-        engine = WhisperTranscriptionEngine(model_name="tiny")
-        engine._device = "cpu"
-        engine._compute_type = "int8"
+    def test_instantiate_whisper_resolves_ggml_path(self, monkeypatch, tmp_path):
+        ggml = tmp_path / "ggml-tiny.bin"
+        ggml.write_bytes(b"fake-weights")
+        monkeypatch.setenv("WHISPER_MODEL_DIR", str(tmp_path))
         calls: list[dict] = []
 
-        class FakeWhisperModel:
-            def __init__(self, name, **kwargs):
-                calls.append({"name": name, **kwargs})
+        def fake_load(path, *, device="cpu", n_threads=None):
+            calls.append({"path": path, "device": device, "n_threads": n_threads})
+            return MagicMock(name="raw-model")
 
-        fake = types.ModuleType("faster_whisper")
-        fake.WhisperModel = FakeWhisperModel
-        monkeypatch.setitem(sys.modules, "faster_whisper", fake)
-
-        engine._instantiate_whisper("tiny")
+        monkeypatch.setattr(
+            "audio.transcription.model_loader.load_pywhisper_model", fake_load
+        )
+        engine = WhisperTranscriptionEngine(model_name="tiny", device="cpu")
+        backend = engine._instantiate_whisper("tiny")
         assert len(calls) == 1
-        assert calls[0]["local_files_only"] is True
+        assert calls[0]["path"].endswith("ggml-tiny.bin")
         assert calls[0]["device"] == "cpu"
+        assert backend is not None
 
-    def test_instantiate_whisper_downloads_when_cache_miss(self, monkeypatch):
-        import sys
-        import types
+    def test_instantiate_whisper_missing_file_raises(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("WHISPER_MODEL_DIR", str(tmp_path))
+        engine = WhisperTranscriptionEngine(model_name="tiny", device="cpu")
+        with pytest.raises(FileNotFoundError):
+            engine._instantiate_whisper("tiny")
 
+    def test_init_without_pywhispercpp_installed(self):
+        """Engine should initialize gracefully when pywhispercpp is not installed."""
         engine = WhisperTranscriptionEngine(model_name="tiny")
-        engine._device = "cpu"
-        engine._compute_type = "int8"
-        calls: list[dict] = []
-
-        class FakeWhisperModel:
-            def __init__(self, name, **kwargs):
-                calls.append({"name": name, **kwargs})
-                if kwargs.get("local_files_only"):
-                    raise RuntimeError("not in cache")
-
-        fake = types.ModuleType("faster_whisper")
-        fake.WhisperModel = FakeWhisperModel
-        monkeypatch.setitem(sys.modules, "faster_whisper", fake)
-
-        engine._instantiate_whisper("tiny")
-        assert len(calls) == 2
-        assert calls[0]["local_files_only"] is True
-        assert calls[1]["local_files_only"] is False
-
-    def test_init_without_faster_whisper_installed(self):
-        """Engine should initialize gracefully when faster-whisper is not installed."""
-        # faster_whisper likely not installed in test environment
-        engine = WhisperTranscriptionEngine(model_name="tiny")
-        # Should not crash; loaded status depends on faster_whisper availability
         assert isinstance(engine, TranscriptionEngine)
 
     def test_feed_chunk_without_model(self):
@@ -282,7 +260,7 @@ class TestLanguageLocking:
     """Tests for language hinting and vi/en-constrained detection locking."""
 
     def _make_fake_model(self, detected="ar", probability=0.4, all_probs=None):
-        """Build a fake faster-whisper model returning fixed segments/info."""
+        """Build a fake whisper.cpp backend returning fixed segments/info."""
         segment = MagicMock()
         segment.text = "xin chào"
         segment.no_speech_prob = 0.1
@@ -310,8 +288,21 @@ class TestLanguageLocking:
         assert engine._language_hint is None
 
     def _enable_gpu_partials(self, engine: WhisperTranscriptionEngine) -> None:
-        """Tests that assert mid-utterance partials need GPU pacing (CPU is commit-only)."""
+        """Tests that assert mid-utterance partials need GPU pacing (CPU is commit-only).
+
+        Also installs a pass-through Silero mock so infer gates (RMS/VAD) do not
+        block synthetic LOUD_PCM from reaching the fake whisper backend.
+        """
+        import numpy as np
+
         engine._device = "cuda"
+        vad = MagicMock()
+        vad.last_max_prob = 0.95
+        vad.reset_state = MagicMock()
+        vad.trim_speech.side_effect = lambda audio: np.asarray(
+            audio, dtype=np.float32
+        ).reshape(-1)
+        engine._vad = vad
 
     def test_hint_is_prior_not_forced_by_default(self):
         """By default the session language is only a prior: the first decode
@@ -354,7 +345,9 @@ class TestLanguageLocking:
         assert model.transcribe.call_args.kwargs["beam_size"] == 1
         assert model.transcribe.call_args.kwargs["vad_filter"] is True
         assert model.transcribe.call_args.kwargs["compression_ratio_threshold"] == 1.9
-        assert model.transcribe.call_args.kwargs["no_speech_threshold"] == 0.6
+        assert model.transcribe.call_args.kwargs["no_speech_threshold"] == 0.72
+        assert model.transcribe.call_args.kwargs["entropy_threshold"] == 2.2
+        assert model.transcribe.call_args.kwargs["condition_on_previous_text"] is False
         assert "initial_prompt" in model.transcribe.call_args.kwargs
         assert "vad_parameters" in model.transcribe.call_args.kwargs
         assert model.transcribe.call_args.kwargs["vad_parameters"]["speech_pad_ms"] <= 600
@@ -367,8 +360,8 @@ class TestLanguageLocking:
         engine = WhisperTranscriptionEngine(model_name="tiny")
         model, info = self._make_fake_model(
             detected="ar",
-            probability=0.4,
-            all_probs=[("ar", 0.4), ("vi", 0.3), ("en", 0.1)],
+            probability=0.7,
+            all_probs=[("ar", 0.7), ("vi", 0.3), ("en", 0.1)],
         )
 
         def _fresh_result(*args, **kwargs):
@@ -462,6 +455,65 @@ class TestLanguageLocking:
 
         assert [segment.text for segment in segments] == ["I built APIs"]
 
+    def test_silero_empty_trim_skips_whisper(self):
+        """When Silero finds no speech, do not force whisper on the window —
+        that path produced silence hallucinations for the candidate."""
+        import numpy as np
+
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        model, _ = self._make_fake_model(detected="en", probability=0.9)
+        engine._model = model
+        engine._loaded = True
+        self._enable_gpu_partials(engine)
+
+        empty_vad = MagicMock()
+        empty_vad.trim_speech.return_value = np.zeros(0, dtype=np.float32)
+        empty_vad.last_max_prob = 0.05
+        engine._vad = empty_vad
+
+        segments = engine.feed_chunk(LOUD_PCM_3S)
+
+        assert model.transcribe.call_count == 0
+        assert segments == []
+        empty_vad.trim_speech.assert_called()
+
+    def test_low_rms_skips_whisper_before_infer(self):
+        """Near-silence must not reach GPU even if VAD is disabled."""
+        engine = WhisperTranscriptionEngine(
+            model_name="tiny",
+            config=StreamConfig(vad_filter=False, infer_min_rms=400),
+        )
+        model, _ = self._make_fake_model(detected="en", probability=0.9)
+        engine._model = model
+        engine._loaded = True
+        self._enable_gpu_partials(engine)
+        engine._vad = None
+
+        quiet = b"\x00\x01" * 48_000  # ~3s near-silence
+        segments = engine.feed_chunk(quiet)
+        assert model.transcribe.call_count == 0
+        assert segments == []
+
+    def test_low_vad_prob_skips_whisper_before_infer(self):
+        """Silero max_prob below infer gate must skip GPU."""
+        import numpy as np
+
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        model, _ = self._make_fake_model(detected="en", probability=0.9)
+        engine._model = model
+        engine._loaded = True
+        self._enable_gpu_partials(engine)
+
+        weak_vad = MagicMock()
+        # Non-empty trim but weak speech probability.
+        weak_vad.trim_speech.return_value = np.ones(16_000, dtype=np.float32) * 0.1
+        weak_vad.last_max_prob = 0.12
+        engine._vad = weak_vad
+
+        segments = engine.feed_chunk(LOUD_PCM_3S)
+        assert model.transcribe.call_count == 0
+        assert segments == []
+
     def test_long_utterance_slides_without_force_commit(self):
         engine = WhisperTranscriptionEngine(model_name="tiny")
         info = MagicMock(language="en", language_probability=0.9)
@@ -485,6 +537,7 @@ class TestLanguageLocking:
         model, _ = self._make_fake_model(detected="en", probability=0.9)
         engine._model = model
         engine._loaded = True
+        self._enable_gpu_partials(engine)
 
         speech = b"\x00\x40" * 32_000  # 2s of speech
         pause = b"\x00" * 44_800  # 1.4s trailing silence ends the utterance
@@ -509,6 +562,7 @@ class TestLanguageLocking:
         model.transcribe.return_value = (iter([bad]), info)
         engine._model = model
         engine._loaded = True
+        self._enable_gpu_partials(engine)
 
         segments = engine.feed_chunk(LOUD_PCM_3S)
         assert segments == []
@@ -525,6 +579,7 @@ class TestLanguageLocking:
         model.transcribe.return_value = (iter([bad]), info)
         engine._model = model
         engine._loaded = True
+        self._enable_gpu_partials(engine)
 
         segments = engine.feed_chunk(LOUD_PCM_3S)
         assert segments == []

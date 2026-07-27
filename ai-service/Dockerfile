@@ -1,76 +1,165 @@
 # syntax=docker/dockerfile:1.7
+#
+# Hard Cutover STT: whisper.cpp via pywhispercpp (no faster-whisper / CTranslate2).
+# INCLUDE_CUDA=1 → build pywhispercpp with GGML_CUDA against nvidia/cuda devel,
+#                  run on nvidia/cuda runtime (G3).
+# INCLUDE_CUDA=0 → CPU-only pywhispercpp on python:3.11-slim.
 
-FROM python:3.11-slim AS dependencies
-
-# Build the image as a "universal" GPU/CPU artifact by default. The CUDA runtime
-# wheels below are injected so the same image runs on an NVIDIA GPU (via
-# `--gpus all`) and falls back to CPU when no GPU is exposed. Build with
-# `--build-arg INCLUDE_CUDA=0` for a slim CPU-only image (~1.2 GB smaller).
 ARG INCLUDE_CUDA=1
+ARG CUDA_VERSION=12.4.1
+
+# ── CPU binding (PyPI wheel) ──────────────────────────────────────────────────
+FROM python:3.11-slim AS whisper-cpu-build
+
+ENV VIRTUAL_ENV=/opt/whisper-venv \
+    PATH=/opt/whisper-venv/bin:$PATH \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+RUN python -m venv "$VIRTUAL_ENV" \
+    && pip install --upgrade pip setuptools wheel
+
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --no-cache-dir "pywhispercpp>=1.3.0"
+
+# ── CUDA binding (compile FROM SOURCE with GGML_CUDA=1) ───────────────────────
+# PyPI wheels are CPU-only. --no-binary forces a local compile against nvcc.
+FROM nvidia/cuda:${CUDA_VERSION}-devel-ubuntu22.04 AS whisper-cuda-build
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    VIRTUAL_ENV=/opt/whisper-venv \
+    PATH=/opt/whisper-venv/bin:$PATH \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# Drop flaky NVIDIA apt mirrors for OS packages; CUDA toolkit stays in the image.
+RUN rm -f /etc/apt/sources.list.d/cuda*.list /etc/apt/sources.list.d/nvidia*.list \
+    && apt-get update && apt-get install -y --no-install-recommends \
+        python3.11 python3.11-venv python3.11-dev python3-pip \
+        build-essential cmake git ninja-build \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3.11 -m venv "$VIRTUAL_ENV" \
+    && pip install --upgrade pip setuptools wheel ninja
+
+# pywhispercpp's setup.py forwards *every* env var as -D… to CMake, so NVIDIA_*
+# image env breaks configure. Use a clean env and force a source build.
+RUN --mount=type=cache,target=/root/.cache/pip \
+    env -i \
+      HOME=/root \
+      PATH="/opt/whisper-venv/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+      VIRTUAL_ENV=/opt/whisper-venv \
+      CUDA_HOME=/usr/local/cuda \
+      CUDA_PATH=/usr/local/cuda \
+      LD_LIBRARY_PATH=/usr/local/cuda/lib64 \
+      LIBRARY_PATH=/usr/local/cuda/lib64/stubs \
+      GGML_CUDA=1 \
+      CMAKE_ARGS="-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=86" \
+      NO_REPAIR=1 \
+      FORCE_CMAKE=1 \
+      PIP_DISABLE_PIP_VERSION_CHECK=1 \
+      pip install --no-cache-dir --no-binary=pywhispercpp "pywhispercpp>=1.3.0" \
+    && python - <<'PY'
+from pathlib import Path
+root = Path("/opt/whisper-venv/lib/python3.11/site-packages")
+cuda_libs = list(root.rglob("*ggml*cuda*")) + list(root.rglob("*ggml-cuda*"))
+print("CUDA ggml libs:", [str(p) for p in cuda_libs])
+if not cuda_libs:
+    raise SystemExit(
+        "FATAL: pywhispercpp built without libggml-cuda — "
+        "pip likely used a CPU wheel. Refusing to continue."
+    )
+PY
+
+FROM whisper-cpu-build AS whisper-binding-0
+FROM whisper-cuda-build AS whisper-binding-1
+
+ARG INCLUDE_CUDA=1
+FROM whisper-binding-${INCLUDE_CUDA} AS whisper-binding
+
+# ── App dependencies + bake MiniLM / ggml-base / Silero ───────────────────────
+FROM python:3.11-slim AS dependencies
 
 ENV VIRTUAL_ENV=/opt/venv \
     PATH=/opt/venv/bin:$PATH \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     HOME=/opt/app-home \
     BAKED_HF_HOME=/opt/baked-huggingface \
+    BAKED_WHISPER_HOME=/opt/baked-whisper-ggml \
     HF_HOME=/opt/baked-huggingface
 
 RUN python -m venv "$VIRTUAL_ENV"
 
-# Installing the CPU wheel first prevents Sentence Transformers from resolving
-# the multi-gigabyte CUDA runtime in a CPU-only service. (faster-whisper itself
-# runs on CTranslate2 and does not need torch.)
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install --index-url https://download.pytorch.org/whl/cpu torch
 
 COPY ai-service/pyproject.toml ./pyproject.toml
 
-# Install only the declared runtime dependencies; the application itself is
-# imported via PYTHONPATH at runtime, so the package is never built.
 RUN --mount=type=cache,target=/root/.cache/pip \
     python -c "import tomllib, subprocess; \
-deps = tomllib.load(open('pyproject.toml', 'rb'))['project']['dependencies']; \
+deps = [d for d in tomllib.load(open('pyproject.toml', 'rb'))['project']['dependencies'] \
+        if not d.lower().startswith('pywhispercpp')]; \
 subprocess.check_call(['pip', 'install', *deps])" && \
     find "$VIRTUAL_ENV" -type d -name __pycache__ -prune -exec rm -rf '{}' +
 
-# "Pip Wheels Injection": ship the Linux CUDA runtime libraries that CTranslate2
-# (faster-whisper backend) dlopen()s at runtime — libcublas.so.12 and
-# libcudnn.so.9 — without pulling the multi-gigabyte nvidia/cuda base image.
-# The wheels land under $VIRTUAL_ENV/.../site-packages/nvidia/{cublas,cudnn}/lib
-# and are wired into LD_LIBRARY_PATH in the runtime stage. They stay dormant on
-# CPU-only hosts (WHISPER_DEVICE=auto degrades to CPU/int8 safely).
-RUN --mount=type=cache,target=/root/.cache/pip \
-    if [ "$INCLUDE_CUDA" = "1" ]; then \
-        pip install "nvidia-cublas-cu12" "nvidia-cudnn-cu12>=9.0,<10" && \
-        find "$VIRTUAL_ENV" -type d -name __pycache__ -prune -exec rm -rf '{}' + ; \
-    fi
+# Merge pywhispercpp (and native libs) from the selected binding venv.
+COPY --from=whisper-binding /opt/whisper-venv/lib/python3.11/site-packages/ /tmp/whisper-site/
+RUN python - <<'PY'
+import pathlib, shutil
+src = pathlib.Path("/tmp/whisper-site")
+dst = pathlib.Path("/opt/venv/lib/python3.11/site-packages")
+for path in src.iterdir():
+    name = path.name
+    if name.startswith(("pywhispercpp", "_pywhispercpp", "libwhisper", "libggml")) or name.endswith(".libs"):
+        target = dst / name
+        if path.is_dir():
+            if target.exists():
+                shutil.rmtree(target)
+            shutil.copytree(path, target)
+        else:
+            shutil.copy2(path, target)
+print("pywhispercpp merged into app venv")
+PY
+RUN rm -rf /tmp/whisper-site
 
-# Keep Whisper + MiniLM weights in a dedicated layer so dependency changes do not
-# re-download them. Bake into /opt/baked-huggingface (NOT the runtime HF_HOME
-# mount path) so an empty ./data/huggingface volume does not hide them.
-# Override at build time for production model, e.g.:
-#   docker build --build-arg WHISPER_PRELOAD_MODEL=medium ...
-# For large models (medium/large) prefer downloading once into the bind-mounted
-# volume instead of baking multi-GB weights into the image.
 ARG WHISPER_PRELOAD_MODEL=base
-RUN mkdir -p "$BAKED_HF_HOME" && \
-    python -c "from faster_whisper import WhisperModel; WhisperModel('${WHISPER_PRELOAD_MODEL}', device='cpu', compute_type='int8')" && \
-    python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2')"
+RUN mkdir -p "$BAKED_HF_HOME" "$BAKED_WHISPER_HOME" && \
+    python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2')" && \
+    apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && \
+    curl -fsSL -o "$BAKED_WHISPER_HOME/ggml-base.bin" \
+      "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin" && \
+    curl -fsSL -o "$BAKED_WHISPER_HOME/silero_vad.onnx" \
+      "https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx" && \
+    rm -rf /var/lib/apt/lists/*
 
-FROM python:3.11-slim AS runtime
+# ── Runtime bases ─────────────────────────────────────────────────────────────
+FROM nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu22.04 AS runtime-gpu
 
-WORKDIR /app
+ENV DEBIAN_FRONTEND=noninteractive
+
+# CUDA runtime libs are already in the image; avoid flaky NVIDIA apt mirrors.
+RUN rm -f /etc/apt/sources.list.d/cuda*.list /etc/apt/sources.list.d/nvidia*.list \
+    && apt-get update && apt-get install -y --no-install-recommends \
+        python3.11 \
+        curl ffmpeg \
+        tesseract-ocr tesseract-ocr-eng tesseract-ocr-vie \
+        libgl1 libglib2.0-0 poppler-utils \
+    && ln -sf /usr/bin/python3.11 /usr/local/bin/python \
+    && ln -sf /usr/bin/python3.11 /usr/bin/python \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM python:3.11-slim AS runtime-cpu
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    ffmpeg \
-    tesseract-ocr \
-    tesseract-ocr-eng \
-    tesseract-ocr-vie \
-    libgl1 \
-    libglib2.0-0 \
-    poppler-utils \
+        curl ffmpeg \
+        tesseract-ocr tesseract-ocr-eng tesseract-ocr-vie \
+        libgl1 libglib2.0-0 poppler-utils \
     && rm -rf /var/lib/apt/lists/*
+
+FROM runtime-gpu AS runtime-selected-1
+FROM runtime-cpu AS runtime-selected-0
+
+ARG INCLUDE_CUDA=1
+FROM runtime-selected-${INCLUDE_CUDA} AS runtime
+
+WORKDIR /app
 
 ENV VIRTUAL_ENV=/opt/venv \
     PATH=/opt/venv/bin:$PATH \
@@ -80,13 +169,17 @@ ENV VIRTUAL_ENV=/opt/venv \
     HOME=/opt/app-home \
     HF_HOME=/opt/app-home/.cache/huggingface \
     BAKED_HF_HOME=/opt/baked-huggingface \
-    LD_LIBRARY_PATH=/opt/venv/lib/python3.11/site-packages/nvidia/cublas/lib:/opt/venv/lib/python3.11/site-packages/nvidia/cudnn/lib
+    BAKED_WHISPER_HOME=/opt/baked-whisper-ggml \
+    WHISPER_MODEL_DIR=/opt/app-home/whisper-ggml \
+    LD_LIBRARY_PATH=/usr/local/cuda/lib64:/opt/venv/lib/python3.11/site-packages
 
 RUN groupadd --gid 10001 app && \
-    useradd --uid 10001 --gid app --create-home --home-dir "$HOME" app
+    useradd --uid 10001 --gid app --create-home --home-dir "$HOME" app && \
+    mkdir -p "$WHISPER_MODEL_DIR" && chown -R app:app "$HOME"
 
 COPY --from=dependencies /opt/venv /opt/venv
 COPY --from=dependencies --chown=app:app /opt/baked-huggingface /opt/baked-huggingface
+COPY --from=dependencies --chown=app:app /opt/baked-whisper-ggml /opt/baked-whisper-ggml
 COPY --chown=app:app ai-service/src/ ./src/
 COPY --chown=app:app generated/python/ ./generated/python/
 COPY --chmod=755 ai-service/docker-entrypoint.sh /docker-entrypoint.sh

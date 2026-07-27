@@ -1,4 +1,4 @@
-"""Real-time audio transcription (faster-whisper) — public package facade.
+"""Real-time audio transcription (whisper.cpp / pywhispercpp) — public facade.
 
 Architecture:
     TranscriptionService uses a TranscriptionEngine abstraction that allows

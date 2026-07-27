@@ -124,7 +124,7 @@ def create_registry() -> ServiceRegistry:
         engine: StubTranscriptionEngine | WhisperTranscriptionEngine = StubTranscriptionEngine()
     else:
         engine = WhisperTranscriptionEngine(model_name=whisper_model)
-        # Load Whisper after registration so gRPC health can pass while HF/CUDA work.
+        # Load Whisper after registration so gRPC health can pass while GGML load runs.
 
     transcription_service = TranscriptionService(engine=engine)
     registry.register("transcription_service", transcription_service)

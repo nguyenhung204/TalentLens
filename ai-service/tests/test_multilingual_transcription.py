@@ -190,7 +190,7 @@ class TestFailedTranscriptionNeverFabricates:
         """
         engine = WhisperTranscriptionEngine(model_name="base")
 
-        # This test is only meaningful if faster-whisper is not available
+        # This test is only meaningful if pywhispercpp / GGML weights are not available
         assume(not engine._loaded)
 
         segments = engine.feed_chunk(audio_data)
@@ -217,7 +217,7 @@ class TestFailedTranscriptionNeverFabricates:
         """
         engine = WhisperTranscriptionEngine(model_name="base")
 
-        # This test is only meaningful if faster-whisper is not available
+        # This test is only meaningful if pywhispercpp / GGML weights are not available
         assume(not engine._loaded)
 
         # Feed all chunks

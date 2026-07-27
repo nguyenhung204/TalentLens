@@ -1,19 +1,77 @@
-"""Lazy faster-whisper model loading (HF cache / CUDA fallback)."""
+"""Lazy whisper.cpp (GGML) model loading via pywhispercpp."""
 
 from __future__ import annotations
 
 import logging
 import os
+from pathlib import Path
 from typing import Any
 
 from .config import CPU_FALLBACK_MODEL, CPU_HEAVY_MODELS
-from .device import is_cuda_runtime_error, is_missing_hf_cache_error
+from .device import is_cuda_runtime_error, is_missing_model_error
+from .whisper_cpp_backend import WhisperCppBackend, load_pywhisper_model
 
 logger = logging.getLogger(__name__)
 
+# Alias → ggml filename (ggml- prefix + .bin).
+_MODEL_ALIASES: dict[str, str] = {
+    "tiny": "ggml-tiny.bin",
+    "base": "ggml-base.bin",
+    "small": "ggml-small.bin",
+    "medium": "ggml-medium.bin",
+    "large": "ggml-large-v3.bin",
+    "large-v1": "ggml-large-v1.bin",
+    "large-v2": "ggml-large-v2.bin",
+    "large-v3": "ggml-large-v3.bin",
+    "large-v3-turbo": "ggml-large-v3-turbo.bin",
+    "large-v3-turbo-q5_0": "ggml-large-v3-turbo-q5_0.bin",
+    "distil-large-v2": "ggml-large-v3.bin",
+    "distil-large-v3": "ggml-large-v3.bin",
+}
+
+# Heavy quantized aliases still too slow for realtime CPU partials.
+_CPU_HEAVY_ALIASES = CPU_HEAVY_MODELS | frozenset(
+    {
+        "large-v3-turbo",
+        "large-v3-turbo-q5_0",
+        "medium",
+    }
+)
+
+
+def default_model_dir() -> Path:
+    raw = os.environ.get("WHISPER_MODEL_DIR", "").strip()
+    if raw:
+        return Path(raw)
+    return Path("./data/whisper-ggml")
+
+
+def resolve_ggml_path(model_name: str, model_dir: Path | None = None) -> Path:
+    """Map WHISPER_MODEL alias / filename / absolute path → GGML file path."""
+    name = (model_name or "base").strip()
+    if name.endswith(".en"):
+        name = name[: -len(".en")]
+
+    candidate = Path(name)
+    if candidate.is_file():
+        return candidate.resolve()
+
+    root = model_dir or default_model_dir()
+    if name.endswith(".bin"):
+        return (root / name).resolve()
+
+    filename = _MODEL_ALIASES.get(name)
+    if filename is None:
+        # Accept bare stems like "ggml-base" or unknown aliases as ggml-{name}.bin
+        stem = name if name.startswith("ggml-") else f"ggml-{name}"
+        if not stem.endswith(".bin"):
+            stem = f"{stem}.bin"
+        filename = stem
+    return (root / filename).resolve()
+
 
 class WhisperModelLoader:
-    """Owns model identity + device; constructs WhisperModel on demand."""
+    """Owns model identity + device; constructs WhisperCppBackend on demand."""
 
     def __init__(
         self,
@@ -23,10 +81,10 @@ class WhisperModelLoader:
     ) -> None:
         if model_name.endswith(".en"):
             model_name = model_name[: -len(".en")]
-        if device == "cpu" and model_name in CPU_HEAVY_MODELS:
+        if device == "cpu" and model_name in _CPU_HEAVY_ALIASES:
             logger.warning(
                 "WHISPER_MODEL=%s is too slow for realtime on CPU; "
-                "downgrading to '%s'. Use docker-compose.gpu.yml for medium.",
+                "downgrading to '%s'. Use docker-compose.gpu.yml for large models.",
                 model_name,
                 CPU_FALLBACK_MODEL,
             )
@@ -34,29 +92,26 @@ class WhisperModelLoader:
         self.model_name = model_name
         self.device = device
         self.compute_type = compute_type
-        self.model: Any | None = None
+        self.model: WhisperCppBackend | None = None
         self.loaded = False
+        self.model_path: Path | None = None
 
     def load(self) -> None:
-        """Load faster-whisper, degrading safely when unavailable."""
+        """Load whisper.cpp weights, degrading safely when unavailable."""
         try:
-            from faster_whisper import WhisperModel  # type: ignore[import-untyped]
+            import pywhispercpp  # noqa: F401  # type: ignore[import-untyped]
         except ImportError:
             logger.warning(
-                "faster-whisper is not installed; transcription will return empty results"
+                "pywhispercpp is not installed; transcription will return empty results"
             )
             return
 
         if self.device == "cuda":
-            try:
-                import ctranslate2  # type: ignore[import-untyped]
+            from .device import cuda_is_available
 
-                if int(ctranslate2.get_cuda_device_count() or 0) < 1:
-                    raise RuntimeError("No CUDA devices visible to ctranslate2")
-            except Exception as cuda_probe_exc:
+            if not cuda_is_available():
                 logger.warning(
-                    "CUDA probe failed (%s); falling back to CPU before model download",
-                    cuda_probe_exc,
+                    "CUDA requested but no GPU visible; falling back to CPU before load"
                 )
                 self._downgrade_to_cpu()
 
@@ -64,25 +119,24 @@ class WhisperModelLoader:
             self.model = self.instantiate(self.model_name)
             self.loaded = True
             logger.info(
-                "faster-whisper model '%s' loaded (device=%s, compute_type=%s)",
+                "whisper.cpp model '%s' loaded (device=%s, path=%s)",
                 self.model_name,
                 self.device,
-                self.compute_type,
+                self.model_path,
             )
         except Exception as exc:
             logger.warning(
-                "Failed to load faster-whisper model '%s' on %s/%s: %s",
+                "Failed to load whisper.cpp model '%s' on %s: %s",
                 self.model_name,
                 self.device,
-                self.compute_type,
                 exc,
             )
-            if is_missing_hf_cache_error(exc):
+            if is_missing_model_error(exc):
                 logger.error(
-                    "Whisper weights missing under HF_HOME=%s. "
-                    "Ensure ./data/huggingface is writable, set HF_HUB_OFFLINE=0 for "
-                    "one pull, then set HF_HUB_OFFLINE=1 after hub/ is populated.",
-                    os.environ.get("HF_HOME", ""),
+                    "GGML weights missing for WHISPER_MODEL=%s under WHISPER_MODEL_DIR=%s. "
+                    "Place ggml-*.bin files in that directory (see .env.example).",
+                    self.model_name,
+                    default_model_dir(),
                 )
                 return
             if self.device != "cuda" or not is_cuda_runtime_error(exc):
@@ -92,9 +146,9 @@ class WhisperModelLoader:
                 self.model = self.instantiate(self.model_name)
                 self.loaded = True
                 logger.info(
-                    "faster-whisper model '%s' loaded on CPU fallback (compute_type=%s)",
+                    "whisper.cpp model '%s' loaded on CPU fallback (path=%s)",
                     self.model_name,
-                    self.compute_type,
+                    self.model_path,
                 )
             except Exception as cpu_exc:
                 logger.warning(
@@ -103,67 +157,27 @@ class WhisperModelLoader:
                     cpu_exc,
                 )
 
-    def instantiate(self, model_name: str) -> Any:
-        """Construct WhisperModel, preferring the on-disk HF cache."""
-        from faster_whisper import WhisperModel  # type: ignore[import-untyped]
-
-        kwargs: dict[str, Any] = {
-            "device": self.device,
-            "compute_type": self.compute_type,
-        }
-        download_root = os.environ.get("WHISPER_DOWNLOAD_ROOT", "").strip()
-        if download_root:
-            kwargs["download_root"] = download_root
-
-        prefer_local = os.environ.get("HF_HUB_OFFLINE", "").strip().lower() in (
-            "1",
-            "true",
-            "yes",
-        ) or os.environ.get("WHISPER_LOCAL_FILES_ONLY", "").strip().lower() in (
-            "1",
-            "true",
-            "yes",
+    def instantiate(self, model_name: str) -> WhisperCppBackend:
+        """Construct WhisperCppBackend from a resolved GGML path."""
+        path = resolve_ggml_path(model_name)
+        self.model_path = path
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"Whisper GGML model not found: {path} "
+                f"(WHISPER_MODEL={model_name!r}, WHISPER_MODEL_DIR={default_model_dir()})"
+            )
+        n_threads = os.environ.get("WHISPER_N_THREADS", "").strip()
+        raw = load_pywhisper_model(
+            str(path),
+            device=self.device,
+            n_threads=int(n_threads) if n_threads else None,
         )
-        try:
-            if prefer_local:
-                logger.info(
-                    "Loading Whisper '%s' from local HF cache (offline preferred)",
-                    model_name,
-                )
-                return WhisperModel(model_name, local_files_only=True, **kwargs)
-            # Online path: try local first for speed, then allow one hub pull.
-            try:
-                return WhisperModel(model_name, local_files_only=True, **kwargs)
-            except Exception as local_exc:
-                logger.warning(
-                    "Whisper '%s' not in local HF cache (%s); downloading once into %s "
-                    "(set HF_HUB_OFFLINE=1 after hub/ is populated)",
-                    model_name,
-                    local_exc,
-                    os.environ.get("HF_HOME")
-                    or os.environ.get("WHISPER_DOWNLOAD_ROOT")
-                    or "~/.cache/huggingface",
-                )
-                prev_offline = os.environ.pop("HF_HUB_OFFLINE", None)
-                try:
-                    return WhisperModel(model_name, local_files_only=False, **kwargs)
-                finally:
-                    if prev_offline is not None:
-                        os.environ["HF_HUB_OFFLINE"] = prev_offline
-        except Exception as local_exc:
-            if prefer_local:
-                # Fail fast — avoid download-retry spam while offline / cache empty.
-                raise RuntimeError(
-                    f"Whisper '{model_name}' missing under HF_HOME="
-                    f"{os.environ.get('HF_HOME', '')}. "
-                    "Set HF_HUB_OFFLINE=0 (and WHISPER_MODEL=base on CPU) for one "
-                    "pull into ./data/huggingface, then set HF_HUB_OFFLINE=1."
-                ) from local_exc
-            raise
+        return WhisperCppBackend(raw, device=self.device)
 
     def _downgrade_to_cpu(self) -> None:
-        self.device, self.compute_type = "cpu", "int8"
-        if self.model_name in CPU_HEAVY_MODELS:
+        self.device = "cpu"
+        self.compute_type = "int8"
+        if self.model_name in _CPU_HEAVY_ALIASES:
             logger.warning(
                 "Downgrading '%s' → '%s' for CPU realtime",
                 self.model_name,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 _KNOWN_HALLUCINATION_PHRASES = frozenset(
     {
@@ -32,7 +33,19 @@ _KNOWN_HALLUCINATION_PHRASES = frozenset(
         "buổi phỏng vấn it chuyên nghiệp",
         "ứng viên đang trả lời bằng tiếng việt",
         "it interview. technical terms",
+        "it interview. technical terms:",
+        "it interview technical terms",
         "phỏng vấn it. thuật ngữ kỹ thuật",
+        "phỏng vấn it. thuật ngữ kỹ thuật:",
+        "it interview",
+        "it interview.",
+        "phỏng vấn it",
+        "phỏng vấn it.",
+        "technical terms",
+        "technical terms:",
+        "thuật ngữ kỹ thuật",
+        "thuật ngữ kỹ thuật:",
+        "keywords:",
         "i'm gonna go to the bathroom",
         "im gonna go to the bathroom",
         "i'm gonna go",
@@ -41,6 +54,35 @@ _KNOWN_HALLUCINATION_PHRASES = frozenset(
         "alo",
         "alo alo",
         "hello alo",
+        # Non-speech / YouTube-style tags and short-window hallucinations.
+        "*sad music*",
+        "sad music",
+        "*music*",
+        "i'm not sure what i'm saying",
+        "im not sure what im saying",
+        "i'm not sure what i'm doing",
+        "im not sure what im doing",
+        "i'm going to go to the next slide",
+        "im going to go to the next slide",
+        "i'll go back to the next slide",
+        "ill go back to the next slide",
+        "and then i'll go back to the next slide",
+        "i'm going to ask you a question",
+        "information technology",
+        "information technology,",
+        "i'm a monster",
+        "im a monster",
+        "all the way to do this is the same thing",
+        "okay, here we go",
+        "ok, here we go",
+        "here we go",
+        "okay here we go",
+        "and i'll leave the computer",
+        "i'll leave the computer",
+        "i want to call",
+        "thanks",
+        "thanks.",
+        "i'm a good word of that",
     }
 )
 
@@ -78,7 +120,11 @@ _MIC_CHECK_RE = re.compile(
 
 
 def normalize_hypothesis(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()
+    """Strip YouTube-style sound tags and collapse whitespace."""
+    # *sad music*, *applause*, [MUSIC], etc.
+    cleaned = re.sub(r"\*+[^*]*\*+", " ", text)
+    cleaned = re.sub(r"\[[^\]]*\]", " ", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
 
 
 def is_degenerate_hypothesis(text: str) -> bool:
@@ -86,7 +132,12 @@ def is_degenerate_hypothesis(text: str) -> bool:
     cleaned = normalize_hypothesis(text)
     if not cleaned:
         return True
+    # After stripping *...*/[...], nothing alphanumeric left (e.g. lone ".").
+    if not re.search(r"[0-9A-Za-zÀ-ỹ]", cleaned):
+        return True
     folded = cleaned.casefold().strip(".,!?;:\"'")
+    if not folded:
+        return True
     if folded in _KNOWN_HALLUCINATION_PHRASES:
         return True
     # Prompt-echo / podcast / YouTube outro leaks.
@@ -102,9 +153,68 @@ def is_degenerate_hypothesis(text: str) -> bool:
         return True
     if "richard sherman" in folded:
         return True
+    # Prompt-stem echo (with or without repetition / trailing "Technical terms").
+    if re.fullmatch(
+        r"(it interview\.?\s*)+",
+        folded,
+    ) or re.fullmatch(
+        r"(phỏng vấn it\.?\s*)+",
+        folded,
+    ):
+        return True
+    if re.fullmatch(
+        r"(it interview\.?\s*)*(technical terms:?\.?\s*)+",
+        folded,
+    ):
+        return True
+    if re.fullmatch(
+        r"(phỏng vấn it\.?\s*)*(thuật ngữ kỹ thuật:?\.?\s*)+",
+        folded,
+    ):
+        return True
+    # Whisper sometimes echoes only the keyword priming line.
+    if re.fullmatch(r"keywords:?\s*([a-z0-9.+#/-]+\s*,\s*)*[a-z0-9.+#/-]+\.?", folded):
+        return True
+    # Stem + optional "Technical terms" with little/no real content after.
+    if re.fullmatch(
+        r"it interview\.?\s*(technical terms:?\.?\s*)*.{0,20}",
+        folded,
+    ):
+        return True
+    if re.fullmatch(
+        r"phỏng vấn it\.?\s*(thuật ngữ kỹ thuật:?\.?\s*)*.{0,20}",
+        folded,
+    ):
+        return True
     if folded in _MIC_CHECK_PHRASES:
         return True
     if _MIC_CHECK_RE.match(cleaned):
+        return True
+    # Whisper often wraps non-speech as "*sad music*" / "*applause*".
+    if "*" in text or ("[" in text and "]" in text):
+        # Raw tags before normalize — also catch tag-only / tag-heavy lines.
+        if re.fullmatch(r"[\s*\[\].,!?;:'\"-]*", text.strip()):
+            return True
+    if "sad music" in folded or "loud music" in folded:
+        return True
+    # Common silence / YouTube-cut hallucinations.
+    if "next slide" in folded:
+        return True
+    if "not sure what i" in folded:
+        return True
+    if "all the way to do this is the same thing" in folded:
+        return True
+    if "here we go" in folded:
+        return True
+    if "i can't hear you" in folded or "i can hear you" in folded:
+        return True
+    if re.fullmatch(r"(thank(s| you)[.,!]?\s*){2,}", folded):
+        return True
+    # Near-duplicate sentence repeated 2+ times (classic short-window garbage).
+    if re.search(
+        r"(.{12,}?[.!?])\s+\1",
+        folded,
+    ):
         return True
     # Repeated "Hello? Hello? Hello?" style mic checks
     if re.fullmatch(r"(hello\??\s*){3,}", folded):
@@ -113,15 +223,21 @@ def is_degenerate_hypothesis(text: str) -> bool:
         return True
 
     words = [w for w in re.split(r"\s+", folded) if w]
-    if len(words) >= 2:
-        stems = [re.sub(r"[^\w]+", "", w, flags=re.UNICODE) for w in words]
-        stems = [s for s in stems if s]
-        if stems and len(set(stems)) == 1:
+    tokens = [re.sub(r"[^\w]+", "", w, flags=re.UNICODE) for w in words]
+    tokens = [t for t in tokens if t]
+    if len(tokens) >= 2 and len(set(tokens)) == 1:
+        return True
+    if len(tokens) >= 4:
+        unique = set(tokens)
+        if unique and len(unique) / len(tokens) <= 0.35:
             return True
-    if len(words) >= 4:
-        unique = {re.sub(r"[^\w]+", "", w, flags=re.UNICODE) for w in words}
-        unique.discard("")
-        if unique and len(unique) / len(words) <= 0.35:
+        # Noise beam-search garbage: "KENI, KENI, KENI, JEMI, JEMI"
+        counts = Counter(tokens)
+        top_token, top_count = counts.most_common(1)[0]
+        if top_count >= 3 and top_count / len(tokens) >= 0.35 and len(top_token) <= 8:
+            return True
+        short = [t for t in tokens if len(t) <= 6]
+        if len(short) >= 4 and len(set(short)) / len(short) <= 0.5:
             return True
 
     compact = re.sub(r"\s+", "", folded)
@@ -133,9 +249,9 @@ def is_degenerate_hypothesis(text: str) -> bool:
             ]:
                 if len(compact) >= size * 6:
                     return True
-        counts: dict[str, int] = {}
+        counts_ch: dict[str, int] = {}
         for ch in compact:
-            counts[ch] = counts.get(ch, 0) + 1
-        if max(counts.values()) / len(compact) >= 0.45:
+            counts_ch[ch] = counts_ch.get(ch, 0) + 1
+        if max(counts_ch.values()) / len(compact) >= 0.45:
             return True
     return False
