@@ -171,6 +171,20 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
       voiceId,
     });
 
+    // Final closing turn: lock mic + play goodbye TTS + handshake teardown.
+    if (event.topic === 'closing') {
+      const words = event.questionText.split(/\s+/).filter(Boolean).length;
+      const estimatedTtsDurationMs = Math.max(2500, words * 420);
+      this.realtimeGateway.beginSessionConcluding(
+        event.userId,
+        event.sessionId,
+        event.questionText,
+        estimatedTtsDurationMs + 3000,
+        voiceId,
+      );
+      return;
+    }
+
     this.realtimeGateway.sendSessionQuestion(
       event.userId,
       event.questionText,

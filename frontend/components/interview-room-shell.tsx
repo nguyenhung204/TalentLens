@@ -47,6 +47,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const [needsFullscreen, setNeedsFullscreen] = useState(false);
   const [readyEnabled, setReadyEnabled] = useState(false);
   const [readySent, setReadySent] = useState(false);
+  const [endingBusy, setEndingBusy] = useState(false);
   const gateStartedRef = useRef(false);
   const joinedSentRef = useRef(false);
 
@@ -71,6 +72,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
 
   const isTTSPlaying = useInterviewSessionStore((s) => s.isTTSPlaying);
   const isProcessing = useInterviewSessionStore((s) => s.isProcessing);
+  const isConcluding = useInterviewSessionStore((s) => s.isConcluding);
   const isGreeting = currentQuestion?.topic === 'greeting';
 
   // Enable "I'm ready" when TTS finishes OR after 3s fallback (autoplay blocked / TTS failed).
@@ -242,6 +244,9 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
       setAttemptsRemaining(checkpoint.attempts_remaining);
       resetGuard();
       gateStartedRef.current = false;
+      // Unsuspend TTS as soon as the server accepts resume — before media
+      // prompts — so a failed fullscreen request cannot leave audio latched.
+      resumeIncomingAudio();
       await startMedia();
       await enterFullscreen();
       if (!document.fullscreenElement) {
@@ -251,7 +256,6 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
       }
       await startMic();
       setNeedsFullscreen(false);
-      resumeIncomingAudio();
       setRoomGate('active');
       setInterruptReasons([]);
     } catch {
@@ -260,6 +264,21 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
       setResumeBusy(false);
     }
   }, [sessionId, resetGuard, startMedia, startMic, resumeIncomingAudio]);
+
+  const handleEndInterview = useCallback(async () => {
+    const confirmed = window.confirm(
+      'Leave early? Only answered questions will be scored.',
+    );
+    if (!confirmed) return;
+    setEndingBusy(true);
+    try {
+      await apiFetch(`/interviews/sessions/${sessionId}/end`, { method: 'POST' });
+      showToast('Leaving interview…', 'info');
+    } catch {
+      showToast('Could not leave interview.', 'error');
+      setEndingBusy(false);
+    }
+  }, [sessionId]);
 
   useEffect(() => {
     if (phase === 'completed' && roomGate === 'active') {
@@ -311,7 +330,19 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
             {isGreeting ? '· Welcome' : `· Question ${currentQuestionIndex}`}
           </span>
         </div>
-        <ConnectionStatus status={connectionStatus} />
+        <div className="flex items-center gap-3">
+          {roomGate === 'active' && !endingBusy && !isConcluding && phase !== 'completed' && (
+            <button
+              type="button"
+              disabled={endingBusy}
+              onClick={() => void handleEndInterview()}
+              className="text-xs text-muted/70 underline-offset-2 hover:text-muted hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Leave early
+            </button>
+          )}
+          <ConnectionStatus status={connectionStatus} />
+        </div>
       </div>
 
       {/* Interview center stage */}

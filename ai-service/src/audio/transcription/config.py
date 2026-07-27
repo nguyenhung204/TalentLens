@@ -208,12 +208,14 @@ class StreamConfig:
         default_factory=lambda: _clamp_vad_parameters(dict(_DEFAULT_VAD_PARAMETERS))
     )
     # Lower min window → Whisper sees speech sooner (less endpointing latency).
-    min_transcribe_seconds: float = 1.0
+    min_transcribe_seconds: float = 0.8
     min_speech_seconds: float = 0.7
     # GPU partial cadence (seconds between partials).
-    partial_interval_seconds: float = 2.0
-    # CPU partials: greedy decode makes 2s cadence affordable in realtime.
-    cpu_partial_interval_seconds: float = 2.0
+    partial_interval_seconds: float = 0.9
+    # CPU partials: slightly slower than GPU to stay realtime.
+    cpu_partial_interval_seconds: float = 1.0
+    # Partials only decode the recent tail — full utterance is for is_final only.
+    partial_window_seconds: float = 6.0
     max_utterance_seconds: float = 16.0
     context_keep_seconds: float = 10.0
     # Dual-Timer formula: server 0.9s + client post-final grace 0.2s = 1.1s.
@@ -262,11 +264,12 @@ class StreamConfig:
         return cls(
             vad_filter=_env_bool("STT_VAD_FILTER", "true"),
             vad_parameters=vad_params,
-            cpu_partial_interval_seconds=_env_float("STT_CPU_PARTIAL_INTERVAL", "2"),
-            partial_interval_seconds=_env_float("STT_PARTIAL_INTERVAL", "2"),
+            cpu_partial_interval_seconds=_env_float("STT_CPU_PARTIAL_INTERVAL", "1.0"),
+            partial_interval_seconds=_env_float("STT_PARTIAL_INTERVAL", "0.9"),
+            partial_window_seconds=_env_float("STT_PARTIAL_WINDOW_SECONDS", "6.0"),
             max_utterance_seconds=_env_float("STT_MAX_UTTERANCE_SECONDS", "16"),
             trailing_silence_seconds=_env_float("STT_TRAILING_SILENCE_SECONDS", "0.9"),
-            min_transcribe_seconds=_env_float("STT_MIN_TRANSCRIBE_SECONDS", "1.0"),
+            min_transcribe_seconds=_env_float("STT_MIN_TRANSCRIBE_SECONDS", "0.8"),
             speech_rms=_env_float("STT_SPEECH_RMS", "350"),
             silence_rms=_env_float("STT_SILENCE_RMS", "500"),
             infer_min_rms=_env_float("STT_INFER_MIN_RMS", "400"),

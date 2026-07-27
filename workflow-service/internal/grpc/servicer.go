@@ -52,6 +52,16 @@ func (s *WorkflowServicer) InitiateWorkflow(ctx context.Context, req *pb.Workflo
 
 	workflowID := "interview-" + req.GetSessionId()
 
+	// Cap main questions to the HR-selected bank when present. Otherwise the
+	// workflow defaults to DefaultMaxQuestions (5) and LLM-fills past the bank.
+	maxQuestions := 0
+	if n, err := bgworkflow.CountPrescribedQuestions(ctx, req.GetSessionId()); err == nil && n > 0 {
+		maxQuestions = n
+		log.Printf("Prescribed question count for session %s: %d", req.GetSessionId(), n)
+	} else if err != nil {
+		log.Printf("CountPrescribedQuestions failed for session %s: %v (using default max)", req.GetSessionId(), err)
+	}
+
 	we, err := s.temporalClient.ExecuteWorkflow(ctx,
 		client.StartWorkflowOptions{
 			ID:        workflowID,
@@ -65,6 +75,7 @@ func (s *WorkflowServicer) InitiateWorkflow(ctx context.Context, req *pb.Workflo
 			CVID:               req.GetCvId(),
 			LanguagePreference: req.GetLanguagePreference(),
 			HasCV:              req.GetHasCv(),
+			MaxQuestions:       maxQuestions,
 		},
 	)
 	if err != nil {
@@ -116,9 +127,11 @@ func (s *WorkflowServicer) SubmitAnswer(ctx context.Context, req *pb.AnswerSubmi
 	}, nil
 }
 
-// NotifyCandidateEvent sends a candidate_event signal to the running workflow
-// (event_type: "joined" when the candidate enters the room, "ready" when they
-// confirm they are ready to begin after the greeting).
+// NotifyCandidateEvent sends a candidate/workflow lifecycle signal.
+// event_type:
+// - "joined": candidate entered room
+// - "ready": candidate confirmed greeting gate
+// - "end": force graceful interview conclusion
 func (s *WorkflowServicer) NotifyCandidateEvent(ctx context.Context, req *pb.CandidateEventRequest) (*pb.CandidateEventAck, error) {
 	ctx = tracing.ExtractTraceContextFromGRPC(ctx)
 	ctx, span := tracing.StartSpanWithSessionID(ctx, "WorkflowService.NotifyCandidateEvent", req.GetSessionId())
@@ -131,18 +144,26 @@ func (s *WorkflowServicer) NotifyCandidateEvent(ctx context.Context, req *pb.Can
 		return nil, fmt.Errorf("Temporal unavailable: cannot notify candidate event for session %s", req.GetSessionId())
 	}
 
-	if eventType != "joined" && eventType != "ready" {
-		return nil, fmt.Errorf("invalid candidate event_type %q (expected joined|ready)", eventType)
+	if eventType != "joined" && eventType != "ready" && eventType != "end" {
+		return nil, fmt.Errorf("invalid candidate event_type %q (expected joined|ready|end)", eventType)
 	}
 
 	workflowID := "interview-" + req.GetSessionId()
 
-	err := s.temporalClient.SignalWorkflow(ctx, workflowID, "",
-		bgworkflow.CandidateEventSignalName,
-		bgworkflow.CandidateEventSignal{
-			EventType: eventType,
-		},
-	)
+	var err error
+	if eventType == "end" {
+		err = s.temporalClient.SignalWorkflow(ctx, workflowID, "",
+			bgworkflow.CommandSignalName,
+			bgworkflow.CommandSignal{Command: "end"},
+		)
+	} else {
+		err = s.temporalClient.SignalWorkflow(ctx, workflowID, "",
+			bgworkflow.CandidateEventSignalName,
+			bgworkflow.CandidateEventSignal{
+				EventType: eventType,
+			},
+		)
+	}
 	if err != nil {
 		log.Printf("Failed to signal candidate event on workflow %s: %v", workflowID, err)
 		return nil, fmt.Errorf("signal workflow: %w", err)

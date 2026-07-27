@@ -83,6 +83,15 @@ export class InterviewController {
     return this.interviewService.resumeSession(user.sub, sessionId);
   }
 
+  @Post('sessions/:sessionId/end')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async endSession(
+    @CurrentUser() user: JwtPayload,
+    @Param('sessionId') sessionId: string,
+  ): Promise<void> {
+    await this.interviewService.endSession(user.sub, sessionId);
+  }
+
   @Post('sessions/:sessionId/awaiting-media')
   @HttpCode(HttpStatus.NO_CONTENT)
   async markAwaitingMedia(

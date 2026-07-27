@@ -17,6 +17,8 @@ import {
   NO_SPEECH_SILENCE_MS,
   END_TURN_SILENCE_MS,
   POST_FINAL_GRACE_MS,
+  SHORT_POST_FINAL_GRACE_MS,
+  OPEN_ENDED_POST_FINAL_GRACE_MS,
   MAX_TURN_LISTEN_MS,
   PROCESSING_SAFETY_MS,
 } from '@/lib/interview/timing';
@@ -33,6 +35,8 @@ export {
   NO_SPEECH_SILENCE_MS,
   END_TURN_SILENCE_MS,
   POST_FINAL_GRACE_MS,
+  SHORT_POST_FINAL_GRACE_MS,
+  OPEN_ENDED_POST_FINAL_GRACE_MS,
   MAX_TURN_LISTEN_MS,
   PROCESSING_SAFETY_MS,
   isJunkTranscript,
@@ -43,6 +47,7 @@ export {
 
 /** @deprecated Prefer NO_SPEECH_SILENCE_MS — kept for older imports. */
 export const SILENCE_TIMEOUT_MS = NO_SPEECH_SILENCE_MS;
+const SUBMIT_ABORT_WINDOW_MS = 250;
 
 interface UseInterviewSessionOptions {
   token: string;
@@ -79,6 +84,7 @@ export function useInterviewSession({
   const addFinalTranscript = useInterviewSessionStore((s) => s.addFinalTranscript);
   const setProcessing = useInterviewSessionStore((s) => s.setProcessing);
   const completeSession = useInterviewSessionStore((s) => s.completeSession);
+  const setConcluding = useInterviewSessionStore((s) => s.setConcluding);
   const questions = useInterviewSessionStore((s) => s.questions);
 
   const questionsRef = useRef(questions);
@@ -174,6 +180,16 @@ export function useInterviewSession({
   const processingRetryUsedRef = useRef<string | null>(null);
   const retrySubmitAnswerRef = useRef<() => void>(() => {});
   const armProcessingSafetyRef = useRef<() => void>(() => {});
+  const isConcludingRef = useRef(false);
+  const wasTtsPlayingRef = useRef(false);
+  const pendingCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingCommitRef = useRef<{
+    id: number;
+    turnId: string;
+    text: string;
+  } | null>(null);
+  const pendingCommitSeqRef = useRef(0);
+  const silentEncouragedMainTurnRef = useRef(new Set<string>());
 
   const clearSilenceTimer = useCallback(() => {
     if (silenceTimerRef.current !== null) {
@@ -200,6 +216,14 @@ export function useInterviewSession({
     clearSilenceTimer();
     clearMaxListenTimer();
   }, [clearSilenceTimer, clearMaxListenTimer]);
+
+  const clearPendingCommit = useCallback(() => {
+    if (pendingCommitTimerRef.current !== null) {
+      clearTimeout(pendingCommitTimerRef.current);
+      pendingCommitTimerRef.current = null;
+    }
+    pendingCommitRef.current = null;
+  }, []);
 
   const resetAnswerBuffers = useCallback(() => {
     answerBufferRef.current = '';
@@ -296,10 +320,16 @@ export function useInterviewSession({
     const question = state.currentQuestion;
     if (!question || question.topic === 'greeting') return;
     const main = mainQuestionRef.current ?? question;
+    const mainTurnId = main.questionId;
+    if (silentEncouragedMainTurnRef.current.has(mainTurnId)) {
+      armListenTimersRef.current();
+      return;
+    }
     const turnId = question.questionId;
     if (submittedTurnIdsRef.current.has(turnId)) return;
     if (noAnswerSentForTurnRef.current === turnId) return;
     noAnswerSentForTurnRef.current = turnId;
+    silentEncouragedMainTurnRef.current.add(mainTurnId);
     endpointingPathRef.current = 'no_answer';
     beginProcessing();
     resetAnswerBuffers();
@@ -472,17 +502,28 @@ export function useInterviewSession({
       latestPartialRef.current || latest.partialTranscript,
     );
     if (isSubstantiveAnswer(commitText)) {
-      void submitAnswerFromTranscript(commitText).then((ok) => {
-        // Do not fall through to no_answer on paused-session 400s or while
-        // proctor is latched — that races interrupt and advances ghost turns.
-        if (!ok && !isProcessingRef.current && !proctorPausedRef.current) {
-          emitNoAnswer();
-        }
-      });
+      const turnId = latest.currentQuestion?.questionId;
+      if (!turnId) return;
+      clearPendingCommit();
+      const id = ++pendingCommitSeqRef.current;
+      pendingCommitRef.current = { id, turnId, text: commitText };
+      pendingCommitTimerRef.current = setTimeout(() => {
+        pendingCommitTimerRef.current = null;
+        const pending = pendingCommitRef.current;
+        if (!pending || pending.id !== id || pending.turnId !== turnId) return;
+        pendingCommitRef.current = null;
+        void submitAnswerFromTranscript(pending.text).then((ok) => {
+          // Do not fall through to no_answer on paused-session 400s or while
+          // proctor is latched — that races interrupt and advances ghost turns.
+          if (!ok && !isProcessingRef.current && !proctorPausedRef.current) {
+            emitNoAnswer();
+          }
+        });
+      }, SUBMIT_ABORT_WINDOW_MS);
       return;
     }
     emitNoAnswer();
-  }, [submitAnswerFromTranscript, emitNoAnswer]);
+  }, [submitAnswerFromTranscript, emitNoAnswer, clearPendingCommit]);
 
   const armSilenceTimer = useCallback(() => {
     clearSilenceTimer();
@@ -511,9 +552,18 @@ export function useInterviewSession({
     }, delay);
   }, [clearSilenceTimer, advanceOnListenTimeout]);
 
+  const getPostFinalGraceMs = useCallback((topic?: string): number => {
+    const softTopic =
+      topic === 'encourage' ||
+      topic === 'clarify' ||
+      topic === 'redirect' ||
+      topic === 'acknowledge';
+    return softTopic ? SHORT_POST_FINAL_GRACE_MS : OPEN_ENDED_POST_FINAL_GRACE_MS;
+  }, []);
+
   /**
    * Dual-Timer post-final grace: server already waited ~0.9s before final.
-   * Only wait POST_FINAL_GRACE_MS (0.2s) more → total ~1.1s silence to Thinking.
+   * Client grace is adaptive (short 1.2s / open-ended 1.5s).
    */
   const armPostFinalGrace = useCallback(() => {
     clearSilenceTimer();
@@ -528,12 +578,13 @@ export function useInterviewSession({
     if (submittedTurnIdsRef.current.has(turnId)) return;
     listeningQuestionIdRef.current = turnId;
     endpointingPathRef.current = 'post_final_grace';
+    const delay = getPostFinalGraceMs(question.topic);
     silenceTimerRef.current = setTimeout(() => {
       silenceTimerRef.current = null;
       endpointingPathRef.current = 'post_final_grace';
       advanceOnListenTimeout();
-    }, POST_FINAL_GRACE_MS);
-  }, [clearSilenceTimer, advanceOnListenTimeout]);
+    }, delay);
+  }, [clearSilenceTimer, advanceOnListenTimeout, getPostFinalGraceMs]);
 
   /** Does not reset on partials — guarantees progress even with STT hallucinations. */
   const armMaxListenTimer = useCallback(() => {
@@ -569,6 +620,10 @@ export function useInterviewSession({
   // If an answer was already buffered while TTS/gates blocked commit, use the
   // short post-final grace so we do not sit idle until max-listen / stream death.
   useEffect(() => {
+    if (wasTtsPlayingRef.current && !isTTSPlaying && isConcludingRef.current) {
+      socketEmit('tts:playback_finished', { sessionId });
+    }
+    wasTtsPlayingRef.current = isTTSPlaying;
     if (isTTSPlaying) {
       clearListenTimers();
       endProcessing();
@@ -586,7 +641,15 @@ export function useInterviewSession({
       return;
     }
     armListenTimers();
-  }, [isTTSPlaying, clearListenTimers, armListenTimers, armPostFinalGrace, endProcessing]);
+  }, [
+    isTTSPlaying,
+    clearListenTimers,
+    armListenTimers,
+    armPostFinalGrace,
+    endProcessing,
+    socketEmit,
+    sessionId,
+  ]);
 
   const sendReady = useCallback(() => {
     socketEmit('session:ready', { sessionId });
@@ -645,6 +708,7 @@ export function useInterviewSession({
         data.topic === 'acknowledge';
       if (!soft) {
         mainQuestionRef.current = next;
+        silentEncouragedMainTurnRef.current.clear();
       } else if (data.topic === 'redirect') {
         emitInterviewSlo({
           metric: 'redirect_soft_turn',
@@ -662,6 +726,7 @@ export function useInterviewSession({
       setPartialTranscript('');
       endProcessing();
       clearListenTimers();
+      clearPendingCommit();
 
       // Proctor pause wins: never re-arm TTS/mic from late soft-turns after Esc.
       if (proctorPausedRef.current) {
@@ -693,9 +758,31 @@ export function useInterviewSession({
     };
 
     const handleSessionResumed = () => {
+      isConcludingRef.current = false;
       proctorPausedRef.current = false;
       suppressTtsRef.current = false;
       resumePlayback();
+    };
+
+    const handleSessionConcluding = (_payload: unknown) => {
+      isConcludingRef.current = true;
+      setConcluding(true);
+      proctorPausedRef.current = true;
+      suppressTtsRef.current = false;
+      clearListenTimers();
+      clearPendingCommit();
+      stopRecording();
+      endProcessing();
+      resumePlayback();
+    };
+
+    const handleSessionTerminated = (_payload: unknown) => {
+      isConcludingRef.current = false;
+      setConcluding(false);
+      clearListenTimers();
+      clearPendingCommit();
+      endProcessing();
+      completeSession();
     };
 
     const handlePartialTranscript = (payload: unknown) => {
@@ -722,6 +809,7 @@ export function useInterviewSession({
       const draft = buildCommitText(answerBufferRef.current, text);
       if (isSubstantiveAnswer(text) || isSubstantiveAnswer(draft)) {
         hasSubstantiveSpeechRef.current = true;
+        clearPendingCommit();
         // New speech during grace → cancel commit, keep listening.
         armSilenceTimer();
       }
@@ -760,6 +848,7 @@ export function useInterviewSession({
 
       latestPartialRef.current = '';
       if (isSubstantiveAnswer(text)) {
+        clearPendingCommit();
         answerBufferRef.current = mergeAnswerSegments(answerBufferRef.current, text);
         hasSubstantiveSpeechRef.current = true;
         lastFinalAtRef.current = Date.now();
@@ -810,6 +899,8 @@ export function useInterviewSession({
     socketOn('session:question', handleQuestion);
     socketOn('session:interrupted', handleSessionInterrupted);
     socketOn('session:resumed', handleSessionResumed);
+    socketOn('session:concluding', handleSessionConcluding);
+    socketOn('session:terminated', handleSessionTerminated);
     socketOn('session:processing', handleSessionProcessing);
     socketOn('transcript:partial', handlePartialTranscript);
     socketOn('transcript:final', handleFinalTranscript);
@@ -820,6 +911,8 @@ export function useInterviewSession({
       socketOff('session:question', handleQuestion);
       socketOff('session:interrupted', handleSessionInterrupted);
       socketOff('session:resumed', handleSessionResumed);
+      socketOff('session:concluding', handleSessionConcluding);
+      socketOff('session:terminated', handleSessionTerminated);
       socketOff('session:processing', handleSessionProcessing);
       socketOff('transcript:partial', handlePartialTranscript);
       socketOff('transcript:final', handleFinalTranscript);
@@ -829,6 +922,7 @@ export function useInterviewSession({
       // identities change; wiping Dual-Timer mid-grace caused the AI freeze
       // after transcript:final (no POST / RouteNextTurn).
       clearProcessingSafetyTimer();
+      clearPendingCommit();
     };
   }, [
     socketOn,
@@ -841,6 +935,8 @@ export function useInterviewSession({
     suspendPlayback,
     resumePlayback,
     completeSession,
+    setConcluding,
+    stopRecording,
     clearProcessingSafetyTimer,
     armListenTimers,
     armSilenceTimer,
@@ -848,6 +944,7 @@ export function useInterviewSession({
     endProcessing,
     resetAnswerBuffers,
     syncDraftTranscript,
+    clearPendingCommit,
   ]);
 
   // Session teardown only — never clear Dual-Timer on socket rebind.
@@ -855,8 +952,9 @@ export function useInterviewSession({
     return () => {
       clearListenTimers();
       clearProcessingSafetyTimer();
+      clearPendingCommit();
     };
-  }, [clearListenTimers, clearProcessingSafetyTimer]);
+  }, [clearListenTimers, clearProcessingSafetyTimer, clearPendingCommit]);
 
   const pauseIncomingAudio = useCallback(() => {
     proctorPausedRef.current = true;

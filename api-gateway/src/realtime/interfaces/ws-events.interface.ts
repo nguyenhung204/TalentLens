@@ -47,6 +47,17 @@ export interface SessionProcessingPayload {
   sessionId: string;
 }
 
+export interface SessionConcludingPayload {
+  sessionId: string;
+  message: string;
+  fallbackTtlMs: number;
+}
+
+export interface SessionTerminatedPayload {
+  sessionId: string;
+  reason: 'handshake' | 'timeout' | 'system';
+}
+
 export interface AuthenticatedSocket {
   id: string;
   userId: string;
