@@ -45,6 +45,7 @@ describe('RealtimeGateway', () => {
 
   const mockInterviewService = {
     getSession: jest.fn().mockResolvedValue({ language_preference: 'vi' }),
+    getSttHotwordsForSession: jest.fn().mockResolvedValue([]),
   };
 
   const createMockSocket = (overrides: Partial<Socket> = {}): Socket => {
@@ -236,6 +237,7 @@ describe('RealtimeGateway', () => {
         audioData,
         expect.any(Object),
         false,
+        undefined,
         undefined,
       );
     });

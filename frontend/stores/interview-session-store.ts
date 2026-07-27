@@ -15,6 +15,8 @@ export interface InterviewSessionStore {
   isTTSPlaying: boolean;
   /** True after silence-gated commit until first TTS chunk / next question / fail. */
   isProcessing: boolean;
+  /** True while final closing TTS handshake is in progress. */
+  isConcluding: boolean;
 
   // Questions & Evaluation
   currentQuestion: SessionQuestion | null;
@@ -38,6 +40,7 @@ export interface InterviewSessionStore {
   setRecording: (recording: boolean) => void;
   setTTSPlaying: (playing: boolean) => void;
   setProcessing: (processing: boolean) => void;
+  setConcluding: (concluding: boolean) => void;
   completeSession: () => void;
   reset: () => void;
 }
@@ -55,6 +58,7 @@ const initialState = {
   isRecording: false,
   isTTSPlaying: false,
   isProcessing: false,
+  isConcluding: false,
 
   // Questions & Evaluation
   currentQuestion: null,
@@ -121,7 +125,9 @@ export const useInterviewSessionStore = create<InterviewSessionStore>((set) => (
 
   setProcessing: (processing) => set({ isProcessing: processing }),
 
-  completeSession: () => set({ phase: 'completed' }),
+  setConcluding: (concluding) => set({ isConcluding: concluding }),
+
+  completeSession: () => set({ phase: 'completed', isConcluding: false }),
 
   reset: () => set({ ...initialState, evaluations: new Map<string, SessionEvaluation>() }),
 }));

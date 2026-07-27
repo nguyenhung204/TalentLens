@@ -6,12 +6,16 @@ import {
 } from '@/lib/interview-slo';
 import {
   END_TURN_SILENCE_MS,
-  POST_FINAL_GRACE_MS,
+  OPEN_ENDED_POST_FINAL_GRACE_MS,
+  SHORT_POST_FINAL_GRACE_MS,
 } from '@/hooks/use-interview-session';
 
 describe('interview SLO helpers', () => {
-  it('keeps Dual-Timer identity: 900 + 200 = 1100', () => {
-    expect(SERVER_TRAILING_SILENCE_MS + POST_FINAL_GRACE_MS).toBe(END_TURN_SILENCE_MS);
+  it('keeps adaptive Dual-Timer ceilings consistent', () => {
+    expect(SERVER_TRAILING_SILENCE_MS + OPEN_ENDED_POST_FINAL_GRACE_MS).toBe(
+      END_TURN_SILENCE_MS,
+    );
+    expect(SHORT_POST_FINAL_GRACE_MS).toBeLessThan(OPEN_ENDED_POST_FINAL_GRACE_MS);
   });
 
   it('computes p50 for endpointing samples', () => {

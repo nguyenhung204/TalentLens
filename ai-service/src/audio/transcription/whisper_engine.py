@@ -20,16 +20,18 @@ from .energy import SpeechEnergyAnalyzer
 from .format import detect_audio_format
 from .hypothesis import is_degenerate_hypothesis, normalize_hypothesis
 from .model_loader import WhisperModelLoader
+from .silero_vad_onnx import SileroVadOnnx, vad_from_config
 from .types import TranscriptionEngine, TranscriptionSegment
 
 logger = logging.getLogger(__name__)
 
 
 class WhisperTranscriptionEngine(TranscriptionEngine):
-    """Streaming transcription backed by faster-whisper/CT2.
+    """Streaming transcription backed by whisper.cpp (pywhispercpp).
 
     Accepts raw PCM or browser MediaRecorder WebM/Ogg. Segmentation is
     utterance-based: partials on a cadence (GPU), commit on trailing silence.
+    Decode-time VAD uses Silero ONNX; Dual-Timer RMS remains the turn-taking brain.
     """
 
     def __init__(
@@ -72,6 +74,11 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
         self._cached_initial_prompt: str | None = None
         self._pending_container_bytes = bytearray()
         self._load_lock = threading.Lock()
+        self._vad: SileroVadOnnx | None = (
+            vad_from_config(self._config.vad_parameters)
+            if self._config.vad_filter
+            else None
+        )
 
     def ensure_loaded(self) -> None:
         if self._loaded:
@@ -132,10 +139,15 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
         engine._hotwords = list(self._hotwords)
         engine._cached_initial_prompt = None
         engine._pending_container_bytes = bytearray()
+        # Per-stream VAD state; shared C-model + _infer_lock stay on parent copy.
+        if self._config.vad_filter:
+            engine._vad = vad_from_config(self._config.vad_parameters)
+        else:
+            engine._vad = None
         return engine
 
     def _try_load_model(self) -> None:
-        """Load faster-whisper (patched by unit tests)."""
+        """Load whisper.cpp via pywhispercpp (patched by unit tests)."""
         self._loader.model_name = self._model_name
         self._loader.device = self._device
         self._loader.compute_type = self._compute_type
@@ -147,7 +159,7 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
         self._compute_type = self._loader.compute_type
 
     def _instantiate_whisper(self, model_name: str) -> Any:
-        """Construct WhisperModel (used by unit tests)."""
+        """Construct whisper.cpp backend (used by unit tests)."""
         self._loader.device = self._device
         self._loader.compute_type = self._compute_type
         return self._loader.instantiate(model_name)
@@ -252,6 +264,11 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
                         self._pending_container_bytes.clear()
                 self._decoder.feed(audio_data)
                 new_pcm = self._decoder.poll()
+            elif self._format in ("webm", "ogg"):
+                # Model not loaded yet — retain container bytes so finalize can
+                # acknowledge that audio arrived (empty transcript, not silence).
+                self._pending_container_bytes.extend(audio_data)
+                new_pcm = b""
             elif self._format == "pcm":
                 new_pcm = audio_data
             else:
@@ -265,7 +282,11 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
 
     def finalize(self) -> list[TranscriptionSegment]:
         self.ensure_loaded()
-        had_audio = bool(self._audio_buffer) or self._decoder is not None
+        had_audio = (
+            bool(self._audio_buffer)
+            or self._decoder is not None
+            or bool(self._pending_container_bytes)
+        )
         if self._decoder is not None:
             self._audio_buffer.extend(self._decoder.poll(force=True))
             self._decoder.close()
@@ -378,7 +399,14 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
 
         self._bytes_since_transcribe = 0
         self._last_transcribe_time = now
-        hypothesis = self._run_whisper(pcm, is_final=utterance_ended)
+        # Partials: sliding window only (keeps GPU latency ~constant as speech grows).
+        # Finals: full utterance body for accurate commit.
+        infer_pcm = pcm
+        if not utterance_ended:
+            window_bytes = int(cfg.partial_window_seconds * bytes_per_second)
+            if window_bytes > 0 and len(infer_pcm) > window_bytes:
+                infer_pcm = infer_pcm[-window_bytes:]
+        hypothesis = self._run_whisper(infer_pcm, is_final=utterance_ended)
         if utterance_ended:
             if hypothesis:
                 self._append_deduplicated(hypothesis)
@@ -418,14 +446,18 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
         self, language: str | None, *, is_final: bool = False
     ) -> dict[str, Any]:
         cfg = self._config
-        beam = cfg.beam_size if is_final else cfg.partial_beam_size
+        # Partials must stay greedy (beam=1). Beam search on noise windows is
+        # what causes 5–6s GPU spikes ("TEN I KENI…") before EOS.
+        beam = max(1, int(cfg.beam_size)) if is_final else 1
         kwargs: dict[str, Any] = {
             "language": language,
-            "beam_size": max(1, int(beam)),
+            "beam_size": beam,
             "vad_filter": cfg.vad_filter,
+            # Never condition on prior decode text — stops hallucination loops.
             "condition_on_previous_text": False,
             "compression_ratio_threshold": cfg.compression_ratio_threshold,
             "no_speech_threshold": cfg.no_speech_threshold,
+            "entropy_threshold": cfg.entropy_threshold,
             "log_prob_threshold": cfg.logprob_threshold,
             "temperature": 0.0,
             # Stable static stem + ≤5 hotwords — never full question text.
@@ -444,9 +476,67 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
             usable = len(pcm_data) - (len(pcm_data) % self._bytes_per_sample)
             min_bytes = int(cfg.min_transcribe_seconds * cfg.bytes_per_second)
             if usable < min_bytes:
+                logger.debug(
+                    "Whisper skip: trimmed audio %.2fs < min_transcribe %.2fs",
+                    usable / cfg.bytes_per_second,
+                    cfg.min_transcribe_seconds,
+                )
                 return ""
+
+            # Gate 1 — RMS hard floor (ambient / near-silence never reaches GPU).
+            window_rms = self._energy.rms(pcm_data[:usable])
+            if window_rms < cfg.infer_min_rms:
+                logger.info(
+                    "Infer skip: RMS=%.0f < %.0f (%.1fs is_final=%s)",
+                    window_rms,
+                    cfg.infer_min_rms,
+                    usable / cfg.bytes_per_second,
+                    is_final,
+                )
+                return ""
+
             audio_array = np.frombuffer(pcm_data[:usable], dtype=np.int16)
             audio_input = audio_array.astype(np.float32) / 32768.0
+
+            # Gate 2 — Silero: require real speech regions + max_prob floor.
+            if cfg.vad_filter and self._vad is not None:
+                self._vad.reset_state()
+                trimmed = self._vad.trim_speech(audio_input)
+                max_prob = float(getattr(self._vad, "last_max_prob", 0.0) or 0.0)
+                min_speech_samples = int(cfg.min_speech_seconds * cfg.sample_rate)
+                if trimmed.size == 0 or max_prob < cfg.infer_min_vad_prob:
+                    logger.info(
+                        "Infer skip: Silero max_prob=%.3f < %.2f or empty trim "
+                        "(%.1fs is_final=%s)",
+                        max_prob,
+                        cfg.infer_min_vad_prob,
+                        audio_input.size / cfg.sample_rate,
+                        is_final,
+                    )
+                    return ""
+                if trimmed.size >= min_speech_samples:
+                    audio_input = trimmed
+                    # Re-check RMS on the speech-only slice (int16 scale).
+                    speech_i16 = (np.clip(audio_input, -1.0, 1.0) * 32767.0).astype(
+                        np.int16
+                    )
+                    speech_rms = self._energy.rms(speech_i16.tobytes())
+                    if speech_rms < cfg.infer_min_rms:
+                        logger.info(
+                            "Infer skip: speech-slice RMS=%.0f < %.0f (is_final=%s)",
+                            speech_rms,
+                            cfg.infer_min_rms,
+                            is_final,
+                        )
+                        return ""
+
+            logger.info(
+                "whisper.cpp infer start (%.1fs audio is_final=%s device=%s rms=%.0f)",
+                audio_input.size / cfg.sample_rate,
+                is_final,
+                self._device,
+                window_rms,
+            )
 
             # Decode uses only the *locked* language: None until auto-detected
             # (or set eagerly when STT_FORCE_LANGUAGE=true). The session hint is
@@ -460,22 +550,33 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
             segment_list = list(segments)
 
             if language is None:
-                self._locked_language = self._resolve_supported_language(info)
                 whisper_language = getattr(info, "language", None)
-                # Rebuild the conditioning prompt with the detected language stem
-                # (it was cached from the session-language prior).
-                self._cached_initial_prompt = None
-                if self._locked_language is not None:
+                whisper_prob = float(
+                    getattr(info, "language_probability", 0.0) or 0.0
+                )
+                resolved = self._resolve_supported_language(info)
+                # Low-confidence lock (e.g. 0.49) permanently forces the wrong
+                # language and garbles the rest of the session — wait for a
+                # clearer signal before locking.
+                if resolved is not None and whisper_prob >= 0.65:
+                    self._locked_language = resolved
+                    self._cached_initial_prompt = None
                     logger.info(
                         "Transcription language locked to '%s' "
                         "(whisper detected '%s' with probability %.2f)",
                         self._locked_language,
                         whisper_language,
-                        getattr(info, "language_probability", 0.0) or 0.0,
+                        whisper_prob,
+                    )
+                elif resolved is not None:
+                    logger.info(
+                        "Deferring language lock (detected '%s' prob=%.2f < 0.65)",
+                        whisper_language,
+                        whisper_prob,
                     )
                 if (
-                    whisper_language != self._locked_language
-                    and self._locked_language is not None
+                    self._locked_language is not None
+                    and whisper_language != self._locked_language
                     and segment_list
                 ):
                     segments, info = self._model.transcribe(  # type: ignore[union-attr]
@@ -544,9 +645,11 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
                     audio_s,
                     "; ".join(rejected_dbg[:4]) or "(empty texts)",
                 )
+            if is_final and self._vad is not None:
+                self._vad.reset_state()
             return result
         except Exception as exc:
-            logger.error("faster-whisper transcription error: %s", exc)
+            logger.error("whisper.cpp transcription error: %s", exc)
             return ""
 
     def _append_deduplicated(self, text: str) -> None:
@@ -600,6 +703,8 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
         # Keep hotwords across reset within the same stream engine copy;
         # create_stream_engine starts clean. Shared parent may retain catalog.
         self._cached_initial_prompt = None
+        if self._vad is not None:
+            self._vad.reset_state()
 
     def reset(self) -> None:
         self._reset_stream_state()

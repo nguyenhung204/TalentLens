@@ -498,6 +498,9 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 			)
 
 			switch action {
+			case "wait":
+				// Keep listening on the same question after one silent encourage.
+				return
 			case "encourage":
 				state.EncourageCount++
 				state.ConsecutiveRedirects = 0
@@ -566,6 +569,16 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 				state.ConsecutiveRedirects = 0
 
 				if state.QuestionIndex >= state.MaxQuestions {
+					closing := closingSpoken(state.LanguagePreference)
+					_ = workflow.ExecuteActivity(emitQCtx, EmitQuestionGeneratedActivityName, EmitQuestionGeneratedInput{
+						SessionID:          state.SessionID,
+						UserID:             state.UserID,
+						QuestionID:         fmt.Sprintf("%s-closing", signal.QuestionID),
+						QuestionText:       closing,
+						Topic:              "closing",
+						CurrentSubPhase:    state.CurrentSubPhase,
+						LanguagePreference: state.LanguagePreference,
+					}).Get(ctx, nil)
 					questioningDone = true
 					return
 				}
@@ -742,19 +755,30 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 	state.CurrentPhase = PhaseEvaluation
 	logger.Info("Batch evaluating answers", "sessionId", state.SessionID, "count", len(state.PendingAnswers))
 
+	type evalSlot struct {
+		pending PendingAnswer
+		future  workflow.Future
+	}
+	slots := make([]evalSlot, 0, len(state.PendingAnswers))
 	for _, pending := range state.PendingAnswers {
-		var evaluation EvaluationRecord
-		evalErr := workflow.ExecuteActivity(evalCtx, EvaluateAnswerActivityName, EvaluateAnswerInput{
-			SessionID:          state.SessionID,
-			QuestionID:         pending.QuestionID,
-			QuestionText:       pending.QuestionText,
-			AnswerText:         pending.AnswerText,
-			JDID:               state.JDID,
-			LanguagePreference: state.LanguagePreference,
-		}).Get(ctx, &evaluation)
+		slots = append(slots, evalSlot{
+			pending: pending,
+			future: workflow.ExecuteActivity(evalCtx, EvaluateAnswerActivityName, EvaluateAnswerInput{
+				SessionID:          state.SessionID,
+				QuestionID:         pending.QuestionID,
+				QuestionText:       pending.QuestionText,
+				AnswerText:         pending.AnswerText,
+				JDID:               state.JDID,
+				LanguagePreference: state.LanguagePreference,
+			}),
+		})
+	}
 
+	for _, slot := range slots {
+		var evaluation EvaluationRecord
+		evalErr := slot.future.Get(ctx, &evaluation)
 		if evalErr != nil {
-			logger.Error("Batch evaluation failed", "error", evalErr, "questionId", pending.QuestionID)
+			logger.Error("Batch evaluation failed", "error", evalErr, "questionId", slot.pending.QuestionID)
 			result, _ := handleActivityFailure(ctx, evalCtx, state, "evaluation", "EvaluateAnswer", evalErr)
 			state.CurrentPhase = PhaseError
 			state.ErrorMessage = result.ErrorMessage
@@ -770,8 +794,8 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 			}, nil
 		}
 
-		evaluation.QuestionID = pending.QuestionID
-		evaluation.AnswerText = pending.AnswerText
+		evaluation.QuestionID = slot.pending.QuestionID
+		evaluation.AnswerText = slot.pending.AnswerText
 		state.Evaluations = append(state.Evaluations, evaluation)
 	}
 

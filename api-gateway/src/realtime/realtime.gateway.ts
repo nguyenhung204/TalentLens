@@ -23,6 +23,8 @@ import {
   SessionInterruptedPayload,
   SessionResumedPayload,
   SessionProcessingPayload,
+  SessionConcludingPayload,
+  SessionTerminatedPayload,
 } from './interfaces';
 import { AudioFlowController, FlowState } from './audio-flow-controller';
 import { AudioStreamManager, AudioStreamCallbacks } from './audio-stream-manager';
@@ -61,6 +63,11 @@ export class RealtimeGateway
    * here stops the "keeps talking after Esc" path at the source).
    */
   private readonly ttsSuspendedSessions = new Set<string>();
+  private readonly concludingSessions = new Map<
+    string,
+    { userId: string; timer: ReturnType<typeof setTimeout> }
+  >();
+  private readonly noAnswerIndexBySession = new Map<string, number>();
 
   constructor(
     private readonly jwtService: JwtService,
@@ -124,6 +131,12 @@ export class RealtimeGateway
     // Dispose flow controller for this session if it exists
     const sessionId = client.data?.sessionId;
     if (sessionId) {
+      this.noAnswerIndexBySession.delete(sessionId);
+      const pending = this.concludingSessions.get(sessionId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        this.concludingSessions.delete(sessionId);
+      }
       const controller = this.flowControllers.get(sessionId);
       if (controller) {
         controller.dispose();
@@ -282,7 +295,21 @@ export class RealtimeGateway
   sendSessionComplete(userId: string, sessionId: string): void {
     this.lastQuestionBySession.delete(sessionId);
     this.ttsSuspendedSessions.delete(sessionId);
+    this.noAnswerIndexBySession.delete(sessionId);
+    const pending = this.concludingSessions.get(sessionId);
+    if (pending) {
+      clearTimeout(pending.timer);
+      this.concludingSessions.delete(sessionId);
+    }
     this.server.to(`user:${userId}`).emit('session:complete', { sessionId });
+  }
+
+  sendSessionConcluding(userId: string, payload: SessionConcludingPayload): void {
+    this.server.to(`user:${userId}`).emit('session:concluding', payload);
+  }
+
+  sendSessionTerminated(userId: string, payload: SessionTerminatedPayload): void {
+    this.server.to(`user:${userId}`).emit('session:terminated', payload);
   }
 
   /**
@@ -467,6 +494,20 @@ export class RealtimeGateway
     }
 
     const questionId = data?.questionId;
+    const questionIndex = Number.isFinite(data?.questionIndex)
+      ? Number(data?.questionIndex)
+      : null;
+    if (questionIndex != null) {
+      const last = this.noAnswerIndexBySession.get(sessionId);
+      if (last === questionIndex) {
+        this.logger.debug(
+          `Ignoring repeated no_answer for session ${sessionId} question_index ${questionIndex}`,
+        );
+        return;
+      }
+      this.noAnswerIndexBySession.set(sessionId, questionIndex);
+    }
+
     if (!questionId) {
       throw new WsException('questionId required');
     }
@@ -475,6 +516,19 @@ export class RealtimeGateway
       const session = await this.interviewService.getSession(sessionId);
       if (session.user_id !== userId) {
         throw new WsException('Forbidden');
+      }
+      // Ignore no_answer while paused/forfeited — client may race interrupt.
+      if (
+        session.status === 'paused' ||
+        session.status === 'forfeited' ||
+        session.status === 'completed' ||
+        session.status === 'awaiting_media' ||
+        session.status === 'evaluating'
+      ) {
+        this.logger.debug(
+          `Ignoring no_answer for session ${sessionId} (status=${session.status})`,
+        );
+        return;
       }
 
       await this.grpcClientService.callSubmitAnswer({
@@ -496,6 +550,17 @@ export class RealtimeGateway
         }`,
       );
     }
+  }
+
+  @SubscribeMessage('tts:playback_finished')
+  handleTtsPlaybackFinished(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { sessionId?: string },
+  ): void {
+    const userId = client.data?.userId as string | undefined;
+    const sessionId = (data?.sessionId ?? client.data?.sessionId) as string | undefined;
+    if (!userId || !sessionId) return;
+    this.finalizeConcludingSession(sessionId, 'handshake');
   }
 
   /**
@@ -662,6 +727,44 @@ export class RealtimeGateway
         this.sendStreamStatus(userId, 'connected');
       },
     });
+  }
+
+  beginSessionConcluding(
+    userId: string,
+    sessionId: string,
+    message: string,
+    fallbackTtlMs: number,
+    voiceId = 'en',
+  ): void {
+    const existing = this.concludingSessions.get(sessionId);
+    if (existing) {
+      clearTimeout(existing.timer);
+      this.concludingSessions.delete(sessionId);
+    }
+    const boundedTtl = Math.max(4000, fallbackTtlMs);
+    this.sendSessionConcluding(userId, {
+      sessionId,
+      message,
+      fallbackTtlMs: boundedTtl,
+    });
+    this.requestTTS(userId, sessionId, message, voiceId);
+    const timer = setTimeout(() => {
+      this.finalizeConcludingSession(sessionId, 'timeout');
+    }, boundedTtl);
+    this.concludingSessions.set(sessionId, { userId, timer });
+  }
+
+  private finalizeConcludingSession(
+    sessionId: string,
+    reason: 'handshake' | 'timeout' | 'system',
+  ): void {
+    const pending = this.concludingSessions.get(sessionId);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.concludingSessions.delete(sessionId);
+    this.noAnswerIndexBySession.delete(sessionId);
+    this.audioStreamManager.endStream(sessionId);
+    this.sendSessionTerminated(pending.userId, { sessionId, reason });
   }
 
   /**

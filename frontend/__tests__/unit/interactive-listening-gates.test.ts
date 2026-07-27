@@ -7,6 +7,8 @@ import {
   NO_SPEECH_SILENCE_MS,
   END_TURN_SILENCE_MS,
   POST_FINAL_GRACE_MS,
+  SHORT_POST_FINAL_GRACE_MS,
+  OPEN_ENDED_POST_FINAL_GRACE_MS,
   MAX_TURN_LISTEN_MS,
 } from '@/hooks/use-interview-session';
 
@@ -26,6 +28,13 @@ describe('interactive interview transcript gates', () => {
         "I'd like to thank you for your support, and thank you for your support.",
       ),
     ).toBe(true);
+    expect(isJunkTranscript('IT interview.')).toBe(true);
+    expect(isJunkTranscript('IT interview. IT interview.')).toBe(true);
+    expect(isJunkTranscript('IT interview. Technical terms:')).toBe(true);
+    expect(isJunkTranscript('Technical terms:')).toBe(true);
+    expect(isJunkTranscript('Phỏng vấn IT.')).toBe(true);
+    expect(isJunkTranscript('Phỏng vấn IT. Thuật ngữ kỹ thuật:')).toBe(true);
+    expect(isJunkTranscript('Keywords: Docker, Kubernetes.')).toBe(true);
   });
 
   it('accepts real answers at the 4-word / 25-char floor', () => {
@@ -58,9 +67,11 @@ describe('interactive interview transcript gates', () => {
   });
 
   it('exposes dual-timer and hard-cap constants', () => {
-    expect(NO_SPEECH_SILENCE_MS).toBe(10_000);
-    expect(END_TURN_SILENCE_MS).toBe(1_100);
-    expect(POST_FINAL_GRACE_MS).toBe(200);
+    expect(NO_SPEECH_SILENCE_MS).toBe(15_000);
+    expect(END_TURN_SILENCE_MS).toBe(2_400);
+    expect(POST_FINAL_GRACE_MS).toBe(1_200);
+    expect(SHORT_POST_FINAL_GRACE_MS).toBe(1_200);
+    expect(OPEN_ENDED_POST_FINAL_GRACE_MS).toBe(1_500);
     expect(MAX_TURN_LISTEN_MS).toBe(180_000);
   });
 });

@@ -134,29 +134,28 @@ func (a *InterviewActivities) GenerateQuestion(ctx context.Context, input Genera
 		IsGreeting:         input.IsGreeting,
 	}
 
-	// Soft-hydrate from Postgres when caller only passed IDs
-	if req.JobDescriptionText == "" || (!input.IsGreeting && input.HasCV && req.CvData == nil) {
-		hydrated, herr := HydrateSessionContext(ctx, input.JDID, input.CVID, input.SessionID, input.QuestionIndex)
-		if herr == nil && hydrated != nil {
-			if req.JobDescriptionText == "" {
-				req.JobDescriptionText = hydrated.JobDescriptionText
-			}
-			if len(req.Competencies) == 0 {
-				req.Competencies = hydrated.Competencies
-			}
-			if !input.IsGreeting && req.CvData == nil {
-				req.CvData = parseCVDataJSON(hydrated.CvDataJSON)
-			}
-			// HR-prescribed question: return directly without LLM generate (never for greeting)
-			if !input.IsGreeting && hydrated.QuestionText != "" {
-				span.SetStatus(codes.Ok, "hr-question-bank")
-				return &QuestionRecord{
-					QuestionID:      fmt.Sprintf("hr-q-%d", input.QuestionIndex),
-					QuestionText:    hydrated.QuestionText,
-					Topic:           hydrated.QuestionSource,
-					DifficultyLevel: "medium",
-				}, nil
-			}
+	// Always soft-hydrate from Postgres so HR-prescribed campaign/invite
+	// questions are used even when JD/CV text was already supplied.
+	hydrated, herr := HydrateSessionContext(ctx, input.JDID, input.CVID, input.SessionID, input.QuestionIndex)
+	if herr == nil && hydrated != nil {
+		if req.JobDescriptionText == "" {
+			req.JobDescriptionText = hydrated.JobDescriptionText
+		}
+		if len(req.Competencies) == 0 {
+			req.Competencies = hydrated.Competencies
+		}
+		if !input.IsGreeting && req.CvData == nil {
+			req.CvData = parseCVDataJSON(hydrated.CvDataJSON)
+		}
+		// HR-prescribed question: return directly without LLM generate (never for greeting)
+		if !input.IsGreeting && hydrated.QuestionText != "" {
+			span.SetStatus(codes.Ok, "hr-question-bank")
+			return &QuestionRecord{
+				QuestionID:      fmt.Sprintf("hr-q-%d", input.QuestionIndex),
+				QuestionText:    hydrated.QuestionText,
+				Topic:           hydrated.QuestionSource,
+				DifficultyLevel: "medium",
+			}, nil
 		}
 	}
 
@@ -187,7 +186,7 @@ func (a *InterviewActivities) GenerateQuestion(ctx context.Context, input Genera
 	}, nil
 }
 
-// RouteNextTurn calls the AI Service to decide encourage | clarify | next.
+// RouteNextTurn calls the AI Service to decide encourage | clarify | redirect | next.
 // Pure I/O: does not mutate workflow state or counters.
 func (a *InterviewActivities) RouteNextTurn(ctx context.Context, input RouteNextTurnInput) (*RouteNextTurnResult, error) {
 	ctx, span := tracing.StartActivitySpan(ctx, "workflow.activity.route_next_turn", input.SessionID)
@@ -255,6 +254,15 @@ func (a *InterviewActivities) RouteNextTurn(ctx context.Context, input RouteNext
 		}, nil
 	}
 
+	// Silent guard: allow one encourage, then hold and keep listening.
+	if strings.TrimSpace(input.AnswerText) == "" && input.EncourageCount >= 1 {
+		return &RouteNextTurnResult{
+			Action:     "wait",
+			SpokenText: "",
+			Reason:     "silent_wait_after_encourage",
+		}, nil
+	}
+
 	resp, err := retryGRPCCall(ctx, span, "RouteNextTurn", func(callCtx context.Context) (*pb.RouteNextTurnResponse, error) {
 		return a.aiClient.RouteNextTurn(callCtx, req)
 	})
@@ -272,7 +280,7 @@ func (a *InterviewActivities) RouteNextTurn(ctx context.Context, input RouteNext
 
 	action := strings.ToLower(strings.TrimSpace(resp.GetAction()))
 	spoken := strings.TrimSpace(resp.GetSpokenText())
-	if action != "encourage" && action != "clarify" && action != "redirect" && action != "next" {
+	if action != "encourage" && action != "clarify" && action != "redirect" && action != "next" && action != "wait" {
 		action = "next"
 	}
 	if spoken == "" {
@@ -308,6 +316,13 @@ func redirectBarrierSpoken(lang string) string {
 		return "Những nội dung đó chúng ta có thể trao đổi sau với HR. Bây giờ hãy chuyển sang câu hỏi tiếp theo."
 	}
 	return "We can discuss those details later with HR. Let's move on to the next question."
+}
+
+func closingSpoken(lang string) string {
+	if lang == "vi" {
+		return "Cảm ơn bạn đã tham gia buổi phỏng vấn hôm nay. Chúng tôi đã thu thập đủ thông tin cần thiết. Đội ngũ HR sẽ xem xét kết quả và liên hệ sớm. Chúc bạn một ngày tốt lành!"
+	}
+	return "Thank you for your detailed answers today. We have gathered all the information needed for this technical round. Our HR team will review your results and contact you soon. Have a great day!"
 }
 
 // EvaluateAnswer is a Temporal activity that calls the AI Service via gRPC to
