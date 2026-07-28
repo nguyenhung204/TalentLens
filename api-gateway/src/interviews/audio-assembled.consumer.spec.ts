@@ -176,11 +176,13 @@ describe('AudioAssembledConsumer', () => {
       );
     });
 
-    it('should skip non-UUID, non-numeric questionId without querying or throwing', async () => {
+    it('should skip non-UUID, non-numeric questionId after unanswered fallback misses', async () => {
+      mockPool.query.mockResolvedValueOnce({ rowCount: 0 });
+
       const event = {
         event_id: 'evt-poison',
         sessionId: 'session-3',
-        questionId: 'q-1', // synthetic ai-service label — poison message
+        questionId: 'q-1', // synthetic legacy label — no index match
         minioPath: 's3://bucket/audio/poison.wav',
         durationMs: 1000,
       };
@@ -190,7 +192,11 @@ describe('AudioAssembledConsumer', () => {
         (consumer as any).handleMessage(payload),
       ).resolves.toBeUndefined();
 
-      expect(mockPool.query).not.toHaveBeenCalled();
+      expect(mockPool.query).toHaveBeenCalledTimes(1);
+      expect(mockPool.query).toHaveBeenCalledWith(
+        expect.stringContaining('answer_audio_path IS NULL'),
+        [event.minioPath, event.sessionId],
+      );
       // Still marked processed so the message is never re-delivered
       expect(mockIdempotentService.markAsProcessed).toHaveBeenCalledWith(
         'evt-poison',
@@ -199,7 +205,9 @@ describe('AudioAssembledConsumer', () => {
     });
 
     it('should not throw when a UUID questionId matches no rows', async () => {
-      mockPool.query.mockResolvedValue({ rowCount: 0 });
+      mockPool.query
+        .mockResolvedValueOnce({ rowCount: 0 })
+        .mockResolvedValueOnce({ rowCount: 0 });
 
       const event = {
         event_id: 'evt-nomatch',
@@ -214,8 +222,36 @@ describe('AudioAssembledConsumer', () => {
         (consumer as any).handleMessage(payload),
       ).resolves.toBeUndefined();
 
+      expect(mockPool.query).toHaveBeenCalledTimes(2);
       expect(mockIdempotentService.markAsProcessed).toHaveBeenCalledWith(
         'evt-nomatch',
+        'audio.assembled',
+      );
+    });
+
+    it('should attach to earliest unanswered QA when index match misses', async () => {
+      mockPool.query
+        .mockResolvedValueOnce({ rowCount: 0 })
+        .mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'qa-fallback' }] });
+
+      const event = {
+        event_id: 'evt-fallback',
+        sessionId: 'session-pause',
+        questionId: '1',
+        minioPath: 's3://bucket/audio/pause.wav',
+        durationMs: 3000,
+      };
+
+      const payload = createPayload(event);
+      await (consumer as any).handleMessage(payload);
+
+      expect(mockPool.query).toHaveBeenCalledTimes(2);
+      expect(mockPool.query).toHaveBeenLastCalledWith(
+        expect.stringContaining('answer_audio_path IS NULL'),
+        [event.minioPath, event.sessionId],
+      );
+      expect(mockIdempotentService.markAsProcessed).toHaveBeenCalledWith(
+        'evt-fallback',
         'audio.assembled',
       );
     });

@@ -86,11 +86,21 @@ def create_registry() -> ServiceRegistry:
     )
     registry.register("flow_controller", flow_ctrl)
 
-    # Initialize TTS Service
+    # Initialize TTS Service (VieNeu default; warm-up failure → Piper)
     from tts_service import TTSService
 
-    tts_service = TTSService()
+    tts_service = TTSService(skip_warmup=True)
+    try:
+        tts_service.bootstrap_warmup()
+    except Exception as exc:  # noqa: BLE001
+        logger.critical(
+            "TTS bootstrap_warmup raised (%s) — continuing with available provider=%s",
+            exc,
+            tts_service.provider,
+            exc_info=True,
+        )
     registry.register("tts_service", tts_service)
+    logger.info("TTS provider ready: %s", tts_service.provider)
 
     # Initialize LLM Service
     from interview.llm_service import LLMService
@@ -131,8 +141,9 @@ def create_registry() -> ServiceRegistry:
     if isinstance(engine, WhisperTranscriptionEngine):
         engine.preload_async()
 
-    # Warm MiniLM embeddings in the background so the first CV analysis does
-    # not block on Hugging Face / SentenceTransformer load.
+    # Warm MiniLM ONNX embeddings in the background so the first CV analysis does
+    # not block on model / tokenizer load (torch-free — no dispatcher clash with
+    # pywhispercpp).
     def _preload_rag() -> None:
         try:
             from cv_analysis.rag.knowledge_store import preload_embeddings

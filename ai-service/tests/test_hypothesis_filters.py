@@ -1,5 +1,8 @@
 from audio.transcription.config import INITIAL_PROMPT_STEMS, build_initial_prompt
-from audio.transcription.hypothesis import is_degenerate_hypothesis
+from audio.transcription.hypothesis import (
+    is_degenerate_hypothesis,
+    is_degenerate_repetition,
+)
 
 
 def test_mic_check_and_hallucination_phrases_are_degenerate() -> None:
@@ -47,6 +50,17 @@ def test_real_short_answers_are_not_degenerate() -> None:
     assert not is_degenerate_hypothesis(
         "In my last role I designed microservices with Docker and Kubernetes"
     )
+
+
+def test_consecutive_unigram_and_bigram_repetition_is_degenerate() -> None:
+    assert is_degenerate_repetition("IT, IT, IT, IT, IT")
+    assert is_degenerate_hypothesis("IT, IT, IT, IT, IT")
+    assert is_degenerate_repetition("Ngoại Ma Ngoại Ma Ngoại Ma Ngoại Ma")
+    assert is_degenerate_hypothesis("Ngoại Ma Ngoại Ma Ngoại Ma Ngoại Ma")
+    assert is_degenerate_repetition("raco raco raco raco")
+    # Below threshold — three repeats is allowed by this rule alone.
+    assert not is_degenerate_repetition("IT IT IT")
+    assert not is_degenerate_repetition("I used Docker and Kubernetes daily")
 
 
 def test_youtube_sound_tags_and_noise_loops_are_degenerate() -> None:

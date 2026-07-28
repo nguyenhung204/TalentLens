@@ -214,8 +214,24 @@ services:
       DB_USER: interview
       DB_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
       TTS_DISABLED: ${TTS_DISABLED:-false}
-      # edge (default) | piper. Piper falls back to edge on model/permission errors.
-      TTS_PROVIDER: ${TTS_PROVIDER:-edge}
+      # Hybrid: VI→VieNeu true-stream, EN→Piper. VieNeu fail → Piper for VI too.
+      TTS_PROVIDER: ${TTS_PROVIDER:-vieneu}
+      VIENEU_BACKEND: ${VIENEU_BACKEND:-onnx}
+      # fp32 = natural vocoder quality on CPU (~400–600MB RAM vs int8).
+      VIENEU_PRECISION: ${VIENEU_PRECISION:-fp32}
+      # True-stream: fast first pack, steadier ~450ms chunks (fewer WAVs).
+      VIENEU_FIRST_CHUNK_SECONDS: ${VIENEU_FIRST_CHUNK_SECONDS:-0.25}
+      VIENEU_STREAM_CHUNK_SECONDS: ${VIENEU_STREAM_CHUNK_SECONDS:-0.45}
+      VIENEU_ZERO_CROSS_WINDOW_SECONDS: ${VIENEU_ZERO_CROSS_WINDOW_SECONDS:-0.050}
+      VIENEU_VOICE_VI: ${VIENEU_VOICE_VI:-Trúc Ly}
+      VIENEU_VOICE_EN: ${VIENEU_VOICE_EN:-Minh Đức}
+      VIENEU_STYLE_VI: ${VIENEU_STYLE_VI:-tu_nhien}
+      VIENEU_STYLE_EN: ${VIENEU_STYLE_EN:-tin_tuc}
+      # ORT/OMP: intra_op ≤ container CPUs; PASSIVE avoids spin-wait heat.
+      ORT_INTRA_OP_NUM_THREADS: ${ORT_INTRA_OP_NUM_THREADS:-2}
+      ORT_INTER_OP_NUM_THREADS: ${ORT_INTER_OP_NUM_THREADS:-1}
+      OMP_NUM_THREADS: ${OMP_NUM_THREADS:-2}
+      OMP_WAIT_POLICY: ${OMP_WAIT_POLICY:-PASSIVE}
       PIPER_VOICE_DIR: /app/data/piper_voices
       PIPER_VOICE_VI: ${PIPER_VOICE_VI:-vi_VN-vais1000-medium}
       PIPER_VOICE_EN: ${PIPER_VOICE_EN:-en_US-lessac-medium}
@@ -226,7 +242,10 @@ services:
       WHISPER_DEVICE: ${WHISPER_DEVICE:-cuda}
       WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-}
       WHISPER_MODEL_DIR: /opt/app-home/whisper-ggml
-      # MiniLM embeddings still use HF cache; STT weights are GGML under WHISPER_MODEL_DIR.
+      # Torch-free MiniLM ONNX for RAG (seeded from image bake).
+      EMBEDDING_MODEL_DIR: /opt/app-home/minilm-onnx
+      BAKED_EMBEDDING_HOME: /opt/baked-minilm-onnx
+      # MiniLM embeddings + VieNeu assets use HF cache / embedding dir; STT weights are GGML.
       HF_HOME: /opt/app-home/.cache/huggingface
       HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
       HF_TOKEN: ${HF_TOKEN:-}
@@ -245,15 +264,19 @@ services:
       STT_MAX_UTTERANCE_SECONDS: ${STT_MAX_UTTERANCE_SECONDS:-16}
       STT_BEAM_SIZE: ${STT_BEAM_SIZE:-5}
       STT_PARTIAL_BEAM_SIZE: ${STT_PARTIAL_BEAM_SIZE:-1}
+      STT_FORCE_LANGUAGE: ${STT_FORCE_LANGUAGE:-true}
       OTEL_EXPORTER_OTLP_ENDPOINT: ""
     volumes:
       # Piper ONNX voices — lazy-downloaded from HF on first use (do NOT bake into image).
       # On Linux hosts ensure the container user can write:
       #   mkdir -p ./data/piper_voices && sudo chown -R 10001:10001 ./data/piper_voices
       - ./data/piper_voices:/app/data/piper_voices
-      # Hugging Face cache (MiniLM embeddings).
+      # Hugging Face cache (VieNeu etc.).
       #   mkdir -p ./data/huggingface && sudo chown -R 10001:10001 ./data/huggingface
       - ./data/huggingface:/opt/app-home/.cache/huggingface
+      # MiniLM ONNX embeddings (seeded from image bake if empty).
+      #   mkdir -p ./data/minilm-onnx && sudo chown -R 10001:10001 ./data/minilm-onnx
+      - ./data/minilm-onnx:/opt/app-home/minilm-onnx
       # whisper.cpp GGML weights + Silero ONNX (seeded from image bake if empty).
       #   mkdir -p ./data/whisper-ggml && sudo chown -R 10001:10001 ./data/whisper-ggml
       - ./data/whisper-ggml:/opt/app-home/whisper-ggml

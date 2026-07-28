@@ -1,8 +1,8 @@
-"""Tests for TTSService — Edge TTS or fail-closed when disabled/unavailable."""
+"""Tests for TTSService — Hybrid VieNeu (VI) / Piper (EN) / fail-closed."""
 
 import sys
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -57,6 +57,25 @@ class TestTTSServiceInit:
         monkeypatch.delenv("TTS_DISABLED", raising=False)
         TTSService().shutdown()
 
+    def test_legacy_edge_provider_maps_to_vieneu(self, monkeypatch):
+        monkeypatch.delenv("TTS_DISABLED", raising=False)
+        monkeypatch.setenv("TTS_PROVIDER", "edge")
+
+        fake = MagicMock()
+        fake.warmed = False
+        fake_piper = MagicMock()
+
+        def _lazy(self):
+            self._vieneu = fake
+
+        with (
+            patch.object(TTSService, "_try_init_vieneu_lazy", _lazy),
+            patch.object(TTSService, "_try_init_piper", return_value=fake_piper),
+        ):
+            service = TTSService()
+            assert service._provider == "vieneu"
+            assert service.provider == "hybrid"
+
 
 class TestTTSServiceGenerate:
     def test_empty_text_yields_nothing(self, monkeypatch):
@@ -71,62 +90,111 @@ class TestTTSServiceGenerate:
         with pytest.raises(TTSDisabledError):
             list(service.generate(make_tts_request("Hello world")))
 
-    def test_unavailable_without_edge_raises(self, monkeypatch):
+    def test_unavailable_without_providers_raises(self, monkeypatch):
         monkeypatch.delenv("TTS_DISABLED", raising=False)
-        with patch.object(TTSService, "_check_edge_tts", return_value=False):
+        monkeypatch.setenv("TTS_PROVIDER", "piper")
+        with patch.object(TTSService, "_try_init_piper", return_value=None):
             service = TTSService()
             with pytest.raises(TTSDisabledError):
                 list(service.generate(make_tts_request("Hello")))
 
-    def test_edge_sentence_pipeline_yields_first_sentence_before_second(
-        self, monkeypatch
-    ):
-        """First-byte: sentence 1 must leave the generator before sentence 2 finishes."""
-        import sys
-        import types
-
+    def test_vi_routes_to_vieneu(self, monkeypatch):
         monkeypatch.delenv("TTS_DISABLED", raising=False)
-        monkeypatch.delenv("TTS_PROVIDER", raising=False)
+        monkeypatch.setenv("TTS_PROVIDER", "vieneu")
 
-        released_second = {"yes": False}
-        order: list[str] = []
+        fake = MagicMock()
+        fake.warmed = True
+        fake.synthesize_stream.return_value = iter([b"RIFF_VI_1", b"RIFF_VI_2"])
+        fake_piper = MagicMock()
+        fake_piper.synthesize_stream.return_value = iter([b"RIFF_PIPER"])
 
-        class _FakeCommunicate:
-            def __init__(self, text: str, voice: str) -> None:
-                self.text = text
-                self.voice = voice
+        def _lazy(self):
+            self._vieneu = fake
 
-            async def stream(self):
-                if "Second" in self.text:
-                    for _ in range(200):
-                        if released_second["yes"]:
-                            break
-                        await __import__("asyncio").sleep(0.01)
-                    else:
-                        raise AssertionError("second sentence started too early")
-                    order.append("second")
-                    yield {"type": "audio", "data": b"SENT2"}
-                else:
-                    order.append("first")
-                    yield {"type": "audio", "data": b"SENT1"}
-
-        fake_edge = types.ModuleType("edge_tts")
-        fake_edge.Communicate = _FakeCommunicate  # type: ignore[attr-defined]
-        monkeypatch.setitem(sys.modules, "edge_tts", fake_edge)
-
-        with patch.object(TTSService, "_check_edge_tts", return_value=True):
+        with (
+            patch.object(TTSService, "_try_init_vieneu_lazy", _lazy),
+            patch.object(TTSService, "_try_init_piper", return_value=fake_piper),
+        ):
             service = TTSService()
-            gen = service.generate(
-                make_tts_request(
-                    "First sentence is long enough here. Second sentence follows next."
-                )
-            )
-            first = next(gen)
-            assert first.data == b"SENT1"
-            assert first.is_final is False
-            released_second["yes"] = True
-            second = next(gen)
-            assert second.data == b"SENT2"
-            assert second.is_final is True
+            assert service.provider == "hybrid"
+            chunks = list(service.generate(make_tts_request("Xin chào.", "vi")))
 
-        assert order == ["first", "second"]
+        assert len(chunks) == 2
+        assert chunks[0].data == b"RIFF_VI_1"
+        fake.synthesize_stream.assert_called_once()
+        fake_piper.synthesize_stream.assert_not_called()
+
+    def test_en_routes_to_piper(self, monkeypatch):
+        monkeypatch.delenv("TTS_DISABLED", raising=False)
+        monkeypatch.setenv("TTS_PROVIDER", "vieneu")
+
+        fake = MagicMock()
+        fake.warmed = True
+        fake.synthesize_stream.return_value = iter([b"RIFF_VI"])
+        fake_piper = MagicMock()
+        fake_piper.synthesize_stream.return_value = iter([b"RIFF_EN"])
+
+        def _lazy(self):
+            self._vieneu = fake
+
+        with (
+            patch.object(TTSService, "_try_init_vieneu_lazy", _lazy),
+            patch.object(TTSService, "_try_init_piper", return_value=fake_piper),
+        ):
+            service = TTSService()
+            chunks = list(service.generate(make_tts_request("Hello world.", "en")))
+
+        assert len(chunks) == 1
+        assert chunks[0].data == b"RIFF_EN"
+        fake.synthesize_stream.assert_not_called()
+        fake_piper.synthesize_stream.assert_called_once()
+
+    def test_vieneu_failure_falls_back_to_piper_for_vi(self, monkeypatch):
+        monkeypatch.delenv("TTS_DISABLED", raising=False)
+        monkeypatch.setenv("TTS_PROVIDER", "vieneu")
+
+        fake = MagicMock()
+        fake.warmed = True
+        fake.synthesize_stream.side_effect = RuntimeError("onnx boom")
+        fake_piper = MagicMock()
+        fake_piper.synthesize_stream.return_value = iter([b"RIFF_FALLBACK"])
+
+        def _lazy(self):
+            self._vieneu = fake
+
+        with (
+            patch.object(TTSService, "_try_init_vieneu_lazy", _lazy),
+            patch.object(TTSService, "_try_init_piper", return_value=fake_piper),
+        ):
+            service = TTSService()
+            chunks = list(service.generate(make_tts_request("Xin chào.", "vi")))
+
+        assert chunks[0].data == b"RIFF_FALLBACK"
+        fake_piper.synthesize_stream.assert_called_once()
+
+    def test_vieneu_warmup_failure_keeps_piper_hybrid_degraded(self, monkeypatch):
+        monkeypatch.delenv("TTS_DISABLED", raising=False)
+        monkeypatch.setenv("TTS_PROVIDER", "vieneu")
+
+        fake_vieneu = MagicMock()
+        fake_vieneu.warmed = False
+        fake_vieneu.bootstrap_warmup.side_effect = RuntimeError("cuda oom")
+
+        fake_piper = MagicMock()
+        fake_piper.preload = MagicMock()
+
+        def _lazy(self):
+            self._vieneu = fake_vieneu
+
+        with (
+            patch.object(TTSService, "_try_init_vieneu_lazy", _lazy),
+            patch.object(TTSService, "_try_init_piper", return_value=fake_piper),
+        ):
+            service = TTSService(skip_warmup=True)
+            # Piper already attached at init in hybrid mode.
+            assert service._piper is fake_piper
+            service.bootstrap_warmup()
+
+        assert service._vieneu is None
+        assert service.provider == "piper"
+        assert service._piper is fake_piper

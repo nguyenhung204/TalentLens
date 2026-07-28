@@ -304,11 +304,12 @@ class TestLanguageLocking:
         ).reshape(-1)
         engine._vad = vad
 
-    def test_hint_is_prior_not_forced_by_default(self):
-        """By default the session language is only a prior: the first decode
-        auto-detects (language=None) instead of force-locking the hint. This
-        prevents an `en`-configured session from garbling a vi speaker."""
-        engine = WhisperTranscriptionEngine(model_name="tiny")
+    def test_hint_is_prior_when_force_language_disabled(self):
+        """With STT_FORCE_LANGUAGE=false the session language is only a prior:
+        the first decode auto-detects (language=None) instead of force-locking."""
+        engine = WhisperTranscriptionEngine(
+            model_name="tiny", config=StreamConfig(force_language=False)
+        )
         model, _ = self._make_fake_model(detected="vi", probability=0.9)
         engine._model = model
         engine._loaded = True
@@ -324,6 +325,13 @@ class TestLanguageLocking:
         assert model.transcribe.call_args_list[0].kwargs["language"] is None
         assert engine._locked_language == "vi"
         assert segments[0].detected_language == "vi"
+
+    def test_default_config_hard_locks_session_language(self):
+        """Default StreamConfig.force_language=True hard-locks on set_language_hint."""
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        assert engine._config.force_language is True
+        engine.set_language_hint("vi")
+        assert engine._locked_language == "vi"
 
     def test_hint_hard_locks_when_force_language_enabled(self):
         """With STT_FORCE_LANGUAGE=true the hint hard-locks the decode language."""

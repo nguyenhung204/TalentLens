@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+import time
 import uuid
 from typing import TYPE_CHECKING, Iterator
 
@@ -32,11 +34,14 @@ METADATA_INTERVIEW_PHASE = "x-interview-phase"
 METADATA_HAS_CV = "x-has-cv"
 METADATA_CONVERSATION_HISTORY = "x-conversation-history"
 METADATA_STT_HOTWORDS = "x-stt-hotwords"
+METADATA_QUESTION_ID = "x-question-id"
 
 # Default values when metadata is not provided
 DEFAULT_LANGUAGE_PREFERENCE = "en"
 DEFAULT_INTERVIEW_PHASE = "structured"
 DEFAULT_HAS_CV = False
+ASSEMBLY_LOCK_TTL_SECONDS = 900.0
+ASSEMBLY_MIN_CONTAINER_BYTES = 10 * 1024
 
 
 def _extract_metadata_value(context: grpc.ServicerContext, key: str) -> str | None:
@@ -108,6 +113,57 @@ def _extract_bilingual_metadata(context: grpc.ServicerContext) -> dict:
     }
 
 
+class StreamAudioAssemblerGuard:
+    """Idempotency + ghost-audio guard for stream-finalized assembly."""
+
+    def __init__(
+        self,
+        *,
+        lock_ttl_seconds: float = ASSEMBLY_LOCK_TTL_SECONDS,
+        min_container_bytes: int = ASSEMBLY_MIN_CONTAINER_BYTES,
+    ) -> None:
+        self._lock_ttl_seconds = lock_ttl_seconds
+        self._min_container_bytes = min_container_bytes
+        self._processed_locks: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def _compact_expired(self, now: float) -> None:
+        expired = [k for k, exp in self._processed_locks.items() if exp <= now]
+        for key in expired:
+            self._processed_locks.pop(key, None)
+
+    def safe_finalize_assembly(self, audio_assembler, assembly_state):
+        container_bytes = int(getattr(assembly_state, "total_bytes_written", 0) or 0)
+        if container_bytes < self._min_container_bytes:
+            logger.warning(
+                "[Assembler Guard] Dropped ghost audio bytes=%d session=%s question=%s",
+                container_bytes,
+                assembly_state.session_id,
+                assembly_state.question_id,
+            )
+            return None
+
+        lock_key = f"{assembly_state.session_id}:{assembly_state.question_id}"
+        now = time.monotonic()
+        with self._lock:
+            self._compact_expired(now)
+            if lock_key in self._processed_locks:
+                logger.warning(
+                    "[Assembler Guard] Blocked duplicate assembly session=%s question=%s",
+                    assembly_state.session_id,
+                    assembly_state.question_id,
+                )
+                return None
+            self._processed_locks[lock_key] = now + self._lock_ttl_seconds
+
+        try:
+            return audio_assembler.finish_assembly(assembly_state)
+        except Exception:
+            with self._lock:
+                self._processed_locks.pop(lock_key, None)
+            raise
+
+
 class AIServiceServicer(pb2_grpc.AIServiceServicer):
     """gRPC servicer implementing all AI Service RPC methods.
 
@@ -123,6 +179,15 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
     def __init__(self, registry: ServiceRegistry) -> None:
         self._registry = registry
         self._flow_manager = InterviewFlowManager()
+        self._assembly_guard = StreamAudioAssemblerGuard()
+        self._turn_counter_lock = threading.Lock()
+        self._turn_counter_by_session: dict[str, int] = {}
+
+    def _next_turn_id(self, session_id: str) -> str:
+        with self._turn_counter_lock:
+            next_value = self._turn_counter_by_session.get(session_id, 0) + 1
+            self._turn_counter_by_session[session_id] = next_value
+        return str(next_value)
 
     def GenerateQuestion(
         self,
@@ -283,8 +348,8 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
         Wires TranscriptionService (streaming STT) + FlowController + AudioAssembler.
         Emits READY first for low perceived latency, then partial/final transcripts.
         """
-        # Session language preference forces the STT language; without it the
-        # engine falls back to constrained auto-detection (vi/en).
+        # Session language preference hard-locks STT when STT_FORCE_LANGUAGE=true
+        # (default). Without a hint the engine may still auto-detect vi/en.
         language_hint = _extract_metadata_value(context, METADATA_LANGUAGE_PREFERENCE)
         hotwords_raw = _extract_metadata_value(context, METADATA_STT_HOTWORDS) or ""
         hotwords = [part.strip() for part in hotwords_raw.split(",") if part.strip()]
@@ -308,6 +373,7 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
         )
 
         assembly_state = None
+        metadata_question_id = _extract_metadata_value(context, METADATA_QUESTION_ID)
 
         def _wrapped_chunks():
             nonlocal assembly_state
@@ -318,9 +384,14 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
                 if audio_assembler is not None and chunk.session_id:
                     try:
                         if assembly_state is None:
+                            assembly_question_id = (
+                                metadata_question_id
+                                if metadata_question_id
+                                else self._next_turn_id(chunk.session_id)
+                            )
                             assembly_state = audio_assembler.begin_assembly(
                                 session_id=chunk.session_id,
-                                question_id=f"q-{chunk.sequence_number}",
+                                question_id=assembly_question_id,
                                 user_id="stream",
                             )
                         if chunk.data:
@@ -353,7 +424,19 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
 
         if audio_assembler is not None and assembly_state is not None:
             try:
-                result = audio_assembler.finish_assembly(assembly_state)
+                result = self._assembly_guard.safe_finalize_assembly(
+                    audio_assembler=audio_assembler,
+                    assembly_state=assembly_state,
+                )
+                if result is None:
+                    logger.info(
+                        "Skipped audio assembly publish: session=%s question=%s bytes=%d",
+                        assembly_state.session_id,
+                        assembly_state.question_id,
+                        int(getattr(assembly_state, "total_bytes_written", 0)),
+                    )
+                    logger.info("StreamAudio stream closed")
+                    return
                 yield pb2.AudioResult(
                     assembly=pb2.AudioAssemblyResult(
                         session_id=result.session_id,
@@ -425,8 +508,6 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
         context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
         context.set_details("TTS service not registered")
         return
-
-        # unreachable: previous stubs removed (no fake Kokoro audio)
 
     def GenerateSessionSummary(
         self,

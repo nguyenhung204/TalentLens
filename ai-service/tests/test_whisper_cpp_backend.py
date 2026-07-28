@@ -84,6 +84,25 @@ def test_backend_forced_language_skips_detect():
     assert info.language == "vi"
     raw.auto_detect_language.assert_not_called()
     assert list(segments)[0].text == "xin chào"
+    # Zero-detect: language + detect_language=False must reach the C++ binding.
+    call_kwargs = raw.transcribe.call_args.kwargs
+    assert call_kwargs.get("language") == "vi"
+    assert call_kwargs.get("detect_language") is False
+
+
+def test_backend_en_hard_lock_never_auto_detects():
+    raw = MagicMock()
+    raw.transcribe.return_value = [MagicMock(text="hello", t0=0, t1=50, probability=0.9)]
+    backend = WhisperCppBackend(raw, device="cpu")
+    _, info = backend.transcribe(
+        np.zeros(8000, dtype=np.float32),
+        language="en",
+        beam_size=1,
+    )
+    assert info.language == "en"
+    assert info.language_probability == 1.0
+    raw.auto_detect_language.assert_not_called()
+    assert raw.transcribe.call_args.kwargs.get("detect_language") is False
 
 
 def test_silero_reset_and_noop_without_model(tmp_path):

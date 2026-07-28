@@ -10,20 +10,20 @@ and should be committed to the repository for deployment.
 from __future__ import annotations
 
 import logging
-import os
 from pathlib import Path
 
 from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
-from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+from cv_analysis.rag.onnx_embeddings import OnnxMiniLMEmbeddings
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 DATA_DIR = Path(__file__).parent / "data"
 INDEX_DIR = DATA_DIR / "faiss_index"
-EMBEDDING_MODEL = "all-MiniLM-L6-v2"
+EMBEDDING_BACKEND = "onnx-minilm"
 
 
 def load_markdown_documents() -> list[Document]:
@@ -80,13 +80,9 @@ def build_index() -> None:
     chunks = splitter.split_documents(documents)
     logger.info(f"Split into {len(chunks)} chunks")
 
-    # Create embeddings
-    logger.info(f"Creating embeddings with {EMBEDDING_MODEL}...")
-    embeddings = HuggingFaceEmbeddings(
-        model_name=EMBEDDING_MODEL,
-        model_kwargs={"device": "cpu"},
-        encode_kwargs={"normalize_embeddings": True},
-    )
+    # Create embeddings (ONNX MiniLM — no PyTorch)
+    logger.info("Creating embeddings with %s...", EMBEDDING_BACKEND)
+    embeddings = OnnxMiniLMEmbeddings(normalize=True)
 
     # Build FAISS index
     logger.info("Building FAISS index...")

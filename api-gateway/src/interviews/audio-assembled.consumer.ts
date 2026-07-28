@@ -172,30 +172,41 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
         matched = (result.rowCount ?? 0) > 0;
       }
 
-      // If questionId is not the QA row UUID but rather matches by index,
-      // try updating by session_id and question_index as a fallback
-      if (!matched) {
+      // If questionId is a pure integer string, match by question_index.
+      if (!matched && /^\d+$/.test(event.questionId)) {
         const questionIndex = parseInt(event.questionId, 10);
-        if (Number.isInteger(questionIndex)) {
-          const result = await this.pool.query(
-            `UPDATE interview_qa
-             SET answer_audio_path = $1
-             WHERE session_id = $2 AND question_index = $3`,
-            [event.minioPath, event.sessionId, questionIndex],
-          );
-          matched = (result.rowCount ?? 0) > 0;
-        }
+        const result = await this.pool.query(
+          `UPDATE interview_qa
+           SET answer_audio_path = $1
+           WHERE session_id = $2 AND question_index = $3`,
+          [event.minioPath, event.sessionId, questionIndex],
+        );
+        matched = (result.rowCount ?? 0) > 0;
+      }
+
+      // Pause/end/no_answer can publish audio before any interview_qa row
+      // exists for that turn. Attach to the earliest unanswered row instead
+      // of warning on a benign race.
+      if (!matched) {
+        const result = await this.pool.query(
+          `UPDATE interview_qa
+           SET answer_audio_path = $1
+           WHERE id = (
+             SELECT id FROM interview_qa
+             WHERE session_id = $2 AND answer_audio_path IS NULL
+             ORDER BY question_index ASC
+             LIMIT 1
+           )
+           RETURNING id`,
+          [event.minioPath, event.sessionId],
+        );
+        matched = (result.rowCount ?? 0) > 0;
       }
 
       if (!matched) {
-        // TODO(audio-linkage): the AI Service currently labels assemblies with
-        // a synthetic id derived from the audio chunk sequence number
-        // (e.g. "q-1", see ai-service/src/ai_servicer.py StreamAudio), which
-        // matches neither interview_qa.id (uuid) nor question_index. Linking
-        // these recordings requires the gateway/proto to carry the real
-        // question identifier on the audio stream. Skip (do not rethrow):
-        // retrying can never succeed and would wedge the consumer group.
-        this.logger.warn(
+        // Expected when the candidate pauses/ends before submitting an
+        // answer (no QA row yet). Skip without warn noise.
+        this.logger.debug(
           `Skipping audio.assembled event: no interview_qa row matched ` +
             `session ${event.sessionId}, question ${event.questionId}`,
         );

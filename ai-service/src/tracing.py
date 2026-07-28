@@ -5,7 +5,7 @@ This module initializes the TracerProvider with an OTLP exporter pointing to the
 OpenTelemetry Collector. It provides helpers for:
 - Extracting trace context from incoming gRPC metadata (W3C Trace Context)
 - Extracting trace context from incoming Kafka message headers
-- Creating child spans for AI processing operations (Whisper, Kokoro TTS, LLM, MinIO)
+- Creating child spans for AI processing operations (Whisper, VieNeu TTS, LLM, MinIO)
 - Attaching sessionId as a span attribute
 
 Must be initialized before the gRPC server starts.
@@ -224,7 +224,7 @@ def start_span(
     Create and start a child span for an AI processing operation.
 
     Args:
-        name: The span name (e.g., 'whisper.transcription', 'kokoro.tts').
+        name: The span name (e.g., 'whisper.transcription', 'vieneu.tts').
         session_id: The interview session ID to attach as an attribute.
         kind: The span kind (defaults to INTERNAL).
         parent_context: Optional parent context. If None, uses current context.
@@ -267,12 +267,12 @@ def create_tts_span(
     session_id: Optional[str] = None,
     parent_context: Optional[Context] = None,
 ) -> Span:
-    """Create a child span for Kokoro TTS synthesis."""
+    """Create a child span for VieNeu TTS synthesis."""
     return start_span(
-        name="ai.kokoro.tts",
+        name="ai.vieneu.tts",
         session_id=session_id,
         parent_context=parent_context,
-        attributes={"ai.model": "kokoro", "ai.operation": "text_to_speech"},
+        attributes={"ai.model": "vieneu", "ai.operation": "text_to_speech"},
     )
 
 

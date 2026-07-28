@@ -1,33 +1,28 @@
-"""TTSService - Text-to-Speech with Piper (opt-in) or Edge TTS fallback.
+"""TTSService — Hybrid TTS: VI→VieNeu, EN→Piper, VieNeu fail→Piper.
 
 Priority:
 1. If TTS_DISABLED=true → raise TTSDisabledError (UI should show text-first)
-2. If TTS_PROVIDER=piper and Piper is usable → synthesize one WAV per sentence
-3. Else if edge-tts available → sentence-pipeline + stream audio bytes as produced
-4. Else → raise TTSDisabledError (no silent stub pretending to be production audio)
-
-First-byte latency: never wait for the full paragraph (or full WAV) before
-yielding. Split on sentence boundaries, synthesize sentence 1 immediately,
-stream its audio chunks to gRPC while later sentences continue.
+2. If TTS_PROVIDER=vieneu (default / hybrid):
+   - voice_id vi* → VieNeu (fp32 mini-WAV true stream)
+   - voice_id en* / default → Piper (native EN, low TTFB)
+   - VieNeu error → Piper fallback
+3. If TTS_PROVIDER=piper → Piper only
+4. Else → raise TTSDisabledError
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
-import queue
-import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Iterator
 
 import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
 
-from piper_tts import split_sentences
-
 if TYPE_CHECKING:
     from piper_tts import PiperTTSEngine
+    from vieneu_tts import VieNeuTTSEngine
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +50,7 @@ class TTSConfig:
     channels: int = DEFAULT_CHANNELS
     bits_per_sample: int = DEFAULT_BITS_PER_SAMPLE
     chunk_size: int = DEFAULT_CHUNK_SIZE
-    default_voice_id: str = "en-US-JennyNeural"
+    default_voice_id: str = "en"
 
 
 def _env_tts_disabled() -> bool:
@@ -63,64 +58,120 @@ def _env_tts_disabled() -> bool:
 
 
 def _env_tts_provider() -> str:
-    return os.getenv("TTS_PROVIDER", "edge").strip().lower() or "edge"
+    raw = os.getenv("TTS_PROVIDER", "vieneu").strip().lower() or "vieneu"
+    # Legacy cloud provider removed — map to hybrid/vieneu mode.
+    if raw in ("edge", "edge-tts", "kokoro", "hybrid"):
+        if raw != "hybrid":
+            logger.warning("TTS_PROVIDER=%s is retired; using vieneu (hybrid)", raw)
+        return "vieneu"
+    return raw
 
 
-def _resolve_edge_voice(voice_id: str) -> str:
-    if voice_id in ("default", "en", ""):
-        return "en-US-JennyNeural"
-    if voice_id in ("vi", "vi-VN"):
-        return "vi-VN-HoaiMyNeural"
-    return voice_id
-
-
-def _tts_sentences(text: str) -> list[str]:
-    sentences = split_sentences(text.strip())
-    return sentences if sentences else [text.strip()]
+def _is_vietnamese_voice(voice_id: str) -> bool:
+    hint = (voice_id or "").strip().lower()
+    return hint in ("vi", "vi-vn", "vietnamese") or hint.startswith("vi-")
 
 
 class TTSService:
-    """Text-to-Speech service with Piper (opt-in) or Edge TTS."""
+    """Hybrid Text-to-Speech: VieNeu (VI) + Piper (EN), with Piper fallback."""
 
-    def __init__(self, config: TTSConfig | None = None) -> None:
+    def __init__(
+        self,
+        config: TTSConfig | None = None,
+        *,
+        skip_warmup: bool = True,
+    ) -> None:
         self._config = config or TTSConfig()
         self._disabled = _env_tts_disabled()
         self._provider = _env_tts_provider()
+        self._vieneu: VieNeuTTSEngine | None = None
         self._piper: PiperTTSEngine | None = None
-        self._edge_available = False if self._disabled else self._check_edge_tts()
 
         if self._disabled:
             logger.warning("TTS_DISABLED=true — GenerateTTS will fail closed")
             return
 
-        if self._provider == "piper":
+        if self._provider == "vieneu":
+            # Hybrid: keep both engines. VieNeu lazy; Piper always for EN + fallback.
+            self._try_init_vieneu_lazy()
             self._piper = self._try_init_piper()
-            if self._piper is not None:
-                logger.info("TTS_PROVIDER=piper — using PiperTTSEngine")
-            elif self._edge_available:
+            if not skip_warmup and self._vieneu is not None:
+                try:
+                    self._vieneu.bootstrap_warmup()
+                except Exception as exc:  # noqa: BLE001
+                    logger.critical(
+                        "VieNeu-TTS warm-up failed (%s) — VI will use Piper",
+                        exc,
+                        exc_info=True,
+                    )
+                    self._vieneu = None
+            if self._vieneu is not None and (
+                skip_warmup or self._vieneu.warmed
+            ):
+                logger.info(
+                    "TTS hybrid: VieNeu ready (warmed=%s) + Piper=%s",
+                    self._vieneu.warmed,
+                    self._piper is not None,
+                )
+            elif self._piper is not None:
                 logger.warning(
-                    "TTS_PROVIDER=piper but Piper init failed — falling back to edge-tts"
+                    "VieNeu unavailable — hybrid degrades to Piper-only"
                 )
             else:
                 logger.warning(
-                    "TTS_PROVIDER=piper failed and edge-tts unavailable — "
-                    "GenerateTTS will fail closed"
+                    "VieNeu and Piper unavailable — GenerateTTS will fail closed"
                 )
-        elif self._edge_available:
-            logger.info("Edge TTS available — using sentence-pipeline streaming")
+        elif self._provider == "piper":
+            self._piper = self._try_init_piper()
+            if self._piper is not None:
+                logger.info("TTS_PROVIDER=piper — using PiperTTSEngine")
+            else:
+                logger.warning(
+                    "TTS_PROVIDER=piper failed — GenerateTTS will fail closed"
+                )
         else:
             logger.warning(
-                "No TTS provider available — set TTS_DISABLED=true or install edge-tts"
+                "Unknown TTS_PROVIDER=%s — expected vieneu|piper; fail closed",
+                self._provider,
             )
 
-    @staticmethod
-    def _check_edge_tts() -> bool:
-        try:
-            import edge_tts  # noqa: F401
+    def _flip_to_piper(self, reason: str) -> None:
+        """Drop VieNeu and ensure Piper is available (full degrade)."""
+        logger.critical(reason)
+        self._vieneu = None
+        if self._piper is None:
+            self._piper = self._try_init_piper()
+        if self._piper is not None:
+            logger.warning("TTS fallback active: PiperTTSEngine (all languages)")
+        else:
+            logger.warning(
+                "VieNeu/Piper unavailable — GenerateTTS will fail closed"
+            )
 
-            return True
-        except ImportError:
-            return False
+    def bootstrap_warmup(self) -> None:
+        """Eager warm-up when constructed with skip_warmup=True."""
+        if self._disabled:
+            return
+        if self._provider == "vieneu":
+            if self._vieneu is not None and not self._vieneu.warmed:
+                try:
+                    self._vieneu.bootstrap_warmup()
+                except Exception as exc:  # noqa: BLE001
+                    logger.critical(
+                        "VieNeu-TTS warm-up failed (%s) — VI falls back to Piper",
+                        exc,
+                        exc_info=True,
+                    )
+                    self._vieneu = None
+            elif self._vieneu is None:
+                self._vieneu = self._try_init_vieneu_with_warmup()
+            if self._piper is None:
+                self._piper = self._try_init_piper()
+        if self._piper is not None:
+            try:
+                self._piper.preload(("en", "vi"))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Piper preload skipped: %s", exc)
 
     @staticmethod
     def _try_init_piper() -> PiperTTSEngine | None:
@@ -142,21 +193,45 @@ class TTSService:
             logger.warning("PiperTTSEngine init failed: %s", exc)
             return None
 
+    @staticmethod
+    def _try_init_vieneu_with_warmup() -> VieNeuTTSEngine | None:
+        try:
+            from vieneu_tts import try_create_vieneu_engine
+        except ImportError as exc:
+            logger.critical("vieneu_tts module unavailable: %s", exc)
+            return None
+        return try_create_vieneu_engine()
+
+    def _try_init_vieneu_lazy(self) -> None:
+        try:
+            from vieneu_tts import VieNeuTTSEngine
+        except ImportError as exc:
+            logger.warning("vieneu_tts module unavailable: %s", exc)
+            self._vieneu = None
+            return
+        try:
+            self._vieneu = VieNeuTTSEngine()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("VieNeuTTSEngine lazy init failed: %s", exc)
+            self._vieneu = None
+
     @property
     def is_available(self) -> bool:
         if self._disabled:
             return False
-        return self._piper is not None or self._edge_available
+        return self._vieneu is not None or self._piper is not None
 
     @property
     def provider(self) -> str:
-        """Active provider name: piper | edge | disabled | unavailable."""
+        """Active mode: hybrid | vieneu | piper | disabled | unavailable."""
         if self._disabled:
             return "disabled"
+        if self._vieneu is not None and self._piper is not None:
+            return "hybrid"
+        if self._vieneu is not None:
+            return "vieneu"
         if self._piper is not None:
             return "piper"
-        if self._edge_available:
-            return "edge"
         return "unavailable"
 
     @property
@@ -178,44 +253,70 @@ class TTSService:
                 session_id=session_id,
             )
 
+        use_vi = _is_vietnamese_voice(voice_id)
+        route = "vieneu" if use_vi and self._vieneu is not None else "piper"
+
         logger.info(
-            f"GenerateTTS: session_id={session_id}, voice_id={voice_id}, "
-            f"provider={self.provider}, text_length={len(text)}"
+            "[Hybrid-TTS] route=%s lang=%s session_id=%s voice_id=%s "
+            "provider=%s text_length=%d",
+            route,
+            "vi" if use_vi else "en",
+            session_id,
+            voice_id,
+            self.provider,
+            len(text),
         )
+
+        if use_vi and self._vieneu is not None:
+            try:
+                yield from self._generate_with_vieneu(text, voice_id, session_id)
+                return
+            except Exception as exc:  # noqa: BLE001
+                logger.error(
+                    "[Hybrid-TTS] VieNeu failed (%s). Fallback to Piper!",
+                    exc,
+                    exc_info=True,
+                )
+                if self._piper is None:
+                    raise TTSError(
+                        f"VieNeu synthesis failed and no fallback: {exc}",
+                        session_id=session_id,
+                    ) from exc
 
         if self._piper is not None:
             try:
                 yield from self._generate_with_piper(text, voice_id, session_id)
                 return
             except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "Piper synthesis failed (%s) — falling back to edge-tts",
-                    exc,
-                )
-                if not self._edge_available:
-                    raise TTSError(
-                        f"Piper synthesis failed and edge-tts unavailable: {exc}",
-                        session_id=session_id,
-                    ) from exc
+                raise TTSError(
+                    f"Piper synthesis failed: {exc}",
+                    session_id=session_id,
+                ) from exc
 
-        if not self._edge_available:
-            raise TTSDisabledError(
-                "TTS is disabled or unavailable. Use text-first UI fallback.",
+        raise TTSDisabledError(
+            "TTS is disabled or unavailable. Use text-first UI fallback.",
+            session_id=session_id,
+        )
+
+    def _generate_with_vieneu(
+        self, text: str, voice_id: str, session_id: str
+    ) -> Iterator[pb2.AudioChunk]:
+        """Yield mini-WAV / sentence WAV chunks from VieNeu."""
+        assert self._vieneu is not None
+        for sequence_number, wav in enumerate(
+            self._vieneu.synthesize_stream(text, voice_hint=voice_id)
+        ):
+            yield pb2.AudioChunk(
+                data=wav,
                 session_id=session_id,
+                sequence_number=sequence_number,
+                is_final=False,
             )
-
-        try:
-            yield from self._generate_with_edge(text, voice_id, session_id)
-        except TTSError:
-            raise
-        except Exception as e:
-            logger.error(f"TTS generation failed: {e}", exc_info=True)
-            raise TTSError(f"TTS synthesis failed: {e}", session_id=session_id) from e
 
     def _generate_with_piper(
         self, text: str, voice_id: str, session_id: str
     ) -> Iterator[pb2.AudioChunk]:
-        """Yield each sentence WAV as soon as Piper finishes it (no full-list wait)."""
+        """Yield each sentence WAV as soon as Piper finishes it."""
         assert self._piper is not None
         for sequence_number, wav in enumerate(
             self._piper.synthesize_stream(text, voice_hint=voice_id)
@@ -224,81 +325,10 @@ class TTSService:
                 data=wav,
                 session_id=session_id,
                 sequence_number=sequence_number,
-                # FE queues each WAV via decodeAudioData; is_final is advisory.
                 is_final=False,
             )
 
-    def _generate_with_edge(
-        self, text: str, voice_id: str, session_id: str
-    ) -> Iterator[pb2.AudioChunk]:
-        """Sentence pipeline for low time-to-first-audio.
-
-        The browser player calls ``decodeAudioData`` on each WS chunk, so every
-        yielded payload must be a complete audio container (full sentence MP3).
-        We synthesize sentence 1 first and yield it immediately; later sentences
-        synthesize while the client already plays the opening clause.
-        """
-        import edge_tts
-
-        voice = _resolve_edge_voice(voice_id)
-        sentences = _tts_sentences(text)
-        logger.info(
-            "Edge TTS pipeline: session_id=%s sentences=%d voice=%s",
-            session_id,
-            len(sentences),
-            voice,
-        )
-
-        # (kind, seq, payload) — kind is "audio" | "error"
-        out_q: queue.Queue[tuple[str, int, bytes] | None] = queue.Queue(maxsize=8)
-
-        def worker() -> None:
-            async def run() -> None:
-                for seq, sentence in enumerate(sentences):
-                    communicate = edge_tts.Communicate(sentence, voice)
-                    parts: list[bytes] = []
-                    async for chunk in communicate.stream():
-                        if chunk.get("type") == "audio" and chunk.get("data"):
-                            parts.append(chunk["data"])
-                    audio = b"".join(parts)
-                    if audio:
-                        out_q.put(("audio", seq, audio))
-                out_q.put(None)
-
-            try:
-                asyncio.run(run())
-            except Exception as exc:  # noqa: BLE001
-                out_q.put(("error", 0, str(exc).encode("utf-8", errors="replace")))
-                out_q.put(None)
-
-        thread = threading.Thread(
-            target=worker,
-            name=f"edge-tts-{session_id[:12] or 'anon'}",
-            daemon=True,
-        )
-        thread.start()
-
-        expected = len(sentences)
-        while True:
-            item = out_q.get()
-            if item is None:
-                break
-            kind, seq, payload = item
-            if kind == "error":
-                raise TTSError(
-                    f"Edge TTS synthesis failed: "
-                    f"{payload.decode('utf-8', errors='replace')}",
-                    session_id=session_id,
-                )
-            # Yield immediately — do not buffer behind the next sentence.
-            yield pb2.AudioChunk(
-                data=payload,
-                session_id=session_id,
-                sequence_number=seq,
-                is_final=seq >= expected - 1,
-            )
-        thread.join(timeout=30.0)
-
     def shutdown(self) -> None:
+        self._vieneu = None
         self._piper = None
         logger.info("TTSService shut down")

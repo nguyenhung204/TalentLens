@@ -19,7 +19,7 @@ from piper_tts import (  # noqa: E402
     resolve_hf_path,
     split_sentences,
 )
-from tts_service import TTSDisabledError, TTSService  # noqa: E402
+from tts_service import TTSDisabledError, TTSError, TTSService  # noqa: E402
 
 sys.path.insert(
     0, str(Path(__file__).resolve().parent.parent.parent / "generated" / "python")
@@ -227,56 +227,45 @@ class TestSynthesizeStream:
 
 
 class TestProviderRouting:
-    def test_default_provider_is_edge(self, monkeypatch):
+    def test_default_provider_is_vieneu_when_engine_constructs(self, monkeypatch):
         monkeypatch.delenv("TTS_DISABLED", raising=False)
         monkeypatch.delenv("TTS_PROVIDER", raising=False)
-        with patch.object(TTSService, "_check_edge_tts", return_value=True):
-            service = TTSService()
-            assert service.provider == "edge"
 
-    def test_piper_provider_with_init_failure_falls_back_to_edge(self, monkeypatch):
+        fake = MagicMock()
+        fake.warmed = False
+
+        def _lazy(self):
+            self._vieneu = fake
+
+        with patch.object(TTSService, "_try_init_vieneu_lazy", _lazy):
+            service = TTSService()
+            assert service.provider == "vieneu"
+
+    def test_piper_provider_with_init_failure_is_unavailable(self, monkeypatch):
         monkeypatch.delenv("TTS_DISABLED", raising=False)
         monkeypatch.setenv("TTS_PROVIDER", "piper")
-        with (
-            patch.object(TTSService, "_check_edge_tts", return_value=True),
-            patch.object(TTSService, "_try_init_piper", return_value=None),
-        ):
+        with patch.object(TTSService, "_try_init_piper", return_value=None):
             service = TTSService()
-            assert service.provider == "edge"
-            assert service.is_available is True
+            assert service.provider == "unavailable"
+            assert service.is_available is False
 
-    def test_piper_synth_failure_falls_back_to_edge(self, monkeypatch):
+    def test_piper_synth_failure_raises(self, monkeypatch):
         monkeypatch.delenv("TTS_DISABLED", raising=False)
         monkeypatch.setenv("TTS_PROVIDER", "piper")
 
         fake_piper = MagicMock()
         fake_piper.synthesize_stream.side_effect = PiperModelError("boom")
 
-        edge_wav_called = {"yes": False}
-
-        def _fake_edge(self, text, voice_id, session_id):
-            edge_wav_called["yes"] = True
-            yield pb2.AudioChunk(
-                data=b"edge",
-                session_id=session_id,
-                sequence_number=0,
-                is_final=True,
-            )
-
-        with (
-            patch.object(TTSService, "_check_edge_tts", return_value=True),
-            patch.object(TTSService, "_try_init_piper", return_value=fake_piper),
-            patch.object(TTSService, "_generate_with_edge", _fake_edge),
-        ):
+        with patch.object(TTSService, "_try_init_piper", return_value=fake_piper):
             service = TTSService()
-            chunks = list(
-                service.generate(
-                    pb2.TTSRequest(text="Hello world", voice_id="en", session_id="s1")
+            with pytest.raises(TTSError):
+                list(
+                    service.generate(
+                        pb2.TTSRequest(
+                            text="Hello world", voice_id="en", session_id="s1"
+                        )
+                    )
                 )
-            )
-
-        assert edge_wav_called["yes"] is True
-        assert chunks[0].data == b"edge"
 
     def test_disabled_still_raises(self, monkeypatch):
         monkeypatch.setenv("TTS_DISABLED", "true")
@@ -298,10 +287,7 @@ class TestProviderRouting:
         fake_piper = MagicMock()
         fake_piper.synthesize_stream.return_value = iter([wav1, wav2])
 
-        with (
-            patch.object(TTSService, "_check_edge_tts", return_value=False),
-            patch.object(TTSService, "_try_init_piper", return_value=fake_piper),
-        ):
+        with patch.object(TTSService, "_try_init_piper", return_value=fake_piper):
             service = TTSService()
             chunks = list(
                 service.generate(
@@ -317,6 +303,6 @@ class TestProviderRouting:
         assert chunks[0].data == wav1
         assert chunks[1].data == wav2
         assert chunks[0].data.startswith(b"RIFF")
-        # Eager first-byte path marks is_final advisory/False; FE ignores it.
         assert chunks[0].sequence_number == 0
         assert chunks[1].sequence_number == 1
+

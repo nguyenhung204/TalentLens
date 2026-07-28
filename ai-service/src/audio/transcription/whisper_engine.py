@@ -99,11 +99,10 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
     def set_language_hint(self, language: str | None) -> None:
         language = (language or "").strip().lower()
         self._language_hint = language if language in SUPPORTED_LANGUAGES else None
-        # The session language is a *prior* for the initial prompt. Only hard-lock
-        # the decode language when explicitly forced (STT_FORCE_LANGUAGE=true).
-        # Otherwise leave it unlocked so the first confident utterance auto-detects
-        # vi/en — a session configured as `en` must not force-garble a Vietnamese
-        # speaker (and vice-versa).
+        # Gate 1: hard-lock decode language when force_language is on (default).
+        # Recruiter session preference (vi/en) must never auto-detect to pt/is/zh.
+        # With STT_FORCE_LANGUAGE=false the hint is only a prior; lock waits for
+        # the first confident supported-language detection.
         if self._language_hint and self._config.force_language:
             self._locked_language = self._language_hint
         else:
@@ -538,10 +537,9 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
                 window_rms,
             )
 
-            # Decode uses only the *locked* language: None until auto-detected
-            # (or set eagerly when STT_FORCE_LANGUAGE=true). The session hint is
-            # applied separately as the initial-prompt prior inside
-            # _transcribe_kwargs → _initial_prompt.
+            # Decode uses only the *locked* language (eager when force_language,
+            # else None until auto-detected). Session hint also feeds the
+            # initial-prompt prior via _transcribe_kwargs → _initial_prompt.
             language = self._locked_language
             segments, info = self._model.transcribe(  # type: ignore[union-attr]
                 audio_input,

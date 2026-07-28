@@ -219,8 +219,193 @@ class TestAIServiceServicer:
         ]
         assert len(final_transcriptions) == 1
 
-    def test_generate_tts_returns_audio_chunks(self, servicer, context):
-        """GenerateTTS should yield at least one AudioChunk."""
+    def test_stream_audio_drops_ghost_assembly_below_min_bytes(self, registry, context):
+        """Assembly finalize is skipped for tiny stream tails (ghost audio)."""
+
+        class DummyTranscription:
+            def process_stream(self, chunks, _ctx, **_kwargs):
+                for _ in chunks:
+                    pass
+                if False:
+                    yield None
+
+        class DummyAssembler:
+            def begin_assembly(self, session_id, question_id, user_id):
+                return type(
+                    "S",
+                    (),
+                    {
+                        "session_id": session_id,
+                        "question_id": question_id,
+                        "user_id": user_id,
+                        "total_bytes_written": 0,
+                        "chunk_count": 0,
+                    },
+                )()
+
+            def append_chunk(self, state, data):
+                state.total_bytes_written += len(data)
+                state.chunk_count += 1
+                return state
+
+            def finish_assembly(self, _state):
+                raise AssertionError("finish_assembly must not be called for ghost audio")
+
+        registry.register("transcription_service", DummyTranscription())
+        registry.register("audio_assembler_service", DummyAssembler())
+        servicer = AIServiceServicer(registry)
+        chunks = [pb2.AudioChunk(data=b"\x00" * 100, session_id="sess-ghost", is_final=True)]
+        results = list(servicer.StreamAudio(iter(chunks), context))
+        assert len(results) == 1
+        assert results[0].HasField("flow_control")
+
+    def test_stream_audio_uses_stable_numeric_question_id_not_sequence_prefix(
+        self, registry, context
+    ):
+        """Generated assembly question_id no longer uses q-{sequence_number}."""
+
+        class DummyTranscription:
+            def process_stream(self, chunks, _ctx, **_kwargs):
+                for _ in chunks:
+                    pass
+                if False:
+                    yield None
+
+        class DummyAssembler:
+            def __init__(self):
+                self.started_ids = []
+
+            def begin_assembly(self, session_id, question_id, user_id):
+                self.started_ids.append(question_id)
+                return type(
+                    "S",
+                    (),
+                    {
+                        "session_id": session_id,
+                        "question_id": question_id,
+                        "user_id": user_id,
+                        "total_bytes_written": 0,
+                        "chunk_count": 0,
+                    },
+                )()
+
+            def append_chunk(self, state, data):
+                state.total_bytes_written += len(data)
+                state.chunk_count += 1
+                return state
+
+            def finish_assembly(self, state):
+                return type(
+                    "R",
+                    (),
+                    {
+                        "session_id": state.session_id,
+                        "question_id": state.question_id,
+                        "minio_path": "s3://bucket/file.wav",
+                        "duration_ms": 1500,
+                        "file_size_bytes": state.total_bytes_written,
+                    },
+                )()
+
+        assembler = DummyAssembler()
+        registry.register("transcription_service", DummyTranscription())
+        registry.register("audio_assembler_service", assembler)
+        servicer = AIServiceServicer(registry)
+        chunks = [pb2.AudioChunk(data=b"\x01" * 12_000, session_id="sess-turn", is_final=True)]
+        results = list(servicer.StreamAudio(iter(chunks), context))
+        assembly = [r for r in results if r.HasField("assembly")]
+        assert len(assembly) == 1
+        assert assembler.started_ids
+        assert not assembler.started_ids[0].startswith("q-")
+        assert assembler.started_ids[0].isdigit()
+
+    def test_stream_audio_idempotent_lock_blocks_duplicate_finalize_same_turn(
+        self, registry
+    ):
+        """Repeated close/reopen with same session/question finalizes only once."""
+
+        class Ctx:
+            def __init__(self):
+                self._meta = [("x-question-id", "turn-1")]
+
+            def is_active(self):
+                return True
+
+            def invocation_metadata(self):
+                return self._meta
+
+        class DummyTranscription:
+            def process_stream(self, chunks, _ctx, **_kwargs):
+                for _ in chunks:
+                    pass
+                if False:
+                    yield None
+
+        class DummyAssembler:
+            def __init__(self):
+                self.finish_calls = 0
+
+            def begin_assembly(self, session_id, question_id, user_id):
+                return type(
+                    "S",
+                    (),
+                    {
+                        "session_id": session_id,
+                        "question_id": question_id,
+                        "user_id": user_id,
+                        "total_bytes_written": 0,
+                        "chunk_count": 0,
+                    },
+                )()
+
+            def append_chunk(self, state, data):
+                state.total_bytes_written += len(data)
+                state.chunk_count += 1
+                return state
+
+            def finish_assembly(self, state):
+                self.finish_calls += 1
+                return type(
+                    "R",
+                    (),
+                    {
+                        "session_id": state.session_id,
+                        "question_id": state.question_id,
+                        "minio_path": "s3://bucket/file.wav",
+                        "duration_ms": 1500,
+                        "file_size_bytes": state.total_bytes_written,
+                    },
+                )()
+
+        assembler = DummyAssembler()
+        registry.register("transcription_service", DummyTranscription())
+        registry.register("audio_assembler_service", assembler)
+        servicer = AIServiceServicer(registry)
+        chunks = [pb2.AudioChunk(data=b"\x01" * 12_000, session_id="sess-dup", is_final=True)]
+        ctx = Ctx()
+
+        first = list(servicer.StreamAudio(iter(chunks), ctx))
+        second = list(servicer.StreamAudio(iter(chunks), ctx))
+
+        assert len([r for r in first if r.HasField("assembly")]) == 1
+        assert len([r for r in second if r.HasField("assembly")]) == 0
+        assert assembler.finish_calls == 1
+
+    def test_generate_tts_returns_audio_chunks(self, registry, context):
+        """GenerateTTS should yield at least one AudioChunk via TTSService."""
+        mock_tts = MagicMock()
+        mock_tts.generate.return_value = iter(
+            [
+                pb2.AudioChunk(
+                    data=b"\x01" * 64,
+                    session_id="sess-1",
+                    sequence_number=0,
+                    is_final=True,
+                )
+            ]
+        )
+        registry.register("tts_service", mock_tts)
+        servicer = AIServiceServicer(registry)
         request = pb2.TTSRequest(
             text="Hello, let me ask you a question.",
             voice_id="default",
@@ -324,11 +509,12 @@ class TestServerCreation:
             {
                 "MINIO_ENDPOINT": "test-minio:9000",
                 "KAFKA_BROKERS": "test-kafka:9092",
-                "OLLAMA_URL": "http://test-ollama:11434",
+                "TTS_PROVIDER": "edge",
+                "TTS_DISABLED": "true",
             },
         ):
             registry = create_registry()
 
         assert registry.get_config("minio_endpoint") == "test-minio:9000"
         assert registry.get_config("kafka_brokers") == "test-kafka:9092"
-        assert registry.get_config("ollama_url") == "http://test-ollama:11434"
+        assert registry.tts_service is not None

@@ -125,13 +125,18 @@ class WhisperCppBackend:
             params["beam_search"] = {"beam_size": beam, "patience": -1.0}
 
         info = WhisperInfo()
-        detect = language is None
-        if language:
-            params["language"] = language
+        # Gate 2: when session language is vi/en, never run C++ language ID
+        # (saves 100–200ms and blocks pt/is/zh hallucinations).
+        force_lang = (language or "").strip().lower() or None
+        if force_lang in ("vi", "en"):
+            params["language"] = force_lang
             params["detect_language"] = False
+            detect = False
         else:
+            # Unlocked / bilingual-debug path only.
             params["language"] = ""
             params["detect_language"] = True
+            detect = True
 
         lock_wait_start = time.perf_counter()
         with self._infer_lock:
@@ -205,8 +210,8 @@ class WhisperCppBackend:
                     beam,
                 )
 
-            if not info.language and language:
-                info.language = language
+            if not info.language and force_lang in ("vi", "en"):
+                info.language = force_lang
                 info.language_probability = 1.0
 
         segments = [_map_segment(seg) for seg in (raw_segments or [])]

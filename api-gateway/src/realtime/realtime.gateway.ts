@@ -39,6 +39,10 @@ import { TTSRequest } from '../../../generated/ts/ai_service';
 export class RealtimeGateway
   implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
 {
+  private static readonly AUDIO_ASSEMBLED_DEDUPE_TTL_MS = 15_000;
+  private static readonly STT_NOISE_RE =
+    /^(\.|-|thank you\.|\*sad music\*|a|yes|no)$/i;
+
   @WebSocketServer()
   server: Server;
 
@@ -68,6 +72,8 @@ export class RealtimeGateway
     { userId: string; timer: ReturnType<typeof setTimeout> }
   >();
   private readonly noAnswerIndexBySession = new Map<string, number>();
+  private readonly transcriptCoalesceBySession = new Map<string, string>();
+  private readonly assembledEmitBySessionKey = new Map<string, number>();
 
   constructor(
     private readonly jwtService: JwtService,
@@ -132,6 +138,7 @@ export class RealtimeGateway
     const sessionId = client.data?.sessionId;
     if (sessionId) {
       this.noAnswerIndexBySession.delete(sessionId);
+      this.transcriptCoalesceBySession.delete(sessionId);
       const pending = this.concludingSessions.get(sessionId);
       if (pending) {
         clearTimeout(pending.timer);
@@ -145,6 +152,11 @@ export class RealtimeGateway
 
       // End the gRPC audio stream for this session
       this.audioStreamManager.endStream(sessionId);
+      for (const key of this.assembledEmitBySessionKey.keys()) {
+        if (key.startsWith(`${sessionId}:`)) {
+          this.assembledEmitBySessionKey.delete(key);
+        }
+      }
     }
   }
 
@@ -296,10 +308,16 @@ export class RealtimeGateway
     this.lastQuestionBySession.delete(sessionId);
     this.ttsSuspendedSessions.delete(sessionId);
     this.noAnswerIndexBySession.delete(sessionId);
+    this.transcriptCoalesceBySession.delete(sessionId);
     const pending = this.concludingSessions.get(sessionId);
     if (pending) {
       clearTimeout(pending.timer);
       this.concludingSessions.delete(sessionId);
+    }
+    for (const key of this.assembledEmitBySessionKey.keys()) {
+      if (key.startsWith(`${sessionId}:`)) {
+        this.assembledEmitBySessionKey.delete(key);
+      }
     }
     this.server.to(`user:${userId}`).emit('session:complete', { sessionId });
   }
@@ -430,6 +448,7 @@ export class RealtimeGateway
     entry: { questionText: string; questionId: string; topic?: string; voiceId: string },
   ): void {
     this.lastQuestionBySession.set(sessionId, entry);
+    this.transcriptCoalesceBySession.delete(sessionId);
   }
 
   /**
@@ -537,6 +556,7 @@ export class RealtimeGateway
         answerText: '',
         answerAudioPath: '',
       });
+      this.transcriptCoalesceBySession.delete(sessionId);
       this.logger.log(
         `Client ${client.id} signaled no_answer for session ${sessionId} question ${questionId}`,
       );
@@ -646,16 +666,29 @@ export class RealtimeGateway
         this.sendTranscriptPartial(userId, text);
       },
       onTranscriptFinal: (text: string) => {
-        this.sendTranscriptFinal(userId, text);
+        const evaluated = this.evaluateTranscriptFinal(sessionId, text);
+        if (!evaluated.shouldSubmit) {
+          return;
+        }
+        this.sendTranscriptFinal(userId, evaluated.cleanText);
       },
       onFlowControl: (signal: FlowState) => {
         this.handleFlowControlSignal(sessionId, signal);
       },
       onAudioAssembled: (
-        _sessionId: string,
-        _questionId: string,
+        assembledSessionId: string,
+        questionId: string,
         minioPath: string,
       ) => {
+        if (
+          !this.shouldEmitAudioAssembled(
+            assembledSessionId || sessionId,
+            questionId,
+            minioPath,
+          )
+        ) {
+          return;
+        }
         this.logger.log(
           `Audio assembled for session ${sessionId}: ${minioPath}`,
         );
@@ -715,9 +748,15 @@ export class RealtimeGateway
         this.sendAudioResponse(userId, audioData);
       },
       onError: (error: Error) => {
-        this.logger.error(
-          `TTS error for session ${sessionId}: ${error.message}`,
-        );
+        if (/CANCELLED/i.test(error.message || '')) {
+          this.logger.debug(
+            `TTS cancelled for session ${sessionId} (superseded or barge-in)`,
+          );
+        } else {
+          this.logger.error(
+            `TTS error for session ${sessionId}: ${error.message}`,
+          );
+        }
         this.flowControllers.get(sessionId)?.resumeInactivityDetection();
         this.sendStreamStatus(userId, 'connected');
       },
@@ -765,6 +804,68 @@ export class RealtimeGateway
     this.noAnswerIndexBySession.delete(sessionId);
     this.audioStreamManager.endStream(sessionId);
     this.sendSessionTerminated(pending.userId, { sessionId, reason });
+  }
+
+  private evaluateTranscriptFinal(
+    sessionId: string,
+    transcript: string,
+  ): { shouldSubmit: boolean; cleanText: string; reason?: string } {
+    const clean = (transcript || '').trim();
+    if (!clean) {
+      return { shouldSubmit: false, cleanText: '', reason: 'empty' };
+    }
+    if (RealtimeGateway.STT_NOISE_RE.test(clean) || clean.length < 3) {
+      this.logger.warn(
+        `[QualityGate] Suppressed STT noise: "${clean}" (session=${sessionId})`,
+      );
+      return { shouldSubmit: false, cleanText: '', reason: 'noise' };
+    }
+    const words = clean.split(/\s+/).filter(Boolean);
+    const hasTerminalPunctuation = /[.!?]$/.test(clean);
+    const currentBuffer = this.transcriptCoalesceBySession.get(sessionId) ?? '';
+    if (words.length < 4 && !hasTerminalPunctuation) {
+      const updated = `${currentBuffer} ${clean}`.trim();
+      this.transcriptCoalesceBySession.set(sessionId, updated);
+      this.logger.debug(
+        `[QualityGate] Coalescing weak final (session=${sessionId}, words=${words.length})`,
+      );
+      return {
+        shouldSubmit: false,
+        cleanText: '',
+        reason: 'coalesced_short_answer',
+      };
+    }
+    const merged = `${currentBuffer} ${clean}`.trim();
+    this.transcriptCoalesceBySession.delete(sessionId);
+    return { shouldSubmit: true, cleanText: merged };
+  }
+
+  private shouldEmitAudioAssembled(
+    sessionId: string,
+    questionId: string,
+    minioPath: string,
+  ): boolean {
+    const dedupeBase = questionId?.trim() ? questionId.trim() : minioPath;
+    if (!dedupeBase) return true;
+    const key = `${sessionId}:${dedupeBase}`;
+    const now = Date.now();
+    for (const [cacheKey, ts] of this.assembledEmitBySessionKey) {
+      if (now - ts > RealtimeGateway.AUDIO_ASSEMBLED_DEDUPE_TTL_MS) {
+        this.assembledEmitBySessionKey.delete(cacheKey);
+      }
+    }
+    const last = this.assembledEmitBySessionKey.get(key);
+    if (
+      typeof last === 'number' &&
+      now - last < RealtimeGateway.AUDIO_ASSEMBLED_DEDUPE_TTL_MS
+    ) {
+      this.logger.debug(
+        `[Gateway Dedupe] Suppressed duplicate audio.assembled for ${key}`,
+      );
+      return false;
+    }
+    this.assembledEmitBySessionKey.set(key, now);
+    return true;
   }
 
   /**

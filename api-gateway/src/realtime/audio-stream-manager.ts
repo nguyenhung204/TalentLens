@@ -188,9 +188,17 @@ export class AudioStreamManager {
     });
 
     ttsStream.on('error', (error: Error) => {
-      this.logger.error(
-        `TTS stream error for session ${request.sessionId}: ${error.message}`,
-      );
+      const msg = error.message || '';
+      // Client cancel on barge-in / next-turn supersede is expected — not a fault.
+      if (/CANCELLED/i.test(msg)) {
+        this.logger.debug(
+          `TTS stream cancelled for session ${request.sessionId}`,
+        );
+      } else {
+        this.logger.error(
+          `TTS stream error for session ${request.sessionId}: ${msg}`,
+        );
+      }
       if (this.activeTtsStreams.get(request.sessionId) === ttsStream) {
         this.activeTtsStreams.delete(request.sessionId);
       }

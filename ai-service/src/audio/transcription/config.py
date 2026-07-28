@@ -241,12 +241,11 @@ class StreamConfig:
     # snappy live captions; the committed final uses a small beam for accuracy.
     beam_size: int = 2
     partial_beam_size: int = 1
-    # When False (default) the session language is only a *prior* for the initial
-    # prompt: the decode language is auto-detected (restricted to vi/en) on the
-    # first confident utterance and then locked. This prevents a mis-configured
-    # session language (e.g. en) from force-garbling the other language (vi).
-    # Set STT_FORCE_LANGUAGE=true to hard-lock decoding to the session language.
-    force_language: bool = False
+    # When True (default) the session language hard-locks Whisper decode for the
+    # whole stream — no auto-detect drift to pt/is/zh. Set STT_FORCE_LANGUAGE=false
+    # only for rare bilingual debug (hint becomes a prior; lock on first confident
+    # vi/en utterance).
+    force_language: bool = True
     sample_rate: int = 16_000
     bytes_per_sample: int = 2
 
@@ -285,5 +284,5 @@ class StreamConfig:
             ),
             beam_size=_env_int("STT_BEAM_SIZE", "2"),
             partial_beam_size=_env_int("STT_PARTIAL_BEAM_SIZE", "1"),
-            force_language=_env_bool("STT_FORCE_LANGUAGE", "false"),
+            force_language=_env_bool("STT_FORCE_LANGUAGE", "true"),
         )

@@ -260,8 +260,8 @@ class TestChildSpanCreation:
         span.end()
 
         spans = exporter.get_finished_spans()
-        assert spans[0].name == "ai.kokoro.tts"
-        assert spans[0].attributes["ai.model"] == "kokoro"
+        assert spans[0].name == "ai.vieneu.tts"
+        assert spans[0].attributes["ai.model"] == "vieneu"
         assert spans[0].attributes["ai.operation"] == "text_to_speech"
         assert spans[0].attributes["session.id"] == "sess-789"
 

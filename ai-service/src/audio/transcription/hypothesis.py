@@ -99,10 +99,6 @@ _MIC_CHECK_PHRASES = frozenset(
         "ok",
         "okay",
         "test",
-        "can you hear",
-        "can you hear?",
-        "can you hear me",
-        "can you hear me?",
         "are you there",
         "are you there?",
         "what",
@@ -127,10 +123,39 @@ def normalize_hypothesis(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
+def is_degenerate_repetition(
+    text: str, max_consecutive_repeat: int = 4
+) -> bool:
+    """True when a unigram or bigram repeats consecutively ≥ N times.
+
+    Catches ``IT, IT, IT, IT`` and ``Ngoại Ma Ngoại Ma Ngoại Ma Ngoại Ma``.
+    Bigrams are checked as non-overlapping units so alternating pairs match.
+    """
+    if not text:
+        return False
+    words = re.findall(r"\b\w+\b", text.lower(), flags=re.UNICODE)
+    if len(words) < max_consecutive_repeat:
+        return False
+    for n in (1, 2):
+        need = n * max_consecutive_repeat
+        if len(words) < need:
+            continue
+        for i in range(len(words) - need + 1):
+            unit = words[i : i + n]
+            if all(
+                words[i + k * n : i + (k + 1) * n] == unit
+                for k in range(max_consecutive_repeat)
+            ):
+                return True
+    return False
+
+
 def is_degenerate_hypothesis(text: str) -> bool:
     """True for repetitive / known-garbage Whisper outputs (not real speech)."""
     cleaned = normalize_hypothesis(text)
     if not cleaned:
+        return True
+    if is_degenerate_repetition(cleaned):
         return True
     # After stripping *...*/[...], nothing alphanumeric left (e.g. lone ".").
     if not re.search(r"[0-9A-Za-zÀ-ỹ]", cleaned):

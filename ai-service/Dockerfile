@@ -74,7 +74,7 @@ FROM whisper-cuda-build AS whisper-binding-1
 ARG INCLUDE_CUDA=1
 FROM whisper-binding-${INCLUDE_CUDA} AS whisper-binding
 
-# ── App dependencies + bake MiniLM / ggml-base / Silero ───────────────────────
+# ── App dependencies + bake MiniLM ONNX / ggml-base / Silero ──────────────────
 FROM python:3.11-slim AS dependencies
 
 ENV VIRTUAL_ENV=/opt/venv \
@@ -82,13 +82,11 @@ ENV VIRTUAL_ENV=/opt/venv \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     HOME=/opt/app-home \
     BAKED_HF_HOME=/opt/baked-huggingface \
+    BAKED_EMBEDDING_HOME=/opt/baked-minilm-onnx \
     BAKED_WHISPER_HOME=/opt/baked-whisper-ggml \
     HF_HOME=/opt/baked-huggingface
 
 RUN python -m venv "$VIRTUAL_ENV"
-
-RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --index-url https://download.pytorch.org/whl/cpu torch
 
 COPY ai-service/pyproject.toml ./pyproject.toml
 
@@ -120,14 +118,29 @@ PY
 RUN rm -rf /tmp/whisper-site
 
 ARG WHISPER_PRELOAD_MODEL=base
-RUN mkdir -p "$BAKED_HF_HOME" "$BAKED_WHISPER_HOME" && \
-    python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2')" && \
+# Bake Whisper GGML + Silero VAD (no PyTorch).
+RUN mkdir -p "$BAKED_HF_HOME" "$BAKED_WHISPER_HOME" "$BAKED_EMBEDDING_HOME" && \
     apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && \
     curl -fsSL -o "$BAKED_WHISPER_HOME/ggml-base.bin" \
       "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin" && \
     curl -fsSL -o "$BAKED_WHISPER_HOME/silero_vad.onnx" \
       "https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx" && \
     rm -rf /var/lib/apt/lists/*
+
+# Bake MiniLM ONNX + tokenizer (torch-free RAG embeddings).
+RUN python - <<'PY'
+import os, shutil
+from pathlib import Path
+from huggingface_hub import hf_hub_download
+
+root = Path(os.environ["BAKED_EMBEDDING_HOME"])
+root.mkdir(parents=True, exist_ok=True)
+onnx = hf_hub_download("Xenova/all-MiniLM-L6-v2", "onnx/model_quantized.onnx")
+tok = hf_hub_download("Xenova/all-MiniLM-L6-v2", "tokenizer.json")
+shutil.copy2(onnx, root / "model.onnx")
+shutil.copy2(tok, root / "tokenizer.json")
+print("Baked MiniLM ONNX:", sorted(p.name for p in root.iterdir()))
+PY
 
 # ── Runtime bases ─────────────────────────────────────────────────────────────
 FROM nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu22.04 AS runtime-gpu
@@ -169,16 +182,19 @@ ENV VIRTUAL_ENV=/opt/venv \
     HOME=/opt/app-home \
     HF_HOME=/opt/app-home/.cache/huggingface \
     BAKED_HF_HOME=/opt/baked-huggingface \
+    BAKED_EMBEDDING_HOME=/opt/baked-minilm-onnx \
     BAKED_WHISPER_HOME=/opt/baked-whisper-ggml \
+    EMBEDDING_MODEL_DIR=/opt/app-home/minilm-onnx \
     WHISPER_MODEL_DIR=/opt/app-home/whisper-ggml \
     LD_LIBRARY_PATH=/usr/local/cuda/lib64:/opt/venv/lib/python3.11/site-packages
 
 RUN groupadd --gid 10001 app && \
     useradd --uid 10001 --gid app --create-home --home-dir "$HOME" app && \
-    mkdir -p "$WHISPER_MODEL_DIR" && chown -R app:app "$HOME"
+    mkdir -p "$WHISPER_MODEL_DIR" "$EMBEDDING_MODEL_DIR" && chown -R app:app "$HOME"
 
 COPY --from=dependencies /opt/venv /opt/venv
 COPY --from=dependencies --chown=app:app /opt/baked-huggingface /opt/baked-huggingface
+COPY --from=dependencies --chown=app:app /opt/baked-minilm-onnx /opt/baked-minilm-onnx
 COPY --from=dependencies --chown=app:app /opt/baked-whisper-ggml /opt/baked-whisper-ggml
 COPY --chown=app:app ai-service/src/ ./src/
 COPY --chown=app:app generated/python/ ./generated/python/

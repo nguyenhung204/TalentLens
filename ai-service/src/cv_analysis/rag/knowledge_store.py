@@ -3,85 +3,46 @@
 Provides grounded ATS knowledge to LLM calls, replacing hallucinated
 standards with actual industry best practices retrieved from the
 knowledge base.
+
+Embeddings run on ONNX Runtime (MiniLM) — no PyTorch / sentence-transformers.
 """
 
 from __future__ import annotations
 
 import logging
-import os
 from functools import lru_cache
 from pathlib import Path
 
 from langchain_community.vectorstores import FAISS
-from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_core.embeddings import Embeddings
+
+from cv_analysis.rag.onnx_embeddings import OnnxMiniLMEmbeddings
 
 logger = logging.getLogger(__name__)
 
 INDEX_DIR = Path(__file__).parent / "data" / "faiss_index"
-EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
-
-
-def _hf_offline() -> bool:
-    return os.environ.get("HF_HUB_OFFLINE", "").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-    )
+EMBEDDING_BACKEND = "onnx-minilm"
 
 
 @lru_cache(maxsize=1)
-def _get_embeddings() -> HuggingFaceEmbeddings:
-    """Singleton embedding model — prefers the mounted HF cache (no network)."""
-    cache_folder = (
-        os.environ.get("SENTENCE_TRANSFORMERS_HOME", "").strip()
-        or os.environ.get("HF_HOME", "").strip()
-        or None
+def _get_embeddings() -> Embeddings:
+    """Singleton MiniLM ONNX embedding model (CPU)."""
+    embeddings = OnnxMiniLMEmbeddings(normalize=True)
+    logger.info(
+        "Loading embeddings via ONNX Runtime (%s, dir=%s)",
+        EMBEDDING_BACKEND,
+        embeddings.model_dir,
     )
-    base_kwargs: dict = {
-        "model_name": EMBEDDING_MODEL,
-        "model_kwargs": {"device": "cpu"},
-        "encode_kwargs": {"normalize_embeddings": True},
-    }
-    if cache_folder:
-        base_kwargs["cache_folder"] = cache_folder
-
-    def _build(*, local_files_only: bool) -> HuggingFaceEmbeddings:
-        kwargs = {
-            **base_kwargs,
-            "model_kwargs": {
-                **base_kwargs["model_kwargs"],
-                "local_files_only": local_files_only,
-            },
-        }
-        return HuggingFaceEmbeddings(**kwargs)
-
-    try:
-        if _hf_offline():
-            logger.info(
-                "Loading embeddings from local HF cache (offline preferred) (%s)",
-                EMBEDDING_MODEL,
-            )
-        return _build(local_files_only=True)
-    except Exception as exc:
-        logger.warning(
-            "Embeddings not in local cache (%s); downloading %s once into %s",
-            exc,
-            EMBEDDING_MODEL,
-            cache_folder or "~/.cache/huggingface",
-        )
-        prev_offline = os.environ.pop("HF_HUB_OFFLINE", None)
-        try:
-            return _build(local_files_only=False)
-        finally:
-            if prev_offline is not None:
-                os.environ["HF_HUB_OFFLINE"] = prev_offline
+    # Force session load so preload failures surface early.
+    _ = embeddings.embed_query("warmup")
+    return embeddings
 
 
 def preload_embeddings() -> None:
     """Warm the embedding singleton (call at process start / in a background thread)."""
     try:
         _get_embeddings()
-        logger.info("Embedding model ready (%s)", EMBEDDING_MODEL)
+        logger.info("Embedding model ready (%s)", EMBEDDING_BACKEND)
     except Exception as exc:
         logger.warning("Embedding preload failed: %s", exc)
 

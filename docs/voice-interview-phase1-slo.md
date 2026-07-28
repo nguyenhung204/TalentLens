@@ -13,7 +13,7 @@ this checklist passes.
 | End-of-speech → answer POST | **~1.8s p50** (1.2s server + 0.6s client grace) | Browser `[interview:slo]` `endpointing` |
 | POST → first TTS audio chunk | **≤ 2.5–3.5s p50** | Browser `post_to_first_tts` + gateway `[slo] tts_first_byte` |
 | RouteNextTurn (tool-call) | Logged `time_ms` in AI service | AI logs `RouteNextTurn ok ... time_ms=` |
-| TTS sentence pipeline | First spoken clause audible before rest finishes | AI log `Edge TTS pipeline: sentences=N`; first WS `audio:response` before full paragraph |
+| TTS sentence pipeline | First spoken clause audible before rest finishes | AI log VieNeu/Piper sentence WAV yields; first WS `audio:response` before full paragraph |
 | 2nd consecutive off-topic | Forced HR barrier + `next` | Workflow `[slo] redirect_cap_forced_next` |
 | Junk / hallucination | Low rate; no YouTube outros | Browser `junk_filtered` + manual WER notes |
 | Tail clipping (VI-accent EN) | Final words audible in transcript | Manual rubric on 5–10 turns |
@@ -66,7 +66,8 @@ Measure gRPC TTS start → first chunk (excludes Temporal/LLM wait).
 
 ```
 RouteNextTurn ok: session_id=... action=... time_ms=...
-Edge TTS pipeline: session_id=... sentences=N voice=...
+GenerateTTS: session_id=... provider=vieneu ...
+[VieNeu-TTS] Warm-up complete. Ready for realtime streaming.
 ```
 
 Tool `reason` is hard-capped to ≤10 words. Prefer `clarify` for mixed

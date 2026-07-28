@@ -39,6 +39,7 @@ describe('RealtimeGateway', () => {
     sendAudioChunk: jest.fn(),
     endStream: jest.fn(),
     generateTTS: jest.fn(),
+    cancelTTS: jest.fn(),
     hasActiveStream: jest.fn(),
     destroyAll: jest.fn(),
   };
@@ -259,6 +260,45 @@ describe('RealtimeGateway', () => {
       expect(() => {
         gateway.handleAudioChunk(client, 'not binary' as any);
       }).toThrow('Invalid audio data: expected binary');
+    });
+
+    it('coalesces weak transcript finals and emits merged stable final', () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123', sessionId: 'session-1' };
+      gateway.handleAudioChunk(client, Buffer.from([0x01]));
+      const callbacks = mockAudioStreamManager.sendAudioChunk.mock.calls[0][2] as {
+        onTranscriptFinal: (text: string) => void;
+      };
+
+      callbacks.onTranscriptFinal('yes');
+      callbacks.onTranscriptFinal('I built APIs for payments.');
+
+      expect(gateway.server.to).toHaveBeenCalledWith('user:user-123');
+      const toResults = (gateway.server.to as jest.Mock).mock.results;
+      const emitFn = toResults[toResults.length - 1].value.emit as jest.Mock;
+      expect(emitFn).toHaveBeenCalledWith('transcript:final', {
+        text: 'I built APIs for payments.',
+        isFinal: true,
+      });
+    });
+
+    it('suppresses duplicate audio.assembled emits within dedupe ttl', () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123', sessionId: 'session-1' };
+      gateway.handleAudioChunk(client, Buffer.from([0x01]));
+      const callbacks = mockAudioStreamManager.sendAudioChunk.mock.calls[0][2] as {
+        onAudioAssembled: (sessionId: string, questionId: string, minioPath: string) => void;
+      };
+
+      callbacks.onAudioAssembled('session-1', '1', 's3://bucket/a.wav');
+      callbacks.onAudioAssembled('session-1', '1', 's3://bucket/a.wav');
+
+      const emitCalls = (gateway.server.to as jest.Mock).mock.results
+        .map((r) => r.value.emit as jest.Mock)
+        .flatMap((emitMock) =>
+          emitMock.mock.calls.filter((call) => call[0] === 'audio:assembled'),
+        );
+      expect(emitCalls).toHaveLength(1);
     });
   });
 
