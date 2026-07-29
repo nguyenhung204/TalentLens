@@ -18,6 +18,7 @@ from .decoder import IncrementalContainerDecoder
 from .device import resolve_device_and_compute_type
 from .energy import SpeechEnergyAnalyzer
 from .format import detect_audio_format
+from .cadence import analyze_speech_cadence
 from .hypothesis import is_degenerate_hypothesis, normalize_hypothesis
 from .model_loader import WhisperModelLoader
 from .silero_vad_onnx import SileroVadOnnx, vad_from_config
@@ -79,6 +80,10 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
             if self._config.vad_filter
             else None
         )
+        # Last final-turn cadence summary (session integrity; not on gRPC wire).
+        self.last_cadence_metrics: dict[str, Any] | None = None
+        self._last_timing_segments: list[dict[str, Any]] = []
+        self._last_audio_duration_sec: float = 0.0
 
     def ensure_loaded(self) -> None:
         if self._loaded:
@@ -143,6 +148,9 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
             engine._vad = vad_from_config(self._config.vad_parameters)
         else:
             engine._vad = None
+        engine.last_cadence_metrics = None
+        engine._last_timing_segments = []
+        engine._last_audio_duration_sec = 0.0
         return engine
 
     def _try_load_model(self) -> None:
@@ -327,12 +335,14 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
         if not had_audio and not final_text:
             self._reset_stream_state()
             return []
+        cadence = self._finalize_cadence_metrics()
         self._reset_stream_state()
         return [
             TranscriptionSegment(
                 text=final_text,
                 is_final=True,
                 detected_language=detected_language,
+                cadence=cadence,
             )
         ]
 
@@ -418,6 +428,7 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
             self._audio_buffer.clear()
             if not committed:
                 return []
+            cadence = self._finalize_cadence_metrics()
             return [
                 TranscriptionSegment(
                     text=committed,
@@ -425,6 +436,7 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
                     detected_language=self._locked_language
                     or self._language_hint
                     or "unknown",
+                    cadence=cadence,
                 )
             ]
 
@@ -586,6 +598,7 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
                     segment_list = list(segments)
 
             accepted: list[str] = []
+            accepted_timing: list[dict[str, Any]] = []
             rejected_dbg: list[str] = []
             for segment in segment_list:
                 no_speech = getattr(segment, "no_speech_prob", None)
@@ -618,11 +631,24 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
                     continue
                 if text and not is_degenerate_hypothesis(text):
                     accepted.append(text)
+                    if is_final:
+                        accepted_timing.append(
+                            {
+                                "text": text,
+                                "start": float(getattr(segment, "start", 0.0) or 0.0),
+                                "end": float(getattr(segment, "end", 0.0) or 0.0),
+                            }
+                        )
                 elif text:
                     rejected_dbg.append(f"degenerate text={text[:40]!r}")
 
             result = normalize_hypothesis(" ".join(accepted))
             audio_s = usable / cfg.bytes_per_second
+            if is_final:
+                self._last_timing_segments = accepted_timing
+                self._last_audio_duration_sec = float(
+                    audio_input.size / cfg.sample_rate
+                )
             if result and is_degenerate_hypothesis(result):
                 logger.info(
                     "Rejected degenerate Whisper hypothesis (%.1fs audio): %s",
@@ -649,6 +675,28 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
         except Exception as exc:
             logger.error("whisper.cpp transcription error: %s", exc)
             return ""
+
+    def _finalize_cadence_metrics(self) -> dict[str, Any] | None:
+        """Analyze cadence from the last final Whisper timing window."""
+        timing = list(self._last_timing_segments)
+        duration = float(self._last_audio_duration_sec or 0.0)
+        if not timing:
+            # Fallback: derive duration from committed text alone is not useful.
+            self.last_cadence_metrics = None
+            return None
+        if duration <= 0:
+            try:
+                duration = max(
+                    0.0,
+                    float(timing[-1]["end"]) - float(timing[0]["start"]),
+                )
+            except (KeyError, TypeError, ValueError, IndexError):
+                duration = 0.0
+        metrics = analyze_speech_cadence(timing, duration)
+        self.last_cadence_metrics = metrics
+        self._last_timing_segments = []
+        self._last_audio_duration_sec = 0.0
+        return metrics
 
     def _append_deduplicated(self, text: str) -> None:
         if not self._transcript_parts:
@@ -703,6 +751,11 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
         self._cached_initial_prompt = None
         if self._vad is not None:
             self._vad.reset_state()
+        # Preserve last_cadence_metrics across reset so StreamAudio can read it
+        # after process_stream; clear only the staging buffers.
+        self._last_timing_segments = []
+        self._last_audio_duration_sec = 0.0
 
     def reset(self) -> None:
         self._reset_stream_state()
+        self.last_cadence_metrics = None

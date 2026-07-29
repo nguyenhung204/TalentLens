@@ -47,18 +47,24 @@ export interface AudioAssembledEvent {
   questionId: string;
   minioPath: string;
   durationMs?: number;
+  cadence?: Record<string, unknown>;
 }
 
 /** Normalize a raw Kafka payload (snake_case or camelCase) into AudioAssembledEvent. */
 function normalizeAudioAssembledEvent(
   raw: Record<string, unknown>,
 ): AudioAssembledEvent {
+  const cadenceRaw = raw.cadence;
   return {
     event_id: (raw.event_id ?? raw.eventId) as string | undefined,
     sessionId: (raw.sessionId ?? raw.session_id) as string,
     questionId: (raw.questionId ?? raw.question_id) as string,
     minioPath: (raw.minioPath ?? raw.minio_path) as string,
     durationMs: (raw.durationMs ?? raw.duration_ms) as number | undefined,
+    cadence:
+      cadenceRaw && typeof cadenceRaw === 'object' && !Array.isArray(cadenceRaw)
+        ? (cadenceRaw as Record<string, unknown>)
+        : undefined,
   };
 }
 
@@ -160,16 +166,19 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
       }
 
       let matched = false;
+      let matchedRowId: string | null = null;
 
       if (UUID_REGEX.test(event.questionId)) {
         // questionId is a UUID: match against the interview_qa row id
         const result = await this.pool.query(
           `UPDATE interview_qa
            SET answer_audio_path = $1
-           WHERE session_id = $2 AND id = $3`,
+           WHERE session_id = $2 AND id = $3
+           RETURNING id`,
           [event.minioPath, event.sessionId, event.questionId],
         );
         matched = (result.rowCount ?? 0) > 0;
+        matchedRowId = matched ? (result.rows[0]?.id as string) : null;
       }
 
       // If questionId is a pure integer string, match by question_index.
@@ -178,10 +187,12 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
         const result = await this.pool.query(
           `UPDATE interview_qa
            SET answer_audio_path = $1
-           WHERE session_id = $2 AND question_index = $3`,
+           WHERE session_id = $2 AND question_index = $3
+           RETURNING id`,
           [event.minioPath, event.sessionId, questionIndex],
         );
         matched = (result.rowCount ?? 0) > 0;
+        matchedRowId = matched ? (result.rows[0]?.id as string) : null;
       }
 
       // Pause/end/no_answer can publish audio before any interview_qa row
@@ -201,6 +212,23 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
           [event.minioPath, event.sessionId],
         );
         matched = (result.rowCount ?? 0) > 0;
+        matchedRowId = matched ? (result.rows[0]?.id as string) : null;
+      }
+
+      if (matched && matchedRowId && event.cadence) {
+        // Store under proctor_signals (HR-only namespace). Candidate history
+        // responses scrub this key — never expose anti-cheat metrics live.
+        await this.pool.query(
+          `UPDATE interview_qa
+           SET feedback = COALESCE(feedback, '{}'::jsonb)
+             || jsonb_build_object(
+                  'proctor_signals',
+                  COALESCE(feedback->'proctor_signals', '{}'::jsonb)
+                    || jsonb_build_object('cadence', $1::jsonb)
+                )
+           WHERE id = $2`,
+          [JSON.stringify(event.cadence), matchedRowId],
+        );
       }
 
       if (!matched) {

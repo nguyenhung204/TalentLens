@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { HistoryService } from './history.service';
 
 describe('HistoryService', () => {
@@ -175,37 +175,104 @@ describe('HistoryService', () => {
       expect(result.questions).toHaveLength(2);
       expect(result.questions[0].question_index).toBe(0);
       expect(result.questions[1].question_index).toBe(1);
+    });
 
-      // Verify session query filters by user_id
-      expect(mockPool.query).toHaveBeenNthCalledWith(
-        1,
-        expect.any(String),
-        [sessionId, userId],
-      );
+    it('should scrub proctor_signals from feedback for session owner', async () => {
+      const userId = 'user-123';
+      const sessionId = 'session-1';
 
-      // Verify QA query ordered by question_index ASC
-      expect(mockPool.query).toHaveBeenNthCalledWith(
-        2,
-        expect.stringContaining('ORDER BY question_index ASC'),
-        [sessionId],
-      );
+      mockPool.query
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              id: sessionId,
+              user_id: userId,
+              job_description_id: 'jd-1',
+              status: 'completed',
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              id: 'qa-1',
+              question_index: 0,
+              question_text: 'Q',
+              answer_text: 'A',
+              score: 8,
+              feedback: {
+                strengths: ['clear'],
+                proctor_signals: {
+                  cadence: { wpm: 165, is_scripted_flag: true },
+                },
+                integrity: { cadence: { wpm: 165 } },
+              },
+            },
+          ],
+        });
+
+      const result = await service.getSessionDetail(userId, sessionId);
+      expect(result.questions[0].feedback).toEqual({ strengths: ['clear'] });
+      expect(result.questions[0].feedback).not.toHaveProperty('proctor_signals');
+      expect(result.questions[0].feedback).not.toHaveProperty('integrity');
+    });
+
+    it('should retain proctor_signals for HR org member (non-owner)', async () => {
+      const ownerId = 'candidate-1';
+      const hrId = 'hr-1';
+      const sessionId = 'session-1';
+
+      mockPool.query
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              id: sessionId,
+              user_id: ownerId,
+              campaign_id: 'camp-1',
+              status: 'completed',
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              id: 'qa-1',
+              question_index: 0,
+              feedback: {
+                strengths: ['clear'],
+                proctor_signals: {
+                  cadence: { wpm: 165, is_scripted_flag: true },
+                },
+              },
+            },
+          ],
+        });
+
+      const result = await service.getSessionDetail(hrId, sessionId);
+      expect(result.questions[0].feedback).toHaveProperty('proctor_signals');
+      expect(
+        (result.questions[0].feedback as Record<string, unknown>).proctor_signals,
+      ).toEqual({ cadence: { wpm: 165, is_scripted_flag: true } });
     });
 
     it('should throw NotFoundException when session does not exist', async () => {
-      mockPool.query.mockResolvedValueOnce({ rows: [] });
+      mockPool.query
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [] });
 
       await expect(
         service.getSessionDetail('user-123', 'nonexistent-session'),
       ).rejects.toThrow(NotFoundException);
     });
 
-    it('should throw NotFoundException when session belongs to another user', async () => {
-      // The query filters by both session ID and user ID, so no rows returned
-      mockPool.query.mockResolvedValueOnce({ rows: [] });
+    it('should throw ForbiddenException when session belongs to another user', async () => {
+      mockPool.query
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [{ '?column?': 1 }] });
 
       await expect(
         service.getSessionDetail('other-user', 'session-1'),
-      ).rejects.toThrow(NotFoundException);
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 });

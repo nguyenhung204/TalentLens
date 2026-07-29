@@ -16,7 +16,7 @@ import logging
 import os
 import tempfile
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from minio import Minio
@@ -51,6 +51,7 @@ class AudioAssemblyState:
         started_at: Timestamp when assembly started.
         completed: Whether assembly is finished.
         minio_path: Set after successful upload to MinIO.
+        cadence: Optional speech-cadence integrity summary for this turn.
     """
 
     session_id: str
@@ -62,6 +63,7 @@ class AudioAssemblyState:
     started_at: float = 0.0
     completed: bool = False
     minio_path: str | None = None
+    cadence: dict[str, Any] | None = None
 
 
 @dataclass
@@ -74,6 +76,7 @@ class AudioAssemblyResult:
         minio_path: The MinIO storage path (e.g., s3://bucket/users/{userId}/audio/{sessionId}/{questionId}.wav).
         duration_ms: Time taken for the assembly process in milliseconds.
         file_size_bytes: Size of the uploaded audio file in bytes.
+        kafka_published: True when audio.assembled was published (or no producer).
     """
 
     session_id: str
@@ -81,6 +84,7 @@ class AudioAssemblyResult:
     minio_path: str
     duration_ms: int
     file_size_bytes: int
+    kafka_published: bool = False
 
 
 class AudioAssemblyError(Exception):
@@ -267,10 +271,11 @@ class AudioAssemblerService:
             minio_path=minio_path,
             duration_ms=duration_ms,
             file_size_bytes=file_size,
+            kafka_published=False,
         )
 
-        # Publish success event
-        self._publish_assembled_event(state, result)
+        # Publish success event — verbal nudge gate depends on this succeeding.
+        result.kafka_published = self._publish_assembled_event(state, result)
 
         # Clean up temp file
         self._cleanup_temp_file(state.temp_file_path)
@@ -278,7 +283,8 @@ class AudioAssemblerService:
         logger.info(
             f"Audio assembly complete: session={state.session_id}, "
             f"question={state.question_id}, minio_path={minio_path}, "
-            f"size={file_size} bytes, duration={duration_ms}ms"
+            f"size={file_size} bytes, duration={duration_ms}ms, "
+            f"kafka_published={result.kafka_published}"
         )
 
         return result
@@ -307,16 +313,16 @@ class AudioAssemblerService:
         self,
         state: AudioAssemblyState,
         result: AudioAssemblyResult,
-    ) -> None:
+    ) -> bool:
         """Publish audio.assembled event to Kafka.
 
-        Args:
-            state: The assembly state with session context.
-            result: The assembly result with MinIO path.
+        Returns:
+            True if published successfully, or if no producer is configured
+            (local/dev). False when a producer exists but publish fails.
         """
         if self._kafka_producer is None:
             logger.warning("No Kafka producer configured; skipping audio.assembled event")
-            return
+            return True
 
         payload = {
             "event_type": "audio.assembled",
@@ -327,6 +333,8 @@ class AudioAssemblerService:
             "duration_ms": result.duration_ms,
             "file_size_bytes": result.file_size_bytes,
         }
+        if state.cadence:
+            payload["cadence"] = state.cadence
 
         try:
             self._kafka_producer.publish(
@@ -334,11 +342,13 @@ class AudioAssemblerService:
                 payload=payload,
                 key=state.session_id,
             )
+            return True
         except Exception as e:
             logger.error(
                 f"Failed to publish audio.assembled event: "
                 f"session={state.session_id}, error={e}"
             )
+            return False
 
     def _publish_failure_event(
         self,

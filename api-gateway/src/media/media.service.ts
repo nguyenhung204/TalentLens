@@ -295,6 +295,18 @@ export class MediaService {
         'Personality/confidence signals are not allowed — observable signals only',
       );
     }
+
+    // Rate sanity: drop telemetry spam (>3 inserts / 10s for this session).
+    const recent = await this.pool.query(
+      `SELECT COUNT(*)::int AS n FROM observable_signals
+       WHERE session_id = $1 AND created_at > NOW() - INTERVAL '10 seconds'`,
+      [sessionId],
+    );
+    if ((recent.rows[0]?.n ?? 0) >= 12) {
+      // 4 signal types × 3 flushes ≈ ceiling; above that is spoof/spam.
+      throw new BadRequestException('Telemetry rate limit exceeded');
+    }
+
     const result = await this.pool.query(
       `INSERT INTO observable_signals
        (session_id, question_index, signal_type, value_json)
@@ -331,6 +343,10 @@ export class MediaService {
       `SELECT * FROM technical_reports WHERE session_id = $1`,
       [sessionId],
     );
+    const integrityReport = await this.pool.query(
+      `SELECT * FROM integrity_reports WHERE session_id = $1`,
+      [sessionId],
+    ).catch(() => ({ rows: [] as unknown[] }));
     const manifest = await this.pool.query(
       `SELECT * FROM session_media_manifests WHERE session_id = $1 ORDER BY revision DESC LIMIT 1`,
       [sessionId],
@@ -363,6 +379,7 @@ export class MediaService {
       interrupt_events: interrupts.rows,
       technical_events: technicalEvents.rows,
       technical_report: technicalReport.rows[0] ?? null,
+      integrity_report: integrityReport.rows[0] ?? null,
       manifest: manifest.rows[0] ?? null,
       disclaimer:
         'Observable signals only — not a judgment of personality or confidence.',

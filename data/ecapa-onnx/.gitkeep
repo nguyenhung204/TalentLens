@@ -1,0 +1,2 @@
+# Optional ECAPA-TDNN ONNX voiceprint model (ecapa-tdnn.onnx).
+# When missing, integrity-worker uses a spectral embedding fallback.

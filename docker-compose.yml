@@ -304,6 +304,46 @@ services:
     networks:
       - interview-net
 
+  # Async post-interview integrity audit (ECAPA/spectral voiceprint + scorecard).
+  # Separate process so live STT/TTS CPU is never contended.
+  integrity-worker:
+    build:
+      context: .
+      dockerfile: ai-service/Dockerfile
+    container_name: interview-integrity-worker
+    command: ["python", "-m", "audit.integrity_worker"]
+    environment:
+      KAFKA_BROKERS: kafka:9092
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin123}
+      MINIO_BUCKET: interview-platform
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: interview_platform
+      DB_USER: interview
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
+      ECAPA_MODEL_DIR: /opt/app-home/ecapa-onnx
+      VOICE_SIMILARITY_THRESHOLD: ${VOICE_SIMILARITY_THRESHOLD:-0.72}
+      ORT_INTRA_OP_NUM_THREADS: "1"
+      ORT_INTER_OP_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    volumes:
+      - ./data/ecapa-onnx:/opt/app-home/ecapa-onnx
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+      ai-service:
+        condition: service_started
+    networks:
+      - interview-net
+
   workflow-service:
     build:
       context: .

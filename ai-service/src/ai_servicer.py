@@ -182,12 +182,42 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
         self._assembly_guard = StreamAudioAssemblerGuard()
         self._turn_counter_lock = threading.Lock()
         self._turn_counter_by_session: dict[str, int] = {}
+        # Soft integrity: last turn flagged as scripted reading (verbal nudge once).
+        self._scripted_lock = threading.Lock()
+        self._last_turn_scripted: dict[str, bool] = {}
+
+    def _set_last_turn_scripted(self, session_id: str, is_scripted: bool) -> None:
+        if not session_id:
+            return
+        with self._scripted_lock:
+            if is_scripted:
+                self._last_turn_scripted[session_id] = True
+            else:
+                self._last_turn_scripted.pop(session_id, None)
+
+    def _consume_last_turn_scripted(self, session_id: str) -> bool:
+        if not session_id:
+            return False
+        with self._scripted_lock:
+            return bool(self._last_turn_scripted.pop(session_id, False))
+
+    def _clear_session_ephemera(self, session_id: str) -> None:
+        """Drop in-memory session maps (nudge flag + turn counter) on session end."""
+        if not session_id:
+            return
+        with self._scripted_lock:
+            self._last_turn_scripted.pop(session_id, None)
+        with self._turn_counter_lock:
+            self._turn_counter_by_session.pop(session_id, None)
 
     def _next_turn_id(self, session_id: str) -> str:
+        """Allocate MinIO question_id; first turn is always ``greeting``."""
         with self._turn_counter_lock:
             next_value = self._turn_counter_by_session.get(session_id, 0) + 1
             self._turn_counter_by_session[session_id] = next_value
-        return str(next_value)
+        if next_value == 1:
+            return "greeting"
+        return str(next_value - 1)
 
     def GenerateQuestion(
         self,
@@ -323,7 +353,11 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
         )
         llm_service = self._registry.llm_service
         if llm_service is not None:
-            return llm_service.route_next_turn(request)
+            scripted_nudge = self._consume_last_turn_scripted(request.session_id)
+            return llm_service.route_next_turn(
+                request,
+                scripted_reading_nudge=scripted_nudge,
+            )
 
         lang = (
             request.language_preference
@@ -374,6 +408,7 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
 
         assembly_state = None
         metadata_question_id = _extract_metadata_value(context, METADATA_QUESTION_ID)
+        cadence_out: dict = {}
 
         def _wrapped_chunks():
             nonlocal assembly_state
@@ -420,7 +455,13 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
             context,
             language_hint=language_hint,
             hotwords=hotwords,
+            cadence_out=cadence_out,
         )
+
+        # Attach cadence to assembly state for Kafka, but only set the verbal
+        # nudge flag after a successful assembly + Kafka publish (Medium #4).
+        if cadence_out and assembly_state is not None:
+            assembly_state.cadence = dict(cadence_out)
 
         if audio_assembler is not None and assembly_state is not None:
             try:
@@ -429,14 +470,31 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
                     assembly_state=assembly_state,
                 )
                 if result is None:
-                    logger.info(
-                        "Skipped audio assembly publish: session=%s question=%s bytes=%d",
+                    logger.warning(
+                        "[Cadence Gate] Skipped verbal nudge — invalid/ghost "
+                        "audio assembly session=%s question=%s bytes=%d",
                         assembly_state.session_id,
                         assembly_state.question_id,
                         int(getattr(assembly_state, "total_bytes_written", 0)),
                     )
                     logger.info("StreamAudio stream closed")
                     return
+                if cadence_out:
+                    if getattr(result, "kafka_published", False):
+                        is_scripted = bool(cadence_out.get("is_scripted_flag"))
+                        self._set_last_turn_scripted(result.session_id, is_scripted)
+                        logger.info(
+                            "[Cadence Gate] Set last_turn_scripted=%s session=%s wpm=%s",
+                            is_scripted,
+                            result.session_id,
+                            cadence_out.get("wpm"),
+                        )
+                    else:
+                        logger.error(
+                            "[Assembly Publish] Kafka publish failed for %s. "
+                            "Skipping verbal nudge to keep UX sync with DB.",
+                            assembly_state.question_id,
+                        )
                 yield pb2.AudioResult(
                     assembly=pb2.AudioAssemblyResult(
                         session_id=result.session_id,
@@ -534,16 +592,19 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
 
         llm_service = self._registry.llm_service
         if llm_service is not None:
-            return llm_service.generate_session_summary(
+            response = llm_service.generate_session_summary(
                 request,
                 language_preference=language_preference,
             )
+            self._clear_session_ephemera(request.session_id)
+            return response
 
         # Calculate average score from Q&A pairs
         scores = [qa.score for qa in request.questions_and_answers if qa.score > 0]
         avg_score = sum(scores) / len(scores) if scores else 5.0
 
         # Stub response
+        self._clear_session_ephemera(request.session_id)
         return pb2.SessionSummaryResponse(
             session_id=request.session_id,
             overall_score=avg_score,

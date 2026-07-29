@@ -1,0 +1,2 @@
+# GGML Whisper weights + silero_vad.onnx live here (bind-mounted in compose).
+# Seeded from the ai-service image bake on first start when empty.

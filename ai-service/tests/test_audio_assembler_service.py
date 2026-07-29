@@ -192,6 +192,7 @@ class TestFinishAssembly:
         assert result.minio_path == "s3://interview-platform/users/user-1/audio/sess-1/q-1.wav"
         assert result.file_size_bytes == 15  # len(b"audio data here")
         assert result.duration_ms >= 0
+        assert result.kafka_published is True
 
     def test_calls_minio_put_object(self, assembler, mock_minio):
         """finish_assembly calls minio.put_object with correct parameters."""
@@ -445,3 +446,4 @@ class TestKafkaPublishError:
         # Should not raise - Kafka failure is logged but not fatal
         result = assembler.finish_assembly(state)
         assert result.minio_path == "s3://interview-platform/users/user-1/audio/sess-1/q-1.wav"
+        assert result.kafka_published is False

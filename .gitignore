@@ -52,6 +52,18 @@ data/piper_voices/**
 !data/piper_voices/.gitkeep
 data/huggingface/**
 !data/huggingface/.gitkeep
+data/ecapa-onnx/**
+!data/ecapa-onnx/.gitkeep
+data/whisper-ggml/**
+!data/whisper-ggml/.gitkeep
+data/minilm-onnx/**
+!data/minilm-onnx/.gitkeep
+
+# MediaPipe Face Landmarker (download via scripts/download-face-landmarker.sh)
+frontend/public/models/*.task
+!frontend/public/models/.gitkeep
+frontend/public/models/wasm/**
+!frontend/public/models/wasm/.gitkeep
 
 # Next.js
 .next/

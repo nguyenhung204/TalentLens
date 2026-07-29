@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Generator, Iterator
+from typing import Any, Generator, Iterator
 
 import grpc
 
@@ -39,6 +39,7 @@ class TranscriptionService:
         context: grpc.ServicerContext,
         language_hint: str | None = None,
         hotwords: list[str] | None = None,
+        cadence_out: dict[str, Any] | None = None,
     ) -> Generator[pb2.AudioResult, None, None]:
         cleaned_hotwords = normalize_hotwords(hotwords)
         logger.info(
@@ -61,6 +62,15 @@ class TranscriptionService:
         start_time = time.monotonic()
         stream_finalized = False
 
+        def _capture_cadence(segment: TranscriptionSegment) -> None:
+            if (
+                cadence_out is not None
+                and segment.is_final
+                and isinstance(segment.cadence, dict)
+            ):
+                cadence_out.clear()
+                cadence_out.update(segment.cadence)
+
         try:
             for chunk in request_iterator:
                 if not context.is_active():
@@ -79,6 +89,7 @@ class TranscriptionService:
                     final_segments = stream_engine.finalize()
                     stream_finalized = True
                     for segment in final_segments:
+                        _capture_cadence(segment)
                         yield self._make_result(segment)
 
                     if not final_segments or not any(s.is_final for s in final_segments):
@@ -92,12 +103,15 @@ class TranscriptionService:
                 else:
                     segments = stream_engine.feed_chunk(chunk.data)
                     for segment in segments:
+                        if segment.is_final:
+                            _capture_cadence(segment)
                         yield self._make_result(segment)
 
             if not stream_finalized and chunk_count > 0 and context.is_active():
                 final_segments = stream_engine.finalize()
                 stream_finalized = True
                 for segment in final_segments:
+                    _capture_cadence(segment)
                     yield self._make_result(segment)
                 if not final_segments or not any(
                     segment.is_final for segment in final_segments
@@ -130,6 +144,7 @@ class TranscriptionService:
         )
 
     def _make_result(self, segment: TranscriptionSegment) -> pb2.AudioResult:
+        # Intentionally omit cadence — keep realtime gRPC payload small.
         return pb2.AudioResult(
             transcription=pb2.TranscriptionResult(
                 text=segment.text,

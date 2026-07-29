@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
 
 @dataclass
@@ -13,6 +14,8 @@ class TranscriptionSegment:
     text: str
     is_final: bool
     detected_language: str = "unknown"  # "vi", "en", or "unknown"
+    # Summary-only integrity metrics; never serialized onto gRPC TranscriptionResult.
+    cadence: dict[str, Any] | None = field(default=None)
 
 
 class TranscriptionEngine(ABC):

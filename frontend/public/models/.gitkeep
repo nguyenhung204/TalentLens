@@ -1,0 +1,3 @@
+# Place MediaPipe Face Landmarker model here as face_landmarker.task
+# Download:
+#   https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task

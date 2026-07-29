@@ -203,6 +203,14 @@ Decision boundary (critical):
 - reason must be ≤ 10 words (internal only).
 """
 
+SCRIPTED_READING_NUDGE_DIRECTIVE = """
+Hidden integrity directive (do NOT mention cheating, monitoring, or scores):
+The candidate spoke unusually fast and evenly, as if reading prepared text.
+Before asking the next question or clarifying, start spoken_text with a warm,
+empathetic compliment on their fluency, then gently encourage them to speak more
+spontaneously and conversationally from their own perspective.
+"""
+
 ROUTE_NEXT_TURN_USER_TEMPLATE = """Language: {language}
 Current question: {current_question}
 Candidate answer (empty if silent): {answer_text}
@@ -1006,6 +1014,7 @@ class LLMService:
         request: pb2.RouteNextTurnRequest,
         *,
         consecutive_redirects: int = 0,
+        scripted_reading_nudge: bool = False,
     ) -> pb2.RouteNextTurnResponse:
         """Decide encourage | clarify | redirect | next via forced tool-calling.
 
@@ -1050,6 +1059,8 @@ class LLMService:
             lang, LANGUAGE_SYSTEM_INSTRUCTIONS["en"]
         )
         system_prompt = f"{lang_instruction}\n\n{ROUTE_NEXT_TURN_SYSTEM_PROMPT}"
+        if scripted_reading_nudge:
+            system_prompt = f"{system_prompt}\n{SCRIPTED_READING_NUDGE_DIRECTIVE}"
         user_prompt = ROUTE_NEXT_TURN_USER_TEMPLATE.format(
             language=lang,
             current_question=(request.current_question_text or "").strip() or "(none)",

@@ -1,0 +1,2 @@
+# Vendored MediaPipe Tasks Vision WASM (from @mediapipe/tasks-vision).
+# Populate via: scripts/download-face-landmarker.sh (after npm install).

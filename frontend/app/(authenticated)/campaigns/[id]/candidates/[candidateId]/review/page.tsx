@@ -71,6 +71,17 @@ interface TechnicalReport {
   disclaimer: string;
 }
 
+interface IntegrityReport {
+  final_trust_score: number | string | null;
+  integrity_tag: string;
+  vision_telemetry: Record<string, unknown> | null;
+  voice_biometrics: Record<string, unknown> | null;
+  behavioral_cadence: Record<string, unknown> | null;
+  action_taken: string | null;
+  scorecard: Record<string, unknown> | null;
+  security_alerts?: string[] | null;
+}
+
 function formatMs(ms: number): string {
   const totalSeconds = Math.floor(ms / 1000);
   const minutes = Math.floor(totalSeconds / 60);
@@ -91,6 +102,7 @@ export default function CandidateReviewPage() {
   const [signals, setSignals] = useState<ObservableSignal[]>([]);
   const [interruptEvents, setInterruptEvents] = useState<InterruptEvent[]>([]);
   const [technicalReport, setTechnicalReport] = useState<TechnicalReport | null>(null);
+  const [integrityReport, setIntegrityReport] = useState<IntegrityReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeSegment, setActiveSegment] = useState<MediaSegment | null>(null);
@@ -124,6 +136,7 @@ export default function CandidateReviewPage() {
             setSignals(payload.signals ?? []);
             setInterruptEvents(payload.interrupt_events ?? []);
             setTechnicalReport(payload.technical_report ?? null);
+            setIntegrityReport(payload.integrity_report ?? null);
           }
         }
         setError(null);
@@ -357,6 +370,136 @@ export default function CandidateReviewPage() {
                   ))}
                 </tbody>
               </table>
+            )}
+          </div>
+
+          {/* Suitability & Integrity */}
+          <div className={cardClass}>
+            <h2 className={headingClass}>
+              {t('review.integrityTitle') || 'Suitability & Integrity'}
+            </h2>
+            <p className="mt-1 text-xs text-muted">
+              Soft audit for HR review — not an automatic pass/fail. Observational
+              only.
+            </p>
+            {!integrityReport ? (
+              <p className="mt-3 text-sm text-muted">
+                No integrity scorecard yet (generated after session completion).
+              </p>
+            ) : (
+              <div className="mt-3 space-y-3 text-sm">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-xs font-semibold ${
+                      integrityReport.integrity_tag === 'GREEN'
+                        ? 'bg-emerald-500/15 text-emerald-700'
+                        : integrityReport.integrity_tag === 'YELLOW'
+                          ? 'bg-amber-500/15 text-amber-800'
+                          : 'bg-red-500/15 text-red-700'
+                    }`}
+                  >
+                    {integrityReport.integrity_tag}
+                  </span>
+                  <span className="tabular-nums text-muted">
+                    Trust score:{' '}
+                    <span className="font-medium text-foreground">
+                      {integrityReport.final_trust_score != null
+                        ? Number(integrityReport.final_trust_score).toFixed(2)
+                        : '—'}
+                    </span>
+                  </span>
+                  {integrityReport.action_taken &&
+                    integrityReport.action_taken !== 'NONE' && (
+                      <span className="text-xs text-muted">
+                        Action: {integrityReport.action_taken}
+                      </span>
+                    )}
+                </div>
+                {(() => {
+                  const alerts =
+                    integrityReport.security_alerts ??
+                    (Array.isArray(
+                      (integrityReport.scorecard as { security_alerts?: string[] } | null)
+                        ?.security_alerts,
+                    )
+                      ? (integrityReport.scorecard as { security_alerts: string[] })
+                          .security_alerts
+                      : null);
+                  if (!alerts?.length) return null;
+                  return (
+                    <ul className="space-y-1 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-800">
+                      {alerts.map((alert) => (
+                        <li key={alert}>{alert}</li>
+                      ))}
+                    </ul>
+                  );
+                })()}
+                <dl className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                  <div className="rounded-md border border-border-subtle p-3">
+                    <dt className="text-xs font-medium text-muted">
+                      Conversational spontaneity
+                    </dt>
+                    <dd className="mt-1 text-xs text-foreground">
+                      Scripted turns:{' '}
+                      {Number(
+                        (integrityReport.behavioral_cadence as { scripted_turns_count?: number })
+                          ?.scripted_turns_count ?? 0,
+                      )}
+                    </dd>
+                  </div>
+                  <div className="rounded-md border border-border-subtle p-3">
+                    <dt className="text-xs font-medium text-muted">
+                      Focus & engagement
+                    </dt>
+                    <dd className="mt-1 text-xs text-foreground">
+                      Looking away:{' '}
+                      {Number(
+                        (integrityReport.vision_telemetry as { looking_away_ms?: number })
+                          ?.looking_away_ms ?? 0,
+                      )}
+                      ms · Multiple faces:{' '}
+                      {Number(
+                        (integrityReport.vision_telemetry as { multiple_faces_events?: number })
+                          ?.multiple_faces_events ?? 0,
+                      )}
+                    </dd>
+                  </div>
+                  <div className="rounded-md border border-border-subtle p-3">
+                    <dt className="text-xs font-medium text-muted">
+                      Environment & identity
+                    </dt>
+                    <dd className="mt-1 space-y-1 text-xs text-foreground">
+                      <div>
+                        Voice consistency:{' '}
+                        {(integrityReport.voice_biometrics as {
+                          overall_consistency_score?: number;
+                        })?.overall_consistency_score != null
+                          ? `${(
+                              Number(
+                                (
+                                  integrityReport.voice_biometrics as {
+                                    overall_consistency_score?: number;
+                                  }
+                                ).overall_consistency_score,
+                              ) * 100
+                            ).toFixed(0)}%`
+                          : (integrityReport.voice_biometrics as { status?: string })
+                              ?.status ?? '—'}
+                      </div>
+                      {(integrityReport.voice_biometrics as { embedder_type?: string })
+                        ?.embedder_type === 'SPECTRAL_FFT_FALLBACK' && (
+                        <p className="rounded-md bg-amber-500/10 px-2 py-1 text-[11px] text-amber-800">
+                          Basic Acoustic Estimate (Not Biometric Verified)
+                          {(integrityReport.voice_biometrics as { disclaimer?: string })
+                            ?.disclaimer
+                            ? ` — ${(integrityReport.voice_biometrics as { disclaimer?: string }).disclaimer}`
+                            : ''}
+                        </p>
+                      )}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
             )}
           </div>
 

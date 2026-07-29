@@ -82,6 +82,7 @@ export class HistoryService {
     }
 
     const session = sessionResult.rows[0];
+    const isSessionOwner = session.user_id === userId;
 
     const qaResult = await this.pool.query(
       `SELECT id, question_index, question_text, answer_text,
@@ -94,11 +95,32 @@ export class HistoryService {
       [sessionId],
     );
 
-    const questions: InterviewQAEntry[] = qaResult.rows;
+    // Blind Candidate Serialization: strip proctor/anti-cheat namespaces from
+    // feedback when the requester is the candidate (session owner). HR org
+    // members retain full proctor_signals for the integrity scorecard.
+    const questions: InterviewQAEntry[] = qaResult.rows.map((row) => ({
+      ...row,
+      feedback: isSessionOwner
+        ? scrubCandidateFeedback(row.feedback)
+        : row.feedback,
+    }));
 
     return {
       ...session,
       questions,
     };
   }
+}
+
+/** Remove HR-only anti-cheat namespaces from QA feedback for candidates. */
+export function scrubCandidateFeedback(
+  feedback: unknown,
+): Record<string, unknown> | null {
+  if (feedback == null) return null;
+  if (typeof feedback !== 'object' || Array.isArray(feedback)) {
+    return null;
+  }
+  const { proctor_signals: _ps, integrity: _ig, ...publicFeedback } =
+    feedback as Record<string, unknown>;
+  return publicFeedback;
 }
