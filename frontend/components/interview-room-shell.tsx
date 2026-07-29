@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useInterviewSession } from '@/hooks/use-interview-session';
 import { useInterviewMedia } from '@/hooks/use-interview-media';
 import { useProctorGuard, enterFullscreen } from '@/hooks/use-proctor-guard';
+import { useFacePresence } from '@/hooks/use-face-presence';
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
 import { getToken, apiFetch } from '@/lib/api-client';
 import { useI18n } from '@/lib/i18n';
@@ -31,7 +32,7 @@ type RoomGate =
 export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const token = getToken() ?? '';
   const router = useRouter();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
   const connectionStatus = useInterviewSessionStore((s) => s.connectionStatus);
   const currentQuestion = useInterviewSessionStore((s) => s.currentQuestion);
@@ -144,6 +145,14 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     },
   });
 
+  useFacePresence({
+    sessionId,
+    cameraStream,
+    enabled: roomGate === 'active',
+    questionIndex: currentQuestionIndex,
+    locale: locale === 'vi' ? 'vi' : 'en',
+  });
+
   const turnPhase = deriveTurnPhase({
     active: roomGate === 'active',
     ttsPlaying: isPlaying,
@@ -198,12 +207,12 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
       }
       showToast(
         e instanceof Error && e.message === 'ENTIRE_SCREEN_REQUIRED'
-          ? 'Please share your entire screen, not a tab or window.'
-          : 'Could not start interview recording.',
+          ? t('toast.shareEntireScreen')
+          : t('toast.couldNotStartRecording'),
         'error',
       );
     }
-  }, [sessionId, startMedia, unlockAudio, beginInterviewAfterMedia]);
+  }, [sessionId, startMedia, unlockAudio, beginInterviewAfterMedia, t]);
 
   const handleReady = useCallback(() => {
     if (readySent) return;
@@ -223,7 +232,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
       try {
         await beginInterviewAfterMedia();
       } catch {
-        showToast('Could not start interview recording.', 'error');
+        showToast(t('toast.couldNotStartRecording'), 'error');
         setRoomGate('idle');
         gateStartedRef.current = false;
         joinedSentRef.current = false;
@@ -231,7 +240,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
       return;
     }
     setNeedsFullscreen(false);
-  }, [roomGate, beginInterviewAfterMedia]);
+  }, [roomGate, beginInterviewAfterMedia, t]);
 
   const handleResume = useCallback(async () => {
     setResumeBusy(true);
@@ -259,26 +268,24 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
       setRoomGate('active');
       setInterruptReasons([]);
     } catch {
-      showToast('Could not resume interview.', 'error');
+      showToast(t('toast.couldNotResume'), 'error');
     } finally {
       setResumeBusy(false);
     }
-  }, [sessionId, resetGuard, startMedia, startMic, resumeIncomingAudio]);
+  }, [sessionId, resetGuard, startMedia, startMic, resumeIncomingAudio, t]);
 
   const handleEndInterview = useCallback(async () => {
-    const confirmed = window.confirm(
-      'Leave early? Only answered questions will be scored.',
-    );
+    const confirmed = window.confirm(t('room.leaveEarlyConfirm'));
     if (!confirmed) return;
     setEndingBusy(true);
     try {
       await apiFetch(`/interviews/sessions/${sessionId}/end`, { method: 'POST' });
-      showToast('Leaving interview…', 'info');
+      showToast(t('toast.leavingInterview'), 'info');
     } catch {
-      showToast('Could not leave interview.', 'error');
+      showToast(t('toast.couldNotLeave'), 'error');
       setEndingBusy(false);
     }
-  }, [sessionId]);
+  }, [sessionId, t]);
 
   useEffect(() => {
     if (phase === 'completed' && roomGate === 'active') {
@@ -327,7 +334,9 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
             TalentLens
           </span>
           <span className="text-xs text-muted">
-            {isGreeting ? '· Welcome' : `· Question ${currentQuestionIndex}`}
+            {isGreeting
+              ? `· ${t('room.welcome')}`
+              : `· ${t('room.question', { index: currentQuestionIndex })}`}
           </span>
         </div>
         <div className="flex items-center gap-3">
@@ -338,7 +347,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
               onClick={() => void handleEndInterview()}
               className="text-xs text-muted/70 underline-offset-2 hover:text-muted hover:underline disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Leave early
+              {t('room.leaveEarly')}
             </button>
           )}
           <ConnectionStatus status={connectionStatus} />
@@ -376,7 +385,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
             onClick={handleReady}
             className="rounded-md bg-accent px-6 py-2.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {readySent ? 'Starting…' : "I'm ready · Tôi đã sẵn sàng"}
+            {readySent ? t('room.starting') : t('room.imReady')}
           </button>
         )}
 
@@ -406,17 +415,16 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
       {roomGate === 'idle' && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-background/90">
           <div className="max-w-md rounded-lg border border-border bg-surface p-8 text-center">
-            <h2 className="text-lg font-semibold">Ready to begin?</h2>
+            <h2 className="text-lg font-semibold">{t('room.readyTitle')}</h2>
             <p className="mt-2 text-sm text-muted">
-              Camera and entire-screen recording are required. The session runs in
-              fullscreen. Leaving the screen will pause the interview.
+              {t('interview.startGateDetail')}
             </p>
             <button
               type="button"
               onClick={() => void startRoom()}
               className="mt-6 rounded-md bg-accent px-6 py-2.5 text-sm font-medium text-white hover:bg-accent-hover"
             >
-              Start interview
+              {t('room.startInterview')}
             </button>
           </div>
         </div>

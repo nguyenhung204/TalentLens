@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { acquireInterviewMicrophone } from '@/lib/media-constraints';
+import { useI18n } from '@/lib/i18n';
 
 export type DeviceStatus = 'idle' | 'testing' | 'ok' | 'denied';
 
@@ -14,6 +15,7 @@ export function MicWaveform({
 }: {
   onResult: (status: DeviceStatus) => void;
 }) {
+  const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -101,7 +103,7 @@ export function MicWaveform({
         onClick={() => void start()}
         className="rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-surface-raised transition-colors"
       >
-        Test
+        {t('device.test')}
       </button>
     );
   }
@@ -127,7 +129,7 @@ export function MicWaveform({
         onClick={stop}
         className="rounded-md border border-border px-2 py-1 text-xs text-muted hover:bg-surface-raised transition-colors"
       >
-        Stop
+        {t('device.stop')}
       </button>
     </div>
   );
@@ -146,6 +148,7 @@ export function CameraTestModal({
   onClose: () => void;
   onResult: (status: DeviceStatus) => void;
 }) {
+  const { t } = useI18n();
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const [failed, setFailed] = useState(false);
@@ -190,7 +193,7 @@ export function CameraTestModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Camera preview"
+      aria-label={t('device.cameraPreview')}
       onClick={onClose}
     >
       <div
@@ -198,12 +201,12 @@ export function CameraTestModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
-          <h3 className="text-sm font-medium text-foreground">Camera preview</h3>
+          <h3 className="text-sm font-medium text-foreground">{t('device.cameraPreview')}</h3>
           <button
             type="button"
             onClick={onClose}
             className="rounded-md px-2 py-1 text-sm text-muted hover:bg-surface-raised hover:text-foreground transition-colors"
-            aria-label="Close"
+            aria-label={t('common.close')}
           >
             ✕
           </button>
@@ -211,8 +214,7 @@ export function CameraTestModal({
         <div className="aspect-video bg-black">
           {failed ? (
             <div className="flex h-full items-center justify-center px-6 text-center text-sm text-destructive">
-              Camera unavailable — allow camera access in your browser settings
-              and try again.
+              {t('device.cameraUnavailable')}
             </div>
           ) : (
             <video
@@ -229,7 +231,7 @@ export function CameraTestModal({
             onClick={onClose}
             className="rounded-md bg-accent px-3.5 py-2 text-sm font-medium text-white hover:bg-accent-hover transition-colors"
           >
-            Looks good
+            {t('device.looksGood')}
           </button>
         </div>
       </div>

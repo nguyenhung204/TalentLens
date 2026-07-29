@@ -3,13 +3,25 @@
 import { useEffect, useCallback } from 'react';
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
 import type { StreamStatusPayload, StreamDataLossPayload } from '@/types/ws-events';
+import { translate } from '@/lib/i18n';
+import type { Locale } from '@/types/i18n';
 
 /**
  * Formats the data loss notification message with the dropped byte count.
  * Exported as a pure function for property-based testing.
  */
-export function formatDataLossMessage(droppedBytes: number): string {
-  return `Some audio may not have been captured (${droppedBytes} bytes dropped)`;
+export function formatDataLossMessage(
+  droppedBytes: number,
+  locale: Locale = 'en',
+): string {
+  return translate(locale, 'toast.audioDataLoss', { bytes: droppedBytes });
+}
+
+function activeInterviewLocale(): Locale {
+  if (typeof document === 'undefined') return 'en';
+  return document.documentElement.lang?.toLowerCase().startsWith('vi')
+    ? 'vi'
+    : 'en';
 }
 
 interface SocketLike {
@@ -61,7 +73,10 @@ export function useFlowControl({
 
   const handleDataLoss = useCallback(
     (payload: StreamDataLossPayload) => {
-      const message = formatDataLossMessage(payload.droppedBytes);
+      const message = formatDataLossMessage(
+        payload.droppedBytes,
+        activeInterviewLocale(),
+      );
       onDataLossNotification?.(message);
     },
     [onDataLossNotification]

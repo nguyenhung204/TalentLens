@@ -1,6 +1,7 @@
 'use client';
 
 import { motion } from 'motion/react';
+import { useI18n } from '@/lib/i18n';
 
 type OrbState = 'speaking' | 'listening' | 'thinking' | 'processing' | 'idle';
 
@@ -10,12 +11,12 @@ interface AiOrbProps {
   audioLevel?: number;
 }
 
-const CAPTIONS: Record<OrbState, { title: string; sub: string }> = {
-  speaking: { title: 'Speaking', sub: 'AI đang nói' },
-  listening: { title: 'Listening', sub: 'Đang lắng nghe bạn' },
-  thinking: { title: 'Thinking', sub: 'Đang suy nghĩ…' },
-  processing: { title: 'Preparing', sub: 'Đang chuẩn bị…' },
-  idle: { title: 'Ready', sub: 'Sẵn sàng' },
+const ORB_KEYS: Record<OrbState, { title: string; hint: string }> = {
+  speaking: { title: 'orb.speaking', hint: 'orb.speakingHint' },
+  listening: { title: 'orb.listening', hint: 'orb.listeningHint' },
+  thinking: { title: 'orb.thinking', hint: 'orb.thinkingHint' },
+  processing: { title: 'orb.processing', hint: 'orb.processingHint' },
+  idle: { title: 'orb.idle', hint: 'orb.idleHint' },
 };
 
 /**
@@ -25,7 +26,8 @@ const CAPTIONS: Record<OrbState, { title: string; sub: string }> = {
  * than the restrained HR product shell.
  */
 export function AiOrb({ state, audioLevel = 0 }: AiOrbProps) {
-  const caption = CAPTIONS[state];
+  const { t } = useI18n();
+  const keys = ORB_KEYS[state];
   const level = Math.max(0, Math.min(1, audioLevel));
 
   const active = state === 'speaking' || state === 'listening' || state === 'thinking';
@@ -92,8 +94,8 @@ export function AiOrb({ state, audioLevel = 0 }: AiOrbProps) {
       </div>
 
       <div className="text-center">
-        <p className="text-sm font-medium text-foreground">{caption.title}</p>
-        <p className="mt-0.5 text-xs text-muted">{caption.sub}</p>
+        <p className="text-sm font-medium text-foreground">{t(keys.title)}</p>
+        <p className="mt-0.5 text-xs text-muted">{t(keys.hint)}</p>
       </div>
     </div>
   );

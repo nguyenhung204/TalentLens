@@ -56,7 +56,6 @@ export default function NewCampaignPage() {
   const [title, setTitle] = useState('');
   const [jdText, setJdText] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
-  const [screenOptional, setScreenOptional] = useState(false);
 
   const [recommended, setRecommended] = useState<RecommendedQuestion[]>([]);
   const [selected, setSelected] = useState<SelectedQuestion[]>([]);
@@ -167,6 +166,10 @@ export default function NewCampaignPage() {
       showToast(t('campaigns.needOrg'), 'warning');
       return;
     }
+    if (!expiresAt) {
+      showToast(t('campaigns.expiresRequired'), 'warning');
+      return;
+    }
     setSaving(true);
     try {
       const res = await apiFetch('/campaigns/with-jd', {
@@ -178,7 +181,8 @@ export default function NewCampaignPage() {
           jd_text: jdText,
           language_preference: language,
           expires_at: expiresAt ? new Date(expiresAt).toISOString() : undefined,
-          screen_record_optional: screenOptional,
+          // Screen sharing is mandatory in this product flow.
+          screen_record_optional: false,
         }),
       });
       if (!res.ok) {
@@ -471,13 +475,16 @@ export default function NewCampaignPage() {
               <label htmlFor="campaign-expires" className="text-sm font-medium mb-1.5 block">
                 {t('campaigns.expires')}
               </label>
-              <input id="campaign-expires" type="datetime-local" className={inputClass} value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />
+              <input
+                id="campaign-expires"
+                type="datetime-local"
+                className={inputClass}
+                value={expiresAt}
+                onChange={(e) => setExpiresAt(e.target.value)}
+                required
+              />
             </div>
           </div>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={screenOptional} onChange={(e) => setScreenOptional(e.target.checked)} />
-            {t('campaigns.fieldScreenOptional')}
-          </label>
           <button type="submit" disabled={saving} className="btn btn-primary">
             {saving ? t('common.loading') : t('common.next')}
           </button>

@@ -13,6 +13,8 @@ import {
 } from '@/lib/interview-slo';
 import type { SessionQuestionPayload } from '@/types/ws-events';
 import type { SessionQuestion } from '@/types/session';
+import { translate } from '@/lib/i18n';
+import type { Locale } from '@/types/i18n';
 import {
   NO_SPEECH_SILENCE_MS,
   END_TURN_SILENCE_MS,
@@ -28,6 +30,29 @@ import {
   mergeAnswerSegments,
   buildCommitText,
 } from '@/lib/interview/transcript';
+
+/** Interview language pinned by InterviewLocaleProvider / invite prep flow. */
+function activeInterviewLocale(): Locale {
+  if (typeof document === 'undefined') return 'en';
+  return document.documentElement.lang?.toLowerCase().startsWith('vi')
+    ? 'vi'
+    : 'en';
+}
+
+function interviewToast(
+  key: 'toast.interviewerSlow' | 'toast.reconnecting',
+  type: 'warning' | 'info',
+) {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(
+    new CustomEvent('interview:toast', {
+      detail: {
+        message: translate(activeInterviewLocale(), key),
+        type,
+      },
+    }),
+  );
+}
 
 // Re-export so existing imports (components, tests) keep working while the
 // implementations live in single-responsibility modules.
@@ -251,15 +276,7 @@ export function useInterviewSession({
       noAnswerSentForTurnRef.current = null;
     }
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('interview:toast', {
-          detail: {
-            message:
-              'The interviewer is taking longer than expected. Please repeat your answer.',
-            type: 'warning',
-          },
-        }),
-      );
+      interviewToast('toast.interviewerSlow', 'warning');
     }
     if (!useInterviewSessionStore.getState().isTTSPlaying) {
       armListenTimersRef.current();
@@ -458,11 +475,7 @@ export function useInterviewSession({
       return;
     }
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('interview:toast', {
-          detail: { message: 'Reconnecting to the interviewer…', type: 'info' },
-        }),
-      );
+      interviewToast('toast.reconnecting', 'info');
     }
     void (async () => {
       try {

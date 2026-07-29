@@ -3,7 +3,8 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { useI18n } from '@/lib/i18n';
+import { I18nProvider, useI18n, translate } from '@/lib/i18n';
+import type { Locale } from '@/types/i18n';
 import { apiFetch, getToken, setToken } from '@/lib/api-client';
 import {
   MicWaveform,
@@ -12,6 +13,10 @@ import {
 } from '@/components/device-check';
 import { testScreenShare } from '@/hooks/use-interview-media';
 import { MacScreenPermissionModal } from '@/components/mac-screen-permission-modal';
+import {
+  cacheSessionLocale,
+  normalizeLocale,
+} from '@/components/interview-locale-provider';
 
 interface InviteInfo {
   status: string;
@@ -20,27 +25,140 @@ interface InviteInfo {
   screen_recording?: boolean;
   candidate_email_hint: string;
   expires_at: string;
+  /** HR-selected interview language from the campaign. */
+  language?: string;
 }
 
 interface ClaimResult {
   access_token: string;
   session_id: string;
   resume: boolean;
+  language?: string;
 }
 
 type Step = 'verify' | 'login' | 'claim' | 'consent' | 'device' | 'ready';
 
 const FLOW_STEPS: Step[] = ['claim', 'consent', 'device', 'ready'];
 
+/**
+ * Boots the invite page, then pins the prep + interview flow to the HR
+ * interview language. The candidate's UI locale (language switcher) stays
+ * unchanged for the rest of the app.
+ */
 export default function InviteLandingPage() {
   const { token } = useParams<{ token: string }>();
+  const { t, locale: uiLocale } = useI18n();
+  const [boot, setBoot] = useState<{
+    locale: Locale;
+    invite: InviteInfo;
+    step: Step;
+    error: string | null;
+  } | null>(null);
+  const [fatal, setFatal] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await apiFetch(`/invites/verify/${token}`);
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(body.message || translate(uiLocale, 'invite.notFound'));
+        }
+        const info: InviteInfo = await res.json();
+        if (cancelled) return;
+        const interviewLocale = normalizeLocale(info.language);
+        let nextStep: Step = getToken() ? 'claim' : 'login';
+        let nextError: string | null = null;
+        if (info.status === 'EXPIRED' || info.status === 'REVOKED') {
+          nextError = translate(interviewLocale, 'invite.expired');
+          nextStep = 'verify';
+        } else if (info.status === 'COMPLETED') {
+          nextError = translate(interviewLocale, 'invite.completed');
+          nextStep = 'verify';
+        }
+        setBoot({
+          locale: interviewLocale,
+          invite: info,
+          step: nextStep,
+          error: nextError,
+        });
+      } catch (e) {
+        if (!cancelled) {
+          setFatal(
+            e instanceof Error
+              ? e.message
+              : translate(uiLocale, 'invite.notFound'),
+          );
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [token, uiLocale]);
+
+  if (fatal) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background px-4 py-8">
+        <div className="w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface p-8 text-center">
+          <p role="alert" className="text-sm text-destructive">
+            {fatal}
+          </p>
+          <Link
+            href="/"
+            className="mt-3 inline-block text-sm text-accent hover:underline"
+          >
+            {t('common.back')}
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (!boot) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background px-4 py-8">
+        <div className="w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface">
+          <div className="m-6 h-24 animate-pulse rounded-md bg-foreground/5" />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <I18nProvider forcedLocale={boot.locale}>
+      <InvitePrepFlow
+        token={token}
+        interviewLocale={boot.locale}
+        initialInvite={boot.invite}
+        initialStep={boot.step}
+        initialError={boot.error}
+      />
+    </I18nProvider>
+  );
+}
+
+function InvitePrepFlow({
+  token,
+  interviewLocale,
+  initialInvite,
+  initialStep,
+  initialError,
+}: {
+  token: string;
+  interviewLocale: Locale;
+  initialInvite: InviteInfo;
+  initialStep: Step;
+  initialError: string | null;
+}) {
   const router = useRouter();
   const { t } = useI18n();
 
-  const [step, setStep] = useState<Step>('verify');
-  const [invite, setInvite] = useState<InviteInfo | null>(null);
+  const [step, setStep] = useState<Step>(initialStep);
+  const [invite] = useState<InviteInfo>(initialInvite);
   const [claim, setClaim] = useState<ClaimResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
   const [busy, setBusy] = useState(false);
 
   // Consent — mic, camera and AI processing are all required
@@ -58,40 +176,6 @@ export default function InviteLandingPage() {
   const [screenModalVariant, setScreenModalVariant] = useState<
     'MAC_SCREEN_PERMISSION' | 'WRONG_SURFACE' | 'NOT_ALLOWED'
   >('NOT_ALLOWED');
-
-  const screenRequested = invite?.screen_recording === true;
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await apiFetch(`/invites/verify/${token}`);
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          throw new Error(body.message || 'Invite not found');
-        }
-        const info: InviteInfo = await res.json();
-        if (cancelled) return;
-        setInvite(info);
-        if (info.status === 'EXPIRED' || info.status === 'REVOKED') {
-          setError(t('invite.expired'));
-          return;
-        }
-        if (info.status === 'COMPLETED') {
-          setError(t('invite.completed'));
-          return;
-        }
-        setStep(getToken() ? 'claim' : 'login');
-      } catch (e) {
-        if (!cancelled) {
-          setError(e instanceof Error ? e.message : 'Invite not found');
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [token, t]);
 
   function goToLogin() {
     sessionStorage.setItem('redirect_after_login', `/i/${token}`);
@@ -111,15 +195,16 @@ export default function InviteLandingPage() {
       }
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || `Could not claim invite (${res.status})`);
+        throw new Error(body.message || t('invite.claimFailed'));
       }
       const result: ClaimResult = await res.json();
       // Scoped session JWT (2h) replaces the general token for the interview
       setToken(result.access_token);
+      cacheSessionLocale(result.session_id, interviewLocale);
       setClaim(result);
       setStep('consent');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not claim invite');
+      setError(e instanceof Error ? e.message : t('invite.claimFailed'));
     } finally {
       setBusy(false);
     }
@@ -148,11 +233,11 @@ export default function InviteLandingPage() {
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || 'Failed to record consent');
+        throw new Error(body.message || t('invite.consentFailed'));
       }
       setStep('device');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to record consent');
+      setError(err instanceof Error ? err.message : t('invite.consentFailed'));
     } finally {
       setBusy(false);
     }
@@ -188,6 +273,9 @@ export default function InviteLandingPage() {
         // screen recording captures whatever the candidate shares.
       }
     }
+    if (claim?.session_id) {
+      cacheSessionLocale(claim.session_id, interviewLocale);
+    }
     router.push(`/interview/${claim?.session_id}`);
   }
 
@@ -215,23 +303,21 @@ export default function InviteLandingPage() {
         {/* Header: who is inviting, for what role */}
         <div className="text-center">
           <p className="text-xs font-medium uppercase tracking-wide text-muted">
-            {invite?.organization_name ?? 'TalentLens'}
+            {invite.organization_name ?? 'TalentLens'}
           </p>
           <h1 className="mt-1 text-xl font-semibold text-foreground">
-            {invite?.campaign_title ?? t('invite.landing')}
+            {invite.campaign_title ?? t('invite.landing')}
           </h1>
-          {invite && (
-            <p className="mt-1 text-sm text-muted">
-              {t('invite.invitedAs')} {invite.candidate_email_hint}
-              {invite.expires_at && (
-                <>
-                  {' · '}
-                  {t('campaigns.expires')}:{' '}
-                  {new Date(invite.expires_at).toLocaleString()}
-                </>
-              )}
-            </p>
-          )}
+          <p className="mt-1 text-sm text-muted">
+            {t('invite.invitedAs')} {invite.candidate_email_hint}
+            {invite.expires_at && (
+              <>
+                {' · '}
+                {t('campaigns.expires')}:{' '}
+                {new Date(invite.expires_at).toLocaleString()}
+              </>
+            )}
+          </p>
         </div>
 
         {/* Horizontal step rail */}
@@ -296,7 +382,7 @@ export default function InviteLandingPage() {
                 {t('login.submit')}
               </button>
               <p className="text-xs text-muted">
-                No account yet?{' '}
+                {t('invite.noAccount')}{' '}
                 <Link
                   href="/register"
                   onClick={() =>
@@ -317,8 +403,8 @@ export default function InviteLandingPage() {
               <section className="w-full shrink-0 space-y-4 p-8 text-center">
                 <p className="text-sm text-foreground">
                   {t('invite.introLine')}{' '}
-                  <span className="font-medium">{invite?.campaign_title}</span>
-                  {invite?.organization_name && (
+                  <span className="font-medium">{invite.campaign_title}</span>
+                  {invite.organization_name && (
                     <>
                       {' '}
                       {t('invite.introBy')}{' '}
@@ -340,7 +426,7 @@ export default function InviteLandingPage() {
                 >
                   {busy
                     ? t('common.loading')
-                    : invite?.status === 'IN_PROGRESS'
+                    : invite.status === 'IN_PROGRESS'
                       ? t('invite.resume')
                       : t('common.next')}
                 </button>
@@ -507,7 +593,7 @@ export default function InviteLandingPage() {
                         >
                           {camStatus === 'ok'
                             ? t('invite.deviceRetest')
-                            : 'Test'}
+                            : t('device.test')}
                         </button>
                       </div>
                     </div>

@@ -110,6 +110,7 @@ export default function CampaignDetailPage() {
   const [newQuestionText, setNewQuestionText] = useState('');
   const [newExpectedAnswer, setNewExpectedAnswer] = useState('');
   const [sentInviteCount, setSentInviteCount] = useState(0);
+  const [showQuestionEditor, setShowQuestionEditor] = useState(false);
 
   const loadAll = useCallback(async () => {
     try {
@@ -157,6 +158,12 @@ export default function CampaignDetailPage() {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    // If there are no questions yet (after data loading), keep the editor
+    // visible so HR can add them.
+    if (!loading && questions.length === 0) setShowQuestionEditor(true);
+  }, [loading, questions.length]);
 
   useEffect(() => {
     if (campaign?.status !== 'draft' && campaign?.status !== 'published') return;
@@ -586,7 +593,11 @@ export default function CampaignDetailPage() {
     const res = await apiFetch('/invites', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ campaign_id: id, candidate_id: candidateId }),
+      body: JSON.stringify({
+        campaign_id: id,
+        candidate_id: candidateId,
+        expires_at: campaign?.expires_at ?? undefined,
+      }),
     });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
@@ -689,9 +700,11 @@ export default function CampaignDetailPage() {
             <h2 className="text-sm font-medium uppercase tracking-wide text-muted">
               {t('campaigns.questionsSection')}
             </h2>
-            <p className="mt-1 text-xs text-muted">
-              {t('campaigns.questionsEditHint')}
-            </p>
+            {showQuestionEditor && (
+              <p className="mt-1 text-xs text-muted">
+                {t('campaigns.questionsEditHint')}
+              </p>
+            )}
             {sentInviteCount > 0 && (
               <p className="mt-1 text-xs text-warning">
                 {t('campaigns.questionsFrozenNote').replace(
@@ -702,112 +715,141 @@ export default function CampaignDetailPage() {
             )}
           </div>
 
-          {questions.length === 0 ? (
-            <p className="text-sm text-muted">{t('campaigns.wizardNeedQuestion')}</p>
+          {!showQuestionEditor ? (
+            <div className="space-y-3">
+              {questions.length === 0 ? (
+                <p className="text-sm text-muted">{t('campaigns.wizardNeedQuestion')}</p>
+              ) : (
+                <p className="text-sm text-muted">{t('campaigns.questionsEditHint')}</p>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowQuestionEditor(true)}
+                className="btn btn-primary"
+              >
+                {t('campaigns.editQuestions')}
+              </button>
+            </div>
           ) : (
-            <ol className="space-y-3">
-              {questions.map((q, index) => (
-                <li
-                  key={`${q.id ?? 'new'}-${index}`}
-                  className="rounded-md border border-border-subtle p-3"
+            <>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowQuestionEditor(false)}
+                  className="btn btn-secondary btn-sm"
                 >
-                  <div className="flex items-start gap-3">
-                    <span className="mt-0.5 w-5 shrink-0 text-xs text-muted">
-                      {index + 1}.
-                    </span>
-                    <div className="min-w-0 flex-1 space-y-2">
-                      <textarea
-                        className="field-control min-h-[4.5rem]"
-                        value={q.question_text}
-                        onChange={(e) =>
-                          setQuestions((prev) =>
-                            prev.map((row, i) =>
-                              i === index
-                                ? { ...row, question_text: e.target.value }
-                                : row,
-                            ),
-                          )
-                        }
-                        aria-label={`Question ${index + 1}`}
-                      />
-                      <input
-                        className="field-control"
-                        value={q.expected_answer}
-                        onChange={(e) =>
-                          setQuestions((prev) =>
-                            prev.map((row, i) =>
-                              i === index
-                                ? { ...row, expected_answer: e.target.value }
-                                : row,
-                            ),
-                          )
-                        }
-                        placeholder={t('campaigns.wizardCustomAnswerEn')}
-                        aria-label={`Expected answer ${index + 1}`}
-                      />
-                    </div>
-                    <div className="flex shrink-0 flex-col gap-1">
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        disabled={index === 0}
-                        onClick={() => moveQuestion(index, -1)}
-                      >
-                        {t('campaigns.wizardMoveUp')}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        disabled={index === questions.length - 1}
-                        onClick={() => moveQuestion(index, 1)}
-                      >
-                        {t('campaigns.wizardMoveDown')}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => removeQuestion(index)}
-                      >
-                        {t('campaigns.wizardRemove')}
-                      </button>
-                    </div>
-                  </div>
-                </li>
-              ))}
-            </ol>
-          )}
+                  {t('common.close')}
+                </button>
+              </div>
 
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <input
-              className="field-control"
-              value={newQuestionText}
-              onChange={(e) => setNewQuestionText(e.target.value)}
-              placeholder={t('campaigns.wizardCustomEn')}
-            />
-            <input
-              className="field-control"
-              value={newExpectedAnswer}
-              onChange={(e) => setNewExpectedAnswer(e.target.value)}
-              placeholder={t('campaigns.wizardCustomAnswerEn')}
-            />
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={addCustomQuestion}
-            >
-              {t('campaigns.wizardAddCustom')}
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={savingQuestions}
-              onClick={() => void handleSaveQuestions()}
-            >
-              {savingQuestions ? t('common.loading') : t('campaigns.saveQuestions')}
-            </button>
-          </div>
+              {questions.length === 0 ? (
+                <p className="text-sm text-muted">{t('campaigns.wizardNeedQuestion')}</p>
+              ) : (
+                <ol className="space-y-3">
+                  {questions.map((q, index) => (
+                    <li
+                      key={`${q.id ?? 'new'}-${index}`}
+                      className="rounded-md border border-border-subtle p-3"
+                    >
+                      <div className="flex items-start gap-3">
+                        <span className="mt-0.5 w-5 shrink-0 text-xs text-muted">
+                          {index + 1}.
+                        </span>
+                        <div className="min-w-0 flex-1 space-y-2">
+                          <textarea
+                            className="field-control min-h-[4.5rem]"
+                            value={q.question_text}
+                            onChange={(e) =>
+                              setQuestions((prev) =>
+                                prev.map((row, i) =>
+                                  i === index
+                                    ? { ...row, question_text: e.target.value }
+                                    : row,
+                                ),
+                              )
+                            }
+                            aria-label={`Question ${index + 1}`}
+                          />
+                          <input
+                            className="field-control"
+                            value={q.expected_answer}
+                            onChange={(e) =>
+                              setQuestions((prev) =>
+                                prev.map((row, i) =>
+                                  i === index
+                                    ? { ...row, expected_answer: e.target.value }
+                                    : row,
+                                ),
+                              )
+                            }
+                            placeholder={t('campaigns.wizardCustomAnswerEn')}
+                            aria-label={`Expected answer ${index + 1}`}
+                          />
+                        </div>
+                        <div className="flex shrink-0 flex-col gap-1">
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={index === 0}
+                            onClick={() => moveQuestion(index, -1)}
+                          >
+                            {t('campaigns.wizardMoveUp')}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={index === questions.length - 1}
+                            onClick={() => moveQuestion(index, 1)}
+                          >
+                            {t('campaigns.wizardMoveDown')}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => removeQuestion(index)}
+                          >
+                            {t('campaigns.wizardRemove')}
+                          </button>
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              )}
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  className="field-control"
+                  value={newQuestionText}
+                  onChange={(e) => setNewQuestionText(e.target.value)}
+                  placeholder={t('campaigns.wizardCustomEn')}
+                />
+                <input
+                  className="field-control"
+                  value={newExpectedAnswer}
+                  onChange={(e) => setNewExpectedAnswer(e.target.value)}
+                  placeholder={t('campaigns.wizardCustomAnswerEn')}
+                />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={addCustomQuestion}
+                >
+                  {t('campaigns.wizardAddCustom')}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={savingQuestions}
+                  onClick={() => void handleSaveQuestions()}
+                >
+                  {savingQuestions ? t('common.loading') : t('campaigns.saveQuestions')}
+                </button>
+              </div>
+            </>
+          )}
         </section>
       )}
 

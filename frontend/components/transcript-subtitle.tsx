@@ -1,5 +1,7 @@
 'use client';
 
+import { useI18n } from '@/lib/i18n';
+
 interface TranscriptSubtitleProps {
   partialTranscript: string;
   lastFinal?: string;
@@ -19,6 +21,7 @@ export function TranscriptSubtitle({
   thinking = false,
   listening = false,
 }: TranscriptSubtitleProps) {
+  const { t } = useI18n();
   const raw = partialTranscript || lastFinal || '';
   const display = raw.length > 220 ? `…${raw.slice(-220)}` : raw;
 
@@ -46,7 +49,7 @@ export function TranscriptSubtitle({
         role="status"
         aria-live="polite"
       >
-        <p className="text-sm italic text-muted">Speak when you&apos;re ready…</p>
+        <p className="text-sm italic text-muted">{t('room.speakPrompt')}</p>
       </div>
     );
   }
