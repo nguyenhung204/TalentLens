@@ -1,7 +1,7 @@
 import * as fc from 'fast-check';
 import { Test, TestingModule } from '@nestjs/testing';
 import { RateLimitService, RateLimitResult } from '../rate-limit.service';
-import { REDIS_CLIENT } from '../redis.provider';
+import { REDIS_CLIENT } from '../../common/redis/redis.provider';
 import { PG_POOL } from '../pg.provider';
 import { RateLimitConfig } from '../interfaces';
 

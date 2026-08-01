@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import Redis from 'ioredis';
 import { Pool } from 'pg';
 import { RateLimitConfig } from './interfaces/index.js';
-import { REDIS_CLIENT } from './redis.provider.js';
+import { REDIS_CLIENT } from '../common/redis/redis.provider.js';
 import { PG_POOL } from './pg.provider.js';
 
 export interface RateLimitResult {

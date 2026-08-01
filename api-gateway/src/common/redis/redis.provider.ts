@@ -4,6 +4,10 @@ import Redis from 'ioredis';
 
 export const REDIS_CLIENT = 'REDIS_CLIENT';
 
+/**
+ * Single shared ioredis connection for the whole gateway.
+ * Consumers inject it with `@Inject(REDIS_CLIENT)`.
+ */
 export const redisProvider: Provider = {
   provide: REDIS_CLIENT,
   useFactory: (configService: ConfigService): Redis => {
