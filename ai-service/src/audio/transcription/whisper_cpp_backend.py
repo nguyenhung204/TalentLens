@@ -30,6 +30,9 @@ class WhisperSegment:
     start: float = 0.0
     end: float = 0.0
     probability: float = float("nan")
+    # Centisecond stamps from whisper.cpp (preserved for offline word chapters).
+    t0: int | None = None
+    t1: int | None = None
 
 
 @dataclass
@@ -107,6 +110,10 @@ class WhisperCppBackend:
             "no_context": True,
             "condition_on_previous_text": False,
         }
+        # Offline word-level pass may pass max_len=1 / word_thold / print_timestamps.
+        for key, value in _extra.items():
+            if value is not None:
+                params[key] = value
         # Defensive: even if a caller passes True, keep no_context on.
         if condition_on_previous_text:
             logger.debug(
@@ -259,6 +266,8 @@ def _map_segment(seg: Any) -> WhisperSegment:
         start=start,
         end=end,
         probability=probability,
+        t0=int(t0) if t0 is not None else None,
+        t1=int(t1) if t1 is not None else None,
     )
 
 

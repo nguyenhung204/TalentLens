@@ -28,9 +28,9 @@ CPU_FALLBACK_MODEL = "base"
 MAX_SPEECH_PAD_MS = 600
 
 _DEFAULT_VAD_PARAMETERS: dict[str, Any] = {
-    # Region detect — keep slightly under infer_min_vad_prob so edges are
-    # found, while the hard gate (infer_min_vad_prob=0.50) blocks breath/noise.
-    "threshold": 0.45,
+    # Region detect — stay under infer_min_vad_prob so edges are found, while
+    # the hard gate (infer_min_vad_prob≥0.75) blocks breath / room chatter.
+    "threshold": 0.55,
     "min_speech_duration_ms": 250,
     "max_speech_duration_s": float("inf"),
     "min_silence_duration_ms": 400,
@@ -225,8 +225,14 @@ class StreamConfig:
     # Hard floor before GPU infer — below this is ambient noise / near-silence.
     infer_min_rms: float = 400.0
     # Silero max speech probability across the window must clear this gate.
-    # Real speech is typically >0.8; breath/fan/keys sit ~0.35–0.45.
-    infer_min_vad_prob: float = 0.50
+    # Real close-mic speech is typically ≥0.8–0.95; room chatter / scrapes
+    # often sit 0.45–0.70 and previously leaked into Whisper as hallucinations.
+    infer_min_vad_prob: float = 0.75
+    # Drop short, very-loud bursts (chair scrape, bang) unless Silero is
+    # extremely confident — energy alone must not open the Whisper path.
+    noise_spike_rms: float = 2000.0
+    noise_spike_max_sec: float = 1.2
+    noise_spike_min_vad_prob: float = 0.85
     # Whisper decode gate (segment-level reject uses segment_no_speech_reject).
     # Raised from 0.6 so silence hallucinations abort inside whisper.cpp sooner.
     no_speech_threshold: float = 0.72
@@ -234,7 +240,9 @@ class StreamConfig:
     # 2.2 is tighter than the upstream 2.4 default (cuts KENI/JEMI noise loops).
     entropy_threshold: float = 2.2
     compression_ratio_threshold: float = 1.9
-    logprob_threshold: float = -1.5
+    # Segment avg_logprob floor — noise hallucinations are usually << −1.0.
+    # Soft-keep exceptions were removed; low confidence never reaches RouteNextTurn.
+    logprob_threshold: float = -1.0
     # Only drop segments that are almost certainly non-speech (was 0.7 — too eager).
     segment_no_speech_reject: float = 0.85
     # Beam search is the dominant CPU cost. Partials use greedy (beam=1) for
@@ -272,13 +280,18 @@ class StreamConfig:
             speech_rms=_env_float("STT_SPEECH_RMS", "350"),
             silence_rms=_env_float("STT_SILENCE_RMS", "500"),
             infer_min_rms=_env_float("STT_INFER_MIN_RMS", "400"),
-            infer_min_vad_prob=_env_float("STT_INFER_MIN_VAD_PROB", "0.50"),
+            infer_min_vad_prob=_env_float("STT_INFER_MIN_VAD_PROB", "0.75"),
+            noise_spike_rms=_env_float("STT_NOISE_SPIKE_RMS", "2000"),
+            noise_spike_max_sec=_env_float("STT_NOISE_SPIKE_MAX_SEC", "1.2"),
+            noise_spike_min_vad_prob=_env_float(
+                "STT_NOISE_SPIKE_MIN_VAD_PROB", "0.85"
+            ),
             no_speech_threshold=_env_float("STT_NO_SPEECH_THRESHOLD", "0.72"),
             entropy_threshold=_env_float("STT_ENTROPY_THRESHOLD", "2.2"),
             compression_ratio_threshold=_env_float(
                 "STT_COMPRESSION_RATIO_THRESHOLD", "1.9"
             ),
-            logprob_threshold=_env_float("STT_LOGPROB_THRESHOLD", "-1.5"),
+            logprob_threshold=_env_float("STT_LOGPROB_THRESHOLD", "-1.0"),
             segment_no_speech_reject=_env_float(
                 "STT_SEGMENT_NO_SPEECH_REJECT", "0.85"
             ),

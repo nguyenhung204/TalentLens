@@ -438,7 +438,7 @@ class TestLanguageLocking:
         rejected_logprob = MagicMock(
             text="unlikely",
             no_speech_prob=0.1,
-            avg_logprob=-1.6,  # below STT_LOGPROB_THRESHOLD (-1.5)
+            avg_logprob=-1.2,  # below STT_LOGPROB_THRESHOLD (-1.0)
             start=0.5,
             end=1.0,
         )
@@ -519,6 +519,55 @@ class TestLanguageLocking:
         engine._vad = weak_vad
 
         segments = engine.feed_chunk(LOUD_PCM_3S)
+        assert model.transcribe.call_count == 0
+        assert segments == []
+
+    def test_mid_vad_prob_below_raised_gate_skips_whisper(self):
+        """Room chatter ~0.55–0.70 must not open Whisper after raising gate to 0.75."""
+        import numpy as np
+
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        model, _ = self._make_fake_model(detected="en", probability=0.9)
+        engine._model = model
+        engine._loaded = True
+        self._enable_gpu_partials(engine)
+
+        mid_vad = MagicMock()
+        mid_vad.trim_speech.return_value = np.ones(16_000, dtype=np.float32) * 0.1
+        mid_vad.last_max_prob = 0.62
+        engine._vad = mid_vad
+
+        segments = engine.feed_chunk(LOUD_PCM_3S)
+        assert model.transcribe.call_count == 0
+        assert segments == []
+
+    def test_short_noise_spike_skips_even_with_mid_high_vad(self):
+        """Chair scrape: short + RMS≥2000 + vad<0.85 → drop before infer."""
+        import numpy as np
+
+        engine = WhisperTranscriptionEngine(
+            model_name="tiny",
+            config=StreamConfig(
+                infer_min_vad_prob=0.50,  # isolate spike gate from raised VAD floor
+                noise_spike_rms=2000,
+                noise_spike_max_sec=1.2,
+                noise_spike_min_vad_prob=0.85,
+                min_transcribe_seconds=0.5,
+            ),
+        )
+        model, _ = self._make_fake_model(detected="en", probability=0.9)
+        engine._model = model
+        engine._loaded = True
+        self._enable_gpu_partials(engine)
+
+        mid_vad = MagicMock()
+        # ~0.8s of loud PCM (under spike max 1.2s).
+        spike = b"\x00\x70" * 12_800
+        mid_vad.trim_speech.return_value = np.ones(12_800, dtype=np.float32) * 0.4
+        mid_vad.last_max_prob = 0.72
+        engine._vad = mid_vad
+
+        segments = engine.feed_chunk(spike)
         assert model.transcribe.call_count == 0
         assert segments == []
 

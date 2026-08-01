@@ -23,6 +23,14 @@ from .hypothesis import is_degenerate_hypothesis, normalize_hypothesis
 from .model_loader import WhisperModelLoader
 from .silero_vad_onnx import SileroVadOnnx, vad_from_config
 from .types import TranscriptionEngine, TranscriptionSegment
+from .whisper_policy import (
+    apply_silero_speech_gate,
+    beam_size_for_turn,
+    below_min_transcribe,
+    gate_noise_spike,
+    gate_rms_floor,
+    usable_pcm_bytes,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -459,7 +467,7 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
         cfg = self._config
         # Partials must stay greedy (beam=1). Beam search on noise windows is
         # what causes 5–6s GPU spikes ("TEN I KENI…") before EOS.
-        beam = max(1, int(cfg.beam_size)) if is_final else 1
+        beam = beam_size_for_turn(beam_size=cfg.beam_size, is_final=is_final)
         kwargs: dict[str, Any] = {
             "language": language,
             "beam_size": beam,
@@ -484,9 +492,12 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
         cfg = self._config
         try:
             pcm_data = self._energy.trim_silence(pcm_data)
-            usable = len(pcm_data) - (len(pcm_data) % self._bytes_per_sample)
-            min_bytes = int(cfg.min_transcribe_seconds * cfg.bytes_per_second)
-            if usable < min_bytes:
+            usable = usable_pcm_bytes(pcm_data, self._bytes_per_sample)
+            if below_min_transcribe(
+                usable,
+                min_transcribe_seconds=cfg.min_transcribe_seconds,
+                bytes_per_second=cfg.bytes_per_second,
+            ):
                 logger.debug(
                     "Whisper skip: trimmed audio %.2fs < min_transcribe %.2fs",
                     usable / cfg.bytes_per_second,
@@ -495,51 +506,52 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
                 return ""
 
             # Gate 1 — RMS hard floor (ambient / near-silence never reaches GPU).
-            window_rms = self._energy.rms(pcm_data[:usable])
-            if window_rms < cfg.infer_min_rms:
-                logger.info(
-                    "Infer skip: RMS=%.0f < %.0f (%.1fs is_final=%s)",
-                    window_rms,
-                    cfg.infer_min_rms,
-                    usable / cfg.bytes_per_second,
-                    is_final,
-                )
+            if gate_rms_floor(
+                self._energy,
+                pcm_data,
+                usable,
+                infer_min_rms=cfg.infer_min_rms,
+                duration_sec=usable / cfg.bytes_per_second,
+                is_final=is_final,
+            ):
                 return ""
+            window_rms = self._energy.rms(pcm_data[:usable])
 
             audio_array = np.frombuffer(pcm_data[:usable], dtype=np.int16)
             audio_input = audio_array.astype(np.float32) / 32768.0
 
-            # Gate 2 — Silero: require real speech regions + max_prob floor.
+            # Gate 2 — Silero: require real speech regions + max_prob floor,
+            # then drop short high-RMS spikes (chair / bang) without strong VAD.
             if cfg.vad_filter and self._vad is not None:
-                self._vad.reset_state()
-                trimmed = self._vad.trim_speech(audio_input)
-                max_prob = float(getattr(self._vad, "last_max_prob", 0.0) or 0.0)
-                min_speech_samples = int(cfg.min_speech_seconds * cfg.sample_rate)
-                if trimmed.size == 0 or max_prob < cfg.infer_min_vad_prob:
-                    logger.info(
-                        "Infer skip: Silero max_prob=%.3f < %.2f or empty trim "
-                        "(%.1fs is_final=%s)",
-                        max_prob,
-                        cfg.infer_min_vad_prob,
-                        audio_input.size / cfg.sample_rate,
-                        is_final,
-                    )
+                gated = apply_silero_speech_gate(
+                    vad=self._vad,
+                    energy=self._energy,
+                    audio_input=audio_input,
+                    np=np,
+                    infer_min_rms=cfg.infer_min_rms,
+                    infer_min_vad_prob=cfg.infer_min_vad_prob,
+                    min_speech_seconds=cfg.min_speech_seconds,
+                    sample_rate=cfg.sample_rate,
+                    is_final=is_final,
+                    window_rms=window_rms,
+                    noise_spike_rms=cfg.noise_spike_rms,
+                    noise_spike_max_sec=cfg.noise_spike_max_sec,
+                    noise_spike_min_vad_prob=cfg.noise_spike_min_vad_prob,
+                )
+                if gated is None:
                     return ""
-                if trimmed.size >= min_speech_samples:
-                    audio_input = trimmed
-                    # Re-check RMS on the speech-only slice (int16 scale).
-                    speech_i16 = (np.clip(audio_input, -1.0, 1.0) * 32767.0).astype(
-                        np.int16
-                    )
-                    speech_rms = self._energy.rms(speech_i16.tobytes())
-                    if speech_rms < cfg.infer_min_rms:
-                        logger.info(
-                            "Infer skip: speech-slice RMS=%.0f < %.0f (is_final=%s)",
-                            speech_rms,
-                            cfg.infer_min_rms,
-                            is_final,
-                        )
-                        return ""
+                audio_input = gated
+            elif gate_noise_spike(
+                window_rms=window_rms,
+                duration_sec=usable / cfg.bytes_per_second,
+                max_vad_prob=0.0,
+                noise_spike_rms=cfg.noise_spike_rms,
+                noise_spike_max_sec=cfg.noise_spike_max_sec,
+                noise_spike_min_vad_prob=cfg.noise_spike_min_vad_prob,
+                is_final=is_final,
+            ):
+                # VAD off / unavailable: still block pure energy spikes.
+                return ""
 
             logger.info(
                 "whisper.cpp infer start (%.1fs audio is_final=%s device=%s rms=%.0f)",
@@ -612,18 +624,11 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
                         f"no_speech={no_speech:.2f} text={text[:40]!r}"
                     )
                     continue
-                # Soft logprob gate: keep short real speech when no_speech is low
-                # (utterance energy already passed; avoid false rejects of short /
-                # non-native answers near the logprob floor).
-                soft_keep = (
-                    isinstance(no_speech, (int, float))
-                    and no_speech < 0.45
-                    and len(text.split()) >= 2
-                )
+                # Hard logprob floor — noise hallucinations are low-confidence.
+                # No soft-keep: short filler guesses must not reach RouteNextTurn.
                 if (
                     isinstance(avg_logprob, (int, float))
                     and avg_logprob < cfg.logprob_threshold
-                    and not soft_keep
                 ):
                     rejected_dbg.append(
                         f"logprob={avg_logprob:.2f} text={text[:40]!r}"
