@@ -1,0 +1,942 @@
+# 10. Sơ đồ Sequence
+
+Các sơ đồ tuần tự dưới đây thể hiện thứ tự tương tác thực tế giữa các thành phần, bao gồm
+tên phương thức, tên endpoint, tên signal và tên topic đúng như trong mã nguồn.
+
+## 10.1. Đăng nhập và phục hồi phiên
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Người dùng
+    participant FE as frontend
+    participant GW as api-gateway<br/>AuthController
+    participant AS as AuthService
+    participant JS as JwtService
+    participant RS as RefreshTokenStore
+    participant PG as PostgreSQL
+    participant RD as Redis
+
+    U->>FE: Nhập email + mật khẩu
+    FE->>GW: POST /auth/login { email, password }
+    GW->>AS: login(email, password)
+    AS->>PG: SELECT id, email, password_hash, roles<br/>FROM users WHERE email = $1
+    PG-->>AS: hàng người dùng
+    AS->>AS: bcrypt.compare(password, password_hash)
+
+    alt Sai email hoặc sai mật khẩu
+        AS-->>GW: UnauthorizedException
+        GW-->>FE: 401 Invalid credentials
+    else Đúng
+        AS->>AS: issueSession(user)
+        AS->>JS: sign({ sub, email, roles })
+        JS-->>AS: JWT RS256 (exp = now + 900s)
+        AS->>RS: issue(userId)
+        RS->>RS: crypto.randomBytes(64).toString('hex')
+        RS->>RD: SET refresh_token:sha256(token) = userId EX 604800
+        RD-->>RS: OK
+        RS-->>AS: raw token
+        AS-->>GW: { tokens, user }
+        GW->>GW: setAccessTokenCookie(res, token, accessTtlSeconds)
+        GW->>GW: setRefreshTokenCookie(res, token, refreshTtlSeconds)
+        GW-->>FE: 200 { user }<br/>Set-Cookie access_token (path /, httpOnly)<br/>Set-Cookie refresh_token (path /auth, httpOnly)
+    end
+
+    Note over FE: Tải lại trang — không đọc được token (httpOnly)
+    FE->>GW: GET /auth/me (cookie tự gắn)
+    GW->>GW: JwtAuthGuard → JwtStrategy<br/>extractAccessTokenFromCookie
+    GW-->>FE: 200 { user: { id, email, roles } }
+```
+
+## 10.2. Luân chuyển refresh token
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant FE as frontend
+    participant GW as api-gateway<br/>AuthController
+    participant AS as AuthService
+    participant RS as RefreshTokenStore
+    participant RD as Redis
+    participant PG as PostgreSQL
+
+    Note over FE: Access token hết hạn (401)
+    FE->>GW: POST /auth/refresh<br/>(không body, cookie refresh_token tự gắn)
+    GW->>GW: readCookie(req, REFRESH_TOKEN_COOKIE)
+    GW->>AS: refreshAccessToken(token)
+    AS->>RS: consume(token)
+    RS->>RD: GETDEL refresh_token:sha256(token)
+
+    alt Token không tồn tại / đã dùng / hết hạn
+        RD-->>RS: nil
+        RS-->>AS: null
+        AS-->>GW: UnauthorizedException
+        GW->>GW: clearAuthCookies(res)
+        GW-->>FE: 401 Invalid or expired refresh token<br/>Set-Cookie xoá cả 2
+    else Token hợp lệ
+        RD-->>RS: userId (đồng thời xoá khoá)
+        RS-->>AS: userId
+        AS->>PG: SELECT id, email, roles FROM users WHERE id = $1
+        alt Không thấy user
+            PG-->>AS: rỗng
+            AS-->>GW: UnauthorizedException User not found
+            GW->>GW: clearAuthCookies(res)
+            GW-->>FE: 401
+        else Thấy user
+            PG-->>AS: hàng người dùng
+            AS->>AS: issueSession(user)
+            AS->>RS: issue(userId) → token MỚI
+            RS->>RD: SET refresh_token:sha256(newToken) EX 604800
+            AS-->>GW: { tokens, user }
+            GW-->>FE: 200 { user } + 2 cookie mới
+        end
+    end
+```
+
+`GETDEL` là lệnh nguyên tử, nên hai request refresh đồng thời với cùng token chỉ có đúng
+một request thành công.
+
+## 10.3. Tải CV lên và phân tích tự động
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Ứng viên
+    participant FE as frontend
+    participant GW as api-gateway
+    participant MN as MinIO
+    participant PG as PostgreSQL
+    participant RW as OutboxRelayWorker
+    participant K as Kafka
+    participant AI as ai-service
+    participant LLM as Groq API
+
+    U->>FE: Chọn tệp CV (PDF)
+    FE->>GW: POST /cv/upload-url { filename, file_size }
+    GW->>GW: Validate .pdf + 1 byte ≤ size ≤ 10 MB
+    GW->>MN: presignedPutObject
+    MN-->>GW: signed URL
+    GW-->>FE: { upload_url, file_id }
+    FE->>MN: PUT tệp (trực tiếp)
+    MN-->>FE: 200
+
+    FE->>GW: POST /cv/confirm-upload { file_id, file_size, original_filename }
+    GW->>PG: BEGIN
+    GW->>PG: INSERT cv_documents (processing_status='pending')
+    GW->>PG: INSERT outbox_events (topic='cv.uploaded')
+    GW->>PG: COMMIT
+    GW-->>FE: 201 bản ghi cv_documents
+
+    RW->>PG: SELECT ... FOR UPDATE SKIP LOCKED (chu kỳ 2s)
+    PG-->>RW: sự kiện pending
+    RW->>K: publish cv.uploaded (header event_id)
+    RW->>PG: UPDATE status='processed'
+
+    K->>AI: cv.uploaded (group ai-service-consumer)
+    AI->>AI: IdempotentStore.contains(event_id)?
+    AI->>MN: Tải PDF
+    MN-->>AI: bytes
+    AI->>AI: CVExtractorService.extract<br/>(pdfplumber / PyMuPDF / OCR)
+    AI->>K: publish cv.processed { userId, fileId, structuredData }
+    AI->>AI: idempotent_store.mark_processed + commit offset
+
+    K->>AI: cv.processed (cùng group, handler phân tích)
+    AI->>PG: INSERT cv_structured_data<br/>ON CONFLICT (file_id) DO UPDATE
+    AI->>AI: CVAnalysisService.analyze_sync
+    AI->>LLM: chat completions (nhiều analyzer)
+    LLM-->>AI: JSON kết quả
+    AI->>PG: INSERT cv_analysis_results<br/>UNIQUE (user_id, file_id, language)
+    AI->>K: publish cv.analysis.completed
+
+    K->>GW: cv.processed (group api-gateway-cv-consumer)
+    GW->>PG: UPDATE cv_documents (structured_data, processing_status)
+    K->>AI: (workflow-service cũng nhận cv.processed<br/>để cập nhật read model)
+
+    FE->>GW: GET /cv/{fileId}/analysis?language=vi
+    GW->>PG: SELECT analysis_data WHERE file_id, user_id, language
+    alt Có kết quả đúng ngôn ngữ
+        PG-->>GW: analysis_data
+        GW-->>FE: 200 { data, actualLanguage: 'vi', isFallback: false }
+    else Chỉ có ngôn ngữ khác
+        GW->>PG: SELECT ... language = 'en'
+        PG-->>GW: analysis_data
+        GW-->>FE: 200 { data, actualLanguage: 'en', isFallback: true }
+    else Không có
+        GW-->>FE: 404 Analysis has not been performed
+    end
+```
+
+## 10.4. Đối sánh CV với JD
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor HR as HR
+    participant GW as api-gateway<br/>CvAnalysisService
+    participant PG as PostgreSQL
+    participant K as Kafka
+    participant AI as ai-service
+    participant V2 as CVAnalysisServiceV2
+    participant LLM as Groq API
+
+    HR->>GW: POST /cv/{fileId}/match/by-jd { jdText }
+    GW->>PG: SELECT user_id FROM cv_documents WHERE id = $1
+    alt Không tìm thấy
+        GW-->>HR: 404 CV document not found
+    else user_id khác người gọi
+        GW-->>HR: 403 You do not have permission
+    else Hợp lệ
+        GW->>PG: BEGIN
+        GW->>PG: INSERT outbox_events<br/>topic='cv.jd_match.requested'<br/>payload { userId, fileId, mode:'by_jd_text', jdText, language }
+        GW->>PG: COMMIT
+        GW-->>HR: 201 { message, mode, jdTextLength }
+    end
+
+    Note over GW,K: OutboxRelayWorker đẩy sang Kafka
+    K->>AI: cv.jd_match.requested (group ai-service-consumer)
+    AI->>PG: SELECT structured_data FROM cv_structured_data WHERE file_id = %s
+
+    alt Không có structured_data
+        AI->>AI: Ghi log lỗi, return
+    else mode = 'by_title'
+        AI->>K: publish cv.jd_match.failed<br/>"Mode 'by_title' has been removed"
+    else mode = 'by_jd_text' nhưng thiếu jdText
+        AI->>AI: Ghi log lỗi, return
+    else Hợp lệ
+        AI->>V2: analyze_by_jd_text_sync(structured_data, jd_text, language)
+        V2->>LLM: chat completions
+        LLM-->>V2: kết quả đối sánh
+        V2-->>AI: result (overall_score, skills_score, level_match, ...)
+        AI->>PG: INSERT cv_jd_match_results<br/>ON CONFLICT (file_id, user_id) DO UPDATE
+        AI->>K: publish cv.jd_match.completed<br/>{ overallMatchScore, skillsMatchScore,<br/>levelMatch, detectedLevel }
+    end
+
+    HR->>GW: GET /cv/{fileId}/match
+    GW->>PG: SELECT match_result ORDER BY created_at DESC LIMIT 1
+    GW-->>HR: 200 match_result (hoặc null)
+```
+
+## 10.5. Phát hành thư mời và ứng viên nhận thư mời
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor HR as HR
+    actor C as Ứng viên
+    participant GW as api-gateway<br/>InvitesService
+    participant PG as PostgreSQL
+    participant WF as workflow-service
+    participant TM as Temporal
+
+    HR->>GW: POST /invites { campaign_id, candidate_id, expires_at? }
+    GW->>PG: SELECT campaign_questions<br/>ORDER BY sort_order, created_at
+    alt Không có câu hỏi
+        GW-->>HR: 400 Campaign needs at least one interview question
+    else Có câu hỏi
+        GW->>GW: Dựng questions_snapshot<br/>Sinh token 32 byte base64url
+        GW->>PG: INSERT invites ... SELECT<br/>WHERE campaign_candidates tồn tại<br/>AND organization_members khớp người gọi<br/>AND campaigns.status = 'published'
+        alt Không có hàng nào chèn
+            GW-->>HR: 404 Published campaign candidate not found
+        else Chèn thành công
+            GW->>PG: UPDATE campaign_candidates SET status='PENDING'
+            GW->>PG: SELECT email, full_name FROM candidates
+            GW->>PG: SELECT title FROM campaigns
+            GW->>GW: sendInviteEmailStub (CHỈ GHI LOG)
+            GW-->>HR: 201 invite + invite_url = /i/{token}
+        end
+    end
+
+    Note over HR,C: HR gửi link thủ công (email chưa tích hợp)
+
+    C->>GW: GET /invites/verify/{token} (@Public)
+    GW->>PG: UPDATE invites SET status='EXPIRED'<br/>WHERE expires_at ≤ NOW() AND status IN (PENDING, IN_PROGRESS)
+    GW->>PG: SELECT invites JOIN campaigns JOIN organizations JOIN candidates
+    GW->>GW: maskEmail(email)
+    GW-->>C: 200 { status, campaign_title, organization_name,<br/>screen_recording, candidate_email_hint,<br/>requires_auth: true, expires_at, language }
+
+    C->>GW: POST /auth/login (nếu chưa đăng nhập)
+    C->>GW: POST /invites/{token}/claim
+    GW->>PG: BEGIN
+    GW->>PG: SELECT ... FOR UPDATE OF i, candidate, cc
+    GW->>GW: Kiểm tra: hạn dùng → REVOKED → EXPIRED → COMPLETED<br/>→ khớp email → khớp user_id → có job_description_id
+    GW->>PG: UPDATE candidates SET user_id = người gọi
+
+    alt invites.session_id chưa có
+        GW->>PG: INSERT interview_sessions<br/>status='created', started_at=NOW()<br/>campaign_id, candidate_id, invite_id
+        GW->>PG: INSERT outbox_events topic='session.created'
+    else Đã có session
+        GW->>GW: resume = true
+    end
+
+    GW->>PG: UPDATE invites SET status='IN_PROGRESS',<br/>session_id, consumed_at=COALESCE(consumed_at, NOW())
+    GW->>PG: UPDATE campaign_candidates SET status='IN_PROGRESS'
+    GW->>PG: COMMIT
+
+    opt Vừa tạo session mới
+        GW->>WF: gRPC InitiateWorkflow<br/>{ sessionId, userId, jdId, cvId,<br/>languagePreference, hasCv }
+        WF->>PG: CountPrescribedQuestions(sessionId)<br/>(ưu tiên invites.questions_snapshot,<br/>dự phòng campaign_questions)
+        PG-->>WF: n
+        WF->>TM: ExecuteWorkflow InterviewWorkflow<br/>ID = interview-{sessionId}<br/>TaskQueue = interview-workflows<br/>MaxQuestions = n
+        TM-->>WF: WorkflowExecution
+        WF-->>GW: { workflowId, status: 'initiated' }
+    end
+
+    GW->>GW: Ký JWT phạm vi session (TTL 7200s)<br/>Controller bóc access_token khỏi body
+    GW-->>C: 201 { session_id, resume, language }<br/>Set-Cookie access_token
+```
+
+## 10.6. Bắt đầu buổi phỏng vấn và lượt chào
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Ứng viên
+    participant FE as frontend
+    participant GW as api-gateway
+    participant RG as RealtimeGateway
+    participant WF as workflow-service
+    participant TM as Temporal
+    participant AI as ai-service
+    participant K as Kafka
+
+    C->>FE: Đồng ý quyền + kiểm tra thiết bị
+    FE->>GW: POST /consents { session_id, mic, camera,<br/>screen, llm_processing, retention_days }
+    GW-->>FE: 201
+
+    FE->>GW: POST /interviews/sessions/{id}/start
+    GW->>GW: assertSessionOwner
+    GW->>GW: UPDATE status='interviewing',<br/>started_at = COALESCE(started_at, NOW())
+    GW->>WF: gRPC InitiateWorkflow (bảo đảm workflow tồn tại)
+    alt Lỗi khớp already started/exists
+        WF-->>GW: lỗi
+        GW->>GW: Ghi log debug — trường hợp bình thường
+    end
+    GW-->>FE: 200 session đã cập nhật
+
+    FE->>RG: WebSocket connect /interview<br/>(cookie access_token tự gắn)
+    RG->>RG: extractToken: cookie → auth.token<br/>→ query.token → Bearer header
+    RG->>RG: jwtService.verify
+    RG->>RG: join room user:{userId}
+    RG-->>FE: emit stream:status { status: 'connected' }
+
+    FE->>RG: emit session:join { sessionId }
+    RG->>GW: sessionQuery.getSession(sessionId)
+    RG->>RG: Kiểm tra session.user_id === userId
+    RG->>RG: client.data.sessionId = sessionId<br/>join room session:{sessionId}
+    RG->>GW: sttHotwordsService.getSttHotwordsForSession
+    GW-->>RG: hotwords (≤5 thuật ngữ kỹ thuật từ JD)
+
+    C->>FE: Bấm Start (mở khoá autoplay audio)
+    FE->>RG: emit session:joined { sessionId }
+    RG->>WF: gRPC NotifyCandidateEvent { eventType: 'joined' }
+    WF->>TM: SignalWorkflow candidate_event { eventType: 'joined' }
+
+    Note over TM: waitForCandidateEvent('joined')<br/>timeout CandidateJoinedTimeout = 2 phút
+    TM->>WF: Activity task GenerateQuestion (isGreeting = true, index 0)
+    WF->>WF: HydrateSessionContext (JD, CV, câu hỏi)
+    WF->>AI: gRPC GenerateQuestion<br/>metadata x-language-preference, x-has-cv,<br/>x-interview-phase, x-conversation-history
+    AI->>AI: llm_service.generate_greeting
+    AI-->>WF: QuestionResponse (topic='greeting')
+    WF->>TM: Activity result
+
+    TM->>WF: Activity task EmitQuestionGenerated
+    WF->>K: publish workflow.question_generated<br/>{ sessionId, userId, questionId, questionText,<br/>topic: 'greeting', languagePreference }
+
+    K->>RG: workflow.question_generated<br/>(group api-gateway-workflow-events)
+    RG->>RG: cacheSessionQuestion (để phát lại nếu client join muộn)
+    RG-->>FE: emit session:question { questionText, questionId, topic }
+    RG->>AI: gRPC GenerateTTS { text, voiceId, sessionId }
+    RG->>RG: flowController.pauseInactivityDetection()
+    loop Từng chunk WAV
+        AI-->>RG: AudioChunk
+        RG-->>FE: emit audio:response (binary)
+        Note over RG: Log [slo] tts_first_byte ở chunk đầu
+    end
+    AI-->>RG: stream end
+    RG->>RG: resumeInactivityDetection()
+    RG-->>FE: emit stream:status { status: 'connected' }
+
+    FE->>C: Phát lời chào
+    C->>FE: Bấm "Tôi đã sẵn sàng"
+    FE->>RG: emit session:ready
+    RG->>AI: cancelTTS(sessionId) — barge-in
+    RG->>WF: gRPC NotifyCandidateEvent { eventType: 'ready' }
+    WF->>TM: SignalWorkflow candidate_event { eventType: 'ready' }
+
+    Note over TM: waitForCandidateEvent('ready')<br/>timeout CandidateReadyTimeout = 5 phút
+    TM->>WF: Activity GenerateQuestion (index 1, isGreeting = false)
+    Note over WF,AI: Nếu có câu hỏi HR prescribed<br/>→ trả trực tiếp, KHÔNG gọi LLM<br/>questionId = hr-q-{index}
+```
+
+## 10.7. Một lượt hội thoại đầy đủ
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Ứng viên
+    participant FE as frontend
+    participant RG as RealtimeGateway
+    participant FC as AudioFlowController
+    participant SM as AudioStreamManager
+    participant AI as ai-service<br/>StreamAudio
+    participant MN as MinIO
+    participant GW as api-gateway<br/>InterviewService
+    participant WF as workflow-service
+    participant TM as Temporal
+    participant K as Kafka
+
+    Note over FE: Đã nhận session:question, TTS phát xong
+    C->>FE: Nói câu trả lời
+    loop Từng chunk audio
+        FE->>RG: emit audio:chunk (binary)
+        RG->>FC: handleChunk(buffer)
+        alt Trạng thái WAIT
+            FC->>FC: Đệm trong bộ nhớ
+            RG-->>FE: emit stream:status { buffering }
+            opt Đệm tràn
+                FC->>RG: onDataLoss(droppedBytes)
+                RG-->>FE: emit stream:data_loss
+            end
+        else Trạng thái READY
+            FC->>SM: onForward(chunk)
+            SM->>AI: gRPC StreamAudio ← AudioChunk<br/>metadata x-language-preference, x-stt-hotwords
+        end
+    end
+
+    AI->>AI: PyAV giải mã WebM → PCM 16kHz
+    AI->>AI: Silero VAD ONNX: xác định vùng nói
+    AI->>AI: Cổng năng lượng: RMS ≥ infer_min_rms (400)<br/>VAD prob ≥ infer_min_vad_prob (0.75)
+    AI-->>SM: AudioResult { flow_control: READY }
+    SM->>RG: onFlowControl(READY)
+
+    loop Mỗi partial_interval_seconds (0.9s GPU)
+        AI->>AI: whisper.cpp beam=1 trên cửa sổ 6s cuối
+        AI-->>SM: AudioResult { transcription: partial }
+        SM->>RG: onTranscriptPartial(text)
+        RG-->>FE: emit transcript:partial { text, isFinal: false }
+    end
+
+    Note over AI: Im lặng ≥ trailing_silence_seconds (0.9s)<br/>hoặc đạt max_utterance_seconds (16s)
+    AI->>AI: whisper.cpp beam=2 trên toàn phát ngôn<br/>Lọc theo no_speech_threshold (0.72),<br/>entropy (2.2), compression_ratio (1.9),<br/>logprob (-1.0), segment_no_speech_reject (0.85)
+    AI-->>SM: AudioResult { transcription: final }
+    SM->>RG: onTranscriptFinal(text)
+    RG->>RG: evaluateTranscriptFinal (cổng gộp/chống trùng)
+    RG-->>FE: emit transcript:final { text, isFinal: true }
+
+    AI->>AI: cadence.py: phân tích nhịp nói
+    AI->>MN: put_object users/{userId}/audio/{sessionId}/{questionId}.wav<br/>(retry 3 lần backoff luỹ thừa)
+    AI->>K: publish audio.assembled<br/>{ session_id, question_id, minio_path,<br/>duration_ms, file_size_bytes, cadence }
+    AI-->>SM: AudioResult { assembly }
+    SM->>RG: onAudioAssembled
+    RG->>RG: shouldEmitAudioAssembled (chống trùng)
+    RG-->>FE: emit audio:assembled { sessionId, minioPath }
+
+    K->>GW: audio.assembled (group api-gateway-audio-assembled)
+    GW->>GW: Bỏ qua nếu questionId là 'greeting' hoặc kết thúc '-closing'
+    GW->>GW: Khớp interview_qa theo thứ tự:<br/>1. UUID = interview_qa.id<br/>2. Số nguyên = question_index<br/>3. hr-q-{N} = question_index N<br/>4. Hàng đầu tiên có answer_audio_path IS NULL
+    GW->>GW: UPDATE answer_audio_path<br/>+ ghi cadence vào feedback.proctor_signals.cadence
+
+    FE->>GW: POST /interviews/answers<br/>{ session_id, question_index, question_text,<br/>answer_text, answer_audio_path? }
+    GW->>GW: Chặn nếu status thuộc completed/forfeited/<br/>paused/awaiting_media/evaluating
+    GW->>GW: UPSERT interview_qa<br/>ON CONFLICT (session_id, question_index)
+    GW->>WF: gRPC SubmitAnswer<br/>{ sessionId, questionId, answerText, answerAudioPath }
+    WF->>TM: SignalWorkflow submit_answer
+    WF-->>GW: { acknowledged: true, nextAction: 'evaluation' }
+    GW-->>FE: emit session:processing { sessionId }
+    GW-->>FE: 201 bản ghi interview_qa
+
+    TM->>TM: Selector nhận signal submit_answer
+    TM->>TM: Thêm vào ConversationHistory (role: candidate)
+    TM->>TM: upsertPendingAnswer (chỉ khi answerText khác rỗng)
+    TM->>WF: Activity RouteNextTurn
+    WF->>WF: Short-circuit: nếu ConsecutiveRedirects ≥ 1<br/>→ trả next + redirectBarrierSpoken (KHÔNG gọi LLM)
+    WF->>WF: Short-circuit: nếu answerText rỗng và<br/>EncourageCount ≥ 1 → trả 'wait'
+    WF->>WF: PrepareRouteContext: keyword hoá JD/CV<br/>(nếu context budget + canary khớp)
+    WF->>AI: gRPC RouteNextTurn<br/>{ answerText, conversationHistory,<br/>encourageCount, clarifyCount,<br/>consecutiveRedirectCount }
+    AI->>AI: execute_route_next_turn<br/>forced tool-calling 4 tool<br/>max_tokens=80, temperature=0.2
+    AI-->>WF: { action, spoken_text, reason }
+    WF->>WF: Validate action ∈ {encourage, clarify,<br/>redirect, next, wait}, ngược lại → next
+    WF-->>TM: RouteNextTurnResult
+
+    TM->>TM: applyRouteCaps(action, encourageCount,<br/>clarifyCount, consecutiveRedirects)
+
+    alt action = next và còn câu hỏi
+        TM->>TM: Reset 3 bộ đếm soft-turn = 0
+        TM->>WF: Activity GenerateQuestion (index + 1)
+        WF-->>TM: QuestionRecord
+        TM->>TM: prependAcknowledge(spoken, questionText)<br/>→ một lượt TTS duy nhất
+        TM->>WF: Activity EmitQuestionGenerated
+        WF->>K: publish workflow.question_generated
+    else action ∈ {encourage, clarify, redirect}
+        TM->>TM: Tăng bộ đếm tương ứng
+        TM->>WF: Activity EmitQuestionGenerated<br/>questionId = {qid}-{action}-{count}<br/>topic = action
+        WF->>K: publish workflow.question_generated
+    else action = next nhưng đã đạt MaxQuestions
+        TM->>WF: Activity EmitQuestionGenerated<br/>questionId = {qid}-closing, topic = 'closing'
+        WF->>K: publish workflow.question_generated
+        TM->>TM: questioningDone = true
+    end
+
+    K->>RG: workflow.question_generated
+    Note over RG: Nếu topic='closing' → beginSessionConcluding<br/>Ngược lại → emit session:question + TTS
+```
+
+## 10.8. Xử lý vi phạm proctoring
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Ứng viên
+    participant FE as frontend
+    participant GW as api-gateway<br/>InterviewProctoringService
+    participant PG as PostgreSQL
+    participant RG as RealtimeGateway
+    participant SM as AudioStreamManager
+
+    Note over FE: MediaPipe / visibilitychange / fullscreenchange<br/>phát hiện vi phạm
+    FE->>GW: POST /interviews/sessions/{id}/interrupt<br/>{ reasons: ['fullscreen_exit'], question_index, client_metadata }
+    GW->>PG: BEGIN
+    GW->>PG: SELECT * FROM interview_sessions<br/>WHERE id AND user_id FOR UPDATE
+    PG-->>GW: hàng đã khoá
+
+    alt status thuộc completed/forfeited/awaiting_media/evaluating
+        GW->>PG: COMMIT
+        GW-->>FE: 200 kết quả hiện tại (KHÔNG tăng attempt)
+    else status = paused
+        GW->>RG: ensureTtsSuspended(sessionId)
+        RG->>SM: cancelTTS(sessionId)
+        GW->>PG: INSERT session_interrupt_events (KHÔNG tăng attempt)
+        GW->>PG: COMMIT
+        GW-->>FE: 200 kết quả hiện tại
+    else Vi phạm mới
+        GW->>GW: attemptCount += 1<br/>forfeited = attemptCount ≥ max_attempts (3)<br/>status = forfeited ? 'forfeited' : 'paused'
+        GW->>PG: UPDATE interview_sessions<br/>status, attempt_count, current_question_index,<br/>paused_at = NOW(), last_interrupt_reason
+        GW->>PG: INSERT session_interrupt_events<br/>{ attempt_number, question_index, reasons[], client_metadata }
+        loop Với mỗi reason
+            GW->>PG: INSERT technical_media_events<br/>{ event_type: reason, value_json: { attempt } }
+        end
+        GW->>PG: COMMIT
+        GW->>RG: sendSessionInterrupted(userId, payload)
+        RG->>RG: ttsSuspendedSessions.add(sessionId)
+        RG->>SM: cancelTTS(sessionId)
+        RG-->>FE: emit session:interrupted<br/>{ status, attemptCount, maxAttempts,<br/>attemptsRemaining, forfeited, reasons, questionIndex }
+        GW-->>FE: 200 InterruptResult
+    end
+
+    Note over FE: Hiện modal "đã tạm dừng"
+    C->>FE: Bấm "Tiếp tục"
+    FE->>GW: POST /interviews/sessions/{id}/resume
+    GW->>PG: BEGIN + SELECT ... FOR UPDATE
+
+    alt status = forfeited
+        GW-->>FE: 403 Maximum violation attempts reached
+    else attempt_count ≥ max_attempts
+        GW-->>FE: 403 No attempts remaining
+    else status = interviewing
+        GW->>PG: COMMIT (idempotent, không đổi trạng thái)
+    else status = paused
+        GW->>PG: UPDATE status='interviewing', paused_at=NULL
+        GW->>PG: COMMIT
+    else Trạng thái khác
+        GW-->>FE: 400 Cannot resume session with status {status}
+    end
+
+    GW->>PG: getCheckpoint: completed_qa,<br/>current_question_index, attempts_remaining,<br/>interrupt_events (20 mới nhất)
+    GW->>RG: sendSessionResumed(userId, payload)
+    RG->>RG: ttsSuspendedSessions.delete(sessionId)
+    RG-->>FE: emit session:resumed<br/>{ currentQuestionIndex, attemptsRemaining }
+    GW-->>FE: 200 SessionCheckpoint
+```
+
+## 10.9. Kết thúc buổi phỏng vấn (bắt tay TTS)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Ứng viên
+    participant FE as frontend
+    participant GW as api-gateway<br/>InterviewService
+    participant RG as RealtimeGateway
+    participant SCC as SessionConcludingCoordinator
+    participant AI as ai-service
+    participant WF as workflow-service
+    participant TM as Temporal
+
+    C->>FE: Bấm "Kết thúc phỏng vấn"
+    FE->>GW: POST /interviews/sessions/{id}/end
+    GW->>GW: assertSessionOwner
+    alt status thuộc completed/forfeited/evaluating
+        GW-->>FE: 204 (return sớm, idempotent)
+    else
+        GW->>GW: Chọn closingText theo language_preference<br/>words = số từ<br/>estimatedTtsDurationMs = max(2500, words * 420)<br/>fallbackTtlMs = estimated + 3000
+        GW->>RG: beginSessionConcluding(userId, sessionId,<br/>closingText, fallbackTtlMs, language)
+        RG->>SCC: begin(...)
+        SCC-->>FE: emit session:concluding<br/>{ sessionId, message, fallbackTtlMs }
+        SCC->>RG: requestTTS(userId, sessionId, closingText, voiceId)
+        RG->>AI: gRPC GenerateTTS
+        loop Từng chunk WAV
+            AI-->>RG: AudioChunk
+            RG-->>FE: emit audio:response
+        end
+        GW->>WF: gRPC NotifyCandidateEvent { eventType: 'end' }
+        WF->>TM: SignalWorkflow workflow_command { command: 'end' }
+        TM->>TM: questioningDone = true
+        GW-->>FE: 204
+    end
+
+    FE->>C: Phát câu chào kết
+    alt Client báo phát xong trong fallbackTtlMs
+        FE->>RG: emit tts:playback_finished { sessionId }
+        RG->>RG: assertSessionOwner (chống IDOR)
+        RG->>SCC: finalize(sessionId, 'handshake')
+    else Hết fallbackTtlMs
+        SCC->>SCC: finalize(sessionId, 'timeout')
+    end
+
+    SCC->>RG: onFinalize(userId, sessionId, reason)
+    RG->>RG: noAnswerIndexBySession.delete(sessionId)
+    RG->>AI: audioStreamManager.endStream(sessionId)
+    RG-->>FE: emit session:terminated { sessionId, reason }
+
+    FE->>GW: POST /interviews/sessions/{id}/awaiting-media
+    GW->>GW: UPDATE status = 'awaiting_media'
+    GW-->>FE: 204
+    Note over FE: Chuyển sang luồng tải media (10.10)
+```
+
+## 10.10. Tải media và chốt manifest
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant FE as frontend
+    participant GW as api-gateway<br/>MediaService
+    participant PG as PostgreSQL
+    participant MN as MinIO
+    participant K as Kafka
+    participant WF as workflow-service
+    participant TM as Temporal
+
+    loop Với mỗi chunk (video / screen)
+        FE->>GW: POST /media/sessions/{id}/reserve-chunk<br/>{ media_type, question_index, chunk_index, content_type }
+        GW->>GW: assertSessionWriteAccess<br/>(CHỈ interview_sessions.user_id)
+        GW->>GW: Server sinh objectName:<br/>sessions/{sid}/{type}/q{qi}/chunk-{ci}-{uuid}.webm
+        GW->>PG: INSERT media_upload_reservations (status='pending')
+        GW->>MN: presignedPutObject (900s)
+        MN-->>GW: signed URL
+        GW-->>FE: { reservation_id, upload_url, minio_path, expires_in_seconds: 900 }
+
+        FE->>MN: PUT chunk (trực tiếp)
+        MN-->>FE: 200
+
+        FE->>GW: POST /media/sessions/{id}/verify-chunk<br/>{ reservation_id, byte_size }
+        GW->>PG: SELECT * FROM media_upload_reservations<br/>WHERE id AND session_id
+        GW->>GW: Kiểm tra tiền tố s3://interview-platform/
+        GW->>MN: statObject(bucket, objectName)
+        alt Tệp tồn tại
+            MN-->>GW: stat (size)
+            GW->>PG: UPDATE status='verified', byte_size, verified_at
+            GW-->>FE: { verified: true, byte_size }
+        else Không tồn tại
+            GW->>PG: UPDATE status='failed'
+            GW-->>FE: 400 Chunk not found in storage
+        end
+    end
+
+    FE->>GW: POST /media/sessions/{id}/finalize-manifest<br/>{ chunks[], summary }
+    GW->>PG: SELECT * WHERE status='verified'<br/>ORDER BY media_type, question_index, chunk_index
+    GW->>PG: SELECT media_manifest_revision
+    GW->>GW: revision = current + 1<br/>Dựng manifest JSON
+    GW->>PG: BEGIN
+    GW->>PG: INSERT session_media_manifests (is_complete=TRUE)
+    GW->>PG: UPDATE interview_sessions<br/>media_manifest_revision, status='awaiting_media'
+    loop Với mỗi chunk verified
+        GW->>PG: INSERT interview_media<br/>start_ms = chunk_index * 10000<br/>end_ms = (chunk_index+1) * 10000
+    end
+    GW->>PG: COMMIT
+    GW->>PG: INSERT outbox_events topic='session.media_ready'<br/>(ngoài transaction)
+    GW-->>FE: { revision, chunk_count, is_complete: true }
+
+    Note over PG,K: OutboxRelayWorker đẩy sang Kafka
+    K->>WF: session.media_ready (group workflow-service-consumer)
+    WF->>WF: Parse MediaReadyPayload<br/>(thử phẳng, lỗi thì thử dạng bao)
+    WF->>TM: SignalWorkflow "media_ready" { revision }
+    TM->>TM: mediaReceived = true → thoát PhaseAwaitingMedia
+```
+
+## 10.11. Chấm điểm theo lô và tóm tắt
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant TM as Temporal
+    participant WF as workflow-service<br/>InterviewActivities
+    participant PG as PostgreSQL
+    participant AI as ai-service
+    participant LLM as LLM API
+    participant K as Kafka
+    participant GW as api-gateway<br/>SessionCompletionService
+
+    Note over TM: PhaseAwaitingMedia — chờ signal media_ready<br/>hoặc timeout 15 phút
+    TM->>TM: PhaseEvaluation
+
+    par Chạy song song cho mỗi PendingAnswer
+        TM->>WF: Activity EvaluateAnswer<br/>StartToClose 120s, retry 3 lần
+        WF->>PG: HydrateSessionContext (nếu JobDescriptionText rỗng)
+        PG-->>WF: description_text, competencies, expected_answer
+        WF->>WF: Nối ExpectedAnswer vào cuối JD text<br/>dưới tiêu đề "Expected answer / rubric:"
+        WF->>AI: gRPC EvaluateAnswer (deadline 90s)<br/>metadata x-language-preference
+        AI->>LLM: generate_json (temperature 0.2, max_tokens 4096)
+        LLM-->>AI: bản nháp đánh giá
+        AI->>AI: run_evaluation_loop:<br/>phê bình → chỉnh sửa
+        AI->>AI: normalize_expected_answer_fit<br/>parse_semantic_match<br/>ensure_non_empty_list
+        opt needs_human_review
+            AI->>AI: Nối [needs_human_review] vào answer_summary<br/>(KHÔNG đưa critic_notes — tránh lộ câu trả lời)
+        end
+        AI-->>WF: EvaluationResponse<br/>{ score, strengths, weaknesses,<br/>improvement_suggestions, follow_up_suggestion,<br/>answer_summary, expected_answer_fit, semantic_match }
+        WF-->>TM: EvaluationRecord
+    end
+
+    TM->>TM: Thu kết quả tuần tự
+    alt Có activity lỗi
+        TM->>WF: Activity EmitWorkflowStepFailed
+        WF->>K: publish workflow.step_failed<br/>{ workflowId, step, error, currentSubPhase, languagePreference }
+        TM-->>TM: WorkflowResult { FinalPhase: error }
+    else Tất cả thành công
+        TM->>TM: PhaseSummary
+        TM->>WF: Activity GenerateSessionSummary (StartToClose 120s)
+        WF->>AI: gRPC GenerateSessionSummary<br/>{ questionsAndAnswers[] }
+        AI->>LLM: generate_json
+        LLM-->>AI: bản nháp tóm tắt
+        AI->>AI: run_summary_loop (phê bình → chỉnh sửa)
+        AI->>AI: Nếu performance_rating không hợp lệ<br/>→ suy ra từ overall_score
+        AI-->>WF: SessionSummaryResponse
+        WF-->>TM: SessionSummary
+
+        TM->>TM: PhaseCompleted<br/>Dựng ScoreEntry[] qua questionIndexForID<br/>(bỏ qua topic greeting/encourage/clarify/<br/>redirect/acknowledge)
+        TM->>WF: Activity EmitSessionCompleted
+        WF->>WF: overallScoreFromSummary(summary)
+        WF->>K: publish session.completed (bao DomainEvent)<br/>{ sessionId, summary, scores[], overall_score,<br/>duration_seconds, currentSubPhase, languagePreference }
+        opt Emit lỗi
+            WF-->>TM: lỗi (chỉ ghi log, workflow vẫn hoàn thành)
+        end
+        TM-->>TM: WorkflowResult { FinalPhase: completed }
+    end
+
+    K->>GW: session.completed (group api-gateway-session-completed)
+    GW->>PG: BEGIN
+    GW->>PG: UPDATE interview_sessions<br/>status='completed', completed_at=NOW(),<br/>overall_score, duration_seconds, summary
+    loop Với mỗi scoreEntry
+        GW->>PG: UPDATE interview_qa<br/>WHERE session_id AND question_index<br/>SET score, feedback,<br/>answer_text = COALESCE(NULLIF($,''), answer_text),<br/>answer_summary = COALESCE(...),<br/>expected_answer_fit = COALESCE(...),<br/>semantic_match = COALESCE(...)
+        alt rowCount = 0
+            GW->>PG: INSERT interview_qa (hàng mới)
+        end
+    end
+    GW->>PG: UPDATE invites SET status='COMPLETED'<br/>WHERE session_id AND status='IN_PROGRESS'
+    GW->>PG: UPDATE campaign_candidates cc SET status='COMPLETED'<br/>FROM interview_sessions s<br/>WHERE cc.campaign_id = s.campaign_id<br/>AND cc.candidate_id = s.candidate_id
+    GW->>PG: COMMIT
+```
+
+## 10.12. Audit liêm chính hậu kỳ
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant K as Kafka
+    participant IW as integrity-worker
+    participant PG as PostgreSQL
+    participant MN as MinIO
+    participant EC as ECAPA ONNX
+
+    K->>IW: session.completed (group ai-service-integrity-audit)
+    IW->>IW: Trích sessionId từ dạng bao (payload.sessionId)<br/>hoặc dạng phẳng
+    alt Không có sessionId
+        IW->>K: Commit offset (poison message, tránh redeliver vô hạn)
+    else Có sessionId
+        IW->>IW: _expected_audio_from_payload:<br/>len(scores) → total_questions →<br/>totalQuestions → question_count
+        IW->>PG: _ensure_integrity_schema (CREATE TABLE IF NOT EXISTS)
+        IW->>PG: wait_for_session_artifacts<br/>(latch backoff luỹ thừa)
+        PG-->>IW: { signals, qa }
+
+        IW->>IW: _aggregate_vision(signals)<br/>dùng MAX cho bộ đếm luỹ tích từ frontend
+        IW->>IW: _aggregate_cadence(qa)<br/>từ feedback.proctor_signals.cadence
+
+        alt Số tệp audio < 2
+            IW->>IW: voice.status = SKIPPED_INSUFFICIENT_AUDIO
+        else
+            loop Với mỗi answer_audio_path
+                IW->>MN: download_minio_object
+                MN-->>IW: tệp WAV
+            end
+            IW->>IW: _select_baseline_and_turns:<br/>ưu tiên greeting / q-0 / 0.wav / index 0<br/>bỏ tệp < 30720 byte<br/>dự phòng: mtime sớm nhất
+            alt Không có baseline hợp lệ
+                IW->>IW: voice.status = SKIPPED_NO_VALID_BASELINE
+            else
+                IW->>EC: VoiceprintAuditor.verify_session_integrity<br/>(baseline vs từng lượt)
+                EC-->>IW: overall_consistency_score<br/>(ngưỡng VOICE_SIMILARITY_THRESHOLD = 0.72)
+            end
+        end
+
+        IW->>IW: build_integrity_report<br/>→ final_trust_score, integrity_tag<br/>(GREEN / YELLOW / RED), action_taken, scorecard
+        IW->>PG: INSERT integrity_reports<br/>ON CONFLICT (session_id) DO UPDATE
+        alt UPSERT thành công
+            IW->>K: Commit offset
+        else UPSERT lỗi
+            IW->>IW: KHÔNG commit → sẽ retry
+        end
+    end
+```
+
+## 10.13. Tạo chương chép lời và video PiP
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant K as Kafka
+    participant RM as rich-media-worker
+    participant PG as PostgreSQL
+    participant MN as MinIO
+    participant WH as whisper.cpp base (CPU)
+    participant FF as FFmpeg
+
+    K->>RM: session.completed HOẶC session.media_ready<br/>(group ai-service-rich-media-lowprio, max_poll_records=1)
+    RM->>RM: wait_for_media = (topic != 'session.media_ready')
+    RM->>PG: _ensure_schema (idempotent)
+    RM->>PG: SELECT language_preference FROM interview_sessions
+    RM->>PG: SELECT question_index, answer_audio_path<br/>WHERE answer_audio_path IS NOT NULL AND <> ''
+
+    opt wait_for_media = true
+        loop Tối đa RICH_MEDIA_LATCH_MAX_RETRIES (8) lần
+            RM->>PG: SELECT interview_media WHERE media_type IN ('video','screen')
+            alt Có chunk
+                PG-->>RM: danh sách chunk
+            else Chưa có
+                RM->>RM: sleep(wait); wait = min(wait * 1.5, 30.0)<br/>bắt đầu từ RICH_MEDIA_LATCH_SEC = 8s
+            end
+        end
+    end
+
+    RM->>PG: _fetch_media_start_by_question<br/>MIN(start_ms) GROUP BY question_index
+
+    loop Với mỗi WAV câu trả lời
+        RM->>MN: download_minio_object
+        RM->>RM: ensure_pcm_wav_16k (chuẩn hoá PCM 16 kHz)
+        RM->>RM: wav_duration_ms
+    end
+    RM->>RM: compute_question_timeline_offsets<br/>(quy về trục thời gian toàn cục của PiP)
+    loop Với mỗi WAV
+        RM->>WH: build_chapters_for_qa (Whisper mức từ, 1 thread)
+        WH-->>RM: danh sách câu + mốc thời gian
+    end
+    opt Có chương
+        RM->>PG: _replace_chapters:<br/>DELETE rồi INSERT ... ON CONFLICT DO UPDATE
+    end
+
+    loop Với mỗi chunk screen và video
+        RM->>MN: download_minio_object
+    end
+
+    alt Không có chunk nào và wait_for_media = true
+        RM->>PG: UPSERT interview_pip_media status='pending'<br/>error_message = 'Waiting for camera/screen chunks'
+        RM->>RM: Ném MediaPendingError
+        RM->>K: VẪN Commit offset (tránh lặp nóng, chờ media_ready)
+    else Không có chunk nào và đến từ media_ready
+        RM->>PG: UPSERT status='failed'
+        RM->>K: Commit offset
+    else Có chunk
+        RM->>FF: stitch_pip_from_chunks(screen, camera)
+        alt Ghép lỗi
+            FF-->>RM: false
+            RM->>PG: UPSERT status='failed'<br/>error_message = 'ffmpeg PiP stitch failed'
+        else Ghép thành công
+            RM->>MN: fput_object sessions/{sid}/pip/interview-pip.mp4<br/>content_type video/mp4
+            RM->>FF: probe_duration_ms
+            RM->>PG: UPSERT interview_pip_media<br/>minio_path, duration_ms, status='ready'
+            opt Không tạo được chương nào từ WAV
+                RM->>RM: ensure_pcm_wav_16k(pip.mp4) → pip_audio.wav
+                RM->>WH: build_chapters_for_qa (question_index = 0)
+                RM->>PG: _replace_chapters (chương dự phòng)
+            end
+        end
+        RM->>K: Commit offset
+    end
+```
+
+## 10.14. HR xuất báo cáo PDF
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor HR as HR
+    participant GW as api-gateway<br/>ReportService
+    participant PG as PostgreSQL
+    participant PQ as pdf-queue (pLimit 2)
+    participant PP as Puppeteer
+    participant FE as frontend (SSR)
+    participant MN as MinIO
+
+    HR->>GW: GET /reports/export/{sessionId}/pdf<br/>(cookie access_token + header Authorization)
+    GW->>PG: SELECT s.id FROM interview_sessions s<br/>JOIN campaigns c ON c.id = s.campaign_id<br/>JOIN organization_members om ON om.org_id = c.organization_id<br/>WHERE s.id = $1 AND om.user_id = $2
+    alt Không có hàng
+        GW-->>HR: 404 Session not found or forbidden<br/>(ứng viên chủ session KHÔNG xuất được PDF)
+    else Có quyền HR
+        GW->>PQ: runWithPdfQueueTimeout(120000, task, pdfLimit)
+        Note over PQ: Tối đa 2 job đồng thời, chờ tối đa 120s
+        PQ->>GW: Thực thi task
+        GW->>GW: getOrRecycleBrowser:<br/>tái tạo nếu exportCount ≥ 50<br/>hoặc rảnh > 1 giờ
+        GW->>PP: browser.newPage()
+        GW->>PP: setExtraHTTPHeaders { Authorization }
+        GW->>PP: evaluateOnNewDocument<br/>sessionStorage.setItem('auth_token', bearer)<br/>(TRƯỚC mọi script của trang)
+        GW->>PP: page.goto(<br/>{PDF_FRONTEND_URL}/internal/pdf-template/{sessionId}<br/>?printAuth={bearer},<br/>waitUntil='domcontentloaded', timeout 60000)
+        PP->>FE: HTTP GET trang mẫu
+        FE->>GW: apiFetch các endpoint dữ liệu<br/>(token từ sessionStorage / header)
+        GW-->>FE: dữ liệu session, QA, media, integrity
+        FE-->>PP: HTML đã render + thẻ #report-ready-to-print
+        GW->>PP: waitForSelector('#report-ready-to-print', timeout 60000)
+        GW->>PP: page.pdf({ format: 'A4', printBackground: true,<br/>margin 20px mỗi phía })
+        PP-->>GW: PDF buffer
+        GW->>PP: page.close() (trong finally)
+        GW->>GW: exportCount += 1, lastUsedAt = now
+        GW->>MN: putObject interview-reports/{sessionId}/report.pdf<br/>Content-Type application/pdf
+        GW->>MN: presignedGetObject (900s)
+        MN-->>GW: download URL
+        GW-->>HR: 200 { download_url, minio_path }
+    end
+```
+
+## 10.15. Phục hồi sau khi Temporal worker khởi động lại
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant TM as Temporal Server
+    participant W1 as Worker cũ
+    participant W2 as Worker mới
+    participant AI as ai-service
+
+    Note over W1: Đang chạy InterviewWorkflow<br/>đã hoàn thành: GenerateQuestion (greeting),<br/>GenerateQuestion (Q1), RouteNextTurn
+    W1->>TM: Ghi event history sau mỗi activity<br/>(checkpoint NGẦM — không cần lệnh riêng)
+    W1--xW1: Worker sập / restart
+
+    Note over TM: Workflow task hết hạn, đưa lại vào task queue
+    TM->>W2: Workflow task
+    W2->>TM: Lấy event history
+    TM-->>W2: Toàn bộ history
+
+    Note over W2: SDK phát lại (replay) hàm workflow
+    W2->>W2: Chạy lại InterviewWorkflow từ đầu
+    W2->>W2: ExecuteActivity GenerateQuestion (greeting)<br/>→ TRẢ NGAY kết quả đã ghi, KHÔNG gọi AI Service
+    W2->>W2: ExecuteActivity GenerateQuestion (Q1)<br/>→ TRẢ NGAY kết quả đã ghi
+    W2->>W2: ExecuteActivity RouteNextTurn<br/>→ TRẢ NGAY kết quả đã ghi
+    W2->>W2: Signal channel cũng được phát lại đúng thứ tự
+    Note over W2: Trạng thái đã khôi phục:<br/>cùng CurrentPhase, cùng QuestionIndex,<br/>cùng EncourageCount / ClarifyCount / ConsecutiveRedirects
+
+    W2->>AI: Activity TIẾP THEO (chưa từng chạy) — gọi thật
+    AI-->>W2: kết quả mới
+    W2->>TM: Ghi event mới vào history
+```
+
+Yêu cầu bắt buộc để replay đúng (ghi trong chú thích đầu tệp `interview_workflow.go`):
+dùng `workflow.Now(ctx)` thay `time.Now()`, `workflow.Sleep()` thay `time.Sleep()`,
+`workflow.Go()` thay `go`, và **không** truy cập trạng thái ngoài trực tiếp — chỉ qua
+activity.
