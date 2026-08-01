@@ -103,7 +103,7 @@ describe('AudioAssembledConsumer', () => {
     });
 
     it('should accept snake_case payloads from the AI Service', async () => {
-      mockPool.query.mockResolvedValueOnce({ rowCount: 1 });
+      mockPool.query.mockResolvedValueOnce({ rowCount: 1, rows: [{ id: QA_UUID }] });
 
       const event = {
         event_id: 'evt-snake',
@@ -127,7 +127,7 @@ describe('AudioAssembledConsumer', () => {
     });
 
     it('should update interview_qa with audio path on valid event', async () => {
-      mockPool.query.mockResolvedValueOnce({ rowCount: 1 });
+      mockPool.query.mockResolvedValueOnce({ rowCount: 1, rows: [{ id: QA_UUID }] });
 
       const event = {
         event_id: 'evt-456',
@@ -152,7 +152,7 @@ describe('AudioAssembledConsumer', () => {
 
     it('should fallback to question_index update for numeric questionId', async () => {
       // questionId is not a UUID, so only the question_index query runs
-      mockPool.query.mockResolvedValueOnce({ rowCount: 1 });
+      mockPool.query.mockResolvedValueOnce({ rowCount: 1, rows: [{ id: QA_UUID }] });
 
       const event = {
         event_id: 'evt-789',
@@ -225,6 +225,33 @@ describe('AudioAssembledConsumer', () => {
       expect(mockPool.query).toHaveBeenCalledTimes(2);
       expect(mockIdempotentService.markAsProcessed).toHaveBeenCalledWith(
         'evt-nomatch',
+        'audio.assembled',
+      );
+    });
+
+    it('should map hr-q-N to workflow question_index N (1-based real questions)', async () => {
+      mockPool.query.mockResolvedValueOnce({
+        rowCount: 1,
+        rows: [{ id: 'qa-hr-1' }],
+      });
+
+      const event = {
+        event_id: 'evt-hr-q',
+        sessionId: 'session-hr',
+        questionId: 'hr-q-1',
+        minioPath: 's3://bucket/audio/hr-q1.wav',
+        durationMs: 8000,
+      };
+
+      const payload = createPayload(event);
+      await (consumer as any).handleMessage(payload);
+
+      expect(mockPool.query).toHaveBeenCalledWith(
+        expect.stringContaining('question_index'),
+        [event.minioPath, event.sessionId, 1],
+      );
+      expect(mockIdempotentService.markAsProcessed).toHaveBeenCalledWith(
+        'evt-hr-q',
         'audio.assembled',
       );
     });
@@ -311,7 +338,7 @@ describe('AudioAssembledConsumer', () => {
     });
 
     it('should use message key as event_id fallback', async () => {
-      mockPool.query.mockResolvedValueOnce({ rowCount: 1 });
+      mockPool.query.mockResolvedValueOnce({ rowCount: 1, rows: [{ id: QA_UUID }] });
 
       const event = {
         // no event_id field

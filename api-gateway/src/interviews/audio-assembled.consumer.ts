@@ -165,6 +165,21 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
         return;
       }
 
+      // Greeting / closing turns are not interview answers — never attach their
+      // audio to interview_qa rows (was stealing the earliest NULL path and
+      // leaving real Q2/Q3 without answer_audio_path).
+      const nonAnswerTurn =
+        event.questionId === 'greeting' ||
+        event.questionId.endsWith('-closing') ||
+        event.questionId.includes('-closing');
+      if (nonAnswerTurn) {
+        this.logger.debug(
+          `Skipping interview_qa audio attach for non-answer turn ` +
+            `${event.questionId} session=${event.sessionId}`,
+        );
+        return;
+      }
+
       let matched = false;
       let matchedRowId: string | null = null;
 
@@ -193,6 +208,24 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
         );
         matched = (result.rowCount ?? 0) > 0;
         matchedRowId = matched ? (result.rows[0]?.id as string) : null;
+      }
+
+      // Campaign bank ids: workflow emits hr-q-{QuestionIndex} where index 0
+      // is greeting and real questions start at 1 — match that index directly.
+      if (!matched) {
+        const hrMatch = /^hr-q-(\d+)$/i.exec(event.questionId);
+        if (hrMatch) {
+          const questionIndex = parseInt(hrMatch[1], 10);
+          const result = await this.pool.query(
+            `UPDATE interview_qa
+             SET answer_audio_path = $1
+             WHERE session_id = $2 AND question_index = $3
+             RETURNING id`,
+            [event.minioPath, event.sessionId, questionIndex],
+          );
+          matched = (result.rowCount ?? 0) > 0;
+          matchedRowId = matched ? (result.rows[0]?.id as string) : null;
+        }
       }
 
       // Pause/end/no_answer can publish audio before any interview_qa row

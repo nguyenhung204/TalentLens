@@ -10,6 +10,7 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import { InterviewService } from './interview.service';
+import { InterviewProctoringService } from './interview-proctoring.service';
 import { CreateSessionDto } from './dto/create-session.dto';
 import { SubmitAnswerDto } from './dto/submit-answer.dto';
 import { InterruptSessionDto } from './dto/interrupt-session.dto';
@@ -24,7 +25,10 @@ import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 
 @Controller('interviews')
 export class InterviewController {
-  constructor(private readonly interviewService: InterviewService) {}
+  constructor(
+    private readonly interviewService: InterviewService,
+    private readonly proctoringService: InterviewProctoringService,
+  ) {}
 
   @Post('sessions')
   @HttpCode(HttpStatus.CREATED)
@@ -71,7 +75,7 @@ export class InterviewController {
     @Param('sessionId') sessionId: string,
     @Body() dto: InterruptSessionDto,
   ): Promise<InterruptResult> {
-    return this.interviewService.interruptSession(user.sub, sessionId, dto);
+    return this.proctoringService.interruptSession(user.sub, sessionId, dto);
   }
 
   @Post('sessions/:sessionId/resume')
@@ -80,7 +84,7 @@ export class InterviewController {
     @CurrentUser() user: JwtPayload,
     @Param('sessionId') sessionId: string,
   ): Promise<SessionCheckpoint> {
-    return this.interviewService.resumeSession(user.sub, sessionId);
+    return this.proctoringService.resumeSession(user.sub, sessionId);
   }
 
   @Post('sessions/:sessionId/end')

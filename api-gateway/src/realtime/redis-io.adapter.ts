@@ -3,6 +3,7 @@ import { INestApplication, Logger } from '@nestjs/common';
 import { ServerOptions } from 'socket.io';
 import { createAdapter } from '@socket.io/redis-adapter';
 import { Redis } from 'ioredis';
+import { CREDENTIALED_CORS } from '../common/cors-origins.js';
 
 /**
  * Custom Socket.IO adapter that uses Redis Pub/Sub for cross-pod
@@ -51,9 +52,9 @@ export class RedisIoAdapter extends IoAdapter {
   createIOServer(port: number, options?: ServerOptions): unknown {
     const server = super.createIOServer(port, {
       ...options,
-      cors: {
-        origin: '*',
-      },
+      // Clients authenticate with the httpOnly access-token cookie, so the
+      // handshake needs credentials and an explicit origin allowlist.
+      cors: CREDENTIALED_CORS,
     });
 
     if (this.adapterConstructor) {

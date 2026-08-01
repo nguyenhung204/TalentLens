@@ -17,6 +17,7 @@ jest.mock('../grpc-client', () => ({
 
 import { InterviewController } from './interview.controller';
 import { InterviewService } from './interview.service';
+import { InterviewProctoringService } from './interview-proctoring.service';
 import { CreateSessionDto } from './dto/create-session.dto';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 
@@ -41,7 +42,16 @@ describe('InterviewController', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [InterviewController],
-      providers: [{ provide: InterviewService, useValue: mockService }],
+      providers: [
+        { provide: InterviewService, useValue: mockService },
+        {
+          provide: InterviewProctoringService,
+          useValue: {
+            interruptSession: jest.fn(),
+            resumeSession: jest.fn(),
+          },
+        },
+      ],
     }).compile();
 
     controller = module.get<InterviewController>(InterviewController);

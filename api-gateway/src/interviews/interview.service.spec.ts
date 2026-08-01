@@ -14,10 +14,13 @@ jest.mock('../grpc-client/proto-client', () => ({
 }));
 
 import { InterviewService } from './interview.service';
+import { SessionCompletionService } from './session-completion.service';
+import { SttHotwordsService } from './stt-hotwords.service';
+import { SessionQueryService } from './session-query.service';
 import { OutboxService } from '../outbox';
 import { PG_POOL } from './pg.provider';
 import { GrpcClientService } from '../grpc-client';
-import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { SESSION_REALTIME_NOTIFIER } from './session-realtime.notifier';
 
 describe('InterviewService', () => {
   let service: InterviewService;
@@ -29,6 +32,13 @@ describe('InterviewService', () => {
   let mockClient: {
     query: jest.Mock;
     release: jest.Mock;
+  };
+  let mockRealtimeNotifier: {
+    sendSessionProcessing: jest.Mock;
+    sendSessionInterrupted: jest.Mock;
+    sendSessionResumed: jest.Mock;
+    ensureTtsSuspended: jest.Mock;
+    beginSessionConcluding: jest.Mock;
   };
 
   beforeEach(async () => {
@@ -47,23 +57,34 @@ describe('InterviewService', () => {
     };
 
     const mockGrpcClientService = {
-      callSubmitAnswer: jest.fn().mockResolvedValue({ acknowledged: true, nextAction: 'next_question' }),
-      callInitiateWorkflow: jest.fn().mockResolvedValue({ workflowId: 'wf-123', status: 'initiated' }),
+      callSubmitAnswer: jest.fn().mockResolvedValue({
+        acknowledged: true,
+        nextAction: 'next_question',
+      }),
+      callInitiateWorkflow: jest
+        .fn()
+        .mockResolvedValue({ workflowId: 'wf-123', status: 'initiated' }),
     };
 
-    const mockRealtimeGateway = {
+    mockRealtimeNotifier = {
       sendSessionProcessing: jest.fn(),
       sendSessionInterrupted: jest.fn(),
       sendSessionResumed: jest.fn(),
+      ensureTtsSuspended: jest.fn(),
+      beginSessionConcluding: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         InterviewService,
+        SessionQueryService,
         { provide: PG_POOL, useValue: mockPool },
         { provide: OutboxService, useValue: mockOutboxService },
         { provide: GrpcClientService, useValue: mockGrpcClientService },
-        { provide: RealtimeGateway, useValue: mockRealtimeGateway },
+        {
+          provide: SESSION_REALTIME_NOTIFIER,
+          useValue: mockRealtimeNotifier,
+        },
       ],
     }).compile();
 
@@ -91,9 +112,13 @@ describe('InterviewService', () => {
       // BEGIN
       mockClient.query.mockResolvedValueOnce({});
       // Validate job_description_id
-      mockClient.query.mockResolvedValueOnce({ rows: [{ id: dto.job_description_id }] });
+      mockClient.query.mockResolvedValueOnce({
+        rows: [{ id: dto.job_description_id }],
+      });
       // Validate cv_document_id
-      mockClient.query.mockResolvedValueOnce({ rows: [{ id: dto.cv_document_id }] });
+      mockClient.query.mockResolvedValueOnce({
+        rows: [{ id: dto.cv_document_id }],
+      });
       // INSERT session
       mockClient.query.mockResolvedValueOnce({ rows: [mockSession] });
       // COMMIT
@@ -114,7 +139,10 @@ describe('InterviewService', () => {
     });
 
     it('should create a session without CV document', async () => {
-      const dtoNoCv = { job_description_id: 'jd-456', language_preference: 'en' as const };
+      const dtoNoCv = {
+        job_description_id: 'jd-456',
+        language_preference: 'en' as const,
+      };
       const mockSession = {
         id: 'session-002',
         user_id: userId,
@@ -125,7 +153,9 @@ describe('InterviewService', () => {
       };
 
       mockClient.query.mockResolvedValueOnce({}); // BEGIN
-      mockClient.query.mockResolvedValueOnce({ rows: [{ id: dtoNoCv.job_description_id }] }); // JD exists
+      mockClient.query.mockResolvedValueOnce({
+        rows: [{ id: dtoNoCv.job_description_id }],
+      }); // JD exists
       mockClient.query.mockResolvedValueOnce({ rows: [mockSession] }); // INSERT
       mockClient.query.mockResolvedValueOnce({}); // COMMIT
 
@@ -146,7 +176,9 @@ describe('InterviewService', () => {
 
     it('should throw NotFoundException when CV document does not exist', async () => {
       mockClient.query.mockResolvedValueOnce({}); // BEGIN
-      mockClient.query.mockResolvedValueOnce({ rows: [{ id: dto.job_description_id }] }); // JD exists
+      mockClient.query.mockResolvedValueOnce({
+        rows: [{ id: dto.job_description_id }],
+      }); // JD exists
       mockClient.query.mockResolvedValueOnce({ rows: [] }); // CV not found
       mockClient.query.mockResolvedValueOnce({}); // ROLLBACK
 
@@ -159,7 +191,9 @@ describe('InterviewService', () => {
       mockClient.query.mockResolvedValueOnce({}); // BEGIN
       mockClient.query.mockRejectedValueOnce(new Error('DB error')); // JD query fails
 
-      await expect(service.createSession(userId, dto)).rejects.toThrow('DB error');
+      await expect(service.createSession(userId, dto)).rejects.toThrow(
+        'DB error',
+      );
       expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
       expect(mockClient.release).toHaveBeenCalled();
     });
@@ -198,6 +232,10 @@ describe('InterviewService', () => {
       const result = await service.submitAnswer(userId, dto);
 
       expect(result).toEqual(mockQA);
+      expect(mockRealtimeNotifier.sendSessionProcessing).toHaveBeenCalledWith(
+        userId,
+        dto.session_id,
+      );
     });
 
     it('should throw NotFoundException when session does not exist', async () => {
@@ -217,6 +255,32 @@ describe('InterviewService', () => {
         BadRequestException,
       );
     });
+  });
+});
+
+describe('SessionCompletionService', () => {
+  let service: SessionCompletionService;
+  let mockPool: { connect: jest.Mock; query: jest.Mock };
+  let mockClient: { query: jest.Mock; release: jest.Mock };
+
+  beforeEach(async () => {
+    mockClient = {
+      query: jest.fn(),
+      release: jest.fn(),
+    };
+    mockPool = {
+      connect: jest.fn().mockResolvedValue(mockClient),
+      query: jest.fn(),
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        SessionCompletionService,
+        { provide: PG_POOL, useValue: mockPool },
+      ],
+    }).compile();
+
+    service = module.get(SessionCompletionService);
   });
 
   describe('handleSessionCompleted', () => {
@@ -240,16 +304,26 @@ describe('InterviewService', () => {
       mockClient.query.mockResolvedValueOnce({}); // BEGIN
       mockClient.query.mockResolvedValueOnce({}); // UPDATE session
       mockClient.query.mockResolvedValueOnce({ rowCount: 1 }); // UPDATE qa score
+      mockClient.query.mockResolvedValueOnce({}); // invites
+      mockClient.query.mockResolvedValueOnce({}); // campaign_candidates
       mockClient.query.mockResolvedValueOnce({}); // COMMIT
 
       await expect(
         service.handleSessionCompleted(event),
       ).resolves.toBeUndefined();
 
-      // Verify session update was called
       expect(mockClient.query).toHaveBeenCalledWith(
         expect.stringContaining('UPDATE interview_sessions'),
-        [event.overall_score, event.duration_seconds, expect.any(String), event.sessionId],
+        [
+          event.overall_score,
+          event.duration_seconds,
+          expect.any(String),
+          event.sessionId,
+        ],
+      );
+      expect(mockClient.query).toHaveBeenCalledWith(
+        expect.stringContaining('answer_summary'),
+        expect.arrayContaining([event.sessionId, 0]),
       );
     });
 
@@ -258,6 +332,8 @@ describe('InterviewService', () => {
       mockClient.query.mockResolvedValueOnce({}); // UPDATE session
       mockClient.query.mockResolvedValueOnce({ rowCount: 0 }); // UPDATE qa - no match
       mockClient.query.mockResolvedValueOnce({}); // INSERT new qa
+      mockClient.query.mockResolvedValueOnce({}); // invites
+      mockClient.query.mockResolvedValueOnce({}); // campaign_candidates
       mockClient.query.mockResolvedValueOnce({}); // COMMIT
 
       await expect(
@@ -270,15 +346,77 @@ describe('InterviewService', () => {
       );
     });
 
+    it('should persist HR analysis fields from feedback', async () => {
+      const richEvent = {
+        ...event,
+        scores: [
+          {
+            ...event.scores[0],
+            feedback: {
+              strengths: ['clear'],
+              weaknesses: ['brief'],
+              answer_summary: 'Candidate outlined Docker basics.',
+              expected_answer_fit: 'partial_match',
+              semantic_match: {
+                matched_concepts: ['containers'],
+                missing_concepts: ['orchestration'],
+                hr_notes: 'Solid intro, missing K8s depth.',
+              },
+            },
+          },
+        ],
+      };
+
+      mockClient.query.mockResolvedValueOnce({}); // BEGIN
+      mockClient.query.mockResolvedValueOnce({}); // UPDATE session
+      mockClient.query.mockResolvedValueOnce({ rowCount: 1 }); // UPDATE qa
+      mockClient.query.mockResolvedValueOnce({}); // invites
+      mockClient.query.mockResolvedValueOnce({}); // campaign_candidates
+      mockClient.query.mockResolvedValueOnce({}); // COMMIT
+
+      await service.handleSessionCompleted(richEvent);
+
+      expect(mockClient.query).toHaveBeenCalledWith(
+        expect.stringContaining('expected_answer_fit'),
+        expect.arrayContaining([
+          'Candidate outlined Docker basics.',
+          'partial_match',
+          expect.stringContaining('hr_notes'),
+        ]),
+      );
+    });
+
     it('should rollback on error', async () => {
       mockClient.query.mockResolvedValueOnce({}); // BEGIN
       mockClient.query.mockRejectedValueOnce(new Error('DB error'));
 
-      await expect(
-        service.handleSessionCompleted(event),
-      ).rejects.toThrow('DB error');
+      await expect(service.handleSessionCompleted(event)).rejects.toThrow(
+        'DB error',
+      );
       expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
     });
+  });
+});
+
+describe('SttHotwordsService', () => {
+  let service: SttHotwordsService;
+  let mockPool: { connect: jest.Mock; query: jest.Mock };
+
+  beforeEach(async () => {
+    mockPool = {
+      connect: jest.fn(),
+      query: jest.fn(),
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        SttHotwordsService,
+        SessionQueryService,
+        { provide: PG_POOL, useValue: mockPool },
+      ],
+    }).compile();
+
+    service = module.get(SttHotwordsService);
   });
 
   describe('getSttHotwordsForSession', () => {

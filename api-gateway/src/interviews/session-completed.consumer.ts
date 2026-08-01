@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Kafka, Consumer, EachMessagePayload } from 'kafkajs';
-import { InterviewService } from './interview.service';
+import { SessionCompletionService } from './session-completion.service';
 import { SessionCompletedEvent } from './interfaces';
 import { IdempotentConsumerService } from '../kafka';
 
@@ -26,7 +26,7 @@ export class SessionCompletedConsumer implements OnModuleInit, OnModuleDestroy {
   private isRunning = false;
 
   constructor(
-    private readonly interviewService: InterviewService,
+    private readonly sessionCompletionService: SessionCompletionService,
     private readonly configService: ConfigService,
     private readonly idempotentService: IdempotentConsumerService,
   ) {}
@@ -155,7 +155,7 @@ export class SessionCompletedConsumer implements OnModuleInit, OnModuleDestroy {
         `Processing session.completed event for session: ${event.sessionId}`,
       );
 
-      await this.interviewService.handleSessionCompleted(event);
+      await this.sessionCompletionService.handleSessionCompleted(event);
 
       // Mark as processed after successful handling
       if (eventId) {

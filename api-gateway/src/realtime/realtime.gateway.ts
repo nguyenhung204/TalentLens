@@ -9,10 +9,14 @@ import {
   ConnectedSocket,
   WsException,
 } from '@nestjs/websockets';
-import { forwardRef, Inject, Logger } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
+import { ACCESS_TOKEN_COOKIE, parseCookieHeader } from '../auth/auth-cookies';
+import { CREDENTIALED_CORS } from '../common/cors-origins';
 import { JwtService } from '../auth/jwt.service';
-import { InterviewService } from '../interviews/interview.service';
+import { SessionQueryService } from '../interviews/session-query.service';
+import { SttHotwordsService } from '../interviews/stt-hotwords.service';
+import type { SessionRealtimeNotifier } from '../interviews/session-realtime.notifier';
 import { GrpcClientService } from '../grpc-client/grpc-client.service';
 import {
   TranscriptPayload,
@@ -28,21 +32,25 @@ import {
 } from './interfaces';
 import { AudioFlowController, FlowState } from './audio-flow-controller';
 import { AudioStreamManager, AudioStreamCallbacks } from './audio-stream-manager';
+import {
+  clearAssembledEmitsForSession,
+  shouldEmitAudioAssembled,
+} from './audio-assembled-dedupe';
+import { SessionConcludingCoordinator } from './session-concluding.coordinator';
+import { evaluateTranscriptFinal } from './transcript-final-gate';
 import { TTSRequest } from '../../../generated/ts/ai_service';
 
 @WebSocketGateway({
-  cors: {
-    origin: '*',
-  },
+  cors: CREDENTIALED_CORS,
   namespace: '/interview',
 })
 export class RealtimeGateway
-  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
+  implements
+    OnGatewayInit,
+    OnGatewayConnection,
+    OnGatewayDisconnect,
+    SessionRealtimeNotifier
 {
-  private static readonly AUDIO_ASSEMBLED_DEDUPE_TTL_MS = 15_000;
-  private static readonly STT_NOISE_RE =
-    /^(\.|-|thank you\.|\*sad music\*|a|yes|no)$/i;
-
   @WebSocketServer()
   server: Server;
 
@@ -67,10 +75,7 @@ export class RealtimeGateway
    * here stops the "keeps talking after Esc" path at the source).
    */
   private readonly ttsSuspendedSessions = new Set<string>();
-  private readonly concludingSessions = new Map<
-    string,
-    { userId: string; timer: ReturnType<typeof setTimeout> }
-  >();
+  private readonly sessionConcluding = new SessionConcludingCoordinator();
   private readonly noAnswerIndexBySession = new Map<string, number>();
   private readonly transcriptCoalesceBySession = new Map<string, string>();
   private readonly assembledEmitBySessionKey = new Map<string, number>();
@@ -78,8 +83,8 @@ export class RealtimeGateway
   constructor(
     private readonly jwtService: JwtService,
     private readonly audioStreamManager: AudioStreamManager,
-    @Inject(forwardRef(() => InterviewService))
-    private readonly interviewService: InterviewService,
+    private readonly sessionQuery: SessionQueryService,
+    private readonly sttHotwordsService: SttHotwordsService,
     private readonly grpcClientService: GrpcClientService,
   ) {}
 
@@ -139,11 +144,7 @@ export class RealtimeGateway
     if (sessionId) {
       this.noAnswerIndexBySession.delete(sessionId);
       this.transcriptCoalesceBySession.delete(sessionId);
-      const pending = this.concludingSessions.get(sessionId);
-      if (pending) {
-        clearTimeout(pending.timer);
-        this.concludingSessions.delete(sessionId);
-      }
+      this.sessionConcluding.clear(sessionId);
       const controller = this.flowControllers.get(sessionId);
       if (controller) {
         controller.dispose();
@@ -152,11 +153,7 @@ export class RealtimeGateway
 
       // End the gRPC audio stream for this session
       this.audioStreamManager.endStream(sessionId);
-      for (const key of this.assembledEmitBySessionKey.keys()) {
-        if (key.startsWith(`${sessionId}:`)) {
-          this.assembledEmitBySessionKey.delete(key);
-        }
-      }
+      clearAssembledEmitsForSession(this.assembledEmitBySessionKey, sessionId);
     }
   }
 
@@ -309,16 +306,8 @@ export class RealtimeGateway
     this.ttsSuspendedSessions.delete(sessionId);
     this.noAnswerIndexBySession.delete(sessionId);
     this.transcriptCoalesceBySession.delete(sessionId);
-    const pending = this.concludingSessions.get(sessionId);
-    if (pending) {
-      clearTimeout(pending.timer);
-      this.concludingSessions.delete(sessionId);
-    }
-    for (const key of this.assembledEmitBySessionKey.keys()) {
-      if (key.startsWith(`${sessionId}:`)) {
-        this.assembledEmitBySessionKey.delete(key);
-      }
-    }
+    this.sessionConcluding.clear(sessionId);
+    clearAssembledEmitsForSession(this.assembledEmitBySessionKey, sessionId);
     this.server.to(`user:${userId}`).emit('session:complete', { sessionId });
   }
 
@@ -346,6 +335,16 @@ export class RealtimeGateway
       throw new WsException('Session ID required');
     }
 
+    let session;
+    try {
+      session = await this.sessionQuery.getSession(data.sessionId);
+    } catch {
+      throw new WsException('Session not found');
+    }
+    if (!session || session.user_id !== client.data.userId) {
+      throw new WsException('Forbidden');
+    }
+
     client.data.sessionId = data.sessionId;
     client.join(`session:${data.sessionId}`);
 
@@ -353,10 +352,9 @@ export class RealtimeGateway
     // created with a forced transcription language instead of auto-detect.
     // Hotwords (≤5 JD tech terms) are hydrated once for a stable Whisper prompt.
     try {
-      const session = await this.interviewService.getSession(data.sessionId);
-      client.data.languagePreference = session?.language_preference;
+      client.data.languagePreference = session.language_preference;
       client.data.sttHotwords =
-        await this.interviewService.getSttHotwordsForSession(data.sessionId);
+        await this.sttHotwordsService.getSttHotwordsForSession(data.sessionId);
     } catch {
       client.data.languagePreference = undefined;
       client.data.sttHotwords = undefined;
@@ -389,6 +387,18 @@ export class RealtimeGateway
     const sessionId = data?.sessionId ?? client.data.sessionId;
     if (!sessionId) {
       throw new WsException('Session ID required');
+    }
+
+    try {
+      const session = await this.sessionQuery.getSession(sessionId);
+      if (!session || session.user_id !== client.data.userId) {
+        throw new WsException('Forbidden');
+      }
+    } catch (error) {
+      if (error instanceof WsException) {
+        throw error;
+      }
+      throw new WsException('Session not found');
     }
 
     try {
@@ -452,6 +462,35 @@ export class RealtimeGateway
   }
 
   /**
+   * Ensure the authenticated socket owns the interview session.
+   * Prefer joined sessionId from client.data when available.
+   */
+  private async assertSessionOwner(
+    client: Socket,
+    sessionId: string,
+  ): Promise<void> {
+    const userId = client.data?.userId as string | undefined;
+    if (!userId) {
+      throw new WsException('Not authenticated');
+    }
+    const joined = client.data?.sessionId as string | undefined;
+    if (joined && joined !== sessionId) {
+      throw new WsException('Forbidden');
+    }
+    try {
+      const session = await this.sessionQuery.getSession(sessionId);
+      if (!session || session.user_id !== userId) {
+        throw new WsException('Forbidden');
+      }
+    } catch (error) {
+      if (error instanceof WsException) {
+        throw error;
+      }
+      throw new WsException('Session not found');
+    }
+  }
+
+  /**
    * Candidate confirmed they are ready to begin after the greeting turn.
    */
   @SubscribeMessage('session:ready')
@@ -463,10 +502,13 @@ export class RealtimeGateway
       throw new WsException('Not authenticated');
     }
 
-    const sessionId = data?.sessionId ?? client.data.sessionId;
+    // Prefer joined session (same IDOR pattern as session:no_answer).
+    const sessionId =
+      (client.data.sessionId as string | undefined) ?? data?.sessionId;
     if (!sessionId) {
       throw new WsException('Session ID required');
     }
+    await this.assertSessionOwner(client, sessionId);
 
     // Barge-in: candidate pressed "I'm ready" — stop the greeting TTS so late
     // chunks don't keep playing under the first question.
@@ -532,7 +574,7 @@ export class RealtimeGateway
     }
 
     try {
-      const session = await this.interviewService.getSession(sessionId);
+      const session = await this.sessionQuery.getSession(sessionId);
       if (session.user_id !== userId) {
         throw new WsException('Forbidden');
       }
@@ -573,13 +615,23 @@ export class RealtimeGateway
   }
 
   @SubscribeMessage('tts:playback_finished')
-  handleTtsPlaybackFinished(
+  async handleTtsPlaybackFinished(
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { sessionId?: string },
-  ): void {
+  ): Promise<void> {
     const userId = client.data?.userId as string | undefined;
-    const sessionId = (data?.sessionId ?? client.data?.sessionId) as string | undefined;
+    // Prefer joined session — never finalize another session from client payload alone.
+    const sessionId =
+      (client.data?.sessionId as string | undefined) ?? data?.sessionId;
     if (!userId || !sessionId) return;
+    try {
+      await this.assertSessionOwner(client, sessionId);
+    } catch {
+      this.logger.warn(
+        `Ignoring tts:playback_finished for session ${sessionId} (ownership)`,
+      );
+      return;
+    }
     this.finalizeConcludingSession(sessionId, 'handshake');
   }
 
@@ -666,7 +718,12 @@ export class RealtimeGateway
         this.sendTranscriptPartial(userId, text);
       },
       onTranscriptFinal: (text: string) => {
-        const evaluated = this.evaluateTranscriptFinal(sessionId, text);
+        const evaluated = evaluateTranscriptFinal(
+          sessionId,
+          text,
+          this.transcriptCoalesceBySession,
+          this.logger,
+        );
         if (!evaluated.shouldSubmit) {
           return;
         }
@@ -681,10 +738,18 @@ export class RealtimeGateway
         minioPath: string,
       ) => {
         if (
-          !this.shouldEmitAudioAssembled(
+          !shouldEmitAudioAssembled(
+            this.assembledEmitBySessionKey,
             assembledSessionId || sessionId,
             questionId,
             minioPath,
+            {
+              onSuppressed: (key) => {
+                this.logger.debug(
+                  `[Gateway Dedupe] Suppressed duplicate audio.assembled for ${key}`,
+                );
+              },
+            },
           )
         ) {
           return;
@@ -775,97 +840,43 @@ export class RealtimeGateway
     fallbackTtlMs: number,
     voiceId = 'en',
   ): void {
-    const existing = this.concludingSessions.get(sessionId);
-    if (existing) {
-      clearTimeout(existing.timer);
-      this.concludingSessions.delete(sessionId);
-    }
-    const boundedTtl = Math.max(4000, fallbackTtlMs);
-    this.sendSessionConcluding(userId, {
+    this.sessionConcluding.begin(
+      userId,
       sessionId,
       message,
-      fallbackTtlMs: boundedTtl,
-    });
-    this.requestTTS(userId, sessionId, message, voiceId);
-    const timer = setTimeout(() => {
-      this.finalizeConcludingSession(sessionId, 'timeout');
-    }, boundedTtl);
-    this.concludingSessions.set(sessionId, { userId, timer });
+      fallbackTtlMs,
+      voiceId,
+      this.concludingHooks(),
+    );
   }
 
   private finalizeConcludingSession(
     sessionId: string,
     reason: 'handshake' | 'timeout' | 'system',
   ): void {
-    const pending = this.concludingSessions.get(sessionId);
-    if (!pending) return;
-    clearTimeout(pending.timer);
-    this.concludingSessions.delete(sessionId);
-    this.noAnswerIndexBySession.delete(sessionId);
-    this.audioStreamManager.endStream(sessionId);
-    this.sendSessionTerminated(pending.userId, { sessionId, reason });
+    this.sessionConcluding.finalize(sessionId, reason, this.concludingHooks());
   }
 
-  private evaluateTranscriptFinal(
-    sessionId: string,
-    transcript: string,
-  ): { shouldSubmit: boolean; cleanText: string; reason?: string } {
-    const clean = (transcript || '').trim();
-    if (!clean) {
-      return { shouldSubmit: false, cleanText: '', reason: 'empty' };
-    }
-    if (RealtimeGateway.STT_NOISE_RE.test(clean) || clean.length < 3) {
-      this.logger.warn(
-        `[QualityGate] Suppressed STT noise: "${clean}" (session=${sessionId})`,
-      );
-      return { shouldSubmit: false, cleanText: '', reason: 'noise' };
-    }
-    const words = clean.split(/\s+/).filter(Boolean);
-    const hasTerminalPunctuation = /[.!?]$/.test(clean);
-    const currentBuffer = this.transcriptCoalesceBySession.get(sessionId) ?? '';
-    if (words.length < 4 && !hasTerminalPunctuation) {
-      const updated = `${currentBuffer} ${clean}`.trim();
-      this.transcriptCoalesceBySession.set(sessionId, updated);
-      this.logger.debug(
-        `[QualityGate] Coalescing weak final (session=${sessionId}, words=${words.length})`,
-      );
-      return {
-        shouldSubmit: false,
-        cleanText: '',
-        reason: 'coalesced_short_answer',
-      };
-    }
-    const merged = `${currentBuffer} ${clean}`.trim();
-    this.transcriptCoalesceBySession.delete(sessionId);
-    return { shouldSubmit: true, cleanText: merged };
-  }
-
-  private shouldEmitAudioAssembled(
-    sessionId: string,
-    questionId: string,
-    minioPath: string,
-  ): boolean {
-    const dedupeBase = questionId?.trim() ? questionId.trim() : minioPath;
-    if (!dedupeBase) return true;
-    const key = `${sessionId}:${dedupeBase}`;
-    const now = Date.now();
-    for (const [cacheKey, ts] of this.assembledEmitBySessionKey) {
-      if (now - ts > RealtimeGateway.AUDIO_ASSEMBLED_DEDUPE_TTL_MS) {
-        this.assembledEmitBySessionKey.delete(cacheKey);
-      }
-    }
-    const last = this.assembledEmitBySessionKey.get(key);
-    if (
-      typeof last === 'number' &&
-      now - last < RealtimeGateway.AUDIO_ASSEMBLED_DEDUPE_TTL_MS
-    ) {
-      this.logger.debug(
-        `[Gateway Dedupe] Suppressed duplicate audio.assembled for ${key}`,
-      );
-      return false;
-    }
-    this.assembledEmitBySessionKey.set(key, now);
-    return true;
+  private concludingHooks() {
+    return {
+      sendSessionConcluding: (uid: string, payload: SessionConcludingPayload) =>
+        this.sendSessionConcluding(uid, payload),
+      requestTTS: (
+        uid: string,
+        sid: string,
+        text: string,
+        voice: string,
+      ) => this.requestTTS(uid, sid, text, voice),
+      onFinalize: (
+        uid: string,
+        sid: string,
+        reason: 'handshake' | 'timeout' | 'system',
+      ) => {
+        this.noAnswerIndexBySession.delete(sid);
+        this.audioStreamManager.endStream(sid);
+        this.sendSessionTerminated(uid, { sessionId: sid, reason });
+      },
+    };
   }
 
   /**
@@ -891,9 +902,18 @@ export class RealtimeGateway
 
   /**
    * Extract JWT token from the handshake.
-   * Checks: auth.token, query.token, Authorization header.
+   * Browsers send the httpOnly access-token cookie automatically; the
+   * auth/query/header paths remain for non-browser clients.
    */
   private extractToken(client: Socket): string | null {
+    // Browser clients: httpOnly cookie attached to the handshake
+    const cookieToken = parseCookieHeader(client.handshake.headers?.cookie)[
+      ACCESS_TOKEN_COOKIE
+    ];
+    if (cookieToken) {
+      return cookieToken;
+    }
+
     // Check socket.io auth field
     const authToken = client.handshake.auth?.token;
     if (authToken && typeof authToken === 'string') {

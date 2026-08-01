@@ -1,0 +1,165 @@
+import { Injectable, Inject } from '@nestjs/common';
+import { Pool } from 'pg';
+import { PG_POOL } from './pg.provider';
+import { SessionCompletedEvent } from './interfaces';
+
+/**
+ * Persist session.completed events (scores, feedback, lifecycle status).
+ */
+@Injectable()
+export class SessionCompletionService {
+  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+
+  /**
+   * Handle session.completed event from Workflow Service.
+   * Persists transcript (scores per question), overall_score, summary, and updates session status.
+   */
+  async handleSessionCompleted(event: SessionCompletedEvent): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      // Update interview session with completion data
+      await client.query(
+        `UPDATE interview_sessions
+         SET status = 'completed',
+             completed_at = NOW(),
+             overall_score = $1,
+             duration_seconds = $2,
+             summary = $3
+         WHERE id = $4`,
+        [
+          event.overall_score,
+          event.duration_seconds,
+          JSON.stringify(event.summary),
+          event.sessionId,
+        ],
+      );
+
+      // Persist/update scores and feedback for each question
+      if (event.scores && event.scores.length > 0) {
+        for (const scoreEntry of event.scores) {
+          // Try to update existing QA entry; if not found, insert new one
+          const updateResult = await client.query(
+            `UPDATE interview_qa
+             SET score = $1,
+                 feedback = $2,
+                 answer_text = COALESCE(NULLIF($5, ''), answer_text),
+                 question_text = COALESCE(NULLIF($6, ''), question_text),
+                 answer_summary = COALESCE($7, answer_summary),
+                 expected_answer_fit = COALESCE($8, expected_answer_fit),
+                 semantic_match = COALESCE($9::jsonb, semantic_match)
+             WHERE session_id = $3 AND question_index = $4`,
+            [
+              scoreEntry.score,
+              JSON.stringify(scoreEntry.feedback ?? {}),
+              event.sessionId,
+              scoreEntry.question_index,
+              scoreEntry.answer_text ?? '',
+              scoreEntry.question_text ?? '',
+              extractAnswerSummary(scoreEntry.feedback),
+              extractExpectedAnswerFit(scoreEntry.feedback),
+              extractSemanticMatchJson(scoreEntry.feedback),
+            ],
+          );
+
+          // If no existing row for this question_index, insert a new one
+          if (updateResult.rowCount === 0) {
+            await client.query(
+              `INSERT INTO interview_qa (
+                 session_id, question_index, question_text, answer_text,
+                 score, feedback, answer_summary, expected_answer_fit, semantic_match
+               )
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)`,
+              [
+                event.sessionId,
+                scoreEntry.question_index,
+                scoreEntry.question_text,
+                scoreEntry.answer_text,
+                scoreEntry.score,
+                JSON.stringify(scoreEntry.feedback ?? {}),
+                extractAnswerSummary(scoreEntry.feedback),
+                extractExpectedAnswerFit(scoreEntry.feedback),
+                extractSemanticMatchJson(scoreEntry.feedback),
+              ],
+            );
+          }
+        }
+      }
+
+      // Keep HR invite and campaign-candidate lifecycle in sync.
+      await client.query(
+        `UPDATE invites SET status = 'COMPLETED'
+         WHERE session_id = $1 AND status = 'IN_PROGRESS'`,
+        [event.sessionId],
+      );
+      await client.query(
+        `UPDATE campaign_candidates cc SET status = 'COMPLETED'
+         FROM interview_sessions s
+         WHERE s.id = $1
+           AND cc.campaign_id = s.campaign_id
+           AND cc.candidate_id = s.candidate_id`,
+        [event.sessionId],
+      );
+
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+}
+
+const EXPECTED_FIT_VALUES = new Set([
+  'strong_match',
+  'partial_match',
+  'weak_match',
+  'no_match',
+]);
+
+function extractAnswerSummary(
+  feedback: Record<string, unknown> | undefined,
+): string | null {
+  if (!feedback) return null;
+  const value = feedback.answer_summary ?? feedback.answerSummary;
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed || null;
+}
+
+function extractExpectedAnswerFit(
+  feedback: Record<string, unknown> | undefined,
+): string | null {
+  if (!feedback) return null;
+  const raw = feedback.expected_answer_fit ?? feedback.expectedAnswerFit;
+  if (typeof raw !== 'string') return null;
+  const normalized = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  return EXPECTED_FIT_VALUES.has(normalized) ? normalized : null;
+}
+
+function extractSemanticMatchJson(
+  feedback: Record<string, unknown> | undefined,
+): string | null {
+  if (!feedback) return null;
+  const raw = feedback.semantic_match ?? feedback.semanticMatch;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const matched = Array.isArray(obj.matched_concepts)
+    ? obj.matched_concepts
+    : Array.isArray(obj.matchedConcepts)
+      ? obj.matchedConcepts
+      : [];
+  const missing = Array.isArray(obj.missing_concepts)
+    ? obj.missing_concepts
+    : Array.isArray(obj.missingConcepts)
+      ? obj.missingConcepts
+      : [];
+  const hrNotesRaw = obj.hr_notes ?? obj.hrNotes ?? obj.notes;
+  return JSON.stringify({
+    matched_concepts: matched.map(String),
+    missing_concepts: missing.map(String),
+    hr_notes: typeof hrNotesRaw === 'string' ? hrNotesRaw : '',
+  });
+}

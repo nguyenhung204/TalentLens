@@ -1,7 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { RealtimeGateway } from './realtime.gateway';
 import { JwtService } from '../auth/jwt.service';
-import { InterviewService } from '../interviews/interview.service';
+import { SessionQueryService } from '../interviews/session-query.service';
+import { SttHotwordsService } from '../interviews/stt-hotwords.service';
 import { GrpcClientService } from '../grpc-client/grpc-client.service';
 import { AudioStreamManager } from './audio-stream-manager';
 import { FlowState } from './audio-flow-controller';
@@ -44,8 +45,14 @@ describe('RealtimeGateway', () => {
     destroyAll: jest.fn(),
   };
 
-  const mockInterviewService = {
-    getSession: jest.fn().mockResolvedValue({ language_preference: 'vi' }),
+  const mockSessionQuery = {
+    getSession: jest.fn().mockResolvedValue({
+      language_preference: 'vi',
+      user_id: 'user-123',
+    }),
+  };
+
+  const mockSttHotwordsService = {
     getSttHotwordsForSession: jest.fn().mockResolvedValue([]),
   };
 
@@ -85,7 +92,8 @@ describe('RealtimeGateway', () => {
         RealtimeGateway,
         { provide: JwtService, useValue: mockJwtService },
         { provide: AudioStreamManager, useValue: mockAudioStreamManager },
-        { provide: InterviewService, useValue: mockInterviewService },
+        { provide: SessionQueryService, useValue: mockSessionQuery },
+        { provide: SttHotwordsService, useValue: mockSttHotwordsService },
         {
           provide: GrpcClientService,
           useValue: { callNotifyCandidateEvent: jest.fn().mockResolvedValue({ acknowledged: true }) },
@@ -111,6 +119,52 @@ describe('RealtimeGateway', () => {
   });
 
   describe('handleConnection', () => {
+    it('should authenticate client with the httpOnly access_token cookie', () => {
+      const client = createMockSocket({
+        handshake: {
+          auth: {},
+          query: {},
+          headers: { cookie: 'locale=vi; access_token=cookie-token' },
+        } as any,
+      });
+      mockJwtService.verify.mockReturnValue({
+        sub: 'user-cookie',
+        email: 'test@example.com',
+        roles: ['candidate'],
+      });
+      gateway.handleConnection(client);
+      expect(mockJwtService.verify).toHaveBeenCalledWith('cookie-token');
+      expect(client.data.userId).toBe('user-cookie');
+      expect(client.join).toHaveBeenCalledWith('user:user-cookie');
+    });
+    it('should prefer the cookie over an auth-field token', () => {
+      const client = createMockSocket({
+        handshake: {
+          auth: { token: 'auth-field-token' },
+          query: {},
+          headers: { cookie: 'access_token=cookie-token' },
+        } as any,
+      });
+      mockJwtService.verify.mockReturnValue({
+        sub: 'user-cookie',
+        email: 'test@example.com',
+        roles: ['candidate'],
+      });
+      gateway.handleConnection(client);
+      expect(mockJwtService.verify).toHaveBeenCalledWith('cookie-token');
+    });
+    it('should ignore the refresh cookie when authenticating', () => {
+      const client = createMockSocket({
+        handshake: {
+          auth: {},
+          query: {},
+          headers: { cookie: 'refresh_token=refresh-only' },
+        } as any,
+      });
+      gateway.handleConnection(client);
+      expect(mockJwtService.verify).not.toHaveBeenCalled();
+      expect(client.disconnect).toHaveBeenCalled();
+    });
     it('should authenticate client with token from auth field', () => {
       const client = createMockSocket({
         handshake: {
@@ -415,29 +469,42 @@ describe('RealtimeGateway', () => {
     it('should resolve and store the session language preference', async () => {
       const client = createMockSocket();
       client.data = { userId: 'user-123' };
-      mockInterviewService.getSession.mockResolvedValueOnce({
+      mockSessionQuery.getSession.mockResolvedValueOnce({
         language_preference: 'vi',
+        user_id: 'user-123',
       });
 
       await gateway.handleSessionJoin(client, { sessionId: 'session-abc' });
 
-      expect(mockInterviewService.getSession).toHaveBeenCalledWith(
+      expect(mockSessionQuery.getSession).toHaveBeenCalledWith(
         'session-abc',
       );
       expect(client.data.languagePreference).toBe('vi');
     });
 
-    it('should still join when session lookup fails', async () => {
+    it('should reject when session lookup fails', async () => {
       const client = createMockSocket();
       client.data = { userId: 'user-123' };
-      mockInterviewService.getSession.mockRejectedValueOnce(
+      mockSessionQuery.getSession.mockRejectedValueOnce(
         new Error('not found'),
       );
 
-      await gateway.handleSessionJoin(client, { sessionId: 'session-abc' });
+      await expect(
+        gateway.handleSessionJoin(client, { sessionId: 'session-abc' }),
+      ).rejects.toThrow('Session not found');
+    });
 
-      expect(client.data.sessionId).toBe('session-abc');
-      expect(client.data.languagePreference).toBeUndefined();
+    it('should reject when session belongs to another user', async () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123' };
+      mockSessionQuery.getSession.mockResolvedValueOnce({
+        language_preference: 'vi',
+        user_id: 'other-user',
+      });
+
+      await expect(
+        gateway.handleSessionJoin(client, { sessionId: 'session-abc' }),
+      ).rejects.toThrow('Forbidden');
     });
 
     it('should reject unauthenticated client', async () => {
@@ -456,6 +523,39 @@ describe('RealtimeGateway', () => {
       await expect(
         gateway.handleSessionJoin(client, { sessionId: '' }),
       ).rejects.toThrow('Session ID required');
+    });
+  });
+
+  describe('handleSessionReady', () => {
+    it('should reject ready for another users session', async () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123', sessionId: 'session-abc' };
+      mockSessionQuery.getSession.mockResolvedValueOnce({
+        user_id: 'other-user',
+      });
+
+      await expect(
+        gateway.handleSessionReady(client, { sessionId: 'session-abc' }),
+      ).rejects.toThrow('Forbidden');
+    });
+
+    it('should notify ready when owner', async () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123', sessionId: 'session-abc' };
+      mockSessionQuery.getSession.mockResolvedValueOnce({
+        user_id: 'user-123',
+      });
+      const grpc = {
+        callNotifyCandidateEvent: jest.fn().mockResolvedValue(undefined),
+      };
+      (gateway as any).grpcClientService = grpc;
+
+      await gateway.handleSessionReady(client, {});
+
+      expect(grpc.callNotifyCandidateEvent).toHaveBeenCalledWith({
+        sessionId: 'session-abc',
+        eventType: 'ready',
+      });
     });
   });
 
