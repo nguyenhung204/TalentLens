@@ -195,14 +195,21 @@ class TestCVExtractorTextExtraction:
         return CVExtractorService(minio_client=MagicMock())
 
     def test_extract_text_from_valid_pdf(self):
-        """Should extract text from a valid PDF using pdfplumber."""
+        """Should extract text from a valid PDF using pdfplumber fallback."""
         service = self._make_service()
 
-        # Mock pdfplumber to return controlled text
+        # Must be >50 chars so pdfplumber path is accepted (not OCR fallback).
+        sample = "John Doe\nSoftware Engineer\nExperienced Python developer with cloud skills."
         mock_page = MagicMock()
-        mock_page.extract_text.return_value = "John Doe\nSoftware Engineer"
+        mock_page.extract_text.return_value = sample
 
-        with patch("extraction.cv_extractor.pdfplumber") as mock_pdfplumber:
+        with (
+            patch(
+                "extraction.pdf_text.extract_with_pymupdf_layout",
+                side_effect=RuntimeError("force pdfplumber"),
+            ),
+            patch("extraction.pdf_text.pdfplumber") as mock_pdfplumber,
+        ):
             mock_pdf = MagicMock()
             mock_pdf.pages = [mock_page]
             mock_pdf.__enter__ = MagicMock(return_value=mock_pdf)
@@ -211,18 +218,24 @@ class TestCVExtractorTextExtraction:
 
             text = service._extract_text_from_pdf(b"fake pdf bytes")
 
-        assert text == "John Doe\nSoftware Engineer"
+        assert text == sample
 
     def test_extract_text_multi_page(self):
         """Should concatenate text from multiple pages."""
         service = self._make_service()
 
         mock_page1 = MagicMock()
-        mock_page1.extract_text.return_value = "Page 1 content"
+        mock_page1.extract_text.return_value = "Page 1 content with enough characters for threshold."
         mock_page2 = MagicMock()
-        mock_page2.extract_text.return_value = "Page 2 content"
+        mock_page2.extract_text.return_value = "Page 2 content continuing the document body."
 
-        with patch("extraction.cv_extractor.pdfplumber") as mock_pdfplumber:
+        with (
+            patch(
+                "extraction.pdf_text.extract_with_pymupdf_layout",
+                side_effect=RuntimeError("force pdfplumber"),
+            ),
+            patch("extraction.pdf_text.pdfplumber") as mock_pdfplumber,
+        ):
             mock_pdf = MagicMock()
             mock_pdf.pages = [mock_page1, mock_page2]
             mock_pdf.__enter__ = MagicMock(return_value=mock_pdf)
@@ -239,13 +252,21 @@ class TestCVExtractorTextExtraction:
         service = self._make_service()
 
         mock_page1 = MagicMock()
-        mock_page1.extract_text.return_value = "Content"
+        mock_page1.extract_text.return_value = (
+            "Content from the only non-empty page with enough characters."
+        )
         mock_page2 = MagicMock()
         mock_page2.extract_text.return_value = None
         mock_page3 = MagicMock()
         mock_page3.extract_text.return_value = ""
 
-        with patch("extraction.cv_extractor.pdfplumber") as mock_pdfplumber:
+        with (
+            patch(
+                "extraction.pdf_text.extract_with_pymupdf_layout",
+                side_effect=RuntimeError("force pdfplumber"),
+            ),
+            patch("extraction.pdf_text.pdfplumber") as mock_pdfplumber,
+        ):
             mock_pdf = MagicMock()
             mock_pdf.pages = [mock_page1, mock_page2, mock_page3]
             mock_pdf.__enter__ = MagicMock(return_value=mock_pdf)
@@ -254,17 +275,24 @@ class TestCVExtractorTextExtraction:
 
             text = service._extract_text_from_pdf(b"fake pdf bytes")
 
-        assert text == "Content"
+        assert "Content from the only non-empty page" in text
 
-    def test_extract_text_corrupted_pdf_raises(self):
-        """Should raise CVExtractionError for corrupted PDF data."""
+    def test_extract_text_corrupted_pdf_falls_back_to_empty(self):
+        """When all strategies fail, extraction returns empty string (OCR unavailable)."""
         service = self._make_service()
 
-        with patch("extraction.cv_extractor.pdfplumber") as mock_pdfplumber:
+        with (
+            patch(
+                "extraction.pdf_text.extract_with_pymupdf_layout",
+                side_effect=RuntimeError("bad pdf"),
+            ),
+            patch("extraction.pdf_text.pdfplumber") as mock_pdfplumber,
+            patch("extraction.pdf_text.extract_text_with_ocr", return_value=""),
+        ):
             mock_pdfplumber.open.side_effect = Exception("Invalid PDF structure")
+            text = service._extract_text_from_pdf(b"not a pdf")
 
-            with pytest.raises(CVExtractionError, match="Failed to parse PDF"):
-                service._extract_text_from_pdf(b"not a pdf")
+        assert text == ""
 
 
 class TestCVExtractorStructuredData:

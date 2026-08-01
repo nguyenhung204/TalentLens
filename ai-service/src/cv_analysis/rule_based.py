@@ -894,41 +894,6 @@ def _format_month_year(d: date) -> str:
     return d.strftime("%B %Y")
 
 
-# --- Confidence scoring helpers ---
-
-
-def _has_any_date_range(experience_entries: list[str], extracted_text: str) -> bool:
-    """Check if experience entries or extracted text contain month/year date ranges."""
-    all_text = " ".join(experience_entries) + " " + extracted_text
-    # Look for month/year patterns indicating date ranges
-    if _MONTH_WORD_YEAR.search(all_text):
-        word_match = _MONTH_WORD_YEAR.search(all_text)
-        if word_match and word_match.group(1).lower() in _MONTH_NAMES:
-            return True
-    if _ISO_MONTH_YEAR.search(all_text):
-        return True
-    if _SLASH_MONTH_YEAR.search(all_text):
-        return True
-    return False
-
-
-def _compute_description_specificity(structured_data: dict[str, list[str]]) -> float:
-    """Compute ratio of entries with detailed descriptions (> 20 words)."""
-    total_entries = 0
-    detailed_entries = 0
-
-    for entries in structured_data.values():
-        for entry in entries:
-            total_entries += 1
-            if len(entry.split()) > 20:
-                detailed_entries += 1
-
-    if total_entries == 0:
-        return 0.0
-
-    return detailed_entries / total_entries
-
-
 # --- Confidence computation helpers ---
 
 
