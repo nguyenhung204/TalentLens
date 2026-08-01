@@ -140,9 +140,11 @@ export default function CampaignDetailPage() {
             question_text: q.question_text,
             expected_answer: q.expected_answer ?? '',
             language: (q.language === 'vi' ? 'vi' : 'en') as 'en' | 'vi',
-            source: (q.source === 'cv_verify' ? 'cv_verify' : 'hr') as
-              | 'hr'
-              | 'cv_verify',
+            source: (q.source === 'cv_verify'
+              ? 'cv_verify'
+              : q.source === 'system'
+                ? 'system'
+                : 'hr') as 'hr' | 'system' | 'cv_verify',
             sort_order: q.sort_order ?? index,
           })),
         );
@@ -381,7 +383,7 @@ export default function CampaignDetailPage() {
         question_text: q.question_text,
         expected_answer: q.expected_answer,
         language: q.language,
-        source: q.source === 'system' ? 'hr' : q.source,
+        source: q.source,
         sort_order: index,
       }));
       const res = await apiFetch(`/campaigns/${id}/questions`, {

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useI18n } from '@/lib/i18n';
 import { useOrgStore } from '@/stores/org-store';
-import { getRefreshToken, setToken, setRefreshToken } from '@/lib/api-client';
+import { refreshSession } from '@/lib/api-client';
 import { useAuthStore } from '@/stores/auth-store';
 import { RowActionsMenu } from '@/components/row-actions-menu';
 import { showToast } from '@/components/toast-stack';
@@ -54,23 +54,9 @@ export default function CampaignsPage() {
     e.preventDefault();
     try {
       await createOrg(orgName, orgSlug);
-      // Refresh JWT so recruiter role is present
-      const rt = getRefreshToken();
-      if (rt) {
-        const refreshRes = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/auth/refresh`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ refreshToken: rt }),
-          },
-        );
-        if (refreshRes.ok) {
-          const data = await refreshRes.json();
-          setToken(data.accessToken);
-          setRefreshToken(data.refreshToken);
-          restoreSession();
-        }
+      // Rotate the session so the new recruiter role lands in the access token.
+      if (await refreshSession()) {
+        await restoreSession();
       }
       setShowCreateOrg(false);
       setOrgName('');

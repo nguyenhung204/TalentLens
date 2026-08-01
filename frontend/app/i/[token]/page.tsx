@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { I18nProvider, useI18n, translate } from '@/lib/i18n';
 import type { Locale } from '@/types/i18n';
-import { apiFetch, getToken, setToken } from '@/lib/api-client';
+import { apiFetch, fetchSession } from '@/lib/api-client';
 import {
   MicWaveform,
   CameraTestModal,
@@ -29,8 +29,11 @@ interface InviteInfo {
   language?: string;
 }
 
+/**
+ * The session-scoped JWT is delivered as an httpOnly cookie, so it is
+ * deliberately absent from this payload.
+ */
 interface ClaimResult {
-  access_token: string;
   session_id: string;
   resume: boolean;
   language?: string;
@@ -67,8 +70,10 @@ export default function InviteLandingPage() {
         }
         const info: InviteInfo = await res.json();
         if (cancelled) return;
+        const signedIn = (await fetchSession()) !== null;
+        if (cancelled) return;
         const interviewLocale = normalizeLocale(info.language);
-        let nextStep: Step = getToken() ? 'claim' : 'login';
+        let nextStep: Step = signedIn ? 'claim' : 'login';
         let nextError: string | null = null;
         if (info.status === 'EXPIRED' || info.status === 'REVOKED') {
           nextError = translate(interviewLocale, 'invite.expired');
@@ -198,8 +203,8 @@ function InvitePrepFlow({
         throw new Error(body.message || t('invite.claimFailed'));
       }
       const result: ClaimResult = await res.json();
-      // Scoped session JWT (2h) replaces the general token for the interview
-      setToken(result.access_token);
+      // The scoped session JWT (2h) arrived as an httpOnly cookie set by the
+      // claim response, replacing the general access token for the interview.
       cacheSessionLocale(result.session_id, interviewLocale);
       setClaim(result);
       setStep('consent');

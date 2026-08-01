@@ -5,8 +5,8 @@ import { apiFetch } from '@/lib/api-client';
 import { INTERVIEW_AUDIO_CONSTRAINTS } from '@/lib/media-constraints';
 
 const TIMESLICE_MS = 10_000;
-const SCREEN_BITRATE = 1_000_000;
-const CAMERA_BITRATE = 600_000;
+const SCREEN_BITRATE = 2_500_000;
+const CAMERA_BITRATE = 1_500_000;
 const MAX_RETRIES = 2;
 
 export interface InterviewMediaState {
@@ -20,6 +20,18 @@ interface UseInterviewMediaOptions {
   sessionId: string;
   questionIndex: number;
   onError?: (message: string) => void;
+}
+
+function waitForRecorderStop(rec: MediaRecorder | null): Promise<void> {
+  if (!rec || rec.state === 'inactive') return Promise.resolve();
+  return new Promise((resolve) => {
+    rec.addEventListener('stop', () => resolve(), { once: true });
+    try {
+      rec.stop();
+    } catch {
+      resolve();
+    }
+  });
 }
 
 export function useInterviewMedia({
@@ -36,6 +48,12 @@ export function useInterviewMedia({
   const screenRecorderRef = useRef<MediaRecorder | null>(null);
   const chunkCounters = useRef({ camera: 0, screen: 0 });
   const uploadQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const questionIndexRef = useRef(questionIndex);
+  questionIndexRef.current = questionIndex;
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
 
   const enqueueUpload = useCallback((task: () => Promise<void>) => {
     uploadQueueRef.current = uploadQueueRef.current.then(task).catch(() => {});
@@ -43,17 +61,19 @@ export function useInterviewMedia({
 
   const uploadChunk = useCallback(
     async (blob: Blob, mediaType: 'video' | 'screen', chunkIndex: number) => {
+      const sid = sessionIdRef.current;
+      const qIdx = questionIndexRef.current;
       let attempt = 0;
       while (attempt <= MAX_RETRIES) {
         try {
           const reserveRes = await apiFetch(
-            `/media/sessions/${sessionId}/reserve-chunk`,
+            `/media/sessions/${sid}/reserve-chunk`,
             {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 media_type: mediaType,
-                question_index: questionIndex,
+                question_index: qIdx,
                 chunk_index: chunkIndex,
                 content_type: 'video/webm',
               }),
@@ -69,7 +89,7 @@ export function useInterviewMedia({
           });
           if (!putRes.ok) throw new Error('PUT failed');
 
-          await apiFetch(`/media/sessions/${sessionId}/verify-chunk`, {
+          await apiFetch(`/media/sessions/${sid}/verify-chunk`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -81,12 +101,14 @@ export function useInterviewMedia({
         } catch {
           attempt += 1;
           if (attempt > MAX_RETRIES) {
-            onError?.(`Failed to upload ${mediaType} chunk ${chunkIndex}`);
+            onErrorRef.current?.(
+              `Failed to upload ${mediaType} chunk ${chunkIndex}`,
+            );
           }
         }
       }
     },
-    [sessionId, questionIndex, onError],
+    [],
   );
 
   const handleChunk =
@@ -103,21 +125,22 @@ export function useInterviewMedia({
     screen: MediaStream;
   }> => {
     setError(null);
+    chunkCounters.current = { camera: 0, screen: 0 };
 
     const camera = await navigator.mediaDevices.getUserMedia({
       video: {
-        width: { ideal: 854 },
-        height: { ideal: 480 },
-        frameRate: { ideal: 15 },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 24 },
       },
       audio: INTERVIEW_AUDIO_CONSTRAINTS,
     });
 
     const screen = await navigator.mediaDevices.getDisplayMedia({
       video: {
-        width: { max: 1280 },
-        height: { max: 720 },
-        frameRate: { ideal: 12 },
+        width: { max: 1920 },
+        height: { max: 1080 },
+        frameRate: { ideal: 24 },
       },
       audio: false,
     });
@@ -132,9 +155,9 @@ export function useInterviewMedia({
 
     try {
       await screenTrack.applyConstraints({
-        width: { max: 1280 },
-        height: { max: 720 },
-        frameRate: { ideal: 12 },
+        width: { max: 1920 },
+        height: { max: 1080 },
+        frameRate: { ideal: 24 },
       });
     } catch {
       // best-effort
@@ -148,6 +171,7 @@ export function useInterviewMedia({
         ? 'video/webm;codecs=vp8'
         : 'video/webm',
       videoBitsPerSecond: CAMERA_BITRATE,
+      audioBitsPerSecond: 128_000,
     });
     const scrRec = new MediaRecorder(screen, {
       mimeType: MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
@@ -167,28 +191,38 @@ export function useInterviewMedia({
     setIsRecording(true);
 
     return { camera, screen };
-  }, [handleChunk]);
+  }, [enqueueUpload, uploadChunk]);
 
   const stopRecording = useCallback(async () => {
-    cameraRecorderRef.current?.stop();
-    screenRecorderRef.current?.stop();
+    const camRec = cameraRecorderRef.current;
+    const scrRec = screenRecorderRef.current;
+
+    // Wait for MediaRecorder `stop` so the final timeslice is emitted into
+    // ondataavailable before we drain the upload queue / kill tracks.
+    await Promise.all([waitForRecorderStop(camRec), waitForRecorderStop(scrRec)]);
+    cameraRecorderRef.current = null;
+    screenRecorderRef.current = null;
+
+    // Yield so final dataavailable handlers can enqueue uploads.
+    await new Promise<void>((r) => setTimeout(r, 0));
+    await uploadQueueRef.current;
+
     cameraStream?.getTracks().forEach((t) => t.stop());
     screenStream?.getTracks().forEach((t) => t.stop());
     setIsRecording(false);
-    await uploadQueueRef.current;
   }, [cameraStream, screenStream]);
 
   const finalizeManifest = useCallback(async () => {
     await uploadQueueRef.current;
-    await apiFetch(`/media/sessions/${sessionId}/finalize-manifest`, {
+    await apiFetch(`/media/sessions/${sessionIdRef.current}/finalize-manifest`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chunks: [],
-        summary: { question_index: questionIndex },
+        summary: { question_index: questionIndexRef.current },
       }),
     });
-  }, [sessionId, questionIndex]);
+  }, []);
 
   return {
     cameraStream,

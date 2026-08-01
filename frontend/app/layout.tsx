@@ -1,5 +1,10 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import {
+  IBM_Plex_Mono,
+  Inter,
+  JetBrains_Mono,
+  Source_Serif_4,
+} from "next/font/google";
 import { Providers } from "./providers";
 import "./globals.css";
 
@@ -11,6 +16,22 @@ const inter = Inter({
 const jetbrainsMono = JetBrains_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+});
+
+// Report-only faces. The candidate report is a document artefact that is also
+// printed to PDF, so it gets a serif heading voice and a tabular mono for
+// figures. Product chrome stays on Inter / JetBrains Mono.
+const reportSerif = Source_Serif_4({
+  variable: "--font-source-serif",
+  subsets: ["latin", "vietnamese"],
+  display: "swap",
+});
+
+const reportMono = IBM_Plex_Mono({
+  variable: "--font-plex-mono",
+  weight: ["400", "500"],
+  subsets: ["latin"],
+  display: "swap",
 });
 
 export const metadata: Metadata = {
@@ -27,7 +48,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${inter.variable} ${jetbrainsMono.variable} h-full antialiased`}
+      className={`${inter.variable} ${jetbrainsMono.variable} ${reportSerif.variable} ${reportMono.variable} h-full antialiased`}
     >
       <body className="min-h-full font-sans">
         <a

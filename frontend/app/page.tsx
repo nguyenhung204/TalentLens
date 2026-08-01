@@ -3,7 +3,6 @@
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { SpinnerGap } from '@phosphor-icons/react';
-import { getToken } from '@/lib/api-client';
 import { useAuthStore } from '@/stores/auth-store';
 
 /**
@@ -17,12 +16,13 @@ export default function Home() {
   const user = useAuthStore((s) => s.user);
 
   useEffect(() => {
-    const token = getToken();
-    if (!token) {
-      router.replace('/login');
-      return;
-    }
-    restoreSession();
+    let active = true;
+    restoreSession().then((hasSession) => {
+      if (active && !hasSession) router.replace('/login');
+    });
+    return () => {
+      active = false;
+    };
   }, [restoreSession, router]);
 
   useEffect(() => {

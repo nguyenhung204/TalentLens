@@ -21,7 +21,6 @@ export function getReconnectDelay(attempt: number): number {
 }
 
 interface UseSocketOptions {
-  token: string;
   sessionId: string;
 }
 
@@ -33,11 +32,12 @@ interface UseSocketReturn {
 
 /**
  * Manages the Socket.IO connection lifecycle for the interview session.
- * Connects to the API Gateway `/interview` namespace with JWT auth,
- * handles reconnection with exponential backoff, and updates the
- * Zustand store with connection status changes.
+ * Connects to the API Gateway `/interview` namespace, authenticating with the
+ * httpOnly access-token cookie the browser attaches to the handshake, handles
+ * reconnection with exponential backoff, and updates the Zustand store with
+ * connection status changes.
  */
-export function useSocket({ token, sessionId }: UseSocketOptions): UseSocketReturn {
+export function useSocket({ sessionId }: UseSocketOptions): UseSocketReturn {
   const socketRef = useRef<Socket | null>(null);
   const setConnectionStatus = useInterviewSessionStore(
     (state) => state.setConnectionStatus
@@ -46,7 +46,9 @@ export function useSocket({ token, sessionId }: UseSocketOptions): UseSocketRetu
   useEffect(() => {
     const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
     const socket = io(`${apiBase}/interview`, {
-      auth: { token },
+      // Auth rides on the httpOnly cookie, which the browser sends with the
+      // handshake — no token is ever readable from JavaScript.
+      withCredentials: true,
       reconnection: true,
       reconnectionDelay: INITIAL_DELAY,
       reconnectionDelayMax: MAX_DELAY,
@@ -91,7 +93,7 @@ export function useSocket({ token, sessionId }: UseSocketOptions): UseSocketRetu
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [token, sessionId, setConnectionStatus]);
+  }, [sessionId, setConnectionStatus]);
 
   const emit = useCallback((event: string, ...args: unknown[]) => {
     socketRef.current?.emit(event, ...args);

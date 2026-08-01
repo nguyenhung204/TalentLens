@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { getToken } from '@/lib/api-client';
+import { fetchSession } from '@/lib/api-client';
 
 interface CompatibilityResult {
   webAudio: boolean;
@@ -49,12 +49,19 @@ export default function InterviewLayout({ children }: { children: React.ReactNod
   })();
 
   useEffect(() => {
-    const token = getToken();
-    if (!token) {
-      router.replace('/login');
-      return;
-    }
-    setAuthChecked(true);
+    let active = true;
+    // The session cookie is httpOnly, so the API is the only source of truth.
+    fetchSession().then((user) => {
+      if (!active) return;
+      if (!user) {
+        router.replace('/login');
+        return;
+      }
+      setAuthChecked(true);
+    });
+    return () => {
+      active = false;
+    };
   }, [router]);
 
   if (!authChecked) {

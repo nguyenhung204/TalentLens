@@ -16,6 +16,9 @@
   --color-success: var(--success);
   --font-sans: "Inter", system-ui, sans-serif;
   --font-mono: var(--font-geist-mono);
+  /* Report-only faces — see app/layout.tsx. */
+  --font-report-serif: var(--font-source-serif), Georgia, serif;
+  --font-report-mono: var(--font-plex-mono), ui-monospace, monospace;
 }
 
 :root {

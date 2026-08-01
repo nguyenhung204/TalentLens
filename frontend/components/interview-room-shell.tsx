@@ -7,7 +7,7 @@ import { useInterviewMedia } from '@/hooks/use-interview-media';
 import { useProctorGuard, enterFullscreen } from '@/hooks/use-proctor-guard';
 import { useFacePresence } from '@/hooks/use-face-presence';
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
-import { getToken, apiFetch } from '@/lib/api-client';
+import { apiFetch } from '@/lib/api-client';
 import { useI18n } from '@/lib/i18n';
 import { deriveTurnPhase, orbStateForPhase } from '@/lib/interview/turn-state-machine';
 import { AiOrb } from './ai-orb';
@@ -30,7 +30,6 @@ type RoomGate =
   | 'completed';
 
 export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
-  const token = getToken() ?? '';
   const router = useRouter();
   const { t, locale } = useI18n();
 
@@ -69,7 +68,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     sendReady,
     sendJoined,
     unlockAudio,
-  } = useInterviewSession({ token, sessionId, autoStartMic: roomGate === 'active' });
+  } = useInterviewSession({ sessionId, autoStartMic: roomGate === 'active' });
 
   const isTTSPlaying = useInterviewSessionStore((s) => s.isTTSPlaying);
   const isProcessing = useInterviewSessionStore((s) => s.isProcessing);

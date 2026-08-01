@@ -1,0 +1,439 @@
+'use client';
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type MutableRefObject,
+} from 'react';
+import { useInterviewSessionStore } from '@/stores/interview-session-store';
+import { apiFetch } from '@/lib/api-client';
+import {
+  SERVER_TRAILING_SILENCE_MS,
+  emitInterviewSlo,
+} from '@/lib/interview-slo';
+import type { SessionQuestion } from '@/types/session';
+import { translate } from '@/lib/i18n';
+import type { Locale } from '@/types/i18n';
+import {
+  END_TURN_SILENCE_MS,
+  PROCESSING_SAFETY_MS,
+} from '@/lib/interview/timing';
+import {
+  isSubstantiveAnswer,
+  buildCommitText,
+} from '@/lib/interview/transcript';
+
+/** Interview language pinned by InterviewLocaleProvider / invite prep flow. */
+function activeInterviewLocale(): Locale {
+  if (typeof document === 'undefined') return 'en';
+  return document.documentElement.lang?.toLowerCase().startsWith('vi')
+    ? 'vi'
+    : 'en';
+}
+
+function interviewToast(
+  key: 'toast.interviewerSlow' | 'toast.reconnecting',
+  type: 'warning' | 'info',
+) {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(
+    new CustomEvent('interview:toast', {
+      detail: {
+        message: translate(activeInterviewLocale(), key),
+        type,
+      },
+    }),
+  );
+}
+
+export type EndpointingPath =
+  | 'post_final_grace'
+  | 'end_turn_safety'
+  | 'max_listen'
+  | 'no_answer';
+
+export interface InterviewAnswerSubmitRefs {
+  submittedTurnIdsRef: MutableRefObject<Set<string>>;
+  noAnswerSentForTurnRef: MutableRefObject<string | null>;
+  isProcessingRef: MutableRefObject<boolean>;
+  answerBufferRef: MutableRefObject<string>;
+  latestPartialRef: MutableRefObject<string>;
+  hasSubstantiveSpeechRef: MutableRefObject<boolean>;
+  mainQuestionRef: MutableRefObject<SessionQuestion | null>;
+  lastFinalAtRef: MutableRefObject<number | null>;
+  endpointingPathRef: MutableRefObject<EndpointingPath>;
+  postStartedAtRef: MutableRefObject<number | null>;
+  postQuestionIdRef: MutableRefObject<string | null>;
+  firstTtsLoggedForPostRef: MutableRefObject<boolean>;
+  lastAnswerSubmissionRef: MutableRefObject<{
+    turnId: string;
+    questionIndex: number;
+    questionText: string;
+    answerText: string;
+  } | null>;
+  processingRetryUsedRef: MutableRefObject<string | null>;
+  silentEncouragedMainTurnRef: MutableRefObject<Set<string>>;
+  armProcessingSafetyRef: MutableRefObject<() => void>;
+}
+
+interface UseInterviewAnswerSubmitOptions {
+  sessionId: string;
+  socketEmit: (event: string, ...args: unknown[]) => void;
+  pauseSending: () => void;
+  /** Wired by orchestrator to endpointing.armListenTimers. */
+  armListenTimersRef: MutableRefObject<() => void>;
+  /** Wired by orchestrator to endpointing.clearListenTimers. */
+  clearListenTimersRef: MutableRefObject<() => void>;
+  proctorPausedRef: MutableRefObject<boolean>;
+}
+
+/**
+ * Answer POST / no-answer emit / processing safety for the live interview loop.
+ *
+ * Owns turn-submission state (submitted set, answer buffers, processing latch)
+ * and exposes refs so endpointing + socket handlers can coordinate without
+ * duplicating mutable state.
+ */
+export function useInterviewAnswerSubmit({
+  sessionId,
+  socketEmit,
+  pauseSending,
+  armListenTimersRef,
+  clearListenTimersRef,
+  proctorPausedRef,
+}: UseInterviewAnswerSubmitOptions) {
+  const setPartialTranscript = useInterviewSessionStore((s) => s.setPartialTranscript);
+  const addFinalTranscript = useInterviewSessionStore((s) => s.addFinalTranscript);
+  const setProcessing = useInterviewSessionStore((s) => s.setProcessing);
+
+  const submittedTurnIdsRef = useRef(new Set<string>());
+  const noAnswerSentForTurnRef = useRef<string | null>(null);
+  const processingSafetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestPartialRef = useRef('');
+  const answerBufferRef = useRef('');
+  const hasSubstantiveSpeechRef = useRef(false);
+  const isProcessingRef = useRef(false);
+  const mainQuestionRef = useRef<SessionQuestion | null>(null);
+  const lastFinalAtRef = useRef<number | null>(null);
+  const endpointingPathRef = useRef<EndpointingPath>('end_turn_safety');
+  const postStartedAtRef = useRef<number | null>(null);
+  const postQuestionIdRef = useRef<string | null>(null);
+  const firstTtsLoggedForPostRef = useRef(false);
+  const lastAnswerSubmissionRef = useRef<{
+    turnId: string;
+    questionIndex: number;
+    questionText: string;
+    answerText: string;
+  } | null>(null);
+  const processingRetryUsedRef = useRef<string | null>(null);
+  const retrySubmitAnswerRef = useRef<() => void>(() => {});
+  const armProcessingSafetyRef = useRef<() => void>(() => {});
+  const silentEncouragedMainTurnRef = useRef(new Set<string>());
+
+  const clearProcessingSafetyTimer = useCallback(() => {
+    if (processingSafetyTimerRef.current !== null) {
+      clearTimeout(processingSafetyTimerRef.current);
+      processingSafetyTimerRef.current = null;
+    }
+  }, []);
+
+  const resetAnswerBuffers = useCallback(() => {
+    answerBufferRef.current = '';
+    latestPartialRef.current = '';
+    hasSubstantiveSpeechRef.current = false;
+  }, []);
+
+  const syncDraftTranscript = useCallback(() => {
+    const draft = buildCommitText(answerBufferRef.current, latestPartialRef.current);
+    const display = draft.length > 280 ? `…${draft.slice(-280)}` : draft;
+    setPartialTranscript(display);
+  }, [setPartialTranscript]);
+
+  /**
+   * Give up waiting on the AI: unlock the turn so the candidate can answer
+   * again (removing it from the submitted set), and re-open the mic.
+   */
+  const failProcessing = useCallback(() => {
+    isProcessingRef.current = false;
+    setProcessing(false);
+    const currentTurnId =
+      useInterviewSessionStore.getState().currentQuestion?.questionId ?? null;
+    if (currentTurnId) {
+      submittedTurnIdsRef.current.delete(currentTurnId);
+      noAnswerSentForTurnRef.current = null;
+    }
+    if (typeof window !== 'undefined') {
+      interviewToast('toast.interviewerSlow', 'warning');
+    }
+    if (!useInterviewSessionStore.getState().isTTSPlaying) {
+      armListenTimersRef.current();
+    }
+  }, [setProcessing, armListenTimersRef]);
+
+  /**
+   * Arm (or re-arm) the processing safety net. On timeout, retry the POST once
+   * (network/gateway hiccup), then fall back to unlocking the turn so the
+   * candidate is never stuck staring at a frozen interviewer.
+   */
+  const armProcessingSafety = useCallback(() => {
+    clearProcessingSafetyTimer();
+    processingSafetyTimerRef.current = setTimeout(() => {
+      processingSafetyTimerRef.current = null;
+      if (!isProcessingRef.current) return;
+      const submission = lastAnswerSubmissionRef.current;
+      const currentTurnId =
+        useInterviewSessionStore.getState().currentQuestion?.questionId ?? null;
+      if (
+        submission &&
+        submission.turnId === currentTurnId &&
+        processingRetryUsedRef.current !== submission.turnId
+      ) {
+        processingRetryUsedRef.current = submission.turnId;
+        retrySubmitAnswerRef.current();
+        return;
+      }
+      failProcessing();
+    }, PROCESSING_SAFETY_MS);
+  }, [clearProcessingSafetyTimer, failProcessing]);
+
+  useEffect(() => {
+    armProcessingSafetyRef.current = armProcessingSafety;
+  }, [armProcessingSafety]);
+
+  const beginProcessing = useCallback(() => {
+    isProcessingRef.current = true;
+    setProcessing(true);
+    clearListenTimersRef.current();
+    pauseSending();
+    armProcessingSafety();
+  }, [setProcessing, clearListenTimersRef, pauseSending, armProcessingSafety]);
+
+  const endProcessing = useCallback(() => {
+    clearProcessingSafetyTimer();
+    isProcessingRef.current = false;
+    setProcessing(false);
+  }, [clearProcessingSafetyTimer, setProcessing]);
+
+  const emitNoAnswer = useCallback(() => {
+    // Never advance the workflow while the room is proctor-paused — submit
+    // would 400 (session paused) and soft-turns would keep stacking silently.
+    if (proctorPausedRef.current) return;
+    if (isProcessingRef.current) return;
+    const state = useInterviewSessionStore.getState();
+    if (state.isTTSPlaying) return;
+    const question = state.currentQuestion;
+    if (!question || question.topic === 'greeting') return;
+    const main = mainQuestionRef.current ?? question;
+    const mainTurnId = main.questionId;
+    if (silentEncouragedMainTurnRef.current.has(mainTurnId)) {
+      armListenTimersRef.current();
+      return;
+    }
+    const turnId = question.questionId;
+    if (submittedTurnIdsRef.current.has(turnId)) return;
+    if (noAnswerSentForTurnRef.current === turnId) return;
+    noAnswerSentForTurnRef.current = turnId;
+    silentEncouragedMainTurnRef.current.add(mainTurnId);
+    endpointingPathRef.current = 'no_answer';
+    beginProcessing();
+    resetAnswerBuffers();
+    setPartialTranscript('');
+    socketEmit('session:no_answer', {
+      questionId: turnId,
+      questionIndex: state.currentQuestionIndex,
+    });
+    emitInterviewSlo({
+      metric: 'endpointing',
+      sessionId,
+      questionId: turnId,
+      path: 'no_answer',
+      finalToPostMs: null,
+      estimatedEosToPostMs: null,
+      targetEosToPostMs: END_TURN_SILENCE_MS,
+      at: Date.now(),
+    });
+    if (typeof window !== 'undefined') {
+      console.info('[interview] session:no_answer', {
+        questionId: turnId,
+        mainQuestionId: main.questionId,
+      });
+    }
+  }, [
+    socketEmit,
+    sessionId,
+    beginProcessing,
+    resetAnswerBuffers,
+    setPartialTranscript,
+    proctorPausedRef,
+    armListenTimersRef,
+  ]);
+
+  const submitAnswerFromTranscript = useCallback(
+    async (answerText: string) => {
+      if (proctorPausedRef.current) return false;
+      if (isProcessingRef.current) return false;
+      const trimmed = answerText.trim();
+      if (!isSubstantiveAnswer(trimmed)) return false;
+
+      const state = useInterviewSessionStore.getState();
+      if (state.isTTSPlaying) return false;
+
+      const uiQuestion = state.currentQuestion;
+      if (!uiQuestion || uiQuestion.topic === 'greeting') return false;
+
+      const main = mainQuestionRef.current ?? uiQuestion;
+      const turnId = uiQuestion.questionId;
+      if (noAnswerSentForTurnRef.current === turnId) return false;
+      if (submittedTurnIdsRef.current.has(turnId)) return false;
+
+      submittedTurnIdsRef.current.add(turnId);
+      lastAnswerSubmissionRef.current = {
+        turnId,
+        questionIndex: state.currentQuestionIndex,
+        questionText: main.questionText,
+        answerText: trimmed,
+      };
+      processingRetryUsedRef.current = null;
+      const now = Date.now();
+      const finalAt = lastFinalAtRef.current;
+      const finalToPostMs =
+        finalAt != null ? Math.max(0, now - finalAt) : null;
+      const estimatedEosToPostMs =
+        finalToPostMs != null
+          ? SERVER_TRAILING_SILENCE_MS + finalToPostMs
+          : null;
+      emitInterviewSlo({
+        metric: 'endpointing',
+        sessionId,
+        questionId: turnId,
+        path: endpointingPathRef.current,
+        finalToPostMs,
+        estimatedEosToPostMs,
+        targetEosToPostMs: END_TURN_SILENCE_MS,
+        at: now,
+      });
+      postStartedAtRef.current = now;
+      postQuestionIdRef.current = turnId;
+      firstTtsLoggedForPostRef.current = false;
+      beginProcessing();
+      addFinalTranscript(trimmed.length > 2000 ? `${trimmed.slice(0, 2000)}…` : trimmed);
+      resetAnswerBuffers();
+      setPartialTranscript(trimmed.length > 280 ? `…${trimmed.slice(-280)}` : trimmed);
+
+      try {
+        const res = await apiFetch('/interviews/answers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            session_id: sessionId,
+            question_index: state.currentQuestionIndex,
+            question_text: main.questionText,
+            answer_text: trimmed,
+          }),
+        });
+        if (!res.ok) {
+          submittedTurnIdsRef.current.delete(turnId);
+          endProcessing();
+          if (!useInterviewSessionStore.getState().isTTSPlaying) {
+            armListenTimersRef.current();
+          }
+          return false;
+        }
+        return true;
+      } catch {
+        submittedTurnIdsRef.current.delete(turnId);
+        endProcessing();
+        if (!useInterviewSessionStore.getState().isTTSPlaying) {
+          armListenTimersRef.current();
+        }
+        return false;
+      }
+    },
+    [
+      sessionId,
+      beginProcessing,
+      endProcessing,
+      addFinalTranscript,
+      resetAnswerBuffers,
+      setPartialTranscript,
+      proctorPausedRef,
+      armListenTimersRef,
+    ],
+  );
+
+  /**
+   * One-shot re-POST of the last answer when the AI never replied within the
+   * safety window. On success we grant another window; on failure we unlock.
+   */
+  const retrySubmitAnswer = useCallback(() => {
+    const submission = lastAnswerSubmissionRef.current;
+    if (!submission) {
+      failProcessing();
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      interviewToast('toast.reconnecting', 'info');
+    }
+    void (async () => {
+      try {
+        const res = await apiFetch('/interviews/answers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            session_id: sessionId,
+            question_index: submission.questionIndex,
+            question_text: submission.questionText,
+            answer_text: submission.answerText,
+          }),
+        });
+        if (!res.ok) throw new Error(`retry status ${res.status}`);
+        // Pipeline is alive — grant another window for the LLM/TTS to return.
+        armProcessingSafety();
+      } catch {
+        failProcessing();
+      }
+    })();
+  }, [sessionId, failProcessing, armProcessingSafety]);
+
+  useEffect(() => {
+    retrySubmitAnswerRef.current = retrySubmitAnswer;
+  }, [retrySubmitAnswer]);
+
+  const refs: InterviewAnswerSubmitRefs = useMemo(
+    () => ({
+      submittedTurnIdsRef,
+      noAnswerSentForTurnRef,
+      isProcessingRef,
+      answerBufferRef,
+      latestPartialRef,
+      hasSubstantiveSpeechRef,
+      mainQuestionRef,
+      lastFinalAtRef,
+      endpointingPathRef,
+      postStartedAtRef,
+      postQuestionIdRef,
+      firstTtsLoggedForPostRef,
+      lastAnswerSubmissionRef,
+      processingRetryUsedRef,
+      silentEncouragedMainTurnRef,
+      armProcessingSafetyRef,
+    }),
+    [],
+  );
+
+  return {
+    submitAnswerFromTranscript,
+    retrySubmitAnswer,
+    emitNoAnswer,
+    beginProcessing,
+    endProcessing,
+    failProcessing,
+    armProcessingSafety,
+    clearProcessingSafetyTimer,
+    resetAnswerBuffers,
+    syncDraftTranscript,
+    refs,
+  };
+}
