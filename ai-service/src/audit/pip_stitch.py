@@ -1,0 +1,392 @@
+"""FFmpeg PiP stitch: remux chunks → concat demuxer → screen+camera overlay.
+
+Camera audio is mapped from input 1 ([1:a]). WebM/MediaRecorder timeslices are
+NOT independently decodable (EBML header only in the first cluster) — raw-concat
+all slices for a track, then remux once to CFR MP4.
+"""
+
+from __future__ import annotations
+
+import logging
+import shutil
+import subprocess
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+
+def _ffmpeg_bin() -> str:
+    return shutil.which("ffmpeg") or "ffmpeg"
+
+
+def _cfr_vsync_args() -> list[str]:
+    """Force constant frame rate on FFmpeg 4.x and 5+/7.
+
+    Prefer string ``cfr`` (works on 4.4+). Avoid ``-fps_mode`` alone so older
+    images keep working; newer FFmpeg only warns that ``-vsync`` is deprecated.
+    """
+    return ["-vsync", "cfr"]
+
+
+def _write_concat_list(paths: list[Path], list_file: Path) -> None:
+    lines = []
+    for p in paths:
+        escaped = str(p.resolve()).replace("'", r"'\''")
+        lines.append(f"file '{escaped}'")
+    list_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def concat_mediarecorder_webm(chunks: list[Path], dest: Path) -> bool:
+    """Binary-concat MediaRecorder WebM timeslices (header lives in chunk 0)."""
+    if not chunks:
+        return False
+    try:
+        with dest.open("wb") as out:
+            for src in chunks:
+                out.write(src.read_bytes())
+        return dest.is_file() and dest.stat().st_size > 0
+    except OSError as exc:
+        logger.warning("Raw WebM concat failed for %s: %s", dest.name, exc)
+        return False
+
+
+def remux_chunk_to_cfr_mp4(src: Path, dest: Path, *, timeout: int = 600) -> bool:
+    """Re-encode one file to H.264/AAC CFR 30fps for safe playback."""
+    ffmpeg = _ffmpeg_bin()
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-i",
+        str(src),
+        *_cfr_vsync_args(),
+        "-r",
+        "30",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "23",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-ar",
+        "44100",
+        "-ac",
+        "2",
+        "-movflags",
+        "+faststart",
+        str(dest),
+    ]
+    # Some screen shares have no audio — allow video-only remux.
+    proc = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=timeout)
+    if proc.returncode == 0 and dest.is_file() and dest.stat().st_size > 0:
+        return True
+
+    cmd_video_only = [
+        ffmpeg,
+        "-y",
+        "-i",
+        str(src),
+        *_cfr_vsync_args(),
+        "-r",
+        "30",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "23",
+        "-pix_fmt",
+        "yuv420p",
+        "-an",
+        "-movflags",
+        "+faststart",
+        str(dest),
+    ]
+    proc2 = subprocess.run(
+        cmd_video_only, check=False, capture_output=True, text=True, timeout=timeout
+    )
+    if proc2.returncode != 0:
+        logger.warning(
+            "Remux failed for %s: %s",
+            src.name,
+            (proc2.stderr or proc.stderr or "")[-1500:],
+        )
+        return False
+    return dest.is_file() and dest.stat().st_size > 0
+
+
+def remux_chunks(chunks: list[Path], work_dir: Path, prefix: str) -> list[Path]:
+    """Remux MediaRecorder timeslices into a single CFR mp4.
+
+    Timesliced WebM clusters after the first lack EBML headers — remuxing each
+    slice alone keeps only ~timeslice seconds of video. Concatenate first.
+    """
+    if not chunks:
+        return []
+
+    try:
+        if len(chunks) == 1:
+            dest = work_dir / f"{prefix}_cfr_0000.mp4"
+            if remux_chunk_to_cfr_mp4(chunks[0], dest):
+                return [dest]
+            return []
+
+        raw = work_dir / f"{prefix}_raw_concat.webm"
+        if not concat_mediarecorder_webm(chunks, raw):
+            return []
+        dest = work_dir / f"{prefix}_cfr_0000.mp4"
+        if remux_chunk_to_cfr_mp4(raw, dest):
+            return [dest]
+
+        # Fallback: remux individually (may only keep chunk 0) then concat demuxer.
+        logger.warning(
+            "Raw-concat remux failed for %s (%d slices); falling back per-chunk",
+            prefix,
+            len(chunks),
+        )
+        out: list[Path] = []
+        for i, src in enumerate(chunks):
+            piece = work_dir / f"{prefix}_cfr_{i:04d}.mp4"
+            try:
+                if remux_chunk_to_cfr_mp4(src, piece):
+                    out.append(piece)
+            except subprocess.TimeoutExpired:
+                logger.warning("Remux timeout for %s", src)
+            except FileNotFoundError:
+                logger.error("ffmpeg binary not found")
+                return []
+        return out
+    except FileNotFoundError:
+        logger.error("ffmpeg binary not found")
+        return []
+    except subprocess.TimeoutExpired:
+        logger.warning("Remux timeout for %s track", prefix)
+        return []
+
+
+def stitch_pip_from_chunks(
+    *,
+    screen_chunks: list[Path],
+    camera_chunks: list[Path],
+    output_path: Path,
+    work_dir: Path,
+) -> bool:
+    """Remux → concat → overlay; audio from camera [1:a]."""
+    if not screen_chunks and not camera_chunks:
+        logger.warning("No screen or camera chunks to stitch")
+        return False
+
+    single_track = False
+    if not screen_chunks:
+        screen_chunks = list(camera_chunks)
+        single_track = True
+    if not camera_chunks:
+        camera_chunks = list(screen_chunks)
+        single_track = True
+
+    screen_cfr = remux_chunks(screen_chunks, work_dir, "screen")
+    camera_cfr = (
+        screen_cfr if single_track else remux_chunks(camera_chunks, work_dir, "camera")
+    )
+    if not screen_cfr or not camera_cfr:
+        logger.error("No remuxed chunks available for PiP")
+        return False
+
+    screen_list = work_dir / "screen_list.txt"
+    camera_list = work_dir / "camera_list.txt"
+    _write_concat_list(screen_cfr, screen_list)
+    _write_concat_list(camera_cfr, camera_list)
+
+    ffmpeg = _ffmpeg_bin()
+    if single_track:
+        # Single source: no PiP overlay, just concat (+ optional scale).
+        cmd = [
+            ffmpeg,
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(screen_list),
+            *_cfr_vsync_args(),
+            "-r",
+            "30",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "23",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            str(output_path),
+        ]
+        try:
+            proc = subprocess.run(
+                cmd, check=False, capture_output=True, text=True, timeout=1800
+            )
+        except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+            logger.error("Single-track stitch failed: %s", exc)
+            return False
+        if proc.returncode != 0:
+            logger.error("Single-track stitch failed: %s", (proc.stderr or "")[-2000:])
+            return False
+        return output_path.is_file() and output_path.stat().st_size > 0
+
+    # Both tracks are full-length remuxes of raw-concatenated WebM timeslices.
+    # Truncation previously came from remuxing only the first ~10s slice.
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        str(screen_list),
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        str(camera_list),
+        "-filter_complex",
+        (
+            "[0:v]fps=30[v0];"
+            "[1:v]fps=30,scale=480:360[cam];"
+            "[v0][cam]overlay=W-w-20:H-h-20:eof_action=pass[vout];"
+            "[1:a]aresample=async=1,apad[aout]"
+        ),
+        "-map",
+        "[vout]",
+        "-map",
+        "[aout]",
+        *_cfr_vsync_args(),
+        "-r",
+        "30",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "23",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-shortest",
+        str(output_path),
+    ]
+    try:
+        proc = subprocess.run(
+            cmd, check=False, capture_output=True, text=True, timeout=1800
+        )
+    except FileNotFoundError:
+        logger.error("ffmpeg binary not found")
+        return False
+    except subprocess.TimeoutExpired:
+        logger.error("ffmpeg PiP stitch timed out")
+        return False
+
+    if proc.returncode != 0:
+        err = (proc.stderr or "")[-2000:]
+        logger.warning("PiP stitch with camera audio failed, retrying anullsrc: %s", err)
+        return _stitch_with_silent_fallback(
+            ffmpeg, screen_list, camera_list, output_path
+        )
+
+    return output_path.is_file() and output_path.stat().st_size > 0
+
+
+def _stitch_with_silent_fallback(
+    ffmpeg: str,
+    screen_list: Path,
+    camera_list: Path,
+    output_path: Path,
+) -> bool:
+    """Retry overlay using anullsrc if camera has no audio track."""
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        str(screen_list),
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        str(camera_list),
+        "-f",
+        "lavfi",
+        "-i",
+        "anullsrc=channel_layout=stereo:sample_rate=44100",
+        "-filter_complex",
+        (
+            "[0:v]fps=30[v0];"
+            "[1:v]fps=30,scale=480:360[cam];"
+            "[v0][cam]overlay=W-w-20:H-h-20:eof_action=pass[vout]"
+        ),
+        "-map",
+        "[vout]",
+        "-map",
+        "2:a",
+        *_cfr_vsync_args(),
+        "-r",
+        "30",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "23",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-shortest",
+        str(output_path),
+    ]
+    proc = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=1800)
+    if proc.returncode != 0:
+        logger.error("FFmpeg PiP fallback failed: %s", (proc.stderr or "")[-2000:])
+        return False
+    return output_path.is_file() and output_path.stat().st_size > 0
+
+
+def probe_duration_ms(path: Path) -> int:
+    """Best-effort duration via ffprobe."""
+    ffprobe = shutil.which("ffprobe") or "ffprobe"
+    try:
+        proc = subprocess.run(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(path),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return int(float(proc.stdout.strip()) * 1000)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("ffprobe failed: %s", exc)
+    return 0

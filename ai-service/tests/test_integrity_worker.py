@@ -11,15 +11,17 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from audit.integrity_worker import (
-    _aggregate_vision,
+from audit.artifact_latch import (
     _db_expected_audio_count,
+    wait_for_session_artifacts,
+)
+from audit.integrity_worker import (
     _pick_baseline_index,
     _select_baseline_and_turns,
-    _trust_score,
-    wait_for_session_artifacts,
     MIN_BASELINE_BYTES,
 )
+from audit.trust_score import _trust_score
+from audit.vision_aggregate import _aggregate_vision
 
 
 def _sig(
@@ -108,7 +110,7 @@ class TestWaitForSessionArtifacts:
             }
 
         monkeypatch.setattr(
-            "audit.integrity_worker._fetch_session_artifacts",
+            "audit.artifact_latch._fetch_session_artifacts",
             fake_fetch,
         )
         artifacts = wait_for_session_artifacts(
@@ -160,11 +162,11 @@ class TestWaitForSessionArtifacts:
             return 2
 
         monkeypatch.setattr(
-            "audit.integrity_worker._fetch_session_artifacts",
+            "audit.artifact_latch._fetch_session_artifacts",
             fake_fetch,
         )
         monkeypatch.setattr(
-            "audit.integrity_worker._db_expected_audio_count",
+            "audit.artifact_latch._db_expected_audio_count",
             fake_db_count,
         )
         artifacts = wait_for_session_artifacts(
@@ -205,7 +207,7 @@ class TestWaitForSessionArtifacts:
         self, monkeypatch: pytest.MonkeyPatch
     ):
         monkeypatch.setattr(
-            "audit.integrity_worker._fetch_session_artifacts",
+            "audit.artifact_latch._fetch_session_artifacts",
             lambda _c, _s: {"qa": [(0, None, None)], "signals": []},
         )
         artifacts = wait_for_session_artifacts(

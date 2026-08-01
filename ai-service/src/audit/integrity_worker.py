@@ -27,6 +27,14 @@ from typing import Any
 from kafka import KafkaConsumer as KafkaConsumerClient
 from minio import Minio
 
+from audit.artifact_latch import (
+    _aggregate_cadence,
+    _count_ready_audio,
+    _fetch_session_artifacts,
+    wait_for_session_artifacts,
+)
+from audit.trust_score import build_integrity_report
+from audit.vision_aggregate import _aggregate_vision
 from audit.voice_integrity import (
     VoiceprintAuditor,
     download_minio_object,
@@ -38,9 +46,6 @@ logger = logging.getLogger("integrity.worker")
 TOPIC = "session.completed"
 GROUP_ID = "ai-service-integrity-audit"
 
-# Latch: wait for late audio.assembled / cadence merge after session.completed.
-LATCH_MAX_RETRIES = int(os.environ.get("INTEGRITY_LATCH_MAX_RETRIES", "5"))
-LATCH_INITIAL_WAIT_SEC = float(os.environ.get("INTEGRITY_LATCH_WAIT_SEC", "1.0"))
 MIN_BASELINE_BYTES = 30_720  # ~1s of 16kHz mono PCM16 WAV with header
 
 
@@ -56,216 +61,35 @@ def _db_connect():
     )
 
 
-def _fetch_session_artifacts(conn, session_id: str) -> dict[str, Any]:
+def _ensure_integrity_schema(conn) -> None:
+    """Idempotent schema for volumes initialized before 09-integrity-reports.sql."""
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT question_index, answer_audio_path, feedback
-            FROM interview_qa
-            WHERE session_id = %s
-            ORDER BY question_index ASC
-            """,
-            (session_id,),
+            CREATE TABLE IF NOT EXISTS integrity_reports (
+                id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                session_id UUID NOT NULL REFERENCES interview_sessions(id) ON DELETE CASCADE,
+                final_trust_score DECIMAL(4,3) NOT NULL DEFAULT 1.0,
+                integrity_tag VARCHAR(16) NOT NULL DEFAULT 'GREEN'
+                    CHECK (integrity_tag IN ('GREEN', 'YELLOW', 'RED')),
+                vision_telemetry JSONB NOT NULL DEFAULT '{}'::jsonb,
+                voice_biometrics JSONB NOT NULL DEFAULT '{}'::jsonb,
+                behavioral_cadence JSONB NOT NULL DEFAULT '{}'::jsonb,
+                action_taken VARCHAR(64) NOT NULL DEFAULT 'NONE',
+                scorecard JSONB NOT NULL DEFAULT '{}'::jsonb,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE (session_id)
+            )
+            """
         )
-        qa_rows = cur.fetchall()
         cur.execute(
             """
-            SELECT signal_type, value_json, question_index, created_at
-            FROM observable_signals
-            WHERE session_id = %s
-            ORDER BY created_at ASC NULLS LAST
-            """,
-            (session_id,),
+            CREATE INDEX IF NOT EXISTS idx_integrity_reports_tag
+                ON integrity_reports (integrity_tag)
+            """
         )
-        signal_rows = cur.fetchall()
-    return {"qa": qa_rows, "signals": signal_rows}
-
-
-def _normalize_signal_value(value_json: Any) -> dict[str, Any]:
-    if isinstance(value_json, dict):
-        return value_json
-    if isinstance(value_json, str):
-        try:
-            parsed = json.loads(value_json)
-            return parsed if isinstance(parsed, dict) else {}
-        except json.JSONDecodeError:
-            return {}
-    return {}
-
-
-def _aggregate_vision(signals: list[tuple]) -> dict[str, Any]:
-    """Aggregate cumulative FE telemetry using MAX (not SUM) for counters.
-
-    Frontend flushes cumulative snapshots every ~30s as new rows. SUM would
-    multiply looking_away_ms / event counts; MAX keeps the peak counters.
-    face_in_frame_ratio uses the *latest* snapshot by created_at (not AVG).
-    """
-    # Prefer rows already ordered ASC by created_at; if timestamps are present
-    # on the tuple (index 3), sort explicitly so latest wins.
-    ordered = list(signals)
-    if ordered and len(ordered[0]) >= 4:
-        ordered = sorted(
-            ordered,
-            key=lambda r: (r[3] is None, r[3]),
-        )
-
-    face_ratio_latest: float | None = None
-    looking_away_ms_max = 0
-    multiple_faces_max = 0
-    face_missing_max = 0
-    for row in ordered:
-        signal_type, value_json = row[0], row[1]
-        val = _normalize_signal_value(value_json)
-        st = str(signal_type or "")
-        if st == "face_in_frame_ratio" and "ratio" in val:
-            try:
-                face_ratio_latest = float(val["ratio"])
-            except (TypeError, ValueError):
-                pass
-        elif st == "looking_away_ms" and "ms" in val:
-            try:
-                looking_away_ms_max = max(looking_away_ms_max, int(val["ms"]))
-            except (TypeError, ValueError):
-                pass
-        elif st == "multiple_faces_events" and "count" in val:
-            try:
-                multiple_faces_max = max(multiple_faces_max, int(val["count"]))
-            except (TypeError, ValueError):
-                pass
-        elif st == "face_missing_events" and "count" in val:
-            try:
-                face_missing_max = max(face_missing_max, int(val["count"]))
-            except (TypeError, ValueError):
-                pass
-
-    ratio = (
-        round(face_ratio_latest, 4) if face_ratio_latest is not None else None
-    )
-    return {
-        "face_present_ratio": ratio,
-        "face_in_frame_ratio": ratio if ratio is not None else 1.0,
-        "looking_away_ms": looking_away_ms_max,
-        "multiple_faces_events": multiple_faces_max,
-        "face_missing_events": face_missing_max,
-    }
-
-
-def _extract_cadence_from_feedback(feedback: Any) -> dict[str, Any] | None:
-    """Read cadence from proctor_signals (preferred) or legacy integrity key."""
-    fb = feedback if isinstance(feedback, dict) else {}
-    if isinstance(feedback, str):
-        try:
-            fb = json.loads(feedback)
-        except json.JSONDecodeError:
-            fb = {}
-    if not isinstance(fb, dict):
-        return None
-    for namespace in ("proctor_signals", "integrity"):
-        block = fb.get(namespace)
-        if isinstance(block, dict):
-            cadence = block.get("cadence")
-            if isinstance(cadence, dict):
-                return cadence
-    return None
-
-
-def _aggregate_cadence(qa_rows: list[tuple]) -> dict[str, Any]:
-    per_question: list[dict[str, Any]] = []
-    scripted_count = 0
-    for question_index, _path, feedback in qa_rows:
-        cadence = _extract_cadence_from_feedback(feedback)
-        if isinstance(cadence, dict):
-            per_question.append({"question_index": question_index, **cadence})
-            if cadence.get("is_scripted_flag"):
-                scripted_count += 1
-    return {
-        "per_question": per_question,
-        "scripted_turns_count": scripted_count,
-        "total_turns": len(per_question),
-    }
-
-
-def _count_ready_audio(qa_rows: list[tuple]) -> int:
-    return sum(1 for _idx, path, _fb in qa_rows if path)
-
-
-def _count_cadence_ready(qa_rows: list[tuple]) -> int:
-    return len(_aggregate_cadence(qa_rows)["per_question"])
-
-
-def _db_expected_audio_count(conn: Any, session_id: str) -> int:
-    """Single source of truth when session.completed lacks scores.
-
-    Counts interview_qa rows for the session (turns that should assemble).
-    Floor at 1 so expected_audio==0 never bypasses the latch.
-    """
-    if conn is None:
-        return 1
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT COUNT(*) FROM interview_qa WHERE session_id = %s",
-            (session_id,),
-        )
-        row = cur.fetchone()
-        total = int(row[0] or 0) if row else 0
-    return max(total, 1)
-
-
-def wait_for_session_artifacts(
-    conn: Any,
-    session_id: str,
-    *,
-    expected_audio: int = 0,
-    max_retries: int = LATCH_MAX_RETRIES,
-    initial_wait_sec: float = LATCH_INITIAL_WAIT_SEC,
-    sleep_fn: Any = time.sleep,
-) -> dict[str, Any]:
-    """Poll DB until audio paths (and optional cadence) catch up after session.completed.
-
-    Returns the last fetched artifacts snapshot.
-    """
-    wait = max(0.001, float(initial_wait_sec))
-    payload_expected = int(expected_audio or 0)
-    artifacts = _fetch_session_artifacts(conn, session_id)
-    for attempt in range(max(1, max_retries)):
-        audio_n = _count_ready_audio(artifacts["qa"])
-        cadence_n = _count_cadence_ready(artifacts["qa"])
-        # High #3: never bypass when payload expected is 0 — resolve from DB.
-        if payload_expected <= 0:
-            effective_expected = _db_expected_audio_count(conn, session_id)
-        else:
-            effective_expected = payload_expected
-        enough_audio = audio_n >= effective_expected
-        cadence_ok = (
-            cadence_n >= min(audio_n, max(effective_expected, 1)) if audio_n else True
-        )
-        if enough_audio and (cadence_ok or attempt == max_retries - 1):
-            if attempt > 0:
-                logger.info(
-                    "[Audit Latch] Ready session=%s audio=%d cadence=%d expected=%d attempt=%d",
-                    session_id,
-                    audio_n,
-                    cadence_n,
-                    effective_expected,
-                    attempt + 1,
-                )
-            return artifacts
-        logger.info(
-            "[Audit Latch] Waiting session=%s audio=%d/%d cadence=%d retry_in=%.1fs",
-            session_id,
-            audio_n,
-            effective_expected,
-            cadence_n,
-            wait,
-        )
-        sleep_fn(wait)
-        wait *= 1.5
-        artifacts = _fetch_session_artifacts(conn, session_id)
-    logger.warning(
-        "[Audit Latch] Timeout waiting for audio session=%s; proceeding with partial",
-        session_id,
-    )
-    return artifacts
+    conn.commit()
 
 
 def _is_greeting_baseline_path(path: Path, minio_path: str, q_idx: int) -> bool:
@@ -329,109 +153,6 @@ def _select_baseline_and_turns(
         return None, []
     turns = [path for _q, _p, path in pool if path != baseline]
     return baseline, turns
-
-
-def _trust_score(
-    vision: dict[str, Any],
-    voice: dict[str, Any],
-    cadence: dict[str, Any],
-) -> tuple[float, str, list[str], dict[str, Any]]:
-    """Weighted trust: server-immutable 75% + client vision 25%.
-
-    Returns (score, tag, security_alerts, weights_meta).
-    """
-    alerts: list[str] = []
-
-    # --- Server-side (immutable from MinIO WAV / Whisper) — 75% ---
-    if voice.get("status") == "COMPLETED":
-        voice_score = float(voice.get("overall_consistency_score") or 1.0)
-    else:
-        # Missing voice audit: neutral, do not invent a perfect biometric.
-        voice_score = 1.0
-
-    total_turns = max(int(cadence.get("total_turns") or 0), 1)
-    scripted = int(cadence.get("scripted_turns_count") or 0)
-    cadence_score = 1.0 - (scripted / total_turns)
-
-    # --- Client-side (mutable telemetry) — 25% ---
-    face_ratio = vision.get("face_present_ratio")
-    if isinstance(face_ratio, (int, float)):
-        vision_score = float(face_ratio)
-    else:
-        vision_score = 1.0
-    # Soft penalties on client counters (still within the 25% vision bucket).
-    if int(vision.get("multiple_faces_events") or 0) > 0:
-        vision_score = min(vision_score, 0.5)
-    if int(vision.get("looking_away_ms") or 0) > 30_000:
-        vision_score = min(vision_score, 0.7)
-    vision_score = max(0.0, min(1.0, vision_score))
-
-    weighted = (voice_score * 0.50) + (cadence_score * 0.25) + (vision_score * 0.25)
-    score = max(0.0, min(1.0, round(weighted, 2)))
-
-    # Cross-layer spoof: perfect client vision vs server audio flags.
-    is_client_perfect = (
-        int(vision.get("multiple_faces_events") or 0) == 0
-        and int(vision.get("looking_away_ms") or 0) == 0
-        and (
-            face_ratio is None
-            or (isinstance(face_ratio, (int, float)) and float(face_ratio) >= 0.99)
-        )
-    )
-    is_server_flagged = (
-        int(voice.get("mismatched_turns_count") or 0) > 0 or scripted > 0
-    )
-    if is_client_perfect and is_server_flagged:
-        logger.warning(
-            "[Anti-Cheat] Telemetry spoofing suspected — perfect vision vs "
-            "server voice/cadence flags"
-        )
-        alerts.append(
-            "ATTESTATION ANOMALY: Perfect visual telemetry conflicts with "
-            "server-side audio biometrics/cadence flags. Possible client-side "
-            "telemetry manipulation."
-        )
-        score = min(score, 0.35)
-
-    if alerts or score < 0.45:
-        tag = "RED"
-    elif score < 0.75:
-        tag = "YELLOW"
-    else:
-        tag = "GREEN"
-
-    weights = {
-        "server_voice": "50%",
-        "server_cadence": "25%",
-        "client_vision": "25%",
-        "voice_score": round(voice_score, 3),
-        "cadence_score": round(cadence_score, 3),
-        "vision_score": round(vision_score, 3),
-    }
-    return score, tag, alerts, weights
-
-
-def build_integrity_report(
-    *,
-    session_id: str,
-    vision: dict[str, Any],
-    voice: dict[str, Any],
-    cadence: dict[str, Any],
-) -> dict[str, Any]:
-    trust, tag, alerts, weights = _trust_score(vision, voice, cadence)
-    report: dict[str, Any] = {
-        "session_id": session_id,
-        "vision_telemetry": vision,
-        "voice_biometrics": voice,
-        "behavioral_cadence": cadence,
-        "final_trust_score": trust,
-        "integrity_tag": tag,
-        "action_taken": "FLAGGED_FOR_HR_REVIEW" if tag != "GREEN" else "NONE",
-        "weights_applied": weights,
-    }
-    if alerts:
-        report["security_alerts"] = alerts
-    return report
 
 
 def _upsert_report(conn, session_id: str, report: dict[str, Any]) -> None:
@@ -594,6 +315,15 @@ class IntegrityAuditWorker:
             format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
         )
         logger.info("Integrity audit worker starting (topic=%s)", TOPIC)
+        try:
+            conn = _db_connect()
+            try:
+                _ensure_integrity_schema(conn)
+                logger.info("integrity_reports schema ensured")
+            finally:
+                conn.close()
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Failed to ensure integrity_reports schema: %s", exc)
         while not self._stop.is_set():
             try:
                 self._consume_loop()
@@ -639,6 +369,7 @@ class IntegrityAuditWorker:
                 try:
                     conn = _db_connect()
                     try:
+                        _ensure_integrity_schema(conn)
                         artifacts = wait_for_session_artifacts(
                             conn,
                             str(session_id),
