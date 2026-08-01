@@ -16,8 +16,13 @@ export function AdminGuard({ children }: AdminGuardProps) {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    restoreSession();
-    setReady(true);
+    let active = true;
+    restoreSession().finally(() => {
+      if (active) setReady(true);
+    });
+    return () => {
+      active = false;
+    };
   }, [restoreSession]);
 
   useEffect(() => {

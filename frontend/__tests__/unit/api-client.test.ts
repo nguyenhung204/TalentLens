@@ -1,14 +1,26 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
-import { apiFetch, setToken, getToken, setRefreshToken, getRefreshToken, clearTokens } from '@/lib/api-client';
+import {
+  apiFetch,
+  endSession,
+  fetchSession,
+  redirectToLogin,
+  refreshSession,
+} from '@/lib/api-client';
 
-describe('api-client', () => {
+const USER = { id: 'u1', email: 'a@b.co', roles: ['candidate'] };
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status });
+}
+
+describe('api-client (cookie-based auth)', () => {
   const mockFetch = vi.fn();
 
   beforeEach(() => {
     mockFetch.mockReset();
     vi.stubGlobal('fetch', mockFetch);
-    clearTokens();
-    setToken('test-jwt-token');
+    sessionStorage.clear();
+    localStorage.clear();
   });
 
   afterEach(() => {
@@ -16,116 +28,280 @@ describe('api-client', () => {
     vi.restoreAllMocks();
   });
 
-  describe('getToken / setToken', () => {
-    it('stores and retrieves token', () => {
-      setToken('my-token');
-      expect(getToken()).toBe('my-token');
-    });
-  });
+  describe('token confidentiality', () => {
+    it('exposes no token getters or setters', async () => {
+      const client = await import('@/lib/api-client');
 
-  describe('getRefreshToken / setRefreshToken', () => {
-    it('stores and retrieves refresh token', () => {
-      setRefreshToken('my-refresh-token');
-      expect(getRefreshToken()).toBe('my-refresh-token');
+      expect(client).not.toHaveProperty('getToken');
+      expect(client).not.toHaveProperty('setToken');
+      expect(client).not.toHaveProperty('getRefreshToken');
+      expect(client).not.toHaveProperty('setRefreshToken');
+      expect(client).not.toHaveProperty('clearTokens');
     });
-  });
 
-  describe('clearTokens', () => {
-    it('clears both access and refresh tokens', () => {
-      setToken('access');
-      setRefreshToken('refresh');
-      clearTokens();
-      expect(getToken()).toBeNull();
-      expect(getRefreshToken()).toBeNull();
+    it('sends no Authorization header — the cookie carries the token', async () => {
+      mockFetch.mockResolvedValue(jsonResponse({}));
+
+      await apiFetch('/test');
+
+      const init = mockFetch.mock.calls[0][1] as RequestInit;
+      const headers = new Headers(init.headers);
+      expect(headers.get('Authorization')).toBeNull();
+    });
+
+    it('writes nothing to localStorage or sessionStorage on a normal call', async () => {
+      mockFetch.mockResolvedValue(jsonResponse({}));
+
+      await apiFetch('/test');
+
+      expect(localStorage.length).toBe(0);
+      expect(sessionStorage.length).toBe(0);
+    });
+
+    it('stores no token when a session is established', async () => {
+      mockFetch.mockResolvedValue(jsonResponse({ user: USER }));
+
+      await refreshSession();
+
+      expect(localStorage.length).toBe(0);
+      expect(sessionStorage.length).toBe(0);
     });
   });
 
   describe('apiFetch', () => {
-    it('injects Authorization Bearer header', async () => {
-      mockFetch.mockResolvedValue(new Response('{}', { status: 200 }));
+    it('sends credentials so the browser attaches the auth cookies', async () => {
+      mockFetch.mockResolvedValue(jsonResponse({}));
 
       await apiFetch('/test');
 
       expect(mockFetch).toHaveBeenCalledWith(
         'http://localhost:3001/test',
-        expect.objectContaining({
-          headers: expect.any(Headers),
-        }),
+        expect.objectContaining({ credentials: 'include' }),
       );
-
-      const calledHeaders = mockFetch.mock.calls[0][1].headers as Headers;
-      expect(calledHeaders.get('Authorization')).toBe('Bearer test-jwt-token');
     });
 
-    it('returns 401 response when no refresh token is stored', async () => {
-      mockFetch.mockResolvedValue(new Response('', { status: 401 }));
+    it('preserves method, body and custom headers', async () => {
+      mockFetch.mockResolvedValue(jsonResponse({}));
+
+      await apiFetch('/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{"a":1}',
+      });
+
+      const init = mockFetch.mock.calls[0][1] as RequestInit;
+      expect(init.method).toBe('POST');
+      expect(init.body).toBe('{"a":1}');
+      expect(new Headers(init.headers).get('Content-Type')).toBe(
+        'application/json',
+      );
+    });
+
+    it('passes non-401 responses straight through', async () => {
+      mockFetch.mockResolvedValue(jsonResponse({ error: 'nope' }, 403));
 
       const response = await apiFetch('/protected');
 
-      expect(response.status).toBe(401);
+      expect(response.status).toBe(403);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
     });
 
-    it('attempts refresh and retries on 401 when refresh token is stored', async () => {
-      setRefreshToken('my-refresh-token');
-      const refreshResponse = new Response(
-        JSON.stringify({ accessToken: 'new-access', refreshToken: 'new-refresh' }),
-        { status: 200 },
-      );
-      const retryResponse = new Response('{"data":"ok"}', { status: 200 });
+    it('refreshes then retries once on 401', async () => {
       mockFetch
-        .mockResolvedValueOnce(new Response('', { status: 401 })) // original request
-        .mockResolvedValueOnce(refreshResponse) // refresh call
-        .mockResolvedValueOnce(retryResponse); // retried request
+        .mockResolvedValueOnce(new Response('', { status: 401 }))
+        .mockResolvedValueOnce(jsonResponse({ user: USER }))
+        .mockResolvedValueOnce(jsonResponse({ data: 'ok' }));
 
       const result = await apiFetch('/protected');
 
       expect(result.status).toBe(200);
-      // Verify refresh was called
-      expect(mockFetch.mock.calls[1][0]).toBe('http://localhost:3001/auth/refresh');
-      const refreshBody = JSON.parse(mockFetch.mock.calls[1][1].body);
-      expect(refreshBody.refreshToken).toBe('my-refresh-token');
-      // Verify retry was called with new token
-      const retryHeaders = mockFetch.mock.calls[2][1].headers as Headers;
-      expect(retryHeaders.get('Authorization')).toBe('Bearer new-access');
+      expect(mockFetch).toHaveBeenCalledTimes(3);
+      expect(mockFetch.mock.calls[1][0]).toBe(
+        'http://localhost:3001/auth/refresh',
+      );
+      expect(mockFetch.mock.calls[2][0]).toBe(
+        'http://localhost:3001/protected',
+      );
     });
 
-    it('clears tokens and redirects on refresh failure', async () => {
-      setRefreshToken('expired-refresh-token');
-      const locationMock = { href: '', pathname: '/some-page' };
-      vi.stubGlobal('window', { location: locationMock, sessionStorage: globalThis.sessionStorage });
+    it('sends no refresh token in the refresh body — the cookie carries it', async () => {
       mockFetch
-        .mockResolvedValueOnce(new Response('', { status: 401 })) // original request
-        .mockResolvedValueOnce(new Response('', { status: 401 })); // refresh fails
+        .mockResolvedValueOnce(new Response('', { status: 401 }))
+        .mockResolvedValueOnce(jsonResponse({ user: USER }))
+        .mockResolvedValueOnce(jsonResponse({}));
 
       await apiFetch('/protected');
 
-      expect(getToken()).toBeNull();
-      expect(getRefreshToken()).toBeNull();
-      expect(locationMock.href).toBe('/login');
+      const refreshInit = mockFetch.mock.calls[1][1] as RequestInit;
+      expect(refreshInit.method).toBe('POST');
+      expect(refreshInit.body).toBeUndefined();
+      expect(refreshInit.credentials).toBe('include');
     });
 
-    it('does not attempt refresh for the refresh endpoint itself', async () => {
-      setRefreshToken('my-refresh-token');
-      mockFetch.mockResolvedValue(new Response('', { status: 401 }));
+    it('replays the original method and body after refreshing', async () => {
+      mockFetch
+        .mockResolvedValueOnce(new Response('', { status: 401 }))
+        .mockResolvedValueOnce(jsonResponse({ user: USER }))
+        .mockResolvedValueOnce(jsonResponse({}));
 
-      const response = await apiFetch('/auth/refresh');
+      await apiFetch('/protected', { method: 'PUT', body: '{"x":1}' });
+
+      const retryInit = mockFetch.mock.calls[2][1] as RequestInit;
+      expect(retryInit.method).toBe('PUT');
+      expect(retryInit.body).toBe('{"x":1}');
+    });
+
+    it('redirects to /login when the refresh is rejected', async () => {
+      const locationMock = { href: '', pathname: '/some-page' };
+      vi.stubGlobal('window', {
+        location: locationMock,
+        sessionStorage: globalThis.sessionStorage,
+      });
+      mockFetch
+        .mockResolvedValueOnce(new Response('', { status: 401 }))
+        .mockResolvedValueOnce(new Response('', { status: 401 }));
+
+      const response = await apiFetch('/protected');
 
       expect(response.status).toBe(401);
-      // Should only call fetch once (no recursive refresh attempt)
+      expect(locationMock.href).toBe('/login');
+      expect(sessionStorage.getItem('redirect_after_login')).toBe('/some-page');
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      '/auth/login',
+      '/auth/register',
+      '/auth/refresh',
+      '/auth/logout',
+      '/auth/forgot-password',
+      '/auth/me',
+    ])('never tries to refresh after a 401 from %s', async (path) => {
+      mockFetch.mockResolvedValue(new Response('', { status: 401 }));
+
+      const response = await apiFetch(path);
+
+      expect(response.status).toBe(401);
       expect(mockFetch).toHaveBeenCalledTimes(1);
     });
 
-    it('merges custom headers with auth header', async () => {
-      mockFetch.mockResolvedValue(new Response('{}', { status: 200 }));
-
-      await apiFetch('/test', {
-        headers: { 'Content-Type': 'application/json' },
+    it('issues a single refresh for parallel 401s', async () => {
+      mockFetch.mockImplementation((url: string) => {
+        if (url.endsWith('/auth/refresh')) {
+          return Promise.resolve(jsonResponse({ user: USER }));
+        }
+        return Promise.resolve(
+          mockFetch.mock.calls.filter((c) => c[0].endsWith('/a')).length > 1 ||
+            mockFetch.mock.calls.filter((c) => c[0].endsWith('/b')).length > 1
+            ? jsonResponse({})
+            : new Response('', { status: 401 }),
+        );
       });
 
-      const calledHeaders = mockFetch.mock.calls[0][1].headers as Headers;
-      expect(calledHeaders.get('Authorization')).toBe('Bearer test-jwt-token');
-      expect(calledHeaders.get('Content-Type')).toBe('application/json');
+      await Promise.all([apiFetch('/a'), apiFetch('/b')]);
+
+      const refreshCalls = mockFetch.mock.calls.filter((c) =>
+        String(c[0]).endsWith('/auth/refresh'),
+      );
+      expect(refreshCalls).toHaveLength(1);
     });
   });
 
+  describe('refreshSession', () => {
+    it('returns the rotated user on success', async () => {
+      mockFetch.mockResolvedValue(jsonResponse({ user: USER }));
+
+      await expect(refreshSession()).resolves.toEqual(USER);
+    });
+
+    it('returns null when the refresh cookie is missing or dead', async () => {
+      mockFetch.mockResolvedValue(new Response('', { status: 401 }));
+
+      await expect(refreshSession()).resolves.toBeNull();
+    });
+
+    it('returns null instead of throwing when the network fails', async () => {
+      mockFetch.mockRejectedValue(new Error('offline'));
+
+      await expect(refreshSession()).resolves.toBeNull();
+    });
+
+    it('allows a new refresh after the previous one settles', async () => {
+      mockFetch.mockResolvedValue(jsonResponse({ user: USER }));
+
+      await refreshSession();
+      await refreshSession();
+
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('fetchSession', () => {
+    it('returns the user from /auth/me', async () => {
+      mockFetch.mockResolvedValue(jsonResponse({ user: USER }));
+
+      await expect(fetchSession()).resolves.toEqual(USER);
+      expect(mockFetch.mock.calls[0][0]).toBe('http://localhost:3001/auth/me');
+    });
+
+    it('rotates once when the access cookie has expired', async () => {
+      mockFetch
+        .mockResolvedValueOnce(new Response('', { status: 401 }))
+        .mockResolvedValueOnce(jsonResponse({ user: USER }))
+        .mockResolvedValueOnce(jsonResponse({ user: USER }));
+
+      await expect(fetchSession()).resolves.toEqual(USER);
+      expect(mockFetch.mock.calls[1][0]).toBe(
+        'http://localhost:3001/auth/refresh',
+      );
+    });
+
+    it('returns null for a guest without redirecting', async () => {
+      const locationMock = { href: '', pathname: '/login' };
+      vi.stubGlobal('window', {
+        location: locationMock,
+        sessionStorage: globalThis.sessionStorage,
+      });
+      mockFetch.mockResolvedValue(new Response('', { status: 401 }));
+
+      await expect(fetchSession()).resolves.toBeNull();
+      expect(locationMock.href).toBe('');
+    });
+  });
+
+  describe('endSession', () => {
+    it('posts to /auth/logout with credentials so the server can clear cookies', async () => {
+      mockFetch.mockResolvedValue(new Response(null, { status: 204 }));
+
+      await endSession();
+
+      expect(mockFetch).toHaveBeenCalledWith(
+        'http://localhost:3001/auth/logout',
+        expect.objectContaining({ method: 'POST', credentials: 'include' }),
+      );
+    });
+
+    it('resolves even when the request fails, so sign-out never blocks', async () => {
+      mockFetch.mockRejectedValue(new Error('offline'));
+
+      await expect(endSession()).resolves.toBeUndefined();
+    });
+  });
+
+  describe('redirectToLogin', () => {
+    it('remembers the current path for post-login return', () => {
+      const locationMock = { href: '', pathname: '/campaigns/42' };
+      vi.stubGlobal('window', {
+        location: locationMock,
+        sessionStorage: globalThis.sessionStorage,
+      });
+
+      redirectToLogin();
+
+      expect(sessionStorage.getItem('redirect_after_login')).toBe(
+        '/campaigns/42',
+      );
+      expect(locationMock.href).toBe('/login');
+    });
+  });
 });

@@ -1,41 +1,98 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fc from 'fast-check';
 import {
-  getToken,
-  setToken,
-  getRefreshToken,
-  setRefreshToken,
-  clearTokens,
   apiFetch,
+  endSession,
+  fetchSession,
+  refreshSession,
 } from '@/lib/api-client';
 
 /**
- * Property-based tests for token management.
+ * Property-based tests for cookie-based session management.
  * Feature: full-frontend-platform
+ *
+ * Tokens live in httpOnly cookies, so the invariants shifted from "a token
+ * round-trips through storage" to "no token is ever observable from JS".
  */
 
-describe('Property 1: Token storage round-trip', () => {
+const USER = { id: 'u1', email: 'a@b.co', roles: ['candidate'] };
+
+/** Realistic API paths: 1-3 lowercase segments with a leading slash. */
+const pathArb = fc
+  .array(fc.stringMatching(/^[a-z][a-z0-9-]{0,10}$/), {
+    minLength: 1,
+    maxLength: 3,
+  })
+  .map((segments) => '/' + segments.join('/'))
+  .filter((path) => !path.startsWith('/auth/'));
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status });
+}
+
+describe('Property 1: No token is observable from JavaScript', () => {
   /**
    * Validates: Requirements 1.3
    *
-   * For any valid non-empty token string, calling setToken(token)
-   * followed by getToken() SHALL return the exact same token string.
+   * For any sequence of API calls and session refreshes, no access or refresh
+   * token SHALL be written to localStorage or sessionStorage, and the client
+   * SHALL expose no API for reading one.
    */
 
+  let mockFetch: ReturnType<typeof vi.fn>;
+
   beforeEach(() => {
-    // Clear module-level state by clearing tokens
-    clearTokens();
+    mockFetch = vi.fn();
+    vi.stubGlobal('fetch', mockFetch);
+    localStorage.clear();
+    sessionStorage.clear();
   });
 
-  it('setToken followed by getToken returns the exact same token string', () => {
-    fc.assert(
-      fc.property(fc.string({ minLength: 1 }), (token) => {
-        setToken(token);
-        const retrieved = getToken();
-        expect(retrieved).toBe(token);
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('never writes token material to web storage, whatever the API returns', async () => {
+    const tokenLikeArb = fc.stringMatching(/^[A-Za-z0-9._-]{8,60}$/);
+
+    await fc.assert(
+      fc.asyncProperty(pathArb, tokenLikeArb, async (path, tokenLike) => {
+        mockFetch.mockReset();
+        localStorage.clear();
+        sessionStorage.clear();
+
+        // Even if a server mistakenly echoes tokens, nothing is persisted.
+        mockFetch.mockResolvedValue(
+          jsonResponse({
+            user: USER,
+            accessToken: tokenLike,
+            refreshToken: tokenLike,
+          }),
+        );
+
+        await apiFetch(path);
+        await refreshSession();
+        await fetchSession();
+
+        expect(localStorage.length).toBe(0);
+        expect(sessionStorage.length).toBe(0);
       }),
       { numRuns: 100 },
     );
+  });
+
+  it('exposes no getter that could hand a token to JavaScript', async () => {
+    const client = await import('@/lib/api-client');
+
+    for (const name of [
+      'getToken',
+      'setToken',
+      'getRefreshToken',
+      'setRefreshToken',
+      'clearTokens',
+    ]) {
+      expect(client).not.toHaveProperty(name);
+    }
   });
 });
 
@@ -43,9 +100,9 @@ describe('Property 4: Token refresh attempted on 401', () => {
   /**
    * Validates: Requirements 4.1
    *
-   * For any API path and request options, when apiFetch receives a 401 response
-   * and a refresh token is stored, the function SHALL send a POST request to
-   * `/auth/refresh` with the stored refresh token before redirecting.
+   * For any API path, when apiFetch receives a 401 the function SHALL POST to
+   * `/auth/refresh` with credentials and without a request body, because the
+   * refresh token travels in the cookie.
    */
 
   let mockFetch: ReturnType<typeof vi.fn>;
@@ -53,157 +110,6 @@ describe('Property 4: Token refresh attempted on 401', () => {
   beforeEach(() => {
     mockFetch = vi.fn();
     vi.stubGlobal('fetch', mockFetch);
-    clearTokens();
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it('when a 401 is received and refresh token exists, apiFetch POSTs to /auth/refresh with the refresh token', async () => {
-    // Arbitrary for API path segments (no leading slash, we add it)
-    const pathSegmentArb = fc
-      .array(fc.stringMatching(/^[a-z][a-z0-9-]{0,10}$/), { minLength: 1, maxLength: 3 })
-      .map((segments) => '/' + segments.join('/'));
-
-    const refreshTokenArb = fc.string({ minLength: 1, maxLength: 50 });
-
-    await fc.assert(
-      fc.asyncProperty(pathSegmentArb, refreshTokenArb, async (path, storedRefresh) => {
-        mockFetch.mockReset();
-
-        // Set up tokens
-        setToken('expired-access-token');
-        setRefreshToken(storedRefresh);
-
-        // First call: return 401
-        mockFetch.mockResolvedValueOnce(
-          new Response(JSON.stringify({ message: 'Unauthorized' }), { status: 401 }),
-        );
-
-        // Second call (refresh): return failure to avoid retry complexity
-        mockFetch.mockResolvedValueOnce(
-          new Response(JSON.stringify({ message: 'Refresh failed' }), { status: 401 }),
-        );
-
-        await apiFetch(path);
-
-        // Verify that a refresh attempt was made
-        expect(mockFetch).toHaveBeenCalledTimes(2);
-        const refreshCall = mockFetch.mock.calls[1];
-        expect(refreshCall[0]).toContain('/auth/refresh');
-        expect(refreshCall[1].method).toBe('POST');
-
-        const body = JSON.parse(refreshCall[1].body);
-        expect(body.refreshToken).toBe(storedRefresh);
-      }),
-      { numRuns: 100 },
-    );
-  });
-});
-
-describe('Property 5: Retry with new token after successful refresh', () => {
-  /**
-   * Validates: Requirements 4.2
-   *
-   * For any API request that initially receives a 401 and then successfully refreshes
-   * the token, apiFetch SHALL retry the original request with the new access token
-   * in the Authorization header.
-   */
-
-  let mockFetch: ReturnType<typeof vi.fn>;
-
-  beforeEach(() => {
-    mockFetch = vi.fn();
-    vi.stubGlobal('fetch', mockFetch);
-    clearTokens();
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it('after successful refresh, the original request is retried with the new access token', async () => {
-    const pathSegmentArb = fc
-      .array(fc.stringMatching(/^[a-z][a-z0-9-]{0,10}$/), { minLength: 1, maxLength: 3 })
-      .map((segments) => '/' + segments.join('/'));
-
-    // Use alphanumeric tokens to avoid HTTP header whitespace trimming issues
-    const newAccessTokenArb = fc.stringMatching(/^[A-Za-z0-9._-]{1,50}$/);
-    const newRefreshTokenArb = fc.stringMatching(/^[A-Za-z0-9._-]{1,50}$/);
-
-    await fc.assert(
-      fc.asyncProperty(
-        pathSegmentArb,
-        newAccessTokenArb,
-        newRefreshTokenArb,
-        async (path, newAccessToken, newRefreshToken) => {
-          mockFetch.mockReset();
-
-          // Set up initial tokens
-          setToken('expired-token');
-          setRefreshToken('valid-refresh-token');
-
-          // First call: return 401
-          mockFetch.mockResolvedValueOnce(
-            new Response(JSON.stringify({ message: 'Unauthorized' }), { status: 401 }),
-          );
-
-          // Second call (refresh): return new tokens
-          mockFetch.mockResolvedValueOnce(
-            new Response(
-              JSON.stringify({
-                accessToken: newAccessToken,
-                refreshToken: newRefreshToken,
-              }),
-              { status: 200, headers: { 'Content-Type': 'application/json' } },
-            ),
-          );
-
-          // Third call (retry): return success
-          mockFetch.mockResolvedValueOnce(
-            new Response(JSON.stringify({ data: 'ok' }), { status: 200 }),
-          );
-
-          await apiFetch(path);
-
-          // Verify the retry (3rd call) uses the new access token
-          expect(mockFetch).toHaveBeenCalledTimes(3);
-          const retryCall = mockFetch.mock.calls[2];
-          const retryHeaders = retryCall[1]?.headers;
-
-          // The headers could be a Headers object
-          if (retryHeaders instanceof Headers) {
-            expect(retryHeaders.get('Authorization')).toBe(`Bearer ${newAccessToken}`);
-          } else {
-            // Shouldn't happen with our implementation, but handle gracefully
-            expect(retryHeaders?.Authorization || retryHeaders?.authorization).toContain(
-              newAccessToken,
-            );
-          }
-        },
-      ),
-      { numRuns: 100 },
-    );
-  });
-});
-
-describe('Property 6: Token clear on refresh failure', () => {
-  /**
-   * Validates: Requirements 4.3
-   *
-   * For any set of stored access and refresh tokens, when the refresh endpoint
-   * returns an error, apiFetch SHALL clear all tokens from storage leaving
-   * getToken() and getRefreshToken() returning null.
-   */
-
-  let mockFetch: ReturnType<typeof vi.fn>;
-
-  beforeEach(() => {
-    mockFetch = vi.fn();
-    vi.stubGlobal('fetch', mockFetch);
-    clearTokens();
-    // Mock window.location to prevent actual navigation
     Object.defineProperty(window, 'location', {
       value: { href: '', pathname: '/test' },
       writable: true,
@@ -215,85 +121,237 @@ describe('Property 6: Token clear on refresh failure', () => {
     vi.unstubAllGlobals();
   });
 
-  it('when refresh fails, all tokens are cleared from storage', async () => {
-    const accessTokenArb = fc.string({ minLength: 1, maxLength: 50 });
-    const refreshTokenArb = fc.string({ minLength: 1, maxLength: 50 });
-    const errorStatusArb = fc.integer({ min: 400, max: 599 });
-
+  it('POSTs to /auth/refresh with no body after any 401', async () => {
     await fc.assert(
-      fc.asyncProperty(
-        accessTokenArb,
-        refreshTokenArb,
-        errorStatusArb,
-        async (accessToken, storedRefresh, errorStatus) => {
-          mockFetch.mockReset();
+      fc.asyncProperty(pathArb, async (path) => {
+        mockFetch.mockReset();
 
-          // Set up tokens
-          setToken(accessToken);
-          setRefreshToken(storedRefresh);
+        mockFetch
+          .mockResolvedValueOnce(jsonResponse({ message: 'Unauthorized' }, 401))
+          .mockResolvedValueOnce(jsonResponse({ message: 'Refresh failed' }, 401));
 
-          // Verify tokens are stored before the call
-          expect(getToken()).toBe(accessToken);
-          expect(getRefreshToken()).toBe(storedRefresh);
+        await apiFetch(path);
 
-          // First call: return 401
-          mockFetch.mockResolvedValueOnce(
-            new Response(JSON.stringify({ message: 'Unauthorized' }), { status: 401 }),
-          );
-
-          // Second call (refresh): return error
-          mockFetch.mockResolvedValueOnce(
-            new Response(JSON.stringify({ message: 'Refresh failed' }), { status: errorStatus }),
-          );
-
-          await apiFetch('/some-endpoint');
-
-          // After refresh failure, all tokens should be cleared
-          expect(getToken()).toBeNull();
-          expect(getRefreshToken()).toBeNull();
-        },
-      ),
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+        const [url, init] = mockFetch.mock.calls[1];
+        expect(url).toContain('/auth/refresh');
+        expect(init.method).toBe('POST');
+        expect(init.body).toBeUndefined();
+        expect(init.credentials).toBe('include');
+      }),
       { numRuns: 100 },
     );
   });
 });
 
-describe('Property 20: Logout clears all tokens', () => {
+describe('Property 5: Original request replayed after successful refresh', () => {
   /**
-   * Validates: Requirements 14.5
+   * Validates: Requirements 4.2
    *
-   * For any combination of stored access token and refresh token (both non-null),
-   * calling logout (clearTokens) SHALL result in getToken() returning null,
-   * getRefreshToken() returning null.
+   * For any request that receives a 401 and then refreshes successfully,
+   * apiFetch SHALL replay the original path, method and body exactly once,
+   * relying on the rotated cookie rather than any header.
    */
 
+  let mockFetch: ReturnType<typeof vi.fn>;
+
   beforeEach(() => {
-    clearTokens();
+    mockFetch = vi.fn();
+    vi.stubGlobal('fetch', mockFetch);
   });
 
-  it('clearTokens clears both access and refresh tokens for any stored values', () => {
-    fc.assert(
-      fc.property(
-        fc.string({ minLength: 1 }),
-        fc.string({ minLength: 1 }),
-        (accessToken, refreshTokenValue) => {
-          // Store both tokens
-          setToken(accessToken);
-          setRefreshToken(refreshTokenValue);
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
 
-          // Verify they are stored
-          expect(getToken()).toBe(accessToken);
-          expect(getRefreshToken()).toBe(refreshTokenValue);
+  it('replays the same path, method and body with credentials', async () => {
+    const methodArb = fc.constantFrom('GET', 'POST', 'PUT', 'PATCH');
+    const bodyArb = fc.option(fc.json(), { nil: undefined });
 
-          // Call clearTokens (logout)
-          clearTokens();
+    await fc.assert(
+      fc.asyncProperty(
+        pathArb,
+        methodArb,
+        bodyArb,
+        async (path, method, body) => {
+          mockFetch.mockReset();
 
-          // Both should be null
-          expect(getToken()).toBeNull();
-          expect(getRefreshToken()).toBeNull();
+          mockFetch
+            .mockResolvedValueOnce(jsonResponse({ message: 'Unauthorized' }, 401))
+            .mockResolvedValueOnce(jsonResponse({ user: USER }))
+            .mockResolvedValueOnce(jsonResponse({ data: 'ok' }));
+
+          const requestInit: RequestInit =
+            method === 'GET' ? { method } : { method, body };
+          await apiFetch(path, requestInit);
+
+          expect(mockFetch).toHaveBeenCalledTimes(3);
+          const [firstUrl, firstInit] = mockFetch.mock.calls[0];
+          const [retryUrl, retryInit] = mockFetch.mock.calls[2];
+
+          expect(retryUrl).toBe(firstUrl);
+          expect(retryInit.method).toBe(firstInit.method);
+          expect(retryInit.body).toBe(firstInit.body);
+          expect(retryInit.credentials).toBe('include');
+          expect(new Headers(retryInit.headers).get('Authorization')).toBeNull();
         },
       ),
       { numRuns: 100 },
+    );
+  });
+
+  it('retries at most once, so a still-401 reply is returned as-is', async () => {
+    await fc.assert(
+      fc.asyncProperty(pathArb, async (path) => {
+        mockFetch.mockReset();
+
+        mockFetch
+          .mockResolvedValueOnce(jsonResponse({}, 401))
+          .mockResolvedValueOnce(jsonResponse({ user: USER }))
+          .mockResolvedValueOnce(jsonResponse({}, 401));
+
+        const response = await apiFetch(path);
+
+        expect(response.status).toBe(401);
+        expect(mockFetch).toHaveBeenCalledTimes(3);
+      }),
+      { numRuns: 50 },
+    );
+  });
+});
+
+describe('Property 6: Failed refresh sends the user to login', () => {
+  /**
+   * Validates: Requirements 4.3
+   *
+   * For any error status from the refresh endpoint, apiFetch SHALL redirect to
+   * `/login` and SHALL leave no token behind in web storage. Clearing the
+   * cookies themselves is the server's job, since they are httpOnly.
+   */
+
+  let mockFetch: ReturnType<typeof vi.fn>;
+  let locationMock: { href: string; pathname: string };
+
+  beforeEach(() => {
+    mockFetch = vi.fn();
+    vi.stubGlobal('fetch', mockFetch);
+    locationMock = { href: '', pathname: '/test' };
+    Object.defineProperty(window, 'location', {
+      value: locationMock,
+      writable: true,
+      configurable: true,
+    });
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('redirects to /login for any refresh error status', async () => {
+    const errorStatusArb = fc.integer({ min: 400, max: 599 });
+
+    await fc.assert(
+      fc.asyncProperty(
+        pathArb,
+        errorStatusArb,
+        async (path, errorStatus) => {
+          mockFetch.mockReset();
+          locationMock.href = '';
+          localStorage.clear();
+          sessionStorage.clear();
+
+          mockFetch
+            .mockResolvedValueOnce(jsonResponse({}, 401))
+            .mockResolvedValueOnce(jsonResponse({}, errorStatus));
+
+          await apiFetch(path);
+
+          expect(locationMock.href).toBe('/login');
+          expect(localStorage.length).toBe(0);
+        },
+      ),
+      { numRuns: 100 },
+    );
+  });
+
+  it('remembers the current path so login can return the user there', async () => {
+    await fc.assert(
+      fc.asyncProperty(pathArb, async (path) => {
+        mockFetch.mockReset();
+        sessionStorage.clear();
+        locationMock.pathname = path;
+
+        mockFetch
+          .mockResolvedValueOnce(jsonResponse({}, 401))
+          .mockResolvedValueOnce(jsonResponse({}, 401));
+
+        await apiFetch(path);
+
+        expect(sessionStorage.getItem('redirect_after_login')).toBe(path);
+      }),
+      { numRuns: 50 },
+    );
+  });
+});
+
+describe('Property 20: Logout revokes the session server-side', () => {
+  /**
+   * Validates: Requirements 14.5
+   *
+   * Signing out SHALL always POST to `/auth/logout` so the refresh token is
+   * deleted from Redis and both cookies are cleared, and SHALL resolve even
+   * when that request fails, so the user is never trapped in a session.
+   */
+
+  let mockFetch: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    mockFetch = vi.fn();
+    vi.stubGlobal('fetch', mockFetch);
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('always posts to /auth/logout with credentials, for any server reply', async () => {
+    const statusArb = fc.constantFrom(200, 204, 400, 401, 500);
+
+    await fc.assert(
+      fc.asyncProperty(statusArb, async (status) => {
+        mockFetch.mockReset();
+        mockFetch.mockResolvedValue(
+          status === 204
+            ? new Response(null, { status })
+            : jsonResponse({}, status),
+        );
+
+        await endSession();
+
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        const [url, init] = mockFetch.mock.calls[0];
+        expect(url).toContain('/auth/logout');
+        expect(init.method).toBe('POST');
+        expect(init.credentials).toBe('include');
+        expect(localStorage.length).toBe(0);
+      }),
+      { numRuns: 50 },
+    );
+  });
+
+  it('resolves even when the logout request throws', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.string({ minLength: 1, maxLength: 20 }), async (msg) => {
+        mockFetch.mockReset();
+        mockFetch.mockRejectedValue(new Error(msg));
+
+        await expect(endSession()).resolves.toBeUndefined();
+      }),
+      { numRuns: 50 },
     );
   });
 });

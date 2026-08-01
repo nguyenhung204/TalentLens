@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { RedisModule } from './common/redis/redis.module';
 import { HealthModule } from './health/health.module';
 import { AuthModule } from './auth/auth.module';
 import { UserModule } from './users/user.module';
@@ -24,10 +25,12 @@ import { InvitesModule } from './invites/invites.module';
 import { ConsentsModule } from './consents/consents.module';
 import { MediaModule } from './media/media.module';
 import { RetentionModule } from './retention/retention.module';
+import { ReportsModule } from './reports/report.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    RedisModule,
     KafkaModule,
     HealthModule,
     AuthModule,
@@ -50,6 +53,7 @@ import { RetentionModule } from './retention/retention.module';
     ConsentsModule,
     MediaModule,
     RetentionModule,
+    ReportsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -1,9 +1,11 @@
 import { UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
-import * as crypto from 'crypto';
+import * as pg from 'pg';
 import { AuthService } from './auth.service';
 import { JwtService } from './jwt.service';
+import { RefreshTokenStore } from './refresh-token.store';
+import { FakeRedis } from './__tests__/fake-redis';
 
 // Mock pg module
 jest.mock('pg', () => {
@@ -19,15 +21,35 @@ jest.mock('pg', () => {
   };
 });
 
+/** Handle on the mocked pg module's shared query spy. */
+const pgMock = pg as unknown as { __mockQuery: jest.Mock };
+
+const USER_ID = '550e8400-e29b-41d4-a716-446655440000';
+
 describe('AuthService', () => {
   let authService: AuthService;
   let jwtService: JwtService;
   let configService: ConfigService;
+  let refreshTokenStore: RefreshTokenStore;
+  let redis: FakeRedis;
   let mockQuery: jest.Mock;
 
+  /** Queues the users-table row returned by the login lookup. */
+  function mockUserRow(overrides: Record<string, unknown> = {}) {
+    mockQuery.mockResolvedValueOnce({
+      rows: [
+        {
+          id: USER_ID,
+          email: 'test@example.com',
+          roles: ['candidate'],
+          ...overrides,
+        },
+      ],
+    });
+  }
+
   beforeEach(() => {
-    const pg = require('pg');
-    mockQuery = pg.__mockQuery;
+    mockQuery = pgMock.__mockQuery;
     mockQuery.mockReset();
 
     configService = new ConfigService({
@@ -39,36 +61,57 @@ describe('AuthService', () => {
       JWT_REFRESH_EXPIRY_DAYS: 7,
     });
 
+    redis = new FakeRedis();
     jwtService = new JwtService(configService);
-    authService = new AuthService(configService, jwtService);
+    refreshTokenStore = new RefreshTokenStore(redis.asRedis(), configService);
+    authService = new AuthService(configService, jwtService, refreshTokenStore);
   });
 
   describe('login', () => {
-    it('should return access and refresh tokens for valid credentials', async () => {
+    it('returns access and refresh tokens for valid credentials', async () => {
       const passwordHash = await bcrypt.hash('password123', 10);
-      mockQuery.mockResolvedValueOnce({
-        rows: [
-          {
-            id: '550e8400-e29b-41d4-a716-446655440000',
-            email: 'test@example.com',
-            password_hash: passwordHash,
-            roles: ['candidate'],
-          },
-        ],
-      });
-
-      // Mock the INSERT for refresh token
-      mockQuery.mockResolvedValueOnce({ rows: [] });
+      mockUserRow({ password_hash: passwordHash });
 
       const result = await authService.login('test@example.com', 'password123');
 
-      expect(result.accessToken).toBeDefined();
-      expect(result.refreshToken).toBeDefined();
-      expect(result.accessToken.split('.')).toHaveLength(3);
-      expect(result.refreshToken.length).toBeGreaterThan(0);
+      expect(result.tokens.accessToken.split('.')).toHaveLength(3);
+      expect(result.tokens.refreshToken).toMatch(/^[0-9a-f]{128}$/);
     });
 
-    it('should throw UnauthorizedException for non-existent user', async () => {
+    it('returns the user projection without any secrets', async () => {
+      const passwordHash = await bcrypt.hash('password123', 10);
+      mockUserRow({ password_hash: passwordHash });
+
+      const { user } = await authService.login(
+        'test@example.com',
+        'password123',
+      );
+
+      expect(user).toEqual({
+        id: USER_ID,
+        email: 'test@example.com',
+        roles: ['candidate'],
+      });
+      expect(user).not.toHaveProperty('password_hash');
+    });
+
+    it('stores the refresh token in Redis, not in PostgreSQL', async () => {
+      const passwordHash = await bcrypt.hash('password123', 10);
+      mockUserRow({ password_hash: passwordHash });
+
+      await authService.login('test@example.com', 'password123');
+
+      expect(redis.size).toBe(1);
+      expect(redis.keys()[0]).toMatch(/^refresh_token:[0-9a-f]{64}$/);
+      // One SELECT for the user, and nothing else — no token INSERT.
+      expect(mockQuery).toHaveBeenCalledTimes(1);
+      const statements = (mockQuery.mock.calls as [string][])
+        .map(([sql]) => sql)
+        .join(' ');
+      expect(statements).not.toMatch(/refresh_tokens/i);
+    });
+
+    it('throws UnauthorizedException for a non-existent user', async () => {
       mockQuery.mockResolvedValueOnce({ rows: [] });
 
       await expect(
@@ -76,158 +119,251 @@ describe('AuthService', () => {
       ).rejects.toThrow(UnauthorizedException);
     });
 
-    it('should throw UnauthorizedException for wrong password', async () => {
+    it('issues no refresh token when credentials are rejected', async () => {
+      mockQuery.mockResolvedValueOnce({ rows: [] });
+
+      await expect(
+        authService.login('nonexistent@example.com', 'password123'),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(redis.size).toBe(0);
+    });
+
+    it('throws UnauthorizedException for a wrong password', async () => {
       const passwordHash = await bcrypt.hash('correctPassword', 10);
-      mockQuery.mockResolvedValueOnce({
-        rows: [
-          {
-            id: '550e8400-e29b-41d4-a716-446655440000',
-            email: 'test@example.com',
-            password_hash: passwordHash,
-            roles: ['candidate'],
-          },
-        ],
-      });
+      mockUserRow({ password_hash: passwordHash });
 
       await expect(
         authService.login('test@example.com', 'wrongPassword'),
       ).rejects.toThrow(UnauthorizedException);
+      expect(redis.size).toBe(0);
     });
 
-    it('should include user roles in the access token', async () => {
+    it('includes user roles in the access token', async () => {
       const passwordHash = await bcrypt.hash('password123', 10);
-      mockQuery.mockResolvedValueOnce({
-        rows: [
-          {
-            id: '550e8400-e29b-41d4-a716-446655440000',
-            email: 'admin@example.com',
-            password_hash: passwordHash,
-            roles: ['admin', 'recruiter'],
-          },
-        ],
+      mockUserRow({
+        email: 'admin@example.com',
+        password_hash: passwordHash,
+        roles: ['admin', 'recruiter'],
       });
-      mockQuery.mockResolvedValueOnce({ rows: [] });
 
-      const result = await authService.login('admin@example.com', 'password123');
+      const result = await authService.login(
+        'admin@example.com',
+        'password123',
+      );
 
-      const payload = jwtService.verify(result.accessToken);
+      const payload = jwtService.verify(result.tokens.accessToken);
       expect(payload).not.toBeNull();
       expect(payload!.roles).toEqual(['admin', 'recruiter']);
-      expect(payload!.sub).toBe('550e8400-e29b-41d4-a716-446655440000');
+      expect(payload!.sub).toBe(USER_ID);
       expect(payload!.email).toBe('admin@example.com');
+    });
+
+    it('gives concurrent logins independent refresh tokens', async () => {
+      const passwordHash = await bcrypt.hash('password123', 10);
+      mockUserRow({ password_hash: passwordHash });
+      mockUserRow({ password_hash: passwordHash });
+
+      const [first, second] = await Promise.all([
+        authService.login('test@example.com', 'password123'),
+        authService.login('test@example.com', 'password123'),
+      ]);
+
+      expect(first.tokens.refreshToken).not.toBe(second.tokens.refreshToken);
+      expect(redis.size).toBe(2);
     });
   });
 
   describe('refreshAccessToken', () => {
-    it('should issue new tokens for valid, unexpired refresh token', async () => {
-      const refreshToken = crypto.randomBytes(64).toString('hex');
-      const tokenHash = crypto
-        .createHash('sha256')
-        .update(refreshToken)
-        .digest('hex');
-
-      const expiresAt = new Date();
-      expiresAt.setDate(expiresAt.getDate() + 7);
-
-      // Query for stored refresh token
-      mockQuery.mockResolvedValueOnce({
-        rows: [
-          {
-            id: 'token-id-123',
-            user_id: '550e8400-e29b-41d4-a716-446655440000',
-            expires_at: expiresAt.toISOString(),
-          },
-        ],
-      });
-
-      // Query for user data
-      mockQuery.mockResolvedValueOnce({
-        rows: [
-          {
-            id: '550e8400-e29b-41d4-a716-446655440000',
-            email: 'test@example.com',
-            roles: ['candidate'],
-          },
-        ],
-      });
-
-      // DELETE old refresh token
-      mockQuery.mockResolvedValueOnce({ rows: [] });
-
-      // INSERT new refresh token
-      mockQuery.mockResolvedValueOnce({ rows: [] });
+    it('issues a new pair for a valid refresh token', async () => {
+      const refreshToken = await refreshTokenStore.issue(USER_ID);
+      mockUserRow();
 
       const result = await authService.refreshAccessToken(refreshToken);
 
-      expect(result.accessToken).toBeDefined();
-      expect(result.refreshToken).toBeDefined();
-      expect(result.accessToken.split('.')).toHaveLength(3);
+      expect(result.tokens.accessToken.split('.')).toHaveLength(3);
+      expect(result.tokens.refreshToken).toMatch(/^[0-9a-f]{128}$/);
+      expect(result.user.id).toBe(USER_ID);
     });
 
-    it('should throw UnauthorizedException for invalid refresh token', async () => {
-      mockQuery.mockResolvedValueOnce({ rows: [] });
+    it('rotates the token: the old one stops working', async () => {
+      const oldToken = await refreshTokenStore.issue(USER_ID);
+      mockUserRow();
 
+      const { tokens } = await authService.refreshAccessToken(oldToken);
+
+      expect(tokens.refreshToken).not.toBe(oldToken);
+      await expect(authService.refreshAccessToken(oldToken)).rejects.toThrow(
+        UnauthorizedException,
+      );
+    });
+
+    it('leaves exactly one live token in Redis after rotation', async () => {
+      const oldToken = await refreshTokenStore.issue(USER_ID);
+      mockUserRow();
+
+      await authService.refreshAccessToken(oldToken);
+
+      expect(redis.size).toBe(1);
+    });
+
+    it('lets the new token be used for the next rotation', async () => {
+      const first = await refreshTokenStore.issue(USER_ID);
+      mockUserRow();
+      const second = (await authService.refreshAccessToken(first)).tokens
+        .refreshToken;
+      mockUserRow();
+
+      const third = (await authService.refreshAccessToken(second)).tokens
+        .refreshToken;
+
+      expect(third).not.toBe(second);
+      expect(redis.size).toBe(1);
+    });
+
+    it('rejects a replayed token even when requests race', async () => {
+      const token = await refreshTokenStore.issue(USER_ID);
+      mockUserRow();
+      mockUserRow();
+
+      const results = await Promise.allSettled([
+        authService.refreshAccessToken(token),
+        authService.refreshAccessToken(token),
+      ]);
+
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1);
+    });
+
+    it('throws UnauthorizedException for an unknown refresh token', async () => {
       await expect(
         authService.refreshAccessToken('invalid-token'),
       ).rejects.toThrow(UnauthorizedException);
     });
 
-    it('should throw UnauthorizedException for expired refresh token', async () => {
-      const refreshToken = crypto.randomBytes(64).toString('hex');
+    it('throws UnauthorizedException for an empty refresh token', async () => {
+      await expect(authService.refreshAccessToken('')).rejects.toThrow(
+        UnauthorizedException,
+      );
+    });
 
-      const expiresAt = new Date();
-      expiresAt.setDate(expiresAt.getDate() - 1); // expired yesterday
+    it('never touches the database for an invalid token', async () => {
+      await expect(
+        authService.refreshAccessToken('invalid-token'),
+      ).rejects.toThrow(UnauthorizedException);
 
-      mockQuery.mockResolvedValueOnce({
-        rows: [
-          {
-            id: 'token-id-123',
-            user_id: '550e8400-e29b-41d4-a716-446655440000',
-            expires_at: expiresAt.toISOString(),
-          },
-        ],
-      });
+      expect(mockQuery).not.toHaveBeenCalled();
+    });
 
-      // DELETE expired token
+    it('throws UnauthorizedException for a token past its Redis TTL', async () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+      try {
+        const token = await refreshTokenStore.issue(USER_ID);
+
+        jest.advanceTimersByTime(8 * 86_400 * 1000);
+
+        await expect(authService.refreshAccessToken(token)).rejects.toThrow(
+          UnauthorizedException,
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('throws UnauthorizedException when the user no longer exists', async () => {
+      const token = await refreshTokenStore.issue('deleted-user');
       mockQuery.mockResolvedValueOnce({ rows: [] });
 
+      await expect(authService.refreshAccessToken(token)).rejects.toThrow(
+        UnauthorizedException,
+      );
+    });
+
+    it('picks up role changes made since the token was issued', async () => {
+      const token = await refreshTokenStore.issue(USER_ID);
+      mockUserRow({ roles: ['candidate', 'recruiter'] });
+
+      const { tokens } = await authService.refreshAccessToken(token);
+
+      expect(jwtService.verify(tokens.accessToken)!.roles).toEqual([
+        'candidate',
+        'recruiter',
+      ]);
+    });
+  });
+
+  describe('logout', () => {
+    it('revokes the refresh token', async () => {
+      const token = await refreshTokenStore.issue(USER_ID);
+
+      await authService.logout(token);
+
+      expect(redis.size).toBe(0);
+      await expect(authService.refreshAccessToken(token)).rejects.toThrow(
+        UnauthorizedException,
+      );
+    });
+
+    it('is a no-op when no token is presented', async () => {
+      await expect(authService.logout(null)).resolves.toBeUndefined();
+    });
+
+    it('does not throw for an already revoked token', async () => {
+      const token = await refreshTokenStore.issue(USER_ID);
+
+      await authService.logout(token);
+
+      await expect(authService.logout(token)).resolves.toBeUndefined();
+    });
+
+    it('leaves the sessions on other devices signed in', async () => {
+      const phone = await refreshTokenStore.issue(USER_ID);
+      const laptop = await refreshTokenStore.issue(USER_ID);
+      mockUserRow();
+
+      await authService.logout(phone);
+
       await expect(
-        authService.refreshAccessToken(refreshToken),
-      ).rejects.toThrow(UnauthorizedException);
+        authService.refreshAccessToken(laptop),
+      ).resolves.toBeDefined();
+    });
+  });
+
+  describe('refreshTtlSeconds', () => {
+    it('mirrors the Redis TTL so the cookie cannot outlive the token', () => {
+      expect(authService.refreshTtlSeconds).toBe(refreshTokenStore.ttl);
+      expect(authService.refreshTtlSeconds).toBe(7 * 86_400);
     });
   });
 
   describe('validateToken', () => {
-    it('should return payload for a valid token', async () => {
+    it('returns the payload for a valid token', async () => {
       const passwordHash = await bcrypt.hash('password123', 10);
-      mockQuery.mockResolvedValueOnce({
-        rows: [
-          {
-            id: '550e8400-e29b-41d4-a716-446655440000',
-            email: 'test@example.com',
-            password_hash: passwordHash,
-            roles: ['candidate'],
-          },
-        ],
-      });
-      mockQuery.mockResolvedValueOnce({ rows: [] });
+      mockUserRow({ password_hash: passwordHash });
 
-      const tokens = await authService.login('test@example.com', 'password123');
+      const { tokens } = await authService.login(
+        'test@example.com',
+        'password123',
+      );
       const payload = authService.validateToken(tokens.accessToken);
 
       expect(payload).not.toBeNull();
-      expect(payload!.sub).toBe('550e8400-e29b-41d4-a716-446655440000');
+      expect(payload!.sub).toBe(USER_ID);
       expect(payload!.email).toBe('test@example.com');
     });
 
-    it('should return null for an invalid token', () => {
-      const result = authService.validateToken('invalid.token.string');
-      expect(result).toBeNull();
+    it('returns null for an invalid token', () => {
+      expect(authService.validateToken('invalid.token.string')).toBeNull();
     });
 
-    it('should return null for a malformed token', () => {
-      const result = authService.validateToken('not-a-jwt');
-      expect(result).toBeNull();
+    it('returns null for a malformed token', () => {
+      expect(authService.validateToken('not-a-jwt')).toBeNull();
+    });
+
+    it('returns null for a refresh token (it is not a JWT)', async () => {
+      const refreshToken = await refreshTokenStore.issue(USER_ID);
+
+      expect(authService.validateToken(refreshToken)).toBeNull();
     });
   });
 });

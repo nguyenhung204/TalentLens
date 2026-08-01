@@ -6,15 +6,30 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
-import * as crypto from 'crypto';
 import { Pool } from 'pg';
-import {
-  assertCorporateEmail,
-  slugifyOrganization,
-} from './corporate-email';
+import { assertCorporateEmail, slugifyOrganization } from './corporate-email';
 import { RegisterDto } from './dto/register.dto';
-import { JwtPayload, AuthTokens } from './interfaces/index';
+import {
+  AuthResult,
+  AuthTokens,
+  AuthUser,
+  JwtPayload,
+} from './interfaces/index';
 import { JwtService } from './jwt.service';
+import { RefreshTokenStore } from './refresh-token.store';
+
+/** Shape of the `users` columns selected by this service. */
+interface UserRow {
+  id: string;
+  email: string;
+  roles: string[];
+}
+
+type CredentialsRow = UserRow & { password_hash: string };
+
+interface IdRow {
+  id: string;
+}
 
 @Injectable()
 export class AuthService {
@@ -23,6 +38,7 @@ export class AuthService {
   constructor(
     private readonly configService: ConfigService,
     private readonly jwtService: JwtService,
+    private readonly refreshTokenStore: RefreshTokenStore,
   ) {
     this.pool = new Pool({
       host: this.configService.get<string>('DB_HOST', 'localhost'),
@@ -33,10 +49,10 @@ export class AuthService {
     });
   }
 
-  async register(dto: RegisterDto): Promise<AuthTokens> {
+  async register(dto: RegisterDto): Promise<AuthResult> {
     const email = dto.email.trim().toLowerCase();
 
-    const existingUser = await this.pool.query(
+    const existingUser = await this.pool.query<IdRow>(
       'SELECT id FROM users WHERE email = $1',
       [email],
     );
@@ -64,7 +80,7 @@ export class AuthService {
               : 'Invalid corporate email address',
           );
         }
-        const userResult = await client.query(
+        const userResult = await client.query<UserRow>(
           `INSERT INTO users (email, password_hash, roles)
            VALUES ($1, $2, $3)
            RETURNING id, email, roles`,
@@ -77,7 +93,7 @@ export class AuthService {
           [user.id, dto.full_name.trim()],
         );
 
-        const orgResult = await client.query(
+        const orgResult = await client.query<IdRow>(
           `INSERT INTO organizations (name, slug, email_domain)
            VALUES ($1, $2, $3)
            RETURNING id`,
@@ -95,10 +111,10 @@ export class AuthService {
         );
 
         await client.query('COMMIT');
-        return this.issueTokens(user);
+        return this.issueSession(user);
       }
 
-      const userResult = await client.query(
+      const userResult = await client.query<UserRow>(
         `INSERT INTO users (email, password_hash, roles)
          VALUES ($1, $2, $3)
          RETURNING id, email, roles`,
@@ -112,11 +128,13 @@ export class AuthService {
       );
 
       await client.query('COMMIT');
-      return this.issueTokens(user);
+      return this.issueSession(user);
     } catch (error) {
       await client.query('ROLLBACK');
       if ((error as { code?: string }).code === '23505') {
-        throw new ConflictException('Email or organization slug already in use');
+        throw new ConflictException(
+          'Email or organization slug already in use',
+        );
       }
       throw error;
     } finally {
@@ -124,8 +142,8 @@ export class AuthService {
     }
   }
 
-  async login(email: string, password: string): Promise<AuthTokens> {
-    const result = await this.pool.query(
+  async login(email: string, password: string): Promise<AuthResult> {
+    const result = await this.pool.query<CredentialsRow>(
       'SELECT id, email, password_hash, roles FROM users WHERE email = $1',
       [email.toLowerCase()],
     );
@@ -141,86 +159,62 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    return this.issueTokens(user);
+    return this.issueSession(user);
   }
 
-  async refreshAccessToken(refreshToken: string): Promise<AuthTokens> {
-    const tokenHash = this.hashToken(refreshToken);
+  /**
+   * Rotates a refresh token: the presented token is consumed atomically in
+   * Redis and a brand-new pair is issued, so every token works exactly once.
+   */
+  async refreshAccessToken(refreshToken: string): Promise<AuthResult> {
+    const userId = await this.refreshTokenStore.consume(refreshToken);
 
-    const result = await this.pool.query(
-      'SELECT id, user_id, expires_at FROM refresh_tokens WHERE token_hash = $1',
-      [tokenHash],
-    );
-
-    if (result.rows.length === 0) {
-      throw new UnauthorizedException('Invalid refresh token');
+    if (!userId) {
+      throw new UnauthorizedException('Invalid or expired refresh token');
     }
 
-    const storedToken = result.rows[0];
-
-    if (new Date(storedToken.expires_at) < new Date()) {
-      await this.pool.query('DELETE FROM refresh_tokens WHERE id = $1', [
-        storedToken.id,
-      ]);
-      throw new UnauthorizedException('Refresh token expired');
-    }
-
-    const userResult = await this.pool.query(
+    const userResult = await this.pool.query<UserRow>(
       'SELECT id, email, roles FROM users WHERE id = $1',
-      [storedToken.user_id],
+      [userId],
     );
 
     if (userResult.rows.length === 0) {
       throw new UnauthorizedException('User not found');
     }
 
-    await this.pool.query('DELETE FROM refresh_tokens WHERE id = $1', [
-      storedToken.id,
-    ]);
+    return this.issueSession(userResult.rows[0]);
+  }
 
-    return this.issueTokens(userResult.rows[0]);
+  /** Revokes the presented refresh token. Idempotent by design. */
+  async logout(refreshToken: string | null): Promise<void> {
+    if (refreshToken) {
+      await this.refreshTokenStore.revoke(refreshToken);
+    }
   }
 
   validateToken(token: string): JwtPayload | null {
     return this.jwtService.verify(token);
   }
 
-  private async issueTokens(user: {
-    id: string;
-    email: string;
-    roles: string[];
-  }): Promise<AuthTokens> {
+  /** Seconds until the refresh cookie should expire. */
+  get refreshTtlSeconds(): number {
+    return this.refreshTokenStore.ttl;
+  }
+
+  private async issueSession(user: AuthUser): Promise<AuthResult> {
     const payload: JwtPayload = {
       sub: user.id,
       email: user.email,
       roles: user.roles,
     };
-    const accessToken = this.jwtService.sign(payload);
-    const refreshToken = await this.createRefreshToken(user.id);
-    return { accessToken, refreshToken };
-  }
-
-  private async createRefreshToken(userId: string): Promise<string> {
-    const refreshToken = crypto.randomBytes(64).toString('hex');
-    const tokenHash = this.hashToken(refreshToken);
-
-    const refreshExpiryDays = this.configService.get<number>(
-      'JWT_REFRESH_EXPIRY_DAYS',
-      7,
-    );
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + refreshExpiryDays);
-
-    await this.pool.query(
-      'INSERT INTO refresh_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)',
-      [userId, tokenHash, expiresAt],
-    );
-
-    return refreshToken;
-  }
-
-  private hashToken(token: string): string {
-    return crypto.createHash('sha256').update(token).digest('hex');
+    const tokens: AuthTokens = {
+      accessToken: this.jwtService.sign(payload),
+      refreshToken: await this.refreshTokenStore.issue(user.id),
+    };
+    return {
+      tokens,
+      user: { id: user.id, email: user.email, roles: user.roles },
+    };
   }
 
   async onModuleDestroy() {

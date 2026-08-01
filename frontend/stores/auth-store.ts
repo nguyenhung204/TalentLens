@@ -1,10 +1,9 @@
 import { create } from 'zustand';
 import {
   apiFetch,
-  setToken,
-  setRefreshToken,
-  getToken,
-  clearTokens,
+  endSession,
+  fetchSession,
+  type SessionUser,
 } from '@/lib/api-client';
 
 export interface AuthUser {
@@ -28,44 +27,26 @@ export interface AuthStore {
   login: (email: string, password: string) => Promise<void>;
   register: (payload: RegisterPayload) => Promise<void>;
   forgotPassword: (email: string) => Promise<void>;
-  logout: () => void;
-  restoreSession: () => void;
+  logout: () => Promise<void>;
+  restoreSession: () => Promise<boolean>;
+}
+
+function toAuthUser(user: SessionUser): AuthUser {
+  return { email: user.email, roles: user.roles };
+}
+
+async function errorMessage(
+  response: Response,
+  fallback: string,
+): Promise<string> {
+  const body = await response.json().catch(() => ({}));
+  return body.message || `${fallback} (${response.status})`;
 }
 
 /**
- * Decode the payload of a JWT token (base64url-encoded middle segment).
- * Returns the parsed JSON payload or null if decoding fails.
+ * The session lives in httpOnly cookies, so the store holds only the user
+ * profile the API hands back. There is no token in JavaScript to inspect.
  */
-function decodeJwtPayload(token: string): { email?: string; roles?: string[] } | null {
-  try {
-    const parts = token.split('.');
-    if (parts.length !== 3) return null;
-
-    // base64url → base64
-    let base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    // Pad if necessary
-    const pad = base64.length % 4;
-    if (pad) {
-      base64 += '='.repeat(4 - pad);
-    }
-
-    const jsonStr = atob(base64);
-    return JSON.parse(jsonStr);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Check whether a JWT token is expired by inspecting the `exp` claim.
- */
-function isTokenExpired(token: string): boolean {
-  const payload = decodeJwtPayload(token) as { exp?: number } | null;
-  if (!payload || typeof payload.exp !== 'number') return true;
-  // Compare against current time (seconds)
-  return payload.exp * 1000 < Date.now();
-}
-
 export const useAuthStore = create<AuthStore>((set) => ({
   isAuthenticated: false,
   isLoading: false,
@@ -81,23 +62,15 @@ export const useAuthStore = create<AuthStore>((set) => ({
       });
 
       if (!response.ok) {
-        const body = await response.json().catch(() => ({}));
-        throw new Error(body.message || `Login failed (${response.status})`);
+        throw new Error(await errorMessage(response, 'Login failed'));
       }
 
-      const data = await response.json();
-      const { accessToken, refreshToken } = data;
-
-      setToken(accessToken);
-      setRefreshToken(refreshToken);
-
-      const payload = decodeJwtPayload(accessToken);
-      const user: AuthUser = {
-        email: payload?.email ?? email,
-        roles: payload?.roles ?? [],
-      };
-
-      set({ isAuthenticated: true, user, isLoading: false });
+      const { user } = await response.json();
+      set({
+        isAuthenticated: true,
+        user: toAuthUser(user),
+        isLoading: false,
+      });
     } catch (error) {
       set({ isLoading: false });
       throw error;
@@ -114,8 +87,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
       });
 
       if (!response.ok) {
-        const body = await response.json().catch(() => ({}));
-        throw new Error(body.message || `Registration failed (${response.status})`);
+        throw new Error(await errorMessage(response, 'Registration failed'));
       }
 
       set({ isLoading: false });
@@ -135,8 +107,9 @@ export const useAuthStore = create<AuthStore>((set) => ({
       });
 
       if (!response.ok) {
-        const body = await response.json().catch(() => ({}));
-        throw new Error(body.message || `Password recovery failed (${response.status})`);
+        throw new Error(
+          await errorMessage(response, 'Password recovery failed'),
+        );
       }
 
       set({ isLoading: false });
@@ -146,37 +119,23 @@ export const useAuthStore = create<AuthStore>((set) => ({
     }
   },
 
-  logout: () => {
-    clearTokens();
+  logout: async () => {
+    await endSession();
     set({ isAuthenticated: false, user: null });
     if (typeof window !== 'undefined') {
       window.location.href = '/login';
     }
   },
 
-  restoreSession: () => {
-    const token = getToken();
-    if (!token) {
-      set({ isAuthenticated: false, user: null });
-      return;
-    }
-
-    if (isTokenExpired(token)) {
-      set({ isAuthenticated: false, user: null });
-      return;
-    }
-
-    const payload = decodeJwtPayload(token);
-    if (!payload) {
-      set({ isAuthenticated: false, user: null });
-      return;
-    }
-
-    const user: AuthUser = {
-      email: payload.email ?? '',
-      roles: payload.roles ?? [],
-    };
-
-    set({ isAuthenticated: true, user });
+  /** Asks the API who we are, since the cookie itself is unreadable here. */
+  restoreSession: async () => {
+    set({ isLoading: true });
+    const user = await fetchSession();
+    set({
+      isAuthenticated: user !== null,
+      user: user ? toAuthUser(user) : null,
+      isLoading: false,
+    });
+    return user !== null;
   },
 }));

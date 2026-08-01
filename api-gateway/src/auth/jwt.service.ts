@@ -110,6 +110,11 @@ export class JwtService {
     return this.publicKey;
   }
 
+  /** Lifetime of a freshly signed access token — used for the cookie max-age. */
+  get accessTtlSeconds(): number {
+    return this.accessExpirySeconds;
+  }
+
   private base64UrlEncode(str: string): string {
     return Buffer.from(str, 'utf8').toString('base64url');
   }

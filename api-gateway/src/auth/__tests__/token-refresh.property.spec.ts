@@ -1,8 +1,11 @@
 import * as crypto from 'crypto';
 import * as fc from 'fast-check';
 import { ConfigService } from '@nestjs/config';
+import * as pg from 'pg';
 import { AuthService } from '../auth.service';
 import { JwtService } from '../jwt.service';
+import { RefreshTokenStore } from '../refresh-token.store';
+import { FakeRedis } from './fake-redis';
 
 // Mock pg module at the top level so AuthService uses the mock Pool
 jest.mock('pg', () => {
@@ -18,172 +21,270 @@ jest.mock('pg', () => {
   };
 });
 
+/** Handle on the mocked pg module's shared query spy. */
+const pgMock = pg as unknown as { __mockQuery: jest.Mock };
+
 /**
  * Property 4: Token Refresh Validity
  *
- * For any refresh token request, a new access token SHALL be issued if and only if
- * the provided refresh token is both valid (matches stored hash) and unexpired.
- * Expired or invalid refresh tokens SHALL always be rejected.
+ * For any refresh token request, a new access token SHALL be issued if and only
+ * if the provided refresh token was issued by us, has not been redeemed before,
+ * and has not passed its TTL. Anything else SHALL always be rejected.
+ *
+ * Since refresh tokens moved to Redis, these properties are checked against the
+ * real RefreshTokenStore over an in-memory Redis rather than against a
+ * re-implementation of the lookup logic.
  *
  * **Validates: Requirements 1.6**
  */
 
-// Helper: replicate the hashing logic used in AuthService
-function hashToken(token: string): string {
-  return crypto.createHash('sha256').update(token).digest('hex');
+const DAY_SECONDS = 86_400;
+const TTL_SECONDS = 7 * DAY_SECONDS;
+
+/** Mirrors the store's key derivation, to assert tokens are never stored raw. */
+function keyFor(token: string): string {
+  return `refresh_token:${crypto
+    .createHash('sha256')
+    .update(token)
+    .digest('hex')}`;
 }
 
-// Helper: determine if a token should be accepted based on hash match + expiry
-function shouldAcceptRefreshToken(
-  providedToken: string,
-  storedHash: string,
-  expiresAt: Date,
-  now: Date,
-): boolean {
-  const providedHash = hashToken(providedToken);
-  const hashMatches = providedHash === storedHash;
-  const isUnexpired = expiresAt > now;
-  return hashMatches && isUnexpired;
-}
+// A refresh token as the implementation produces them: 64 random bytes as hex.
+const refreshTokenArb = fc
+  .uint8Array({ minLength: 64, maxLength: 64 })
+  .map((bytes) => Buffer.from(bytes).toString('hex'));
 
-// Custom Arbitrary: generate a valid refresh token (64-byte hex string, like the real implementation)
-const refreshTokenArb = fc.uint8Array({ minLength: 64, maxLength: 64 }).map(
-  (bytes) => Buffer.from(bytes).toString('hex'),
-);
-
-// Custom Arbitrary: generate arbitrary token strings (could be anything)
+// Arbitrary strings an attacker might present as a refresh token.
 const arbitraryTokenStringArb = fc.oneof(
   refreshTokenArb,
   fc.string({ minLength: 1, maxLength: 256 }),
   fc.stringMatching(/^[0-9a-f]{1,128}$/),
 );
 
-// Custom Arbitrary: generate dates in a reasonable range around "now"
-const dateAroundNowArb = fc.integer({ min: -365 * 24 * 3600, max: 365 * 24 * 3600 }).map(
-  (offsetSeconds) => {
-    const d = new Date();
-    d.setSeconds(d.getSeconds() + offsetSeconds);
-    return d;
-  },
-);
+const userIdArb = fc.uuid();
 
 describe('Property 4: Token Refresh Validity', () => {
-  describe('Token hashing determinism', () => {
-    it('hashing the same token always produces the same hash', () => {
-      fc.assert(
-        fc.property(refreshTokenArb, (token) => {
-          const hash1 = hashToken(token);
-          const hash2 = hashToken(token);
-          expect(hash1).toBe(hash2);
+  let redis: FakeRedis;
+  let store: RefreshTokenStore;
+  let configService: ConfigService;
+
+  beforeEach(() => {
+    configService = new ConfigService({ JWT_REFRESH_EXPIRY_DAYS: 7 });
+    redis = new FakeRedis();
+    store = new RefreshTokenStore(redis.asRedis(), configService);
+  });
+
+  describe('Storage confidentiality', () => {
+    it('an issued token is never stored in plaintext', async () => {
+      await fc.assert(
+        fc.asyncProperty(userIdArb, async (userId) => {
+          redis.clear();
+          const token = await store.issue(userId);
+
+          expect(redis.keys()).toEqual([keyFor(token)]);
+          expect(redis.peek(keyFor(token))).toBe(userId);
+          expect(JSON.stringify(redis.keys())).not.toContain(token);
         }),
         { numRuns: 200 },
       );
     });
 
-    it('different tokens produce different hashes (collision resistance)', () => {
+    it('the key derivation is deterministic for the same token', () => {
       fc.assert(
-        fc.property(refreshTokenArb, refreshTokenArb, (token1, token2) => {
-          fc.pre(token1 !== token2);
-          const hash1 = hashToken(token1);
-          const hash2 = hashToken(token2);
-          expect(hash1).not.toBe(hash2);
+        fc.property(refreshTokenArb, (token) => {
+          expect(keyFor(token)).toBe(keyFor(token));
+        }),
+        { numRuns: 200 },
+      );
+    });
+
+    it('distinct tokens never collide on the same key', () => {
+      fc.assert(
+        fc.property(refreshTokenArb, refreshTokenArb, (a, b) => {
+          fc.pre(a !== b);
+          expect(keyFor(a)).not.toBe(keyFor(b));
         }),
         { numRuns: 200 },
       );
     });
   });
 
-  describe('Token acceptance logic', () => {
-    it('a valid token with matching hash and unexpired date SHALL be accepted', () => {
-      fc.assert(
-        fc.property(
-          refreshTokenArb,
-          fc.integer({ min: 1, max: 365 * 24 * 3600 }),
-          (token, futureOffsetSeconds) => {
-            const storedHash = hashToken(token);
-            const now = new Date();
-            const expiresAt = new Date(now.getTime() + futureOffsetSeconds * 1000);
+  describe('Store acceptance logic', () => {
+    it('an issued, unredeemed, unexpired token SHALL be accepted', async () => {
+      await fc.assert(
+        fc.asyncProperty(userIdArb, async (userId) => {
+          redis.clear();
+          const token = await store.issue(userId);
 
-            const accepted = shouldAcceptRefreshToken(token, storedHash, expiresAt, now);
-            expect(accepted).toBe(true);
-          },
-        ),
-        { numRuns: 500 },
-      );
-    });
-
-    it('a token with non-matching hash SHALL always be rejected regardless of expiry', () => {
-      fc.assert(
-        fc.property(
-          refreshTokenArb,
-          refreshTokenArb,
-          dateAroundNowArb,
-          (providedToken, differentToken, expiresAt) => {
-            fc.pre(providedToken !== differentToken);
-            const storedHash = hashToken(differentToken); // stored hash for a DIFFERENT token
-            const now = new Date();
-
-            const accepted = shouldAcceptRefreshToken(providedToken, storedHash, expiresAt, now);
-            expect(accepted).toBe(false);
-          },
-        ),
-        { numRuns: 500 },
-      );
-    });
-
-    it('an expired token SHALL always be rejected even if hash matches', () => {
-      fc.assert(
-        fc.property(
-          refreshTokenArb,
-          fc.integer({ min: 1, max: 365 * 24 * 3600 }),
-          (token, pastOffsetSeconds) => {
-            const storedHash = hashToken(token);
-            const now = new Date();
-            // expiresAt is in the past (expired)
-            const expiresAt = new Date(now.getTime() - pastOffsetSeconds * 1000);
-
-            const accepted = shouldAcceptRefreshToken(token, storedHash, expiresAt, now);
-            expect(accepted).toBe(false);
-          },
-        ),
-        { numRuns: 500 },
-      );
-    });
-
-    it('a token expiring exactly at "now" SHALL be rejected (strict inequality)', () => {
-      fc.assert(
-        fc.property(refreshTokenArb, (token) => {
-          const storedHash = hashToken(token);
-          const now = new Date();
-          const expiresAt = new Date(now.getTime()); // expires exactly now
-
-          const accepted = shouldAcceptRefreshToken(token, storedHash, expiresAt, now);
-          expect(accepted).toBe(false);
+          await expect(store.consume(token)).resolves.toBe(userId);
         }),
         { numRuns: 200 },
       );
     });
 
-    it('acceptance is an IFF condition: accepted iff hash matches AND unexpired', () => {
-      fc.assert(
-        fc.property(
+    it('a token that was never issued SHALL always be rejected', async () => {
+      await fc.assert(
+        fc.asyncProperty(
           arbitraryTokenStringArb,
-          refreshTokenArb,
-          dateAroundNowArb,
-          (providedToken, originalToken, expiresAt) => {
-            const storedHash = hashToken(originalToken);
-            const now = new Date();
+          userIdArb,
+          async (forged, userId) => {
+            redis.clear();
+            const genuine = await store.issue(userId);
+            fc.pre(forged !== genuine);
 
-            const providedHash = hashToken(providedToken);
-            const hashMatches = providedHash === storedHash;
-            const isUnexpired = expiresAt > now;
-            const expectedAcceptance = hashMatches && isUnexpired;
-
-            const actual = shouldAcceptRefreshToken(providedToken, storedHash, expiresAt, now);
-            expect(actual).toBe(expectedAcceptance);
+            await expect(store.consume(forged)).resolves.toBeNull();
           },
         ),
-        { numRuns: 1000 },
+        { numRuns: 300 },
+      );
+    });
+
+    it('a token SHALL be redeemable at most once, however many attempts', async () => {
+      await fc.assert(
+        fc.asyncProperty(
+          userIdArb,
+          fc.integer({ min: 2, max: 12 }),
+          async (userId, attempts) => {
+            redis.clear();
+            const token = await store.issue(userId);
+
+            const results = await Promise.all(
+              Array.from({ length: attempts }, () => store.consume(token)),
+            );
+
+            expect(results.filter((r) => r === userId)).toHaveLength(1);
+            expect(results.filter((r) => r === null)).toHaveLength(
+              attempts - 1,
+            );
+          },
+        ),
+        { numRuns: 100 },
+      );
+    });
+
+    it('a revoked token SHALL always be rejected', async () => {
+      await fc.assert(
+        fc.asyncProperty(userIdArb, async (userId) => {
+          redis.clear();
+          const token = await store.issue(userId);
+
+          await store.revoke(token);
+
+          await expect(store.consume(token)).resolves.toBeNull();
+        }),
+        { numRuns: 200 },
+      );
+    });
+
+    it('redemption SHALL return the issuing user, never another one', async () => {
+      await fc.assert(
+        fc.asyncProperty(
+          fc.uniqueArray(userIdArb, { minLength: 2, maxLength: 8 }),
+          async (userIds) => {
+            redis.clear();
+            const issued = await Promise.all(
+              userIds.map(async (userId) => ({
+                userId,
+                token: await store.issue(userId),
+              })),
+            );
+
+            for (const { userId, token } of issued) {
+              await expect(store.consume(token)).resolves.toBe(userId);
+            }
+          },
+        ),
+        { numRuns: 100 },
+      );
+    });
+  });
+
+  describe('TTL-based expiry', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('a token SHALL be accepted at any point before its TTL', async () => {
+      await fc.assert(
+        fc.asyncProperty(
+          userIdArb,
+          fc.integer({ min: 0, max: TTL_SECONDS - 1 }),
+          async (userId, elapsedSeconds) => {
+            redis.clear();
+            jest.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+            const token = await store.issue(userId);
+
+            jest.advanceTimersByTime(elapsedSeconds * 1000);
+
+            await expect(store.consume(token)).resolves.toBe(userId);
+          },
+        ),
+        { numRuns: 200 },
+      );
+    });
+
+    it('a token SHALL always be rejected once its TTL has passed', async () => {
+      await fc.assert(
+        fc.asyncProperty(
+          userIdArb,
+          fc.integer({ min: 0, max: 365 * DAY_SECONDS }),
+          async (userId, extraSeconds) => {
+            redis.clear();
+            jest.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+            const token = await store.issue(userId);
+
+            jest.advanceTimersByTime((TTL_SECONDS + extraSeconds) * 1000);
+
+            await expect(store.consume(token)).resolves.toBeNull();
+          },
+        ),
+        { numRuns: 200 },
+      );
+    });
+
+    it('acceptance is an IFF condition on issuance and TTL', async () => {
+      await fc.assert(
+        fc.asyncProperty(
+          userIdArb,
+          fc.integer({ min: 0, max: 30 * DAY_SECONDS }),
+          fc.boolean(),
+          async (userId, elapsedSeconds, presentGenuineToken) => {
+            redis.clear();
+            jest.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+            const genuine = await store.issue(userId);
+            const presented = presentGenuineToken
+              ? genuine
+              : crypto.randomBytes(64).toString('hex');
+
+            jest.advanceTimersByTime(elapsedSeconds * 1000);
+
+            const wasIssued = presented === genuine;
+            const withinTtl = elapsedSeconds < TTL_SECONDS;
+            const expected = wasIssued && withinTtl ? userId : null;
+
+            await expect(store.consume(presented)).resolves.toBe(expected);
+          },
+        ),
+        { numRuns: 400 },
+      );
+    });
+
+    it('the configured expiry window drives the TTL exactly', () => {
+      fc.assert(
+        fc.property(fc.integer({ min: 1, max: 365 }), (days) => {
+          const custom = new RefreshTokenStore(
+            new FakeRedis().asRedis(),
+            new ConfigService({ JWT_REFRESH_EXPIRY_DAYS: days }),
+          );
+
+          expect(custom.ttl).toBe(days * DAY_SECONDS);
+        }),
+        { numRuns: 100 },
       );
     });
   });
@@ -194,114 +295,156 @@ describe('Property 4: Token Refresh Validity', () => {
     let mockQuery: jest.Mock;
 
     beforeEach(() => {
-      const pg = require('pg');
-      mockQuery = pg.__mockQuery;
+      mockQuery = pgMock.__mockQuery;
       mockQuery.mockReset();
 
-      const configService = new ConfigService({
-        DB_HOST: 'localhost',
-        DB_PORT: 5432,
-        DB_NAME: 'interview_platform',
-        DB_USER: 'postgres',
-        DB_PASSWORD: 'postgres',
-        JWT_REFRESH_EXPIRY_DAYS: 7,
-      });
-
       jwtService = new JwtService(configService);
-      authService = new AuthService(configService, jwtService);
+      authService = new AuthService(configService, jwtService, store);
     });
 
-    it('valid + unexpired refresh tokens produce new access tokens', () => {
+    it('valid, unredeemed refresh tokens produce usable access tokens', () => {
       return fc.assert(
         fc.asyncProperty(
-          refreshTokenArb,
-          fc.integer({ min: 1, max: 30 }),
-          async (token, expiryDays) => {
-            const expiresAt = new Date();
-            expiresAt.setDate(expiresAt.getDate() + expiryDays);
-
-            // Mock: token found in DB and unexpired
+          userIdArb,
+          fc.emailAddress(),
+          fc.uniqueArray(fc.constantFrom('candidate', 'recruiter', 'admin'), {
+            minLength: 1,
+            maxLength: 3,
+          }),
+          async (userId, email, roles) => {
+            redis.clear();
             mockQuery.mockReset();
+            const token = await store.issue(userId);
             mockQuery.mockResolvedValueOnce({
-              rows: [{
-                id: 'token-id-1',
-                user_id: 'user-id-1',
-                expires_at: expiresAt.toISOString(),
-              }],
+              rows: [{ id: userId, email, roles }],
             });
-            // Mock: user exists
-            mockQuery.mockResolvedValueOnce({
-              rows: [{
-                id: 'user-id-1',
-                email: 'test@example.com',
-                roles: ['candidate'],
-              }],
-            });
-            // Mock: DELETE old token
-            mockQuery.mockResolvedValueOnce({ rows: [] });
-            // Mock: INSERT new token
-            mockQuery.mockResolvedValueOnce({ rows: [] });
 
             const result = await authService.refreshAccessToken(token);
 
-            expect(result.accessToken).toBeDefined();
-            expect(result.accessToken.split('.')).toHaveLength(3);
-            expect(result.refreshToken).toBeDefined();
-            expect(result.refreshToken.length).toBeGreaterThan(0);
+            expect(result.tokens.accessToken.split('.')).toHaveLength(3);
+            expect(result.tokens.refreshToken).toMatch(/^[0-9a-f]{128}$/);
+            expect(result.user).toEqual({ id: userId, email, roles });
 
-            // Verify the new access token is valid
-            const payload = jwtService.verify(result.accessToken);
+            const payload = jwtService.verify(result.tokens.accessToken);
             expect(payload).not.toBeNull();
-            expect(payload!.sub).toBe('user-id-1');
-            expect(payload!.email).toBe('test@example.com');
-            expect(payload!.roles).toEqual(['candidate']);
+            expect(payload!.sub).toBe(userId);
+            expect(payload!.email).toBe(email);
+            expect(payload!.roles).toEqual(roles);
           },
         ),
         { numRuns: 50 },
       );
     });
 
-    it('invalid refresh tokens (no hash match in DB) are always rejected', () => {
+    it('rotation invalidates the presented token every time', () => {
+      return fc.assert(
+        fc.asyncProperty(userIdArb, async (userId) => {
+          redis.clear();
+          mockQuery.mockReset();
+          const token = await store.issue(userId);
+          mockQuery.mockResolvedValue({
+            rows: [{ id: userId, email: 'a@b.co', roles: ['candidate'] }],
+          });
+
+          const { tokens } = await authService.refreshAccessToken(token);
+
+          expect(tokens.refreshToken).not.toBe(token);
+          await expect(authService.refreshAccessToken(token)).rejects.toThrow(
+            'Invalid or expired refresh token',
+          );
+          // Exactly one live token remains: the freshly rotated one.
+          expect(redis.size).toBe(1);
+          expect(redis.peek(keyFor(tokens.refreshToken))).toBe(userId);
+        }),
+        { numRuns: 50 },
+      );
+    });
+
+    it('a chain of rotations keeps exactly one live token', () => {
+      return fc.assert(
+        fc.asyncProperty(
+          userIdArb,
+          fc.integer({ min: 1, max: 10 }),
+          async (userId, rotations) => {
+            redis.clear();
+            mockQuery.mockReset();
+            mockQuery.mockResolvedValue({
+              rows: [{ id: userId, email: 'a@b.co', roles: ['candidate'] }],
+            });
+
+            let token = await store.issue(userId);
+            const seen = new Set([token]);
+
+            for (let i = 0; i < rotations; i += 1) {
+              const { tokens } = await authService.refreshAccessToken(token);
+              expect(seen.has(tokens.refreshToken)).toBe(false);
+              seen.add(tokens.refreshToken);
+              token = tokens.refreshToken;
+              expect(redis.size).toBe(1);
+            }
+          },
+        ),
+        { numRuns: 30 },
+      );
+    });
+
+    it('tokens that were never issued are always rejected', () => {
       return fc.assert(
         fc.asyncProperty(arbitraryTokenStringArb, async (token) => {
-          // Mock: no token found in DB (hash doesn't match any stored hash)
+          redis.clear();
           mockQuery.mockReset();
-          mockQuery.mockResolvedValueOnce({ rows: [] });
 
-          await expect(
-            authService.refreshAccessToken(token),
-          ).rejects.toThrow('Invalid refresh token');
+          await expect(authService.refreshAccessToken(token)).rejects.toThrow(
+            'Invalid or expired refresh token',
+          );
+          // Rejection happens in Redis, so PostgreSQL is never queried.
+          expect(mockQuery).not.toHaveBeenCalled();
         }),
         { numRuns: 100 },
       );
     });
 
-    it('expired refresh tokens are always rejected even if hash matches', () => {
+    it('expired refresh tokens are always rejected', () => {
       return fc.assert(
         fc.asyncProperty(
-          refreshTokenArb,
+          userIdArb,
           fc.integer({ min: 1, max: 365 }),
-          async (token, pastDays) => {
-            const expiresAt = new Date();
-            expiresAt.setDate(expiresAt.getDate() - pastDays); // expired
-
-            // Mock: token found but expired
+          async (userId, extraDays) => {
+            redis.clear();
             mockQuery.mockReset();
-            mockQuery.mockResolvedValueOnce({
-              rows: [{
-                id: 'token-id-1',
-                user_id: 'user-id-1',
-                expires_at: expiresAt.toISOString(),
-              }],
-            });
-            // Mock: DELETE expired token
-            mockQuery.mockResolvedValueOnce({ rows: [] });
+            jest.useFakeTimers();
+            jest.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+            try {
+              const token = await store.issue(userId);
 
-            await expect(
-              authService.refreshAccessToken(token),
-            ).rejects.toThrow('Refresh token expired');
+              jest.advanceTimersByTime((TTL_SECONDS + extraDays) * 1000);
+
+              await expect(
+                authService.refreshAccessToken(token),
+              ).rejects.toThrow('Invalid or expired refresh token');
+            } finally {
+              jest.useRealTimers();
+            }
           },
         ),
+        { numRuns: 100 },
+      );
+    });
+
+    it('logout makes the token permanently unusable', () => {
+      return fc.assert(
+        fc.asyncProperty(userIdArb, async (userId) => {
+          redis.clear();
+          mockQuery.mockReset();
+          const token = await store.issue(userId);
+
+          await authService.logout(token);
+
+          await expect(authService.refreshAccessToken(token)).rejects.toThrow(
+            'Invalid or expired refresh token',
+          );
+          expect(redis.size).toBe(0);
+        }),
         { numRuns: 100 },
       );
     });

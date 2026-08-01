@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fc from 'fast-check';
-import { render } from '@testing-library/react';
+import { render, waitFor } from '@testing-library/react';
 import React from 'react';
 
 /**
@@ -60,26 +60,27 @@ vi.mock('@/lib/i18n', () => ({
 let mockUser: { email: string; roles: string[] } | null = { email: 'test@example.com', roles: ['admin'] };
 let mockIsAuthenticated = true;
 
+// The session cookie is httpOnly, so restoreSession resolves to whether the
+// API recognised the caller rather than reading a token from storage.
+const mockRestoreSession = vi.fn(async () => mockIsAuthenticated);
+
 vi.mock('@/stores/auth-store', () => ({
   useAuthStore: (selector: (s: Record<string, unknown>) => unknown) => {
     const state = {
       user: mockUser,
       isAuthenticated: mockIsAuthenticated,
-      restoreSession: vi.fn(),
+      restoreSession: mockRestoreSession,
     };
     return selector(state);
   },
 }));
 
-// Mock api-client getToken
-let mockToken: string | null = 'valid-token';
 vi.mock('@/lib/api-client', () => ({
-  getToken: () => mockToken,
-  setToken: vi.fn(),
-  setRefreshToken: vi.fn(),
-  clearTokens: vi.fn(),
-  getRefreshToken: vi.fn(),
   apiFetch: vi.fn(),
+  fetchSession: vi.fn(async () => (mockIsAuthenticated ? mockUser : null)),
+  refreshSession: vi.fn(async () => null),
+  endSession: vi.fn(async () => undefined),
+  redirectToLogin: vi.fn(),
 }));
 
 describe('Property 19: Navigation active state', () => {
@@ -95,7 +96,6 @@ describe('Property 19: Navigation active state', () => {
   beforeEach(() => {
     mockUser = { email: 'test@example.com', roles: ['admin'] };
     mockIsAuthenticated = true;
-    mockToken = 'valid-token';
     mockReplace.mockReset();
   });
 
@@ -119,13 +119,13 @@ describe('Property 19: Navigation active state', () => {
             // The matching link should have aria-current="page"
             expect(link.getAttribute('aria-current')).toBe('page');
             // Should have active styling class
-            expect(link.className).toContain('bg-accent-subtle');
+            expect(link.className).toContain('bg-accent/10');
             expect(link.className).toContain('text-accent');
           } else {
             // Non-matching links should NOT have aria-current
             expect(link.getAttribute('aria-current')).toBeNull();
             // Should NOT have active styling class
-            expect(link.className).not.toContain('bg-accent-subtle');
+            expect(link.className).not.toContain('bg-accent/10');
           }
         }
 
@@ -160,7 +160,7 @@ describe('Property 19: Navigation active state', () => {
           if (href === item.href) {
             // The parent link should be marked active for sub-routes
             expect(link.getAttribute('aria-current')).toBe('page');
-            expect(link.className).toContain('bg-accent-subtle');
+            expect(link.className).toContain('bg-accent/10');
           } else {
             // Other links should not be active (unless pathname also matches another item's prefix)
             const matchesOther = mockPathname === href || mockPathname.startsWith(href + '/');
@@ -182,57 +182,137 @@ describe('Property 21: Route protection redirect', () => {
    * Validates: Requirements 15.1
    *
    * For any route path that is not in the public set (`/login`, `/register`,
-   * `/forgot-password`), attempting to access that path without a valid stored
-   * token SHALL result in a redirect to `/login`.
+   * `/forgot-password`), attempting to access that path without a live session
+   * SHALL result in a redirect to `/login`. Because the session cookie is
+   * httpOnly, "no session" is whatever the API reports, not a missing token.
    */
+
+  // Protected route paths outside the public set
+  const protectedPathArb = fc
+    .array(fc.stringMatching(/^[a-z][a-z0-9-]{0,10}$/), {
+      minLength: 1,
+      maxLength: 3,
+    })
+    .map((segments) => '/' + segments.join('/'))
+    .filter((path) => !publicRoutes.includes(path));
 
   beforeEach(() => {
     mockReplace.mockReset();
     mockPush.mockReset();
+    mockRestoreSession.mockClear();
     mockIsAuthenticated = false;
-    mockToken = null;
-    // Reset sessionStorage
     sessionStorage.clear();
   });
 
   afterEach(() => {
-    mockToken = 'valid-token';
     mockIsAuthenticated = true;
   });
 
-  it('accessing any non-public route without a token triggers redirect to /login', async () => {
+  it('accessing any non-public route without a session redirects to /login', async () => {
     const { AuthGuard } = await import('@/components/auth-guard');
 
-    // Generate random protected route paths that are NOT in the public set
-    const protectedPathArb = fc
-      .array(fc.stringMatching(/^[a-z][a-z0-9-]{0,10}$/), { minLength: 1, maxLength: 3 })
-      .map((segments) => '/' + segments.join('/'))
-      .filter((path) => !publicRoutes.includes(path));
-
-    fc.assert(
-      fc.property(protectedPathArb, (protectedPath) => {
+    await fc.assert(
+      fc.asyncProperty(protectedPathArb, async (protectedPath) => {
         mockReplace.mockReset();
-        mockToken = null;
         mockIsAuthenticated = false;
         mockPathname = protectedPath;
 
-        // Mock window.location.pathname for sessionStorage redirect target
         Object.defineProperty(window, 'location', {
-          value: { pathname: protectedPath, href: `http://localhost${protectedPath}` },
+          value: {
+            pathname: protectedPath,
+            href: `http://localhost${protectedPath}`,
+          },
           writable: true,
           configurable: true,
         });
 
         const { unmount } = render(
-          React.createElement(AuthGuard, null, React.createElement('div', null, 'Protected Content')),
+          React.createElement(
+            AuthGuard,
+            null,
+            React.createElement('div', null, 'Protected Content'),
+          ),
         );
 
-        // AuthGuard should redirect to /login when no token is present
-        expect(mockReplace).toHaveBeenCalledWith('/login');
+        await waitFor(() => {
+          expect(mockReplace).toHaveBeenCalledWith('/login');
+        });
 
         unmount();
       }),
-      { numRuns: 100 },
+      { numRuns: 50 },
+    );
+  });
+
+  it('remembers the attempted path so login can return the user there', async () => {
+    const { AuthGuard } = await import('@/components/auth-guard');
+
+    await fc.assert(
+      fc.asyncProperty(protectedPathArb, async (protectedPath) => {
+        mockReplace.mockReset();
+        sessionStorage.clear();
+        mockIsAuthenticated = false;
+        mockPathname = protectedPath;
+
+        Object.defineProperty(window, 'location', {
+          value: {
+            pathname: protectedPath,
+            href: `http://localhost${protectedPath}`,
+          },
+          writable: true,
+          configurable: true,
+        });
+
+        const { unmount } = render(
+          React.createElement(
+            AuthGuard,
+            null,
+            React.createElement('div', null, 'Protected Content'),
+          ),
+        );
+
+        await waitFor(() => {
+          expect(sessionStorage.getItem('redirect_after_login')).toBe(
+            protectedPath,
+          );
+        });
+
+        unmount();
+      }),
+      { numRuns: 50 },
+    );
+  });
+
+  it('never renders protected content before the session is confirmed', async () => {
+    const { AuthGuard } = await import('@/components/auth-guard');
+
+    await fc.assert(
+      fc.asyncProperty(protectedPathArb, async (protectedPath) => {
+        mockIsAuthenticated = false;
+        mockPathname = protectedPath;
+
+        Object.defineProperty(window, 'location', {
+          value: {
+            pathname: protectedPath,
+            href: `http://localhost${protectedPath}`,
+          },
+          writable: true,
+          configurable: true,
+        });
+
+        const { queryByText, unmount } = render(
+          React.createElement(
+            AuthGuard,
+            null,
+            React.createElement('div', null, 'Protected Content'),
+          ),
+        );
+
+        expect(queryByText('Protected Content')).toBeNull();
+
+        unmount();
+      }),
+      { numRuns: 50 },
     );
   });
 });

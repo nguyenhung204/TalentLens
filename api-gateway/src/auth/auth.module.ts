@@ -5,21 +5,26 @@ import { APP_GUARD } from '@nestjs/core';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtService } from './jwt.service';
+import { RefreshTokenStore } from './refresh-token.store';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 
 @Module({
-  imports: [ConfigModule.forRoot(), PassportModule.register({ defaultStrategy: 'jwt' })],
+  imports: [
+    ConfigModule.forRoot(),
+    PassportModule.register({ defaultStrategy: 'jwt' }),
+  ],
   controllers: [AuthController],
   providers: [
     AuthService,
     JwtService,
+    RefreshTokenStore,
     JwtStrategy,
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,
     },
   ],
-  exports: [AuthService, JwtService],
+  exports: [AuthService, JwtService, RefreshTokenStore],
 })
 export class AuthModule {}
