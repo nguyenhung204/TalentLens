@@ -1,0 +1,27 @@
+[
+  {
+    "session_id": "sess-0001",
+    "salt": "talentlens-canary-v1",
+    "bucket": 11
+  },
+  {
+    "session_id": "sess-alpha",
+    "salt": "talentlens-canary-v1",
+    "bucket": 97
+  },
+  {
+    "session_id": "user-42-vi",
+    "salt": "talentlens-canary-v1",
+    "bucket": 98
+  },
+  {
+    "session_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    "salt": "talentlens-canary-v1",
+    "bucket": 0
+  },
+  {
+    "session_id": "canary-edge",
+    "salt": "shared-salt-test",
+    "bucket": 36
+  }
+]

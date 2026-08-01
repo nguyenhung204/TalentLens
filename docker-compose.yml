@@ -180,6 +180,7 @@ services:
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic workflow.step_failed --partitions 1 --replication-factor 1 &&
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic user.profile.changed --partitions 1 --replication-factor 1 &&
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic audio.assembled --partitions 1 --replication-factor 1 &&
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic session.media_ready --partitions 1 --replication-factor 1 &&
         echo "Kafka topics created"
     networks:
       - interview-net
@@ -256,11 +257,17 @@ services:
       STT_MIN_TRANSCRIBE_SECONDS: ${STT_MIN_TRANSCRIBE_SECONDS:-1.0}
       STT_PARTIAL_INTERVAL: ${STT_PARTIAL_INTERVAL:-2}
       STT_VAD_FILTER: ${STT_VAD_FILTER:-true}
+      STT_INFER_MIN_RMS: ${STT_INFER_MIN_RMS:-400}
+      STT_INFER_MIN_VAD_PROB: ${STT_INFER_MIN_VAD_PROB:-0.75}
+      STT_NOISE_SPIKE_RMS: ${STT_NOISE_SPIKE_RMS:-2000}
+      STT_NOISE_SPIKE_MAX_SEC: ${STT_NOISE_SPIKE_MAX_SEC:-1.2}
+      STT_NOISE_SPIKE_MIN_VAD_PROB: ${STT_NOISE_SPIKE_MIN_VAD_PROB:-0.85}
       STT_CPU_PARTIAL_INTERVAL: ${STT_CPU_PARTIAL_INTERVAL:-0}
-      STT_NO_SPEECH_THRESHOLD: ${STT_NO_SPEECH_THRESHOLD:-0.6}
+      STT_NO_SPEECH_THRESHOLD: ${STT_NO_SPEECH_THRESHOLD:-0.72}
       STT_COMPRESSION_RATIO_THRESHOLD: ${STT_COMPRESSION_RATIO_THRESHOLD:-1.9}
-      STT_LOGPROB_THRESHOLD: ${STT_LOGPROB_THRESHOLD:-"-1.5"}
+      STT_LOGPROB_THRESHOLD: ${STT_LOGPROB_THRESHOLD:-"-1.0"}
       STT_SEGMENT_NO_SPEECH_REJECT: ${STT_SEGMENT_NO_SPEECH_REJECT:-0.85}
+      STT_ENTROPY_THRESHOLD: ${STT_ENTROPY_THRESHOLD:-2.2}
       STT_MAX_UTTERANCE_SECONDS: ${STT_MAX_UTTERANCE_SECONDS:-16}
       STT_BEAM_SIZE: ${STT_BEAM_SIZE:-5}
       STT_PARTIAL_BEAM_SIZE: ${STT_PARTIAL_BEAM_SIZE:-1}
@@ -305,11 +312,12 @@ services:
       - interview-net
 
   # Async post-interview integrity audit (ECAPA/spectral voiceprint + scorecard).
-  # Separate process so live STT/TTS CPU is never contended.
+  # Slim image: Kafka + MinIO + Postgres + ORT — no CUDA / Whisper / TTS / gRPC.
   integrity-worker:
     build:
       context: .
-      dockerfile: ai-service/Dockerfile
+      dockerfile: ai-service/Dockerfile.workers
+      target: integrity-worker
     container_name: interview-integrity-worker
     command: ["python", "-m", "audit.integrity_worker"]
     environment:
@@ -330,6 +338,49 @@ services:
       OMP_NUM_THREADS: "1"
     volumes:
       - ./data/ecapa-onnx:/opt/app-home/ecapa-onnx
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+      ai-service:
+        condition: service_started
+    networks:
+      - interview-net
+
+  # Offline PiP stitch + sentence chapters.
+  # Slim CPU image: FFmpeg + pywhispercpp + baked ggml-base — no CUDA / TTS / gRPC.
+  rich-media-worker:
+    build:
+      context: .
+      dockerfile: ai-service/Dockerfile.workers
+      target: rich-media-worker
+    container_name: interview-rich-media-worker
+    command: ["python", "-m", "audit.rich_media_worker"]
+    environment:
+      KAFKA_BROKERS: kafka:9092
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin123}
+      MINIO_BUCKET: interview-platform
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: interview_platform
+      DB_USER: interview
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
+      WHISPER_MODEL_DIR: /opt/baked-whisper-ggml
+      BAKED_WHISPER_HOME: /opt/baked-whisper-ggml
+      WHISPER_MODEL: base
+      RICH_MEDIA_WHISPER_MODEL: base
+      WHISPER_DEVICE: cpu
+      WHISPER_N_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      RICH_MEDIA_LATCH_SEC: ${RICH_MEDIA_LATCH_SEC:-8}
+      RICH_MEDIA_LATCH_MAX_RETRIES: ${RICH_MEDIA_LATCH_MAX_RETRIES:-8}
     depends_on:
       postgres:
         condition: service_healthy
@@ -405,11 +456,21 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin123}
       JWT_SECRET: ${JWT_SECRET:-dev-change-me-in-production}
+      # Refresh tokens live in Redis (REDIS_URL above), never in PostgreSQL.
+      # This value is both the Redis TTL and the refresh cookie Max-Age.
+      JWT_REFRESH_EXPIRY_DAYS: ${JWT_REFRESH_EXPIRY_DAYS:-7}
+      # Tokens are delivered as httpOnly cookies. localhost:3000 → localhost:3001
+      # is same-site, so `lax` works in dev; use `none` (+HTTPS) across sites.
+      COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
+      COOKIE_SECURE: ${COOKIE_SECURE:-}
+      COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:3001,http://frontend:3000,http://api-gateway:3001}
       AI_SERVICE_URL: ai-service:50051
       WORKFLOW_SERVICE_URL: workflow-service:50052
       NODE_ENV: development
       PORT: "3001"
       KAFKAJS_NO_PARTITIONER_WARNING: "1"
+      PDF_FRONTEND_URL: ${PDF_FRONTEND_URL:-http://frontend:3000}
     ports:
       - "3001:3001"
     depends_on:
@@ -442,6 +503,9 @@ services:
     restart: on-failure
     environment:
       NEXT_PUBLIC_API_URL: http://localhost:3001
+      # Server-side PDF template fetch (Docker network — never localhost).
+      API_INTERNAL_URL: http://api-gateway:3001
+      NEXT_PUBLIC_INTERVIEW_HOOK_V2: ${NEXT_PUBLIC_INTERVIEW_HOOK_V2:-true}
     ports:
       - "3000:3000"
     depends_on:
