@@ -68,6 +68,14 @@ export interface EvaluationRequest {
   competencies: string[];
 }
 
+/** HR-facing semantic match detail for a single answer evaluation. */
+export interface SemanticMatch {
+  matchedConcepts: string[];
+  missingConcepts: string[];
+  /** Plain-language notes for HR reviewers */
+  hrNotes: string;
+}
+
 /** Structured evaluation response with score and feedback. */
 export interface EvaluationResponse {
   /** 0.0 - 10.0 */
@@ -76,6 +84,11 @@ export interface EvaluationResponse {
   weaknesses: string[];
   improvementSuggestions: string[];
   followUpSuggestion: string;
+  /** HR-friendly fields (persisted to interview_qa after session.completed) */
+  answerSummary: string;
+  /** strong_match | partial_match | weak_match | no_match */
+  expectedAnswerFit: string;
+  semanticMatch?: SemanticMatch | undefined;
 }
 
 /** A chunk of audio data for streaming. */
@@ -156,7 +169,7 @@ export interface ConversationTurn {
   text: string;
 }
 
-/** Request for context-aware live routing (encourage / clarify / next). */
+/** Request for context-aware live routing (encourage / clarify / redirect / next). */
 export interface RouteNextTurnRequest {
   sessionId: string;
   /** "en" | "vi" */
@@ -170,11 +183,13 @@ export interface RouteNextTurnRequest {
   /** Read-only hints (workflow owns caps); not mutated by the AI service. */
   encourageCount: number;
   clarifyCount: number;
+  /** Consecutive redirect soft-turns on the current main question (workflow-owned). */
+  consecutiveRedirectCount: number;
 }
 
 /** Response from RouteNextTurn — structured action + spoken reply. */
 export interface RouteNextTurnResponse {
-  /** "encourage" | "clarify" | "next" */
+  /** "encourage" | "clarify" | "redirect" | "next" */
   action: string;
   /** What the AI says to the candidate */
   spokenText: string;
@@ -506,8 +521,75 @@ export const EvaluationRequest: MessageFns<EvaluationRequest> = {
   },
 };
 
+function createBaseSemanticMatch(): SemanticMatch {
+  return { matchedConcepts: [], missingConcepts: [], hrNotes: "" };
+}
+
+export const SemanticMatch: MessageFns<SemanticMatch> = {
+  encode(message: SemanticMatch, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.matchedConcepts) {
+      writer.uint32(10).string(v!);
+    }
+    for (const v of message.missingConcepts) {
+      writer.uint32(18).string(v!);
+    }
+    if (message.hrNotes !== "") {
+      writer.uint32(26).string(message.hrNotes);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SemanticMatch {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSemanticMatch();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.matchedConcepts.push(reader.string());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.missingConcepts.push(reader.string());
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.hrNotes = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+};
+
 function createBaseEvaluationResponse(): EvaluationResponse {
-  return { score: 0, strengths: [], weaknesses: [], improvementSuggestions: [], followUpSuggestion: "" };
+  return {
+    score: 0,
+    strengths: [],
+    weaknesses: [],
+    improvementSuggestions: [],
+    followUpSuggestion: "",
+    answerSummary: "",
+    expectedAnswerFit: "",
+  };
 }
 
 export const EvaluationResponse: MessageFns<EvaluationResponse> = {
@@ -526,6 +608,15 @@ export const EvaluationResponse: MessageFns<EvaluationResponse> = {
     }
     if (message.followUpSuggestion !== "") {
       writer.uint32(42).string(message.followUpSuggestion);
+    }
+    if (message.answerSummary !== "") {
+      writer.uint32(50).string(message.answerSummary);
+    }
+    if (message.expectedAnswerFit !== "") {
+      writer.uint32(58).string(message.expectedAnswerFit);
+    }
+    if (message.semanticMatch !== undefined) {
+      SemanticMatch.encode(message.semanticMatch, writer.uint32(66).fork()).join();
     }
     return writer;
   },
@@ -575,6 +666,30 @@ export const EvaluationResponse: MessageFns<EvaluationResponse> = {
           }
 
           message.followUpSuggestion = reader.string();
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.answerSummary = reader.string();
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.expectedAnswerFit = reader.string();
+          continue;
+        }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.semanticMatch = SemanticMatch.decode(reader, reader.uint32());
           continue;
         }
       }
@@ -1240,6 +1355,7 @@ function createBaseRouteNextTurnRequest(): RouteNextTurnRequest {
     cvSummary: "",
     encourageCount: 0,
     clarifyCount: 0,
+    consecutiveRedirectCount: 0,
   };
 }
 
@@ -1271,6 +1387,9 @@ export const RouteNextTurnRequest: MessageFns<RouteNextTurnRequest> = {
     }
     if (message.clarifyCount !== 0) {
       writer.uint32(72).int32(message.clarifyCount);
+    }
+    if (message.consecutiveRedirectCount !== 0) {
+      writer.uint32(80).int32(message.consecutiveRedirectCount);
     }
     return writer;
   },
@@ -1352,6 +1471,14 @@ export const RouteNextTurnRequest: MessageFns<RouteNextTurnRequest> = {
           }
 
           message.clarifyCount = reader.int32();
+          continue;
+        }
+        case 10: {
+          if (tag !== 80) {
+            break;
+          }
+
+          message.consecutiveRedirectCount = reader.int32();
           continue;
         }
       }

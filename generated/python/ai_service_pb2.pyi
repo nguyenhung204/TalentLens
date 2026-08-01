@@ -72,19 +72,35 @@ class EvaluationRequest(_message.Message):
     competencies: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, question_id: _Optional[str] = ..., session_id: _Optional[str] = ..., question_text: _Optional[str] = ..., answer_text: _Optional[str] = ..., job_description_text: _Optional[str] = ..., competencies: _Optional[_Iterable[str]] = ...) -> None: ...
 
+class SemanticMatch(_message.Message):
+    __slots__ = ("matched_concepts", "missing_concepts", "hr_notes")
+    MATCHED_CONCEPTS_FIELD_NUMBER: _ClassVar[int]
+    MISSING_CONCEPTS_FIELD_NUMBER: _ClassVar[int]
+    HR_NOTES_FIELD_NUMBER: _ClassVar[int]
+    matched_concepts: _containers.RepeatedScalarFieldContainer[str]
+    missing_concepts: _containers.RepeatedScalarFieldContainer[str]
+    hr_notes: str
+    def __init__(self, matched_concepts: _Optional[_Iterable[str]] = ..., missing_concepts: _Optional[_Iterable[str]] = ..., hr_notes: _Optional[str] = ...) -> None: ...
+
 class EvaluationResponse(_message.Message):
-    __slots__ = ("score", "strengths", "weaknesses", "improvement_suggestions", "follow_up_suggestion")
+    __slots__ = ("score", "strengths", "weaknesses", "improvement_suggestions", "follow_up_suggestion", "answer_summary", "expected_answer_fit", "semantic_match")
     SCORE_FIELD_NUMBER: _ClassVar[int]
     STRENGTHS_FIELD_NUMBER: _ClassVar[int]
     WEAKNESSES_FIELD_NUMBER: _ClassVar[int]
     IMPROVEMENT_SUGGESTIONS_FIELD_NUMBER: _ClassVar[int]
     FOLLOW_UP_SUGGESTION_FIELD_NUMBER: _ClassVar[int]
+    ANSWER_SUMMARY_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_ANSWER_FIT_FIELD_NUMBER: _ClassVar[int]
+    SEMANTIC_MATCH_FIELD_NUMBER: _ClassVar[int]
     score: float
     strengths: _containers.RepeatedScalarFieldContainer[str]
     weaknesses: _containers.RepeatedScalarFieldContainer[str]
     improvement_suggestions: _containers.RepeatedScalarFieldContainer[str]
     follow_up_suggestion: str
-    def __init__(self, score: _Optional[float] = ..., strengths: _Optional[_Iterable[str]] = ..., weaknesses: _Optional[_Iterable[str]] = ..., improvement_suggestions: _Optional[_Iterable[str]] = ..., follow_up_suggestion: _Optional[str] = ...) -> None: ...
+    answer_summary: str
+    expected_answer_fit: str
+    semantic_match: SemanticMatch
+    def __init__(self, score: _Optional[float] = ..., strengths: _Optional[_Iterable[str]] = ..., weaknesses: _Optional[_Iterable[str]] = ..., improvement_suggestions: _Optional[_Iterable[str]] = ..., follow_up_suggestion: _Optional[str] = ..., answer_summary: _Optional[str] = ..., expected_answer_fit: _Optional[str] = ..., semantic_match: _Optional[_Union[SemanticMatch, _Mapping]] = ...) -> None: ...
 
 class AudioChunk(_message.Message):
     __slots__ = ("data", "session_id", "sequence_number", "is_final")
@@ -195,7 +211,7 @@ class ConversationTurn(_message.Message):
     def __init__(self, role: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
 
 class RouteNextTurnRequest(_message.Message):
-    __slots__ = ("session_id", "language_preference", "current_question_text", "answer_text", "conversation_history", "job_description_text", "cv_summary", "encourage_count", "clarify_count")
+    __slots__ = ("session_id", "language_preference", "current_question_text", "answer_text", "conversation_history", "job_description_text", "cv_summary", "encourage_count", "clarify_count", "consecutive_redirect_count")
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     LANGUAGE_PREFERENCE_FIELD_NUMBER: _ClassVar[int]
     CURRENT_QUESTION_TEXT_FIELD_NUMBER: _ClassVar[int]
@@ -205,6 +221,7 @@ class RouteNextTurnRequest(_message.Message):
     CV_SUMMARY_FIELD_NUMBER: _ClassVar[int]
     ENCOURAGE_COUNT_FIELD_NUMBER: _ClassVar[int]
     CLARIFY_COUNT_FIELD_NUMBER: _ClassVar[int]
+    CONSECUTIVE_REDIRECT_COUNT_FIELD_NUMBER: _ClassVar[int]
     session_id: str
     language_preference: str
     current_question_text: str
@@ -214,7 +231,8 @@ class RouteNextTurnRequest(_message.Message):
     cv_summary: str
     encourage_count: int
     clarify_count: int
-    def __init__(self, session_id: _Optional[str] = ..., language_preference: _Optional[str] = ..., current_question_text: _Optional[str] = ..., answer_text: _Optional[str] = ..., conversation_history: _Optional[_Iterable[_Union[ConversationTurn, _Mapping]]] = ..., job_description_text: _Optional[str] = ..., cv_summary: _Optional[str] = ..., encourage_count: _Optional[int] = ..., clarify_count: _Optional[int] = ...) -> None: ...
+    consecutive_redirect_count: int
+    def __init__(self, session_id: _Optional[str] = ..., language_preference: _Optional[str] = ..., current_question_text: _Optional[str] = ..., answer_text: _Optional[str] = ..., conversation_history: _Optional[_Iterable[_Union[ConversationTurn, _Mapping]]] = ..., job_description_text: _Optional[str] = ..., cv_summary: _Optional[str] = ..., encourage_count: _Optional[int] = ..., clarify_count: _Optional[int] = ..., consecutive_redirect_count: _Optional[int] = ...) -> None: ...
 
 class RouteNextTurnResponse(_message.Message):
     __slots__ = ("action", "spoken_text", "reason")

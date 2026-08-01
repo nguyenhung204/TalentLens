@@ -64,6 +64,13 @@ message EvaluationRequest {
   repeated string competencies = 6; // Relevant competencies for evaluation context
 }
 
+// HR-facing semantic match detail for a single answer evaluation.
+message SemanticMatch {
+  repeated string matched_concepts = 1;
+  repeated string missing_concepts = 2;
+  string hr_notes = 3;  // Plain-language notes for HR reviewers
+}
+
 // Structured evaluation response with score and feedback.
 message EvaluationResponse {
   float score = 1;  // 0.0 - 10.0
@@ -71,6 +78,10 @@ message EvaluationResponse {
   repeated string weaknesses = 3;
   repeated string improvement_suggestions = 4;
   string follow_up_suggestion = 5;
+  // HR-friendly fields (persisted to interview_qa after session.completed)
+  string answer_summary = 6;
+  string expected_answer_fit = 7;  // strong_match | partial_match | weak_match | no_match
+  SemanticMatch semantic_match = 8;
 }
 
 // A chunk of audio data for streaming.
