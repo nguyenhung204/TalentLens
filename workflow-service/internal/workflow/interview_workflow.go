@@ -144,15 +144,18 @@ type QuestionRecord struct {
 
 // EvaluationRecord stores an evaluation result within the workflow state.
 type EvaluationRecord struct {
-	QuestionID             string    `json:"questionId"`
-	AnswerText             string    `json:"answerText"`
-	Score                  float32   `json:"score"`
-	Strengths              []string  `json:"strengths"`
-	Weaknesses             []string  `json:"weaknesses"`
-	ImprovementSuggestions []string  `json:"improvementSuggestions"`
-	FollowUpSuggestion     string    `json:"followUpSuggestion,omitempty"`
-	Feedback               string    `json:"feedback,omitempty"`
-	EvaluatedAt            time.Time `json:"evaluatedAt"`
+	QuestionID             string         `json:"questionId"`
+	AnswerText             string         `json:"answerText"`
+	Score                  float32        `json:"score"`
+	Strengths              []string       `json:"strengths"`
+	Weaknesses             []string       `json:"weaknesses"`
+	ImprovementSuggestions []string       `json:"improvementSuggestions"`
+	FollowUpSuggestion     string         `json:"followUpSuggestion,omitempty"`
+	AnswerSummary          string         `json:"answerSummary,omitempty"`
+	ExpectedAnswerFit      string         `json:"expectedAnswerFit,omitempty"`
+	SemanticMatch          map[string]any `json:"semanticMatch,omitempty"`
+	Feedback               string         `json:"feedback,omitempty"`
+	EvaluatedAt            time.Time      `json:"evaluatedAt"`
 }
 
 // SubmitAnswerSignal represents a candidate's answer submission signal.
@@ -270,6 +273,7 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 		MaxQuestions:       maxQuestions,
 		LanguagePreference: languagePreference,
 		HasCV:              input.HasCV,
+		CurrentSubPhase:    openingSubPhase(maxQuestions, input.HasCV),
 	}
 
 	logger.Info("InterviewWorkflow started",
@@ -277,6 +281,8 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 		"userId", input.UserID,
 		"maxQuestions", maxQuestions,
 		"sessionTimeout", sessionTimeout,
+		"hasCv", input.HasCV,
+		"openingSubPhase", state.CurrentSubPhase,
 	)
 
 	// Activity options with retry policy: 3 retries, exponential backoff
@@ -585,6 +591,9 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 
 				nextIndex := state.QuestionIndex + 1
 				state.CurrentPhase = PhaseQuestioning
+				state.CurrentSubPhase = subPhaseForQuestionIndex(
+					nextIndex, state.MaxQuestions, state.HasCV,
+				)
 				var nextQuestion QuestionRecord
 				genErr := workflow.ExecuteActivity(actCtx, GenerateQuestionActivityName, GenerateQuestionInput{
 					SessionID:           state.SessionID,
@@ -654,6 +663,9 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 				}
 
 				nextIndex := state.QuestionIndex + 1
+				state.CurrentSubPhase = subPhaseForQuestionIndex(
+					nextIndex, state.MaxQuestions, state.HasCV,
+				)
 				var nextQuestion QuestionRecord
 				genErr := workflow.ExecuteActivity(actCtx, GenerateQuestionActivityName, GenerateQuestionInput{
 					SessionID:           state.SessionID,
@@ -852,6 +864,9 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 				"weaknesses":             eval.Weaknesses,
 				"improvementSuggestions": eval.ImprovementSuggestions,
 				"followUpSuggestion":     eval.FollowUpSuggestion,
+				"answer_summary":         eval.AnswerSummary,
+				"expected_answer_fit":    eval.ExpectedAnswerFit,
+				"semantic_match":         eval.SemanticMatch,
 			},
 		})
 	}
@@ -1061,52 +1076,4 @@ func questionIndexForID(questions []QuestionRecord, pending []PendingAnswer, que
 		}
 	}
 	return mainIdx
-}
-
-// applyRouteCaps enforces max 1 encourage, 1 clarify, and 1 consecutive redirect
-// per main question. Caps are owned by the workflow (not the activity).
-// When encourage is exhausted, prefer clarify (if unused) before forcing next.
-// A second consecutive redirect is forced to next (HR boundary).
-func applyRouteCaps(action string, encourageCount, clarifyCount, consecutiveRedirects int) string {
-	normalized := strings.ToLower(strings.TrimSpace(action))
-	switch normalized {
-	case "encourage":
-		if encourageCount >= 1 {
-			if clarifyCount == 0 {
-				return "clarify"
-			}
-			return "next"
-		}
-		return "encourage"
-	case "clarify":
-		if clarifyCount >= 1 {
-			return "next"
-		}
-		return "clarify"
-	case "redirect":
-		if consecutiveRedirects >= 1 {
-			return "next"
-		}
-		return "redirect"
-	default:
-		return "next"
-	}
-}
-
-// prependAcknowledge merges a short spoken bridge into the next main question
-// so the gateway emits a single TTS turn (no intermediate acknowledge action).
-func prependAcknowledge(spoken, questionText string) string {
-	ack := strings.TrimSpace(spoken)
-	q := strings.TrimSpace(questionText)
-	if ack == "" {
-		return q
-	}
-	if q == "" {
-		return ack
-	}
-	// Avoid duplicating if the model already included the question.
-	if strings.Contains(strings.ToLower(ack), strings.ToLower(q)) {
-		return ack
-	}
-	return ack + " " + q
 }
