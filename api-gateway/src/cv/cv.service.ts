@@ -26,12 +26,7 @@ export class CvService {
     @Inject(PG_POOL) private readonly pool: Pool,
     private readonly fileService: FileService,
     private readonly outboxService: OutboxService,
-  ) {
-    // Ensure original_filename column exists (handles existing DBs)
-    this.pool.query(
-      `ALTER TABLE cv_documents ADD COLUMN IF NOT EXISTS original_filename VARCHAR(255)`,
-    ).catch(() => { /* column already exists or table not ready yet */ });
-  }
+  ) {}
 
   /**
    * Validate file format and size before generating a presigned URL.

@@ -232,7 +232,9 @@ describe('CvService', () => {
 
   describe('handleCvProcessedEvent', () => {
     it('should update processing_status and structured_data', async () => {
-      mockPool.query.mockResolvedValue({ rowCount: 1 } as any);
+      // pg always returns a `rows` array. Empty rows makes the follow-up
+      // cv_import_items lookup miss, which is the path for a non-imported CV.
+      mockPool.query.mockResolvedValue({ rowCount: 1, rows: [] } as any);
 
       await service.handleCvProcessedEvent({
         userId: 'user-1',

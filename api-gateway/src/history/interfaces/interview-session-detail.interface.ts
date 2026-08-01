@@ -6,6 +6,10 @@ export interface InterviewQAEntry {
   answer_audio_path: string | null;
   score: number | null;
   feedback: Record<string, unknown> | null;
+  answer_summary: string | null;
+  expected_answer_fit: string | null;
+  semantic_match: Record<string, unknown> | null;
+  question_source: string | null;
   created_at: Date;
 }
 
@@ -21,5 +25,12 @@ export interface InterviewSessionDetail {
   overall_score: number | null;
   summary: Record<string, unknown> | null;
   created_at: Date;
+  /** Interview language — the HR report renders scores/labels against it. */
+  language_preference: string | null;
+  /** Attempt + pause tracking surfaced in the HR report session log. */
+  attempt_count: number | null;
+  max_attempts: number | null;
+  paused_at: Date | null;
+  last_interrupt_reason: string | null;
   questions: InterviewQAEntry[];
 }

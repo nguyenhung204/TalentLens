@@ -1,4 +1,15 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { Response } from 'express';
+import { setAccessTokenCookie } from '../auth/auth-cookies';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Public } from '../auth/decorators/public.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
@@ -6,11 +17,14 @@ import { Role } from '../auth/roles/role.enum';
 import { Roles } from '../auth/roles/roles.decorator';
 import { RolesGuard } from '../auth/roles/roles.guard';
 import { GenerateInviteDto } from './dto';
-import { InvitesService } from './invites.service';
+import { InvitesService, SCOPED_SESSION_TTL_SECONDS } from './invites.service';
 
 @Controller('invites')
 export class InvitesController {
-  constructor(private readonly invites: InvitesService) {}
+  constructor(
+    private readonly invites: InvitesService,
+    private readonly configService: ConfigService,
+  ) {}
 
   @Post()
   @UseGuards(RolesGuard)
@@ -25,9 +39,24 @@ export class InvitesController {
     return this.invites.verify(token);
   }
 
+  /**
+   * Claiming an invite swaps the caller's access cookie for a session-scoped
+   * JWT. The token stays in the httpOnly cookie and never reaches the body.
+   */
   @Post(':token/claim')
-  claim(@Param('token') token: string, @CurrentUser() user: JwtPayload) {
-    return this.invites.claim(token, user);
+  async claim(
+    @Param('token') token: string,
+    @CurrentUser() user: JwtPayload,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { access_token, ...claim } = await this.invites.claim(token, user);
+    setAccessTokenCookie(
+      res,
+      this.configService,
+      access_token,
+      SCOPED_SESSION_TTL_SECONDS,
+    );
+    return claim;
   }
 
   @Post(':token/revoke')

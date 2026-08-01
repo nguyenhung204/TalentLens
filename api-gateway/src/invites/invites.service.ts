@@ -16,7 +16,7 @@ import { PG_POOL } from '../interviews/pg.provider';
 import { OutboxService } from '../outbox';
 import { GenerateInviteDto } from './dto';
 
-const SCOPED_SESSION_TTL_SECONDS = 2 * 60 * 60; // 2 hours
+export const SCOPED_SESSION_TTL_SECONDS = 2 * 60 * 60; // 2 hours
 
 @Injectable()
 export class InvitesService {

@@ -55,7 +55,9 @@ export class HistoryService {
     const sessionResult = await this.pool.query(
       `SELECT s.id, s.user_id, s.job_description_id, s.cv_document_id, s.status,
               s.started_at, s.completed_at, s.duration_seconds, s.overall_score,
-              s.summary, s.created_at, s.campaign_id, s.candidate_id
+              s.summary, s.created_at, s.campaign_id, s.candidate_id,
+              s.language_preference, s.attempt_count, s.max_attempts,
+              s.paused_at, s.last_interrupt_reason
        FROM interview_sessions s
        WHERE s.id = $1
          AND (

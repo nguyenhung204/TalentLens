@@ -89,8 +89,10 @@ describe('FileService', () => {
     it('should return presigned URL with file ID and path', async () => {
       const userId = '123e4567-e89b-12d3-a456-426614174000';
 
+      // The presign client is built against MINIO_PUBLIC_HOST, so the host is
+      // already browser-facing when it comes back — see minio.provider.ts.
       mockMinioClient.presignedPutObject.mockResolvedValue(
-        'http://minio:9000/interview-platform/presigned-url',
+        'http://localhost:9000/interview-platform/presigned-url',
       );
 
       const result = await service.generateUploadUrl(userId);
@@ -123,7 +125,7 @@ describe('FileService', () => {
     it('should return presigned download URL for existing file', async () => {
       const userId = 'user-123';
       const fileId = 'file-456';
-      const expectedUrl = 'http://minio:9000/download-url';
+      const expectedUrl = 'http://localhost:9000/download-url';
 
       mockPool.query.mockResolvedValue({
         rows: [

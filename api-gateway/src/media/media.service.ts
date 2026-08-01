@@ -187,7 +187,7 @@ export class MediaService {
     const verified = await this.pool.query(
       `SELECT * FROM media_upload_reservations
        WHERE session_id = $1 AND status = 'verified'
-       ORDER BY media_type, chunk_index`,
+       ORDER BY media_type, question_index, chunk_index`,
       [sessionId],
     );
 
@@ -351,6 +351,22 @@ export class MediaService {
       `SELECT * FROM session_media_manifests WHERE session_id = $1 ORDER BY revision DESC LIMIT 1`,
       [sessionId],
     );
+    const chapters = await this.pool
+      .query(
+        `SELECT id, question_index, sentence_index, start_ms, end_ms, sentence_text
+         FROM interview_sentence_chapters
+         WHERE session_id = $1
+         ORDER BY start_ms ASC, question_index ASC, sentence_index ASC`,
+        [sessionId],
+      )
+      .catch(() => ({ rows: [] as unknown[] }));
+    const pipRow = await this.pool
+      .query(
+        `SELECT id, minio_path, duration_ms, status, error_message, created_at, updated_at
+         FROM interview_pip_media WHERE session_id = $1`,
+        [sessionId],
+      )
+      .catch(() => ({ rows: [] as unknown[] }));
 
     const mediaWithUrls = await Promise.all(
       media.rows.map(async (row) => {
@@ -373,6 +389,32 @@ export class MediaService {
       }),
     );
 
+    let pip_playback_url: string | null = null;
+    const pip = (pipRow.rows[0] as Record<string, unknown> | undefined) ?? null;
+    if (pip && String(pip.status) === 'ready') {
+      const path = String(pip.minio_path ?? '');
+      if (path.startsWith(`s3://${BUCKET}/`)) {
+        const objectName = path.slice(`s3://${BUCKET}/`.length);
+        try {
+          pip_playback_url = await this.presignClient.presignedGetObject(
+            BUCKET,
+            objectName,
+            EXPIRY,
+          );
+        } catch {
+          pip_playback_url = null;
+        }
+      }
+    }
+
+    const chapterRows = chapters.rows as Array<{
+      question_index: number;
+      sentence_index: number;
+      start_ms: number;
+      end_ms: number;
+      sentence_text: string;
+    }>;
+
     return {
       media: mediaWithUrls,
       signals: signals.rows,
@@ -381,6 +423,18 @@ export class MediaService {
       technical_report: technicalReport.rows[0] ?? null,
       integrity_report: integrityReport.rows[0] ?? null,
       manifest: manifest.rows[0] ?? null,
+      pip_media: pip
+        ? { ...pip, playback_url: pip_playback_url }
+        : null,
+      pip_playback_url,
+      chapters: chapterRows,
+      sentence_transcript: chapterRows.map((c) => ({
+        question_index: c.question_index,
+        sentence_index: c.sentence_index,
+        start_ms: c.start_ms,
+        end_ms: c.end_ms,
+        text: c.sentence_text,
+      })),
       disclaimer:
         'Observable signals only — not a judgment of personality or confidence.',
     };
