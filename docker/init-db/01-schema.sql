@@ -18,13 +18,9 @@ CREATE TABLE users (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE refresh_tokens (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    token_hash VARCHAR(255) NOT NULL,
-    expires_at TIMESTAMPTZ NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
+-- Refresh tokens are NOT stored in PostgreSQL. They live in Redis under
+-- `refresh_token:<sha256>` keys, where the Redis TTL enforces expiry and
+-- rotation deletes them on use. See api-gateway/src/auth/refresh-token.store.ts
 
 -- User Profiles
 CREATE TABLE profiles (
