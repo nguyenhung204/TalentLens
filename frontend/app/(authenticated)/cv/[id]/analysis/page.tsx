@@ -126,7 +126,16 @@ export default function CvAnalysisPage() {
       },
       { rootMargin: '-20% 0px -60% 0px' },
     );
-    const ids = ['insights', 'skills', 'job-fit', 'jd-match'];
+    const ids = [
+      'decision',
+      'insights',
+      'seniority',
+      'layout',
+      'strengths-risks',
+      'probes',
+      'skills',
+      'jd-match',
+    ];
     ids.forEach((sid) => {
       const el = document.getElementById(sid);
       if (el) observer.observe(el);
@@ -199,6 +208,7 @@ export default function CvAnalysisPage() {
 
   const navSections = [
     { id: 'decision', label: t('cvAnalysis.decision') },
+    { id: 'insights', label: t('cvAnalysis.insights') },
     ...(briefing.seniority_fit || briefing.experience_fit || hasJobMatch
       ? [{ id: 'seniority', label: t('cvAnalysis.seniority') }]
       : []),
@@ -296,6 +306,62 @@ export default function CvAnalysisPage() {
               <p className="text-sm leading-relaxed text-foreground">
                 {briefing.recommendation_rationale}
               </p>
+            </div>
+          </motion.section>
+
+          <motion.section
+            id="insights"
+            className="scroll-mt-20 space-y-4"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.2 }}
+          >
+            <h2 className="flex items-center gap-2 text-sm font-medium uppercase tracking-wide text-muted">
+              <Lightbulb size={16} className="text-accent" />
+              {t('cvAnalysis.insights')}
+            </h2>
+            <div className="space-y-3 rounded-lg border border-border bg-surface p-5">
+              {briefing.recommendation_rationale ? (
+                <p className="text-sm leading-relaxed text-foreground">
+                  {briefing.recommendation_rationale}
+                </p>
+              ) : null}
+              {(briefing.interview_probes?.length ?? 0) > 0 ? (
+                <ul className="space-y-2 text-sm text-foreground">
+                  {briefing.interview_probes.slice(0, 5).map((p, i) => (
+                    <li key={i} className="flex gap-2">
+                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
+                      <span>
+                        <span className="font-medium">{p.question}</span>
+                        {p.why ? (
+                          <span className="text-muted"> — {p.why}</span>
+                        ) : null}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {(briefing.risk_flags?.length ?? 0) > 0 ? (
+                <ul className="space-y-2 text-sm text-foreground">
+                  {briefing.risk_flags.slice(0, 4).map((f, i) => (
+                    <li key={`insight-risk-${i}`} className="flex gap-2">
+                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-warning" />
+                      <span>
+                        <span className="font-medium capitalize">
+                          {f.severity}
+                        </span>
+                        {' — '}
+                        {f.description}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {!briefing.recommendation_rationale &&
+                !(briefing.interview_probes?.length ?? 0) &&
+                !(briefing.risk_flags?.length ?? 0) && (
+                  <p className="text-sm text-muted">{t('cvAnalysis.noIssues')}</p>
+                )}
             </div>
           </motion.section>
 
