@@ -13,6 +13,7 @@ COPY generated/ts/*.ts /generated/ts/
 
 # Install deps and build api-gateway
 COPY api-gateway/package*.json ./
+ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
 RUN --mount=type=cache,target=/root/.npm npm ci
 
 COPY api-gateway/ .
@@ -22,7 +23,20 @@ FROM node:20-alpine
 
 WORKDIR /app
 
-RUN apk add --no-cache curl
+# Chromium for Puppeteer PDF export (use system browser, not bundled Chrome).
+RUN apk add --no-cache \
+      curl \
+      chromium \
+      nss \
+      freetype \
+      harfbuzz \
+      ca-certificates \
+      ttf-freefont \
+      font-noto
+
+ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
+    PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
+    CHROME_PATH=/usr/bin/chromium
 
 COPY --from=builder /app/package*.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev

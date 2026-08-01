@@ -32,4 +32,44 @@ export default tseslint.config(
       "prettier/prettier": ["error", { endOfLine: "auto" }],
     },
   },
+  {
+    // Read-side session services must not reintroduce InterviewService ↔ Realtime cycles.
+    files: [
+      '**/stt-hotwords.service.ts',
+      '**/session-query.service.ts',
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: './session-realtime.notifier',
+              message:
+                'Read-side services must not import SESSION_REALTIME_NOTIFIER',
+            },
+            {
+              name: './interview.service',
+              message: 'Read-side services must not import InterviewService',
+            },
+            {
+              name: '../realtime/realtime.gateway',
+              message: 'Read-side services must not import RealtimeGateway',
+            },
+            {
+              name: '../realtime',
+              message: 'Read-side services must not import realtime barrel',
+            },
+          ],
+          patterns: [
+            {
+              group: ['**/session-realtime.notifier*', '**/realtime.gateway*', '**/interview.service*'],
+              message:
+                'Read-side services must not depend on realtime notifier, RealtimeGateway, or InterviewService',
+            },
+          ],
+        },
+      ],
+    },
+  },
 );
