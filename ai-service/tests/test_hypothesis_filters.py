@@ -71,3 +71,32 @@ def test_youtube_sound_tags_and_noise_loops_are_degenerate() -> None:
         "TEN I KENI, KENI, KENI, JEMI, JEMI."
     )
     assert is_degenerate_hypothesis("Okay, here we go. Here we go. Here we go")
+
+
+def test_conversational_noise_hallucinations_are_degenerate() -> None:
+    """Whisper large-v3 fillers observed on room noise / chair scrapes."""
+    assert is_degenerate_hypothesis("All the way around.")
+    assert is_degenerate_hypothesis("And then, we have to go ahead and see.")
+    assert is_degenerate_hypothesis("So, I can't wait to see it.")
+    assert is_degenerate_hypothesis("I'm going to get that.")
+    assert is_degenerate_hypothesis("So I'm not going to go.")
+    assert is_degenerate_hypothesis(
+        "So, I'm going to go ahead and go ahead a"
+    )
+    assert is_degenerate_hypothesis("Continue.")
+    assert is_degenerate_hypothesis("All right.")
+    # Real short answers must still pass.
+    assert not is_degenerate_hypothesis("I don't know")
+    assert not is_degenerate_hypothesis(
+        "I want to become a software engineer"
+    )
+    # Substring must NOT discard valid interview answers.
+    assert not is_degenerate_hypothesis(
+        "I'll go ahead and see how the deployment pipeline handles rollbacks"
+    )
+    assert not is_degenerate_hypothesis(
+        "First we go ahead and see the metrics, then tune the autoscaler"
+    )
+    assert not is_degenerate_hypothesis(
+        "Let me walk through how we go ahead and ship features safely"
+    )

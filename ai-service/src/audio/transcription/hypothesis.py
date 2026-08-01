@@ -83,6 +83,55 @@ _KNOWN_HALLUCINATION_PHRASES = frozenset(
         "thanks",
         "thanks.",
         "i'm a good word of that",
+        # Conversational fillers Whisper invents on loud non-speech / room noise.
+        "all the way around",
+        "all the way around.",
+        "and then, we have to go ahead and see",
+        "and then we have to go ahead and see",
+        "and then, we have to go ahead and see.",
+        "so, i can't wait to see it",
+        "so i can't wait to see it",
+        "i can't wait to see it",
+        "can't wait to see it",
+        "i'm going to get that",
+        "im going to get that",
+        "so i'm not going to go",
+        "so i am not going to go",
+        "so, i'm going to go ahead and go ahead a",
+        "continue",
+        "continue.",
+        "all right",
+        "all right.",
+        "alright",
+        "alright.",
+    }
+)
+
+# Whole-utterance conversational hallucinations (noise → English filler).
+# Anchored fullmatch only — never substring-search, or valid answers like
+# "I'll go ahead and see how the API responds" get discarded.
+_CONVERSATIONAL_HALLUCINATION_RE = re.compile(
+    r"^(?:"
+    r"all the way around|"
+    r"and then,?\s*we have to go ahead and see|"
+    r"so,?\s*i can'?t wait to see it|"
+    r"i can'?t wait to see it|"
+    r"can'?t wait to see it|"
+    r"i'?m going to get that|"
+    r"so,?\s*i'?m not going to go|"
+    r"so,?\s*i'?m going to go ahead and go ahead\s*a?"
+    r")$",
+    re.IGNORECASE,
+)
+
+# Ultra-short fillers Whisper invents on noise — almost never interview answers.
+_SHORT_NOISE_FILLERS = frozenset(
+    {
+        "continue",
+        "all right",
+        "alright",
+        "okay then",
+        "ok then",
     }
 )
 
@@ -165,6 +214,8 @@ def is_degenerate_hypothesis(text: str) -> bool:
         return True
     if folded in _KNOWN_HALLUCINATION_PHRASES:
         return True
+    if _CONVERSATIONAL_HALLUCINATION_RE.fullmatch(folded):
+        return True
     # Prompt-echo / podcast / YouTube outro leaks.
     if "the candidate is answering" in folded:
         return True
@@ -215,6 +266,12 @@ def is_degenerate_hypothesis(text: str) -> bool:
         return True
     if _MIC_CHECK_RE.match(cleaned):
         return True
+    # ≤4-token noise fillers with no interview content.
+    words = [w for w in re.split(r"\s+", folded) if w]
+    if 1 <= len(words) <= 4:
+        compact_filler = re.sub(r"[^\w\s]+", "", folded, flags=re.UNICODE).strip()
+        if compact_filler in _SHORT_NOISE_FILLERS or folded.rstrip(".!,?") in _SHORT_NOISE_FILLERS:
+            return True
     # Whisper often wraps non-speech as "*sad music*" / "*applause*".
     if "*" in text or ("[" in text and "]" in text):
         # Raw tags before normalize — also catch tag-only / tag-heavy lines.
@@ -229,7 +286,9 @@ def is_degenerate_hypothesis(text: str) -> bool:
         return True
     if "all the way to do this is the same thing" in folded:
         return True
-    if "here we go" in folded:
+    # "here we go" alone is Whisper noise; longer answers may legitimately say it.
+    words_for_filler = [w for w in re.split(r"\s+", folded) if w]
+    if "here we go" in folded and len(words_for_filler) <= 6:
         return True
     if "i can't hear you" in folded or "i can hear you" in folded:
         return True

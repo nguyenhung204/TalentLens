@@ -1,0 +1,125 @@
+import { resolveHrBriefing } from '@/lib/hr-briefing';
+import type { CvAnalysisResult } from '@/types/cv-analysis';
+
+export interface PdfQaEntry {
+  question_index: number;
+  question_text: string;
+  answer_text: string | null;
+  score: number | null;
+  answer_summary?: string | null;
+  expected_answer_fit?: string | null;
+  semantic_match?: Record<string, unknown> | null;
+}
+
+export interface PdfSessionDetail {
+  id: string;
+  overall_score: number | null;
+  summary: Record<string, unknown> | null;
+  cv_document_id?: string | null;
+  questions: PdfQaEntry[];
+}
+
+export interface PdfChapter {
+  question_index: number;
+  sentence_index: number;
+  start_ms: number;
+  end_ms: number;
+  sentence_text?: string;
+  text?: string;
+}
+
+export interface PdfReportBundle {
+  session: PdfSessionDetail | null;
+  chapters: PdfChapter[];
+  cv: CvAnalysisResult | null;
+  integrity: Record<string, unknown> | null;
+  error: string | null;
+}
+
+/**
+ * Server-side fetch for Puppeteer PDF template.
+ * Uses Docker-internal API URL — never browser CORS / localhost.
+ */
+export function pdfApiBaseUrl(): string {
+  return (
+    process.env.API_INTERNAL_URL ||
+    process.env.PDF_API_INTERNAL_URL ||
+    'http://api-gateway:3001'
+  ).replace(/\/$/, '');
+}
+
+async function serverGet(
+  path: string,
+  authToken: string | null | undefined,
+): Promise<Response> {
+  const headers: HeadersInit = { Accept: 'application/json' };
+  if (authToken) {
+    headers.Authorization = `Bearer ${authToken}`;
+  }
+  return fetch(`${pdfApiBaseUrl()}${path}`, {
+    headers,
+    cache: 'no-store',
+  });
+}
+
+export async function loadPdfReportBundle(
+  sessionId: string,
+  authToken: string | null | undefined,
+): Promise<PdfReportBundle> {
+  try {
+    const historyRes = await serverGet(`/history/${sessionId}`, authToken);
+    if (!historyRes.ok) {
+      return {
+        session: null,
+        chapters: [],
+        cv: null,
+        integrity: null,
+        error: `Failed to load session (${historyRes.status})`,
+      };
+    }
+    const session = (await historyRes.json()) as PdfSessionDetail;
+
+    let chapters: PdfChapter[] = [];
+    let integrity: Record<string, unknown> | null = null;
+    const mediaRes = await serverGet(`/media/sessions/${sessionId}`, authToken);
+    if (mediaRes.ok) {
+      const media = await mediaRes.json();
+      chapters = media.chapters ?? media.sentence_transcript ?? [];
+      integrity = media.integrity_report ?? null;
+    }
+
+    let cv: CvAnalysisResult | null = null;
+    const cvId = session.cv_document_id;
+    if (cvId) {
+      const cvRes = await serverGet(`/cv/${cvId}/analysis`, authToken);
+      if (cvRes.ok) {
+        cv = (await cvRes.json()) as CvAnalysisResult;
+      }
+    }
+
+    return { session, chapters, cv, integrity, error: null };
+  } catch (e) {
+    return {
+      session: null,
+      chapters: [],
+      cv: null,
+      integrity: null,
+      error: e instanceof Error ? e.message : 'Load failed',
+    };
+  }
+}
+
+export function pdfSummaryText(
+  summary: Record<string, unknown> | null | undefined,
+): string {
+  if (!summary) return '';
+  return (
+    (summary.summaryText as string) ||
+    (summary.summary_text as string) ||
+    ''
+  );
+}
+
+export function pdfBriefing(cv: CvAnalysisResult | null) {
+  return cv ? resolveHrBriefing(cv) : null;
+}

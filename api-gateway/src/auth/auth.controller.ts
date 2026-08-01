@@ -1,31 +1,123 @@
-import { Controller, Post, Body, HttpCode, HttpStatus } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Req,
+  Res,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { Request, Response } from 'express';
+import { assertTrustedCookieOrigin } from '../common/cookie-csrf';
 import { AuthService } from './auth.service';
-import { LoginDto, RefreshTokenDto, RegisterDto } from './dto/index';
-import { AuthTokens } from './interfaces/index';
-import { Public } from './decorators/index';
+import {
+  REFRESH_TOKEN_COOKIE,
+  clearAuthCookies,
+  readCookie,
+  setAccessTokenCookie,
+  setRefreshTokenCookie,
+} from './auth-cookies';
+import { CurrentUser, Public } from './decorators/index';
+import { LoginDto, RegisterDto } from './dto/index';
+import type { AuthResult, AuthUser, JwtPayload } from './interfaces/index';
+import { JwtService } from './jwt.service';
 
+/**
+ * Tokens never reach the response body — they are written as httpOnly cookies
+ * so the browser stores them out of reach of JavaScript.
+ */
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly jwtService: JwtService,
+    private readonly configService: ConfigService,
+  ) {}
 
   @Public()
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
-  async register(@Body() registerDto: RegisterDto): Promise<AuthTokens> {
-    return this.authService.register(registerDto);
+  async register(
+    @Body() registerDto: RegisterDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<{ user: AuthUser }> {
+    return this.completeAuth(await this.authService.register(registerDto), res);
   }
 
   @Public()
   @Post('login')
   @HttpCode(HttpStatus.OK)
-  async login(@Body() loginDto: LoginDto): Promise<AuthTokens> {
-    return this.authService.login(loginDto.email, loginDto.password);
+  async login(
+    @Body() loginDto: LoginDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<{ user: AuthUser }> {
+    return this.completeAuth(
+      await this.authService.login(loginDto.email, loginDto.password),
+      res,
+    );
   }
 
   @Public()
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
-  async refresh(@Body() refreshTokenDto: RefreshTokenDto): Promise<AuthTokens> {
-    return this.authService.refreshAccessToken(refreshTokenDto.refreshToken);
+  async refresh(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<{ user: AuthUser }> {
+    assertTrustedCookieOrigin(req);
+    const refreshToken = readCookie(req, REFRESH_TOKEN_COOKIE);
+    try {
+      return this.completeAuth(
+        await this.authService.refreshAccessToken(refreshToken ?? ''),
+        res,
+      );
+    } catch (error) {
+      // A rejected refresh means the session is unrecoverable — drop the
+      // cookies so the browser stops replaying a dead token.
+      clearAuthCookies(res, this.configService);
+      throw error;
+    }
+  }
+
+  @Public()
+  @Post('logout')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async logout(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<void> {
+    assertTrustedCookieOrigin(req);
+    await this.authService.logout(readCookie(req, REFRESH_TOKEN_COOKIE));
+    clearAuthCookies(res, this.configService);
+  }
+
+  /** Lets the browser recover its session without ever reading a token. */
+  @Get('me')
+  @HttpCode(HttpStatus.OK)
+  me(@CurrentUser() user: JwtPayload): { user: AuthUser } {
+    return {
+      user: { id: user.sub, email: user.email, roles: user.roles },
+    };
+  }
+
+  private completeAuth(
+    { tokens, user }: AuthResult,
+    res: Response,
+  ): { user: AuthUser } {
+    setAccessTokenCookie(
+      res,
+      this.configService,
+      tokens.accessToken,
+      this.jwtService.accessTtlSeconds,
+    );
+    setRefreshTokenCookie(
+      res,
+      this.configService,
+      tokens.refreshToken,
+      this.authService.refreshTtlSeconds,
+    );
+    return { user };
   }
 }

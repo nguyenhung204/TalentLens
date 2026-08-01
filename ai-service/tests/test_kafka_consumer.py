@@ -233,6 +233,8 @@ class TestAIKafkaConsumerEventRouting:
         """A duplicate event_id should be skipped without processing."""
         # Pre-mark as processed
         idempotent_store.mark_processed("evt-dup")
+        mock_consumer = MagicMock()
+        consumer._consumer = mock_consumer
 
         message = FakeKafkaMessage(
             topic="cv.uploaded",
@@ -244,11 +246,15 @@ class TestAIKafkaConsumerEventRouting:
 
         # Should NOT have called the extractor
         mock_cv_extractor.extract.assert_not_called()
+        # Must still commit so a prior commit-failure cannot stall the partition.
+        mock_consumer.commit.assert_called_once()
 
     def test_marks_event_as_processed_after_success(
         self, consumer, idempotent_store, mock_cv_extractor
     ):
         """After successful processing, the event_id should be marked in the store."""
+        mock_consumer = MagicMock()
+        consumer._consumer = mock_consumer
         message = FakeKafkaMessage(
             topic="cv.uploaded",
             value={"userId": "user-1", "fileId": "file-1", "minioPath": "path"},
@@ -258,6 +264,7 @@ class TestAIKafkaConsumerEventRouting:
         consumer._process_message(message)
 
         assert idempotent_store.contains("evt-new") is True
+        mock_consumer.commit.assert_called_once()
 
     def test_does_not_mark_on_unhandled_exception(
         self, consumer, idempotent_store, mock_cv_extractor
@@ -265,6 +272,8 @@ class TestAIKafkaConsumerEventRouting:
         """If an unhandled exception occurs, event should NOT be marked as processed."""
         # Simulate an unexpected error that bypasses the handler's try/except
         # by patching the handler itself to raise
+        mock_consumer = MagicMock()
+        consumer._consumer = mock_consumer
         with patch.object(consumer, '_handle_cv_uploaded', side_effect=RuntimeError("unexpected")):
             message = FakeKafkaMessage(
                 topic="cv.uploaded",
@@ -276,6 +285,7 @@ class TestAIKafkaConsumerEventRouting:
 
             # Should NOT be marked (will be retried on next delivery)
             assert idempotent_store.contains("evt-fail") is False
+            mock_consumer.commit.assert_not_called()
 
     def test_marks_processed_on_handled_extraction_failure(
         self, consumer, idempotent_store, mock_cv_extractor
@@ -302,6 +312,8 @@ class TestAIKafkaConsumerEventRouting:
         self, consumer, mock_cv_extractor
     ):
         """A message without event_id header should be skipped."""
+        mock_consumer = MagicMock()
+        consumer._consumer = mock_consumer
         message = FakeKafkaMessage(
             topic="cv.uploaded",
             value={"userId": "user-1", "fileId": "file-1", "minioPath": "path"},
@@ -311,6 +323,8 @@ class TestAIKafkaConsumerEventRouting:
         consumer._process_message(message)
 
         mock_cv_extractor.extract.assert_not_called()
+        # Advance past poison messages so the consumer cannot stall forever.
+        mock_consumer.commit.assert_called_once()
 
     def test_cv_uploaded_missing_required_fields(
         self, consumer, mock_cv_extractor
@@ -341,7 +355,7 @@ class TestAIKafkaConsumerEventRouting:
         mock_jd_analyzer.analyze.assert_not_called()
 
     def test_cv_extraction_failure_result_skips_publish(
-        self, consumer, mock_cv_extractor, mock_producer
+        self, consumer, mock_cv_extractor, mock_producer, idempotent_store
     ):
         """If CV extraction returns a failure result, cv.processed should not be published."""
         result = MagicMock()
@@ -358,9 +372,10 @@ class TestAIKafkaConsumerEventRouting:
         consumer._process_message(message)
 
         mock_producer.publish.assert_not_called()
+        assert idempotent_store.contains("evt-bad-pdf") is True
 
     def test_no_cv_extractor_configured(self, idempotent_store, mock_producer):
-        """If CVExtractorService is None, cv.uploaded should log error."""
+        """If CVExtractorService is None, do not mark processed (infra retry)."""
         consumer = AIKafkaConsumer(
             brokers="localhost:9092",
             idempotent_store=idempotent_store,
@@ -375,8 +390,8 @@ class TestAIKafkaConsumerEventRouting:
             headers=[("event_id", b"evt-no-svc")],
         )
 
-        # Should not raise
         consumer._process_message(message)
+        assert idempotent_store.contains("evt-no-svc") is False
         mock_producer.publish.assert_not_called()
 
     def test_no_kafka_producer_configured(self, idempotent_store, mock_cv_extractor):
