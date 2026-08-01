@@ -15,9 +15,7 @@ Validates: Requirements 1.1, 1.2, 3.1, 4.1, 7.2, 7.5
 import json
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock, patch
-
-import httpx
+from unittest.mock import MagicMock
 import pytest
 
 # Add src path
@@ -25,6 +23,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from ai_servicer import AIServiceServicer
 from interview.llm_service import LLMService, LANGUAGE_SYSTEM_INSTRUCTIONS
+
+from tests.fakes import FakeLLMClient
 from interview.flow_manager import (
     PHASE_CV_DISCOVERY,
     PHASE_WARM_UP,
@@ -72,19 +72,45 @@ def _make_question_request(
     )
 
 
-def _mock_ollama_response(response_text: str) -> httpx.Response:
-    """Create a mock httpx Response mimicking Ollama API."""
-    return httpx.Response(
-        status_code=200,
-        json={"response": response_text},
-        request=httpx.Request("POST", "http://test-ollama:11434/api/generate"),
-    )
+class _CapturingFake(FakeLLMClient):
+    """Fake client that also records each call as an Ollama-shaped payload.
+
+    Keeps the existing ``captured_payloads[0]["system"]`` assertions intact
+    while moving the double from the httpx transport to the LLMClient seam.
+    """
+
+    def __init__(self, response: dict) -> None:
+        super().__init__(default=response)
+        self._sink: list[dict] | None = None
+
+    def capture_into(self, sink: list) -> None:
+        self._sink = sink
+
+    def generate_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.3,
+        model: str | None = None,
+        max_tokens: int = 4096,
+    ) -> dict:
+        if self._sink is not None:
+            self._sink.append({"system": system_prompt, "prompt": user_prompt})
+        return super().generate_json(
+            system_prompt,
+            user_prompt,
+            temperature=temperature,
+            model=model,
+            max_tokens=max_tokens,
+        )
 
 
 def _create_servicer_with_llm() -> tuple[AIServiceServicer, LLMService]:
-    """Create an AIServiceServicer with a real LLMService (httpx client will be mocked)."""
+    """Create an AIServiceServicer with an LLMService wired to a capturing fake."""
     registry = ServiceRegistry()
-    llm_service = LLMService(ollama_url="http://test-ollama:11434", model="test-model")
+    llm_service = LLMService(
+        llm_client=_CapturingFake(json.loads(SAMPLE_LLM_RESPONSE))
+    )
     registry.register("llm_service", llm_service)
     servicer = AIServiceServicer(registry)
     return servicer, llm_service
@@ -113,12 +139,9 @@ class TestVietnameseLanguageFlow:
 
         captured_payloads = []
 
-        def capture_post(*args, **kwargs):
-            captured_payloads.append(kwargs.get("json", {}))
-            return _mock_ollama_response(SAMPLE_LLM_RESPONSE)
+        llm_service._llm_client.capture_into(captured_payloads)
 
-        with patch.object(llm_service._client, "post", side_effect=capture_post):
-            result = servicer.GenerateQuestion(request, context)
+        result = servicer.GenerateQuestion(request, context)
 
         assert len(captured_payloads) == 1
         system_prompt = captured_payloads[0]["system"]
@@ -144,12 +167,9 @@ class TestVietnameseLanguageFlow:
 
         captured_payloads = []
 
-        def capture_post(*args, **kwargs):
-            captured_payloads.append(kwargs.get("json", {}))
-            return _mock_ollama_response(SAMPLE_LLM_RESPONSE)
+        llm_service._llm_client.capture_into(captured_payloads)
 
-        with patch.object(llm_service._client, "post", side_effect=capture_post):
-            servicer.GenerateQuestion(request, context)
+        servicer.GenerateQuestion(request, context)
 
         system_prompt = captured_payloads[0]["system"]
         assert LANGUAGE_SYSTEM_INSTRUCTIONS["vi"] in system_prompt
@@ -181,12 +201,9 @@ class TestEnglishLanguageFlow:
 
         captured_payloads = []
 
-        def capture_post(*args, **kwargs):
-            captured_payloads.append(kwargs.get("json", {}))
-            return _mock_ollama_response(SAMPLE_LLM_RESPONSE)
+        llm_service._llm_client.capture_into(captured_payloads)
 
-        with patch.object(llm_service._client, "post", side_effect=capture_post):
-            result = servicer.GenerateQuestion(request, context)
+        result = servicer.GenerateQuestion(request, context)
 
         assert len(captured_payloads) == 1
         system_prompt = captured_payloads[0]["system"]
@@ -209,12 +226,9 @@ class TestEnglishLanguageFlow:
 
         captured_payloads = []
 
-        def capture_post(*args, **kwargs):
-            captured_payloads.append(kwargs.get("json", {}))
-            return _mock_ollama_response(SAMPLE_LLM_RESPONSE)
+        llm_service._llm_client.capture_into(captured_payloads)
 
-        with patch.object(llm_service._client, "post", side_effect=capture_post):
-            servicer.GenerateQuestion(request, context)
+        servicer.GenerateQuestion(request, context)
 
         system_prompt = captured_payloads[0]["system"]
         assert LANGUAGE_SYSTEM_INSTRUCTIONS["en"] in system_prompt
@@ -247,12 +261,9 @@ class TestCVPresencePhaseResolution:
 
         captured_payloads = []
 
-        def capture_post(*args, **kwargs):
-            captured_payloads.append(kwargs.get("json", {}))
-            return _mock_ollama_response(SAMPLE_LLM_RESPONSE)
+        llm_service._llm_client.capture_into(captured_payloads)
 
-        with patch.object(llm_service._client, "post", side_effect=capture_post):
-            servicer.GenerateQuestion(request, context)
+        servicer.GenerateQuestion(request, context)
 
         system_prompt = captured_payloads[0]["system"]
         # CV Discovery phase prompt should reference CV content
@@ -279,12 +290,9 @@ class TestCVPresencePhaseResolution:
 
         captured_payloads = []
 
-        def capture_post(*args, **kwargs):
-            captured_payloads.append(kwargs.get("json", {}))
-            return _mock_ollama_response(SAMPLE_LLM_RESPONSE)
+        llm_service._llm_client.capture_into(captured_payloads)
 
-        with patch.object(llm_service._client, "post", side_effect=capture_post):
-            servicer.GenerateQuestion(request, context)
+        servicer.GenerateQuestion(request, context)
 
         system_prompt = captured_payloads[0]["system"]
         # Warm-Up phase prompt should reference background/open-ended
@@ -310,12 +318,9 @@ class TestCVPresencePhaseResolution:
 
         captured_payloads = []
 
-        def capture_post(*args, **kwargs):
-            captured_payloads.append(kwargs.get("json", {}))
-            return _mock_ollama_response(SAMPLE_LLM_RESPONSE)
+        llm_service._llm_client.capture_into(captured_payloads)
 
-        with patch.object(llm_service._client, "post", side_effect=capture_post):
-            servicer.GenerateQuestion(request, context)
+        servicer.GenerateQuestion(request, context)
 
         # The system prompt should reflect cv_discovery (since flow manager
         # overrides to cv_discovery for has_cv=True, questions_asked=0)
@@ -342,12 +347,9 @@ class TestCVPresencePhaseResolution:
 
         captured_payloads = []
 
-        def capture_post(*args, **kwargs):
-            captured_payloads.append(kwargs.get("json", {}))
-            return _mock_ollama_response(SAMPLE_LLM_RESPONSE)
+        llm_service._llm_client.capture_into(captured_payloads)
 
-        with patch.object(llm_service._client, "post", side_effect=capture_post):
-            servicer.GenerateQuestion(request, context)
+        servicer.GenerateQuestion(request, context)
 
         system_prompt = captured_payloads[0]["system"]
         # The phase should be warm_up, and prompt should reflect it
@@ -382,12 +384,9 @@ class TestPhaseTransitions:
 
         captured_payloads = []
 
-        def capture_post(*args, **kwargs):
-            captured_payloads.append(kwargs.get("json", {}))
-            return _mock_ollama_response(SAMPLE_LLM_RESPONSE)
+        llm_service._llm_client.capture_into(captured_payloads)
 
-        with patch.object(llm_service._client, "post", side_effect=capture_post):
-            servicer.GenerateQuestion(request, context)
+        servicer.GenerateQuestion(request, context)
 
         system_prompt = captured_payloads[0]["system"]
         # At question_index=4, flow manager should transition to structured
@@ -413,12 +412,9 @@ class TestPhaseTransitions:
 
         captured_payloads = []
 
-        def capture_post(*args, **kwargs):
-            captured_payloads.append(kwargs.get("json", {}))
-            return _mock_ollama_response(SAMPLE_LLM_RESPONSE)
+        llm_service._llm_client.capture_into(captured_payloads)
 
-        with patch.object(llm_service._client, "post", side_effect=capture_post):
-            servicer.GenerateQuestion(request, context)
+        servicer.GenerateQuestion(request, context)
 
         system_prompt = captured_payloads[0]["system"]
         # At question_index=3, flow manager should transition warm_up to structured
@@ -445,12 +441,9 @@ class TestPhaseTransitions:
 
         captured_payloads = []
 
-        def capture_post(*args, **kwargs):
-            captured_payloads.append(kwargs.get("json", {}))
-            return _mock_ollama_response(SAMPLE_LLM_RESPONSE)
+        llm_service._llm_client.capture_into(captured_payloads)
 
-        with patch.object(llm_service._client, "post", side_effect=capture_post):
-            servicer.GenerateQuestion(request, context)
+        servicer.GenerateQuestion(request, context)
 
         system_prompt = captured_payloads[0]["system"]
         # Structured phase prompt should mention "Structured Questioning"
@@ -488,12 +481,9 @@ class TestFullFlowWithHistory:
 
         captured_payloads = []
 
-        def capture_post(*args, **kwargs):
-            captured_payloads.append(kwargs.get("json", {}))
-            return _mock_ollama_response(SAMPLE_LLM_RESPONSE)
+        llm_service._llm_client.capture_into(captured_payloads)
 
-        with patch.object(llm_service._client, "post", side_effect=capture_post):
-            servicer.GenerateQuestion(request, context)
+        servicer.GenerateQuestion(request, context)
 
         system_prompt = captured_payloads[0]["system"]
         # Conversation history should appear in the phase context
@@ -524,12 +514,9 @@ class TestFullFlowWithHistory:
 
         captured_payloads = []
 
-        def capture_post(*args, **kwargs):
-            captured_payloads.append(kwargs.get("json", {}))
-            return _mock_ollama_response(SAMPLE_LLM_RESPONSE)
+        llm_service._llm_client.capture_into(captured_payloads)
 
-        with patch.object(llm_service._client, "post", side_effect=capture_post):
-            result = servicer.GenerateQuestion(request, context)
+        result = servicer.GenerateQuestion(request, context)
 
         system_prompt = captured_payloads[0]["system"]
 
@@ -563,12 +550,9 @@ class TestFullFlowWithHistory:
 
         captured_payloads = []
 
-        def capture_post(*args, **kwargs):
-            captured_payloads.append(kwargs.get("json", {}))
-            return _mock_ollama_response(SAMPLE_LLM_RESPONSE)
+        llm_service._llm_client.capture_into(captured_payloads)
 
-        with patch.object(llm_service._client, "post", side_effect=capture_post):
-            result = servicer.GenerateQuestion(request, context)
+        result = servicer.GenerateQuestion(request, context)
 
         # Should still produce a valid response despite malformed history
         assert result.question_id

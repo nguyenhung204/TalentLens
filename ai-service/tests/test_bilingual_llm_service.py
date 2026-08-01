@@ -24,6 +24,8 @@ from interview.llm_service import (
     LLMService,
 )
 
+from tests.fakes import FakeLLMClient
+
 
 # --- Strategies ---
 
@@ -182,7 +184,7 @@ class TestLanguageInstructionInAllPrompts:
         the appropriate _build_*_system_prompt method and verifies the result
         contains the corresponding LANGUAGE_SYSTEM_INSTRUCTIONS[language_preference].
         """
-        service = LLMService(ollama_url="http://localhost:11434", model="test-model")
+        service = LLMService(llm_client=FakeLLMClient())
 
         expected_instruction = LANGUAGE_SYSTEM_INSTRUCTIONS[language_preference]
 

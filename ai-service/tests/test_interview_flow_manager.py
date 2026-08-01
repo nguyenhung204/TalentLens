@@ -29,6 +29,7 @@ from interview.flow_manager import (
     CV_DISCOVERY_MAX_QUESTIONS,
     WARM_UP_MIN_QUESTIONS,
     WARM_UP_MAX_QUESTIONS,
+    MAX_TURN_CHARS_FOR_PROMPT,
 )
 
 
@@ -536,3 +537,67 @@ class TestCandidateContextCompilationProperty:
         # Must return a non-empty dict
         assert isinstance(result, dict)
         assert len(result) > 0
+
+
+class TestDialoguePairing:
+    """Structured-phase context must preserve which answer answered which question."""
+
+    def test_exchanges_pair_question_with_answer(self, manager):
+        history = [
+            ConversationEntry(role="interviewer", text="How do you cache reads?"),
+            ConversationEntry(role="candidate", text="I use Redis with a TTL."),
+            ConversationEntry(role="interviewer", text="How do you invalidate it?"),
+            ConversationEntry(role="candidate", text="Write-through on update."),
+        ]
+        result = manager.get_phase_prompt_context(
+            PHASE_STRUCTURED, None, history, "en"
+        )
+
+        redis_pos = result.index("I use Redis with a TTL.")
+        invalidate_pos = result.index("How do you invalidate it?")
+        write_through_pos = result.index("Write-through on update.")
+
+        # Ordering must be preserved: answer 1 before question 2 before answer 2.
+        assert redis_pos < invalidate_pos < write_through_pos
+        assert "Exchange 1:" in result
+        assert "Exchange 2:" in result
+
+    def test_last_candidate_answer_is_highlighted(self, manager):
+        history = [
+            ConversationEntry(role="interviewer", text="Tell me about testing."),
+            ConversationEntry(role="candidate", text="I wrote property tests."),
+        ]
+        result = manager.get_phase_prompt_context(
+            PHASE_STRUCTURED, None, history, "en"
+        )
+        assert "Most recent candidate answer:" in result
+        assert result.count("I wrote property tests.") >= 2
+
+    def test_consecutive_interviewer_turns_share_one_exchange(self, manager):
+        history = [
+            ConversationEntry(role="interviewer", text="Describe a hard bug."),
+            ConversationEntry(role="interviewer", text="Take your time."),
+            ConversationEntry(role="candidate", text="A memory leak in Node."),
+        ]
+        result = manager.get_phase_prompt_context(
+            PHASE_STRUCTURED, None, history, "en"
+        )
+        assert "Exchange 1:" in result
+        assert "Exchange 2:" not in result
+
+    def test_structured_with_no_history(self, manager):
+        result = manager.get_phase_prompt_context(PHASE_STRUCTURED, None, [], "en")
+        assert "No conversation history yet" in result
+        assert "(none yet)" in result
+
+    def test_long_turn_is_clipped(self, manager):
+        long_answer = "x" * (MAX_TURN_CHARS_FOR_PROMPT + 500)
+        history = [
+            ConversationEntry(role="interviewer", text="Explain your architecture."),
+            ConversationEntry(role="candidate", text=long_answer),
+        ]
+        result = manager.get_phase_prompt_context(
+            PHASE_STRUCTURED, None, history, "en"
+        )
+        assert long_answer not in result
+        assert "…" in result

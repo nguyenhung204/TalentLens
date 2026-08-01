@@ -18,9 +18,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from unittest.mock import patch
 
-import httpx
 import pytest
 from hypothesis import given, settings, assume
 from hypothesis import strategies as st
@@ -205,14 +203,12 @@ llm_evaluation_response_strategy = st.fixed_dictionaries({
 # ============================================================
 
 
-def make_ollama_response(llm_json: dict) -> httpx.Response:
-    """Create a mock Ollama HTTP response from a dict representing the LLM output."""
-    response_text = json.dumps(llm_json)
-    return httpx.Response(
-        status_code=200,
-        json={"response": response_text},
-        request=httpx.Request("POST", "http://test-ollama:11434/api/generate"),
-    )
+from tests.fakes import FakeLLMClient  # noqa: E402
+
+# eval_loop reads "pass"/"notes" from the critic response. Queueing an explicit
+# pass keeps each example at two LLM calls; feeding the draft payload to the
+# critic instead sends it into a revise round and makes the suite crawl.
+CRITIC_PASS = {"pass": True, "notes": ""}
 
 
 # ============================================================
@@ -234,8 +230,14 @@ class TestEvaluationOutputStructureCompleteness:
 
     @pytest.fixture(autouse=True)
     def setup_service(self):
-        """Create LLMService for each test."""
-        self.service = LLMService(ollama_url="http://test-ollama:11434", model="test-model")
+        """LLMService wired to a seam-level fake; each example sets fake.default.
+
+        `default` (rather than a queue) is deliberate here: evaluate_answer runs
+        a critic pass, and these property tests only assert on output structure,
+        so feeding the same payload to every call is fine.
+        """
+        self.fake = FakeLLMClient()
+        self.service = LLMService(llm_client=self.fake)
         yield
         self.service.shutdown()
 
@@ -254,10 +256,9 @@ class TestEvaluationOutputStructureCompleteness:
         **Validates: Requirements 4.8, 14.1**
         """
         request, _ = request_data
-        mock_response = make_ollama_response(llm_response)
+        self.fake.reset(llm_response, CRITIC_PASS)
 
-        with patch.object(self.service._client, "post", return_value=mock_response):
-            result = self.service.evaluate_answer(request)
+        result = self.service.evaluate_answer(request)
 
         assert isinstance(result.score, float), "Score must be a float"
         assert 0.0 <= result.score <= 10.0, (
@@ -279,10 +280,9 @@ class TestEvaluationOutputStructureCompleteness:
         **Validates: Requirements 4.8, 14.1**
         """
         request, _ = request_data
-        mock_response = make_ollama_response(llm_response)
+        self.fake.reset(llm_response, CRITIC_PASS)
 
-        with patch.object(self.service._client, "post", return_value=mock_response):
-            result = self.service.evaluate_answer(request)
+        result = self.service.evaluate_answer(request)
 
         assert len(result.strengths) >= 1, "Strengths list must be non-empty"
         for item in result.strengths:
@@ -304,10 +304,9 @@ class TestEvaluationOutputStructureCompleteness:
         **Validates: Requirements 4.8, 14.1**
         """
         request, _ = request_data
-        mock_response = make_ollama_response(llm_response)
+        self.fake.reset(llm_response, CRITIC_PASS)
 
-        with patch.object(self.service._client, "post", return_value=mock_response):
-            result = self.service.evaluate_answer(request)
+        result = self.service.evaluate_answer(request)
 
         assert len(result.weaknesses) >= 1, "Weaknesses list must be non-empty"
         for item in result.weaknesses:
@@ -329,10 +328,9 @@ class TestEvaluationOutputStructureCompleteness:
         **Validates: Requirements 4.8, 14.1**
         """
         request, _ = request_data
-        mock_response = make_ollama_response(llm_response)
+        self.fake.reset(llm_response, CRITIC_PASS)
 
-        with patch.object(self.service._client, "post", return_value=mock_response):
-            result = self.service.evaluate_answer(request)
+        result = self.service.evaluate_answer(request)
 
         assert len(result.improvement_suggestions) >= 1, (
             "Improvement suggestions list must be non-empty"
@@ -357,10 +355,9 @@ class TestEvaluationOutputStructureCompleteness:
         **Validates: Requirements 4.8, 14.1**
         """
         request, _ = request_data
-        mock_response = make_ollama_response(llm_response)
+        self.fake.reset(llm_response, CRITIC_PASS)
 
-        with patch.object(self.service._client, "post", return_value=mock_response):
-            result = self.service.evaluate_answer(request)
+        result = self.service.evaluate_answer(request)
 
         assert isinstance(result.follow_up_suggestion, str), (
             f"follow_up_suggestion must be a string, got {type(result.follow_up_suggestion)}"
@@ -386,10 +383,9 @@ class TestEvaluationOutputStructureCompleteness:
         **Validates: Requirements 4.8, 14.1**
         """
         request, _ = request_data
-        mock_response = make_ollama_response(llm_response)
+        self.fake.reset(llm_response, CRITIC_PASS)
 
-        with patch.object(self.service._client, "post", return_value=mock_response):
-            result = self.service.evaluate_answer(request)
+        result = self.service.evaluate_answer(request)
 
         # Score in valid range
         assert isinstance(result.score, float)
@@ -433,10 +429,9 @@ class TestEvaluationOutputStructureCompleteness:
             "improvement_suggestions": ["Study more"],
             "follow_up_suggestion": "Tell me more.",
         }
-        mock_response = make_ollama_response(llm_response)
+        self.fake.reset(llm_response, CRITIC_PASS)
 
-        with patch.object(self.service._client, "post", return_value=mock_response):
-            result = self.service.evaluate_answer(request)
+        result = self.service.evaluate_answer(request)
 
         assert 0.0 <= result.score <= 10.0
         # Verify clamping behavior

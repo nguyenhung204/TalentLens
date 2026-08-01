@@ -1,0 +1,9 @@
+version: "1.0.0"
+label_schema_version: "1"
+owner: hr-eng
+backup_approvers:
+  - platform-eng-oncall
+review_cadence: quarterly
+notes: >
+  Manual CI override for insufficient-power warnings requires CODEOWNERS/owner
+  or backup_approvers after 4h business-hours SLA.

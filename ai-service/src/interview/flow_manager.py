@@ -27,6 +27,11 @@ CV_DISCOVERY_MAX_QUESTIONS = 4
 WARM_UP_MIN_QUESTIONS = 2
 WARM_UP_MAX_QUESTIONS = 3
 
+# Per-turn character cap when rendering conversation history into a prompt.
+# Upstream (LLMService) already trims the number of turns via the context
+# budget; this only stops one rambling turn from dominating the prompt.
+MAX_TURN_CHARS_FOR_PROMPT = 600
+
 
 @dataclass
 class ConversationEntry:
@@ -183,13 +188,18 @@ class InterviewFlowManager:
             )
 
         if phase == PHASE_STRUCTURED:
-            candidate_context = self.compile_candidate_context(conversation_history)
-            context_text = self._format_candidate_context(candidate_context)
+            dialogue_text = self._format_dialogue_exchanges(conversation_history)
+            last_answer = self._last_candidate_answer(conversation_history)
             return (
                 f"You are in the Structured Questioning phase. "
-                f"Generate targeted technical or behavioral questions based on the "
-                f"candidate's background.\n\n"
-                f"Candidate Context:\n{context_text}\n\n"
+                f"Generate a targeted technical or behavioral question that builds "
+                f"on what the candidate has already said.\n\n"
+                f"Conversation so far — each answer is shown under the question it "
+                f"responded to:\n{dialogue_text}\n\n"
+                f"Most recent candidate answer:\n{last_answer or '(none yet)'}\n\n"
+                f"Anchor your next question in a specific detail the candidate "
+                f"actually mentioned (a technology, a project, a trade-off, a "
+                f"number). Do not re-ask a topic already covered above.\n\n"
                 f"Language: {language}."
             )
 
@@ -232,6 +242,69 @@ class InterviewFlowManager:
             context["skills"] = skills
 
         return context
+
+    def _clip_turn(self, text: str) -> str:
+        """Clip a single conversation turn for prompt inclusion."""
+        cleaned = (text or "").strip()
+        if len(cleaned) > MAX_TURN_CHARS_FOR_PROMPT:
+            return cleaned[:MAX_TURN_CHARS_FOR_PROMPT].rstrip() + "…"
+        return cleaned
+
+    def _format_dialogue_exchanges(
+        self,
+        conversation_history: list[ConversationEntry],
+    ) -> str:
+        """Render history as ordered interviewer→candidate exchanges.
+
+        Keeps each answer attached to the question it responded to. The
+        previous structured-phase context flattened history into two
+        independent lists (every answer, every question), which destroyed
+        that pairing — the model could not tell which answer belonged to
+        which question, so follow-ups read as if it had not been listening.
+
+        Consecutive interviewer turns (a question plus an encourage or
+        clarify soft-turn) stay inside the same exchange, so the model can
+        see it has already probed that topic.
+        """
+        if not conversation_history:
+            return "(No conversation history yet)"
+
+        lines: list[str] = []
+        exchange = 0
+        awaiting_answer = False
+
+        for entry in conversation_history:
+            text = self._clip_turn(entry.text)
+            if not text:
+                continue
+            if entry.role == "interviewer":
+                if not awaiting_answer:
+                    exchange += 1
+                    lines.append(f"Exchange {exchange}:")
+                lines.append(f"  Interviewer: {text}")
+                awaiting_answer = True
+            else:
+                if not lines:
+                    exchange += 1
+                    lines.append(f"Exchange {exchange}:")
+                lines.append(f"  Candidate: {text}")
+                awaiting_answer = False
+
+        if not lines:
+            return "(No conversation history yet)"
+        return "\n".join(lines)
+
+    def _last_candidate_answer(
+        self,
+        conversation_history: list[ConversationEntry],
+    ) -> str:
+        """Return the most recent non-blank candidate answer, clipped."""
+        for entry in reversed(conversation_history):
+            if entry.role == "candidate":
+                text = self._clip_turn(entry.text)
+                if text:
+                    return text
+        return ""
 
     def _format_conversation_history(
         self,
