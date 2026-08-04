@@ -33,6 +33,8 @@ jobs:
           python-version: '3.11'
       - run: pip install -e ".[dev]" || pip install pytest pytest-asyncio hypothesis pydantic
       - run: pytest tests/test_tts_service.py tests/test_vieneu_tts.py tests/test_flow_controller.py tests/test_context_budget.py tests/test_eval_loop.py -q --tb=short
+      - name: RAG FAISS index in sync with markdown
+        run: PYTHONPATH=scripts python scripts/check_rag_index.py
       - name: Interview eval harness gate
         run: python scripts/eval/eval_interview_scorer.py
 

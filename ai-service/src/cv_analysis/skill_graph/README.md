@@ -19,7 +19,9 @@ Canonical ontology for CV skill normalization (`SkillNormalizer`).
 | `normalize` / `search_terms(skill)` | Exact synonym, parenthetical (`(AWS)`), compact (`Node JS`), then longest whole-token synonym in a phrase (`Microservices architecture`). **SSOT** for JD-match enrichment needles. Related/parent/child are never search needles. |
 | `SkillLookup` protocol | Inject fake lookups in tests; production uses `SkillNormalizer` |
 
-Do **not** hardcode skill aliases in enrichment or other analyzers â€” add synonyms to the graph (JSON â†’ import) instead.
+Do **not** hardcode skill aliases in enrichment, RAG markdown, or analyzers — add synonyms to the graph (JSON → import) instead.
+
+RAG `keyword_taxonomy.md` is **not** a synonym list: it only holds ATS matching practices for LLM grounding. Alias SSOT remains this skill graph.
 
 ## Apply / re-seed
 

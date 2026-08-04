@@ -137,3 +137,17 @@ proto-clean:
 	@find $(GENERATED_DIR)/go -name "*.pb.go" -type f -delete 2>/dev/null || true
 	@rm -f $(HASH_FILE)
 	@echo "[INFO] Clean complete."
+
+# ── RAG FAISS index (ai-service) ─────────────────────────────────────────────
+.PHONY: rag-index rag-index-check
+
+# Rebuild FAISS from ai-service/src/cv_analysis/rag/data/*.md (commit the output).
+rag-index:
+	@echo "[INFO] Building RAG FAISS index..."
+	cd ai-service && PYTHONPATH=src python -m cv_analysis.rag.build_index
+	@echo "[INFO] Done. Commit faiss_index/ including .rag-content-hash."
+
+# CI / local: fail if markdown corpus changed without rebuilding the index.
+rag-index-check:
+	@echo "[INFO] Checking RAG FAISS index is in sync with markdown..."
+	cd ai-service && PYTHONPATH=scripts python scripts/check_rag_index.py

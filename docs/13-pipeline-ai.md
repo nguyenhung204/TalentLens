@@ -666,9 +666,12 @@ các bộ phân tích) và `output_assembler.py`.
 |--------|---------|
 | `rag/onnx_embeddings.py` | Sinh embedding bằng MiniLM dạng ONNX (không PyTorch) |
 | `rag/knowledge_store.py` | Kho tri thức, có hàm `preload_embeddings()` |
-| `rag/build_index.py` | Dựng chỉ mục |
+| `rag/build_index.py` | Dựng chỉ mục FAISS (`make rag-index`) |
+| `scripts/check_rag_index.py` | CI: hash `rag/data/*.md` khớp `.rag-content-hash` |
 
 Vector store: `faiss-cpu`. Chia đoạn: `langchain-text-splitters`.
+
+**Nguồn synonym:** skill graph (`it_skills.json`) là SSOT cho alias; `keyword_taxonomy.md` chỉ giữ hướng dẫn ATS (không list synonym song song).
 
 **Nạp trước bất đồng bộ** — `server.py` khởi một `threading.Thread` tên
 `embeddings-preload` (daemon) gọi `preload_embeddings()`. Chú thích ghi lý do: để lần phân
