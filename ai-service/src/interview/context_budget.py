@@ -265,6 +265,254 @@ def clamp_spoken_text(text: str, max_words: int = DEFAULT_MAX_SPOKEN_WORDS) -> s
     return trimmed + "…"
 
 
+def enforce_single_question(text: str) -> str:
+    """Keep one main trailing interrogative; preserve early '?' in short quotes.
+
+    Double-barreled turns drop earlier bare questions. Bridging that echoes a
+    candidate quote like \"Hả?\" is kept when it contains quote marks.
+    Fullwidth `？` / `！` are normalized to ASCII before counting.
+    """
+    cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    if not cleaned:
+        return cleaned
+    cleaned = cleaned.replace("？", "?").replace("！", "!")
+    if cleaned.count("?") < 2:
+        return cleaned
+
+    last = cleaned.rfind("?")
+    head = cleaned[:last]
+    prev_q = head.rfind("?")
+    if prev_q < 0:
+        return cleaned[: last + 1].strip()
+
+    lead = cleaned[: prev_q + 1].strip()
+    tail = cleaned[prev_q + 1 : last + 1].strip()
+    quoted = bool(re.search(r"[\"'“”‘’«»]", lead))
+    # Short quoted / non-question acknowledge may keep an early '?'
+    if quoted or (not lead.endswith("?") and len(lead.split()) <= 12):
+        return f"{lead} {tail}".strip()
+    # Bare earlier question → keep only the final interrogative clause
+    return tail
+
+
+_COMMA_OUTSIDE_PARENS = re.compile(r",\s*(?![^()]*\))")
+_BULLET_PREFIX = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
+_MD_EMPHASIS = re.compile(r"[*_`]{1,3}")
+_PAREN_ALIAS = re.compile(r"^(?P<main>.+?)\s*\((?P<alias>[^()]{2,24})\)\s*$")
+_CONCEPT_STOP = frozenset(
+    {
+        "and",
+        "or",
+        "e.g",
+        "e.g.",
+        "eg",
+        "ví",
+        "dụ",
+        "ví dụ",
+        "vd",
+        "v.d",
+        "v.d.",
+        "như",
+        "the",
+        "a",
+        "an",
+        "of",
+        "to",
+        "for",
+        "with",
+        "dùng",
+        "dung",
+        "sử",
+        "dụng",
+    }
+)
+
+
+def extract_expected_concepts(
+    expected_answer: str,
+    *,
+    max_concepts: int = 8,
+) -> list[str]:
+    """Phrase-first rubric → short concept list (no LLM, hot-path safe)."""
+    raw = (expected_answer or "").strip()
+    if not raw:
+        return []
+
+    text = _MD_EMPHASIS.sub("", raw)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+
+    lines = [ln.strip() for ln in text.split("\n") if ln.strip()]
+    blocks: list[str] = []
+    for line in lines:
+        blocks.append(_BULLET_PREFIX.sub("", line).strip())
+    if not blocks:
+        blocks = [text]
+
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def push(concept: str) -> None:
+        nonlocal out
+        if len(out) >= max_concepts:
+            return
+        c = re.sub(r"\s+", " ", (concept or "").strip(" \t.-;:"))
+        if len(c) < 2 or len(c) > 40:
+            return
+        if re.fullmatch(r"[\W_]+", c):
+            return
+        key = c.casefold()
+        if key in seen or key in _CONCEPT_STOP:
+            return
+        # Drop single glue tokens
+        if len(c.split()) == 1 and key.rstrip(".") in _CONCEPT_STOP:
+            return
+        seen.add(key)
+        out.append(c)
+
+    for block in blocks:
+        # First split on ; and |
+        semi_parts: list[str] = []
+        for part in re.split(r"[;|]", block):
+            part = part.strip()
+            if part:
+                semi_parts.append(part)
+        if not semi_parts:
+            continue
+        for part in semi_parts:
+            for segment in _COMMA_OUTSIDE_PARENS.split(part):
+                segment = segment.strip()
+                if not segment:
+                    continue
+                m = _PAREN_ALIAS.match(segment)
+                if m:
+                    push(m.group("main"))
+                    push(m.group("alias"))
+                else:
+                    # Strip trailing paren content if complex, keep outer phrase
+                    stripped = re.sub(r"\s*\([^()]*\)\s*", " ", segment).strip()
+                    push(stripped if stripped else segment)
+                if len(out) >= max_concepts:
+                    return out
+
+    return out
+
+
+_PROPER_NOUN_RE = re.compile(
+    r"\b(?:[A-ZÀ-Ỹ][\wÀ-ỹ']*"
+    r"(?:\s+(?:(?:of|and|the|de|da|van|von)\s+)?[A-ZÀ-Ỹ][\wÀ-ỹ']*)+)\b"
+)
+_GENERIC_PROBE_EN = "Could you tell me a bit more about that?"
+_GENERIC_PROBE_VI = "Bạn có thể chia sẻ thêm một chút được không?"
+_COMMON_SPOKEN_ALLOW = frozenset(
+    {
+        "what",
+        "why",
+        "how",
+        "when",
+        "where",
+        "which",
+        "could",
+        "would",
+        "please",
+        "tell",
+        "about",
+        "yourself",
+        "your",
+        "studies",
+        "study",
+        "university",
+        "college",
+        "software",
+        "engineering",
+        "application",
+        "applications",
+        "project",
+        "projects",
+        "experience",
+        "career",
+        "role",
+        "team",
+        "company",
+        "talentlens",
+        "proctor",
+    }
+)
+
+
+def _allowlist_tokens(*blobs: str) -> set[str]:
+    tokens: set[str] = set()
+    for blob in blobs:
+        for m in _WORD_RE.finditer(blob or ""):
+            t = m.group(0).casefold()
+            if len(t) > 1:
+                tokens.add(t)
+        # Also keep multi-word phrases lowercased for substring checks
+        folded = re.sub(r"\s+", " ", (blob or "").strip()).casefold()
+        if folded:
+            tokens.add(folded)
+    return tokens
+
+
+def _noun_is_allowlisted(span_fold: str, allow: set[str]) -> bool:
+    if span_fold in allow:
+        return True
+    parts = [p for p in span_fold.split() if len(p) > 1]
+    if parts and all(p in allow for p in parts):
+        return True
+    return any(span_fold in a or a in span_fold for a in allow if " " in a)
+
+
+def scrub_ungrounded_proper_nouns(
+    spoken: str,
+    *,
+    allowlist_sources: Sequence[str],
+    language: str = "en",
+    answer_text: str = "",
+) -> str:
+    """Rewrite clarify text that invents org/school names not in CV/JD/question.
+
+    Multi-word TitleCase spans outside the allowlist trigger a generic probe.
+    Single CapWords echoed from the candidate answer are kept (tech tokens
+    like Redis/NestJS are valid follow-up anchors even when absent from CV).
+    """
+    cleaned = re.sub(r"\s+", " ", (spoken or "").strip())
+    if not cleaned:
+        return cleaned
+
+    allow = _allowlist_tokens(*allowlist_sources)
+    allow.update(_COMMON_SPOKEN_ALLOW)
+    probe = _GENERIC_PROBE_VI if language == "vi" else _GENERIC_PROBE_EN
+
+    for span in _PROPER_NOUN_RE.findall(cleaned):
+        if not _noun_is_allowlisted(span.casefold(), allow):
+            return probe
+
+    # answer_text is retained for call-site compatibility / future allowlist
+    # hydration; single CapWord echo scrub was removed (false-positive on tech).
+    _ = answer_text
+
+    return cleaned
+
+
+def prepare_spoken_turn(
+    text: str,
+    *,
+    allowlist_sources: Sequence[str],
+    language: str = "en",
+    max_words: int = DEFAULT_MAX_SPOKEN_WORDS,
+    answer_text: str = "",
+) -> str:
+    """clamp → noun scrub → single-question truncate."""
+    spoken = clamp_spoken_text(text, max_words=max_words)
+    spoken = scrub_ungrounded_proper_nouns(
+        spoken,
+        allowlist_sources=allowlist_sources,
+        language=language,
+        answer_text=answer_text,
+    )
+    return enforce_single_question(spoken)
+
+
 def format_history_block(
     turns: Sequence[Any],
     *,

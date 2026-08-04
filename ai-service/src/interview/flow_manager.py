@@ -173,6 +173,10 @@ class InterviewFlowManager:
                 f"Ask questions that reference specific content from the candidate's CV.\n\n"
                 f"CV Content:\n{cv_content}\n\n"
                 f"Conversation History:\n{history_text}\n\n"
+                f"CRITICAL RULE: ask EXACTLY ONE question (end after the first '?'). "
+                f"Open with a short varied acknowledge (echo a candidate keyword when possible). "
+                f"Only name schools/companies that appear in the CV above — never invent "
+                f"organization names from speech-to-text noise.\n"
                 f"Generate your next question based on the CV content and the candidate's "
                 f"previous answers. Language: {language}."
             )
@@ -184,6 +188,8 @@ class InterviewFlowManager:
                 f"background, skills, and experience. Avoid redundant questions based on "
                 f"what has already been discussed.\n\n"
                 f"Conversation History:\n{history_text}\n\n"
+                f"CRITICAL RULE: ask EXACTLY ONE question (end after the first '?'). "
+                f"Open with a short varied acknowledge; do not invent school or company names.\n"
                 f"Generate your next open-ended background question. Language: {language}."
             )
 
@@ -199,7 +205,10 @@ class InterviewFlowManager:
                 f"Most recent candidate answer:\n{last_answer or '(none yet)'}\n\n"
                 f"Anchor your next question in a specific detail the candidate "
                 f"actually mentioned (a technology, a project, a trade-off, a "
-                f"number). Do not re-ask a topic already covered above.\n\n"
+                f"number). Do not re-ask a topic already covered above.\n"
+                f"CRITICAL RULE: ask EXACTLY ONE question (end after the first '?'). "
+                f"Open with a short varied acknowledge (echo a candidate keyword). "
+                f"Never invent school/company names from STT hallucinations.\n\n"
                 f"Language: {language}."
             )
 

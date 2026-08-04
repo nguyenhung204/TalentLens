@@ -37,10 +37,12 @@ from .context_budget import (
     build_covered_topics_hint,
     build_keyword_context,
     duplicate_question_guard_enabled,
+    enforce_single_question,
     estimate_prompt_tokens,
     is_duplicate_question,
     merge_compressed_summary,
     record_main_question,
+    scrub_ungrounded_proper_nouns,
     trim_recent_turns,
     turn_count_bucket,
 )
@@ -380,6 +382,28 @@ class LLMService:
                     estimate_prompt_tokens(system_prompt, user_prompt),
                 )
 
+            last_answer = ""
+            for entry in reversed(conversation_history):
+                role = getattr(entry, "role", None) or (
+                    entry.get("role") if isinstance(entry, dict) else ""
+                )
+                if role == "candidate":
+                    last_answer = (
+                        getattr(entry, "text", None)
+                        or (entry.get("text") if isinstance(entry, dict) else "")
+                        or ""
+                    )
+                    break
+
+            lang = language_preference if language_preference in ("en", "vi") else "en"
+            question_text = scrub_ungrounded_proper_nouns(
+                question_text,
+                allowlist_sources=[jd_for_prompt, skills_kw, exp_kw, edu_kw],
+                language=lang,
+                answer_text=str(last_answer),
+            )
+            question_text = enforce_single_question(question_text)
+
             elapsed_ms = int((time.monotonic() - start_time) * 1000)
             logger.info(
                 f"Question generated: session_id={request.session_id}, "
@@ -393,6 +417,7 @@ class LLMService:
                 or "Tell me about your relevant experience.",
                 topic=parsed.get("topic", "general"),
                 difficulty_level=parsed.get("difficulty_level", "medium"),
+                expected_concepts=[],
             )
 
         except GroqLLMClientError as e:

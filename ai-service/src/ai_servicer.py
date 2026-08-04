@@ -217,6 +217,28 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
                 difficulty_level="none",
             )
 
+        # HR-prescribed bank question: skip LLM, extract expected_concepts only.
+        prescribed = (getattr(request, "prescribed_question_text", None) or "").strip()
+        if prescribed:
+            from interview.context_budget import extract_expected_concepts
+
+            concepts = extract_expected_concepts(
+                getattr(request, "expected_answer", None) or ""
+            )
+            source = (getattr(request, "question_source", None) or "").strip() or "campaign"
+            logger.info(
+                "GenerateQuestion prescribed bank: session_id=%s concepts=%d",
+                request.session_id,
+                len(concepts),
+            )
+            return pb2.QuestionResponse(
+                question_id=str(uuid.uuid4()),
+                question_text=prescribed,
+                topic=source,
+                difficulty_level="medium",
+                expected_concepts=concepts,
+            )
+
         # Use InterviewFlowManager to determine/confirm the appropriate phase
         determined_phase = self._flow_manager.determine_phase(
             has_cv=has_cv,
@@ -383,17 +405,36 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
     ) -> Iterator[pb2.AudioChunk]:
         """Server-streaming TTS: convert text to audio chunks.
 
-        Delegates to TTSService when available, otherwise returns placeholder chunks.
+        Live stream first; best-effort persist WAV + interview_media(tts) for
+        offline PiP amix. Persistence failures never break the live interview.
         """
         logger.info(
             f"GenerateTTS called: session_id={request.session_id}, "
-            f"text_length={len(request.text)}"
+            f"text_length={len(request.text)}, "
+            f"question_id={getattr(request, 'question_id', '')}, "
+            f"tts_start_ms={getattr(request, 'tts_start_ms', 0)}"
         )
 
         tts_service = self._registry.tts_service
         if tts_service is not None:
             try:
-                yield from tts_service.generate(request)
+                buffered: list[bytes] = []
+                for chunk in tts_service.generate(request):
+                    try:
+                        buffered.append(bytes(chunk.data))
+                    except Exception:  # noqa: BLE001
+                        pass
+                    yield chunk
+                # Persist off the gRPC stream thread so MinIO/DB latency
+                # does not delay client onEnd / next turn.
+                import threading
+
+                threading.Thread(
+                    target=self._persist_tts_best_effort,
+                    args=(request, list(buffered)),
+                    daemon=True,
+                    name=f"tts-persist-{request.session_id[:8]}",
+                ).start()
                 return
             except Exception as exc:  # noqa: BLE001
                 # Fail closed — clients should fall back to text-first UI
@@ -405,6 +446,48 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
         context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
         context.set_details("TTS service not registered")
         return
+
+    def _persist_tts_best_effort(
+        self,
+        request: pb2.TTSRequest,
+        chunks: list[bytes],
+    ) -> None:
+        """Upload TTS WAV + DB row; log Warning on failure (never raise)."""
+        try:
+            import os
+
+            from audit.tts_persist import (
+                default_db_connect,
+                merge_wav_chunks,
+                persist_tts_clip,
+            )
+
+            wav = merge_wav_chunks(chunks)
+            if not wav:
+                return
+            minio_client = self._registry.minio_client
+            if minio_client is None:
+                logger.warning("TTS persist skipped: no minio_client")
+                return
+            bucket = self._registry.get_config(
+                "minio_bucket",
+                os.environ.get("MINIO_BUCKET", "interview-platform"),
+            )
+            persist_tts_clip(
+                minio_client=minio_client,
+                bucket=bucket,
+                session_id=request.session_id,
+                question_id=getattr(request, "question_id", "") or "",
+                tts_start_ms=int(getattr(request, "tts_start_ms", 0) or 0),
+                wav_bytes=wav,
+                db_connect=default_db_connect,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "TTS persist failed session=%s: %s",
+                getattr(request, "session_id", ""),
+                exc,
+            )
 
     def GenerateSessionSummary(
         self,

@@ -12,9 +12,12 @@ from interview.canary import canary_bucket
 from interview.context_budget import (
     build_keyword_context,
     clamp_spoken_text,
+    enforce_single_question,
     format_history_block,
     is_duplicate_question,
     merge_compressed_summary,
+    prepare_spoken_turn,
+    scrub_ungrounded_proper_nouns,
     trim_recent_turns,
 )
 
@@ -117,3 +120,103 @@ def test_canary_bucket_matches_shared_fixture():
     data = json.loads(FIXTURE.read_text(encoding="utf-8"))
     for row in data:
         assert canary_bucket(row["session_id"], row["salt"]) == row["bucket"]
+
+
+def test_enforce_single_question_truncates_after_first_mark():
+    text = "Tell me about Docker? And also, how do you use Kubernetes?"
+    out = enforce_single_question(text)
+    assert out.count("?") == 1
+    assert "Kubernetes" in out
+    assert "Docker?" not in out
+
+
+def test_enforce_single_question_keeps_early_quoted_question_in_bridge():
+    text = "You said 'Hả?' — interesting. Could you walk through partitioning?"
+    out = enforce_single_question(text)
+    assert "Hả?" in out
+    assert "partitioning" in out.lower()
+    assert out.rstrip().endswith("?")
+
+
+def test_scrub_ungrounded_proper_nouns_blocks_stt_hallucination():
+    spoken = "Could you tell me more about University of Michigan?"
+    out = scrub_ungrounded_proper_nouns(
+        spoken,
+        allowlist_sources=[
+            "Industrial University of Ho Chi Minh City",
+            "Software Engineering",
+            "React",
+        ],
+        language="en",
+        answer_text="I studied at University of Michigan",
+    )
+    assert "Michigan" not in out
+    assert "?" in out
+
+
+def test_scrub_keeps_cv_grounded_school_name():
+    spoken = "What did you focus on at Industrial University of Ho Chi Minh City?"
+    out = scrub_ungrounded_proper_nouns(
+        spoken,
+        allowlist_sources=[
+            "Industrial University of Ho Chi Minh City",
+            "Software Engineering",
+        ],
+        language="en",
+    )
+    assert "Industrial University" in out
+
+
+def test_prepare_spoken_turn_pipeline_single_question_and_scrub():
+    spoken = (
+        "Interesting — tell me more about University of Michigan? "
+        "Also what was your GPA?"
+    )
+    out = prepare_spoken_turn(
+        spoken,
+        allowlist_sources=["React", "NestJS", "IUH"],
+        language="en",
+        answer_text="I studied at University of Michigan",
+    )
+    assert out.count("?") <= 1
+    assert "Michigan" not in out
+
+
+def test_scrub_keeps_tech_token_echo_from_answer():
+    spoken = "Tell me more about Redis caching in your stack?"
+    out = scrub_ungrounded_proper_nouns(
+        spoken,
+        allowlist_sources=["NestJS", "PostgreSQL"],
+        language="en",
+        answer_text="I use Redis for session caching",
+    )
+    assert "Redis" in out
+
+
+def test_extract_expected_concepts_phrase_first():
+    from interview.context_budget import extract_expected_concepts
+
+    text = (
+        "Dùng Index (B-Tree/GIN), Partitioning (theo thời gian/ID), "
+        "Vacuum/Analyze định kỳ, Read Replica."
+    )
+    concepts = extract_expected_concepts(text)
+    joined = " | ".join(concepts).lower()
+    assert any("index" in c.lower() for c in concepts)
+    assert any("b-tree" in c.lower() or "gin" in c.lower() for c in concepts)
+    assert any("partition" in c.lower() for c in concepts)
+    assert any("read replica" in c.lower() for c in concepts)
+    assert "vacuum" in joined
+    assert len(concepts) <= 8
+
+
+def test_extract_expected_concepts_keeps_comma_inside_parens():
+    from interview.context_budget import extract_expected_concepts
+
+    concepts = extract_expected_concepts(
+        "Partitioning (theo thời gian/ID, theo location); Read Replica"
+    )
+    assert any("partition" in c.lower() for c in concepts)
+    assert any("read replica" in c.lower() for c in concepts)
+    # Should not explode "theo location" as a top-level sibling of Partitioning wrongly
+    assert len(concepts) >= 2

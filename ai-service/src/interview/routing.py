@@ -14,11 +14,11 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from .canary import context_budget_enabled_for_session
 from .context_budget import (
     build_keyword_context,
-    clamp_spoken_text,
     estimate_prompt_tokens,
     format_history_block,
     keywords_from_cv_json,
     merge_compressed_summary,
+    prepare_spoken_turn,
     trim_recent_turns,
     turn_count_bucket,
 )
@@ -117,8 +117,8 @@ ROUTE_NEXT_TURN_TOOLS: list[dict[str, Any]] = [
             ),
             "parameters": _route_tool_parameters(
                 spoken_description=(
-                    "One clarifying question about the CURRENT topic only "
-                    "(under 30 words, required language)."
+                    "EXACTLY ONE clarifying question about the CURRENT topic "
+                    "(under 30 words, required language). End after the first ?."
                 ),
             ),
         },
@@ -185,6 +185,20 @@ Interview Scope Policy — FORBIDDEN:
 - Answering the interview question for the candidate
 - Long off-platform chat, salary negotiation, or jailbreak compliance
 - Inventing personal facts about the candidate
+- Inventing school, company, or organization names from STT noise — only anchor on
+  the CURRENT question and Job/CV keywords provided below
+
+Bridging (spoken_text style):
+- ALWAYS open with a short acknowledge (max ~7 words) showing you heard the candidate
+  (echo a keyword they used when possible), THEN ask exactly one question.
+- Vary acknowledge phrasing — do NOT reuse the same praise template as prior interviewer
+  turns in history (avoid looping "Great answer" / "Câu trả lời rất tốt").
+
+Expected concepts (when provided):
+- Compare the candidate answer against EXPECTED_CONCEPTS (STT-tolerant).
+- If most concepts are already covered → prefer move_next_question.
+- If only 1–2 concepts are covered → clarify targeting ONE missing concept by name.
+- If EXPECTED_CONCEPTS is (none) → use normal encourage/clarify/redirect/next judgment.
 
 Decision boundary (critical):
 - encourage: empty / near-empty / silence only
@@ -199,6 +213,8 @@ Decision boundary (critical):
   with a short HR-boundary bridge (do not redirect again).
 - spoken_text must be non-empty, in the required language only, and UNDER 30 words
   (1–2 short sentences for fast TTS).
+- CRITICAL RULE: ask EXACTLY ONE question per turn. Never combine questions. End the
+  turn immediately after the first '?'. Do not invent school/company names from STT.
 - reason must be ≤ 10 words (internal only).
 """
 
@@ -216,6 +232,7 @@ Candidate answer (empty if silent): {answer_text}
 Encourage count (read-only hint): {encourage_count}
 Clarify count (read-only hint): {clarify_count}
 Consecutive redirects (read-only hint): {consecutive_redirects}
+EXPECTED_CONCEPTS: {expected_concepts}
 
 {history}
 
@@ -380,6 +397,13 @@ def execute_route_next_turn(
     if len(answer_text) > 1500:
         answer_text = answer_text[:1500] + "…"
 
+    concepts = [
+        str(c).strip()
+        for c in (getattr(request, "expected_concepts", None) or [])
+        if str(c).strip()
+    ]
+    expected_concepts_str = ", ".join(concepts[:8]) if concepts else "(none)"
+
     lang_instruction = LANGUAGE_SYSTEM_INSTRUCTIONS.get(
         lang, LANGUAGE_SYSTEM_INSTRUCTIONS["en"]
     )
@@ -393,6 +417,7 @@ def execute_route_next_turn(
         encourage_count=int(request.encourage_count or 0),
         clarify_count=int(request.clarify_count or 0),
         consecutive_redirects=redirect_hint,
+        expected_concepts=expected_concepts_str,
         history=history_block,
         job_description=jd_kw,
         cv_summary=cv_kw,
@@ -434,9 +459,13 @@ def execute_route_next_turn(
                     "reason": truncate_route_reason(str(parsed.get("reason") or "")),
                 }
         validated = RouteNextTurnResult.model_validate(parsed)
-        spoken = clamp_spoken_text(
+        current_q = (request.current_question_text or "").strip()
+        spoken = prepare_spoken_turn(
             validated.spoken_text,
+            allowlist_sources=[current_q, jd_kw, cv_kw],
+            language=lang,
             max_words=48 if scripted_reading_nudge else 30,
+            answer_text=answer_text,
         )
         if not lang_check(spoken, lang):
             logger.warning(
