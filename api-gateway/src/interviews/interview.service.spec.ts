@@ -437,7 +437,7 @@ describe('SttHotwordsService', () => {
     const jdId = 'jd-hw-1';
     const cvId = 'cv-hw-1';
 
-    it('should merge intersection first with canonicalize', async () => {
+    it('should merge intersection first: entities → overlap → JD-only → CV-only', async () => {
       // getSession
       mockPool.query.mockResolvedValueOnce({
         rows: [
@@ -448,13 +448,11 @@ describe('SttHotwordsService', () => {
           },
         ],
       });
-      // JD: competencies drive order; aliases must canonicalize
       mockPool.query.mockResolvedValueOnce({
         rows: [
           {
-            description_text: 'We use Docker daily.',
             competencies: {
-              skills: ['K8s', 'Node.js', 'Docker', 'ReactJS', 'TypeScript'],
+              skills: ['Kubernetes', 'Nodejs', 'Docker', 'React', 'TypeScript'],
             },
           },
         ],
@@ -494,6 +492,11 @@ describe('SttHotwordsService', () => {
 
       expect(mockPool.query).toHaveBeenCalledTimes(3);
       expect(mockPool.query).toHaveBeenNthCalledWith(
+        2,
+        expect.stringContaining('competencies'),
+        [jdId],
+      );
+      expect(mockPool.query).toHaveBeenNthCalledWith(
         3,
         expect.stringContaining('cv_documents'),
         [cvId],
@@ -513,7 +516,6 @@ describe('SttHotwordsService', () => {
       mockPool.query.mockResolvedValueOnce({
         rows: [
           {
-            description_text: null,
             competencies: { skills: ['Docker', 'Kafka', 'AWS'] },
           },
         ],

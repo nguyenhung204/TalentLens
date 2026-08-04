@@ -4,63 +4,10 @@ import { PG_POOL } from './pg.provider';
 import { SessionQueryService } from './session-query.service';
 import { extractSkillsFromStructured, extractEntityHotwordsFromStructured } from '../cv/cv-contact.util';
 
-/** Whitelist used only to pull tech tokens out of free-text JD description. */
-const JD_DESCRIPTION_TECH_WHITELIST = [
-  'Docker',
-  'Kubernetes',
-  'K8s',
-  'React',
-  'ReactJS',
-  'Nodejs',
-  'Node.js',
-  'TypeScript',
-  'JavaScript',
-  'Python',
-  'Java',
-  'Go',
-  'Golang',
-  'CQRS',
-  'GraphQL',
-  'PostgreSQL',
-  'MongoDB',
-  'Redis',
-  'AWS',
-  'Azure',
-  'GCP',
-  'Kafka',
-  'gRPC',
-  'Spring',
-  'Django',
-  'FastAPI',
-  'Next.js',
-  'Vue',
-  'Angular',
-  'Terraform',
-  'Linux',
-  'Microservices',
-  'CI/CD',
-] as const;
-
 const STT_HOTWORD_CAP = 12;
 const STT_HOTWORD_MAX_LEN = 40;
 /** Reserve slots so school/company names are not crowded out by skills. */
 const STT_ENTITY_RESERVED = 4;
-
-/** Soft stop-list: generic soft skills that add no STT value. */
-const GENERIC_HOTWORD_BLOCKLIST = new Set(
-  [
-    'communication',
-    'teamwork',
-    'leadership',
-    'problem solving',
-    'problem-solving',
-    'collaboration',
-    'agile',
-    'scrum',
-    'english',
-    'vietnamese',
-  ].map((s) => s.toLowerCase()),
-);
 
 /**
  * Derive STT hotwords from JD + CV skills.
@@ -90,20 +37,14 @@ export class SttHotwordsService {
       let jdHotwords: string[] = [];
       if (session.job_description_id) {
         const jdResult = await this.pool.query(
-          `SELECT description_text, competencies
+          `SELECT competencies
            FROM job_descriptions
            WHERE id = $1`,
           [session.job_description_id],
         );
         if (jdResult.rows.length > 0) {
-          const jdRow = jdResult.rows[0] as {
-            description_text: string | null;
-            competencies: unknown;
-          };
-          jdHotwords = this.extractJdHotwords(
-            jdRow.description_text,
-            jdRow.competencies,
-          );
+          const jdRow = jdResult.rows[0] as { competencies: unknown };
+          jdHotwords = this.extractJdHotwords(jdRow.competencies);
         }
       }
 
@@ -144,68 +85,25 @@ export class SttHotwordsService {
     }
   }
 
-  /** Canonicalize common skill aliases for stable STT priming. */
-  private canonicalizeHotword(raw: string): string {
-    const trimmed = raw.trim().replace(/\s+/g, ' ');
-    if (!trimmed) return '';
-
-    const lower = trimmed.toLowerCase();
-    const aliases: Record<string, string> = {
-      'node.js': 'Nodejs',
-      nodejs: 'Nodejs',
-      'node js': 'Nodejs',
-      k8s: 'Kubernetes',
-      kubernetes: 'Kubernetes',
-      reactjs: 'React',
-      'react.js': 'React',
-      'react js': 'React',
-      golang: 'Go',
-      'next.js': 'Next.js',
-      nextjs: 'Next.js',
-      'ci/cd': 'CI/CD',
-      cicd: 'CI/CD',
-      postgres: 'PostgreSQL',
-      postgresql: 'PostgreSQL',
-      typescript: 'TypeScript',
-      javascript: 'JavaScript',
-      graphql: 'GraphQL',
-      grpc: 'gRPC',
-    };
-    if (aliases[lower]) {
-      return aliases[lower];
-    }
-
-    const whitelistHit = JD_DESCRIPTION_TECH_WHITELIST.find(
-      (w) => w.toLowerCase() === lower,
-    );
-    return whitelistHit ?? trimmed;
-  }
-
+  /** Trim, drop empties/overlong, and dedupe case-insensitively. */
   private normalizeHotwordList(raw: string[]): string[] {
     const out: string[] = [];
     const seen = new Set<string>();
     for (const item of raw) {
       if (typeof item !== 'string') continue;
-      const canonical = this.canonicalizeHotword(item);
-      if (!canonical) continue;
-      if (canonical.length > STT_HOTWORD_MAX_LEN) continue;
-      const key = canonical.toLowerCase();
-      if (GENERIC_HOTWORD_BLOCKLIST.has(key)) continue;
+      const trimmed = item.trim().replace(/\s+/g, ' ');
+      if (!trimmed) continue;
+      if (trimmed.length > STT_HOTWORD_MAX_LEN) continue;
+      const key = trimmed.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      out.push(canonical);
+      out.push(trimmed);
     }
     return out;
   }
 
-  /**
-   * Pull JD hotwords: competencies/skills first (direct), then whitelist
-   * matches from description_text as a supplement.
-   */
-  private extractJdHotwords(
-    descriptionText: string | null,
-    competencies: unknown,
-  ): string[] {
+  /** Pull JD hotwords directly from competencies / skills fields. */
+  private extractJdHotwords(competencies: unknown): string[] {
     const direct: string[] = [];
 
     if (competencies != null) {
@@ -266,23 +164,7 @@ export class SttHotwordsService {
       }
     }
 
-    const fromCompetencies = this.normalizeHotwordList(direct);
-
-    const fromDescription: string[] = [];
-    if (typeof descriptionText === 'string' && descriptionText.trim()) {
-      const blob = descriptionText.toLowerCase();
-      for (const term of JD_DESCRIPTION_TECH_WHITELIST) {
-        if (blob.includes(term.toLowerCase())) {
-          fromDescription.push(term);
-        }
-      }
-    }
-    const fromDescNormalized = this.normalizeHotwordList(fromDescription);
-
-    return this.normalizeHotwordList([
-      ...fromCompetencies,
-      ...fromDescNormalized,
-    ]);
+    return this.normalizeHotwordList(direct);
   }
 
   /**
