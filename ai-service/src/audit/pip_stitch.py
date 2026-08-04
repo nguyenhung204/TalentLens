@@ -1,8 +1,10 @@
 """FFmpeg PiP stitch: remux chunks → concat demuxer → screen+camera overlay.
 
-Camera audio is mapped from input 1 ([1:a]). WebM/MediaRecorder timeslices are
-NOT independently decodable (EBML header only in the first cluster) — raw-concat
-all slices for a track, then remux once to CFR MP4.
+Camera audio is mapped from input 1 ([1:a]). Optional persisted TTS WAVs are
+extra inputs mixed with adelay+amix+alimiter in the same filter_complex pass.
+WebM/MediaRecorder timeslices are NOT independently decodable (EBML header only
+in the first cluster) — raw-concat all slices for a track, then remux once to
+CFR MP4.
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from __future__ import annotations
 import logging
 import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -50,12 +53,100 @@ def concat_mediarecorder_webm(chunks: list[Path], dest: Path) -> bool:
         return False
 
 
+# Final PiP quality knobs. Remux is intermediate; stitch pass is what HR watches.
+_REMUX_PRESET = "veryfast"
+_REMUX_CRF = "20"
+_STITCH_PRESET = "faster"
+_STITCH_CRF = "18"
+# Camera PiP box: 16:9 target with letterbox — never stretch faces.
+_CAM_PIP_W = 720
+_CAM_PIP_H = 405
+_OVERLAY_INSET = 24
+# Hide top-edge VP8 timeslice tear macroblocks common after WebM raw-concat.
+_CAM_TOP_CROP_PX = 8
+_ANULLSRC = "anullsrc=channel_layout=stereo:sample_rate=44100"
+
+
+@dataclass(frozen=True)
+class TtsClip:
+    """Persisted AI TTS clip aligned to the session / PiP timeline."""
+
+    path: Path
+    start_ms: int
+
+
+def _remux_input_flags() -> list[str]:
+    """Tolerate corrupt WebM cluster edges from MediaRecorder timeslices."""
+    return [
+        "-fflags",
+        "+genpts+igndts+discardcorrupt",
+        "-err_detect",
+        "ignore_err",
+    ]
+
+
+def _camera_pip_filter() -> str:
+    """Scale camera to fit a fixed 16:9 PiP box without distorting aspect."""
+    w, h = _CAM_PIP_W, _CAM_PIP_H
+    crop = _CAM_TOP_CROP_PX
+    # Use literal pad targets (not ow/oh) and setsar=1 so FFmpeg 6/7 never
+    # sees an input larger than the pad box after aspect-fit scale.
+    return (
+        f"fps=30,"
+        f"crop=iw:ih-{crop}:0:{crop},"
+        f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+        f"setsar=1,"
+        f"pad={w}:{h}:({w}-iw)/2:({h}-ih)/2:black"
+    )
+
+
+def build_pip_audio_filter(
+    *,
+    mic_stream: str,
+    tts_inputs: list[tuple[int, int]],
+) -> str:
+    """Build audio filtergraph nodes ending in ``[aout]``.
+
+    ``tts_inputs`` is ``[(ffmpeg_input_index, start_ms), ...]``.
+
+    Hard rules (amix gotchas):
+    - ``adelay=MS:all=1`` so mono TTS delays all channels
+    - ``normalize=0`` so candidate mic is not ducked by N inputs
+    - ``alimiter=limit=0.95`` to catch additive peaks
+    - ``duration=longest`` so video is not cut when TTS ends first
+    """
+    if not tts_inputs:
+        return f"{mic_stream}aresample=async=1,apad[aout]"
+
+    parts: list[str] = [
+        f"{mic_stream}aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[mic]"
+    ]
+    labels = ["[mic]"]
+    for i, (inp, start_ms) in enumerate(tts_inputs, start=1):
+        delay = max(0, int(start_ms))
+        lab = f"tts{i}"
+        parts.append(
+            f"[{inp}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+            f"adelay={delay}:all=1[{lab}]"
+        )
+        labels.append(f"[{lab}]")
+
+    n = len(labels)
+    parts.append(
+        f"{''.join(labels)}amix=inputs={n}:duration=longest:"
+        f"dropout_transition=0:normalize=0[amixed]"
+    )
+    parts.append("[amixed]alimiter=limit=0.95[aout]")
+    return ";".join(parts)
+
+
 def remux_chunk_to_cfr_mp4(src: Path, dest: Path, *, timeout: int = 600) -> bool:
     """Re-encode one file to H.264/AAC CFR 30fps for safe playback."""
     ffmpeg = _ffmpeg_bin()
     cmd = [
         ffmpeg,
         "-y",
+        *_remux_input_flags(),
         "-i",
         str(src),
         *_cfr_vsync_args(),
@@ -64,15 +155,15 @@ def remux_chunk_to_cfr_mp4(src: Path, dest: Path, *, timeout: int = 600) -> bool
         "-c:v",
         "libx264",
         "-preset",
-        "veryfast",
+        _REMUX_PRESET,
         "-crf",
-        "23",
+        _REMUX_CRF,
         "-pix_fmt",
         "yuv420p",
         "-c:a",
         "aac",
         "-b:a",
-        "128k",
+        "160k",
         "-ar",
         "44100",
         "-ac",
@@ -89,6 +180,7 @@ def remux_chunk_to_cfr_mp4(src: Path, dest: Path, *, timeout: int = 600) -> bool
     cmd_video_only = [
         ffmpeg,
         "-y",
+        *_remux_input_flags(),
         "-i",
         str(src),
         *_cfr_vsync_args(),
@@ -97,9 +189,9 @@ def remux_chunk_to_cfr_mp4(src: Path, dest: Path, *, timeout: int = 600) -> bool
         "-c:v",
         "libx264",
         "-preset",
-        "veryfast",
+        _REMUX_PRESET,
         "-crf",
-        "23",
+        _REMUX_CRF,
         "-pix_fmt",
         "yuv420p",
         "-an",
@@ -169,14 +261,47 @@ def remux_chunks(chunks: list[Path], work_dir: Path, prefix: str) -> list[Path]:
         return []
 
 
+def _assign_tts_indices(
+    tts_clips: list[TtsClip],
+    *,
+    first_input_index: int,
+) -> tuple[list[str], list[tuple[int, int]]]:
+    args: list[str] = []
+    refs: list[tuple[int, int]] = []
+    idx = first_input_index
+    for clip in tts_clips:
+        if not clip.path.is_file():
+            logger.warning("Skipping missing TTS clip: %s", clip.path)
+            continue
+        args.extend(["-i", str(clip.path)])
+        refs.append((idx, max(0, int(clip.start_ms))))
+        idx += 1
+    return args, refs
+
+
+def _video_overlay_filter() -> str:
+    inset = _OVERLAY_INSET
+    return (
+        "[0:v]fps=30[v0];"
+        f"[1:v]{_camera_pip_filter()}[cam];"
+        f"[v0][cam]overlay=W-w-{inset}:H-h-{inset}:eof_action=pass[vout]"
+    )
+
+
+def _run_ffmpeg(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=1800)
+
+
 def stitch_pip_from_chunks(
     *,
     screen_chunks: list[Path],
     camera_chunks: list[Path],
     output_path: Path,
     work_dir: Path,
+    tts_clips: list[TtsClip] | None = None,
 ) -> bool:
-    """Remux → concat → overlay; audio from camera [1:a]."""
+    """Remux → concat → overlay; mic from camera + optional delayed TTS amix."""
+    clips = list(tts_clips or [])
     if not screen_chunks and not camera_chunks:
         logger.warning("No screen or camera chunks to stitch")
         return False
@@ -204,7 +329,62 @@ def stitch_pip_from_chunks(
 
     ffmpeg = _ffmpeg_bin()
     if single_track:
-        # Single source: no PiP overlay, just concat (+ optional scale).
+        return _stitch_single_track(
+            ffmpeg, screen_list, output_path, clips
+        )
+
+    # Prefer camera mic; on missing [1:a] inject anullsrc (Fatal crash otherwise).
+    if _stitch_dual(
+        ffmpeg,
+        screen_list,
+        camera_list,
+        output_path,
+        clips,
+        use_anullsrc=False,
+    ):
+        return True
+
+    logger.warning("PiP stitch with camera audio failed, retrying anullsrc mic base")
+    return _stitch_dual(
+        ffmpeg,
+        screen_list,
+        camera_list,
+        output_path,
+        clips,
+        use_anullsrc=True,
+    )
+
+
+def _encode_tail(output_path: Path) -> list[str]:
+    return [
+        *_cfr_vsync_args(),
+        "-r",
+        "30",
+        "-c:v",
+        "libx264",
+        "-preset",
+        _STITCH_PRESET,
+        "-crf",
+        _STITCH_CRF,
+        "-c:a",
+        "aac",
+        "-b:a",
+        "160k",
+        "-movflags",
+        "+faststart",
+        "-shortest",
+        str(output_path),
+    ]
+
+
+def _stitch_single_track(
+    ffmpeg: str,
+    screen_list: Path,
+    output_path: Path,
+    tts_clips: list[TtsClip],
+) -> bool:
+    tts_args, tts_refs = _assign_tts_indices(tts_clips, first_input_index=1)
+    if not tts_refs:
         cmd = [
             ffmpeg,
             "-y",
@@ -214,35 +394,51 @@ def stitch_pip_from_chunks(
             "0",
             "-i",
             str(screen_list),
-            *_cfr_vsync_args(),
-            "-r",
-            "30",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "23",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "128k",
-            str(output_path),
+            *_encode_tail(output_path),
         ]
-        try:
-            proc = subprocess.run(
-                cmd, check=False, capture_output=True, text=True, timeout=1800
-            )
-        except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
-            logger.error("Single-track stitch failed: %s", exc)
-            return False
-        if proc.returncode != 0:
-            logger.error("Single-track stitch failed: %s", (proc.stderr or "")[-2000:])
-            return False
-        return output_path.is_file() and output_path.stat().st_size > 0
+    else:
+        audio = build_pip_audio_filter(mic_stream="[0:a]", tts_inputs=tts_refs)
+        cmd = [
+            ffmpeg,
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(screen_list),
+            *tts_args,
+            "-filter_complex",
+            audio,
+            "-map",
+            "0:v",
+            "-map",
+            "[aout]",
+            *_encode_tail(output_path),
+        ]
+    try:
+        proc = _run_ffmpeg(cmd)
+    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+        logger.error("Single-track stitch failed: %s", exc)
+        return False
+    if proc.returncode != 0:
+        # Mic missing on single track — retry with anullsrc.
+        if tts_refs:
+            return _stitch_single_track_anull(ffmpeg, screen_list, output_path, tts_clips)
+        logger.error("Single-track stitch failed: %s", (proc.stderr or "")[-2000:])
+        return False
+    return output_path.is_file() and output_path.stat().st_size > 0
 
-    # Both tracks are full-length remuxes of raw-concatenated WebM timeslices.
-    # Truncation previously came from remuxing only the first ~10s slice.
+
+def _stitch_single_track_anull(
+    ffmpeg: str,
+    screen_list: Path,
+    output_path: Path,
+    tts_clips: list[TtsClip],
+) -> bool:
+    # Inputs: 0=video, 1=anullsrc, 2..=tts
+    tts_args, tts_refs = _assign_tts_indices(tts_clips, first_input_index=2)
+    audio = build_pip_audio_filter(mic_stream="[1:a]", tts_inputs=tts_refs)
     cmd = [
         ffmpeg,
         "-y",
@@ -253,42 +449,98 @@ def stitch_pip_from_chunks(
         "-i",
         str(screen_list),
         "-f",
-        "concat",
-        "-safe",
-        "0",
+        "lavfi",
         "-i",
-        str(camera_list),
+        _ANULLSRC,
+        *tts_args,
         "-filter_complex",
-        (
-            "[0:v]fps=30[v0];"
-            "[1:v]fps=30,scale=480:360[cam];"
-            "[v0][cam]overlay=W-w-20:H-h-20:eof_action=pass[vout];"
-            "[1:a]aresample=async=1,apad[aout]"
-        ),
+        audio,
         "-map",
-        "[vout]",
+        "0:v",
         "-map",
         "[aout]",
-        *_cfr_vsync_args(),
-        "-r",
-        "30",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "23",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "128k",
-        "-shortest",
-        str(output_path),
+        *_encode_tail(output_path),
     ]
+    proc = _run_ffmpeg(cmd)
+    if proc.returncode != 0:
+        logger.error("Single-track anullsrc stitch failed: %s", (proc.stderr or "")[-2000:])
+        return False
+    return output_path.is_file() and output_path.stat().st_size > 0
+
+
+def _stitch_dual(
+    ffmpeg: str,
+    screen_list: Path,
+    camera_list: Path,
+    output_path: Path,
+    tts_clips: list[TtsClip],
+    *,
+    use_anullsrc: bool,
+) -> bool:
+    video = _video_overlay_filter()
+    if use_anullsrc:
+        # 0=screen, 1=camera, 2=anullsrc, 3..=tts
+        tts_args, tts_refs = _assign_tts_indices(tts_clips, first_input_index=3)
+        audio = build_pip_audio_filter(mic_stream="[2:a]", tts_inputs=tts_refs)
+        cmd = [
+            ffmpeg,
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(screen_list),
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(camera_list),
+            "-f",
+            "lavfi",
+            "-i",
+            _ANULLSRC,
+            *tts_args,
+            "-filter_complex",
+            f"{video};{audio}",
+            "-map",
+            "[vout]",
+            "-map",
+            "[aout]",
+            *_encode_tail(output_path),
+        ]
+    else:
+        # 0=screen, 1=camera, 2..=tts
+        tts_args, tts_refs = _assign_tts_indices(tts_clips, first_input_index=2)
+        audio = build_pip_audio_filter(mic_stream="[1:a]", tts_inputs=tts_refs)
+        cmd = [
+            ffmpeg,
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(screen_list),
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(camera_list),
+            *tts_args,
+            "-filter_complex",
+            f"{video};{audio}",
+            "-map",
+            "[vout]",
+            "-map",
+            "[aout]",
+            *_encode_tail(output_path),
+        ]
+
     try:
-        proc = subprocess.run(
-            cmd, check=False, capture_output=True, text=True, timeout=1800
-        )
+        proc = _run_ffmpeg(cmd)
     except FileNotFoundError:
         logger.error("ffmpeg binary not found")
         return False
@@ -297,70 +549,13 @@ def stitch_pip_from_chunks(
         return False
 
     if proc.returncode != 0:
-        err = (proc.stderr or "")[-2000:]
-        logger.warning("PiP stitch with camera audio failed, retrying anullsrc: %s", err)
-        return _stitch_with_silent_fallback(
-            ffmpeg, screen_list, camera_list, output_path
-        )
-
-    return output_path.is_file() and output_path.stat().st_size > 0
-
-
-def _stitch_with_silent_fallback(
-    ffmpeg: str,
-    screen_list: Path,
-    camera_list: Path,
-    output_path: Path,
-) -> bool:
-    """Retry overlay using anullsrc if camera has no audio track."""
-    cmd = [
-        ffmpeg,
-        "-y",
-        "-f",
-        "concat",
-        "-safe",
-        "0",
-        "-i",
-        str(screen_list),
-        "-f",
-        "concat",
-        "-safe",
-        "0",
-        "-i",
-        str(camera_list),
-        "-f",
-        "lavfi",
-        "-i",
-        "anullsrc=channel_layout=stereo:sample_rate=44100",
-        "-filter_complex",
-        (
-            "[0:v]fps=30[v0];"
-            "[1:v]fps=30,scale=480:360[cam];"
-            "[v0][cam]overlay=W-w-20:H-h-20:eof_action=pass[vout]"
-        ),
-        "-map",
-        "[vout]",
-        "-map",
-        "2:a",
-        *_cfr_vsync_args(),
-        "-r",
-        "30",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "23",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "128k",
-        "-shortest",
-        str(output_path),
-    ]
-    proc = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=1800)
-    if proc.returncode != 0:
-        logger.error("FFmpeg PiP fallback failed: %s", (proc.stderr or "")[-2000:])
+        if not use_anullsrc:
+            logger.warning(
+                "PiP stitch with camera audio failed: %s",
+                (proc.stderr or "")[-2000:],
+            )
+        else:
+            logger.error("FFmpeg PiP anullsrc stitch failed: %s", (proc.stderr or "")[-2000:])
         return False
     return output_path.is_file() and output_path.stat().st_size > 0
 

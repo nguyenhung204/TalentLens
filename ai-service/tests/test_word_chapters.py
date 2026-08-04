@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from audit.word_chapters import (
     compute_question_timeline_offsets,
     extract_words_from_segments,
+    is_noise_chapter_text,
     words_to_sentences,
 )
 
@@ -111,3 +112,23 @@ def test_ensure_pcm_wav_passthrough_valid_wav(tmp_path: Path) -> None:
     assert out.is_file()
     with wave.open(str(out), "rb") as wf:
         assert wf.getframerate() == 16000
+
+
+def test_is_noise_chapter_text_filters_wrappers_and_tags():
+    assert is_noise_chapter_text("(crickets chirping)") is True
+    assert is_noise_chapter_text("[Silence]") is True
+    assert is_noise_chapter_text("crickets") is True
+    assert is_noise_chapter_text("I led a team of five engineers.") is False
+    # Substring must not false-positive real speech.
+    assert is_noise_chapter_text("I studied music theory briefly.") is False
+    assert is_noise_chapter_text("We waited in silence before the demo.") is False
+
+
+def test_scrub_strips_leading_cricket_wrapper():
+    from audit.word_chapters import scrub_chapter_noise_wrappers
+
+    out = scrub_chapter_noise_wrappers(
+        "(crickets chirping) I am Winlach Ho, I am studying."
+    )
+    assert out.startswith("I am Winlach")
+    assert "crickets" not in out.casefold()

@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_SAMPLE_RATE = 48_000
 DEFAULT_VOICE_VI = "Trúc Ly"
 DEFAULT_VOICE_EN = "Minh Đức"  # kept for warm-up; hybrid routes EN to Piper
-DEFAULT_STYLE_VI = "tu_nhien"
+DEFAULT_STYLE_VI = "tin_tuc"
 DEFAULT_STYLE_EN = "tin_tuc"
 FALLBACK_VOICE = "Trúc Ly"
 

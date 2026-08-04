@@ -10,7 +10,10 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from audit.pip_stitch import (
+    _camera_pip_filter,
     _cfr_vsync_args,
+    _remux_input_flags,
+    build_pip_audio_filter,
     concat_mediarecorder_webm,
     remux_chunks,
     stitch_pip_from_chunks,
@@ -19,6 +22,41 @@ from audit.pip_stitch import (
 
 def test_cfr_vsync_args_are_ffmpeg4_compatible():
     assert _cfr_vsync_args() == ["-vsync", "cfr"]
+
+
+def test_remux_input_flags_discard_corrupt_clusters():
+    flags = _remux_input_flags()
+    assert "+genpts+igndts+discardcorrupt" in flags
+    assert "ignore_err" in flags
+
+
+def test_camera_pip_filter_preserves_aspect_with_pad():
+    filt = _camera_pip_filter()
+    assert "force_original_aspect_ratio=decrease" in filt
+    assert "pad=720:405" in filt
+    assert "setsar=1" in filt
+    assert "crop=iw:ih-8:0:8" in filt
+    assert "scale=480:360" not in filt
+    assert "pad=480:270" not in filt
+
+
+def test_build_pip_audio_filter_amix_gotchas():
+    filt = build_pip_audio_filter(
+        mic_stream="[1:a]",
+        tts_inputs=[(2, 2500), (3, 15000)],
+    )
+    assert "adelay=2500:all=1" in filt
+    assert "adelay=15000:all=1" in filt
+    assert "normalize=0" in filt
+    assert "alimiter=limit=0.95" in filt
+    assert "amix=inputs=3" in filt
+    assert "[aout]" in filt
+
+
+def test_build_pip_audio_filter_mic_only():
+    filt = build_pip_audio_filter(mic_stream="[1:a]", tts_inputs=[])
+    assert "amix" not in filt
+    assert "[aout]" in filt
 
 
 def test_concat_mediarecorder_webm_joins_bytes(tmp_path: Path):

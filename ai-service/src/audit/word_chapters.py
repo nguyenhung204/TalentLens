@@ -334,6 +334,66 @@ def transcribe_words_offline(
     return extract_words_from_segments(list(raw_segments or []))
 
 
+_NOISE_TAGS = frozenset(
+    {
+        "blank_audio",
+        "blank audio",
+        "silence",
+        "music",
+        "applause",
+        "crickets",
+        "crickets chirping",
+    }
+)
+
+
+def is_noise_chapter_text(text: str) -> bool:
+    """True when STT produced a noise/wrapper tag instead of speech."""
+    raw = (text or "").strip()
+    if not raw:
+        return True
+    if re.fullmatch(r"\(.*\)", raw) or re.fullmatch(r"\[.*\]", raw):
+        return True
+    cleaned = scrub_chapter_noise_wrappers(raw)
+    if not cleaned:
+        return True
+    folded = cleaned.casefold().strip("[]() ")
+    if folded in _NOISE_TAGS:
+        return True
+    # Short text whose *every* token is a known noise tag (not substring /
+    # single-token-in-sentence — "music theory" must stay).
+    if len(cleaned) < 40:
+        tokens = {
+            t.strip("[]().,!?")
+            for t in folded.split()
+            if t.strip("[]().,!?")
+        }
+        if tokens and tokens <= _NOISE_TAGS:
+            return True
+    return False
+
+
+def scrub_chapter_noise_wrappers(text: str) -> str:
+    """Strip Whisper noise wrappers; keep surrounding real speech when present."""
+    cleaned = (text or "").strip()
+    cleaned = re.sub(
+        r"^\((?:[^)]*(?:crickets|silence|music|applause|blank[ _]?audio)[^)]*)\)\s*",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"^\[(?:[^\]]*(?:crickets|silence|music|applause|blank[ _]?audio)[^\]]*)\]\s*",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"\*+[^*]*\*+", " ", cleaned)
+    cleaned = re.sub(r"\[[^\]]*\]", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
 def build_chapters_for_qa(
     wav_path: Path,
     *,
@@ -348,18 +408,10 @@ def build_chapters_for_qa(
     chapters: list[dict[str, Any]] = []
     for i, sent in enumerate(sentences):
         text = str(sent["sentence_text"] or "").strip()
-        # Drop YouTube-style tags Whisper invents on noise windows.
-        text = re.sub(r"\*+[^*]*\*+", " ", text)
-        text = re.sub(r"\[[^\]]*\]", " ", text)
-        text = re.sub(r"\s+", " ", text).strip()
-        folded = text.casefold().strip("[]() ")
-        if not text or folded in {
-            "blank_audio",
-            "blank audio",
-            "silence",
-            "music",
-            "applause",
-        }:
+        if is_noise_chapter_text(text):
+            continue
+        text = scrub_chapter_noise_wrappers(text)
+        if not text:
             continue
         chapters.append(
             {

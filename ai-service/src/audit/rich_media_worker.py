@@ -24,7 +24,7 @@ import psycopg2
 from kafka import KafkaConsumer as KafkaConsumerClient
 from minio import Minio
 
-from audit.pip_stitch import probe_duration_ms, stitch_pip_from_chunks
+from audit.pip_stitch import TtsClip, probe_duration_ms, stitch_pip_from_chunks
 from audit.voice_integrity import download_minio_object, parse_s3_path
 from audit.word_chapters import (
     build_chapters_for_qa,
@@ -101,6 +101,22 @@ def _commit_message(consumer: KafkaConsumerClient, message: Any) -> None:
         )
 
 
+def _fetch_tts_clips(conn, session_id: str) -> list[tuple[int, str]]:
+    """Return [(start_ms, minio_path), ...] for persisted AI TTS turns."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT start_ms, minio_path
+            FROM interview_media
+            WHERE session_id = %s
+              AND media_type = 'tts'
+            ORDER BY start_ms ASC, created_at ASC
+            """,
+            (session_id,),
+        )
+        return [(int(r[0] or 0), str(r[1])) for r in cur.fetchall()]
+
+
 def _fetch_qa_audio(conn, session_id: str) -> list[tuple[int, str]]:
     with conn.cursor() as cur:
         cur.execute(
@@ -117,49 +133,169 @@ def _fetch_qa_audio(conn, session_id: str) -> list[tuple[int, str]]:
         return [(int(r[0]), str(r[1])) for r in cur.fetchall()]
 
 
-def _fetch_media_chunks(conn, session_id: str) -> dict[str, list[tuple[int, str]]]:
-    """Return {video|screen: [(start_ms, minio_path), ...]} sorted by start_ms."""
+def _fetch_media_chunks(
+    conn, session_id: str
+) -> dict[str, list[tuple[int, str, int]]]:
+    """Return {video|screen: [(start_ms, minio_path, question_index), ...]}."""
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT media_type, minio_path, start_ms, question_index
+            SELECT media_type, minio_path, start_ms, question_index, created_at
             FROM interview_media
             WHERE session_id = %s
               AND media_type IN ('video', 'screen')
-            ORDER BY media_type, start_ms ASC, question_index ASC
+            -- Chronological stitch order: question advances over the session,
+            -- start_ms resets per question. Sorting by start_ms first interleaves
+            -- Q0/Q1/Q2 chunks and corrupts the MediaRecorder WebM concat.
+            ORDER BY media_type, question_index ASC, start_ms ASC, created_at ASC
             """,
             (session_id,),
         )
-        out: dict[str, list[tuple[int, str]]] = {"video": [], "screen": []}
-        for media_type, path, start_ms, _qi in cur.fetchall():
+        out: dict[str, list[tuple[int, str, int]]] = {"video": [], "screen": []}
+        for media_type, path, start_ms, qi, _created in cur.fetchall():
             key = "video" if media_type == "video" else "screen"
-            out[key].append((int(start_ms or 0), str(path)))
+            out[key].append((int(start_ms or 0), str(path), int(qi)))
         return out
 
 
+def _question_starts_from_chunk_durations(
+    chunks: list[tuple[int, int]],
+) -> dict[int, int]:
+    """Build global question start offsets from (question_index, duration_ms) rows.
+
+    Rows must be in stitch order (question_index ASC, then chunk order).
+    """
+    starts: dict[int, int] = {}
+    cursor_ms = 0
+    for qi, dur in chunks:
+        qi_i = int(qi)
+        if qi_i not in starts:
+            starts[qi_i] = cursor_ms
+        cursor_ms += max(0, int(dur))
+    return starts
+
+
 def _fetch_media_start_by_question(conn, session_id: str) -> dict[int, int]:
-    """Earliest interview_media.start_ms per question (video/screen)."""
+    """Fallback timeline from DB placeholders when ffprobe is unavailable.
+
+    Gateway finalize writes ``chunk_index * 10000`` placeholders (matching
+    MediaRecorder timeslice). Prefer probed durations from local chunks when
+    processing rich media — this helper is only a degraded path.
+    """
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT question_index, MIN(start_ms) AS start_ms
+            SELECT question_index, start_ms, end_ms
             FROM interview_media
             WHERE session_id = %s
-              AND media_type IN ('video', 'screen')
-            GROUP BY question_index
+              AND media_type = 'video'
+            ORDER BY question_index ASC, start_ms ASC, created_at ASC
             """,
             (session_id,),
         )
-        return {int(r[0]): int(r[1] or 0) for r in cur.fetchall()}
+        rows = cur.fetchall()
+    if not rows:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT question_index, start_ms, end_ms
+                FROM interview_media
+                WHERE session_id = %s
+                  AND media_type = 'screen'
+                ORDER BY question_index ASC, start_ms ASC, created_at ASC
+                """,
+                (session_id,),
+            )
+            rows = cur.fetchall()
+
+    starts: dict[int, int] = {}
+    cursor_ms = 0
+    for i, (qi, start_ms, end_ms) in enumerate(rows):
+        qi_i = int(qi)
+        if qi_i not in starts:
+            starts[qi_i] = cursor_ms
+        dur = max(0, int(end_ms or 0) - int(start_ms or 0))
+        if dur <= 0:
+            cur_start = int(start_ms or 0)
+            if i + 1 < len(rows):
+                next_start = int(rows[i + 1][1] or 0)
+                if next_start > cur_start:
+                    dur = next_start - cur_start
+            if dur <= 0:
+                dur = 10_000
+        cursor_ms += dur
+    return starts
 
 
-def _media_chunk_count(media: dict[str, list[tuple[int, str]]]) -> int:
+def _persist_probed_chunk_timeline(
+    conn,
+    session_id: str,
+    media_type: str,
+    probed: list[tuple[str, int, int]],
+) -> None:
+    """Rewrite interview_media start/end from probed durations (global clock).
+
+    ``probed`` is [(minio_path, question_index, duration_ms), ...] in stitch order.
+    """
+    if not probed:
+        return
+    cursor_ms = 0
+    with conn.cursor() as cur:
+        for minio_path, _qi, dur in probed:
+            dur_i = max(0, int(dur))
+            if dur_i <= 0:
+                dur_i = 10_000
+            cur.execute(
+                """
+                UPDATE interview_media
+                   SET start_ms = %s, end_ms = %s
+                 WHERE session_id = %s
+                   AND media_type = %s
+                   AND minio_path = %s
+                """,
+                (cursor_ms, cursor_ms + dur_i, session_id, media_type, minio_path),
+            )
+            cursor_ms += dur_i
+    conn.commit()
+
+
+def _remap_chapters_to_questions(
+    chapters: list[dict[str, Any]],
+    question_starts: dict[int, int],
+) -> list[dict[str, Any]]:
+    """Assign each chapter to the question whose global window contains start_ms."""
+    if not chapters:
+        return []
+    if not question_starts:
+        return chapters
+
+    boundaries = sorted(question_starts.items(), key=lambda kv: (kv[1], kv[0]))
+    remapped: list[dict[str, Any]] = []
+    for ch in chapters:
+        t = int(ch.get("start_ms") or 0)
+        assigned = boundaries[0][0]
+        for qi, start in boundaries:
+            if t >= start:
+                assigned = qi
+            else:
+                break
+        remapped.append({**ch, "question_index": int(assigned)})
+
+    # Stable sentence_index per question after remapping.
+    counters: dict[int, int] = {}
+    for ch in remapped:
+        qi = int(ch["question_index"])
+        ch["sentence_index"] = counters.get(qi, 0)
+        counters[qi] = ch["sentence_index"] + 1
+    return remapped
+
+def _media_chunk_count(media: dict[str, list[tuple[int, str, int]]]) -> int:
     return len(media.get("video") or []) + len(media.get("screen") or [])
 
 
 def _wait_for_media_chunks(
     conn, session_id: str
-) -> dict[str, list[tuple[int, str]]]:
+) -> dict[str, list[tuple[int, str, int]]]:
     """Poll interview_media with exponential backoff after session.completed."""
     wait = LATCH_INITIAL_WAIT_SEC
     media = _fetch_media_chunks(conn, session_id)
@@ -274,10 +410,96 @@ def process_session(
         if wait_for_media
         else _fetch_media_chunks(conn, session_id)
     )
-    media_start_by_q = _fetch_media_start_by_question(conn, session_id)
 
     work = Path(tempfile.mkdtemp(prefix=f"richmedia_{session_id[:8]}_"))
     try:
+        # --- Download camera/screen first so we can ffprobe real durations ---
+        # Gateway finalize still writes chunk_index*10s placeholders; chapter
+        # offsets must use probed length (last chunk is usually shorter).
+        screen_local: list[Path] = []
+        camera_local: list[Path] = []
+        screen_meta: list[tuple[str, int, Path]] = []  # minio_path, qi, local
+        camera_meta: list[tuple[str, int, Path]] = []
+
+        for i, (_ms, path, qi) in enumerate(media.get("screen") or []):
+            bkt, key = parse_s3_path(path, bucket)
+            dest = work / f"screen_{i:04d}{Path(key).suffix or '.webm'}"
+            try:
+                download_minio_object(minio_client, bkt, key, dest)
+                screen_local.append(dest)
+                screen_meta.append((path, qi, dest))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Download screen chunk failed: %s", exc)
+        for i, (_ms, path, qi) in enumerate(media.get("video") or []):
+            bkt, key = parse_s3_path(path, bucket)
+            dest = work / f"camera_{i:04d}{Path(key).suffix or '.webm'}"
+            try:
+                download_minio_object(minio_client, bkt, key, dest)
+                camera_local.append(dest)
+                camera_meta.append((path, qi, dest))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Download camera chunk failed: %s", exc)
+
+        if not screen_local and not camera_local:
+            if wait_for_media:
+                _upsert_pip(
+                    conn,
+                    session_id,
+                    minio_path=None,
+                    duration_ms=0,
+                    status="pending",
+                    error_message="Waiting for camera/screen chunks (session.media_ready)",
+                )
+                raise MediaPendingError(
+                    f"No camera/screen chunks in interview_media for session={session_id}"
+                )
+            _upsert_pip(
+                conn,
+                session_id,
+                minio_path=None,
+                duration_ms=0,
+                status="failed",
+                error_message="session.media_ready but no camera/screen chunks",
+            )
+            return
+
+        # Prefer camera timeline; fall back to screen when cam missing.
+        timeline_meta = camera_meta or screen_meta
+        timeline_type = "video" if camera_meta else "screen"
+        probed_rows: list[tuple[int, int]] = []
+        probed_persist: list[tuple[str, int, int]] = []
+        for minio_path, qi, dest in timeline_meta:
+            dur = probe_duration_ms(dest)
+            if dur <= 0:
+                dur = 10_000
+                logger.warning(
+                    "ffprobe returned 0 for %s; falling back to 10s placeholder",
+                    dest.name,
+                )
+            probed_rows.append((qi, dur))
+            probed_persist.append((minio_path, qi, dur))
+
+        media_start_by_q = _question_starts_from_chunk_durations(probed_rows)
+        if not media_start_by_q:
+            media_start_by_q = _fetch_media_start_by_question(conn, session_id)
+        else:
+            try:
+                _persist_probed_chunk_timeline(
+                    conn, session_id, timeline_type, probed_persist
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "Failed to persist probed timeline session=%s: %s",
+                    session_id,
+                    exc,
+                )
+            logger.info(
+                "Probed media timeline session=%s type=%s starts=%s",
+                session_id,
+                timeline_type,
+                media_start_by_q,
+            )
+
         # --- Word-level chapters (global PiP timeline offsets) ---
         all_chapters: list[dict[str, Any]] = []
         wav_duration_by_q: dict[int, int] = {}
@@ -342,55 +564,23 @@ def process_session(
             )
 
         # --- PiP stitch ---
-        screen_local: list[Path] = []
-        camera_local: list[Path] = []
-        for i, (_ms, path) in enumerate(media.get("screen") or []):
-            bkt, key = parse_s3_path(path, bucket)
-            dest = work / f"screen_{i:04d}{Path(key).suffix or '.webm'}"
-            try:
-                download_minio_object(minio_client, bkt, key, dest)
-                screen_local.append(dest)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("Download screen chunk failed: %s", exc)
-        for i, (_ms, path) in enumerate(media.get("video") or []):
-            bkt, key = parse_s3_path(path, bucket)
-            dest = work / f"camera_{i:04d}{Path(key).suffix or '.webm'}"
-            try:
-                download_minio_object(minio_client, bkt, key, dest)
-                camera_local.append(dest)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("Download camera chunk failed: %s", exc)
-
-        if not screen_local and not camera_local:
-            if wait_for_media:
-                # session.completed raced ahead of finalize — await media_ready.
-                _upsert_pip(
-                    conn,
-                    session_id,
-                    minio_path=None,
-                    duration_ms=0,
-                    status="pending",
-                    error_message="Waiting for camera/screen chunks (session.media_ready)",
-                )
-                raise MediaPendingError(
-                    f"No camera/screen chunks in interview_media for session={session_id}"
-                )
-            _upsert_pip(
-                conn,
-                session_id,
-                minio_path=None,
-                duration_ms=0,
-                status="failed",
-                error_message="session.media_ready but no camera/screen chunks",
-            )
-            return
-
         out_mp4 = work / "pip.mp4"
+        tts_local: list[TtsClip] = []
+        for i, (start_ms, path) in enumerate(_fetch_tts_clips(conn, session_id)):
+            try:
+                bkt, key = parse_s3_path(path, bucket)
+                dest = work / f"tts_{i:04d}{Path(key).suffix or '.wav'}"
+                download_minio_object(minio_client, bkt, key, dest)
+                tts_local.append(TtsClip(path=dest, start_ms=start_ms))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Download TTS clip failed: %s", exc)
+
         ok = stitch_pip_from_chunks(
             screen_chunks=screen_local,
             camera_chunks=camera_local,
             output_path=out_mp4,
             work_dir=work,
+            tts_clips=tts_local,
         )
         if not ok:
             _upsert_pip(
@@ -431,18 +621,23 @@ def process_session(
                 )
 
                 pip_wav = ensure_pcm_wav_16k(out_mp4, work / "pip_audio.wav")
-                all_chapters = build_chapters_for_qa(
+                fallback_qi = min(media_start_by_q.keys()) if media_start_by_q else 0
+                raw_chapters = build_chapters_for_qa(
                     pip_wav,
-                    question_index=0,
+                    question_index=fallback_qi,
                     timeline_offset_ms=0,
                     language=lang,
+                )
+                all_chapters = _remap_chapters_to_questions(
+                    raw_chapters, media_start_by_q
                 )
                 if all_chapters:
                     _replace_chapters(conn, session_id, all_chapters)
                     logger.info(
-                        "Wrote %d PiP-audio fallback chapters session=%s",
+                        "Wrote %d PiP-audio fallback chapters session=%s qi_map=%s",
                         len(all_chapters),
                         session_id,
+                        media_start_by_q,
                     )
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
