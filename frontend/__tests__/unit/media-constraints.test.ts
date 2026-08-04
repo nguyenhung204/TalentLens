@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   acquireInterviewMicrophone,
+  buildInterviewAudioConstraints,
   INTERVIEW_AUDIO_CONSTRAINTS,
   INTERVIEW_AUDIO_CONSTRAINTS_SOFT,
   INTERVIEW_AUDIO_CONSTRAINTS_BASE,
@@ -31,6 +32,34 @@ describe('interview microphone constraints', () => {
     });
   });
 
+  it('merges deviceId exact into each DSP profile attempt', async () => {
+    const stream = {} as MediaStream;
+    const getUserMedia = vi.fn().mockResolvedValue(stream);
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } });
+
+    await expect(
+      acquireInterviewMicrophone({ deviceId: 'mic-42' }),
+    ).resolves.toBe(stream);
+    expect(getUserMedia).toHaveBeenCalledWith({
+      audio: {
+        ...INTERVIEW_AUDIO_CONSTRAINTS,
+        deviceId: { exact: 'mic-42' },
+      },
+      video: false,
+    });
+  });
+
+  it('buildInterviewAudioConstraints leaves base untouched without deviceId', () => {
+    expect(buildInterviewAudioConstraints(INTERVIEW_AUDIO_CONSTRAINTS)).toEqual(
+      INTERVIEW_AUDIO_CONSTRAINTS,
+    );
+    expect(
+      buildInterviewAudioConstraints(INTERVIEW_AUDIO_CONSTRAINTS, {
+        deviceId: '  ',
+      }),
+    ).toEqual(INTERVIEW_AUDIO_CONSTRAINTS);
+  });
+
   it('retries soft DSP (keeps AEC/NS/AGC) when ideal constraints fail', async () => {
     const stream = {} as MediaStream;
     const getUserMedia = vi
@@ -41,9 +70,14 @@ describe('interview microphone constraints', () => {
       .mockResolvedValueOnce(stream);
     vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } });
 
-    await expect(acquireInterviewMicrophone()).resolves.toBe(stream);
+    await expect(
+      acquireInterviewMicrophone({ deviceId: 'mic-1' }),
+    ).resolves.toBe(stream);
     expect(getUserMedia).toHaveBeenNthCalledWith(2, {
-      audio: INTERVIEW_AUDIO_CONSTRAINTS_SOFT,
+      audio: {
+        ...INTERVIEW_AUDIO_CONSTRAINTS_SOFT,
+        deviceId: { exact: 'mic-1' },
+      },
       video: false,
     });
     expect(getUserMedia.mock.calls.some((call) => call[0]?.audio === true)).toBe(

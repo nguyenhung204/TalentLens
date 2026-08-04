@@ -36,6 +36,27 @@ const CONSTRAINT_ATTEMPTS: readonly MediaTrackConstraints[] = [
   INTERVIEW_AUDIO_CONSTRAINTS_BASE,
 ];
 
+export interface AcquireInterviewMicrophoneOptions {
+  /** Prefer a specific capture device when the user has multiple mics. */
+  deviceId?: string;
+}
+
+/**
+ * Merge a preferred deviceId into a DSP constraint profile.
+ * Uses `exact` so the browser selects that device rather than the OS default.
+ */
+export function buildInterviewAudioConstraints(
+  base: MediaTrackConstraints,
+  options?: AcquireInterviewMicrophoneOptions,
+): MediaTrackConstraints {
+  const deviceId = options?.deviceId?.trim();
+  if (!deviceId) return { ...base };
+  return {
+    ...base,
+    deviceId: { exact: deviceId },
+  };
+}
+
 export function isUnsupportedConstraintError(error: unknown): boolean {
   return (
     error instanceof DOMException &&
@@ -49,11 +70,13 @@ export function isUnsupportedConstraintError(error: unknown): boolean {
  * Permission/security failures are surfaced unchanged.
  * On unsupported constraints, retries softer DSP profiles — never bare `{ audio: true }`.
  */
-export async function acquireInterviewMicrophone(): Promise<MediaStream> {
+export async function acquireInterviewMicrophone(
+  options?: AcquireInterviewMicrophoneOptions,
+): Promise<MediaStream> {
   let lastError: unknown;
 
   for (let i = 0; i < CONSTRAINT_ATTEMPTS.length; i++) {
-    const audio = CONSTRAINT_ATTEMPTS[i];
+    const audio = buildInterviewAudioConstraints(CONSTRAINT_ATTEMPTS[i], options);
     try {
       return await navigator.mediaDevices.getUserMedia({
         audio,
@@ -62,6 +85,15 @@ export async function acquireInterviewMicrophone(): Promise<MediaStream> {
     } catch (error) {
       lastError = error;
       if (!isUnsupportedConstraintError(error)) {
+        // Preferred device may have vanished (NotFound) — fall through to
+        // retry without exact deviceId below.
+        if (
+          options?.deviceId &&
+          error instanceof DOMException &&
+          (error.name === 'NotFoundError' || error.name === 'OverconstrainedError')
+        ) {
+          break;
+        }
         throw error;
       }
       if (typeof console !== 'undefined' && i < CONSTRAINT_ATTEMPTS.length - 1) {
@@ -71,6 +103,11 @@ export async function acquireInterviewMicrophone(): Promise<MediaStream> {
         );
       }
     }
+  }
+
+  // Preferred device vanished / overconstrained — retry without exact deviceId.
+  if (options?.deviceId) {
+    return acquireInterviewMicrophone();
   }
 
   throw lastError;

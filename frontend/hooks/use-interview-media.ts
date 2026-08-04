@@ -5,9 +5,27 @@ import { apiFetch } from '@/lib/api-client';
 import { INTERVIEW_AUDIO_CONSTRAINTS } from '@/lib/media-constraints';
 
 const TIMESLICE_MS = 10_000;
-const SCREEN_BITRATE = 2_500_000;
-const CAMERA_BITRATE = 1_500_000;
+const SCREEN_BITRATE = 4_000_000;
+const CAMERA_BITRATE = 3_500_000;
 const MAX_RETRIES = 2;
+
+/** Prefer VP9 (cleaner timeslice boundaries) → VP8 → plain webm. */
+function pickRecorderMimeType(): string {
+  const candidates = [
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm',
+  ];
+  for (const mime of candidates) {
+    if (
+      typeof MediaRecorder !== 'undefined' &&
+      MediaRecorder.isTypeSupported(mime)
+    ) {
+      return mime;
+    }
+  }
+  return 'video/webm';
+}
 
 export interface InterviewMediaState {
   cameraStream: MediaStream | null;
@@ -166,17 +184,14 @@ export function useInterviewMedia({
     setCameraStream(camera);
     setScreenStream(screen);
 
+    const mimeType = pickRecorderMimeType();
     const camRec = new MediaRecorder(camera, {
-      mimeType: MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
-        ? 'video/webm;codecs=vp8'
-        : 'video/webm',
+      mimeType,
       videoBitsPerSecond: CAMERA_BITRATE,
       audioBitsPerSecond: 128_000,
     });
     const scrRec = new MediaRecorder(screen, {
-      mimeType: MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
-        ? 'video/webm;codecs=vp8'
-        : 'video/webm',
+      mimeType,
       videoBitsPerSecond: SCREEN_BITRATE,
     });
 
