@@ -17,7 +17,17 @@ interface ListQuestionBankOptions {
   category?: string;
   difficulty?: string;
   search?: string;
+  tag?: string;
+  hrGroup?: string;
   organizationId?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+interface FacetsOptions {
+  scope?: 'system' | 'organization';
+  organizationId?: string;
+  hrGroup?: string;
 }
 
 @Injectable()
@@ -51,6 +61,75 @@ export class QuestionBankService {
     return result.rows[0];
   }
 
+  private async buildScopeClauses(
+    userId: string,
+    options: { scope?: 'system' | 'organization'; organizationId?: string },
+  ): Promise<{ clauses: string[]; params: unknown[] }> {
+    const scope = options.scope ?? 'system';
+    const params: unknown[] = [];
+    const clauses: string[] = [];
+
+    if (scope === 'system') {
+      clauses.push(`scope = 'system'`);
+    } else if (scope === 'organization') {
+      if (!options.organizationId) {
+        throw new BadRequestException('organization_id is required');
+      }
+      await this.assertMember(userId, options.organizationId);
+      params.push(options.organizationId);
+      clauses.push(
+        `scope = 'organization' AND organization_id = $${params.length}`,
+      );
+    }
+
+    return { clauses, params };
+  }
+
+  private applyFilters(
+    clauses: string[],
+    params: unknown[],
+    options: {
+      category?: string;
+      difficulty?: string;
+      search?: string;
+      tag?: string;
+      hrGroup?: string;
+    },
+  ) {
+    if (options.category) {
+      params.push(options.category);
+      clauses.push(`category = $${params.length}`);
+    }
+
+    if (options.difficulty) {
+      params.push(options.difficulty);
+      clauses.push(`difficulty = $${params.length}`);
+    }
+
+    const exactTag = options.tag?.trim()
+      ? options.tag.trim()
+      : options.hrGroup?.trim()
+        ? `hr-group:${options.hrGroup.trim()}`
+        : null;
+
+    if (exactTag) {
+      params.push(exactTag);
+      clauses.push(`$${params.length} = ANY(tags)`);
+    }
+
+    if (options.search?.trim()) {
+      params.push(`%${options.search.trim().toLowerCase()}%`);
+      const idx = params.length;
+      clauses.push(
+        `(lower(question_text_en) LIKE $${idx}
+          OR lower(COALESCE(question_text_vi, '')) LIKE $${idx}
+          OR EXISTS (
+            SELECT 1 FROM unnest(tags) tag WHERE lower(tag) LIKE $${idx}
+          ))`,
+      );
+    }
+  }
+
   async create(userId: string, dto: CreateQuestionBankItemDto) {
     const scope = dto.scope ?? 'system';
     if (scope === 'organization') {
@@ -81,51 +160,78 @@ export class QuestionBankService {
   }
 
   async list(userId: string, options: ListQuestionBankOptions = {}) {
-    const scope = options.scope ?? 'system';
-    const params: unknown[] = [];
-    const clauses: string[] = [];
-
-    if (scope === 'system') {
-      clauses.push(`scope = 'system'`);
-    } else if (scope === 'organization') {
-      if (!options.organizationId) {
-        throw new BadRequestException('organization_id is required');
-      }
-      await this.assertMember(userId, options.organizationId);
-      params.push(options.organizationId);
-      clauses.push(`scope = 'organization' AND organization_id = $${params.length}`);
-    }
-
-    if (options.category) {
-      params.push(options.category);
-      clauses.push(`category = $${params.length}`);
-    }
-
-    if (options.difficulty) {
-      params.push(options.difficulty);
-      clauses.push(`difficulty = $${params.length}`);
-    }
-
-    if (options.search?.trim()) {
-      params.push(`%${options.search.trim().toLowerCase()}%`);
-      const idx = params.length;
-      clauses.push(
-        `(lower(question_text_en) LIKE $${idx}
-          OR lower(COALESCE(question_text_vi, '')) LIKE $${idx}
-          OR EXISTS (
-            SELECT 1 FROM unnest(tags) tag WHERE lower(tag) LIKE $${idx}
-          ))`,
-      );
-    }
+    const { clauses, params } = await this.buildScopeClauses(userId, options);
+    this.applyFilters(clauses, params, options);
 
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const countResult = await this.pool.query(
+      `SELECT COUNT(*)::int AS total FROM question_bank_items ${where}`,
+      params,
+    );
+    const total = Number(countResult.rows[0]?.total ?? 0);
+
+    const pageSize = Math.min(Math.max(Number(options.pageSize) || 50, 1), 100);
+    const page = Math.max(Number(options.page) || 1, 1);
+    const offset = (page - 1) * pageSize;
+
+    const listParams = [...params, pageSize, offset];
     const result = await this.pool.query(
       `SELECT * FROM question_bank_items
        ${where}
-       ORDER BY created_at DESC`,
-      params,
+       ORDER BY category ASC NULLS LAST, question_text_en ASC, created_at DESC
+       LIMIT $${listParams.length - 1} OFFSET $${listParams.length}`,
+      listParams,
     );
-    return result.rows;
+
+    return {
+      items: result.rows,
+      total,
+      page,
+      pageSize,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    };
+  }
+
+  async facets(userId: string, options: FacetsOptions = {}) {
+    const { clauses, params } = await this.buildScopeClauses(userId, options);
+
+    if (options.hrGroup?.trim()) {
+      params.push(`hr-group:${options.hrGroup.trim()}`);
+      clauses.push(`$${params.length} = ANY(tags)`);
+    }
+
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const andWhere = where ? `${where} AND` : 'WHERE';
+
+    const [categories, difficulties, hrGroups] = await Promise.all([
+      this.pool.query(
+        `SELECT DISTINCT category AS value
+         FROM question_bank_items
+         ${andWhere} category IS NOT NULL AND category <> ''
+         ORDER BY value ASC`,
+        params,
+      ),
+      this.pool.query(
+        `SELECT DISTINCT difficulty AS value
+         FROM question_bank_items
+         ${andWhere} difficulty IS NOT NULL AND difficulty <> ''
+         ORDER BY value ASC`,
+        params,
+      ),
+      this.pool.query(
+        `SELECT DISTINCT substring(tag FROM 10) AS value
+         FROM question_bank_items, unnest(tags) AS tag
+         ${andWhere} tag LIKE 'hr-group:%'
+         ORDER BY value ASC`,
+        params,
+      ),
+    ]);
+
+    return {
+      categories: categories.rows.map((r) => r.value as string),
+      difficulties: difficulties.rows.map((r) => r.value as string),
+      hr_groups: hrGroups.rows.map((r) => r.value as string),
+    };
   }
 
   get(userId: string, itemId: string) {
