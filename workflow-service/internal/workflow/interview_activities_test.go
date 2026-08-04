@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -222,6 +223,38 @@ func TestEvaluateAnswer_Success(t *testing.T) {
 	}
 	if result.FollowUpSuggestion != "Can you give a specific example?" {
 		t.Errorf("expected follow-up suggestion mismatch")
+	}
+}
+
+func TestEvaluateAnswer_FoldsCampaignExpectedAnswerIntoJD(t *testing.T) {
+	campaignRubric := "Campaign override: cover Kafka consumer lag and rebalance."
+	var sawJD string
+	mock := &mockAIServiceClient{
+		evaluateAnswerFunc: func(ctx context.Context, in *pb.EvaluationRequest, opts ...grpc.CallOption) (*pb.EvaluationResponse, error) {
+			sawJD = in.GetJobDescriptionText()
+			return &pb.EvaluationResponse{Score: 7.0}, nil
+		},
+	}
+
+	activities := NewInterviewActivitiesWithClient(mock, nil)
+	_, err := activities.EvaluateAnswer(context.Background(), EvaluateAnswerInput{
+		SessionID:          "session-123",
+		QuestionID:         "q-001",
+		QuestionText:       "Explain Kafka.",
+		AnswerText:         "We use consumer groups.",
+		JDID:               "jd-456",
+		JobDescriptionText: "Backend role JD",
+		ExpectedAnswer:     campaignRubric,
+		QuestionIndex:      1,
+	})
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	if !strings.Contains(sawJD, "Backend role JD") {
+		t.Fatalf("JD missing from eval context: %q", sawJD)
+	}
+	if !strings.Contains(sawJD, expectedAnswerRubricMarker) || !strings.Contains(sawJD, campaignRubric) {
+		t.Fatalf("campaign expected answer not folded into eval context: %q", sawJD)
 	}
 }
 

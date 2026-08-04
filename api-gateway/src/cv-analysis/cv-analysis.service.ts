@@ -245,4 +245,80 @@ export class CvAnalysisService {
 
     return result.rows[0].match_result;
   }
+
+  /**
+   * Resolve the campaign + JD text linked to this CV (via campaign_candidates
+   * or cv_import_items). Used so HR never has to re-paste the campaign JD.
+   */
+  async getCampaignJdContext(
+    userId: string,
+    fileId: string,
+  ): Promise<{
+    campaign_id: string | null;
+    campaign_title: string | null;
+    jd_id: string | null;
+    jd_text: string | null;
+    has_jd: boolean;
+  }> {
+    await this.verifyCvOwnership(userId, fileId);
+
+    const result = await this.pool.query(
+      `SELECT c.id AS campaign_id, c.title AS campaign_title,
+              c.job_description_id AS jd_id,
+              jd.description_text AS jd_text
+       FROM campaign_candidates cc
+       JOIN campaigns c ON c.id = cc.campaign_id
+       LEFT JOIN job_descriptions jd ON jd.id = c.job_description_id
+       WHERE cc.cv_document_id = $1
+       UNION ALL
+       SELECT c.id, c.title, c.job_description_id, jd.description_text
+       FROM cv_import_items i
+       JOIN campaigns c ON c.id = i.campaign_id
+       LEFT JOIN job_descriptions jd ON jd.id = c.job_description_id
+       WHERE i.cv_document_id = $1
+       LIMIT 1`,
+      [fileId],
+    );
+
+    if (result.rows.length === 0) {
+      return {
+        campaign_id: null,
+        campaign_title: null,
+        jd_id: null,
+        jd_text: null,
+        has_jd: false,
+      };
+    }
+
+    const row = result.rows[0];
+    const jdText =
+      typeof row.jd_text === 'string' && row.jd_text.trim().length > 0
+        ? row.jd_text.trim()
+        : null;
+
+    return {
+      campaign_id: row.campaign_id ?? null,
+      campaign_title: row.campaign_title ?? null,
+      jd_id: row.jd_id ?? null,
+      jd_text: jdText,
+      has_jd: Boolean(jdText),
+    };
+  }
+
+  /**
+   * Match this CV against the JD already stored on its campaign.
+   */
+  async matchAgainstCampaignJd(
+    userId: string,
+    fileId: string,
+    language: string = 'en',
+  ): Promise<Record<string, unknown>> {
+    const ctx = await this.getCampaignJdContext(userId, fileId);
+    if (!ctx.jd_text) {
+      throw new NotFoundException(
+        'No job description is linked to this CV via a campaign.',
+      );
+    }
+    return this.matchByJdText(userId, fileId, ctx.jd_text, language);
+  }
 }

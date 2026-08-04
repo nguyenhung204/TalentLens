@@ -122,6 +122,182 @@ def handle_cv_processed_for_analysis(
 
     logger.info(f"CV analysis completed for userId={user_id}, fileId={file_id}")
 
+    # Auto-match against campaign JD when available (no paste step for HR).
+    try:
+        _auto_match_campaign_jd(
+            user_id=user_id,
+            file_id=file_id,
+            structured_data=structured_data,
+            cv_analysis_service=cv_analysis_service,
+            kafka_producer=kafka_producer,
+        )
+    except Exception as e:
+        logger.warning(
+            f"Auto campaign JD match skipped for fileId={file_id}: {e}",
+            exc_info=True,
+        )
+
+
+def _lookup_campaign_jd_text(file_id: str) -> str | None:
+    """Return campaign JD text linked to this CV, if any."""
+    import os
+
+    import psycopg2
+
+    db_config = {
+        "host": os.environ.get("DB_HOST", "localhost"),
+        "port": int(os.environ.get("DB_PORT", "5432")),
+        "dbname": os.environ.get("DB_NAME", "interview_platform"),
+        "user": os.environ.get("DB_USER", "interview"),
+        "password": os.environ.get("DB_PASSWORD", "interview_secret"),
+    }
+    conn = psycopg2.connect(**db_config)
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT jd.description_text
+            FROM campaign_candidates cc
+            JOIN campaigns c ON c.id = cc.campaign_id
+            JOIN job_descriptions jd ON jd.id = c.job_description_id
+            WHERE cc.cv_document_id = %s
+              AND COALESCE(TRIM(jd.description_text), '') <> ''
+            UNION ALL
+            SELECT jd.description_text
+            FROM cv_import_items i
+            JOIN campaigns c ON c.id = i.campaign_id
+            JOIN job_descriptions jd ON jd.id = c.job_description_id
+            WHERE i.cv_document_id = %s
+              AND COALESCE(TRIM(jd.description_text), '') <> ''
+            LIMIT 1
+            """,
+            (file_id, file_id),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return None
+        text = row[0]
+        return text.strip() if isinstance(text, str) and text.strip() else None
+    finally:
+        conn.close()
+
+
+def _auto_match_campaign_jd(
+    *,
+    user_id: str,
+    file_id: str,
+    structured_data: dict[str, Any],
+    cv_analysis_service: Any,
+    kafka_producer: Any,
+) -> None:
+    jd_text = _lookup_campaign_jd_text(file_id)
+    if not jd_text:
+        logger.info(f"No campaign JD for fileId={file_id}; skip auto JD match")
+        return
+
+    from dataclasses import asdict
+
+    import os
+
+    import psycopg2
+    from cv_analysis.service_v2 import CVAnalysisServiceV2
+
+    groq_client = getattr(cv_analysis_service, "_groq_client", None)
+    if groq_client is None:
+        logger.warning("No groq client for auto JD match")
+        return
+
+    v2_service = CVAnalysisServiceV2(groq_client)
+    result = v2_service.analyze_by_jd_text_sync(structured_data, jd_text, "en")
+    result_dict = asdict(result)
+
+    db_config = {
+        "host": os.environ.get("DB_HOST", "localhost"),
+        "port": int(os.environ.get("DB_PORT", "5432")),
+        "dbname": os.environ.get("DB_NAME", "interview_platform"),
+        "user": os.environ.get("DB_USER", "interview"),
+        "password": os.environ.get("DB_PASSWORD", "interview_secret"),
+    }
+    conn = psycopg2.connect(**db_config)
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            """INSERT INTO cv_jd_match_results
+               (user_id, file_id, mode, match_result, language)
+               VALUES (%s, %s, %s, %s::jsonb, %s)
+               ON CONFLICT (file_id, user_id)
+               DO UPDATE SET match_result = EXCLUDED.match_result,
+                             mode = EXCLUDED.mode,
+                             language = EXCLUDED.language,
+                             created_at = NOW()""",
+            (user_id, file_id, "by_jd_text", json.dumps(result_dict), "en"),
+        )
+        # Patch stored analysis briefing so HR sees JD fit without re-paste.
+        score = int(result.overall_score.score)
+        cursor.execute(
+            """
+            UPDATE cv_analysis_results
+            SET analysis_data = jsonb_set(
+              jsonb_set(
+                COALESCE(analysis_data, '{}'::jsonb),
+                '{hr_briefing,fit_score}',
+                to_jsonb(%s::int),
+                true
+              ),
+              '{hr_briefing,recommendation_rationale}',
+              to_jsonb(%s::text),
+              true
+            )
+            WHERE file_id = %s AND user_id = %s
+            """,
+            (
+                score,
+                f"JD fit score {score}/100 from campaign job description.",
+                file_id,
+                user_id,
+            ),
+        )
+        # Prefer interview/advance/hold labels based on score when no critical risks.
+        if score >= 80:
+            cursor.execute(
+                """
+                UPDATE cv_analysis_results
+                SET analysis_data = jsonb_set(
+                  analysis_data,
+                  '{hr_briefing,hire_recommendation}',
+                  '"advance"'::jsonb,
+                  true
+                )
+                WHERE file_id = %s AND user_id = %s
+                  AND COALESCE(analysis_data->'hr_briefing'->>'hire_recommendation', '')
+                      NOT IN ('reject', 'hold')
+                """,
+                (file_id, user_id),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+    if kafka_producer:
+        kafka_producer.publish(
+            topic="cv.jd_match.completed",
+            payload={
+                "userId": user_id,
+                "fileId": file_id,
+                "mode": "by_jd_text",
+                "overallMatchScore": result.overall_score.score,
+                "skillsMatchScore": result.skills_score.score,
+                "levelMatch": result.level_match.is_match,
+                "detectedLevel": result.level_match.detected_level,
+                "source": "campaign_auto",
+            },
+            key=file_id,
+        )
+
+    logger.info(
+        f"Auto campaign JD match done: fileId={file_id}, score={result.overall_score.score}"
+    )
+
 
 def handle_jd_match_requested(
     payload: dict[str, Any],

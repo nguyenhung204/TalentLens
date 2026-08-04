@@ -137,6 +137,7 @@ func (a *InterviewActivities) GenerateQuestion(ctx context.Context, input Genera
 	// Always soft-hydrate from Postgres so HR-prescribed campaign/invite
 	// questions are used even when JD/CV text was already supplied.
 	hydrated, herr := HydrateSessionContext(ctx, input.JDID, input.CVID, input.SessionID, input.QuestionIndex)
+	hrPrescribed := false
 	if herr == nil && hydrated != nil {
 		if req.JobDescriptionText == "" {
 			req.JobDescriptionText = hydrated.JobDescriptionText
@@ -147,15 +148,12 @@ func (a *InterviewActivities) GenerateQuestion(ctx context.Context, input Genera
 		if !input.IsGreeting && req.CvData == nil {
 			req.CvData = parseCVDataJSON(hydrated.CvDataJSON)
 		}
-		// HR-prescribed question: return directly without LLM generate (never for greeting)
+		// HR-prescribed: send text + rubric to AI for concept extract (no LLM).
 		if !input.IsGreeting && hydrated.QuestionText != "" {
-			span.SetStatus(codes.Ok, "hr-question-bank")
-			return &QuestionRecord{
-				QuestionID:      fmt.Sprintf("hr-q-%d", input.QuestionIndex),
-				QuestionText:    hydrated.QuestionText,
-				Topic:           hydrated.QuestionSource,
-				DifficultyLevel: "medium",
-			}, nil
+			hrPrescribed = true
+			req.PrescribedQuestionText = hydrated.QuestionText
+			req.ExpectedAnswer = hydrated.ExpectedAnswer
+			req.QuestionSource = hydrated.QuestionSource
 		}
 	}
 
@@ -167,22 +165,43 @@ func (a *InterviewActivities) GenerateQuestion(ctx context.Context, input Genera
 		return a.aiClient.GenerateQuestion(callCtx, req)
 	})
 	if err != nil {
+		// HR bank must not depend on AI availability — return prescribed text.
+		if hrPrescribed && hydrated != nil && hydrated.QuestionText != "" {
+			span.RecordError(err)
+			span.SetStatus(codes.Ok, "hr-question-bank-local-fallback")
+			return &QuestionRecord{
+				QuestionID:       fmt.Sprintf("hr-q-%d", input.QuestionIndex),
+				QuestionText:     hydrated.QuestionText,
+				Topic:            "hr_prescribed",
+				DifficultyLevel:  "medium",
+				ExpectedConcepts: nil,
+			}, nil
+		}
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "GenerateQuestion failed after retries")
 		return nil, fmt.Errorf("GenerateQuestion failed: %w", err)
 	}
 
+	questionID := resp.GetQuestionId()
+	if hrPrescribed {
+		questionID = fmt.Sprintf("hr-q-%d", input.QuestionIndex)
+		span.SetStatus(codes.Ok, "hr-question-bank")
+	} else {
+		span.SetStatus(codes.Ok, "")
+	}
+
 	span.SetAttributes(
-		attribute.String("question.generated_id", resp.GetQuestionId()),
+		attribute.String("question.generated_id", questionID),
 		attribute.String("question.topic", resp.GetTopic()),
+		attribute.Int("question.expected_concepts", len(resp.GetExpectedConcepts())),
 	)
-	span.SetStatus(codes.Ok, "")
 
 	return &QuestionRecord{
-		QuestionID:      resp.GetQuestionId(),
-		QuestionText:    resp.GetQuestionText(),
-		Topic:           resp.GetTopic(),
-		DifficultyLevel: resp.GetDifficultyLevel(),
+		QuestionID:       questionID,
+		QuestionText:     resp.GetQuestionText(),
+		Topic:            resp.GetTopic(),
+		DifficultyLevel:  resp.GetDifficultyLevel(),
+		ExpectedConcepts: append([]string(nil), resp.GetExpectedConcepts()...),
 	}, nil
 }
 
@@ -229,16 +248,17 @@ func (a *InterviewActivities) RouteNextTurn(ctx context.Context, input RouteNext
 	}
 
 	req := &pb.RouteNextTurnRequest{
-		SessionId:                 input.SessionID,
-		LanguagePreference:        input.LanguagePreference,
-		CurrentQuestionText:       input.CurrentQuestionText,
-		AnswerText:                input.AnswerText,
-		ConversationHistory:       history,
-		JobDescriptionText:        jdText,
-		CvSummary:                 cvSummary,
-		EncourageCount:            int32(input.EncourageCount),
-		ClarifyCount:              int32(input.ClarifyCount),
-		ConsecutiveRedirectCount:  int32(input.ConsecutiveRedirects),
+		SessionId:                input.SessionID,
+		LanguagePreference:       input.LanguagePreference,
+		CurrentQuestionText:      input.CurrentQuestionText,
+		AnswerText:               input.AnswerText,
+		ConversationHistory:      history,
+		JobDescriptionText:       jdText,
+		CvSummary:                cvSummary,
+		EncourageCount:           int32(input.EncourageCount),
+		ClarifyCount:             int32(input.ClarifyCount),
+		ConsecutiveRedirectCount: int32(input.ConsecutiveRedirects),
+		ExpectedConcepts:         append([]string(nil), input.ExpectedConcepts...),
 	}
 
 	// Soft short-circuit: second consecutive off-topic → boundary + next
@@ -323,24 +343,24 @@ func (a *InterviewActivities) EvaluateAnswer(ctx context.Context, input Evaluate
 		Competencies:       input.Competencies,
 	}
 
-	if req.JobDescriptionText == "" {
-		hydrated, herr := HydrateSessionContext(ctx, input.JDID, "", input.SessionID, 0)
-		if herr == nil && hydrated != nil {
+	// Always soft-hydrate: fill JD/competencies when missing, and resolve the
+	// campaign/invite expected answer for this QuestionIndex (not bank samples).
+	hydrated, herr := HydrateSessionContext(ctx, input.JDID, "", input.SessionID, input.QuestionIndex)
+	if herr == nil && hydrated != nil {
+		if req.JobDescriptionText == "" {
 			req.JobDescriptionText = hydrated.JobDescriptionText
-			if len(req.Competencies) == 0 {
-				req.Competencies = hydrated.Competencies
-			}
-			if input.ExpectedAnswer == "" && hydrated.ExpectedAnswer != "" {
-				// Fold expected answer into JD context for semantic eval
-				req.JobDescriptionText = req.JobDescriptionText +
-					"\n\nExpected answer / rubric:\n" + hydrated.ExpectedAnswer
-			}
+		}
+		if len(req.Competencies) == 0 {
+			req.Competencies = hydrated.Competencies
+		}
+		if strings.TrimSpace(input.ExpectedAnswer) == "" {
+			input.ExpectedAnswer = hydrated.ExpectedAnswer
 		}
 	}
-	if input.ExpectedAnswer != "" {
-		req.JobDescriptionText = req.JobDescriptionText +
-			"\n\nExpected answer / rubric:\n" + input.ExpectedAnswer
-	}
+	req.JobDescriptionText = AppendExpectedAnswerRubric(
+		req.JobDescriptionText,
+		input.ExpectedAnswer,
+	)
 
 	// Attach language preference metadata to gRPC context
 	md := buildBilingualMetadata(input.LanguagePreference, "", false, nil)

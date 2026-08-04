@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, waitFor } from '@testing-library/react';
 import React from 'react';
-import type { CvAnalysisResult } from '@/types/cv-analysis';
 
 const mockBack = vi.fn();
 vi.mock('next/navigation', () => ({
@@ -20,76 +19,89 @@ vi.mock('@phosphor-icons/react', () => {
     Target: icon,
     Warning: icon,
     XCircle: icon,
+    Quotes: icon,
+    MagnifyingGlass: icon,
+    ArrowSquareOut: icon,
+    FileText: icon,
+    FilePdf: icon,
   };
 });
 
-vi.mock('@/components/jd-match-panel', () => ({
-  JdMatchPanel: ({ fileId }: { fileId: string }) => (
-    <div data-testid="jd-match-panel">{fileId}</div>
+vi.mock('@/components/cv-side-preview', () => ({
+  CvSidePreview: ({ fileId }: { fileId: string }) => (
+    <div data-testid="cv-side-preview">{fileId}</div>
   ),
 }));
 
-const mockFetchAnalysis = vi.fn();
-let mockState: {
-  analysisResult: CvAnalysisResult | null;
+const matchAgainstCampaign = vi.fn(async () => undefined);
+const fetchMatchResult = vi.fn(async () => undefined);
+const clearMatch = vi.fn();
+
+let matchState: {
+  matchResult: null | {
+    summary_verdict: string;
+    skill_details: [];
+    top_strengths: string[];
+    critical_gaps: string[];
+    improvements: [];
+    level_match: {
+      expected_level: string;
+      detected_level: string;
+      is_match: boolean;
+      level_gap: string;
+      explanation: string;
+      evidence_points: string[];
+      years_detected: number;
+    };
+    overall_score: { score: number; reasoning: string; factors: string[]; deductions: string[] };
+    skills_score: { score: number; reasoning: string; factors: string[]; deductions: string[] };
+    experience_score: { score: number; reasoning: string; factors: string[]; deductions: string[] };
+    keyword_score: { score: number; reasoning: string; factors: string[]; deductions: string[] };
+    scoring_weights: Record<string, number>;
+    scoring_methodology: string;
+    ats_keywords_to_add: string[];
+    skill_frequencies: [];
+    format_check: null;
+    section_presence: null;
+    tone_analysis: null;
+    content_issues: [];
+    radar_scores: null;
+  };
   isLoading: boolean;
   error: string | null;
 };
 
-vi.mock('@/stores/cv-analysis-store', () => ({
-  useCvAnalysisStore: () => ({
-    ...mockState,
-    fetchAnalysis: mockFetchAnalysis,
-  }),
+vi.mock('@/stores/jd-match-store', () => ({
+  useJdMatchStore: Object.assign(
+    (selector?: (s: typeof matchState & { matchAgainstCampaign: typeof matchAgainstCampaign }) => unknown) => {
+      const full = {
+        ...matchState,
+        matchAgainstCampaign,
+        fetchMatchResult,
+        clearMatch,
+        matchByJdText: vi.fn(),
+        mode: null,
+      };
+      return typeof selector === 'function' ? selector(full as never) : full;
+    },
+    {
+      getState: () => ({
+        ...matchState,
+        matchAgainstCampaign,
+        fetchMatchResult,
+        clearMatch,
+      }),
+    },
+  ),
+}));
+
+const apiFetch = vi.fn();
+vi.mock('@/lib/api-client', () => ({
+  apiFetch: (...args: unknown[]) => apiFetch(...args),
 }));
 
 import { I18nProvider } from '@/lib/i18n';
 import CvAnalysisPage from '@/app/(authenticated)/cv/[id]/analysis/page';
-
-function makeResult(): CvAnalysisResult {
-  return {
-    user_id: 'user-1',
-    file_id: '263513db-da7c-4e98-9f38-16b6b45c9377',
-    language: 'en',
-    analysis_confidence: 0.9,
-    skills_analysis: {
-      well_evidenced: [],
-      unsupported: [],
-      implicit: [],
-      experience_duration: null,
-    },
-    competency_profile: {
-      primary_domain: null,
-      secondary_domains: [],
-      insufficient_evidence: true,
-    },
-    evidence_support: [],
-    job_match_report: null,
-    missing_skills_analysis: null,
-    hr_briefing: {
-      hire_recommendation: 'interview',
-      recommendation_rationale: 'Probe ownership on key projects before advancing.',
-      fit_score: null,
-      seniority_fit: null,
-      experience_fit: null,
-      layout: null,
-      top_strengths: [],
-      risk_flags: [],
-      interview_probes: [
-        {
-          question: 'Walk through a recent production incident you owned.',
-          target_skill: 'ownership',
-          why: 'Validate depth',
-          difficulty: 'medium',
-        },
-      ],
-      jd_gaps: [],
-      jd_weaknesses: [],
-    },
-    analysis_duration_ms: 12000,
-    created_at: '2026-07-21T15:39:25Z',
-  };
-}
 
 function renderPage() {
   return render(
@@ -99,67 +111,114 @@ function renderPage() {
   );
 }
 
-class IntersectionObserverStub {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
-
 describe('CvAnalysisPage (/cv/[id]/analysis)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.stubGlobal('IntersectionObserver', IntersectionObserverStub);
-    mockState = { analysisResult: null, isLoading: false, error: null };
+    matchState = { matchResult: null, isLoading: false, error: null };
+    apiFetch.mockImplementation(async (path: string) => {
+      if (String(path).includes('campaign-context')) {
+        return {
+          ok: true,
+          json: async () => ({
+            has_jd: true,
+            campaign_id: 'camp-1',
+            campaign_title: 'Fullstack Engineering',
+            jd_text: 'We need NestJS and React experience.',
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
   });
 
   afterEach(() => {
     cleanup();
-    vi.unstubAllGlobals();
   });
 
-  it('fetches the analysis for the route CV id on mount', () => {
-    mockState = { analysisResult: makeResult(), isLoading: false, error: null };
+  it('loads campaign JD context and triggers match', async () => {
+    renderPage();
+    await waitFor(() => {
+      expect(apiFetch).toHaveBeenCalledWith(
+        expect.stringContaining('/cv/263513db-da7c-4e98-9f38-16b6b45c9377/campaign-context'),
+      );
+    });
+    await waitFor(() => {
+      expect(matchAgainstCampaign).toHaveBeenCalledWith(
+        '263513db-da7c-4e98-9f38-16b6b45c9377',
+        'en',
+      );
+    });
+  });
+
+  it('renders JD briefing workspace without hire scores when match is ready', async () => {
+    matchState = {
+      matchResult: {
+        summary_verdict:
+          'The CV covers NestJS APIs well against this JD. React evidence is present in projects. Kafka depth is thin and should be probed. Years look mid-level versus a senior ask.',
+        skill_details: [],
+        top_strengths: ['NestJS APIs on Zolo'],
+        critical_gaps: ['Kafka ownership unclear'],
+        improvements: [],
+        level_match: {
+          expected_level: 'Senior',
+          detected_level: 'Mid-level',
+          is_match: false,
+          level_gap: 'underqualified',
+          explanation: 'Tenure and ownership language read closer to mid-level.',
+          evidence_points: ['1.5 years listed'],
+          years_detected: 1.5,
+        },
+        overall_score: { score: 70, reasoning: '', factors: [], deductions: [] },
+        skills_score: { score: 70, reasoning: '', factors: [], deductions: [] },
+        experience_score: { score: 60, reasoning: '', factors: [], deductions: [] },
+        keyword_score: { score: 65, reasoning: '', factors: [], deductions: [] },
+        scoring_weights: {},
+        scoring_methodology: '',
+        ats_keywords_to_add: [],
+        skill_frequencies: [],
+        format_check: null,
+        section_presence: null,
+        tone_analysis: null,
+        content_issues: [],
+        radar_scores: null,
+      },
+      isLoading: false,
+      error: null,
+    };
+
     renderPage();
 
-    expect(mockFetchAnalysis).toHaveBeenCalledWith(
+    await waitFor(() => {
+      expect(screen.getByText('CV vs job description')).toBeInTheDocument();
+    });
+    expect(screen.getByText('Briefing summary')).toBeInTheDocument();
+    expect(screen.queryByText('Hiring decision')).not.toBeInTheDocument();
+    expect(screen.queryByText('CV layout')).not.toBeInTheDocument();
+    expect(screen.getByTestId('cv-side-preview')).toHaveTextContent(
       '263513db-da7c-4e98-9f38-16b6b45c9377',
-      expect.any(String),
     );
   });
 
-  it('renders HR briefing sections when a result is available', () => {
-    mockState = { analysisResult: makeResult(), isLoading: false, error: null };
+  it('prompts for JD when campaign has none', async () => {
+    apiFetch.mockImplementation(async (path: string) => {
+      if (String(path).includes('campaign-context')) {
+        return {
+          ok: true,
+          json: async () => ({
+            has_jd: false,
+            campaign_id: 'camp-1',
+            campaign_title: 'Fullstack Engineering',
+            jd_text: null,
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+
     renderPage();
 
-    expect(screen.getByText('CV analysis')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Hiring decision' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Compare to a JD' })).toBeInTheDocument();
-    expect(screen.queryByText('Document quality')).not.toBeInTheDocument();
-    expect(screen.queryByText('ATS Score Breakdown')).not.toBeInTheDocument();
-    expect(screen.getByTestId('jd-match-panel')).toHaveTextContent(
-      '263513db-da7c-4e98-9f38-16b6b45c9377',
-    );
-  });
-
-  it('shows the analyzing state while analysis is pending', () => {
-    mockState = {
-      analysisResult: null,
-      isLoading: false,
-      error: 'Analysis has not been performed for this CV document.',
-    };
-    renderPage();
-
-    expect(screen.getByText('Analyzing CV')).toBeInTheDocument();
-  });
-
-  it('shows an error message for other API failures', () => {
-    mockState = {
-      analysisResult: null,
-      isLoading: false,
-      error: 'CV document not found.',
-    };
-    renderPage();
-
-    expect(screen.getByRole('alert')).toHaveTextContent('CV document not found.');
+    await waitFor(() => {
+      expect(screen.getByText('Link a job description first')).toBeInTheDocument();
+    });
   });
 });

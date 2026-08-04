@@ -1,7 +1,4 @@
-"""Skill Normalizer — reads IT job roles from PostgreSQL job_roles table.
-
-Falls back to JSON file for skill synonyms if DB is unavailable.
-"""
+"""Skill Normalizer — load IT skill graph from PostgreSQL, JSON fallback."""
 
 from __future__ import annotations
 
@@ -22,8 +19,8 @@ _DEFAULT_DATA_FILE = _DATA_DIR / "it_skills.json"
 class SkillNormalizer:
     """Normalize raw skill strings to canonical IDs.
 
-    Primary source: PostgreSQL job_roles table (role detection + focus areas).
-    Skill synonyms: JSON data file (it_skills.json).
+    Primary source: PostgreSQL (skills, skill_synonyms, skill_relations, job_roles).
+    Fallback: JSON data file (it_skills.json) when DB is unavailable or empty.
     """
 
     def __init__(self) -> None:
@@ -34,19 +31,8 @@ class SkillNormalizer:
         if not self._loaded:
             self._load_from_json()
 
-    def _load_from_db(self) -> None:
-        """Load IT job role data from PostgreSQL job_roles table.
-
-        Loads only the job_roles table (role detection + focus areas).
-        Skill synonyms are loaded from the JSON fallback file separately.
-        """
-        try:
-            import psycopg2
-        except ImportError:
-            logger.warning("psycopg2 not installed, skipping DB job roles load")
-            return
-
-        db_config = {
+    def _db_config(self) -> dict:
+        return {
             "host": os.environ.get("DB_HOST", "localhost"),
             "port": int(os.environ.get("DB_PORT", "5432")),
             "dbname": os.environ.get("DB_NAME", "interview_platform"),
@@ -54,41 +40,129 @@ class SkillNormalizer:
             "password": os.environ.get("DB_PASSWORD", "interview_secret"),
         }
 
+    def _index_skill(self, skill: Skill) -> None:
+        self._graph.skills[skill.id] = skill
+        for synonym in skill.synonyms:
+            self._graph.synonym_index[synonym.lower()] = skill.id
+        self._graph.synonym_index[skill.name.lower()] = skill.id
+        self._graph.synonym_index[skill.id.lower()] = skill.id
+
+    def _register_job(self, job: Job) -> None:
+        self._graph.jobs[job.id] = job
+        if job.domain and job.domain not in self._domain_to_role:
+            self._domain_to_role[job.domain] = job.name
+
+    def _load_from_db(self) -> None:
+        """Load full skill graph from PostgreSQL when skills table is populated."""
         try:
-            conn = psycopg2.connect(**db_config)
+            import psycopg2
+        except ImportError:
+            logger.warning("psycopg2 not installed, skipping DB skill graph load")
+            return
+
+        try:
+            conn = psycopg2.connect(**self._db_config())
+        except Exception as e:
+            logger.warning("DB skill graph connect failed, using JSON fallback: %s", e)
+            return
+
+        try:
             cursor = conn.cursor()
+
+            # Require skills rows; empty table → treat as unavailable
+            cursor.execute(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM information_schema.tables
+                    WHERE table_schema = 'public' AND table_name = 'skills'
+                )
+                """
+            )
+            if not cursor.fetchone()[0]:
+                logger.info("skills table missing; using JSON fallback")
+                return
+
+            cursor.execute(
+                "SELECT id, name, domain, category FROM skills"
+            )
+            skill_rows = cursor.fetchall()
+            if not skill_rows:
+                logger.info("skills table empty; using JSON fallback")
+                return
+
+            skills: dict[str, Skill] = {}
+            for skill_id, name, domain, category in skill_rows:
+                skills[skill_id] = Skill(
+                    id=skill_id,
+                    name=name or skill_id,
+                    synonyms=[],
+                    domain=domain or "",
+                    parent_skills=[],
+                    child_skills=[],
+                    related_skills=[],
+                    category=category or "",
+                )
+
+            cursor.execute("SELECT skill_id, synonym FROM skill_synonyms")
+            for skill_id, synonym in cursor.fetchall():
+                skill = skills.get(skill_id)
+                if skill and synonym:
+                    skill.synonyms.append(synonym)
+
+            cursor.execute(
+                "SELECT skill_id, related_skill_id, relation_type FROM skill_relations"
+            )
+            for skill_id, related_id, rel_type in cursor.fetchall():
+                skill = skills.get(skill_id)
+                if not skill:
+                    continue
+                if rel_type == "parent":
+                    skill.parent_skills.append(related_id)
+                elif rel_type == "child":
+                    skill.child_skills.append(related_id)
+                elif rel_type == "related":
+                    skill.related_skills.append(related_id)
+
+            for skill in skills.values():
+                self._index_skill(skill)
 
             cursor.execute(
                 "SELECT role_id, name, domain, keywords, focus_areas, "
                 "required_skills, preferred_skills "
                 "FROM job_roles"
             )
-            job_rows = cursor.fetchall()
-            for row in job_rows:
+            for row in cursor.fetchall():
                 role_id, name, domain, keywords, focus_areas, req_skills, pref_skills = row
-                job = Job(
-                    id=role_id,
-                    name=name,
-                    domain=domain or "",
-                    keywords=keywords or [],
-                    focus_areas=focus_areas or "",
-                    required_skills=req_skills or [],
-                    preferred_skills=pref_skills or [],
+                self._register_job(
+                    Job(
+                        id=role_id,
+                        name=name,
+                        domain=domain or "",
+                        keywords=keywords or [],
+                        focus_areas=focus_areas or "",
+                        required_skills=req_skills or [],
+                        preferred_skills=pref_skills or [],
+                    )
                 )
-                self._graph.jobs[role_id] = job
-                if domain and domain not in self._domain_to_role:
-                    self._domain_to_role[domain] = name
 
-            conn.close()
-            logger.info(f"Job roles loaded from DB: {len(self._graph.jobs)} roles")
-
+            self._loaded = True
+            logger.info(
+                "Skill graph loaded from DB: %s skills, %s jobs",
+                len(self._graph.skills),
+                len(self._graph.jobs),
+            )
         except Exception as e:
-            logger.warning(f"DB job_roles load failed, proceeding with JSON only: {e}")
+            self._graph = SkillGraphData()
+            self._domain_to_role = {}
+            self._loaded = False
+            logger.warning("DB skill graph load failed, using JSON fallback: %s", e)
+        finally:
+            conn.close()
 
     def _load_from_json(self) -> None:
         """Fallback: load from JSON file."""
         if not _DEFAULT_DATA_FILE.exists():
-            logger.warning(f"JSON fallback file not found: {_DEFAULT_DATA_FILE}")
+            logger.warning("JSON fallback file not found: %s", _DEFAULT_DATA_FILE)
             return
 
         try:
@@ -106,43 +180,150 @@ class SkillNormalizer:
                     related_skills=skill_data.get("related_skills", []),
                     category=skill_data.get("category", ""),
                 )
-                self._graph.skills[skill_id] = skill
-                for synonym in skill.synonyms:
-                    self._graph.synonym_index[synonym.lower()] = skill_id
-                self._graph.synonym_index[skill.name.lower()] = skill_id
-                self._graph.synonym_index[skill_id.lower()] = skill_id
+                self._index_skill(skill)
 
-            # Load jobs from JSON
             for job_id, job_data in raw.get("jobs", {}).items():
-                job = Job(
-                    id=job_id,
-                    name=job_data.get("name", job_id),
-                    domain=job_data.get("domain", ""),
-                    keywords=job_data.get("keywords", []),
-                    focus_areas=job_data.get("focus_areas", ""),
-                    required_skills=job_data.get("required_skills", []),
-                    preferred_skills=job_data.get("preferred_skills", []),
+                self._register_job(
+                    Job(
+                        id=job_id,
+                        name=job_data.get("name", job_id),
+                        domain=job_data.get("domain", ""),
+                        keywords=job_data.get("keywords", []),
+                        focus_areas=job_data.get("focus_areas", ""),
+                        required_skills=job_data.get("required_skills", []),
+                        preferred_skills=job_data.get("preferred_skills", []),
+                    )
                 )
-                self._graph.jobs[job_id] = job
-                domain = job_data.get("domain", "")
-                if domain and domain not in self._domain_to_role:
-                    self._domain_to_role[domain] = job.name
 
             self._loaded = True
             logger.info(
-                f"Skill graph loaded from JSON fallback: {len(self._graph.skills)} skills, "
-                f"{len(self._graph.jobs)} jobs"
+                "Skill graph loaded from JSON fallback: %s skills, %s jobs",
+                len(self._graph.skills),
+                len(self._graph.jobs),
             )
         except Exception as e:
-            logger.error(f"Failed to load skill graph from JSON: {e}")
+            logger.error("Failed to load skill graph from JSON: %s", e)
 
     # === Public API ===
 
+    def search_terms(self, skill_name: str) -> list[str]:
+        """Return lowercase CV/JD search needles for a skill label.
+
+        Uses graph canonical id, display name, and synonyms only — never
+        related/parent/child skills (those are implication, not aliases).
+
+        Unknown skills (not in the graph) fall back to the literal label and a
+        punctuation-stripped compact form. No invented synonyms.
+        """
+        raw = (skill_name or "").strip()
+        if not raw:
+            return []
+
+        terms: list[str] = []
+        seen: set[str] = set()
+
+        def add(term: str) -> None:
+            t = (term or "").strip().lower()
+            if not t or t in seen:
+                return
+            seen.add(t)
+            terms.append(t)
+
+        skill_id = self.normalize(raw)
+        if skill_id:
+            skill = self._graph.skills.get(skill_id)
+            if skill:
+                add(skill.id)
+                add(skill.name)
+                for synonym in skill.synonyms:
+                    add(synonym)
+            else:
+                add(skill_id)
+            return terms
+
+        # Not in graph — literal + compact only (no invented synonyms).
+        add(raw)
+        compact = re.sub(r"[\s._-]+", "", raw.lower())
+        if compact != raw.lower():
+            add(compact)
+        # Parenthetical fragment alone (e.g. leftover after failed resolve).
+        for inner in re.findall(r"\(([^)]+)\)", raw.lower()):
+            add(inner.strip())
+            add(re.sub(r"[\s._-]+", "", inner))
+        return terms
+
     def normalize(self, raw_skill: str) -> str | None:
-        """Normalize a raw skill string to its canonical ID."""
+        """Normalize a raw skill string to its canonical ID.
+
+        Resolves noisy JD labels via, in order:
+        1. Exact synonym index hit
+        2. Parenthetical alias — ``Amazon Web Services (AWS)`` → ``aws``
+        3. Label with parentheses stripped
+        4. Compact form — ``Node JS`` → ``nodejs``
+        5. Longest whole-token synonym contained in the phrase —
+           ``Microservices architecture`` → ``microservices``
+        """
         if not raw_skill:
             return None
-        return self._graph.synonym_index.get(raw_skill.lower().strip())
+        key = raw_skill.lower().strip()
+        if not key:
+            return None
+
+        hit = self._graph.synonym_index.get(key)
+        if hit:
+            return hit
+
+        # Prefer explicit parenthetical aliases (often the short form HR writes).
+        for inner in re.findall(r"\(([^)]+)\)", key):
+            inner_key = inner.strip()
+            hit = self._graph.synonym_index.get(inner_key)
+            if hit:
+                return hit
+            compact_inner = re.sub(r"[\s._-]+", "", inner_key)
+            hit = self._graph.synonym_index.get(compact_inner)
+            if hit:
+                return hit
+
+        no_paren = re.sub(r"\([^)]*\)", " ", key)
+        no_paren = re.sub(r"\s+", " ", no_paren).strip(" -_,./")
+        if no_paren and no_paren != key:
+            hit = self._graph.synonym_index.get(no_paren)
+            if hit:
+                return hit
+            compact_np = re.sub(r"[\s._-]+", "", no_paren)
+            hit = self._graph.synonym_index.get(compact_np)
+            if hit:
+                return hit
+
+        compact = re.sub(r"[\s._-]+", "", key)
+        hit = self._graph.synonym_index.get(compact)
+        if hit:
+            return hit
+
+        return self._normalize_by_longest_synonym(no_paren or key)
+
+    def _normalize_by_longest_synonym(self, text: str) -> str | None:
+        """Map a phrase to the skill whose synonym is the longest whole-token hit."""
+        if not text:
+            return None
+        best_id: str | None = None
+        best_len = 0
+        for syn, skill_id in self._graph.synonym_index.items():
+            if not syn:
+                continue
+            # Skip ultra-short tokens unless they equal the whole phrase
+            # (avoids ``go`` / ``r`` / ``ai`` false hits inside longer words).
+            if len(syn) < 3 and syn != text:
+                continue
+            if not re.search(
+                rf"(?<![a-z0-9]){re.escape(syn)}(?![a-z0-9])",
+                text,
+            ):
+                continue
+            if len(syn) > best_len:
+                best_len = len(syn)
+                best_id = skill_id
+        return best_id
 
     def normalize_with_name(self, raw_skill: str) -> tuple[str | None, str | None]:
         """Normalize and return (canonical_id, display_name) tuple."""

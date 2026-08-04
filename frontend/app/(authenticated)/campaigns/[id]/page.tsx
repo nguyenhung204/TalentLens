@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useI18n } from '@/lib/i18n';
@@ -9,6 +9,10 @@ import { CvProfilePreview, type CvStructuredPreview } from '@/components/cv-prof
 import { RowActionsMenu } from '@/components/row-actions-menu';
 import { ImportStatusBadge } from '@/components/import-status-badge';
 import { showToast } from '@/components/toast-stack';
+import { QuestionBankBrowser } from '@/components/question-bank-browser';
+import { ExpectedAnswerField } from '@/components/expected-answer-field';
+import type { QuestionBankItem } from '@/lib/question-bank';
+import { answerForLanguage } from '@/lib/expected-answer';
 
 interface CampaignQuestion {
   id?: string;
@@ -20,6 +24,20 @@ interface CampaignQuestion {
   sort_order: number;
 }
 
+/** Stable snapshot for dirty detection (ignore row ids). */
+function questionsFingerprint(rows: CampaignQuestion[]): string {
+  return JSON.stringify(
+    rows.map((q, index) => ({
+      question_bank_item_id: q.question_bank_item_id ?? null,
+      question_text: q.question_text,
+      expected_answer: q.expected_answer,
+      language: q.language,
+      source: q.source,
+      sort_order: index,
+    })),
+  );
+}
+
 interface Campaign {
   id: string;
   title: string;
@@ -27,20 +45,6 @@ interface Campaign {
   language_preference: string;
   expires_at: string | null;
   screen_record_optional: boolean;
-}
-
-interface CampaignCandidate {
-  id: string;
-  candidate_id: string;
-  cv_document_id: string | null;
-  cv_filename: string | null;
-  status: string;
-  email: string;
-  full_name: string;
-  phone: string | null;
-  invite_token: string | null;
-  invite_status: string | null;
-  session_id: string | null;
 }
 
 interface ImportItem {
@@ -74,22 +78,9 @@ export default function CampaignDetailPage() {
   const { t } = useI18n();
 
   const [campaign, setCampaign] = useState<Campaign | null>(null);
-  const [candidates, setCandidates] = useState<CampaignCandidate[]>([]);
+  const [candidateCount, setCandidateCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
-  // Add-candidate form
-  const [email, setEmail] = useState('');
-  const [fullName, setFullName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [adding, setAdding] = useState(false);
-
-  // Direct CV PDF upload per candidate
-  const [uploadingCvFor, setUploadingCvFor] = useState<string | null>(null);
-
-  // Latest generated invite URLs keyed by candidate_id
-  const [inviteUrls, setInviteUrls] = useState<Record<string, string>>({});
-  const [copiedFor, setCopiedFor] = useState<string | null>(null);
 
   const [importItems, setImportItems] = useState<ImportItem[]>([]);
   const [batchId, setBatchId] = useState<string | null>(null);
@@ -100,19 +91,27 @@ export default function CampaignDetailPage() {
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [savingImportId, setSavingImportId] = useState<string | null>(null);
-  const [deletingCvFor, setDeletingCvFor] = useState<string | null>(null);
-  const [deletingCandidateId, setDeletingCandidateId] = useState<string | null>(
-    null,
-  );
   const [deletingCampaign, setDeletingCampaign] = useState(false);
   const [questions, setQuestions] = useState<CampaignQuestion[]>([]);
+  const [questionsBaseline, setQuestionsBaseline] = useState('');
   const [savingQuestions, setSavingQuestions] = useState(false);
   const [newQuestionText, setNewQuestionText] = useState('');
   const [newExpectedAnswer, setNewExpectedAnswer] = useState('');
   const [sentInviteCount, setSentInviteCount] = useState(0);
   const [showQuestionEditor, setShowQuestionEditor] = useState(false);
 
-  const loadAll = useCallback(async () => {
+  const questionsDirty = useMemo(
+    () =>
+      questionsBaseline !== '' &&
+      questionsFingerprint(questions) !== questionsBaseline,
+    [questions, questionsBaseline],
+  );
+  const questionsDirtyRef = useRef(false);
+  useEffect(() => {
+    questionsDirtyRef.current = questionsDirty;
+  }, [questionsDirty]);
+
+  const loadAll = useCallback(async (opts?: { forceQuestions?: boolean }) => {
     try {
       const [campaignRes, candidatesRes, importRes, questionsRes] =
         await Promise.all([
@@ -125,29 +124,34 @@ export default function CampaignDetailPage() {
       if (!candidatesRes.ok) throw new Error('Failed to load candidates');
       const campaignData = await campaignRes.json();
       setCampaign(campaignData);
-      const candidateRows: CampaignCandidate[] = await candidatesRes.json();
-      setCandidates(candidateRows);
+      const candidateRows: {
+        invite_token: string | null;
+      }[] = await candidatesRes.json();
+      setCandidateCount(candidateRows.length);
       setSentInviteCount(
         candidateRows.filter((c) => Boolean(c.invite_token)).length,
       );
       if (importRes.ok) setImportItems(await importRes.json());
       if (questionsRes.ok) {
         const rows = await questionsRes.json();
-        setQuestions(
-          (rows as CampaignQuestion[]).map((q, index) => ({
-            id: q.id,
-            question_bank_item_id: q.question_bank_item_id ?? null,
-            question_text: q.question_text,
-            expected_answer: q.expected_answer ?? '',
-            language: (q.language === 'vi' ? 'vi' : 'en') as 'en' | 'vi',
-            source: (q.source === 'cv_verify'
-              ? 'cv_verify'
-              : q.source === 'system'
-                ? 'system'
-                : 'hr') as 'hr' | 'system' | 'cv_verify',
-            sort_order: q.sort_order ?? index,
-          })),
-        );
+        const mapped = (rows as CampaignQuestion[]).map((q, index) => ({
+          id: q.id,
+          question_bank_item_id: q.question_bank_item_id ?? null,
+          question_text: q.question_text,
+          expected_answer: q.expected_answer ?? '',
+          language: (q.language === 'vi' ? 'vi' : 'en') as 'en' | 'vi',
+          source: (q.source === 'cv_verify'
+            ? 'cv_verify'
+            : q.source === 'system'
+              ? 'system'
+              : 'hr') as 'hr' | 'system' | 'cv_verify',
+          sort_order: q.sort_order ?? index,
+        }));
+        // Polling must not wipe in-progress HR edits.
+        if (opts?.forceQuestions || !questionsDirtyRef.current) {
+          setQuestions(mapped);
+          setQuestionsBaseline(questionsFingerprint(mapped));
+        }
       }
       setError(null);
     } catch (e) {
@@ -396,7 +400,7 @@ export default function CampaignDetailPage() {
         throw new Error(body.message || 'Failed to save questions');
       }
       showToast(t('campaigns.questionsSaved'), 'success');
-      await loadAll();
+      await loadAll({ forceQuestions: true });
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : 'Failed to save questions',
@@ -405,6 +409,17 @@ export default function CampaignDetailPage() {
     } finally {
       setSavingQuestions(false);
     }
+  }
+
+  function closeQuestionEditor() {
+    if (questionsDirty) {
+      // Discard local edits and restore last saved campaign_questions.
+      void loadAll({ forceQuestions: true }).finally(() => {
+        setShowQuestionEditor(false);
+      });
+      return;
+    }
+    setShowQuestionEditor(false);
   }
 
   function addCustomQuestion() {
@@ -426,6 +441,40 @@ export default function CampaignDetailPage() {
     setNewExpectedAnswer('');
   }
 
+  function toggleBankItem(item: QuestionBankItem) {
+    const language = (campaign?.language_preference === 'vi' ? 'vi' : 'en') as
+      | 'en'
+      | 'vi';
+    setQuestions((prev) => {
+      const exists = prev.some((q) => q.question_bank_item_id === item.id);
+      if (exists) {
+        return prev
+          .filter((q) => q.question_bank_item_id !== item.id)
+          .map((q, i) => ({ ...q, sort_order: i }));
+      }
+      const text =
+        language === 'vi'
+          ? item.question_text_vi || item.question_text_en
+          : item.question_text_en;
+      const answer = answerForLanguage(
+        language,
+        item.expected_answer_en,
+        item.expected_answer_vi,
+      );
+      return [
+        ...prev,
+        {
+          question_bank_item_id: item.id,
+          question_text: text,
+          expected_answer: answer,
+          language,
+          source: 'system' as const,
+          sort_order: prev.length,
+        },
+      ];
+    });
+  }
+
   function removeQuestion(index: number) {
     setQuestions((prev) =>
       prev.filter((_, i) => i !== index).map((q, i) => ({ ...q, sort_order: i })),
@@ -440,133 +489,6 @@ export default function CampaignDetailPage() {
       [next[index], next[target]] = [next[target], next[index]];
       return next.map((q, i) => ({ ...q, sort_order: i }));
     });
-  }
-
-  async function handleAddCandidate(e: React.FormEvent) {
-    e.preventDefault();
-    setAdding(true);
-    try {
-      const res = await apiFetch(`/campaigns/${id}/candidates`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email,
-          full_name: fullName,
-          phone: phone || undefined,
-        }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || 'Failed to add candidate');
-      }
-      setEmail('');
-      setFullName('');
-      setPhone('');
-      await loadAll();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to add candidate', 'error');
-    } finally {
-      setAdding(false);
-    }
-  }
-
-  async function handleUploadCv(candidateId: string, file: File) {
-    setUploadingCvFor(candidateId);
-    try {
-      const urlRes = await apiFetch(
-        `/campaigns/${id}/candidates/${candidateId}/cv/upload-url`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ filename: file.name, file_size: file.size }),
-        },
-      );
-      if (!urlRes.ok) {
-        const body = await urlRes.json().catch(() => ({}));
-        throw new Error(body.message || 'Failed to get upload URL');
-      }
-      const { upload_url, file_id } = await urlRes.json();
-
-      const putRes = await fetch(upload_url, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/pdf' },
-        body: file,
-      });
-      if (!putRes.ok) throw new Error(`CV upload failed (${putRes.status})`);
-
-      const confirmRes = await apiFetch(
-        `/campaigns/${id}/candidates/${candidateId}/cv/confirm`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            file_id,
-            file_size: file.size,
-            original_filename: file.name,
-          }),
-        },
-      );
-      if (!confirmRes.ok) {
-        const body = await confirmRes.json().catch(() => ({}));
-        throw new Error(body.message || 'Failed to confirm CV upload');
-      }
-      await loadAll();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'CV upload failed', 'error');
-    } finally {
-      setUploadingCvFor(null);
-    }
-  }
-
-  async function handleDeleteCv(candidate: CampaignCandidate) {
-    if (!window.confirm(`Delete ${candidate.cv_filename ?? 'this CV'}?`)) return;
-    setDeletingCvFor(candidate.candidate_id);
-    try {
-      const res = await apiFetch(
-        `/campaigns/${id}/candidates/${candidate.candidate_id}/cv`,
-        { method: 'DELETE' },
-      );
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || 'Failed to delete CV');
-      }
-      await loadAll();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to delete CV', 'error');
-    } finally {
-      setDeletingCvFor(null);
-    }
-  }
-
-  async function handleRemoveCandidate(candidate: CampaignCandidate) {
-    if (!window.confirm(t('campaigns.removeCandidateConfirm'))) return;
-    setDeletingCandidateId(candidate.candidate_id);
-    try {
-      const res = await apiFetch(
-        `/campaigns/${id}/candidates/${candidate.candidate_id}`,
-        { method: 'DELETE' },
-      );
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        const message = Array.isArray(body.message)
-          ? body.message.join(', ')
-          : body.message;
-        throw new Error(message || 'Failed to remove candidate');
-      }
-      setInviteUrls((prev) => {
-        const next = { ...prev };
-        delete next[candidate.candidate_id];
-        return next;
-      });
-      await loadAll();
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Failed to remove candidate',
-        'error',
-      );
-    } finally {
-      setDeletingCandidateId(null);
-    }
   }
 
   async function handleDeleteCampaign() {
@@ -591,40 +513,9 @@ export default function CampaignDetailPage() {
     }
   }
 
-  async function handleGenerateInvite(candidateId: string) {
-    const res = await apiFetch('/invites', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        campaign_id: id,
-        candidate_id: candidateId,
-        expires_at: campaign?.expires_at ?? undefined,
-      }),
-    });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      showToast(body.message || 'Failed to generate invite', 'error');
-      return;
-    }
-    const invite = await res.json();
-    const fullUrl = `${window.location.origin}${invite.invite_url}`;
-    setInviteUrls((prev) => ({ ...prev, [candidateId]: fullUrl }));
-    await loadAll();
-  }
-
-  async function copyInviteUrl(candidateId: string, url: string) {
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopiedFor(candidateId);
-      setTimeout(() => setCopiedFor(null), 2000);
-    } catch {
-      showToast('Could not copy — copy the link manually.', 'warning');
-    }
-  }
-
   if (loading) {
     return (
-      <div className="mx-auto max-w-5xl space-y-4">
+      <div className="space-y-4">
         <div className="h-16 animate-pulse rounded-lg bg-foreground/5" />
         <div className="h-48 animate-pulse rounded-lg bg-foreground/5" />
       </div>
@@ -633,7 +524,7 @@ export default function CampaignDetailPage() {
 
   if (!campaign) {
     return (
-      <div className="mx-auto max-w-5xl">
+      <div>
         <p className="text-sm text-destructive">{error ?? t('common.notFound')}</p>
         <Link href="/campaigns" className="mt-2 inline-block text-sm text-accent hover:underline">
           {t('common.back')}
@@ -643,7 +534,7 @@ export default function CampaignDetailPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div className="space-y-6">
       {/* Header */}
       <div className="flex items-start justify-between gap-4">
         <div>
@@ -718,11 +609,32 @@ export default function CampaignDetailPage() {
           </div>
 
           {!showQuestionEditor ? (
-            <div className="space-y-3">
+            <div className="space-y-4">
               {questions.length === 0 ? (
                 <p className="text-sm text-muted">{t('campaigns.wizardNeedQuestion')}</p>
               ) : (
-                <p className="text-sm text-muted">{t('campaigns.questionsEditHint')}</p>
+                <ol className="space-y-3">
+                  {questions.map((q, index) => (
+                    <li
+                      key={`${q.id ?? 'ro'}-${index}`}
+                      className="rounded-md border border-border-subtle p-3 space-y-2"
+                    >
+                      <p className="text-sm leading-snug">
+                        <span className="mr-1.5 text-xs text-muted">
+                          {index + 1}.
+                        </span>
+                        {q.question_text}
+                      </p>
+                      <ExpectedAnswerField
+                        readOnly
+                        compact
+                        value={q.expected_answer}
+                        label={t('campaigns.expectedAnswerCampaign')}
+                        hint={t('campaigns.expectedAnswerCampaignHint')}
+                      />
+                    </li>
+                  ))}
+                </ol>
               )}
               <button
                 type="button"
@@ -734,10 +646,19 @@ export default function CampaignDetailPage() {
             </div>
           ) : (
             <>
-              <div className="flex justify-end">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p
+                  className={`text-xs font-medium ${
+                    questionsDirty ? 'text-warning' : 'text-muted'
+                  }`}
+                >
+                  {questionsDirty
+                    ? t('campaigns.questionsUnsaved')
+                    : t('campaigns.questionsSavedStatus')}
+                </p>
                 <button
                   type="button"
-                  onClick={() => setShowQuestionEditor(false)}
+                  onClick={closeQuestionEditor}
                   className="btn btn-secondary btn-sm"
                 >
                   {t('common.close')}
@@ -758,34 +679,36 @@ export default function CampaignDetailPage() {
                           {index + 1}.
                         </span>
                         <div className="min-w-0 flex-1 space-y-2">
-                          <textarea
-                            className="field-control min-h-[4.5rem]"
-                            value={q.question_text}
-                            onChange={(e) =>
-                              setQuestions((prev) =>
-                                prev.map((row, i) =>
-                                  i === index
-                                    ? { ...row, question_text: e.target.value }
-                                    : row,
-                                ),
-                              )
-                            }
-                            aria-label={`Question ${index + 1}`}
-                          />
-                          <input
-                            className="field-control"
+                          <div>
+                            <p
+                              className="text-sm leading-snug whitespace-pre-wrap"
+                              aria-label={`Question ${index + 1}`}
+                            >
+                              {q.question_text}
+                            </p>
+                            {q.question_bank_item_id ? (
+                              <p className="mt-0.5 text-[11px] leading-snug text-muted">
+                                {t('campaigns.questionTextReadonly')}
+                              </p>
+                            ) : null}
+                          </div>
+                          <ExpectedAnswerField
                             value={q.expected_answer}
-                            onChange={(e) =>
+                            onChange={(value) =>
                               setQuestions((prev) =>
                                 prev.map((row, i) =>
                                   i === index
-                                    ? { ...row, expected_answer: e.target.value }
+                                    ? { ...row, expected_answer: value }
                                     : row,
                                 ),
                               )
                             }
-                            placeholder={t('campaigns.wizardCustomAnswerEn')}
-                            aria-label={`Expected answer ${index + 1}`}
+                            label={t('campaigns.expectedAnswerCampaign')}
+                            hint={t('campaigns.expectedAnswerCampaignHint')}
+                            placeholder={t(
+                              'campaigns.expectedAnswerPlaceholder',
+                            )}
+                            ariaLabel={`${t('campaigns.expectedAnswerCampaign')} ${index + 1}`}
                           />
                         </div>
                         <div className="flex shrink-0 flex-col gap-1">
@@ -819,6 +742,32 @@ export default function CampaignDetailPage() {
                 </ol>
               )}
 
+              <div className="rounded-md border border-border-subtle p-3 space-y-2">
+                <div>
+                  <h3 className="text-sm font-medium">
+                    {t('campaigns.wizardBrowseBank')}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-muted">
+                    {t('campaigns.wizardBrowseHint')}
+                  </p>
+                </div>
+                <QuestionBankBrowser
+                  language={
+                    campaign?.language_preference === 'vi' ? 'vi' : 'en'
+                  }
+                  selectedIds={
+                    new Set(
+                      questions
+                        .map((q) => q.question_bank_item_id)
+                        .filter((qid): qid is string => Boolean(qid)),
+                    )
+                  }
+                  onToggle={toggleBankItem}
+                  maxHeightClassName="max-h-64"
+                  pageSize={20}
+                />
+              </div>
+
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <input
                   className="field-control"
@@ -841,14 +790,30 @@ export default function CampaignDetailPage() {
                 >
                   {t('campaigns.wizardAddCustom')}
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={savingQuestions}
-                  onClick={() => void handleSaveQuestions()}
-                >
-                  {savingQuestions ? t('common.loading') : t('campaigns.saveQuestions')}
-                </button>
+              </div>
+
+              <div className="sticky bottom-3 z-10 -mx-1 mt-2 rounded-lg border border-border bg-surface/95 px-3 py-2.5 shadow-md backdrop-blur supports-[backdrop-filter]:bg-surface/90">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p
+                    className={`text-xs font-medium ${
+                      questionsDirty ? 'text-warning' : 'text-muted'
+                    }`}
+                  >
+                    {questionsDirty
+                      ? t('campaigns.questionsUnsaved')
+                      : t('campaigns.questionsSavedStatus')}
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={savingQuestions || !questionsDirty}
+                    onClick={() => void handleSaveQuestions()}
+                  >
+                    {savingQuestions
+                      ? t('common.loading')
+                      : t('campaigns.saveQuestions')}
+                  </button>
+                </div>
               </div>
             </>
           )}
@@ -994,217 +959,29 @@ export default function CampaignDetailPage() {
         </section>
       )}
 
-      {/* Manual add (secondary) */}
-      <form
-        onSubmit={handleAddCandidate}
-        className="rounded-lg border border-border bg-surface p-5"
-      >
-        <h2 className="text-sm font-medium uppercase tracking-wide text-muted">
-          {t('campaigns.manualAdd')}
-        </h2>
-        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            placeholder="Email"
-            aria-label="Candidate email"
-            className="field-control"
-          />
-          <input
-            type="text"
-            value={fullName}
-            onChange={(e) => setFullName(e.target.value)}
-            required
-            placeholder="Full name"
-            aria-label="Candidate full name"
-            className="field-control"
-          />
-          <input
-            type="tel"
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            placeholder="Phone (optional)"
-            aria-label="Candidate phone"
-            className="field-control"
-          />
-        </div>
-        <button
-          type="submit"
-          disabled={adding}
-          className="btn btn-primary mt-3"
-        >
-          {adding ? t('common.loading') : t('campaigns.addCandidate')}
-        </button>
-      </form>
-
-      {/* Candidates table */}
-      <div>
-        <h2 className="mb-2 text-sm font-medium uppercase tracking-wide text-muted">
-          {t('campaigns.candidates')} ({candidates.length})
-        </h2>
-        {candidates.length === 0 ? (
-          <p className="rounded-lg border border-border bg-surface p-5 text-sm text-muted">
-            No candidates yet. Add one above, then generate an invite link.
+      {/* Candidates — managed on the dedicated Candidates screen */}
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-5">
+        <div>
+          <h2 className="text-sm font-medium uppercase tracking-wide text-muted">
+            {t('campaigns.candidates')}
+          </h2>
+          <p className="mt-1 text-sm text-foreground">
+            {t('campaigns.candidatesSummary').replace(
+              '{count}',
+              String(candidateCount),
+            )}
           </p>
-        ) : (
-          <div className="overflow-x-auto rounded-lg border border-border">
-            <table className="w-full min-w-[56rem] text-sm">
-              <thead className="bg-surface-raised text-xs uppercase tracking-wide text-muted">
-                <tr>
-                  <th className="px-4 py-3 text-left">Candidate</th>
-                  <th className="px-4 py-3 text-left">Status</th>
-                  <th className="px-4 py-3 text-left">CV</th>
-                  <th className="px-4 py-3 text-left">Invite</th>
-                  <th className="px-4 py-3 text-left">Review</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {candidates.map((c) => (
-                  <tr
-                    key={c.id}
-                    className="border-t border-border-subtle align-middle hover:bg-surface-raised/50"
-                  >
-                    <td className="px-4 py-3">
-                      <div className="font-medium text-foreground">
-                        {c.full_name}
-                      </div>
-                      <div className="text-xs text-muted">{c.email}</div>
-                      {c.phone && (
-                        <div className="text-xs text-muted">{c.phone}</div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`rounded-full border px-2 py-0.5 text-xs font-medium capitalize ${statusBadgeClass(c.status)}`}
-                      >
-                        {c.status.replace('_', ' ')}
-                      </span>
-                    </td>
-                    <td className="max-w-[10rem] px-4 py-3">
-                      {c.cv_document_id ? (
-                        <div className="flex min-w-0 items-center gap-1">
-                          <Link
-                            href={`/cv/${c.cv_document_id}/analysis`}
-                            className="min-w-0 truncate text-xs text-accent hover:underline"
-                            title={c.cv_filename ?? 'CV.pdf'}
-                          >
-                            {c.cv_filename ?? 'CV.pdf'}
-                          </Link>
-                          <RowActionsMenu
-                            ariaLabel={t('common.moreActions')}
-                            actions={[
-                              {
-                                label:
-                                  deletingCvFor === c.candidate_id
-                                    ? t('common.deleting')
-                                    : t('common.delete'),
-                                destructive: true,
-                                disabled: deletingCvFor === c.candidate_id,
-                                onSelect: () => void handleDeleteCv(c),
-                              },
-                            ]}
-                          />
-                        </div>
-                      ) : uploadingCvFor === c.candidate_id ? (
-                        <span className="text-xs text-muted">
-                          {t('campaigns.cvUploading')}
-                        </span>
-                      ) : (
-                        <label className="cursor-pointer text-xs text-accent hover:underline">
-                          {t('campaigns.cvUpload')}
-                          <input
-                            type="file"
-                            accept="application/pdf,.pdf"
-                            className="sr-only"
-                            aria-label={`Upload CV for ${c.full_name}`}
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              e.target.value = '';
-                              if (file) void handleUploadCv(c.candidate_id, file);
-                            }}
-                          />
-                        </label>
-                      )}
-                    </td>
-                    <td className="px-4 py-3">
-                      {inviteUrls[c.candidate_id] || c.invite_token ? (
-                        <div className="flex flex-col items-start gap-1.5">
-                          {c.invite_status && !inviteUrls[c.candidate_id] && (
-                            <span className="text-xs capitalize text-muted">
-                              {c.invite_status.toLowerCase().replace('_', ' ')}
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              copyInviteUrl(
-                                c.candidate_id,
-                                inviteUrls[c.candidate_id] ??
-                                  `${window.location.origin}/i/${c.invite_token}`,
-                              )
-                            }
-                            className="btn btn-secondary btn-sm"
-                          >
-                            {copiedFor === c.candidate_id
-                              ? 'Copied'
-                              : t('campaigns.copyLinkShort')}
-                          </button>
-                        </div>
-                      ) : campaign.status === 'published' ? (
-                        <button
-                          type="button"
-                          onClick={() => handleGenerateInvite(c.candidate_id)}
-                          className="btn btn-secondary btn-sm"
-                        >
-                          {t('campaigns.generateInvite')}
-                        </button>
-                      ) : (
-                        <span className="text-xs text-muted">
-                          Publish campaign first
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3">
-                      {c.session_id ? (
-                        <Link
-                          href={`/campaigns/${id}/candidates/${c.candidate_id}/review`}
-                          className="text-xs font-medium text-accent hover:underline"
-                        >
-                          {t('review.title')}
-                        </Link>
-                      ) : (
-                        <span className="text-xs text-muted">—</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <RowActionsMenu
-                        ariaLabel={t('common.moreActions')}
-                        actions={[
-                          {
-                            label:
-                              deletingCandidateId === c.candidate_id
-                                ? t('common.deleting')
-                                : t('campaigns.removeCandidate'),
-                            destructive: true,
-                            disabled:
-                              deletingCandidateId === c.candidate_id ||
-                              c.status === 'in_progress' ||
-                              c.invite_status === 'IN_PROGRESS',
-                            onSelect: () => void handleRemoveCandidate(c),
-                          },
-                        ]}
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+          <p className="mt-1 text-xs text-muted">
+            {t('campaigns.candidatesManageHint')}
+          </p>
+        </div>
+        <Link
+          href={`/candidates?campaign=${id}`}
+          className="btn btn-primary shrink-0"
+        >
+          {t('campaigns.openCandidates')}
+        </Link>
+      </section>
     </div>
   );
 }

@@ -2,13 +2,18 @@ import { create } from 'zustand';
 import { apiFetch } from '@/lib/api-client';
 import type { JdMatchResult, JdMatchMode } from '@/types/jd-match';
 
+function langQuery(lang?: string): string {
+  return lang ? `?lang=${encodeURIComponent(lang)}` : '';
+}
+
 export interface JdMatchStore {
   matchResult: JdMatchResult | null;
   isLoading: boolean;
   error: string | null;
   mode: JdMatchMode | null;
 
-  matchByJdText: (fileId: string, jdText: string) => Promise<void>;
+  matchByJdText: (fileId: string, jdText: string, lang?: string) => Promise<void>;
+  matchAgainstCampaign: (fileId: string, lang?: string) => Promise<void>;
   fetchMatchResult: (fileId: string) => Promise<void>;
   clearMatch: () => void;
 }
@@ -19,10 +24,10 @@ export const useJdMatchStore = create<JdMatchStore>((set) => ({
   error: null,
   mode: null,
 
-  matchByJdText: async (fileId: string, jdText: string) => {
+  matchByJdText: async (fileId: string, jdText: string, lang?: string) => {
     set({ isLoading: true, error: null, mode: 'by_jd_text' });
     try {
-      const response = await apiFetch(`/cv/${fileId}/match/by-jd`, {
+      const response = await apiFetch(`/cv/${fileId}/match/by-jd${langQuery(lang)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ jdText }),
@@ -30,13 +35,39 @@ export const useJdMatchStore = create<JdMatchStore>((set) => ({
 
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
-        throw new Error(body.message || `Failed to trigger match (${response.status})`);
+        throw new Error(
+          body.message || `Failed to trigger match (${response.status})`,
+        );
       }
 
-      set({ isLoading: true });
       await pollForResult(fileId, set);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Match analysis failed';
+      const message =
+        error instanceof Error ? error.message : 'Match analysis failed';
+      set({ error: message, isLoading: false });
+    }
+  },
+
+  matchAgainstCampaign: async (fileId: string, lang?: string) => {
+    set({ isLoading: true, error: null, mode: 'by_jd_text' });
+    try {
+      const response = await apiFetch(
+        `/cv/${fileId}/match/campaign${langQuery(lang)}`,
+        { method: 'POST' },
+      );
+
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(
+          body.message ||
+            `Failed to trigger campaign JD match (${response.status})`,
+        );
+      }
+
+      await pollForResult(fileId, set);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Match analysis failed';
       set({ error: message, isLoading: false });
     }
   },
@@ -47,7 +78,9 @@ export const useJdMatchStore = create<JdMatchStore>((set) => ({
       const response = await apiFetch(`/cv/${fileId}/match`);
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
-        throw new Error(body.message || `Failed to fetch match result (${response.status})`);
+        throw new Error(
+          body.message || `Failed to fetch match result (${response.status})`,
+        );
       }
       const data = await response.json();
       if (data.message && !data.overall_score) {
@@ -56,7 +89,8 @@ export const useJdMatchStore = create<JdMatchStore>((set) => ({
         set({ matchResult: data as JdMatchResult, isLoading: false });
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to load match result';
+      const message =
+        error instanceof Error ? error.message : 'Failed to load match result';
       set({ error: message, isLoading: false });
     }
   },

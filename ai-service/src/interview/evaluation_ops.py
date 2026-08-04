@@ -36,6 +36,10 @@ Your evaluation should:
 - Be fair and constructive
 - Consider relevance to the job description and required competencies
 - Provide actionable feedback
+- When Job Description Context contains a section starting with
+  "Expected answer / rubric:", treat that as the **campaign-specific** desired
+  answer for scoring `expected_answer_fit` and semantic_match. Prefer that
+  rubric over generic JD wording or any implied system-bank sample.
 
 Return ONLY valid JSON. No other text or markdown formatting."""
 
@@ -45,7 +49,8 @@ Question: {question_text}
 
 Candidate's Answer: {answer_text}
 
-Job Description Context: {job_description}
+Job Description Context (may include a campaign "Expected answer / rubric" section — score fit against that when present):
+{job_description}
 
 Relevant Competencies: {competencies}"""
 

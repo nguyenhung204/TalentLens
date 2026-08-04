@@ -50,9 +50,13 @@ class CVAnalysisServiceV2:
     def __init__(self, groq_client: GroqLLMClient) -> None:
         self._groq_client = groq_client
         self._knowledge_store = _load_knowledge_store()
+        from .skill_graph import SkillNormalizer
+
+        self._skill_normalizer = SkillNormalizer()
         self._jd_match_analyzer = JDMatchAnalyzerService(
             groq_client=groq_client,
             knowledge_store=self._knowledge_store,
+            skill_lookup=self._skill_normalizer,
         )
 
     def analyze_sync(

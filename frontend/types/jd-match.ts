@@ -12,7 +12,7 @@ export interface ScoreExplanation {
 
 export interface SkillEvidence {
   skill_name: string;
-  status: 'matched' | 'missing_critical' | 'missing_nice_to_have';
+  status: 'matched' | 'thin' | 'missing_critical' | 'missing_nice_to_have';
   evidence: string;
   source_section: string;
   reasoning: string;

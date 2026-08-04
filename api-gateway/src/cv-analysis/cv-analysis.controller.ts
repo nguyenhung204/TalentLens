@@ -228,6 +228,37 @@ export class CvAnalysisController {
   }
 
   /**
+   * Match CV against the JD already stored on the linked campaign.
+   */
+  @Post(':fileId/match/campaign')
+  @HttpCode(HttpStatus.OK)
+  async matchAgainstCampaign(
+    @CurrentUser() user: JwtPayload,
+    @Param('fileId') fileId: string,
+    @Query('lang') lang: string | undefined,
+    @Headers('accept-language') acceptLanguage: string | undefined,
+  ): Promise<Record<string, unknown>> {
+    const language = this.resolveLanguage(lang, acceptLanguage);
+    return this.cvAnalysisService.matchAgainstCampaignJd(
+      user.sub,
+      fileId,
+      language,
+    );
+  }
+
+  /**
+   * Campaign + JD context for a CV (so the UI never asks HR to re-paste JD).
+   */
+  @Get(':fileId/campaign-context')
+  @HttpCode(HttpStatus.OK)
+  async getCampaignContext(
+    @CurrentUser() user: JwtPayload,
+    @Param('fileId') fileId: string,
+  ): Promise<Record<string, unknown>> {
+    return this.cvAnalysisService.getCampaignJdContext(user.sub, fileId);
+  }
+
+  /**
    * Get the latest JD match result for a CV document.
    */
   @Get(':fileId/match')

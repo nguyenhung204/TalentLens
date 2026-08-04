@@ -67,6 +67,7 @@ type RouteNextTurnInput struct {
 	ConsecutiveRedirects   int                 `json:"consecutiveRedirects"`
 	JDID                   string              `json:"jdId,omitempty"`
 	CVID                   string              `json:"cvId,omitempty"`
+	ExpectedConcepts       []string            `json:"expectedConcepts,omitempty"`
 }
 
 // RouteNextTurnResult is the validated action returned by RouteNextTurn.
@@ -86,7 +87,12 @@ type EvaluateAnswerInput struct {
 	LanguagePreference string   `json:"languagePreference"` // "en" or "vi"
 	JobDescriptionText string   `json:"jobDescriptionText,omitempty"`
 	Competencies       []string `json:"competencies,omitempty"`
-	ExpectedAnswer     string   `json:"expectedAnswer,omitempty"`
+	// Campaign/invite expected answer (org override). When empty, EvaluateAnswer
+	// hydrates it from invite questions_snapshot / campaign_questions.
+	ExpectedAnswer string `json:"expectedAnswer,omitempty"`
+	// Workflow question index (0 = greeting). Used to resolve the correct
+	// campaign/invite rubric via PrescribedBankIndex.
+	QuestionIndex int `json:"questionIndex,omitempty"`
 }
 
 // GenerateSessionSummaryInput is the input for the GenerateSessionSummary activity.

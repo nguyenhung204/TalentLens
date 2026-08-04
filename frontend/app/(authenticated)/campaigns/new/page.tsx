@@ -12,6 +12,9 @@ import {
 } from '@/hooks/use-campaign-wizard';
 import { useCampaignQuestionBuilder } from '@/hooks/use-campaign-question-builder';
 import { useCampaignCvImport } from '@/hooks/use-campaign-cv-import';
+import { QuestionBankBrowser } from '@/components/question-bank-browser';
+import { CampaignRecommendPanel } from '@/components/campaign-recommend-panel';
+import { ExpectedAnswerField } from '@/components/expected-answer-field';
 
 export default function NewCampaignPage() {
   const { t } = useI18n();
@@ -36,7 +39,7 @@ export default function NewCampaignPage() {
   });
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="space-y-6">
       <div>
         <Link href="/campaigns" className="text-xs text-muted hover:text-accent">
           ← {t('campaigns.title')}
@@ -133,146 +136,191 @@ export default function NewCampaignPage() {
 
       {wizard.step === 'questions' && (
         <div className="space-y-6">
-          <section className="rounded-lg border border-border bg-surface p-5 space-y-3">
-            <h2 className="text-sm font-medium">{t('campaigns.wizardRecommended')}</h2>
-            <p className="text-xs text-muted">{t('campaigns.wizardRecommendedHint')}</p>
-            <div className="max-h-64 space-y-2 overflow-y-auto">
-              {questions.recommended.map((q) => {
-                const checked = questions.selected.some(
-                  (s) => s.question_bank_item_id === q.id,
-                );
-                return (
-                  <label
-                    key={q.id}
-                    className="flex cursor-pointer gap-3 rounded-md border border-border-subtle p-3 hover:bg-surface-raised"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => questions.toggleRecommended(q)}
+          <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
+            <div className="min-w-0 space-y-4">
+              <CampaignRecommendPanel
+                sections={questions.sections}
+                recommended={questions.recommended}
+                reason={questions.reason}
+                coverage={questions.coverage}
+                meta={questions.meta}
+                language={wizard.language}
+                selectedBankIds={questions.selectedBankIds}
+                onToggle={questions.toggleRecommended}
+                onToggleMany={questions.toggleRecommendedMany}
+              />
+
+              <details className="rounded-lg border border-border bg-surface p-5">
+                <summary className="cursor-pointer text-sm font-medium">
+                  {t('campaigns.recommend.moreOptions')}
+                </summary>
+                <p className="mt-1 text-xs text-muted">
+                  {t('campaigns.recommend.moreOptionsHint')}
+                </p>
+                <div className="mt-4 space-y-5">
+                  <div className="space-y-2">
+                    <h3 className="text-sm font-medium">
+                      {t('campaigns.wizardBrowseBank')}
+                    </h3>
+                    <QuestionBankBrowser
+                      language={wizard.language}
+                      selectedIds={questions.selectedBankIds}
+                      onToggle={questions.toggleBankItem}
+                      maxHeightClassName="max-h-72"
+                      pageSize={25}
+                      initialHrGroup={questions.initialHrGroup}
                     />
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium">
-                        {wizard.language === 'vi'
-                          ? q.question_text_vi || q.question_text_en
-                          : q.question_text_en}
-                      </p>
-                      {q.tags?.length > 0 && (
-                        <p className="mt-1 text-xs text-muted">
-                          {q.tags.slice(0, 4).join(' · ')}
-                        </p>
-                      )}
+                  </div>
+                  <div className="space-y-3">
+                    <h3 className="text-sm font-medium">
+                      {t('campaigns.wizardCustom')}
+                    </h3>
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      <textarea
+                        className={inputClass}
+                        rows={2}
+                        placeholder={t('campaigns.wizardCustomEn')}
+                        value={questions.customEn}
+                        onChange={(e) => questions.setCustomEn(e.target.value)}
+                      />
+                      <textarea
+                        className={inputClass}
+                        rows={2}
+                        placeholder={t('campaigns.wizardCustomVi')}
+                        value={questions.customVi}
+                        onChange={(e) => questions.setCustomVi(e.target.value)}
+                      />
+                      <textarea
+                        className={inputClass}
+                        rows={2}
+                        placeholder={t('campaigns.wizardCustomAnswerEn')}
+                        value={questions.customAnswerEn}
+                        onChange={(e) =>
+                          questions.setCustomAnswerEn(e.target.value)
+                        }
+                      />
+                      <textarea
+                        className={inputClass}
+                        rows={2}
+                        placeholder={t('campaigns.wizardCustomAnswerVi')}
+                        value={questions.customAnswerVi}
+                        onChange={(e) =>
+                          questions.setCustomAnswerVi(e.target.value)
+                        }
+                      />
                     </div>
-                  </label>
-                );
-              })}
+                    <button
+                      type="button"
+                      onClick={questions.addCustomQuestion}
+                      className="btn btn-secondary"
+                    >
+                      {t('campaigns.wizardAddCustom')}
+                    </button>
+                  </div>
+                </div>
+              </details>
             </div>
-          </section>
 
-          <section className="rounded-lg border border-border bg-surface p-5 space-y-3">
-            <h2 className="text-sm font-medium">{t('campaigns.wizardCustom')}</h2>
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              <textarea
-                className={inputClass}
-                rows={2}
-                placeholder={t('campaigns.wizardCustomEn')}
-                value={questions.customEn}
-                onChange={(e) => questions.setCustomEn(e.target.value)}
-              />
-              <textarea
-                className={inputClass}
-                rows={2}
-                placeholder={t('campaigns.wizardCustomVi')}
-                value={questions.customVi}
-                onChange={(e) => questions.setCustomVi(e.target.value)}
-              />
-              <textarea
-                className={inputClass}
-                rows={2}
-                placeholder={t('campaigns.wizardCustomAnswerEn')}
-                value={questions.customAnswerEn}
-                onChange={(e) => questions.setCustomAnswerEn(e.target.value)}
-              />
-              <textarea
-                className={inputClass}
-                rows={2}
-                placeholder={t('campaigns.wizardCustomAnswerVi')}
-                value={questions.customAnswerVi}
-                onChange={(e) => questions.setCustomAnswerVi(e.target.value)}
-              />
-            </div>
-            <button
-              type="button"
-              onClick={questions.addCustomQuestion}
-              className="btn btn-secondary"
-            >
-              {t('campaigns.wizardAddCustom')}
-            </button>
-          </section>
-
-          <section className="rounded-lg border border-border bg-surface p-5 space-y-3">
-            <h2 className="text-sm font-medium">
-              {t('campaigns.wizardSelected')} ({questions.selected.length})
-            </h2>
-            {questions.selected.length === 0 ? (
-              <p className="text-sm text-muted">{t('campaigns.wizardNeedQuestion')}</p>
-            ) : (
-              <ol className="space-y-2">
-                {questions.selected.map((q, index) => (
-                  <li
-                    key={`${q.question_bank_item_id ?? 'custom'}-${index}`}
-                    className="flex items-start gap-2 rounded-md border border-border-subtle p-3"
+            <aside className="xl:sticky xl:top-20 xl:self-start">
+              <section className="rounded-lg border border-border bg-surface p-4 space-y-3">
+                <div>
+                  <h2 className="text-sm font-semibold">
+                    {t('campaigns.wizardSelected')} ({questions.selected.length})
+                  </h2>
+                  <p className="mt-0.5 text-xs text-muted">
+                    {t('campaigns.recommend.selectedHint')}
+                  </p>
+                </div>
+                {questions.selected.length === 0 ? (
+                  <p className="text-sm text-muted">
+                    {t('campaigns.wizardNeedQuestion')}
+                  </p>
+                ) : (
+                  <ol className="max-h-[min(28rem,55vh)] space-y-2 overflow-y-auto">
+                    {questions.selected.map((q, index) => (
+                      <li
+                        key={`${q.question_bank_item_id ?? 'custom'}-${index}`}
+                        className="rounded-md border border-border-subtle p-2.5"
+                      >
+                        <div className="flex items-start gap-2">
+                          <span className="w-5 shrink-0 text-xs text-muted">
+                            {index + 1}.
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm leading-snug whitespace-pre-wrap">
+                              {q.question_text}
+                            </p>
+                            {q.question_bank_item_id ? (
+                              <p className="mt-0.5 text-[11px] leading-snug text-muted">
+                                {t('campaigns.questionTextReadonly')}
+                              </p>
+                            ) : null}
+                          </div>
+                        </div>
+                        <ExpectedAnswerField
+                          compact
+                          className="mt-2 space-y-1"
+                          value={q.expected_answer}
+                          onChange={(value) =>
+                            questions.updateExpectedAnswer(index, value)
+                          }
+                          label={
+                            q.expected_answer.trim()
+                              ? t('campaigns.expectedAnswerCampaign')
+                              : `${t('campaigns.expectedAnswerCampaign')} · ${t('campaigns.expectedAnswerEmpty')}`
+                          }
+                          hint={t('campaigns.expectedAnswerCampaignHint')}
+                          placeholder={t('campaigns.expectedAnswerPlaceholder')}
+                          ariaLabel={`${t('campaigns.expectedAnswerCampaign')} ${index + 1}`}
+                        />
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          <button
+                            type="button"
+                            onClick={() => questions.moveQuestion(index, -1)}
+                            className="rounded border border-border px-2 py-0.5 text-xs"
+                            disabled={index === 0}
+                          >
+                            {t('campaigns.wizardMoveUp')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => questions.moveQuestion(index, 1)}
+                            className="rounded border border-border px-2 py-0.5 text-xs"
+                            disabled={index === questions.selected.length - 1}
+                          >
+                            {t('campaigns.wizardMoveDown')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => questions.removeQuestion(index)}
+                            className="rounded border border-border px-2 py-0.5 text-xs"
+                          >
+                            {t('campaigns.wizardRemove')}
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+                <div className="flex flex-wrap gap-2 border-t border-border-subtle pt-3">
+                  <button
+                    type="button"
+                    onClick={() => wizard.setStep('basics')}
+                    className="btn btn-secondary"
                   >
-                    <span className="text-xs text-muted w-5">{index + 1}.</span>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm">{q.question_text}</p>
-                      <p className="text-xs text-muted capitalize">{q.source}</p>
-                    </div>
-                    <div className="flex shrink-0 gap-1">
-                      <button
-                        type="button"
-                        onClick={() => questions.moveQuestion(index, -1)}
-                        className="rounded border border-border px-2 py-1 text-xs"
-                      >
-                        {t('campaigns.wizardMoveUp')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => questions.moveQuestion(index, 1)}
-                        className="rounded border border-border px-2 py-1 text-xs"
-                      >
-                        {t('campaigns.wizardMoveDown')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => questions.removeQuestion(index)}
-                        className="rounded border border-border px-2 py-1 text-xs"
-                      >
-                        {t('campaigns.wizardRemove')}
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </section>
-
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => wizard.setStep('basics')}
-              className="btn btn-secondary"
-            >
-              {t('common.previous')}
-            </button>
-            <button
-              type="button"
-              disabled={wizard.saving}
-              onClick={() => void questions.saveQuestions()}
-              className="btn btn-primary"
-            >
-              {wizard.saving ? t('common.loading') : t('common.next')}
-            </button>
+                    {t('common.previous')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={wizard.saving}
+                    onClick={() => void questions.saveQuestions()}
+                    className="btn btn-primary"
+                  >
+                    {wizard.saving ? t('common.loading') : t('common.next')}
+                  </button>
+                </div>
+              </section>
+            </aside>
           </div>
         </div>
       )}

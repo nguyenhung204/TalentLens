@@ -133,13 +133,14 @@ type WorkflowState struct {
 
 // QuestionRecord stores a generated question within the workflow state.
 type QuestionRecord struct {
-	QuestionID      string    `json:"questionId"`
-	QuestionText    string    `json:"questionText"`
-	Text            string    `json:"text"` // Alias for QuestionText (used by state machine tests)
-	AnswerText      string    `json:"answerText,omitempty"`
-	Topic           string    `json:"topic"`
-	DifficultyLevel string    `json:"difficultyLevel"`
-	GeneratedAt     time.Time `json:"generatedAt"`
+	QuestionID       string    `json:"questionId"`
+	QuestionText     string    `json:"questionText"`
+	Text             string    `json:"text"` // Alias for QuestionText (used by state machine tests)
+	AnswerText       string    `json:"answerText,omitempty"`
+	Topic            string    `json:"topic"`
+	DifficultyLevel  string    `json:"difficultyLevel"`
+	ExpectedConcepts []string  `json:"expectedConcepts,omitempty"`
+	GeneratedAt      time.Time `json:"generatedAt"`
 }
 
 // EvaluationRecord stores an evaluation result within the workflow state.
@@ -160,9 +161,10 @@ type EvaluationRecord struct {
 
 // SubmitAnswerSignal represents a candidate's answer submission signal.
 type SubmitAnswerSignal struct {
-	QuestionID      string `json:"questionId"`
-	AnswerText      string `json:"answerText"`
-	AnswerAudioPath string `json:"answerAudioPath,omitempty"`
+	QuestionID        string `json:"questionId"`
+	AnswerText        string `json:"answerText"`
+	AnswerAudioPath   string `json:"answerAudioPath,omitempty"`
+	AnswerDurationMs  int64  `json:"answerDurationMs,omitempty"`
 }
 
 // CommandSignal represents a workflow command signal (skip, end).
@@ -421,6 +423,15 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 			if currentQuestionText == "" && len(state.Questions) > 0 {
 				currentQuestionText = state.Questions[len(state.Questions)-1].QuestionText
 			}
+			var expectedConcepts []string
+			if len(state.Questions) > 0 {
+				expectedConcepts = state.Questions[len(state.Questions)-1].ExpectedConcepts
+			}
+			answerWordCount := countWords(signal.AnswerText)
+			answerDurationMs := signal.AnswerDurationMs
+			if answerDurationMs < 0 {
+				answerDurationMs = 0
+			}
 
 			state.ConversationHistory = append(state.ConversationHistory, ConversationEntry{
 				Role: "candidate",
@@ -456,6 +467,7 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 				ConsecutiveRedirects:   state.ConsecutiveRedirects,
 				JDID:                   state.JDID,
 				CVID:                   state.CVID,
+				ExpectedConcepts:       expectedConcepts,
 			}).Get(ctx, &route)
 			if routeErr != nil {
 				logger.Warn("RouteNextTurn activity failed; forcing next", "error", routeErr)
@@ -471,18 +483,18 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 				state.EncourageCount,
 				state.ClarifyCount,
 				state.ConsecutiveRedirects,
+				answerWordCount,
+				answerDurationMs,
+				state.LanguagePreference,
 			)
-			spoken := strings.TrimSpace(route.SpokenText)
-			if spoken == "" {
-				spoken = routeFallbackSpoken(state.LanguagePreference)
-			}
-			// Caps remapped encourage→clarify: spoken was written for encourage — replace.
-			if action == "clarify" && strings.EqualFold(strings.TrimSpace(route.Action), "encourage") {
-				spoken = clarifyFallbackSpoken(state.LanguagePreference)
-			}
+			spoken := resolveSpokenAfterCaps(
+				route.Action,
+				action,
+				route.SpokenText,
+				state.LanguagePreference,
+			)
 			// Second consecutive redirect → force next with HR boundary phrase.
 			if action == "next" && strings.EqualFold(strings.TrimSpace(route.Action), "redirect") {
-				spoken = redirectBarrierSpoken(state.LanguagePreference)
 				logger.Info("[slo] redirect_cap_forced_next",
 					"sessionId", state.SessionID,
 					"questionId", signal.QuestionID,
@@ -499,6 +511,9 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 				"appliedAction", action,
 				"encourageCount", state.EncourageCount,
 				"clarifyCount", state.ClarifyCount,
+				"clarifyDepthNext", state.ClarifyCount+1,
+				"answerWords", answerWordCount,
+				"answerDurationMs", answerDurationMs,
 				"consecutiveRedirects", state.ConsecutiveRedirects,
 				"reason", route.Reason,
 			)
@@ -782,6 +797,7 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 				AnswerText:         pending.AnswerText,
 				JDID:               state.JDID,
 				LanguagePreference: state.LanguagePreference,
+				QuestionIndex:      pending.QuestionIndex,
 			}),
 		})
 	}
@@ -1027,13 +1043,38 @@ func getQuestionText(state *WorkflowState, questionID string) string {
 	return ""
 }
 
-// upsertPendingAnswer keeps the latest answer per main question id.
+// upsertPendingAnswer appends soft-turn / follow-up text under the same main
+// question id so deferred evaluation sees the full candidate answer.
 func upsertPendingAnswer(pending *[]PendingAnswer, a PendingAnswer) {
+	incoming := strings.TrimSpace(a.AnswerText)
 	for i := range *pending {
-		if (*pending)[i].QuestionID == a.QuestionID {
-			(*pending)[i] = a
-			return
+		if (*pending)[i].QuestionID != a.QuestionID {
+			continue
 		}
+		prev := strings.TrimSpace((*pending)[i].AnswerText)
+		switch {
+		case incoming == "":
+			// Keep previous text; still refresh audio path / index metadata.
+		case prev == "":
+			(*pending)[i].AnswerText = incoming
+		case prev == incoming || strings.HasSuffix(prev, "\n"+incoming):
+			// Idempotent retry of the same segment.
+		default:
+			(*pending)[i].AnswerText = prev + "\n" + incoming
+		}
+		if a.AnswerAudioPath != "" {
+			(*pending)[i].AnswerAudioPath = a.AnswerAudioPath
+		}
+		if a.QuestionText != "" {
+			(*pending)[i].QuestionText = a.QuestionText
+		}
+		if a.QuestionIndex != 0 {
+			(*pending)[i].QuestionIndex = a.QuestionIndex
+		}
+		return
+	}
+	if incoming != "" {
+		a.AnswerText = incoming
 	}
 	*pending = append(*pending, a)
 }

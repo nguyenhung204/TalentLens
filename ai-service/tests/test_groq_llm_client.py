@@ -163,6 +163,7 @@ class TestGenerateJson:
             api_key="test-key",
             model="model-a",
             fallback_models=["model-b"],
+            openai_api_key="",  # disable OpenAI fallback for this test
         )
 
         def mock_post(url: str, json: dict) -> httpx.Response:
@@ -173,6 +174,82 @@ class TestGenerateJson:
         with patch.object(client._client, "post", side_effect=mock_post):
             with pytest.raises(GroqLLMClientError, match="All models unavailable"):
                 client.generate_json("sys", "user")
+
+    def test_fallback_on_413_tpm_to_openai(self) -> None:
+        """Groq 413 TPM should not kill the request — use OpenAI ChatGPT."""
+        client = GroqLLMClient(
+            api_key="groq-key",
+            model="primary-model",
+            fallback_models=[],
+            openai_api_key="sk-test-openai",
+            openai_base_url="https://api.openai.com/v1",
+            openai_model="gpt-4o-mini",
+        )
+
+        call_urls: list[str] = []
+
+        def mock_post(url: str, json: dict, headers: dict | None = None) -> httpx.Response:
+            call_urls.append(url)
+            if "api.openai.com" not in url:
+                resp = httpx.Response(
+                    413,
+                    json={
+                        "error": {
+                            "message": "Request too large TPM",
+                            "type": "tokens",
+                            "code": "rate_limit_exceeded",
+                        }
+                    },
+                )
+                resp.request = httpx.Request("POST", url)
+                raise httpx.HTTPStatusError(
+                    "413", request=resp.request, response=resp
+                )
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": '{"via": "openai"}'}}]},
+                request=httpx.Request("POST", url),
+            )
+
+        with patch.object(client._client, "post", side_effect=mock_post):
+            result = client.generate_json("sys", "user")
+
+        assert result == {"via": "openai"}
+        assert any("api.openai.com" in u for u in call_urls)
+
+    def test_fallback_on_413_tries_next_groq_model(self) -> None:
+        client = GroqLLMClient(
+            api_key="test-key",
+            model="primary-model",
+            fallback_models=["fallback-model"],
+            openai_api_key="",
+        )
+
+        call_count = 0
+
+        def mock_post(url: str, json: dict) -> httpx.Response:
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                resp = httpx.Response(
+                    413,
+                    json={"error": {"code": "rate_limit_exceeded", "message": "TPM"}},
+                )
+                resp.request = httpx.Request("POST", url)
+                raise httpx.HTTPStatusError(
+                    "413", request=resp.request, response=resp
+                )
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": '{"result": "ok"}'}}]},
+                request=httpx.Request("POST", url),
+            )
+
+        with patch.object(client._client, "post", side_effect=mock_post):
+            result = client.generate_json("sys", "user")
+
+        assert result == {"result": "ok"}
+        assert call_count == 2
 
     def test_fallback_on_404(self) -> None:
         client = GroqLLMClient(

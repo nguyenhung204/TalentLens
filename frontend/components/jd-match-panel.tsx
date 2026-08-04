@@ -1,72 +1,130 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useJdMatchStore } from '@/stores/jd-match-store';
 import type { JdMatchResult } from '@/types/jd-match';
 import {
   Target,
-  FileText,
   Spinner,
   CheckCircle,
   Warning,
   Wrench,
 } from '@phosphor-icons/react';
 import { motion } from 'motion/react';
+import { apiFetch } from '@/lib/api-client';
+import { useI18n } from '@/lib/i18n';
 
 interface JdMatchPanelProps {
   fileId: string;
 }
 
+/**
+ * Shows JD fit for a CV using the campaign JD (never asks HR to paste).
+ * Auto-triggers match when a campaign JD exists and no result is stored yet.
+ */
 export function JdMatchPanel({ fileId }: JdMatchPanelProps) {
-  const { matchResult, isLoading, error, matchByJdText } = useJdMatchStore();
-  const [jdText, setJdText] = useState('');
+  const { t, locale } = useI18n();
+  const { matchResult, isLoading, error, matchAgainstCampaign, fetchMatchResult } =
+    useJdMatchStore();
+  const startedRef = useRef(false);
+  const matchedLocaleRef = useRef<string | null>(null);
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+  const [campaignTitle, setCampaignTitle] = useState<string | null>(null);
+  const [hasJd, setHasJd] = useState(false);
+  const [campaignId, setCampaignId] = useState<string | null>(null);
+  const [contextLoading, setContextLoading] = useState(true);
 
-  const handleMatchByJd = useCallback(async () => {
-    if (!jdText.trim()) return;
-    await matchByJdText(fileId, jdText.trim());
-  }, [fileId, jdText, matchByJdText]);
+  const bootstrap = useCallback(async () => {
+    setContextLoading(true);
+    matchedLocaleRef.current = null;
+    try {
+      const ctxRes = await apiFetch(`/cv/${fileId}/campaign-context`);
+      await fetchMatchResult(fileId);
+
+      if (ctxRes.ok) {
+        const ctx = await ctxRes.json();
+        setHasJd(Boolean(ctx.has_jd));
+        setCampaignTitle(ctx.campaign_title ?? null);
+        setCampaignId(ctx.campaign_id ?? null);
+
+        if (ctx.has_jd && !startedRef.current) {
+          startedRef.current = true;
+          const existing = useJdMatchStore.getState().matchResult;
+          if (!existing) {
+            const lang = localeRef.current;
+            await matchAgainstCampaign(fileId, lang);
+            matchedLocaleRef.current = lang;
+          } else {
+            // Cached result may be another language — let the locale effect rematch.
+            matchedLocaleRef.current = null;
+          }
+        }
+      }
+    } finally {
+      setContextLoading(false);
+    }
+  }, [fileId, fetchMatchResult, matchAgainstCampaign]);
+
+  useEffect(() => {
+    startedRef.current = false;
+    void bootstrap();
+  }, [bootstrap]);
+
+  useEffect(() => {
+    if (!hasJd || contextLoading) return;
+    if (!startedRef.current) return;
+    if (matchedLocaleRef.current === locale) return;
+    matchedLocaleRef.current = locale;
+    void matchAgainstCampaign(fileId, locale);
+  }, [locale, fileId, hasJd, contextLoading, matchAgainstCampaign]);
+
+  if (contextLoading || isLoading) {
+    return (
+      <div className="flex items-center gap-2 rounded-lg border border-border bg-surface p-4 text-sm text-muted">
+        <Spinner size={16} className="animate-spin text-accent" />
+        {t('cvAnalysis.jdMatching')}
+      </div>
+    );
+  }
+
+  if (!hasJd) {
+    return (
+      <div className="rounded-lg border border-border bg-surface p-4 text-sm text-muted">
+        {t('cvAnalysis.jdMissing')}
+        {campaignId ? (
+          <>
+            {' '}
+            <Link
+              href={`/campaigns/${campaignId}`}
+              className="text-accent hover:underline"
+            >
+              {campaignTitle ?? t('nav.campaigns')}
+            </Link>
+          </>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-4">
-      <div className="space-y-3">
-        <div>
-          <label htmlFor="jdText" className="mb-1.5 flex items-center gap-1.5 text-sm font-medium">
-            <FileText size={16} />
-            Paste job description
-          </label>
-          <textarea
-            id="jdText"
-            value={jdText}
-            onChange={(e) => setJdText(e.target.value)}
-            placeholder="Paste the full job description here..."
-            rows={8}
-            className="field-control min-h-40 resize-y"
-          />
-          <p className="mt-1 text-xs text-muted">
-            {jdText.length > 0
-              ? `${jdText.split(/\s+/).filter(Boolean).length} words`
-              : 'Compare this CV against a real JD (skills, responsibilities, years of experience).'}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={handleMatchByJd}
-          disabled={isLoading || jdText.trim().length < 50}
-          className="flex w-full items-center justify-center gap-2 rounded-md bg-accent px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {isLoading ? (
-            <>
-              <Spinner size={16} className="animate-spin" />
-              Analyzing...
-            </>
+    <div className="space-y-3">
+      {campaignTitle ? (
+        <p className="text-sm text-muted">
+          {t('cvAnalysis.jdFromCampaign')}{' '}
+          {campaignId ? (
+            <Link
+              href={`/campaigns/${campaignId}`}
+              className="font-medium text-accent hover:underline"
+            >
+              {campaignTitle}
+            </Link>
           ) : (
-            <>
-              <Target size={16} />
-              Match against JD
-            </>
+            <span className="font-medium text-foreground">{campaignTitle}</span>
           )}
-        </button>
-      </div>
+        </p>
+      ) : null}
 
       {error && (
         <div
@@ -76,25 +134,33 @@ export function JdMatchPanel({ fileId }: JdMatchPanelProps) {
           {error}
         </div>
       )}
-      {matchResult && <FitResultDisplay result={matchResult} />}
+
+      {matchResult ? (
+        <FitResultDisplay result={matchResult} />
+      ) : (
+        <div className="rounded-lg border border-border bg-surface p-4 text-sm text-muted">
+          {t('cvAnalysis.jdPending')}
+        </div>
+      )}
     </div>
   );
 }
 
-function FitResultDisplay({ result }: { result: JdMatchResult }) {
+export function FitResultDisplay({ result }: { result: JdMatchResult }) {
+  const { t } = useI18n();
   const fit =
     result.overall_score.score >= 80
       ? {
-          label: 'Strong fit',
+          label: t('cvAnalysis.fitStrong'),
           className: 'bg-success/10 text-success border-success/20',
         }
       : result.overall_score.score >= 60
         ? {
-            label: 'Moderate fit',
+            label: t('cvAnalysis.fitModerate'),
             className: 'bg-warning/10 text-warning border-warning/20',
           }
         : {
-            label: 'Weak fit',
+            label: t('cvAnalysis.fitWeak'),
             className: 'bg-destructive/10 text-destructive border-destructive/20',
           };
 
@@ -115,17 +181,18 @@ function FitResultDisplay({ result }: { result: JdMatchResult }) {
       <div className="space-y-3 rounded-lg border border-border bg-surface p-4">
         <div className="flex flex-wrap items-center gap-3">
           <span
-            className={`rounded-full border px-2.5 py-1 text-xs font-medium ${fit.className}`}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${fit.className}`}
           >
+            <Target size={12} />
             {fit.label}
           </span>
           <div className="text-xs text-muted">
-            Expected{' '}
+            {t('cvAnalysis.levelExpected')}{' '}
             <span className="font-medium text-foreground">
               {result.level_match.expected_level}
             </span>
             <span className="mx-1.5">→</span>
-            Detected{' '}
+            {t('cvAnalysis.levelDetected')}{' '}
             <span className="font-medium text-foreground">
               {result.level_match.detected_level}
             </span>
@@ -135,9 +202,12 @@ function FitResultDisplay({ result }: { result: JdMatchResult }) {
           {result.summary_verdict}
         </p>
         <div className="grid grid-cols-3 gap-2 text-center text-xs">
-          <ScoreCell label="Skills" value={result.skills_score.score} />
-          <ScoreCell label="Experience" value={result.experience_score.score} />
-          <ScoreCell label="Overall" value={result.overall_score.score} />
+          <ScoreCell label={t('cvAnalysis.scoreSkills')} value={result.skills_score.score} />
+          <ScoreCell
+            label={t('cvAnalysis.scoreExperience')}
+            value={result.experience_score.score}
+          />
+          <ScoreCell label={t('cvAnalysis.scoreOverall')} value={result.overall_score.score} />
         </div>
       </div>
 
@@ -145,7 +215,7 @@ function FitResultDisplay({ result }: { result: JdMatchResult }) {
         <div className="rounded-lg border border-border bg-surface p-4">
           <h4 className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted">
             <CheckCircle size={14} className="text-success" />
-            Matched skills
+            {t('cvAnalysis.matchedSkills')}
           </h4>
           <div className="flex flex-wrap gap-1.5">
             {matchedSkills.map((s) => (
@@ -164,7 +234,7 @@ function FitResultDisplay({ result }: { result: JdMatchResult }) {
         <div className="rounded-lg border border-border bg-surface p-4">
           <h4 className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted">
             <Warning size={14} className="text-warning" />
-            Critical gaps vs JD
+            {t('cvAnalysis.criticalGaps')}
           </h4>
           <ul className="space-y-1.5 text-sm">
             {criticalSkills.map((s) => (
@@ -183,7 +253,7 @@ function FitResultDisplay({ result }: { result: JdMatchResult }) {
         <div className="rounded-lg border border-border bg-surface p-4">
           <h4 className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted">
             <Wrench size={14} className="text-accent" />
-            Screening notes
+            {t('cvAnalysis.screeningNotes')}
           </h4>
           <ul className="space-y-1.5 text-sm text-foreground">
             {topImprovements.map((item) => (
