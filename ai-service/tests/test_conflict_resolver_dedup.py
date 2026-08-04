@@ -24,6 +24,8 @@ def mock_normalizer():
         normalizer.normalize.return_value = None
         normalizer.get_parent_skills.return_value = []
         normalizer.get_related.return_value = []
+        normalizer.get_child_skills.return_value = []
+        normalizer.search_terms.return_value = []
         mock_cls.return_value = normalizer
         yield normalizer
 

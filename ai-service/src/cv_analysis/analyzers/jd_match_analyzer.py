@@ -176,7 +176,6 @@ class JDMatchResult:
     summary_verdict: str  # 1-2 sentence overall verdict
     top_strengths: list[str]  # Max 3, with reasoning baked in
     critical_gaps: list[str]  # Max 3, with reasoning baked in
-    ats_keywords_to_add: list[str]  # Keywords to add to CV for better ATS pass
 
     # NEW: Keyword frequency table (inspired by competitor)
     skill_frequencies: list[SkillFrequency] = field(default_factory=list)
@@ -397,8 +396,7 @@ Return this exact JSON structure:
   ],
   "summary_verdict": "<REQUIRED: 4-6 full sentences for HR. Structure: (1) overall alignment to this JD without a numeric score, (2) 2-3 strengths with CV evidence, (3) gaps: use missing for skills absent from CV and thin only when weakly present, (4) what to validate next. Same skill must not be called both missing and no-evidence. No hire/reject verdict.>",
   "top_strengths": ["<strength naming the JD need + CV evidence in one sentence>"],
-  "critical_gaps": ["<for absent skills: Missing <skill> …; for weak presence: Thin evidence for <skill> … — keep frames consistent with skill_details.status>"],
-  "ats_keywords_to_add": []
+  "critical_gaps": ["<for absent skills: Missing <skill> …; for weak presence: Thin evidence for <skill> … — keep frames consistent with skill_details.status>"]
 }"""
 
     # ─── Helpers ──────────────────────────────────────────────────
@@ -559,7 +557,6 @@ Return JSON:
             summary_verdict=str(raw.get("summary_verdict", "")),
             top_strengths=raw.get("top_strengths", [])[:3],
             critical_gaps=raw.get("critical_gaps", [])[:3],
-            ats_keywords_to_add=raw.get("ats_keywords_to_add", [])[:10],
         )
 
     def _fallback_result(self, expected_level: str) -> JDMatchResult:
@@ -583,7 +580,6 @@ Return JSON:
             summary_verdict="Analysis could not be completed. Please try again.",
             top_strengths=[],
             critical_gaps=[],
-            ats_keywords_to_add=[],
         )
 
     @staticmethod

@@ -27,6 +27,8 @@ def mock_normalizer():
         normalizer.normalize.return_value = None
         normalizer.get_parent_skills.return_value = []
         normalizer.get_related.return_value = []
+        normalizer.get_child_skills.return_value = []
+        normalizer.search_terms.return_value = []
         normalizer.get_skill.return_value = None
         mock_cls.return_value = normalizer
         yield normalizer
@@ -78,6 +80,8 @@ def test_parent_skill_removed_from_unsupported_when_child_evidenced(
     }.get(sid)
 
     mock_normalizer.get_related.return_value = []
+    mock_normalizer.get_child_skills.return_value = []
+    mock_normalizer.search_terms.return_value = []
 
     skills = SkillsResult(
         well_evidenced=[
@@ -101,13 +105,18 @@ def test_parent_skill_removed_from_unsupported_when_child_evidenced(
     assert "ci/cd" not in unsupported_names
 
 
-def test_related_skill_removed_from_unsupported(mock_normalizer, minimal_inputs):
-    """Related skill (relational database) removed when PostgreSQL is well_evidenced."""
+def test_parent_skill_removed_from_unsupported_when_child_of_parent_evidenced(
+    mock_normalizer, minimal_inputs
+):
+    """Parent concept (relational database) removed when child (PostgreSQL) is evidenced."""
     mock_normalizer.normalize.side_effect = lambda s: {
         "postgresql": "postgresql",
+        "relational database": "relational-db",
     }.get(s.lower().strip() if s else "")
 
-    mock_normalizer.get_parent_skills.return_value = []
+    mock_normalizer.get_parent_skills.side_effect = lambda sid: {
+        "postgresql": ["relational-db"],
+    }.get(sid, [])
 
     relational_db_skill = Skill(
         id="relational-db",
@@ -119,10 +128,9 @@ def test_related_skill_removed_from_unsupported(mock_normalizer, minimal_inputs)
         related_skills=[],
         category="concept",
     )
-    mock_normalizer.get_related.side_effect = lambda sid: {
-        "postgresql": ["relational-db"],
-    }.get(sid, [])
-
+    mock_normalizer.get_related.return_value = []
+    mock_normalizer.get_child_skills.return_value = []
+    mock_normalizer.search_terms.return_value = []
     mock_normalizer.get_skill.side_effect = lambda sid: {
         "relational-db": relational_db_skill,
     }.get(sid)
@@ -147,6 +155,45 @@ def test_related_skill_removed_from_unsupported(mock_normalizer, minimal_inputs)
 
     unsupported_names = [s.skill_name.lower() for s in resolved_skills.unsupported]
     assert "relational database" not in unsupported_names
+
+
+def test_related_skill_stays_unsupported_without_parent_link(
+    mock_normalizer, minimal_inputs
+):
+    """Related-only edges must NOT clear unsupported (narrow implication)."""
+    mock_normalizer.normalize.side_effect = lambda s: {
+        "postgresql": "postgresql",
+        "redis": "redis",
+    }.get(s.lower().strip() if s else "")
+
+    mock_normalizer.get_parent_skills.return_value = []
+    mock_normalizer.get_related.side_effect = lambda sid: {
+        "postgresql": ["redis"],
+    }.get(sid, [])
+    mock_normalizer.get_child_skills.return_value = []
+    mock_normalizer.search_terms.return_value = []
+    mock_normalizer.get_skill.return_value = None
+
+    skills = SkillsResult(
+        well_evidenced=[
+            SkillClassification(
+                skill_name="PostgreSQL",
+                status="well_evidenced",
+                evidence_text="Managed PostgreSQL clusters in production",
+            )
+        ],
+        unsupported=[
+            SkillClassification(
+                skill_name="Redis",
+                status="unsupported",
+            )
+        ],
+    )
+
+    _, resolved_skills = cross_validate(skills=skills, **minimal_inputs)
+
+    unsupported_names = [s.skill_name.lower() for s in resolved_skills.unsupported]
+    assert "redis" in unsupported_names
 
 
 def test_unrelated_skill_stays_in_unsupported(mock_normalizer, minimal_inputs):

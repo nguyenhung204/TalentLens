@@ -638,7 +638,6 @@ session đó — cả nhánh có LLM và nhánh stub đều gọi `_clear_sessio
 
 | Module | Vai trò |
 |--------|---------|
-| `ats_scorer.py` | Điểm khả năng vượt hệ thống ATS |
 | `skills_evaluator.py` | Đánh giá kỹ năng theo ngữ cảnh công việc |
 | `experience_batch.py` | Phân tích kinh nghiệm theo lô |
 | `projects_batch.py` | Phân tích dự án theo lô |

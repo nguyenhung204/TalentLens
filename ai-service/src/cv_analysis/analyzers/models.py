@@ -71,13 +71,3 @@ class SkillsResult:
     well_evidenced: list[SkillClassification] = field(default_factory=list)
     unsupported: list[SkillClassification] = field(default_factory=list)
     implicit: list[SkillClassification] = field(default_factory=list)
-
-
-@dataclass
-class ATSResult:
-    """ATS compatibility scores."""
-
-    structure_score: int = 0
-    readability_score: int = 0
-    keyword_coverage_score: int = 0
-    commentary: str = ""

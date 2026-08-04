@@ -62,28 +62,21 @@ def cross_validate(
     ]
 
     # === Rule 1c: Composite Skills Resolution via Skill Graph ===
-    # Use SkillNormalizer's parent/child/related relationships from DB
+    # Child evidenced ⇒ parents evidenced (GitLab CI → CI/CD). Related is NOT
+    # expanded here — co-occurrence edges are too broad for evidence inference.
     from ..skill_graph import SkillNormalizer
     normalizer = SkillNormalizer()
 
-    # For each evidenced skill, also mark its parents + related as evidenced
     expanded_evidenced: set[str] = set(evidenced_names)
     for skill_name in list(evidenced_names):
         skill_id = normalizer.normalize(skill_name)
         if not skill_id:
             continue
-        # Parents are evidenced if child is evidenced (GitLab CI → CI/CD)
         for parent_id in normalizer.get_parent_skills(skill_id):
             parent_skill = normalizer.get_skill(parent_id)
             if parent_skill:
                 expanded_evidenced.add(parent_skill.name.lower())
                 expanded_evidenced.add(parent_id.lower())
-        # Related skills get a boost too
-        for related_id in normalizer.get_related(skill_id):
-            related_skill = normalizer.get_skill(related_id)
-            if related_skill:
-                expanded_evidenced.add(related_skill.name.lower())
-                expanded_evidenced.add(related_id.lower())
 
     evidenced_names = expanded_evidenced
 
@@ -130,33 +123,28 @@ def cross_validate(
         if s.skill_name.lower() not in raw_text_lower
     ]
 
-    # === Rule 1f: Skill Ontology — implicit evidence via domain terms ===
-    # When CV mentions domain-specific terms that PROVE a parent skill exists,
-    # remove the parent from unsupported. This handles "VPC" → AWS, etc.
-    _SKILL_ONTOLOGY: dict[str, list[str]] = {
-        "aws": ["vpc", "ec2", "s3", "iam", "lambda", "cloudformation",
-                "cloudwatch", "route 53", "elastic", "ebs", "rds",
-                "dynamodb", "sqs", "sns", "ecs", "eks", "fargate"],
-        "ec2": ["vpc", "security group", "elastic ip", "ami"],
-        "s3": ["bucket", "object storage"],
-        "iam": ["role", "policy", "permission boundary"],
-        "gcp": ["gke", "cloud run", "bigquery", "cloud storage"],
-        "azure": ["azure devops", "blob storage", "aks"],
-        "docker": ["dockerfile", "container", "docker compose", "docker-compose"],
-        "kubernetes": ["k8s", "kubectl", "helm", "pod", "deployment", "ingress"],
-        "linux": ["ubuntu", "centos", "debian", "rhel", "bash", "systemd",
-                  "linux-based", "unix"],
-        "ubuntu": ["apt", "apt-get", "dpkg"],
-        "centos": ["yum", "rpm", "dnf"],
-        "nginx": ["reverse proxy", "load balancer", "upstream"],
-        "ci/cd": ["gitlab ci", "github actions", "jenkins", "argocd",
-                  "continuous integration", "continuous delivery", "pipeline"],
-        "networking": ["dns", "tcp", "udp", "vpn", "wireguard", "firewall",
-                       "subnet", "vlan", "routing"],
-    }
+    # === Rule 1f: Implicit evidence via skill-graph synonyms / children ===
+    # Mentions of child skills or aliases (e.g. "ec2", "dockerfile") prove the
+    # parent skill — grounded in SkillNormalizer, not a hardcoded ontology map.
     for skill_item in list(skills.unsupported):
-        skill_lower = skill_item.skill_name.lower()
-        indicators = _SKILL_ONTOLOGY.get(skill_lower, [])
+        skill_id = normalizer.normalize(skill_item.skill_name)
+        if not skill_id:
+            continue
+        indicators: list[str] = []
+        for term in normalizer.search_terms(skill_item.skill_name):
+            t = term.lower().strip()
+            if len(t) < 3 or t == skill_item.skill_name.lower():
+                continue
+            indicators.append(t)
+        for child_id in normalizer.get_child_skills(skill_id):
+            child = normalizer.get_skill(child_id)
+            if not child:
+                continue
+            indicators.append(child.name.lower())
+            indicators.append(child_id.lower().replace("-", " "))
+            for syn in child.synonyms:
+                if len(syn) >= 3:
+                    indicators.append(syn.lower())
         if indicators and any(ind in raw_text_lower for ind in indicators):
             skills.unsupported.remove(skill_item)
 

@@ -3681,6 +3681,782 @@
         "load-balancing"
       ],
       "category": "concept"
+    },
+    "jquery": {
+      "id": "jquery",
+      "name": "jQuery",
+      "synonyms": [
+        "jquery",
+        "jquery.js"
+      ],
+      "domain": "Frontend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "framework"
+    },
+    "ngrx": {
+      "id": "ngrx",
+      "name": "NgRx",
+      "synonyms": [
+        "ngrx",
+        "ngrx store"
+      ],
+      "domain": "Frontend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "framework"
+    },
+    "pinia": {
+      "id": "pinia",
+      "name": "Pinia",
+      "synonyms": [
+        "pinia"
+      ],
+      "domain": "Frontend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "framework"
+    },
+    "vuex": {
+      "id": "vuex",
+      "name": "Vuex",
+      "synonyms": [
+        "vuex"
+      ],
+      "domain": "Frontend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "framework"
+    },
+    "babel": {
+      "id": "babel",
+      "name": "Babel",
+      "synonyms": [
+        "babel",
+        "babeljs",
+        "babel.js"
+      ],
+      "domain": "Frontend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "tool"
+    },
+    "bundler": {
+      "id": "bundler",
+      "name": "JS Bundler",
+      "synonyms": [
+        "bundler",
+        "module bundler",
+        "js bundler"
+      ],
+      "domain": "Frontend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "tool"
+    },
+    "component-library": {
+      "id": "component-library",
+      "name": "Component Library",
+      "synonyms": [
+        "component library",
+        "ui kit",
+        "design system components"
+      ],
+      "domain": "Frontend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "ui-ux": {
+      "id": "ui-ux",
+      "name": "UI/UX",
+      "synonyms": [
+        "ui/ux",
+        "ui ux",
+        "user experience",
+        "user interface"
+      ],
+      "domain": "Frontend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "markdown": {
+      "id": "markdown",
+      "name": "Markdown",
+      "synonyms": [
+        "markdown",
+        "md"
+      ],
+      "domain": "General",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "tool"
+    },
+    "yarn": {
+      "id": "yarn",
+      "name": "Yarn",
+      "synonyms": [
+        "yarn",
+        "yarnpkg"
+      ],
+      "domain": "Frontend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "tool"
+    },
+    "akka": {
+      "id": "akka",
+      "name": "Akka",
+      "synonyms": [
+        "akka",
+        "akka.net"
+      ],
+      "domain": "Backend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "framework"
+    },
+    "async": {
+      "id": "async",
+      "name": "Async Programming",
+      "synonyms": [
+        "async",
+        "asynchronous",
+        "async/await"
+      ],
+      "domain": "Backend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "erlang": {
+      "id": "erlang",
+      "name": "Erlang",
+      "synonyms": [
+        "erlang"
+      ],
+      "domain": "Backend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "language"
+    },
+    "groovy": {
+      "id": "groovy",
+      "name": "Groovy",
+      "synonyms": [
+        "groovy"
+      ],
+      "domain": "Backend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "language"
+    },
+    "http": {
+      "id": "http",
+      "name": "HTTP",
+      "synonyms": [
+        "http",
+        "https",
+        "http/2"
+      ],
+      "domain": "Backend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "json": {
+      "id": "json",
+      "name": "JSON",
+      "synonyms": [
+        "json",
+        "javascript object notation"
+      ],
+      "domain": "Backend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "openapi": {
+      "id": "openapi",
+      "name": "OpenAPI",
+      "synonyms": [
+        "openapi",
+        "open api",
+        "swagger spec"
+      ],
+      "domain": "Backend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "tool"
+    },
+    "memcached": {
+      "id": "memcached",
+      "name": "Memcached",
+      "synonyms": [
+        "memcached",
+        "memcache"
+      ],
+      "domain": "Backend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "tool"
+    },
+    "real-time": {
+      "id": "real-time",
+      "name": "Real-time Systems",
+      "synonyms": [
+        "real-time",
+        "realtime",
+        "real time"
+      ],
+      "domain": "Backend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "reverse-proxy": {
+      "id": "reverse-proxy",
+      "name": "Reverse Proxy",
+      "synonyms": [
+        "reverse proxy",
+        "reverse-proxy"
+      ],
+      "domain": "DevOps",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "kibana": {
+      "id": "kibana",
+      "name": "Kibana",
+      "synonyms": [
+        "kibana"
+      ],
+      "domain": "Data",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "tool"
+    },
+    "logstash": {
+      "id": "logstash",
+      "name": "Logstash",
+      "synonyms": [
+        "logstash"
+      ],
+      "domain": "Data",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "tool"
+    },
+    "full-text-search": {
+      "id": "full-text-search",
+      "name": "Full-text Search",
+      "synonyms": [
+        "full-text search",
+        "full text search",
+        "fts"
+      ],
+      "domain": "Backend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "graph-database": {
+      "id": "graph-database",
+      "name": "Graph Database",
+      "synonyms": [
+        "graph database",
+        "graph db",
+        "graphdb"
+      ],
+      "domain": "Data",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "cypher": {
+      "id": "cypher",
+      "name": "Cypher",
+      "synonyms": [
+        "cypher",
+        "cypher query"
+      ],
+      "domain": "Data",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "language"
+    },
+    "etl": {
+      "id": "etl",
+      "name": "ETL",
+      "synonyms": [
+        "etl",
+        "extract transform load"
+      ],
+      "domain": "Data",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "big-data": {
+      "id": "big-data",
+      "name": "Big Data",
+      "synonyms": [
+        "big data",
+        "bigdata"
+      ],
+      "domain": "Data",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "data-validation": {
+      "id": "data-validation",
+      "name": "Data Validation",
+      "synonyms": [
+        "data validation",
+        "schema validation"
+      ],
+      "domain": "Data",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "statistics": {
+      "id": "statistics",
+      "name": "Statistics",
+      "synonyms": [
+        "statistics",
+        "stats",
+        "statistical analysis"
+      ],
+      "domain": "Data",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "deep-learning": {
+      "id": "deep-learning",
+      "name": "Deep Learning",
+      "synonyms": [
+        "deep learning",
+        "dl"
+      ],
+      "domain": "ML",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "transformers": {
+      "id": "transformers",
+      "name": "Transformers (ML)",
+      "synonyms": [
+        "transformers",
+        "transformer models"
+      ],
+      "domain": "ML",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "bert": {
+      "id": "bert",
+      "name": "BERT",
+      "synonyms": [
+        "bert",
+        "bidirectional encoder representations"
+      ],
+      "domain": "ML",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "tool"
+    },
+    "gpt": {
+      "id": "gpt",
+      "name": "GPT",
+      "synonyms": [
+        "gpt",
+        "generative pre-trained transformer"
+      ],
+      "domain": "ML",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "rag": {
+      "id": "rag",
+      "name": "RAG",
+      "synonyms": [
+        "rag",
+        "retrieval augmented generation",
+        "retrieval-augmented generation"
+      ],
+      "domain": "ML",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "opencv": {
+      "id": "opencv",
+      "name": "OpenCV",
+      "synonyms": [
+        "opencv",
+        "open cv",
+        "computer vision library"
+      ],
+      "domain": "ML",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "tool"
+    },
+    "devops": {
+      "id": "devops",
+      "name": "DevOps",
+      "synonyms": [
+        "devops",
+        "dev ops"
+      ],
+      "domain": "DevOps",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "methodology"
+    },
+    "alerting": {
+      "id": "alerting",
+      "name": "Alerting",
+      "synonyms": [
+        "alerting",
+        "alerts",
+        "alert management"
+      ],
+      "domain": "DevOps",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "apm": {
+      "id": "apm",
+      "name": "APM",
+      "synonyms": [
+        "apm",
+        "application performance monitoring"
+      ],
+      "domain": "DevOps",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "automation": {
+      "id": "automation",
+      "name": "Automation",
+      "synonyms": [
+        "automation",
+        "process automation"
+      ],
+      "domain": "DevOps",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "cdn": {
+      "id": "cdn",
+      "name": "CDN",
+      "synonyms": [
+        "cdn",
+        "content delivery network"
+      ],
+      "domain": "DevOps",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "dashboards": {
+      "id": "dashboards",
+      "name": "Dashboards",
+      "synonyms": [
+        "dashboards",
+        "ops dashboard",
+        "monitoring dashboard"
+      ],
+      "domain": "DevOps",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "load-balancing": {
+      "id": "load-balancing",
+      "name": "Load Balancing",
+      "synonyms": [
+        "load balancing",
+        "load balancer",
+        "lb"
+      ],
+      "domain": "DevOps",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "local-dev": {
+      "id": "local-dev",
+      "name": "Local Development",
+      "synonyms": [
+        "local development",
+        "local-dev",
+        "dev environment"
+      ],
+      "domain": "DevOps",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "os": {
+      "id": "os",
+      "name": "Operating Systems",
+      "synonyms": [
+        "os",
+        "operating system",
+        "operating systems"
+      ],
+      "domain": "DevOps",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "ssh": {
+      "id": "ssh",
+      "name": "SSH",
+      "synonyms": [
+        "ssh",
+        "secure shell"
+      ],
+      "domain": "DevOps",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "tool"
+    },
+    "saml": {
+      "id": "saml",
+      "name": "SAML",
+      "synonyms": [
+        "saml",
+        "saml2",
+        "security assertion markup language"
+      ],
+      "domain": "Security",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "siem": {
+      "id": "siem",
+      "name": "SIEM",
+      "synonyms": [
+        "siem",
+        "security information and event management"
+      ],
+      "domain": "Security",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "vulnerability-assessment": {
+      "id": "vulnerability-assessment",
+      "name": "Vulnerability Assessment",
+      "synonyms": [
+        "vulnerability assessment",
+        "vuln assessment",
+        "vulnerability scanning"
+      ],
+      "domain": "Security",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "web-security": {
+      "id": "web-security",
+      "name": "Web Security",
+      "synonyms": [
+        "web security",
+        "application security",
+        "appsec"
+      ],
+      "domain": "Security",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "acceptance-testing": {
+      "id": "acceptance-testing",
+      "name": "Acceptance Testing",
+      "synonyms": [
+        "acceptance testing",
+        "uat",
+        "user acceptance testing"
+      ],
+      "domain": "QA",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "methodology"
+    },
+    "cucumber": {
+      "id": "cucumber",
+      "name": "Cucumber",
+      "synonyms": [
+        "cucumber",
+        "gherkin"
+      ],
+      "domain": "QA",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "tool"
+    },
+    "mocking": {
+      "id": "mocking",
+      "name": "Mocking",
+      "synonyms": [
+        "mocking",
+        "mocks",
+        "test doubles"
+      ],
+      "domain": "QA",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "cocoapods": {
+      "id": "cocoapods",
+      "name": "CocoaPods",
+      "synonyms": [
+        "cocoapods",
+        "cocoa pods"
+      ],
+      "domain": "Mobile",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "tool"
+    },
+    "offline-first": {
+      "id": "offline-first",
+      "name": "Offline-first",
+      "synonyms": [
+        "offline-first",
+        "offline first",
+        "offline sync"
+      ],
+      "domain": "Mobile",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "video": {
+      "id": "video",
+      "name": "Video",
+      "synonyms": [
+        "video",
+        "video processing",
+        "streaming video"
+      ],
+      "domain": "General",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "cap-theorem": {
+      "id": "cap-theorem",
+      "name": "CAP Theorem",
+      "synonyms": [
+        "cap theorem",
+        "cap"
+      ],
+      "domain": "Backend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "clean-code": {
+      "id": "clean-code",
+      "name": "Clean Code",
+      "synonyms": [
+        "clean code",
+        "clean-code"
+      ],
+      "domain": "General",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
+    },
+    "consensus": {
+      "id": "consensus",
+      "name": "Consensus",
+      "synonyms": [
+        "consensus",
+        "consensus algorithms",
+        "raft",
+        "paxos"
+      ],
+      "domain": "Backend",
+      "parent_skills": [],
+      "child_skills": [],
+      "related_skills": [],
+      "category": "concept"
     }
   },
   "jobs": {
@@ -3706,7 +4482,13 @@
         "graphql"
       ],
       "domain": "Backend",
-      "keywords": ["backend", "server-side", "api", "microservices", "database"],
+      "keywords": [
+        "backend",
+        "server-side",
+        "api",
+        "microservices",
+        "database"
+      ],
       "focus_areas": "Focus on system design, API quality, database choices, scalability patterns, and performance."
     },
     "frontend-developer": {
@@ -3732,7 +4514,14 @@
         "storybook"
       ],
       "domain": "Frontend",
-      "keywords": ["frontend", "front-end", "ui", "ux", "web", "spa"],
+      "keywords": [
+        "frontend",
+        "front-end",
+        "ui",
+        "ux",
+        "web",
+        "spa"
+      ],
       "focus_areas": "Focus on UI architecture, component design, state management, performance optimization, and accessibility."
     },
     "fullstack-developer": {
@@ -3760,7 +4549,11 @@
         "tailwind"
       ],
       "domain": "Fullstack",
-      "keywords": ["fullstack", "full-stack", "full stack"],
+      "keywords": [
+        "fullstack",
+        "full-stack",
+        "full stack"
+      ],
       "focus_areas": "Focus on balance between frontend and backend, state management, API architecture, and end-to-end delivery."
     },
     "devops-engineer": {
@@ -3787,7 +4580,14 @@
         "gitops"
       ],
       "domain": "DevOps",
-      "keywords": ["devops", "dev-ops", "infrastructure", "automation", "ci/cd", "pipeline"],
+      "keywords": [
+        "devops",
+        "dev-ops",
+        "infrastructure",
+        "automation",
+        "ci/cd",
+        "pipeline"
+      ],
       "focus_areas": "Focus on infrastructure automation, CI/CD depth, container orchestration, monitoring, and reliability."
     },
     "sre": {
@@ -3810,10 +4610,16 @@
         "elk-stack",
         "aws",
         "load-testing",
-        "golang"
+        "go"
       ],
       "domain": "DevOps",
-      "keywords": ["sre", "site reliability", "reliability", "on-call", "incident"],
+      "keywords": [
+        "sre",
+        "site reliability",
+        "reliability",
+        "on-call",
+        "incident"
+      ],
       "focus_areas": "Focus on reliability engineering, incident response, SLOs/SLAs, observability, and capacity planning."
     },
     "cloud-engineer": {
@@ -3839,7 +4645,13 @@
         "infrastructure-as-code"
       ],
       "domain": "Cloud",
-      "keywords": ["cloud", "aws", "azure", "gcp", "cloud architect"],
+      "keywords": [
+        "cloud",
+        "aws",
+        "azure",
+        "gcp",
+        "cloud architect"
+      ],
       "focus_areas": "Focus on cloud architecture, cost optimization, security, and multi-service orchestration."
     },
     "data-engineer": {
@@ -3865,7 +4677,13 @@
         "scala"
       ],
       "domain": "Data",
-      "keywords": ["data engineer", "etl", "data pipeline", "data warehouse", "big data"],
+      "keywords": [
+        "data engineer",
+        "etl",
+        "data pipeline",
+        "data warehouse",
+        "big data"
+      ],
       "focus_areas": "Focus on data pipeline design, ETL processes, storage solutions, data modeling, and batch/stream processing."
     },
     "ml-engineer": {
@@ -3891,7 +4709,13 @@
         "numpy"
       ],
       "domain": "ML",
-      "keywords": ["machine learning", "ml", "deep learning", "ai engineer", "mlops"],
+      "keywords": [
+        "machine learning",
+        "ml",
+        "deep learning",
+        "ai engineer",
+        "mlops"
+      ],
       "focus_areas": "Focus on model architecture, training pipelines, MLOps practices, feature engineering, and deployment strategies."
     },
     "data-scientist": {
@@ -3915,7 +4739,12 @@
         "bigquery"
       ],
       "domain": "Data",
-      "keywords": ["data scientist", "data science", "analytics", "statistical"],
+      "keywords": [
+        "data scientist",
+        "data science",
+        "analytics",
+        "statistical"
+      ],
       "focus_areas": "Focus on statistical methodology, experiment design, data storytelling, and insight extraction."
     },
     "mobile-developer": {
@@ -3937,7 +4766,11 @@
         "unit-testing"
       ],
       "domain": "Mobile",
-      "keywords": ["mobile", "app developer", "cross-platform"],
+      "keywords": [
+        "mobile",
+        "app developer",
+        "cross-platform"
+      ],
       "focus_areas": "Focus on mobile architecture patterns, platform-specific best practices, performance, and UX."
     },
     "ios-developer": {
@@ -3958,7 +4791,12 @@
         "flutter"
       ],
       "domain": "Mobile",
-      "keywords": ["ios", "iphone", "swift", "apple"],
+      "keywords": [
+        "ios",
+        "iphone",
+        "swift",
+        "apple"
+      ],
       "focus_areas": "Focus on iOS architecture (MVVM/VIPER), SwiftUI/UIKit patterns, memory management, and App Store guidelines."
     },
     "android-developer": {
@@ -3980,7 +4818,11 @@
         "react-native"
       ],
       "domain": "Mobile",
-      "keywords": ["android", "kotlin", "google play"],
+      "keywords": [
+        "android",
+        "kotlin",
+        "google play"
+      ],
       "focus_areas": "Focus on Android architecture (MVVM/Clean), Jetpack Compose, lifecycle management, and Play Store guidelines."
     },
     "security-engineer": {
@@ -4005,7 +4847,13 @@
         "kubernetes"
       ],
       "domain": "Security",
-      "keywords": ["security", "cybersecurity", "infosec", "appsec", "pentester"],
+      "keywords": [
+        "security",
+        "cybersecurity",
+        "infosec",
+        "appsec",
+        "pentester"
+      ],
       "focus_areas": "Focus on threat modeling, secure coding practices, compliance, and vulnerability management."
     },
     "qa-engineer": {
@@ -4029,7 +4877,12 @@
         "docker"
       ],
       "domain": "QA",
-      "keywords": ["qa", "quality assurance", "tester", "test engineer"],
+      "keywords": [
+        "qa",
+        "quality assurance",
+        "tester",
+        "test engineer"
+      ],
       "focus_areas": "Focus on test strategy, automation coverage, CI integration, and quality metrics."
     },
     "qa-automation-engineer": {
@@ -4054,7 +4907,11 @@
         "postman"
       ],
       "domain": "QA",
-      "keywords": ["automation", "test automation", "qa automation"],
+      "keywords": [
+        "automation",
+        "test automation",
+        "qa automation"
+      ],
       "focus_areas": "Focus on automation framework design, test maintainability, CI pipeline integration, and coverage reporting."
     }
   }

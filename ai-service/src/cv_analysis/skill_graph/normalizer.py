@@ -416,7 +416,11 @@ class SkillNormalizer:
         return False
 
     def implies_skill(self, evidenced_id: str, target_id: str) -> bool:
-        """Check if having skill A implies knowledge of skill B."""
+        """Check if having skill A implies knowledge of skill B.
+
+        Only parent/child hierarchy — not ``related_skills`` (those are
+        co-occurrence edges and over-imply evidence).
+        """
         if evidenced_id == target_id:
             return True
 
@@ -429,9 +433,6 @@ class SkillNormalizer:
 
         target = self._graph.skills.get(target_id)
         if target and evidenced_id in target.child_skills:
-            return True
-
-        if target_id in evidenced.related_skills:
             return True
 
         return False

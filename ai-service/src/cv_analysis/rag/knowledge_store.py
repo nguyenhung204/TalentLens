@@ -69,10 +69,9 @@ class ATSKnowledgeStore:
         logger.info(f"ATSKnowledgeStore loaded from {path}")
 
     def get_ats_context(self, role: str, skills: list[str]) -> str:
-        """Retrieve ATS rules and scoring standards relevant to role.
+        """Retrieve ATS / structure standards relevant to role.
 
-        Used by: ats_scorer.py — provides ground-truth ATS rules so LLM
-        scores based on actual standards instead of hallucinating criteria.
+        Used by JD match to ground industry standards in the briefing prompt.
         """
         query = (
             f"ATS scoring rubric and structure requirements for "
@@ -118,10 +117,9 @@ class ATSKnowledgeStore:
         return self._format_context(docs)
 
     def get_keyword_context(self, role: str, skills: list[str]) -> str:
-        """Retrieve keyword taxonomy and ATS matching rules for role.
+        """Retrieve keyword taxonomy for role.
 
-        Used by: ats_scorer.py keyword_coverage evaluation — ensures LLM
-        evaluates keywords against actual industry taxonomy.
+        Used by JD match to ground skill/keyword expectations in the briefing.
         """
         query = (
             f"Keyword taxonomy and ATS matching rules for {role} "
@@ -133,8 +131,7 @@ class ATSKnowledgeStore:
     def get_role_expectations(self, role: str, years_experience: int) -> str:
         """Retrieve expected skills and responsibilities for role + level.
 
-        Used by: cross-validation — determines if CV content matches
-        expected seniority level.
+        Used by JD match to align seniority expectations with the JD.
         """
         level = self._estimate_level(years_experience)
         query = (
@@ -142,23 +139,6 @@ class ATSKnowledgeStore:
             f"with {years_experience} years experience in IT"
         )
         docs = self._vectorstore.similarity_search(query, k=3)
-        return self._format_context(docs)
-
-    def get_vietnamese_context(self, role: str) -> str:
-        """Retrieve Vietnam IT market specific guidance.
-
-        Used when language_preference is 'vi' — provides local market
-        context for more relevant feedback.
-        """
-        query = f"Vietnam IT resume standards and job market for {role}"
-        docs = self._vectorstore.similarity_search(
-            query,
-            k=3,
-            filter={"category": "vietnamese_market"},
-        )
-        # Fallback to unfiltered if no Vietnamese-specific results
-        if not docs:
-            docs = self._vectorstore.similarity_search(query, k=3)
         return self._format_context(docs)
 
     def _format_context(self, docs: list) -> str:

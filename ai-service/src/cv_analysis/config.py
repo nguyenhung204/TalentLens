@@ -20,12 +20,6 @@ class CVAnalysisConfig:
     local_ft_base_url: str = "http://host.docker.internal:8000/v1"
     local_ft_model: str = "cv-evaluator-lora"
 
-    # ATS scoring weights (must sum to 1.0)
-    ats_structure_weight: float = 0.30
-    ats_readability_weight: float = 0.25
-    ats_completeness_weight: float = 0.25
-    ats_keyword_coverage_weight: float = 0.20
-
     # Job match scoring weights (must sum to 1.0)
     jm_skills_weight: float = 0.40
     jm_responsibility_weight: float = 0.35
@@ -37,7 +31,6 @@ class CVAnalysisConfig:
     llm_retry_count: int = 1
 
     # Thresholds
-    low_ats_threshold: int = 60
     low_job_match_threshold: int = 50
     low_quantifiable_coverage_threshold: int = 50
     min_suggestions: int = 3
@@ -46,17 +39,6 @@ class CVAnalysisConfig:
 
     def __post_init__(self) -> None:
         """Validate that weight groups sum to 1.0."""
-        ats_sum = (
-            self.ats_structure_weight
-            + self.ats_readability_weight
-            + self.ats_completeness_weight
-            + self.ats_keyword_coverage_weight
-        )
-        if abs(ats_sum - 1.0) > 0.001:
-            raise ValueError(
-                f"ATS weights must sum to 1.0, got {ats_sum:.4f}"
-            )
-
         jm_sum = (
             self.jm_skills_weight
             + self.jm_responsibility_weight

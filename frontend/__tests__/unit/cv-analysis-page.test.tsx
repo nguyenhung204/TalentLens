@@ -60,7 +60,6 @@ type MatchResultFixture = {
   keyword_score: { score: number; reasoning: string; factors: string[]; deductions: string[] };
   scoring_weights: Record<string, number>;
   scoring_methodology: string;
-  ats_keywords_to_add: string[];
   skill_frequencies: [];
   format_check: null;
   section_presence: null;
@@ -102,7 +101,6 @@ function sampleMatch(language?: string): MatchResultFixture {
     keyword_score: { score: 65, reasoning: '', factors: [], deductions: [] },
     scoring_weights: {},
     scoring_methodology: '',
-    ats_keywords_to_add: [],
     skill_frequencies: [],
     format_check: null,
     section_presence: null,

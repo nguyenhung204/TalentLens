@@ -40,7 +40,6 @@ function minimalResult(over: Partial<JdMatchResult>): JdMatchResult {
     keyword_score: { score: 0, reasoning: '', factors: [], deductions: [] },
     scoring_weights: {},
     scoring_methodology: '',
-    ats_keywords_to_add: [],
     skill_frequencies: [],
     format_check: null,
     section_presence: null,

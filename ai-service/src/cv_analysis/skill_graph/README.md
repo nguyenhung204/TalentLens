@@ -19,7 +19,7 @@ Canonical ontology for CV skill normalization (`SkillNormalizer`).
 | `normalize` / `search_terms(skill)` | Exact synonym, parenthetical (`(AWS)`), compact (`Node JS`), then longest whole-token synonym in a phrase (`Microservices architecture`). **SSOT** for JD-match enrichment needles. Related/parent/child are never search needles. |
 | `SkillLookup` protocol | Inject fake lookups in tests; production uses `SkillNormalizer` |
 
-Do **not** hardcode skill aliases in enrichment or other analyzers — add synonyms to the graph (JSON → import) instead.
+Do **not** hardcode skill aliases in enrichment or other analyzers â€” add synonyms to the graph (JSON â†’ import) instead.
 
 ## Apply / re-seed
 
@@ -37,3 +37,9 @@ python ai-service/scripts/import_skill_graph.py
 ```
 
 Defaults: `localhost:5432`, db `interview_platform`, user `interview`, password `interview_secret` (override with `DB_*` env vars). Import is idempotent (upsert + replace synonyms/relations per skill).
+
+## Maintain
+
+When editing `data/it_skills.json` or regenerating via `data/_generate.py`, every `parent_skills` / `child_skills` / `related_skills` (and job `required_skills` / `preferred_skills`) entry must reference an existing skill id.
+
+If a relation is real but the target skill is missing, **add the skill node** (with synonyms/domain/category) — do not delete the edge. Only drop a relation when it is wrong. Alias duplicates of an existing skill (e.g. `golang` → `go`) should be remapped to the canonical id, not duplicated.

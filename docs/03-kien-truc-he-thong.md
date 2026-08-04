@@ -284,7 +284,7 @@ flowchart TB
     subgraph CVA["cv_analysis/"]
         CS["service.py · service_v2.py"]
         AGN["agents/<br/>context_matcher · technical_reviewer<br/>validator · result_builder"]
-        ANL["analyzers/<br/>ats_scorer · skills_evaluator<br/>jd_match_analyzer · summary_analyzer<br/>experience_batch · projects_batch"]
+        ANL["analyzers/<br/>skills_evaluator<br/>jd_match_analyzer · summary_analyzer<br/>experience_batch · projects_batch"]
         PRE["preprocessing/<br/>section_splitter · skill_cleaner<br/>date_normalizer · quantifiable_detector"]
         RAG["rag/<br/>knowledge_store · onnx_embeddings · build_index"]
         SG["skill_graph/"]
