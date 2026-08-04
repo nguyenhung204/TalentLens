@@ -39,6 +39,7 @@ describe('RealtimeGateway', () => {
     getOrCreateStream: jest.fn(),
     sendAudioChunk: jest.fn(),
     endStream: jest.fn(),
+    rotateListeningStream: jest.fn(),
     generateTTS: jest.fn(),
     cancelTTS: jest.fn(),
     hasActiveStream: jest.fn(),
@@ -294,6 +295,7 @@ describe('RealtimeGateway', () => {
         false,
         undefined,
         undefined,
+        undefined,
       );
     });
 
@@ -325,13 +327,16 @@ describe('RealtimeGateway', () => {
       };
 
       callbacks.onTranscriptFinal('yes');
-      callbacks.onTranscriptFinal('I built APIs for payments.');
+      callbacks.onTranscriptFinal('I use Docker.');
+      callbacks.onTranscriptFinal(
+        'I have one year of experience building backend services.',
+      );
 
       expect(gateway.server.to).toHaveBeenCalledWith('user:user-123');
       const toResults = (gateway.server.to as jest.Mock).mock.results;
       const emitFn = toResults[toResults.length - 1].value.emit as jest.Mock;
       expect(emitFn).toHaveBeenCalledWith('transcript:final', {
-        text: 'I built APIs for payments.',
+        text: 'I use Docker. I have one year of experience building backend services.',
         isFinal: true,
       });
     });
@@ -593,7 +598,13 @@ describe('RealtimeGateway', () => {
       gateway.requestTTS('user-123', 'session-1', 'Tell me about yourself', 'en-female');
 
       expect(mockAudioStreamManager.generateTTS).toHaveBeenCalledWith(
-        { text: 'Tell me about yourself', voiceId: 'en-female', sessionId: 'session-1' },
+        expect.objectContaining({
+          text: 'Tell me about yourself',
+          voiceId: 'en-female',
+          sessionId: 'session-1',
+          questionId: '',
+          ttsStartMs: expect.any(Number),
+        }),
         expect.objectContaining({
           onTTSAudio: expect.any(Function),
           onError: expect.any(Function),
@@ -602,11 +613,32 @@ describe('RealtimeGateway', () => {
       );
     });
 
+    it('should pass questionId through to generateTTS', () => {
+      gateway.requestTTS(
+        'user-123',
+        'session-1',
+        'Goodbye',
+        'en',
+        'session-1-closing',
+      );
+
+      expect(mockAudioStreamManager.generateTTS).toHaveBeenCalledWith(
+        expect.objectContaining({
+          questionId: 'session-1-closing',
+        }),
+        expect.any(Object),
+      );
+    });
+
     it('should use default voiceId when not specified', () => {
       gateway.requestTTS('user-123', 'session-1', 'Hello');
 
       expect(mockAudioStreamManager.generateTTS).toHaveBeenCalledWith(
-        { text: 'Hello', voiceId: 'default', sessionId: 'session-1' },
+        expect.objectContaining({
+          text: 'Hello',
+          voiceId: 'default',
+          sessionId: 'session-1',
+        }),
         expect.any(Object),
       );
     });
@@ -622,6 +654,54 @@ describe('RealtimeGateway', () => {
       expect(gateway.server.to).toHaveBeenCalledWith('user:user-123');
       const emitFn = (gateway.server.to as jest.Mock).mock.results[0].value.emit;
       expect(emitFn).toHaveBeenCalledWith('audio:response', audioData);
+    });
+  });
+
+  describe('handleTtsPlaybackFinished', () => {
+    it('rotates listening stream onto the spoken questionId', async () => {
+      const client = createMockSocket();
+      client.data = {
+        userId: 'user-123',
+        sessionId: 'session-1',
+        languagePreference: 'en',
+      };
+      mockSessionQuery.getSession.mockResolvedValueOnce({
+        language_preference: 'en',
+        user_id: 'user-123',
+      });
+
+      await gateway.handleTtsPlaybackFinished(client, {
+        sessionId: 'session-1',
+        questionId: 'hr-q-1',
+      });
+
+      expect(mockAudioStreamManager.rotateListeningStream).toHaveBeenCalledWith(
+        'session-1',
+        'hr-q-1',
+        expect.any(Object),
+        'en',
+        undefined,
+      );
+    });
+
+    it('skips rotate for greeting and closing turns', async () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123', sessionId: 'session-1' };
+      mockSessionQuery.getSession.mockResolvedValue({
+        language_preference: 'en',
+        user_id: 'user-123',
+      });
+
+      await gateway.handleTtsPlaybackFinished(client, {
+        sessionId: 'session-1',
+        questionId: 'greeting',
+      });
+      await gateway.handleTtsPlaybackFinished(client, {
+        sessionId: 'session-1',
+        questionId: 'session-1-closing',
+      });
+
+      expect(mockAudioStreamManager.rotateListeningStream).not.toHaveBeenCalled();
     });
   });
 

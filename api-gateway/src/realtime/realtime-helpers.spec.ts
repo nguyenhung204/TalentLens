@@ -27,12 +27,33 @@ describe('evaluateTranscriptFinal', () => {
 
     const second = evaluateTranscriptFinal(
       's1',
-      'for payments at scale.',
+      'for payments at scale across our backend services.',
       coalesce,
     );
     expect(second.shouldSubmit).toBe(true);
-    expect(second.cleanText).toBe('I built APIs for payments at scale.');
+    expect(second.cleanText).toBe(
+      'I built APIs for payments at scale across our backend services.',
+    );
     expect(coalesce.has('s1')).toBe(false);
+  });
+
+  it('submits short tech acronyms immediately without coalescing', () => {
+    const coalesce = new Map<string, string>();
+    const epr = evaluateTranscriptFinal('s1', 'EPR', coalesce);
+    expect(epr.shouldSubmit).toBe(true);
+    expect(epr.cleanText).toBe('EPR');
+    expect(coalesce.has('s1')).toBe(false);
+
+    const sql = evaluateTranscriptFinal('s2', 'SQL', coalesce);
+    expect(sql.shouldSubmit).toBe(true);
+    expect(sql.cleanText).toBe('SQL');
+  });
+
+  it('still coalesces weak short phrases like "I built"', () => {
+    const coalesce = new Map<string, string>();
+    const weak = evaluateTranscriptFinal('s1', 'I built', coalesce);
+    expect(weak.shouldSubmit).toBe(false);
+    expect(weak.reason).toBe('coalesced_short_answer');
   });
 });
 
@@ -81,7 +102,13 @@ describe('SessionConcludingCoordinator', () => {
       message: 'Thanks',
       fallbackTtlMs: 5000,
     });
-    expect(requestTTS).toHaveBeenCalledWith('u1', 's1', 'Thanks', 'en');
+    expect(requestTTS).toHaveBeenCalledWith(
+      'u1',
+      's1',
+      'Thanks',
+      'en',
+      '',
+    );
 
     jest.advanceTimersByTime(5000);
     expect(onFinalize).toHaveBeenCalledWith('u1', 's1', 'timeout');

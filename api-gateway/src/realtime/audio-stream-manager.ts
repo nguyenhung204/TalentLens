@@ -36,6 +36,8 @@ interface SessionStream {
   stream: ClientDuplexStream<AudioChunk, AudioResult>;
   sequenceNumber: number;
   sessionId: string;
+  /** Workflow question id used for MinIO assembly labeling (x-question-id). */
+  questionId?: string;
 }
 
 /**
@@ -67,29 +69,49 @@ export class AudioStreamManager {
     callbacks: AudioStreamCallbacks,
     languagePreference?: string,
     sttHotwords?: string[],
+    questionId?: string,
   ): SessionStream {
     const existing = this.activeStreams.get(sessionId);
     if (existing) {
-      return existing;
+      // Recreate when the listening question id changed so assembly maps
+      // to the correct interview_qa row (avoid stale x-question-id).
+      if (questionId && existing.questionId !== questionId) {
+        this.logger.log(
+          `Recreating audio stream for session ${sessionId}: ` +
+            `${existing.questionId ?? '(none)'} → ${questionId}`,
+        );
+        this.endStream(sessionId);
+      } else {
+        return existing;
+      }
     }
 
     this.logger.log(
       `Creating gRPC audio stream for session ${sessionId}` +
         (languagePreference ? ` (language: ${languagePreference})` : '') +
-        (sttHotwords?.length ? ` (hotwords: ${sttHotwords.join(',')})` : ''),
+        (sttHotwords?.length ? ` (hotwords: ${sttHotwords.join(',')})` : '') +
+        (questionId ? ` (question: ${questionId})` : ''),
     );
 
     // Forward the session language so the STT engine can force the
     // transcription language instead of auto-detecting per partial.
     // Hotwords are set once at stream open (stable Whisper initial_prompt).
+    // questionId labels answer-audio assembly for the listening window.
     let metadata: Metadata | undefined;
-    if (languagePreference || (sttHotwords && sttHotwords.length > 0)) {
+    if (
+      languagePreference ||
+      (sttHotwords && sttHotwords.length > 0) ||
+      questionId
+    ) {
       metadata = new Metadata();
       if (languagePreference) {
         metadata.set('x-language-preference', languagePreference);
       }
       if (sttHotwords && sttHotwords.length > 0) {
         metadata.set('x-stt-hotwords', sttHotwords.slice(0, 12).join(','));
+      }
+      if (questionId) {
+        metadata.set('x-question-id', questionId);
       }
     }
 
@@ -98,6 +120,7 @@ export class AudioStreamManager {
       stream,
       sequenceNumber: 0,
       sessionId,
+      questionId,
     };
 
     // Listen for responses from the AI Service
@@ -134,12 +157,14 @@ export class AudioStreamManager {
     isFinal = false,
     languagePreference?: string,
     sttHotwords?: string[],
+    questionId?: string,
   ): void {
     const sessionStream = this.getOrCreateStream(
       sessionId,
       callbacks,
       languagePreference,
       sttHotwords,
+      questionId,
     );
     sessionStream.sequenceNumber += 1;
 
@@ -151,6 +176,37 @@ export class AudioStreamManager {
     };
 
     sessionStream.stream.write(chunk);
+  }
+
+  /**
+   * End the current listening stream (finalizes assembly) and reopen with a
+   * new x-question-id so answer audio segments per interview turn.
+   */
+  rotateListeningStream(
+    sessionId: string,
+    questionId: string,
+    callbacks: AudioStreamCallbacks,
+    languagePreference?: string,
+    sttHotwords?: string[],
+  ): SessionStream {
+    const existing = this.activeStreams.get(sessionId);
+    if (existing?.questionId === questionId) {
+      return existing;
+    }
+    if (existing) {
+      this.logger.log(
+        `Rotating audio stream for session ${sessionId}: ` +
+          `${existing.questionId ?? '(none)'} → ${questionId}`,
+      );
+      this.endStream(sessionId);
+    }
+    return this.getOrCreateStream(
+      sessionId,
+      callbacks,
+      languagePreference,
+      sttHotwords,
+      questionId,
+    );
   }
 
   /**

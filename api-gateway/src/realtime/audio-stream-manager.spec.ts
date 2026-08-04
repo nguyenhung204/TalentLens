@@ -106,6 +106,56 @@ describe('AudioStreamManager', () => {
 
       expect(grpcClientService.createAudioStream).toHaveBeenCalledTimes(2);
     });
+
+    it('should pass x-question-id metadata when questionId is set', () => {
+      manager.getOrCreateStream(
+        'session-1',
+        mockCallbacks,
+        'en',
+        ['React'],
+        'hr-q-1',
+      );
+
+      expect(grpcClientService.createAudioStream).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metadata: expect.anything(),
+        }),
+      );
+      const call = (grpcClientService.createAudioStream as jest.Mock).mock
+        .calls[0][0];
+      const md = call.metadata as { get: (key: string) => string[] };
+      expect(md.get('x-question-id')).toEqual(['hr-q-1']);
+      expect(md.get('x-stt-hotwords')[0]).toContain('React');
+    });
+  });
+
+  describe('rotateListeningStream', () => {
+    it('ends previous stream and opens with the new question id', () => {
+      const first = createMockDuplexStream();
+      const second = createMockDuplexStream();
+      (grpcClientService.createAudioStream as jest.Mock)
+        .mockReturnValueOnce(first)
+        .mockReturnValueOnce(second);
+
+      manager.getOrCreateStream('session-1', mockCallbacks, 'en', [], 'q1');
+      const rotated = manager.rotateListeningStream(
+        'session-1',
+        'q2',
+        mockCallbacks,
+        'en',
+        [],
+      );
+
+      expect(first.end).toHaveBeenCalled();
+      expect(rotated.questionId).toBe('q2');
+      expect(grpcClientService.createAudioStream).toHaveBeenCalledTimes(2);
+    });
+
+    it('no-ops when question id is unchanged', () => {
+      manager.getOrCreateStream('session-1', mockCallbacks, 'en', [], 'q1');
+      manager.rotateListeningStream('session-1', 'q1', mockCallbacks, 'en', []);
+      expect(grpcClientService.createAudioStream).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('sendAudioChunk', () => {

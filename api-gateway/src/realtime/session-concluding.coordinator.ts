@@ -17,6 +17,7 @@ export type SessionConcludingHooks = {
     sessionId: string,
     message: string,
     voiceId: string,
+    questionId?: string,
   ) => void;
   onFinalize: (
     userId: string,
@@ -42,6 +43,7 @@ export class SessionConcludingCoordinator {
     fallbackTtlMs: number,
     voiceId: string,
     hooks: SessionConcludingHooks,
+    questionId = '',
   ): void {
     this.clear(sessionId);
     const boundedTtl = Math.max(4000, fallbackTtlMs);
@@ -50,7 +52,7 @@ export class SessionConcludingCoordinator {
       message,
       fallbackTtlMs: boundedTtl,
     });
-    hooks.requestTTS(userId, sessionId, message, voiceId);
+    hooks.requestTTS(userId, sessionId, message, voiceId, questionId);
     const timer = setTimeout(() => {
       this.finalize(sessionId, 'timeout', hooks);
     }, boundedTtl);

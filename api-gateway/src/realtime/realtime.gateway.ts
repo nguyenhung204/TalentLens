@@ -38,6 +38,10 @@ import {
 } from './audio-assembled-dedupe';
 import { SessionConcludingCoordinator } from './session-concluding.coordinator';
 import { evaluateTranscriptFinal } from './transcript-final-gate';
+import {
+  isNonAnswerListeningId,
+  toMainListeningQuestionId,
+} from './listening-question';
 import { TTSRequest } from '../../../generated/ts/ai_service';
 
 @WebSocketGateway({
@@ -68,6 +72,15 @@ export class RealtimeGateway
     string,
     { questionText: string; questionId: string; topic?: string; voiceId: string }
   >();
+
+  /** Question id currently used to label answer-audio assembly (listening window). */
+  private readonly listeningQuestionBySession = new Map<string, string>();
+
+  /**
+   * Session-clock epoch (Date.now at first room join / recording start).
+   * Used so TTS adelay aligns with the continuous PiP timeline.
+   */
+  private readonly sessionStartedAt = new Map<string, number>();
 
   /**
    * Sessions currently proctor-paused. In-flight workflow soft-turns must not
@@ -142,8 +155,20 @@ export class RealtimeGateway
     // Dispose flow controller for this session if it exists
     const sessionId = client.data?.sessionId;
     if (sessionId) {
+      // Multi-tab / reconnect: only tear down session-scoped state when no
+      // other sockets remain in the session room (preserve PiP clock + listening).
+      const othersRemain = this.countSessionSockets(sessionId, client.id) > 0;
+      if (othersRemain) {
+        this.logger.debug(
+          `Session ${sessionId} still has other sockets; skipping full teardown`,
+        );
+        return;
+      }
+
       this.noAnswerIndexBySession.delete(sessionId);
       this.transcriptCoalesceBySession.delete(sessionId);
+      this.listeningQuestionBySession.delete(sessionId);
+      this.sessionStartedAt.delete(sessionId);
       this.sessionConcluding.clear(sessionId);
       const controller = this.flowControllers.get(sessionId);
       if (controller) {
@@ -303,9 +328,11 @@ export class RealtimeGateway
   /** Notify client that interview ended (no realtime evaluation). */
   sendSessionComplete(userId: string, sessionId: string): void {
     this.lastQuestionBySession.delete(sessionId);
+    this.listeningQuestionBySession.delete(sessionId);
     this.ttsSuspendedSessions.delete(sessionId);
     this.noAnswerIndexBySession.delete(sessionId);
     this.transcriptCoalesceBySession.delete(sessionId);
+    this.sessionStartedAt.delete(sessionId);
     this.sessionConcluding.clear(sessionId);
     clearAssembledEmitsForSession(this.assembledEmitBySessionKey, sessionId);
     this.server.to(`user:${userId}`).emit('session:complete', { sessionId });
@@ -347,10 +374,21 @@ export class RealtimeGateway
 
     client.data.sessionId = data.sessionId;
     client.join(`session:${data.sessionId}`);
+    if (!this.sessionStartedAt.has(data.sessionId)) {
+      // Prefer DB started_at so reconnect / late join keep a stable PiP clock.
+      const fromDb = session.started_at
+        ? new Date(session.started_at).getTime()
+        : NaN;
+      this.sessionStartedAt.set(
+        data.sessionId,
+        Number.isFinite(fromDb) ? fromDb : Date.now(),
+      );
+    }
 
     // Resolve the session's language preference so the STT stream can be
     // created with a forced transcription language instead of auto-detect.
-    // Hotwords (≤5 JD tech terms) are hydrated once for a stable Whisper prompt.
+    // Hotwords (cap STT_HOTWORD_CAP, entity reserve STT_ENTITY_RESERVED)
+    // are hydrated once for a stable Whisper prompt.
     try {
       client.data.languagePreference = session.language_preference;
       client.data.sttHotwords =
@@ -438,7 +476,13 @@ export class RealtimeGateway
         pending.topic,
       );
       try {
-        this.requestTTS(userId, sessionId, pending.questionText, pending.voiceId);
+        this.requestTTS(
+          userId,
+          sessionId,
+          pending.questionText,
+          pending.voiceId,
+          pending.questionId,
+        );
       } catch (error) {
         this.logger.warn(
           `Replay TTS failed for session ${sessionId}: ${
@@ -458,7 +502,14 @@ export class RealtimeGateway
     entry: { questionText: string; questionId: string; topic?: string; voiceId: string },
   ): void {
     this.lastQuestionBySession.set(sessionId, entry);
-    this.transcriptCoalesceBySession.delete(sessionId);
+    // Drop pending coalesce on turn change — flush to client if possible so
+    // short speech is not silently discarded.
+    const userId = this.getSessionUserId(sessionId);
+    if (userId) {
+      this.flushCoalescedTranscript(sessionId, userId);
+    } else {
+      this.transcriptCoalesceBySession.delete(sessionId);
+    }
   }
 
   /**
@@ -592,13 +643,34 @@ export class RealtimeGateway
         return;
       }
 
+      // Prefer coalesced short speech over empty no_answer — otherwise
+      // stacked weak finals are discarded on silence timeout.
+      const coalesced =
+        this.transcriptCoalesceBySession.get(sessionId)?.trim() ?? '';
+      this.transcriptCoalesceBySession.delete(sessionId);
+      if (coalesced) {
+        await this.grpcClientService.callSubmitAnswer({
+          sessionId,
+          questionId,
+          answerText: coalesced,
+          answerAudioPath: '',
+          answerDurationMs: 0,
+        });
+        this.sendTranscriptFinal(userId, coalesced);
+        this.logger.log(
+          `Client ${client.id} no_answer promoted coalesced transcript ` +
+            `for session ${sessionId} question ${questionId}`,
+        );
+        return;
+      }
+
       await this.grpcClientService.callSubmitAnswer({
         sessionId,
         questionId,
         answerText: '',
         answerAudioPath: '',
+        answerDurationMs: 0,
       });
-      this.transcriptCoalesceBySession.delete(sessionId);
       this.logger.log(
         `Client ${client.id} signaled no_answer for session ${sessionId} question ${questionId}`,
       );
@@ -617,7 +689,7 @@ export class RealtimeGateway
   @SubscribeMessage('tts:playback_finished')
   async handleTtsPlaybackFinished(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { sessionId?: string },
+    @MessageBody() data: { sessionId?: string; questionId?: string },
   ): Promise<void> {
     const userId = client.data?.userId as string | undefined;
     // Prefer joined session — never finalize another session from client payload alone.
@@ -632,7 +704,75 @@ export class RealtimeGateway
       );
       return;
     }
+    // Concluding handshake (no-op when not concluding).
     this.finalizeConcludingSession(sessionId, 'handshake');
+
+    // Open / rotate the listening audio stream onto the question that just
+    // finished speaking so mic assembly maps to the correct interview_qa row.
+    // Server-authoritative: prefer pending cache over client payload (stale
+    // soft-turn ids / client bugs must not remap assembly).
+    const pending = this.lastQuestionBySession.get(sessionId);
+    const rawId =
+      pending?.questionId?.trim() || data?.questionId?.trim() || '';
+    const questionId = toMainListeningQuestionId(rawId);
+    if (!questionId) return;
+    if (isNonAnswerListeningId(questionId)) {
+      this.logger.debug(
+        `Skipping listening rotate for non-answer turn ${questionId} session=${sessionId}`,
+      );
+      return;
+    }
+
+    const prev = this.listeningQuestionBySession.get(sessionId);
+    if (prev === questionId) return;
+
+    this.listeningQuestionBySession.set(sessionId, questionId);
+    const languagePreference = client.data?.languagePreference as
+      | string
+      | undefined;
+    const sttHotwords = client.data?.sttHotwords as string[] | undefined;
+    const callbacks = this.createStreamCallbacks(sessionId, userId);
+    this.audioStreamManager.rotateListeningStream(
+      sessionId,
+      questionId,
+      callbacks,
+      languagePreference,
+      sttHotwords,
+    );
+    // Ensure flow controller forwards onto the rotated stream.
+    this.getOrCreateFlowController(
+      sessionId,
+      userId,
+      languagePreference,
+      sttHotwords,
+    );
+  }
+
+  /** Flush pending coalesce buffer as transcript:final (turn change / teardown). */
+  private flushCoalescedTranscript(sessionId: string, userId: string): void {
+    const buf = this.transcriptCoalesceBySession.get(sessionId)?.trim() ?? '';
+    this.transcriptCoalesceBySession.delete(sessionId);
+    if (!buf) return;
+    this.sendTranscriptFinal(userId, buf);
+  }
+
+  /**
+   * Count sockets currently in the session room, optionally excluding one id
+   * (the disconnecting client may still appear in the adapter briefly).
+   */
+  private countSessionSockets(
+    sessionId: string,
+    excludeSocketId?: string,
+  ): number {
+    const rooms = this.server?.sockets?.adapter?.rooms;
+    const sessionRoom = rooms?.get(`session:${sessionId}`);
+    if (!sessionRoom) return 0;
+    let n = 0;
+    for (const id of sessionRoom) {
+      if (excludeSocketId && id === excludeSocketId) continue;
+      n++;
+    }
+    return n;
   }
 
   /**
@@ -687,6 +827,7 @@ export class RealtimeGateway
             false,
             languagePreference,
             sttHotwords,
+            this.listeningQuestionBySession.get(sessionId),
           );
         },
         onDataLoss: (droppedBytes: number) => {
@@ -779,8 +920,15 @@ export class RealtimeGateway
   /**
    * Request TTS audio generation from the AI Service and stream back to client.
    * Called when a new interview question is generated and needs to be spoken.
+   * Latches session-clock tts_start_ms for offline PiP amix persistence.
    */
-  requestTTS(userId: string, sessionId: string, text: string, voiceId = 'default'): void {
+  requestTTS(
+    userId: string,
+    sessionId: string,
+    text: string,
+    voiceId = 'default',
+    questionId = '',
+  ): void {
     if (this.ttsSuspendedSessions.has(sessionId)) {
       this.logger.log(
         `Skipping TTS for paused/interrupted session ${sessionId}`,
@@ -788,13 +936,22 @@ export class RealtimeGateway
       return;
     }
 
+    let startedAt = this.sessionStartedAt.get(sessionId);
+    if (startedAt === undefined) {
+      startedAt = Date.now();
+      this.sessionStartedAt.set(sessionId, startedAt);
+    }
+    const ttsStartMs = Math.max(0, Date.now() - startedAt);
+
     const ttsRequest: TTSRequest = {
       text,
       voiceId,
       sessionId,
+      questionId: questionId || '',
+      ttsStartMs,
     };
 
-    // FE pauses MediaRecorder during TTS — do not treat that gap as disconnect.
+    // Mic send is paused during TTS; video keeps recording (session clock).
     const controller = this.flowControllers.get(sessionId);
     controller?.pauseInactivityDetection();
 
@@ -839,6 +996,7 @@ export class RealtimeGateway
     message: string,
     fallbackTtlMs: number,
     voiceId = 'en',
+    questionId = '',
   ): void {
     this.sessionConcluding.begin(
       userId,
@@ -847,6 +1005,7 @@ export class RealtimeGateway
       fallbackTtlMs,
       voiceId,
       this.concludingHooks(),
+      questionId,
     );
   }
 
@@ -866,7 +1025,8 @@ export class RealtimeGateway
         sid: string,
         text: string,
         voice: string,
-      ) => this.requestTTS(uid, sid, text, voice),
+        questionId?: string,
+      ) => this.requestTTS(uid, sid, text, voice, questionId ?? ''),
       onFinalize: (
         uid: string,
         sid: string,
