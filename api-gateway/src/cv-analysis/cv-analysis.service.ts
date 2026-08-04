@@ -223,6 +223,7 @@ export class CvAnalysisService {
 
   /**
    * Get stored JD match result for a CV document.
+   * Includes `language` from the row so clients can skip rematch when locale matches.
    */
   async getJdMatchResult(
     userId: string,
@@ -231,7 +232,7 @@ export class CvAnalysisService {
     await this.verifyCvOwnership(userId, fileId);
 
     const result = await this.pool.query(
-      `SELECT match_result, mode, created_at
+      `SELECT match_result, mode, language, created_at
        FROM cv_jd_match_results
        WHERE file_id = $1 AND user_id = $2
        ORDER BY created_at DESC
@@ -243,7 +244,15 @@ export class CvAnalysisService {
       return null;
     }
 
-    return result.rows[0].match_result;
+    const row = result.rows[0];
+    const matchResult =
+      row.match_result && typeof row.match_result === 'object'
+        ? (row.match_result as Record<string, unknown>)
+        : {};
+    return {
+      ...matchResult,
+      language: row.language ?? matchResult.language ?? 'en',
+    };
   }
 
   /**

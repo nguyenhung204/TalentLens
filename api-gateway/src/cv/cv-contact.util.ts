@@ -48,3 +48,97 @@ export function extractSkillsFromStructured(data: Record<string, unknown>): stri
   }
   return [];
 }
+
+const ENTITY_HOTWORD_CAP = 6;
+const ENTITY_HOTWORD_MAX_LEN = 40;
+
+/** Noise tokens from education/experience free-text lines. */
+const ENTITY_STOP = new Set(
+  [
+    'the',
+    'and',
+    'of',
+    'at',
+    'in',
+    'to',
+    'for',
+    'with',
+    'from',
+    'gpa',
+    'present',
+    'current',
+    'remote',
+    'full',
+    'time',
+    'part',
+    'intern',
+    'internship',
+    'languages',
+    'english',
+    'vietnamese',
+    'capable',
+    'reading',
+    'complex',
+    'technical',
+    'documentation',
+  ].map((s) => s.toLowerCase()),
+);
+
+/**
+ * Pull short school / major / company tokens from structured CV
+ * education[] and experience[] free-text lines for STT priming.
+ */
+export function extractEntityHotwordsFromStructured(
+  data: Record<string, unknown>,
+  limit: number = ENTITY_HOTWORD_CAP,
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+
+  const push = (raw: string) => {
+    const token = raw.trim().replace(/\s+/g, ' ');
+    if (!token || token.length < 2 || token.length > ENTITY_HOTWORD_MAX_LEN) {
+      return;
+    }
+    if (/^\d/.test(token) || /^[\d./+-]+$/.test(token)) return;
+    const key = token.toLowerCase();
+    if (ENTITY_STOP.has(key) || seen.has(key)) return;
+    seen.add(key);
+    out.push(token);
+  };
+
+  const education = Array.isArray(data.education) ? data.education : [];
+  for (const entry of education) {
+    if (typeof entry !== 'string' || !entry.trim()) continue;
+    // Typical: "Industrial University of Ho Chi Minh City (IUH) | Software Engineering | ..."
+    const left = entry.split('|')[0]?.trim() ?? entry.trim();
+    const paren = left.match(/\(([^)]{2,20})\)/);
+    if (paren?.[1]) push(paren[1]);
+    // Keep a shortened school name (first 4 significant words) for Whisper.
+    const schoolWords = left
+      .replace(/\([^)]*\)/g, ' ')
+      .split(/[\s,]+/)
+      .map((w) => w.trim())
+      .filter((w) => w.length > 1 && !ENTITY_STOP.has(w.toLowerCase()));
+    if (schoolWords.length > 0) {
+      push(schoolWords.slice(0, 4).join(' '));
+    }
+    const majorPart = entry.split('|')[1]?.trim();
+    if (majorPart) {
+      const major = majorPart.split(/[,;(]/)[0]?.trim();
+      if (major) push(major);
+    }
+    if (out.length >= limit) break;
+  }
+
+  const experience = Array.isArray(data.experience) ? data.experience : [];
+  for (const entry of experience) {
+    if (out.length >= limit) break;
+    if (typeof entry !== 'string' || !entry.trim()) continue;
+    // Typical: "Company | Role | Date range: ..."
+    const company = entry.split('|')[0]?.trim();
+    if (company) push(company.split(/[,;(]/)[0]?.trim() ?? company);
+  }
+
+  return out.slice(0, limit);
+}
