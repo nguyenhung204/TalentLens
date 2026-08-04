@@ -19,7 +19,12 @@ from .device import resolve_device_and_compute_type
 from .energy import SpeechEnergyAnalyzer
 from .format import detect_audio_format
 from .cadence import analyze_speech_cadence
-from .hypothesis import is_degenerate_hypothesis, normalize_hypothesis
+from .hypothesis import (
+    is_degenerate_hypothesis,
+    is_latin_dominant_under_vi_lock,
+    normalize_hypothesis,
+    prefer_stable_partial,
+)
 from .model_loader import WhisperModelLoader
 from .silero_vad_onnx import SileroVadOnnx, vad_from_config
 from .types import TranscriptionEngine, TranscriptionSegment
@@ -425,6 +430,10 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
                 infer_pcm = infer_pcm[-window_bytes:]
         hypothesis = self._run_whisper(infer_pcm, is_final=utterance_ended)
         if utterance_ended:
+            if hypothesis and self._current_hypothesis:
+                hypothesis = prefer_stable_partial(
+                    self._current_hypothesis, hypothesis
+                )
             if hypothesis:
                 self._append_deduplicated(hypothesis)
             elif self._current_hypothesis:
@@ -635,6 +644,14 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
                     )
                     continue
                 if text and not is_degenerate_hypothesis(text):
+                    if (
+                        self._locked_language == "vi"
+                        and is_latin_dominant_under_vi_lock(text)
+                    ):
+                        rejected_dbg.append(
+                            f"vi_lock_latin text={text[:40]!r}"
+                        )
+                        continue
                     accepted.append(text)
                     if is_final:
                         accepted_timing.append(
@@ -654,7 +671,13 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
                 self._last_audio_duration_sec = float(
                     audio_input.size / cfg.sample_rate
                 )
-            if result and is_degenerate_hypothesis(result):
+            if result and (
+                is_degenerate_hypothesis(result)
+                or (
+                    self._locked_language == "vi"
+                    and is_latin_dominant_under_vi_lock(result)
+                )
+            ):
                 logger.info(
                     "Rejected degenerate Whisper hypothesis (%.1fs audio): %s",
                     audio_s,

@@ -62,6 +62,17 @@ ROLE_ARCHITECTURE_HOTWORDS: tuple[str, ...] = (
     "systems architecture",
 )
 
+# Vietnamese interview framing — keep as Keywords entries (no sentence stem).
+ROLE_ARCHITECTURE_HOTWORDS_VI: tuple[str, ...] = (
+    "kỹ sư phần mềm",
+    "lập trình viên",
+    "backend",
+    "frontend",
+    "fullstack",
+    "microservices",
+    "kiến trúc hệ thống",
+)
+
 # Prefer well-known tech tokens when extracting from JD / competencies.
 _TECH_HOTWORD_CANDIDATES = (
     "Docker",
@@ -184,14 +195,19 @@ def build_initial_prompt(
 
     Never use a sentence stem like "Professional IT interview." — Whisper was
     echoing those stems as the transcript. Role compounds stay as Keywords
-    entries so Self-Attention can bias "back and" → "backend" without echo.
+    entries so Self-Attention can bias technical terms without echo.
     Must stay stable for the stream lifetime to avoid prompt-cache churn.
     """
-    del language  # reserved for future per-lang keyword framing
-    jd_slots = max(0, MAX_STT_HOTWORDS - len(ROLE_ARCHITECTURE_HOTWORDS))
+    lang = (language or "en").strip().lower()[:2]
+    role_words = (
+        ROLE_ARCHITECTURE_HOTWORDS_VI
+        if lang == "vi"
+        else ROLE_ARCHITECTURE_HOTWORDS
+    )
+    jd_slots = max(0, MAX_STT_HOTWORDS - len(role_words))
     jd_words = normalize_hotwords(hotwords, limit=jd_slots)
     words = normalize_hotwords(
-        [*ROLE_ARCHITECTURE_HOTWORDS, *jd_words],
+        [*role_words, *jd_words],
         limit=MAX_STT_HOTWORDS,
     )
     if not words:

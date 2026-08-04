@@ -173,11 +173,11 @@ def normalize_hypothesis(text: str) -> str:
 
 
 def is_degenerate_repetition(
-    text: str, max_consecutive_repeat: int = 4
+    text: str, max_consecutive_repeat: int = 3
 ) -> bool:
     """True when a unigram or bigram repeats consecutively ≥ N times.
 
-    Catches ``IT, IT, IT, IT`` and ``Ngoại Ma Ngoại Ma Ngoại Ma Ngoại Ma``.
+    Catches ``IT, IT, IT`` and ``Đợi, đợi, đợi`` (N=3).
     Bigrams are checked as non-overlapping units so alternating pairs match.
     """
     if not text:
@@ -339,3 +339,214 @@ def is_degenerate_hypothesis(text: str) -> bool:
         if max(counts_ch.values()) / len(compact) >= 0.45:
             return True
     return False
+
+
+_VI_DIACRITIC_RE = re.compile(
+    r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]",
+    re.IGNORECASE,
+)
+
+# Single-token EN fillers that appear under a VI language lock on noise.
+_EN_SINGLE_UNDER_VI = frozenset(
+    {
+        "baiting",
+        "okay",
+        "ok",
+        "alright",
+        "right",
+        "yes",
+        "no",
+        "hello",
+        "thanks",
+        "continue",
+        "sorry",
+        "what",
+        "huh",
+        "hmm",
+        "uh",
+        "um",
+    }
+)
+
+# Function / filler words that mark English prose (not tech token lists).
+_EN_FUNCTION_UNDER_VI = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "and",
+        "or",
+        "but",
+        "to",
+        "of",
+        "in",
+        "on",
+        "for",
+        "is",
+        "are",
+        "was",
+        "were",
+        "be",
+        "i",
+        "im",
+        "i'm",
+        "you",
+        "we",
+        "my",
+        "me",
+        "not",
+        "no",
+        "yes",
+        "dont",
+        "don't",
+        "go",
+        "big",
+        "all",
+        "right",
+        "then",
+        "so",
+        "just",
+        "like",
+        "get",
+        "got",
+        "see",
+        "wait",
+        "here",
+        "there",
+        "this",
+        "that",
+        "what",
+        "when",
+        "how",
+        "can",
+        "will",
+        "okay",
+        "ok",
+        "alright",
+        "continue",
+        "thanks",
+        "hello",
+        "baiting",
+    }
+)
+
+
+def is_latin_dominant_under_vi_lock(text: str) -> bool:
+    """True when a VI-locked decode emits English/Latin noise with no VI script.
+
+    Language lock alone does not ban Latin orthography; Whisper still invents
+    English fillers on silence / room noise. Reject English prose / fillers;
+    keep tech token lists (React, Docker) and real Vietnamese.
+    """
+    cleaned = normalize_hypothesis(text)
+    if not cleaned:
+        return False
+    if _VI_DIACRITIC_RE.search(cleaned):
+        return False
+    folded = cleaned.casefold().strip(".,!?;:\"'")
+    if not folded:
+        return False
+    if folded in _KNOWN_HALLUCINATION_PHRASES:
+        return True
+    if _CONVERSATIONAL_HALLUCINATION_RE.fullmatch(folded):
+        return True
+    latin_words = re.findall(r"[A-Za-z']{2,}", cleaned)
+    if not latin_words:
+        return False
+    letters = re.findall(r"[A-Za-zÀ-ỹ]", cleaned)
+    if letters:
+        ascii_ratio = sum(1 for c in letters if ord(c) < 128) / len(letters)
+        if ascii_ratio < 0.9:
+            return False
+    lowered = [re.sub(r"[^a-z]", "", w.lower()) for w in latin_words]
+    lowered = [w for w in lowered if w]
+    if not lowered:
+        return False
+    if len(lowered) == 1:
+        return lowered[0] in _EN_SINGLE_UNDER_VI
+    # Multi-word: require ≥2 English function/filler words so undiacritized
+    # Vietnamese like "toi co the lam viec" (one accidental "the") is kept,
+    # while "Don't go big big" / "All right then" still reject.
+    en_hits = sum(1 for w in lowered if w in _EN_FUNCTION_UNDER_VI)
+    return en_hits >= 2
+
+
+_WORD_SPLIT = re.compile(r"[^\wÀ-ỹ]+", re.UNICODE)
+
+
+def _token_set(text: str) -> set[str]:
+    return {
+        t.lower()
+        for t in _WORD_SPLIT.split(text or "")
+        if len(t) > 1
+    }
+
+
+def token_jaccard(a: str, b: str) -> float:
+    """Jaccard similarity over alphanumeric tokens (case-insensitive)."""
+    sa, sb = _token_set(a), _token_set(b)
+    if not sa and not sb:
+        return 1.0
+    if not sa or not sb:
+        return 0.0
+    return len(sa & sb) / float(len(sa | sb))
+
+
+_PROPER_SPAN = re.compile(
+    r"\b(?:[A-ZÀ-Ỹ][\wÀ-ỹ]*"
+    r"(?:\s+(?:(?:of|and|the|de|da|van|von)\s+)?[A-ZÀ-Ỹ][\wÀ-ỹ]*){1,5})\b"
+)
+
+
+def prefer_stable_partial(
+    partial: str,
+    final: str,
+    *,
+    jaccard_threshold: float = 0.3,
+) -> str:
+    """Keep last-good partial when final diverges hard (STT entity flip).
+
+    Example: partial mentions \"Industrial University…\" but final becomes
+    \"University of Michigan\" / \"Sharkware\" → keep partial.
+
+    Two-way: if *both* sides drop a multi-word proper span the other has,
+    treat it as a conflict and fall through to Jaccard / informativeness
+    (avoids locking a hallucinated partial when the final is correct).
+    """
+    p = (partial or "").strip()
+    f = (final or "").strip()
+    if not p:
+        return f
+    if not f:
+        return p
+
+    j = token_jaccard(p, f)
+
+    def _missing_spans(src: str, dst: str) -> list[str]:
+        out: list[str] = []
+        for span in _PROPER_SPAN.findall(src):
+            if len(span.split()) < 2:
+                continue
+            if span.casefold() in dst.casefold():
+                continue
+            out.append(span)
+        return out
+
+    missing_in_final = _missing_spans(p, f)
+    missing_in_partial = _missing_spans(f, p)
+
+    # Final dropped an entity and did not introduce a competing one → keep partial.
+    if missing_in_final and not missing_in_partial:
+        return p
+    # Partial lacked an entity the final introduced → keep final.
+    if missing_in_partial and not missing_in_final:
+        return f
+    # Both sides have competing multi-word entities → prefer richer hypothesis.
+    if missing_in_final and missing_in_partial:
+        return p if len(_token_set(p)) >= len(_token_set(f)) else f
+
+    if j >= jaccard_threshold:
+        return f
+
+    # Wild rewrite with low overlap → keep the more informative hypothesis
+    return p if len(_token_set(p)) >= len(_token_set(f)) else f

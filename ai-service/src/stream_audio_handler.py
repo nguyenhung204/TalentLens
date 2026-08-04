@@ -116,10 +116,11 @@ def iter_stream_audio(
             if audio_assembler is not None and chunk.session_id:
                 try:
                     if assembly_state is None:
+                        # Prefer real workflow question id from gateway metadata
+                        # (x-question-id) over auto greeting/1 turn counters.
                         assembly_question_id = (
-                            metadata_question_id
-                            if metadata_question_id
-                            else next_turn_id(chunk.session_id)
+                            (metadata_question_id or "").strip()
+                            or next_turn_id(chunk.session_id)
                         )
                         assembly_state = audio_assembler.begin_assembly(
                             session_id=chunk.session_id,
@@ -130,6 +131,10 @@ def iter_stream_audio(
                         assembly_state = audio_assembler.append_chunk(
                             assembly_state, chunk.data
                         )
+                    # Defense: utterance-final with no metadata still stays on
+                    # one assembly for the stream lifetime; gateway rotates by
+                    # ending the gRPC stream and reopening with a new
+                    # x-question-id between listening windows.
                 except Exception as exc:  # noqa: BLE001
                     logger.warning(f"Audio assembly error: {exc}")
 

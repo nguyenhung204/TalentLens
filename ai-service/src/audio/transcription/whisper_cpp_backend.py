@@ -192,6 +192,21 @@ class WhisperCppBackend:
                 )
             except (TypeError, AttributeError):
                 # Older / stricter pywhispercpp: drop optional thold keys.
+                stripped = [
+                    k
+                    for k in (
+                        "entropy_thold",
+                        "logprob_thold",
+                        "temperature_inc",
+                    )
+                    if k in run_params
+                ]
+                if stripped:
+                    logger.warning(
+                        "whisper.cpp dropped decode thresholds %s "
+                        "(pywhispercpp TypeError/AttributeError fallback)",
+                        ",".join(stripped),
+                    )
                 slim = {
                     k: v
                     for k, v in run_params.items()

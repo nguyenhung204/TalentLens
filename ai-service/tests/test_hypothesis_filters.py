@@ -2,6 +2,9 @@ from audio.transcription.config import INITIAL_PROMPT_STEMS, build_initial_promp
 from audio.transcription.hypothesis import (
     is_degenerate_hypothesis,
     is_degenerate_repetition,
+    is_latin_dominant_under_vi_lock,
+    prefer_stable_partial,
+    token_jaccard,
 )
 
 
@@ -44,6 +47,15 @@ def test_initial_prompt_stems_are_empty() -> None:
     assert "Docker" in prompt
 
 
+def test_initial_prompt_vi_uses_vietnamese_role_keywords() -> None:
+    prompt = build_initial_prompt("vi", ["React"])
+    assert prompt.startswith("Keywords:")
+    assert "kỹ sư phần mềm" in prompt
+    assert "backend developer" not in prompt
+    assert "React" in prompt
+    assert "Phỏng vấn IT" not in prompt
+
+
 def test_real_short_answers_are_not_degenerate() -> None:
     assert not is_degenerate_hypothesis("I used Docker and Kubernetes")
     assert not is_degenerate_hypothesis("Tôi dùng React hàng ngày")
@@ -58,8 +70,10 @@ def test_consecutive_unigram_and_bigram_repetition_is_degenerate() -> None:
     assert is_degenerate_repetition("Ngoại Ma Ngoại Ma Ngoại Ma Ngoại Ma")
     assert is_degenerate_hypothesis("Ngoại Ma Ngoại Ma Ngoại Ma Ngoại Ma")
     assert is_degenerate_repetition("raco raco raco raco")
-    # Below threshold — three repeats is allowed by this rule alone.
-    assert not is_degenerate_repetition("IT IT IT")
+    # N=3 threshold — three consecutive repeats are degenerate.
+    assert is_degenerate_repetition("IT IT IT")
+    assert is_degenerate_repetition("Đợi, đợi, đợi")
+    assert is_degenerate_hypothesis("Đợi, đợi, đợi")
     assert not is_degenerate_repetition("I used Docker and Kubernetes daily")
 
 
@@ -100,3 +114,52 @@ def test_conversational_noise_hallucinations_are_degenerate() -> None:
     assert not is_degenerate_hypothesis(
         "Let me walk through how we go ahead and ship features safely"
     )
+
+
+def test_prefer_stable_partial_keeps_iuh_over_michigan() -> None:
+    partial = (
+        "I studied Software Engineering at the Industrial University of Hồ Chí Minh"
+    )
+    final = "I studied at the University of Michigan"
+    kept = prefer_stable_partial(partial, final)
+    assert "Industrial" in kept or "Hồ" in kept or "Chí" in kept
+    assert "Michigan" not in kept
+    # Shared filler tokens can keep Jaccard above 0.3; noun-span gate still wins.
+    assert token_jaccard(partial, final) < 0.5
+
+
+def test_prefer_stable_partial_keeps_partial_over_sharkware() -> None:
+    partial = "I graduated from Industrial University of Ho Chi Minh City"
+    final = "Sharkware, Junior"
+    kept = prefer_stable_partial(partial, final)
+    assert "Industrial" in kept
+    assert "Sharkware" not in kept
+
+
+def test_prefer_stable_partial_keeps_aligned_final() -> None:
+    partial = "I used Docker and Kubernetes"
+    final = "I used Docker and Kubernetes in production"
+    assert prefer_stable_partial(partial, final) == final
+
+
+def test_prefer_stable_partial_does_not_lock_hallucinated_partial() -> None:
+    """Partial invents Michigan; final has the real multi-word school → keep final."""
+    partial = "I studied at the University of Michigan"
+    final = (
+        "I studied Software Engineering at the Industrial University of "
+        "Ho Chi Minh City"
+    )
+    kept = prefer_stable_partial(partial, final)
+    assert "Industrial" in kept
+    assert "Michigan" not in kept
+
+
+def test_latin_dominant_under_vi_lock() -> None:
+    assert is_latin_dominant_under_vi_lock("Don't go big big.")
+    assert is_latin_dominant_under_vi_lock("Baiting.")
+    assert is_latin_dominant_under_vi_lock("All right.")
+    assert not is_latin_dominant_under_vi_lock("Tôi chọn ngành IT vì nó có nhiều tiền.")
+    assert not is_latin_dominant_under_vi_lock("React")
+    assert not is_latin_dominant_under_vi_lock("Docker Kubernetes")
+    # Undiacritized VI with a single accidental EN function word must pass.
+    assert not is_latin_dominant_under_vi_lock("toi co the lam viec voi Redis")
