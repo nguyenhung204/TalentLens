@@ -1,8 +1,8 @@
 -- HR Campaign / Workspace schema (Phase 1 pivot)
 -- Organizations, campaigns, candidates, invites, question bank, media, consents
 
--- Drop unused rate_limit_config (rate limiting uses Redis)
-DROP TABLE IF EXISTS rate_limit_config;
+-- Keep rate_limit_config from 01-schema.sql — api-gateway RateLimitService still loads it.
+-- (Redis enforces the window; Postgres holds endpoint patterns / limits.)
 
 CREATE TABLE IF NOT EXISTS organizations (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -64,18 +64,46 @@ CREATE TABLE IF NOT EXISTS campaign_candidates (
     UNIQUE (campaign_id, candidate_id)
 );
 
+-- Canonical question bank (system + organization). Forward ALTERs in 04/13 are idempotent.
 CREATE TABLE IF NOT EXISTS question_bank_items (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    organization_id UUID REFERENCES organizations(id) ON DELETE CASCADE,
+    scope VARCHAR(20) NOT NULL DEFAULT 'organization'
+        CHECK (scope IN ('system', 'organization')),
     question_text_en TEXT NOT NULL DEFAULT '',
-    question_text_vi TEXT NOT NULL DEFAULT '',
-    expected_answer_en TEXT NOT NULL DEFAULT '',
-    expected_answer_vi TEXT NOT NULL DEFAULT '',
+    -- Nullable: API / import may insert explicit NULL when VI/expected answer omitted.
+    question_text_vi TEXT,
+    expected_answer_en TEXT,
+    expected_answer_vi TEXT,
     tags TEXT[] NOT NULL DEFAULT '{}',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    category VARCHAR(100),
+    difficulty VARCHAR(20)
+        CHECK (
+            difficulty IS NULL
+            OR difficulty IN ('beginner', 'intermediate', 'advanced')
+        ),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT question_bank_scope_org_ck CHECK (
+        (scope = 'system' AND organization_id IS NULL)
+        OR (scope = 'organization' AND organization_id IS NOT NULL)
+    )
 );
 
-CREATE INDEX IF NOT EXISTS idx_question_bank_org ON question_bank_items(organization_id);
+CREATE INDEX IF NOT EXISTS idx_question_bank_org
+    ON question_bank_items(organization_id);
+CREATE INDEX IF NOT EXISTS idx_question_bank_scope
+    ON question_bank_items(scope);
+CREATE INDEX IF NOT EXISTS idx_question_bank_tags
+    ON question_bank_items USING GIN (tags);
+CREATE INDEX IF NOT EXISTS idx_question_bank_category
+    ON question_bank_items(category);
+CREATE INDEX IF NOT EXISTS idx_question_bank_difficulty
+    ON question_bank_items(difficulty);
+CREATE INDEX IF NOT EXISTS idx_question_bank_scope_created
+    ON question_bank_items(scope, created_at);
+CREATE INDEX IF NOT EXISTS idx_question_bank_system_tags
+    ON question_bank_items USING GIN (tags)
+    WHERE scope = 'system';
 
 CREATE TABLE IF NOT EXISTS campaign_questions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -127,7 +155,7 @@ CREATE TABLE IF NOT EXISTS interview_media (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     session_id UUID NOT NULL REFERENCES interview_sessions(id) ON DELETE CASCADE,
     question_index INTEGER NOT NULL DEFAULT 0,
-    media_type VARCHAR(20) NOT NULL CHECK (media_type IN ('audio', 'video', 'screen')),
+    media_type VARCHAR(20) NOT NULL CHECK (media_type IN ('audio', 'video', 'screen', 'tts')),
     minio_path VARCHAR(500) NOT NULL,
     start_ms INTEGER NOT NULL DEFAULT 0,
     end_ms INTEGER NOT NULL DEFAULT 0,

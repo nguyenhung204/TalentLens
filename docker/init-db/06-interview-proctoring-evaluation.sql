@@ -48,7 +48,7 @@ CREATE INDEX IF NOT EXISTS idx_technical_media_events_session
 CREATE TABLE IF NOT EXISTS media_upload_reservations (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     session_id UUID NOT NULL REFERENCES interview_sessions(id) ON DELETE CASCADE,
-    media_type VARCHAR(20) NOT NULL CHECK (media_type IN ('audio', 'video', 'screen')),
+    media_type VARCHAR(20) NOT NULL CHECK (media_type IN ('audio', 'video', 'screen', 'tts')),
     question_index INTEGER NOT NULL DEFAULT 0,
     chunk_index INTEGER NOT NULL DEFAULT 0,
     minio_path VARCHAR(500) NOT NULL,

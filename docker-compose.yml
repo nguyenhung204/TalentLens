@@ -226,7 +226,7 @@ services:
       VIENEU_ZERO_CROSS_WINDOW_SECONDS: ${VIENEU_ZERO_CROSS_WINDOW_SECONDS:-0.050}
       VIENEU_VOICE_VI: ${VIENEU_VOICE_VI:-Trúc Ly}
       VIENEU_VOICE_EN: ${VIENEU_VOICE_EN:-Minh Đức}
-      VIENEU_STYLE_VI: ${VIENEU_STYLE_VI:-tu_nhien}
+      VIENEU_STYLE_VI: ${VIENEU_STYLE_VI:-tin_tuc}
       VIENEU_STYLE_EN: ${VIENEU_STYLE_EN:-tin_tuc}
       # ORT/OMP: intra_op ≤ container CPUs; PASSIVE avoids spin-wait heat.
       ORT_INTRA_OP_NUM_THREADS: ${ORT_INTRA_OP_NUM_THREADS:-2}
@@ -471,6 +471,7 @@ services:
       PORT: "3001"
       KAFKAJS_NO_PARTITIONER_WARNING: "1"
       PDF_FRONTEND_URL: ${PDF_FRONTEND_URL:-http://frontend:3000}
+      JD_PREFILTER_LIMIT: ${JD_PREFILTER_LIMIT:-300}
     ports:
       - "3001:3001"
     depends_on:

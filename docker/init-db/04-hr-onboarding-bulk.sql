@@ -7,18 +7,25 @@ CREATE INDEX IF NOT EXISTS idx_organizations_email_domain
     ON organizations(email_domain);
 
 -- System vs organization question bank
+-- (Canonical CREATE lives in 03; this block upgrades older volumes. 13 re-asserts CHECKs/indexes.)
 ALTER TABLE question_bank_items
     ALTER COLUMN organization_id DROP NOT NULL;
 
 ALTER TABLE question_bank_items
-    ADD COLUMN IF NOT EXISTS scope VARCHAR(20) NOT NULL DEFAULT 'organization'
-        CHECK (scope IN ('system', 'organization'));
+    ADD COLUMN IF NOT EXISTS scope VARCHAR(20) NOT NULL DEFAULT 'organization';
 
 ALTER TABLE question_bank_items
     ADD COLUMN IF NOT EXISTS category VARCHAR(100);
 
 ALTER TABLE question_bank_items
     ADD COLUMN IF NOT EXISTS difficulty VARCHAR(20);
+
+-- Scope CHECK (named); 13 also ensures this idempotently.
+ALTER TABLE question_bank_items
+    DROP CONSTRAINT IF EXISTS question_bank_items_scope_check;
+ALTER TABLE question_bank_items
+    ADD CONSTRAINT question_bank_items_scope_check
+        CHECK (scope IN ('system', 'organization'));
 
 CREATE INDEX IF NOT EXISTS idx_question_bank_scope
     ON question_bank_items(scope);
