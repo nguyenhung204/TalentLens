@@ -9,11 +9,40 @@
 const MIC_CHECK_RE =
   /^(hello|hi|hey|test|ok|okay|can you hear( me)?|are you there|what|alo|hello\s*alo)[\s?.!,]*$/i;
 
+/** Post-TTS / polite filler that must not commit as an answer. */
+const THANKS_RE = /^(thank you|thanks)[\s!.]*$/i;
+
+// Defense-in-depth: consecutive unigram/bigram spam (mirrors STT N=3).
+function hasConsecutiveRepeatSpam(text: string, maxRepeat = 3): boolean {
+  const words = text
+    .toLowerCase()
+    .match(/[\p{L}\p{N}]+/gu);
+  if (!words || words.length < maxRepeat) return false;
+  for (const n of [1, 2] as const) {
+    const need = n * maxRepeat;
+    if (words.length < need) continue;
+    for (let i = 0; i <= words.length - need; i++) {
+      const unit = words.slice(i, i + n).join(' ');
+      let ok = true;
+      for (let k = 1; k < maxRepeat; k++) {
+        const next = words.slice(i + k * n, i + (k + 1) * n).join(' ');
+        if (next !== unit) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) return true;
+    }
+  }
+  return false;
+}
+
 /** True for filler / hallucinated / mic-check phrases that must not commit. */
 export function isJunkTranscript(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return true;
   if (MIC_CHECK_RE.test(trimmed)) return true;
+  if (THANKS_RE.test(trimmed)) return true;
   if (
     /^(thanks for watching|bye bye|subscribe|i'?m gonna go( to the bathroom)?|alo(\s+alo)*)[\s!.]*$/i.test(
       trimmed,
@@ -43,6 +72,7 @@ export function isJunkTranscript(text: string): boolean {
   ) {
     return true;
   }
+  if (hasConsecutiveRepeatSpam(trimmed)) return true;
   // Repeated single-token spam: "What? What? What?" / "Hey, hey."
   const words = trimmed.split(/\s+/).filter(Boolean);
   if (words.length >= 2) {
@@ -52,12 +82,25 @@ export function isJunkTranscript(text: string): boolean {
   return false;
 }
 
+const ACRONYM_TOKEN_RE = /^[A-Za-z]{2,6}[+#]?$/;
+
+/** Short tech acronyms (SQL, EPR) — aligned with gateway transcript-final-gate. */
+function isAcronymOnlyAnswer(words: string[]): boolean {
+  return (
+    words.length >= 1 &&
+    words.length <= 3 &&
+    words.every((w) => ACRONYM_TOKEN_RE.test(w.replace(/[.,!?]+$/, '')))
+  );
+}
+
 /** A real answer worth committing: enough words/length and not junk. */
 export function isSubstantiveAnswer(text: string): boolean {
   const trimmed = text.trim();
   if (isJunkTranscript(trimmed)) return false;
   const words = trimmed.split(/\s+/).filter(Boolean);
-  return words.length >= 4 || trimmed.length >= 25;
+  if (isAcronymOnlyAnswer(words)) return true;
+  // Require 6+ words, or a longer char floor (no short punctuated early commit).
+  return words.length >= 6 || trimmed.length >= 50;
 }
 
 /** Append `segment` to `buffer`, de-duplicating overlap at the seam. */

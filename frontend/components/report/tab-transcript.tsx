@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { CaretDown, VideoCamera } from '@phosphor-icons/react';
 import type { TFunction } from '@/lib/i18n';
 import {
@@ -26,6 +26,7 @@ import {
   TONE_DOT,
   TONE_TEXT,
 } from './primitives';
+import { ReportPipPlayer } from './report-pip-player';
 
 interface Props {
   t: TFunction;
@@ -50,10 +51,12 @@ export function TabTranscript({
   pipPlaybackUrl,
   reviewCount,
 }: Props) {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
   const [open, setOpen] = useState<Set<number>>(new Set());
   const [activeChapter, setActiveChapter] = useState<number | null>(null);
+  const seekRef = useRef<((globalIdx: number, startMs: number) => void) | null>(
+    null,
+  );
 
   const chapterMap = useMemo(() => chaptersByQuestion(chapters), [chapters]);
   const interruptsByQuestion = useMemo(() => {
@@ -79,12 +82,16 @@ export function TabTranscript({
       return next;
     });
 
+  const onSeekReady = useCallback(
+    (seek: (globalIdx: number, startMs: number) => void) => {
+      seekRef.current = seek;
+    },
+    [],
+  );
+
   const seek = (globalIdx: number, startMs: number) => {
-    setActiveChapter(globalIdx);
-    const el = videoRef.current;
-    if (!el) return;
-    el.currentTime = Math.max(0, startMs / 1000);
-    void el.play().catch(() => undefined);
+    if (seekRef.current) seekRef.current(globalIdx, startMs);
+    else setActiveChapter(globalIdx);
   };
 
   return (
@@ -92,20 +99,14 @@ export function TabTranscript({
       <section>
         <Eyebrow>{t('review.pipPlayback')}</Eyebrow>
         <div className="mt-2.5">
-          {pipPlaybackUrl ? (
-            <video
-              ref={videoRef}
-              src={pipPlaybackUrl}
-              controls
-              className="aspect-video w-full rounded-md border border-border bg-black"
-            />
-          ) : (
-            <div className="flex aspect-video w-full items-center justify-center rounded-md border border-dashed border-border bg-surface-raised">
-              <p className="max-w-sm px-4 text-center text-sm text-muted">
-                {t('review.pipPending')}
-              </p>
-            </div>
-          )}
+          <ReportPipPlayer
+            t={t}
+            src={pipPlaybackUrl}
+            chapters={chapters}
+            activeChapter={activeChapter}
+            onActiveChapterChange={setActiveChapter}
+            onSeekReady={onSeekReady}
+          />
         </div>
       </section>
 

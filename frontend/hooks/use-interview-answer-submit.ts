@@ -72,6 +72,7 @@ export interface InterviewAnswerSubmitRefs {
     questionIndex: number;
     questionText: string;
     answerText: string;
+    answerDurationMs: number;
   } | null>;
   processingRetryUsedRef: MutableRefObject<string | null>;
   silentEncouragedMainTurnRef: MutableRefObject<Set<string>>;
@@ -87,6 +88,8 @@ interface UseInterviewAnswerSubmitOptions {
   /** Wired by orchestrator to endpointing.clearListenTimers. */
   clearListenTimersRef: MutableRefObject<() => void>;
   proctorPausedRef: MutableRefObject<boolean>;
+  /** Speech-clock start (ms since epoch) for answer_duration_ms. */
+  listenStartedAtRef: MutableRefObject<number | null>;
 }
 
 /**
@@ -103,6 +106,7 @@ export function useInterviewAnswerSubmit({
   armListenTimersRef,
   clearListenTimersRef,
   proctorPausedRef,
+  listenStartedAtRef,
 }: UseInterviewAnswerSubmitOptions) {
   const setPartialTranscript = useInterviewSessionStore((s) => s.setPartialTranscript);
   const addFinalTranscript = useInterviewSessionStore((s) => s.addFinalTranscript);
@@ -126,6 +130,7 @@ export function useInterviewAnswerSubmit({
     questionIndex: number;
     questionText: string;
     answerText: string;
+    answerDurationMs: number;
   } | null>(null);
   const processingRetryUsedRef = useRef<string | null>(null);
   const retrySubmitAnswerRef = useRef<() => void>(() => {});
@@ -289,11 +294,18 @@ export function useInterviewAnswerSubmit({
       if (submittedTurnIdsRef.current.has(turnId)) return false;
 
       submittedTurnIdsRef.current.add(turnId);
+      const started = listenStartedAtRef.current;
+      const answerDurationMs =
+        started != null
+          ? Math.min(120_000, Math.max(0, Date.now() - started))
+          : 0;
+      listenStartedAtRef.current = null;
       lastAnswerSubmissionRef.current = {
         turnId,
         questionIndex: state.currentQuestionIndex,
         questionText: main.questionText,
         answerText: trimmed,
+        answerDurationMs,
       };
       processingRetryUsedRef.current = null;
       const now = Date.now();
@@ -331,6 +343,7 @@ export function useInterviewAnswerSubmit({
             question_index: state.currentQuestionIndex,
             question_text: main.questionText,
             answer_text: trimmed,
+            answer_duration_ms: answerDurationMs,
           }),
         });
         if (!res.ok) {
@@ -360,6 +373,7 @@ export function useInterviewAnswerSubmit({
       setPartialTranscript,
       proctorPausedRef,
       armListenTimersRef,
+      listenStartedAtRef,
     ],
   );
 
@@ -386,6 +400,7 @@ export function useInterviewAnswerSubmit({
             question_index: submission.questionIndex,
             question_text: submission.questionText,
             answer_text: submission.answerText,
+            answer_duration_ms: submission.answerDurationMs,
           }),
         });
         if (!res.ok) throw new Error(`retry status ${res.status}`);

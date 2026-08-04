@@ -4,13 +4,15 @@ import {
   isSubstantiveAnswer,
   mergeAnswerSegments,
   buildCommitText,
+} from '@/lib/interview/transcript';
+import {
   NO_SPEECH_SILENCE_MS,
   END_TURN_SILENCE_MS,
   POST_FINAL_GRACE_MS,
   SHORT_POST_FINAL_GRACE_MS,
   OPEN_ENDED_POST_FINAL_GRACE_MS,
   MAX_TURN_LISTEN_MS,
-} from '@/hooks/use-interview-session';
+} from '@/lib/interview/timing';
 
 describe('interactive interview transcript gates', () => {
   it('rejects mic-check and hallucination junk', () => {
@@ -35,21 +37,38 @@ describe('interactive interview transcript gates', () => {
     expect(isJunkTranscript('Phỏng vấn IT.')).toBe(true);
     expect(isJunkTranscript('Phỏng vấn IT. Thuật ngữ kỹ thuật:')).toBe(true);
     expect(isJunkTranscript('Keywords: Docker, Kubernetes.')).toBe(true);
+    expect(isJunkTranscript('Đợi, đợi, đợi')).toBe(true);
   });
 
-  it('accepts real answers at the 4-word / 25-char floor', () => {
-    expect(isSubstantiveAnswer('I used Docker and Kubernetes')).toBe(true);
-    expect(isSubstantiveAnswer('React and TypeScript daily')).toBe(true);
-    expect(isSubstantiveAnswer('Why choose Redis here?')).toBe(true);
-    expect(isSubstantiveAnswer('This answer is long enough without four words')).toBe(
-      true,
-    );
+  it('rejects bare thank-you TTS echo', () => {
+    expect(isJunkTranscript('Thank you.')).toBe(true);
+    expect(isJunkTranscript('thanks')).toBe(true);
+  });
+
+  it('accepts real answers at the 6-word / 50-char floor', () => {
+    expect(isSubstantiveAnswer('I used Docker and Kubernetes daily')).toBe(true);
+    expect(
+      isSubstantiveAnswer('I built REST APIs with NestJS for our platform'),
+    ).toBe(true);
+    expect(
+      isSubstantiveAnswer(
+        'This answer is long enough without needing six distinct words here!!',
+      ),
+    ).toBe(true);
   });
 
   it('rejects empty and tiny non-answers', () => {
     expect(isSubstantiveAnswer('ok')).toBe(false);
     expect(isSubstantiveAnswer('hi')).toBe(false);
     expect(isSubstantiveAnswer('I use Docker')).toBe(false);
+    expect(isSubstantiveAnswer('I used Docker and Kubernetes')).toBe(false);
+    expect(isSubstantiveAnswer('Why choose Redis here?')).toBe(false);
+  });
+
+  it('accepts short tech acronyms (aligned with gateway gate)', () => {
+    expect(isSubstantiveAnswer('EPR')).toBe(true);
+    expect(isSubstantiveAnswer('sql')).toBe(true);
+    expect(isSubstantiveAnswer('SQL')).toBe(true);
   });
 
   it('merges answer segments without duplicating overlapping finals', () => {

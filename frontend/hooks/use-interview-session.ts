@@ -9,6 +9,9 @@ import { useInterviewAnswerSubmit } from './use-interview-answer-submit';
 import { useInterviewEndpointing } from './use-interview-endpointing';
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
 import { emitInterviewSlo } from '@/lib/interview-slo';
+import { showToast } from '@/components/toast-stack';
+import { useI18n } from '@/lib/i18n';
+import type { AudioInputDevice } from '@/lib/audio-devices';
 import type { SessionQuestionPayload } from '@/types/ws-events';
 import type { SessionQuestion } from '@/types/session';
 import {
@@ -65,9 +68,12 @@ interface UseInterviewSessionReturn {
   stopPlayback: () => void;
   pauseIncomingAudio: () => void;
   resumeIncomingAudio: () => void;
+  setAudioInputDevice: (deviceId: string) => Promise<boolean>;
   isRecording: boolean;
   permissionDenied: boolean;
   audioLevel: number;
+  audioInputs: AudioInputDevice[];
+  selectedDeviceId: string | null;
   isPlaying: boolean;
   sendReady: () => void;
   sendJoined: () => void;
@@ -107,15 +113,30 @@ export function useInterviewSession({
     [socketEmit],
   );
 
+  const { t } = useI18n();
+  const onDeviceLost = useCallback(
+    (fallbackDeviceId: string | null) => {
+      if (fallbackDeviceId) {
+        showToast(t('device.disconnectedSwitched'), 'warning');
+      } else {
+        showToast(t('device.disconnected'), 'error');
+      }
+    },
+    [t],
+  );
+
   const {
     startRecording,
     stopRecording,
     pauseSending,
     resumeSending,
+    setAudioInputDevice,
     isRecording,
     permissionDenied,
     audioLevel,
-  } = useAudioRecorder({ onChunk });
+    audioInputs,
+    selectedDeviceId,
+  } = useAudioRecorder({ onChunk, onDeviceLost });
 
   const { enqueueChunk, isPlaying, unlockAudio, stopPlayback, suspendPlayback, resumePlayback } =
     useTTSPlayer();
@@ -130,9 +151,12 @@ export function useInterviewSession({
     if (!autoStartMic) {
       return;
     }
+    // Post-TTS echo guard: keep mic paused until room bleed settles.
+    // Do NOT start answer_duration clock here — silence after TTS would
+    // inflate meaty/clarify. Clock starts on first substantive speech.
     const resumeTimer = window.setTimeout(() => {
       resumeSending();
-    }, 400);
+    }, 1000);
     return () => window.clearTimeout(resumeTimer);
   }, [isTTSPlaying, isProcessing, pauseSending, resumeSending, autoStartMic]);
 
@@ -146,6 +170,10 @@ export function useInterviewSession({
   const proctorPausedRef = useRef(false);
   const isConcludingRef = useRef(false);
   const wasTtsPlayingRef = useRef(false);
+  /** Ignore STT until this timestamp (post-TTS echo guard). */
+  const echoGuardUntilRef = useRef(0);
+  /** Speech-clock start for answer_duration_ms. */
+  const listenStartedAtRef = useRef<number | null>(null);
 
   /** Cross-hook wiring: answer-submit ↔ endpointing circular callbacks. */
   const armListenTimersBridgeRef = useRef<() => void>(() => {});
@@ -166,6 +194,7 @@ export function useInterviewSession({
     armListenTimersRef: armListenTimersBridgeRef,
     clearListenTimersRef: clearListenTimersBridgeRef,
     proctorPausedRef,
+    listenStartedAtRef,
   });
 
   const {
@@ -193,11 +222,20 @@ export function useInterviewSession({
   }, [armListenTimers, clearListenTimers]);
 
   // When TTS starts: clear timers. When TTS stops and not processing: re-arm listen.
-  // If an answer was already buffered while TTS/gates blocked commit, use the
-  // short post-final grace so we do not sit idle until max-listen / stream death.
+  // Emit tts:playback_finished on every TTS stop so gateway rotates the listening
+  // stream onto the *main* question (soft-turn encourage/clarify/redirect IDs
+  // must not become assembly keys). Also finalizes concluding handshake.
   useEffect(() => {
-    if (wasTtsPlayingRef.current && !isTTSPlaying && isConcludingRef.current) {
-      socketEmit('tts:playback_finished', { sessionId });
+    if (wasTtsPlayingRef.current && !isTTSPlaying) {
+      echoGuardUntilRef.current = Date.now() + 1000;
+      const mainId = answerRefs.mainQuestionRef.current?.questionId;
+      const currentId =
+        useInterviewSessionStore.getState().currentQuestion?.questionId ?? '';
+      const qid = mainId || currentId;
+      socketEmit('tts:playback_finished', {
+        sessionId,
+        questionId: qid || undefined,
+      });
     }
     wasTtsPlayingRef.current = isTTSPlaying;
     if (isTTSPlaying) {
@@ -323,6 +361,7 @@ export function useInterviewSession({
       lastFinalAtRef.current = null;
       lastAnswerSubmissionRef.current = null;
       processingRetryUsedRef.current = null;
+      listenStartedAtRef.current = null;
       resetAnswerBuffers();
       setPartialTranscript('');
       endProcessing();
@@ -390,6 +429,7 @@ export function useInterviewSession({
       if (isProcessingRef.current) return;
       const state = useInterviewSessionStore.getState();
       if (state.isTTSPlaying || state.isProcessing) return;
+      if (Date.now() < echoGuardUntilRef.current) return;
 
       const data = payload as { text: string };
       const text = (data.text || '').trim();
@@ -405,6 +445,9 @@ export function useInterviewSession({
         // Ignore junk — do not cancel a pending post-final grace commit.
         return;
       }
+      if (listenStartedAtRef.current == null) {
+        listenStartedAtRef.current = Date.now();
+      }
       latestPartialRef.current = text;
       syncDraftTranscript();
       const draft = buildCommitText(answerBufferRef.current, text);
@@ -419,7 +462,7 @@ export function useInterviewSession({
     const handleFinalTranscript = (payload: unknown) => {
       if (isProcessingRef.current) {
         console.info('[interview] transcript:final ignored (processing)', {
-          preview: String((payload as { text?: string })?.text ?? '').slice(0, 80),
+          length: String((payload as { text?: string })?.text ?? '').length,
         });
         return;
       }
@@ -428,7 +471,13 @@ export function useInterviewSession({
         console.info('[interview] transcript:final ignored (tts/processing gate)', {
           isTTSPlaying: state.isTTSPlaying,
           isProcessing: state.isProcessing,
-          preview: String((payload as { text?: string })?.text ?? '').slice(0, 80),
+          length: String((payload as { text?: string })?.text ?? '').length,
+        });
+        return;
+      }
+      if (Date.now() < echoGuardUntilRef.current) {
+        console.info('[interview] transcript:final ignored (echo guard)', {
+          length: String((payload as { text?: string })?.text ?? '').length,
         });
         return;
       }
@@ -445,6 +494,9 @@ export function useInterviewSession({
           });
         }
         return;
+      }
+      if (listenStartedAtRef.current == null) {
+        listenStartedAtRef.current = Date.now();
       }
 
       latestPartialRef.current = '';
@@ -578,9 +630,12 @@ export function useInterviewSession({
     stopPlayback,
     pauseIncomingAudio,
     resumeIncomingAudio,
+    setAudioInputDevice,
     isRecording,
     permissionDenied,
     audioLevel,
+    audioInputs,
+    selectedDeviceId,
     isPlaying,
     sendReady,
     sendJoined,

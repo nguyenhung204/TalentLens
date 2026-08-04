@@ -14,6 +14,7 @@ import { AiOrb } from './ai-orb';
 import { TranscriptSubtitle } from './transcript-subtitle';
 import { InterviewPausedOverlay } from './interview-paused-overlay';
 import { ConnectionStatus } from './connection-status';
+import { AudioInputSelect } from './audio-input-select';
 import { showToast } from './toast-stack';
 
 interface InterviewRoomShellProps {
@@ -60,6 +61,9 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     isPlaying,
     isRecording: micRecording,
     audioLevel,
+    audioInputs,
+    selectedDeviceId,
+    setAudioInputDevice,
     startRecording: startMic,
     stopRecording: stopMic,
     stopPlayback,
@@ -69,6 +73,16 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     sendJoined,
     unlockAudio,
   } = useInterviewSession({ sessionId, autoStartMic: roomGate === 'active' });
+
+  const handleMicChange = useCallback(
+    (deviceId: string) => {
+      void setAudioInputDevice(deviceId).then((ok) => {
+        if (ok) showToast(t('device.switched'), 'success', 2500);
+        else showToast(t('device.disconnected'), 'error');
+      });
+    },
+    [setAudioInputDevice, t],
+  );
 
   const isTTSPlaying = useInterviewSessionStore((s) => s.isTTSPlaying);
   const isProcessing = useInterviewSessionStore((s) => s.isProcessing);
@@ -339,6 +353,17 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
           </span>
         </div>
         <div className="flex items-center gap-3">
+          {roomGate === 'active' && audioInputs.length > 0 && (
+            <div className="max-w-[11rem] sm:max-w-[14rem]">
+              <AudioInputSelect
+                devices={audioInputs}
+                selectedDeviceId={selectedDeviceId}
+                onChange={handleMicChange}
+                id="room-audio-input"
+                className="[&>span]:sr-only"
+              />
+            </div>
+          )}
           {roomGate === 'active' && !endingBusy && !isConcluding && phase !== 'completed' && (
             <button
               type="button"

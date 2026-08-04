@@ -310,7 +310,7 @@ export default function CandidateReviewPage() {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-6xl space-y-4">
+      <div className="space-y-4">
         <div className="h-14 animate-pulse rounded-lg bg-foreground/5" />
         <div className="h-24 animate-pulse rounded-lg bg-foreground/5" />
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_300px]">
@@ -326,7 +326,7 @@ export default function CandidateReviewPage() {
 
   if (!state.candidate) {
     return (
-      <div className="mx-auto max-w-6xl">
+      <div>
         <p className="text-sm text-destructive">{error ?? t('common.notFound')}</p>
         <Link
           href={`/campaigns/${campaignId}`}
@@ -345,7 +345,7 @@ export default function CandidateReviewPage() {
   );
 
   return (
-    <div className="mx-auto max-w-6xl">
+    <div>
       {/* Letterhead — identifies the artefact before any judgement appears. */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
         <div className="flex items-center gap-2.5">
