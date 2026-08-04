@@ -51,6 +51,8 @@ export interface AnswerSubmission {
   answerText: string;
   /** MinIO path to audio recording, if available */
   answerAudioPath: string;
+  /** Speech-clock listen duration (ms) for meaty-answer routing caps. */
+  answerDurationMs: number;
 }
 
 /** Acknowledgement of answer submission. */
@@ -300,7 +302,7 @@ export const WorkflowInitResponse: MessageFns<WorkflowInitResponse> = {
 };
 
 function createBaseAnswerSubmission(): AnswerSubmission {
-  return { sessionId: "", questionId: "", answerText: "", answerAudioPath: "" };
+  return { sessionId: "", questionId: "", answerText: "", answerAudioPath: "", answerDurationMs: 0 };
 }
 
 export const AnswerSubmission: MessageFns<AnswerSubmission> = {
@@ -316,6 +318,9 @@ export const AnswerSubmission: MessageFns<AnswerSubmission> = {
     }
     if (message.answerAudioPath !== "") {
       writer.uint32(34).string(message.answerAudioPath);
+    }
+    if (message.answerDurationMs !== 0) {
+      writer.uint32(40).int64(message.answerDurationMs);
     }
     return writer;
   },
@@ -357,6 +362,14 @@ export const AnswerSubmission: MessageFns<AnswerSubmission> = {
           }
 
           message.answerAudioPath = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.answerDurationMs = longToNumber(reader.int64());
           continue;
         }
       }

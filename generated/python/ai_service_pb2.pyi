@@ -17,20 +17,26 @@ READY: FlowSignalType
 WAIT: FlowSignalType
 
 class QuestionRequest(_message.Message):
-    __slots__ = ("session_id", "job_description_text", "competencies", "cv_data", "question_index", "is_greeting")
+    __slots__ = ("session_id", "job_description_text", "competencies", "cv_data", "question_index", "is_greeting", "prescribed_question_text", "expected_answer", "question_source")
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     JOB_DESCRIPTION_TEXT_FIELD_NUMBER: _ClassVar[int]
     COMPETENCIES_FIELD_NUMBER: _ClassVar[int]
     CV_DATA_FIELD_NUMBER: _ClassVar[int]
     QUESTION_INDEX_FIELD_NUMBER: _ClassVar[int]
     IS_GREETING_FIELD_NUMBER: _ClassVar[int]
+    PRESCRIBED_QUESTION_TEXT_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_ANSWER_FIELD_NUMBER: _ClassVar[int]
+    QUESTION_SOURCE_FIELD_NUMBER: _ClassVar[int]
     session_id: str
     job_description_text: str
     competencies: _containers.RepeatedScalarFieldContainer[str]
     cv_data: CVData
     question_index: int
     is_greeting: bool
-    def __init__(self, session_id: _Optional[str] = ..., job_description_text: _Optional[str] = ..., competencies: _Optional[_Iterable[str]] = ..., cv_data: _Optional[_Union[CVData, _Mapping]] = ..., question_index: _Optional[int] = ..., is_greeting: _Optional[bool] = ...) -> None: ...
+    prescribed_question_text: str
+    expected_answer: str
+    question_source: str
+    def __init__(self, session_id: _Optional[str] = ..., job_description_text: _Optional[str] = ..., competencies: _Optional[_Iterable[str]] = ..., cv_data: _Optional[_Union[CVData, _Mapping]] = ..., question_index: _Optional[int] = ..., is_greeting: _Optional[bool] = ..., prescribed_question_text: _Optional[str] = ..., expected_answer: _Optional[str] = ..., question_source: _Optional[str] = ...) -> None: ...
 
 class CVData(_message.Message):
     __slots__ = ("skills", "experience", "education", "raw_text")
@@ -45,16 +51,18 @@ class CVData(_message.Message):
     def __init__(self, skills: _Optional[_Iterable[str]] = ..., experience: _Optional[_Iterable[str]] = ..., education: _Optional[_Iterable[str]] = ..., raw_text: _Optional[str] = ...) -> None: ...
 
 class QuestionResponse(_message.Message):
-    __slots__ = ("question_id", "question_text", "topic", "difficulty_level")
+    __slots__ = ("question_id", "question_text", "topic", "difficulty_level", "expected_concepts")
     QUESTION_ID_FIELD_NUMBER: _ClassVar[int]
     QUESTION_TEXT_FIELD_NUMBER: _ClassVar[int]
     TOPIC_FIELD_NUMBER: _ClassVar[int]
     DIFFICULTY_LEVEL_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_CONCEPTS_FIELD_NUMBER: _ClassVar[int]
     question_id: str
     question_text: str
     topic: str
     difficulty_level: str
-    def __init__(self, question_id: _Optional[str] = ..., question_text: _Optional[str] = ..., topic: _Optional[str] = ..., difficulty_level: _Optional[str] = ...) -> None: ...
+    expected_concepts: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, question_id: _Optional[str] = ..., question_text: _Optional[str] = ..., topic: _Optional[str] = ..., difficulty_level: _Optional[str] = ..., expected_concepts: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class EvaluationRequest(_message.Message):
     __slots__ = ("question_id", "session_id", "question_text", "answer_text", "job_description_text", "competencies")
@@ -155,14 +163,18 @@ class AudioAssemblyResult(_message.Message):
     def __init__(self, session_id: _Optional[str] = ..., question_id: _Optional[str] = ..., minio_path: _Optional[str] = ..., duration_ms: _Optional[int] = ..., file_size_bytes: _Optional[int] = ...) -> None: ...
 
 class TTSRequest(_message.Message):
-    __slots__ = ("text", "voice_id", "session_id")
+    __slots__ = ("text", "voice_id", "session_id", "question_id", "tts_start_ms")
     TEXT_FIELD_NUMBER: _ClassVar[int]
     VOICE_ID_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    QUESTION_ID_FIELD_NUMBER: _ClassVar[int]
+    TTS_START_MS_FIELD_NUMBER: _ClassVar[int]
     text: str
     voice_id: str
     session_id: str
-    def __init__(self, text: _Optional[str] = ..., voice_id: _Optional[str] = ..., session_id: _Optional[str] = ...) -> None: ...
+    question_id: str
+    tts_start_ms: int
+    def __init__(self, text: _Optional[str] = ..., voice_id: _Optional[str] = ..., session_id: _Optional[str] = ..., question_id: _Optional[str] = ..., tts_start_ms: _Optional[int] = ...) -> None: ...
 
 class SessionSummaryRequest(_message.Message):
     __slots__ = ("session_id", "questions_and_answers")
@@ -211,7 +223,7 @@ class ConversationTurn(_message.Message):
     def __init__(self, role: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
 
 class RouteNextTurnRequest(_message.Message):
-    __slots__ = ("session_id", "language_preference", "current_question_text", "answer_text", "conversation_history", "job_description_text", "cv_summary", "encourage_count", "clarify_count", "consecutive_redirect_count")
+    __slots__ = ("session_id", "language_preference", "current_question_text", "answer_text", "conversation_history", "job_description_text", "cv_summary", "encourage_count", "clarify_count", "consecutive_redirect_count", "expected_concepts")
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     LANGUAGE_PREFERENCE_FIELD_NUMBER: _ClassVar[int]
     CURRENT_QUESTION_TEXT_FIELD_NUMBER: _ClassVar[int]
@@ -222,6 +234,7 @@ class RouteNextTurnRequest(_message.Message):
     ENCOURAGE_COUNT_FIELD_NUMBER: _ClassVar[int]
     CLARIFY_COUNT_FIELD_NUMBER: _ClassVar[int]
     CONSECUTIVE_REDIRECT_COUNT_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_CONCEPTS_FIELD_NUMBER: _ClassVar[int]
     session_id: str
     language_preference: str
     current_question_text: str
@@ -232,7 +245,8 @@ class RouteNextTurnRequest(_message.Message):
     encourage_count: int
     clarify_count: int
     consecutive_redirect_count: int
-    def __init__(self, session_id: _Optional[str] = ..., language_preference: _Optional[str] = ..., current_question_text: _Optional[str] = ..., answer_text: _Optional[str] = ..., conversation_history: _Optional[_Iterable[_Union[ConversationTurn, _Mapping]]] = ..., job_description_text: _Optional[str] = ..., cv_summary: _Optional[str] = ..., encourage_count: _Optional[int] = ..., clarify_count: _Optional[int] = ..., consecutive_redirect_count: _Optional[int] = ...) -> None: ...
+    expected_concepts: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, session_id: _Optional[str] = ..., language_preference: _Optional[str] = ..., current_question_text: _Optional[str] = ..., answer_text: _Optional[str] = ..., conversation_history: _Optional[_Iterable[_Union[ConversationTurn, _Mapping]]] = ..., job_description_text: _Optional[str] = ..., cv_summary: _Optional[str] = ..., encourage_count: _Optional[int] = ..., clarify_count: _Optional[int] = ..., consecutive_redirect_count: _Optional[int] = ..., expected_concepts: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class RouteNextTurnResponse(_message.Message):
     __slots__ = ("action", "spoken_text", "reason")

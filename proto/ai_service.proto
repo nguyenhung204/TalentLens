@@ -36,6 +36,12 @@ message QuestionRequest {
   CVData cv_data = 4;
   int32 question_index = 5;  // Current question number in the session
   bool is_greeting = 6;      // When true, generate a greeting turn (not a technical question)
+  // Optional HR-prescribed question text — when set, AI skips LLM generate and
+  // only extracts expected_concepts from expected_answer.
+  string prescribed_question_text = 7;
+  // Raw rubric from question bank (extraction only; not for live RouteNext).
+  string expected_answer = 8;
+  string question_source = 9;  // e.g. "campaign" | "system" | ""
 }
 
 // Structured CV data for question generation context.
@@ -52,6 +58,8 @@ message QuestionResponse {
   string question_text = 2;
   string topic = 3;             // Topic area of the question
   string difficulty_level = 4;  // e.g., "easy", "medium", "hard"
+  // Short rubric keywords extracted from expected_answer (cap ~8).
+  repeated string expected_concepts = 5;
 }
 
 // Request to evaluate a candidate's answer.
@@ -134,6 +142,10 @@ message TTSRequest {
   string text = 1;
   string voice_id = 2;  // Optional voice selection
   string session_id = 3;
+  // Question/greeting id for offline PiP TTS amix persistence.
+  string question_id = 4;
+  // Session-clock offset (ms from recording epoch) when this TTS turn starts.
+  int64 tts_start_ms = 5;
 }
 
 // Request for generating a session summary.
@@ -181,6 +193,8 @@ message RouteNextTurnRequest {
   int32 clarify_count = 9;
   // Consecutive redirect soft-turns on the current main question (workflow-owned).
   int32 consecutive_redirect_count = 10;
+  // Short rubric keywords for live coverage compare (from question bank extract).
+  repeated string expected_concepts = 11;
 }
 
 // Response from RouteNextTurn — structured action + spoken reply.

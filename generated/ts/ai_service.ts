@@ -36,6 +36,15 @@ export interface QuestionRequest {
   questionIndex: number;
   /** When true, generate a greeting turn (not a technical question) */
   isGreeting: boolean;
+  /**
+   * Optional HR-prescribed question text — when set, AI skips LLM generate and
+   * only extracts expected_concepts from expected_answer.
+   */
+  prescribedQuestionText: string;
+  /** Raw rubric from question bank (extraction only; not for live RouteNext). */
+  expectedAnswer: string;
+  /** e.g. "campaign" | "system" | "" */
+  questionSource: string;
 }
 
 /** Structured CV data for question generation context. */
@@ -54,6 +63,8 @@ export interface QuestionResponse {
   topic: string;
   /** e.g., "easy", "medium", "hard" */
   difficultyLevel: string;
+  /** Short rubric keywords extracted from expected_answer (cap ~8). */
+  expectedConcepts: string[];
 }
 
 /** Request to evaluate a candidate's answer. */
@@ -134,6 +145,10 @@ export interface TTSRequest {
   /** Optional voice selection */
   voiceId: string;
   sessionId: string;
+  /** Question/greeting id for offline PiP TTS amix persistence. */
+  questionId: string;
+  /** Session-clock offset (ms from recording epoch) when this TTS turn starts. */
+  ttsStartMs: number;
 }
 
 /** Request for generating a session summary. */
@@ -185,6 +200,8 @@ export interface RouteNextTurnRequest {
   clarifyCount: number;
   /** Consecutive redirect soft-turns on the current main question (workflow-owned). */
   consecutiveRedirectCount: number;
+  /** Short rubric keywords for live coverage compare (from question bank extract). */
+  expectedConcepts: string[];
 }
 
 /** Response from RouteNextTurn — structured action + spoken reply. */
@@ -198,7 +215,16 @@ export interface RouteNextTurnResponse {
 }
 
 function createBaseQuestionRequest(): QuestionRequest {
-  return { sessionId: "", jobDescriptionText: "", competencies: [], questionIndex: 0, isGreeting: false };
+  return {
+    sessionId: "",
+    jobDescriptionText: "",
+    competencies: [],
+    questionIndex: 0,
+    isGreeting: false,
+    prescribedQuestionText: "",
+    expectedAnswer: "",
+    questionSource: "",
+  };
 }
 
 export const QuestionRequest: MessageFns<QuestionRequest> = {
@@ -220,6 +246,15 @@ export const QuestionRequest: MessageFns<QuestionRequest> = {
     }
     if (message.isGreeting !== false) {
       writer.uint32(48).bool(message.isGreeting);
+    }
+    if (message.prescribedQuestionText !== "") {
+      writer.uint32(58).string(message.prescribedQuestionText);
+    }
+    if (message.expectedAnswer !== "") {
+      writer.uint32(66).string(message.expectedAnswer);
+    }
+    if (message.questionSource !== "") {
+      writer.uint32(74).string(message.questionSource);
     }
     return writer;
   },
@@ -277,6 +312,30 @@ export const QuestionRequest: MessageFns<QuestionRequest> = {
           }
 
           message.isGreeting = reader.bool();
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.prescribedQuestionText = reader.string();
+          continue;
+        }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.expectedAnswer = reader.string();
+          continue;
+        }
+        case 9: {
+          if (tag !== 74) {
+            break;
+          }
+
+          message.questionSource = reader.string();
           continue;
         }
       }
@@ -360,7 +419,7 @@ export const CVData: MessageFns<CVData> = {
 };
 
 function createBaseQuestionResponse(): QuestionResponse {
-  return { questionId: "", questionText: "", topic: "", difficultyLevel: "" };
+  return { questionId: "", questionText: "", topic: "", difficultyLevel: "", expectedConcepts: [] };
 }
 
 export const QuestionResponse: MessageFns<QuestionResponse> = {
@@ -376,6 +435,9 @@ export const QuestionResponse: MessageFns<QuestionResponse> = {
     }
     if (message.difficultyLevel !== "") {
       writer.uint32(34).string(message.difficultyLevel);
+    }
+    for (const v of message.expectedConcepts) {
+      writer.uint32(42).string(v!);
     }
     return writer;
   },
@@ -417,6 +479,14 @@ export const QuestionResponse: MessageFns<QuestionResponse> = {
           }
 
           message.difficultyLevel = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.expectedConcepts.push(reader.string());
           continue;
         }
       }
@@ -1009,7 +1079,7 @@ export const AudioAssemblyResult: MessageFns<AudioAssemblyResult> = {
 };
 
 function createBaseTTSRequest(): TTSRequest {
-  return { text: "", voiceId: "", sessionId: "" };
+  return { text: "", voiceId: "", sessionId: "", questionId: "", ttsStartMs: 0 };
 }
 
 export const TTSRequest: MessageFns<TTSRequest> = {
@@ -1022,6 +1092,12 @@ export const TTSRequest: MessageFns<TTSRequest> = {
     }
     if (message.sessionId !== "") {
       writer.uint32(26).string(message.sessionId);
+    }
+    if (message.questionId !== "") {
+      writer.uint32(34).string(message.questionId);
+    }
+    if (message.ttsStartMs !== 0) {
+      writer.uint32(40).int64(message.ttsStartMs);
     }
     return writer;
   },
@@ -1055,6 +1131,22 @@ export const TTSRequest: MessageFns<TTSRequest> = {
           }
 
           message.sessionId = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.questionId = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.ttsStartMs = longToNumber(reader.int64());
           continue;
         }
       }
@@ -1356,6 +1448,7 @@ function createBaseRouteNextTurnRequest(): RouteNextTurnRequest {
     encourageCount: 0,
     clarifyCount: 0,
     consecutiveRedirectCount: 0,
+    expectedConcepts: [],
   };
 }
 
@@ -1390,6 +1483,9 @@ export const RouteNextTurnRequest: MessageFns<RouteNextTurnRequest> = {
     }
     if (message.consecutiveRedirectCount !== 0) {
       writer.uint32(80).int32(message.consecutiveRedirectCount);
+    }
+    for (const v of message.expectedConcepts) {
+      writer.uint32(90).string(v!);
     }
     return writer;
   },
@@ -1479,6 +1575,14 @@ export const RouteNextTurnRequest: MessageFns<RouteNextTurnRequest> = {
           }
 
           message.consecutiveRedirectCount = reader.int32();
+          continue;
+        }
+        case 11: {
+          if (tag !== 90) {
+            break;
+          }
+
+          message.expectedConcepts.push(reader.string());
           continue;
         }
       }
