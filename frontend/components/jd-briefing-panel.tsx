@@ -7,6 +7,8 @@ import {
   Quotes,
   MagnifyingGlass,
   ArrowSquareOut,
+  ArrowClockwise,
+  Spinner,
 } from '@phosphor-icons/react';
 import type { JdMatchResult, SkillEvidence } from '@/types/jd-match';
 import { useI18n } from '@/lib/i18n';
@@ -19,6 +21,10 @@ interface JdBriefingPanelProps {
   jdSnippet?: string | null;
   activeSkill?: string | null;
   onFocusSkill?: (skillName: string, evidence?: string) => void;
+  /** Force rematch (LLM again). Shown on the campaign row when provided. */
+  onRetry?: () => void;
+  /** Disable retry while match/bootstrap is in progress. */
+  matching?: boolean;
 }
 
 /**
@@ -31,6 +37,8 @@ export function JdBriefingPanel({
   jdSnippet,
   activeSkill = null,
   onFocusSkill,
+  onRetry,
+  matching = false,
 }: JdBriefingPanelProps) {
   const { t } = useI18n();
   const matched = (result.skill_details ?? []).filter((s) => s.status === 'matched');
@@ -58,20 +66,37 @@ export function JdBriefingPanel({
         </h1>
         <p className="text-sm text-muted">{t('cvBriefing.subtitle')}</p>
         {campaignTitle ? (
-          <p className="text-sm text-foreground">
-            {t('cvBriefing.vsCampaign')}{' '}
-            {campaignId ? (
-              <Link
-                href={`/campaigns/${campaignId}`}
-                className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
+          <div className="flex items-center justify-between gap-3">
+            <p className="min-w-0 text-sm text-foreground">
+              {t('cvBriefing.vsCampaign')}{' '}
+              {campaignId ? (
+                <Link
+                  href={`/campaigns/${campaignId}`}
+                  className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
+                >
+                  {campaignTitle}
+                  <ArrowSquareOut size={12} />
+                </Link>
+              ) : (
+                <span className="font-medium">{campaignTitle}</span>
+              )}
+            </p>
+            {onRetry ? (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm shrink-0"
+                disabled={matching}
+                onClick={onRetry}
               >
-                {campaignTitle}
-                <ArrowSquareOut size={12} />
-              </Link>
-            ) : (
-              <span className="font-medium">{campaignTitle}</span>
-            )}
-          </p>
+                {matching ? (
+                  <Spinner size={12} className="animate-spin" />
+                ) : (
+                  <ArrowClockwise size={12} weight="bold" />
+                )}
+                {t('common.retry')}
+              </button>
+            ) : null}
+          </div>
         ) : null}
       </header>
 

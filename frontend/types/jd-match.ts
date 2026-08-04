@@ -106,6 +106,8 @@ export interface JdMatchResult {
   top_strengths: string[];
   critical_gaps: string[];
   ats_keywords_to_add: string[];
+  /** Locale the LLM wrote this result in (`cv_jd_match_results.language`). */
+  language?: string;
   // New enriched fields
   skill_frequencies: SkillFrequency[];
   format_check: FormatCheck | null;

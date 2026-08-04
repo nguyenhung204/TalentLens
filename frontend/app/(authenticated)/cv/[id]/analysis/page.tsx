@@ -6,7 +6,10 @@ import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft, Spinner, Warning, XCircle } from '@phosphor-icons/react';
 import { useI18n } from '@/lib/i18n';
 import { apiFetch } from '@/lib/api-client';
-import { useJdMatchStore } from '@/stores/jd-match-store';
+import {
+  isUsableCachedJdMatch,
+  useJdMatchStore,
+} from '@/stores/jd-match-store';
 import { JdBriefingPanel } from '@/components/jd-briefing-panel';
 import { CvSidePreview } from '@/components/cv-side-preview';
 
@@ -42,43 +45,51 @@ export default function CvAnalysisPage() {
   const localeRef = useRef(locale);
   localeRef.current = locale;
 
-  const bootstrap = useCallback(async () => {
-    if (!id) return;
-    setContextLoading(true);
-    setContextError(null);
-    clearMatch();
-    startedRef.current = false;
-    matchedLocaleRef.current = null;
+  const bootstrap = useCallback(
+    async (opts?: { forceRematch?: boolean }) => {
+      if (!id) return;
+      setContextLoading(true);
+      setContextError(null);
+      clearMatch();
+      startedRef.current = false;
+      matchedLocaleRef.current = null;
 
-    try {
-      const ctxRes = await apiFetch(`/cv/${id}/campaign-context`);
-      if (!ctxRes.ok) {
-        const body = await ctxRes.json().catch(() => ({}));
-        throw new Error(body.message || t('cvBriefing.contextLoadFailed'));
+      try {
+        const ctxRes = await apiFetch(`/cv/${id}/campaign-context`);
+        if (!ctxRes.ok) {
+          const body = await ctxRes.json().catch(() => ({}));
+          throw new Error(body.message || t('cvBriefing.contextLoadFailed'));
+        }
+        const ctx = await ctxRes.json();
+        setHasJd(Boolean(ctx.has_jd));
+        setCampaignId(ctx.campaign_id ?? null);
+        setCampaignTitle(ctx.campaign_title ?? null);
+        setJdText(typeof ctx.jd_text === 'string' ? ctx.jd_text : null);
+
+        await fetchMatchResult(id);
+
+        if (ctx.has_jd) {
+          startedRef.current = true;
+          const lang = localeRef.current;
+          const existing = useJdMatchStore.getState().matchResult;
+          const canReuse =
+            !opts?.forceRematch && isUsableCachedJdMatch(existing, lang);
+          if (!canReuse) {
+            // Pass UI locale so LLM summary/evidence match the briefing language.
+            await matchAgainstCampaign(id, lang);
+          }
+          matchedLocaleRef.current = lang;
+        }
+      } catch (e) {
+        setContextError(
+          e instanceof Error ? e.message : t('cvBriefing.loadFailed'),
+        );
+      } finally {
+        setContextLoading(false);
       }
-      const ctx = await ctxRes.json();
-      setHasJd(Boolean(ctx.has_jd));
-      setCampaignId(ctx.campaign_id ?? null);
-      setCampaignTitle(ctx.campaign_title ?? null);
-      setJdText(typeof ctx.jd_text === 'string' ? ctx.jd_text : null);
-
-      await fetchMatchResult(id);
-
-      if (ctx.has_jd) {
-        startedRef.current = true;
-        const lang = localeRef.current;
-        // Pass UI locale so LLM summary/evidence match the briefing language.
-        await matchAgainstCampaign(id, lang);
-        matchedLocaleRef.current = lang;
-      }
-    } catch (e) {
-      setContextError(
-        e instanceof Error ? e.message : t('cvBriefing.loadFailed'),
-      );
-    } finally {
-      setContextLoading(false);
-    }
-  }, [id, clearMatch, fetchMatchResult, matchAgainstCampaign, t]);
+    },
+    [id, clearMatch, fetchMatchResult, matchAgainstCampaign, t],
+  );
 
   useEffect(() => {
     void bootstrap();
@@ -170,7 +181,7 @@ export default function CvAnalysisPage() {
           <button
             type="button"
             className="ml-3 text-accent hover:underline"
-            onClick={() => void bootstrap()}
+            onClick={() => void bootstrap({ forceRematch: true })}
           >
             {t('common.retry')}
           </button>
@@ -184,6 +195,8 @@ export default function CvAnalysisPage() {
               campaignTitle={campaignTitle}
               jdSnippet={jdText}
               activeSkill={activeSkill}
+              matching={loading}
+              onRetry={() => void bootstrap({ forceRematch: true })}
               onFocusSkill={(skillName, evidence) => {
                 setActiveSkill(skillName);
                 setActiveEvidence(evidence?.trim() || null);

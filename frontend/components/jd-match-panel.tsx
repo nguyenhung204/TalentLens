@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useJdMatchStore } from '@/stores/jd-match-store';
+import {
+  isUsableCachedJdMatch,
+  useJdMatchStore,
+} from '@/stores/jd-match-store';
 import type { JdMatchResult } from '@/types/jd-match';
 import {
   Target,
@@ -51,15 +54,12 @@ export function JdMatchPanel({ fileId }: JdMatchPanelProps) {
 
         if (ctx.has_jd && !startedRef.current) {
           startedRef.current = true;
+          const lang = localeRef.current;
           const existing = useJdMatchStore.getState().matchResult;
-          if (!existing) {
-            const lang = localeRef.current;
+          if (!isUsableCachedJdMatch(existing, lang)) {
             await matchAgainstCampaign(fileId, lang);
-            matchedLocaleRef.current = lang;
-          } else {
-            // Cached result may be another language — let the locale effect rematch.
-            matchedLocaleRef.current = null;
           }
+          matchedLocaleRef.current = lang;
         }
       }
     } finally {

@@ -6,6 +6,17 @@ function langQuery(lang?: string): string {
   return lang ? `?lang=${encodeURIComponent(lang)}` : '';
 }
 
+/** True when a stored match can be shown without calling the LLM again. */
+export function isUsableCachedJdMatch(
+  result: JdMatchResult | null | undefined,
+  locale: string,
+): boolean {
+  if (!result?.overall_score) return false;
+  const stored = result.language;
+  if (!stored) return false;
+  return stored === locale;
+}
+
 export interface JdMatchStore {
   matchResult: JdMatchResult | null;
   isLoading: boolean;
