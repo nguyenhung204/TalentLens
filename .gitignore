@@ -44,6 +44,10 @@ htmlcov/
 _introspect_out.txt
 *_logs.txt
 
+# Question-bank seed dumps / crawl scratch (local only; import via scripts)
+data/question-bank/
+
+
 # Fine-tune artifacts (LoRA checkpoints)
 ai-service/artifacts/
 
