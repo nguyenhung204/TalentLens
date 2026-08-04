@@ -10,6 +10,10 @@ import { Kafka, Consumer, EachMessagePayload } from 'kafkajs';
 import { Pool } from 'pg';
 import { PG_POOL } from './pg.provider';
 import { IdempotentConsumerService } from '../kafka';
+import {
+  isNonAnswerListeningId,
+  toMainListeningQuestionId,
+} from '../realtime/listening-question';
 
 const TOPIC = 'audio.assembled';
 const GROUP_ID = 'api-gateway-audio-assembled';
@@ -167,12 +171,10 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
 
       // Greeting / closing turns are not interview answers — never attach their
       // audio to interview_qa rows (was stealing the earliest NULL path and
-      // leaving real Q2/Q3 without answer_audio_path).
-      const nonAnswerTurn =
-        event.questionId === 'greeting' ||
-        event.questionId.endsWith('-closing') ||
-        event.questionId.includes('-closing');
-      if (nonAnswerTurn) {
+      // leaving real Q2/Q3 without answer_audio_path). Soft-turn suffixes
+      // (-encourage-N etc.) are stripped to the main question id first.
+      const questionId = toMainListeningQuestionId(event.questionId);
+      if (isNonAnswerListeningId(questionId)) {
         this.logger.debug(
           `Skipping interview_qa audio attach for non-answer turn ` +
             `${event.questionId} session=${event.sessionId}`,
@@ -183,22 +185,22 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
       let matched = false;
       let matchedRowId: string | null = null;
 
-      if (UUID_REGEX.test(event.questionId)) {
+      if (UUID_REGEX.test(questionId)) {
         // questionId is a UUID: match against the interview_qa row id
         const result = await this.pool.query(
           `UPDATE interview_qa
            SET answer_audio_path = $1
            WHERE session_id = $2 AND id = $3
            RETURNING id`,
-          [event.minioPath, event.sessionId, event.questionId],
+          [event.minioPath, event.sessionId, questionId],
         );
         matched = (result.rowCount ?? 0) > 0;
         matchedRowId = matched ? (result.rows[0]?.id as string) : null;
       }
 
       // If questionId is a pure integer string, match by question_index.
-      if (!matched && /^\d+$/.test(event.questionId)) {
-        const questionIndex = parseInt(event.questionId, 10);
+      if (!matched && /^\d+$/.test(questionId)) {
+        const questionIndex = parseInt(questionId, 10);
         const result = await this.pool.query(
           `UPDATE interview_qa
            SET answer_audio_path = $1
@@ -213,7 +215,7 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
       // Campaign bank ids: workflow emits hr-q-{QuestionIndex} where index 0
       // is greeting and real questions start at 1 — match that index directly.
       if (!matched) {
-        const hrMatch = /^hr-q-(\d+)$/i.exec(event.questionId);
+        const hrMatch = /^hr-q-(\d+)$/i.exec(questionId);
         if (hrMatch) {
           const questionIndex = parseInt(hrMatch[1], 10);
           const result = await this.pool.query(
@@ -230,8 +232,12 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
 
       // Pause/end/no_answer can publish audio before any interview_qa row
       // exists for that turn. Attach to the earliest unanswered row instead
-      // of warning on a benign race.
-      if (!matched) {
+      // of warning on a benign race. Skip when the id still looks like a
+      // soft-turn that failed to strip (avoid stealing another question's slot).
+      const looksLikeSoftTurn =
+        /-(?:encourage|clarify|redirect)-\d+$/i.test(event.questionId) &&
+        questionId === event.questionId;
+      if (!matched && !looksLikeSoftTurn) {
         const result = await this.pool.query(
           `UPDATE interview_qa
            SET answer_audio_path = $1

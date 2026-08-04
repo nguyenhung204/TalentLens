@@ -232,6 +232,19 @@ describe('InterviewService', () => {
       const result = await service.submitAnswer(userId, dto);
 
       expect(result).toEqual(mockQA);
+      expect(mockPool.query).toHaveBeenCalledWith(
+        expect.stringContaining('INSERT INTO interview_qa'),
+        expect.arrayContaining([
+          dto.session_id,
+          dto.question_index,
+          dto.question_text,
+          dto.answer_text,
+          dto.answer_audio_path,
+        ]),
+      );
+      expect(mockPool.query.mock.calls[1][0]).toContain(
+        "interview_qa.answer_text || E'\\n' || EXCLUDED.answer_text",
+      );
       expect(mockRealtimeNotifier.sendSessionProcessing).toHaveBeenCalledWith(
         userId,
         dto.session_id,
@@ -446,12 +459,15 @@ describe('SttHotwordsService', () => {
           },
         ],
       });
-      // CV skills overlap on K8s/Node/React; unique Python
+      // CV skills overlap on K8s/Node/React; unique Python; education entity
       mockPool.query.mockResolvedValueOnce({
         rows: [
           {
             structured_data: {
               skills: ['Kubernetes', 'Nodejs', 'React', 'Python'],
+              education: [
+                'Industrial University of Ho Chi Minh City (IUH) | Software Engineering | GPA: 3.2',
+              ],
             },
           },
         ],
@@ -459,16 +475,22 @@ describe('SttHotwordsService', () => {
 
       const hotwords = await service.getSttHotwordsForSession(sessionId);
 
-      // intersection (JD order) → JD only → CV only
-      expect(hotwords).toEqual([
-        'Kubernetes', // K8s ∩ CV
-        'Nodejs', // Node.js ∩ CV
-        'React', // ReactJS ∩ CV
-        'Docker', // JD only
-        'TypeScript', // JD only
-        'Python', // CV only
-      ]);
+      // entities first → intersection → JD only → CV only
+      expect(hotwords[0]).toBe('IUH');
+      expect(hotwords).toContain('Software Engineering');
+      expect(hotwords).toEqual(
+        expect.arrayContaining([
+          'Kubernetes',
+          'Nodejs',
+          'React',
+          'Docker',
+          'TypeScript',
+          'Python',
+        ]),
+      );
       expect(hotwords.length).toBeLessThanOrEqual(12);
+      // Entities reserved ahead of skills
+      expect(hotwords.indexOf('IUH')).toBeLessThan(hotwords.indexOf('Kubernetes'));
 
       expect(mockPool.query).toHaveBeenCalledTimes(3);
       expect(mockPool.query).toHaveBeenNthCalledWith(

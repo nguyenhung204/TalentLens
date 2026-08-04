@@ -5,7 +5,9 @@ import {
   IsOptional,
   IsInt,
   Min,
+  Max,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 
 export class SubmitAnswerDto {
   @IsUUID()
@@ -14,6 +16,7 @@ export class SubmitAnswerDto {
 
   @IsInt()
   @Min(0)
+  @Type(() => Number)
   question_index!: number;
 
   @IsString()
@@ -27,4 +30,12 @@ export class SubmitAnswerDto {
   @IsOptional()
   @IsString()
   answer_audio_path?: string;
+
+  /** Speech-clock listen duration in ms (client-measured). */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(120_000)
+  answer_duration_ms?: number;
 }

@@ -19,6 +19,7 @@ export interface SessionRealtimeNotifier {
     message: string,
     fallbackTtlMs: number,
     voiceId?: string,
+    questionId?: string,
   ): void;
 }
 

@@ -228,7 +228,9 @@ export class MediaService {
         [revision, sessionId],
       );
 
-      // Create interview_media segment entries for playback
+      // Ordering placeholders only: MediaRecorder timeslice is ~10s, but the
+      // last chunk is usually shorter. rich-media-worker ffprobes each file
+      // and rewrites start_ms/end_ms before chapter offsets / PiP seek map.
       for (const chunk of verified.rows) {
         await client.query(
           `INSERT INTO interview_media

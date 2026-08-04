@@ -42,7 +42,7 @@ export class InterviewController {
 
   @Post('answers')
   @HttpCode(HttpStatus.CREATED)
-  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
   async submitAnswer(
     @CurrentUser() user: JwtPayload,
     @Body() dto: SubmitAnswerDto,

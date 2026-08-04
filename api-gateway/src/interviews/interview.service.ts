@@ -168,13 +168,24 @@ export class InterviewService {
       );
     }
 
-    // Persist the answer to interview_qa table (UPSERT to avoid duplicates on resume)
+    // Persist the answer to interview_qa (UPSERT). Soft-turn follow-ups on the
+    // same question_index append so the HR report sees the full answer.
     const result = await this.pool.query(
       `INSERT INTO interview_qa (session_id, question_index, question_text, answer_text, answer_audio_path)
        VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (session_id, question_index)
        DO UPDATE SET
-         answer_text = EXCLUDED.answer_text,
+         answer_text = CASE
+           WHEN NULLIF(BTRIM(interview_qa.answer_text), '') IS NULL
+             THEN EXCLUDED.answer_text
+           WHEN NULLIF(BTRIM(EXCLUDED.answer_text), '') IS NULL
+             THEN interview_qa.answer_text
+           WHEN interview_qa.answer_text = EXCLUDED.answer_text
+             OR RIGHT(interview_qa.answer_text, LENGTH(EXCLUDED.answer_text) + 1)
+                = E'\\n' || EXCLUDED.answer_text
+             THEN interview_qa.answer_text
+           ELSE interview_qa.answer_text || E'\\n' || EXCLUDED.answer_text
+         END,
          question_text = EXCLUDED.question_text,
          answer_audio_path = COALESCE(EXCLUDED.answer_audio_path, interview_qa.answer_audio_path)
        RETURNING *`,
@@ -200,6 +211,7 @@ export class InterviewService {
         questionId: qa.id,
         answerText: dto.answer_text,
         answerAudioPath: dto.answer_audio_path ?? '',
+        answerDurationMs: dto.answer_duration_ms ?? 0,
       });
       this.logger.debug(
         `Answer submitted to Workflow Service for session ${dto.session_id}: acknowledged=${ack.acknowledged}, nextAction=${ack.nextAction}`,
@@ -359,6 +371,7 @@ export class InterviewService {
       closingText,
       fallbackTtlMs,
       language,
+      `${sessionId}-closing`,
     );
 
     try {

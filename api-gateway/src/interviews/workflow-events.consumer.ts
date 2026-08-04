@@ -181,6 +181,7 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
         event.questionText,
         estimatedTtsDurationMs + 3000,
         voiceId,
+        event.questionId,
       );
       return;
     }
@@ -197,6 +198,7 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
         event.sessionId,
         event.questionText,
         voiceId,
+        event.questionId,
       );
     } catch (error) {
       this.logger.warn(
