@@ -109,9 +109,10 @@ func (s *WorkflowServicer) SubmitAnswer(ctx context.Context, req *pb.AnswerSubmi
 	err := s.temporalClient.SignalWorkflow(ctx, workflowID, "",
 		bgworkflow.SubmitAnswerSignalName,
 		bgworkflow.SubmitAnswerSignal{
-			QuestionID:      req.GetQuestionId(),
-			AnswerText:      req.GetAnswerText(),
-			AnswerAudioPath: req.GetAnswerAudioPath(),
+			QuestionID:       req.GetQuestionId(),
+			AnswerText:       req.GetAnswerText(),
+			AnswerAudioPath:  req.GetAnswerAudioPath(),
+			AnswerDurationMs: req.GetAnswerDurationMs(),
 		},
 	)
 	if err != nil {

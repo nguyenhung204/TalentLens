@@ -2,11 +2,38 @@ package workflow
 
 import "strings"
 
-// applyRouteCaps enforces max 1 encourage, 1 clarify, and 1 consecutive redirect
-// per main question. Caps are owned by the workflow (not the activity).
-// When encourage is exhausted, prefer clarify (if unused) before forcing next.
-// A second consecutive redirect is forced to next (HR boundary).
-func applyRouteCaps(action string, encourageCount, clarifyCount, consecutiveRedirects int) string {
+const (
+	meatyWordThresholdEN   = 30
+	meatyWordThresholdVI   = 45
+	meatyDurationThreshold = int64(10_000) // 10s
+)
+
+// wordThresholdForLanguage returns the Dynamic Clarify word floor.
+// language must come from WorkflowState (deterministic) — never guessed.
+func wordThresholdForLanguage(language string) int {
+	if strings.EqualFold(strings.TrimSpace(language), "vi") {
+		return meatyWordThresholdVI
+	}
+	return meatyWordThresholdEN
+}
+
+// answerIsMeaty reports whether a candidate turn warrants a second clarify.
+func answerIsMeaty(answerWordCount int, answerDurationMs int64, language string) bool {
+	if answerWordCount >= wordThresholdForLanguage(language) {
+		return true
+	}
+	return answerDurationMs > 0 && answerDurationMs >= meatyDurationThreshold
+}
+
+// applyRouteCaps enforces max 1 encourage, up to 2 clarify when meaty, and
+// 1 consecutive redirect per main question. Caps are owned by the workflow.
+func applyRouteCaps(
+	action string,
+	encourageCount, clarifyCount, consecutiveRedirects int,
+	answerWordCount int,
+	answerDurationMs int64,
+	language string,
+) string {
 	normalized := strings.ToLower(strings.TrimSpace(action))
 	switch normalized {
 	case "encourage":
@@ -18,7 +45,13 @@ func applyRouteCaps(action string, encourageCount, clarifyCount, consecutiveRedi
 		}
 		return "encourage"
 	case "clarify":
+		if clarifyCount >= 2 {
+			return "next"
+		}
 		if clarifyCount >= 1 {
+			if answerIsMeaty(answerWordCount, answerDurationMs, language) {
+				return "clarify"
+			}
 			return "next"
 		}
 		return "clarify"
@@ -50,6 +83,35 @@ func prependAcknowledge(spoken, questionText string) string {
 	return ack + " " + q
 }
 
+// Prefer the LLM spoken bridge when the applied action matches the model
+// route. When caps remapped the action, speak action-appropriate fallback
+// text so encourage wording is not TTS'd while advancing to next.
+func resolveSpokenAfterCaps(routeAction, appliedAction, llmSpoken, language string) string {
+	routeAct := strings.ToLower(strings.TrimSpace(routeAction))
+	action := strings.ToLower(strings.TrimSpace(appliedAction))
+	spoken := strings.TrimSpace(llmSpoken)
+
+	if action == "next" && routeAct == "redirect" {
+		return redirectBarrierSpoken(language)
+	}
+	// Caps remapped the route — don't keep soft-turn wording for a different action.
+	if routeAct != "" && action != "" && routeAct != action {
+		if action == "clarify" {
+			return clarifyFallbackSpoken(language)
+		}
+		if action == "next" {
+			return routeFallbackSpoken(language)
+		}
+	}
+	if spoken != "" {
+		return spoken
+	}
+	if action == "clarify" {
+		return clarifyFallbackSpoken(language)
+	}
+	return routeFallbackSpoken(language)
+}
+
 func routeFallbackSpoken(lang string) string {
 	if lang == "vi" {
 		return "Cảm ơn bạn. Chúng ta sẽ chuyển sang câu hỏi tiếp theo."
@@ -76,4 +138,9 @@ func closingSpoken(lang string) string {
 		return "Cảm ơn bạn đã tham gia buổi phỏng vấn hôm nay. Chúng tôi đã thu thập đủ thông tin cần thiết. Đội ngũ HR sẽ xem xét kết quả và liên hệ sớm. Chúc bạn một ngày tốt lành!"
 	}
 	return "Thank you for your detailed answers today. We have gathered all the information needed for this technical round. Our HR team will review your results and contact you soon. Have a great day!"
+}
+
+func countWords(text string) int {
+	fields := strings.Fields(strings.TrimSpace(text))
+	return len(fields)
 }

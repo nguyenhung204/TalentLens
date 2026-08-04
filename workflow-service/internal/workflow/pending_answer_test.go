@@ -2,7 +2,7 @@ package workflow
 
 import "testing"
 
-func TestUpsertPendingAnswer_KeepsLatestPerQuestion(t *testing.T) {
+func TestUpsertPendingAnswer_AppendsSoftTurns(t *testing.T) {
 	var pending []PendingAnswer
 	upsertPendingAnswer(&pending, PendingAnswer{
 		QuestionID: "hr-q-1", AnswerText: "first", QuestionIndex: 1,
@@ -16,8 +16,25 @@ func TestUpsertPendingAnswer_KeepsLatestPerQuestion(t *testing.T) {
 	if len(pending) != 2 {
 		t.Fatalf("len=%d want 2", len(pending))
 	}
-	if pending[0].AnswerText != "clarified" {
-		t.Fatalf("expected latest answer, got %q", pending[0].AnswerText)
+	want := "first\nclarified"
+	if pending[0].AnswerText != want {
+		t.Fatalf("expected aggregated answer %q, got %q", want, pending[0].AnswerText)
+	}
+	if pending[1].AnswerText != "second" {
+		t.Fatalf("expected second answer intact, got %q", pending[1].AnswerText)
+	}
+}
+
+func TestUpsertPendingAnswer_IdempotentSameSegment(t *testing.T) {
+	var pending []PendingAnswer
+	upsertPendingAnswer(&pending, PendingAnswer{
+		QuestionID: "hr-q-1", AnswerText: "only once", QuestionIndex: 1,
+	})
+	upsertPendingAnswer(&pending, PendingAnswer{
+		QuestionID: "hr-q-1", AnswerText: "only once", QuestionIndex: 1,
+	})
+	if pending[0].AnswerText != "only once" {
+		t.Fatalf("duplicated segment: %q", pending[0].AnswerText)
 	}
 }
 

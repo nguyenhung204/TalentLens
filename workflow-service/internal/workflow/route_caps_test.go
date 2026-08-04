@@ -14,13 +14,21 @@ func TestApplyRouteCaps(t *testing.T) {
 		encourageCount       int
 		clarifyCount         int
 		consecutiveRedirects int
+		answerWords          int
+		answerDurationMs     int64
+		language             string
 		want                 string
 	}{
 		{name: "encourage allowed", action: "encourage", want: "encourage"},
 		{name: "encourage capped prefers clarify", action: "encourage", encourageCount: 1, want: "clarify"},
 		{name: "encourage and clarify exhausted", action: "encourage", encourageCount: 1, clarifyCount: 1, want: "next"},
 		{name: "clarify allowed", action: "clarify", want: "clarify"},
-		{name: "clarify capped", action: "clarify", clarifyCount: 1, want: "next"},
+		{name: "clarify capped short answer", action: "clarify", clarifyCount: 1, answerWords: 5, want: "next"},
+		{name: "clarify depth2 meaty en words", action: "clarify", clarifyCount: 1, answerWords: 35, language: "en", want: "clarify"},
+		{name: "clarify depth2 short vi words", action: "clarify", clarifyCount: 1, answerWords: 35, language: "vi", want: "next"},
+		{name: "clarify depth2 meaty vi words", action: "clarify", clarifyCount: 1, answerWords: 50, language: "vi", want: "clarify"},
+		{name: "clarify depth2 meaty duration", action: "clarify", clarifyCount: 1, answerWords: 3, answerDurationMs: 12_000, want: "clarify"},
+		{name: "clarify depth3 forced next", action: "clarify", clarifyCount: 2, answerWords: 80, want: "next"},
 		{name: "redirect allowed once", action: "redirect", want: "redirect"},
 		{name: "redirect capped", action: "redirect", consecutiveRedirects: 1, want: "next"},
 		{name: "next passthrough", action: "next", want: "next"},
@@ -32,10 +40,21 @@ func TestApplyRouteCaps(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := applyRouteCaps(tc.action, tc.encourageCount, tc.clarifyCount, tc.consecutiveRedirects)
+			lang := tc.language
+			if lang == "" {
+				lang = "en"
+			}
+			got := applyRouteCaps(
+				tc.action,
+				tc.encourageCount,
+				tc.clarifyCount,
+				tc.consecutiveRedirects,
+				tc.answerWords,
+				tc.answerDurationMs,
+				lang,
+			)
 			if got != tc.want {
-				t.Fatalf("applyRouteCaps(%q, %d, %d, %d) = %q, want %q",
-					tc.action, tc.encourageCount, tc.clarifyCount, tc.consecutiveRedirects, got, tc.want)
+				t.Fatalf("applyRouteCaps(...) = %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -62,5 +81,34 @@ func TestRedirectBarrierSpoken(t *testing.T) {
 	vi := redirectBarrierSpoken("vi")
 	if vi == "" || !strings.Contains(strings.ToLower(vi), "hr") {
 		t.Fatalf("expected HR boundary in VI barrier, got %q", vi)
+	}
+}
+
+func TestResolveSpokenAfterCaps_KeepsLLMBridge(t *testing.T) {
+	t.Parallel()
+	bridge := "Tôi hiểu bạn chưa sẵn sàng. Hãy thử chia sẻ một điểm mạnh."
+	got := resolveSpokenAfterCaps("encourage", "next", bridge, "vi")
+	if got != routeFallbackSpoken("vi") {
+		t.Fatalf("expected next fallback when caps remap encourage→next, got %q", got)
+	}
+	clarify := resolveSpokenAfterCaps("encourage", "clarify", bridge, "vi")
+	if clarify != clarifyFallbackSpoken("vi") {
+		t.Fatalf("expected clarify fallback when caps remap encourage→clarify, got %q", clarify)
+	}
+	same := resolveSpokenAfterCaps("encourage", "encourage", bridge, "vi")
+	if same != bridge {
+		t.Fatalf("expected LLM bridge kept when action matches, got %q", same)
+	}
+	fallback := resolveSpokenAfterCaps("encourage", "clarify", "", "vi")
+	if fallback != clarifyFallbackSpoken("vi") {
+		t.Fatalf("expected clarify fallback when spoken empty, got %q", fallback)
+	}
+	nextFallback := resolveSpokenAfterCaps("encourage", "next", "", "vi")
+	if nextFallback != routeFallbackSpoken("vi") {
+		t.Fatalf("expected route fallback when spoken empty, got %q", nextFallback)
+	}
+	redirect := resolveSpokenAfterCaps("redirect", "next", "ignored", "vi")
+	if redirect != redirectBarrierSpoken("vi") {
+		t.Fatalf("expected redirect barrier, got %q", redirect)
 	}
 }
