@@ -81,7 +81,7 @@ export default function ImportCvProfilePage() {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-3xl space-y-4">
+      <div className="space-y-4">
         <div className="h-10 animate-pulse rounded-lg bg-foreground/5" />
         <div className="h-64 animate-pulse rounded-lg bg-foreground/5" />
       </div>
@@ -90,7 +90,7 @@ export default function ImportCvProfilePage() {
 
   if (!item || !campaign) {
     return (
-      <div className="mx-auto max-w-3xl">
+      <div>
         <p className="text-sm text-destructive">{error ?? t('common.notFound')}</p>
         <Link
           href={`/campaigns/${id}`}
@@ -103,7 +103,7 @@ export default function ImportCvProfilePage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="space-y-6">
       <div>
         <Link
           href={`/campaigns/${id}`}

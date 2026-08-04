@@ -79,7 +79,7 @@ export function DataTable<TData>({
   const rows = table.getRowModel().rows;
   const filteredCount = table.getFilteredRowModel().rows.length;
   const { pageIndex, pageSize: currentPageSize } = table.getState().pagination;
-  const showPagination = filteredCount > currentPageSize;
+  const showPagination = true;
   const firstRow = filteredCount === 0 ? 0 : pageIndex * currentPageSize + 1;
   const lastRow = Math.min((pageIndex + 1) * currentPageSize, filteredCount);
   const empty = emptyMessage ?? t('table.noResults');
@@ -115,10 +115,11 @@ export function DataTable<TData>({
         <TableSkeleton columns={columns.length} rows={Math.min(pageSize, 6)} />
       ) : (
         <>
-          {/* Desktop / tablet: real table */}
-          <div className="hidden overflow-hidden rounded-lg border border-border md:block">
-            <table className="w-full text-sm">
-              <thead className="sticky top-0 z-10 bg-surface-raised text-xs uppercase tracking-wide text-muted">
+          {/* Desktop / tablet: real table — no nested vertical scroll */}
+          <div className="hidden rounded-lg border border-border md:block">
+            <div className="overflow-x-auto">
+            <table className="w-full min-w-[56rem] text-sm">
+              <thead className="bg-surface-raised text-xs uppercase tracking-wide text-muted">
                 {table.getHeaderGroups().map((headerGroup) => (
                   <tr key={headerGroup.id}>
                     {headerGroup.headers.map((header) => {
@@ -187,6 +188,7 @@ export function DataTable<TData>({
                 )}
               </tbody>
             </table>
+            </div>
           </div>
 
           {/* Mobile: card list — no horizontal scrolling. */}

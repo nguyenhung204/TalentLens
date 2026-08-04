@@ -13,7 +13,7 @@ export default function CandidateHomePage() {
   const user = useAuthStore((s) => s.user);
 
   return (
-    <div className="mx-auto max-w-xl space-y-6">
+    <div className="space-y-6">
       <div>
         <h1 className="text-lg font-semibold text-foreground">
           {t('candidateHome.title')}

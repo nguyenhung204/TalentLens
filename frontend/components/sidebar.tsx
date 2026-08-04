@@ -50,7 +50,7 @@ export function Sidebar() {
 
   return (
     <aside
-      className="sticky top-14 hidden h-[calc(100vh-3.5rem)] shrink-0 self-start overflow-y-auto border-r border-border bg-surface lg:flex lg:w-56 lg:flex-col"
+      className="hidden h-full shrink-0 flex-col overflow-y-auto border-r border-border bg-surface lg:flex lg:w-56"
       aria-label="Main navigation"
     >
       <nav className="flex flex-col gap-0.5 px-3 py-4">

@@ -15,12 +15,12 @@ export default function AuthenticatedLayout({
 
   return (
     <AuthGuard>
-      <div className="flex min-h-screen flex-col bg-background">
+      <div className="flex h-dvh flex-col overflow-hidden bg-background">
         <Topbar onMenuToggle={() => setDrawerOpen(true)} />
-        <div className="flex flex-1">
+        <div className="flex min-h-0 flex-1">
           <Sidebar />
-          <main id="main-content" className="min-w-0 flex-1 p-5 lg:p-8">
-            {children}
+          <main id="main-content" className="min-w-0 flex-1 overflow-y-auto">
+            <div className="mx-auto w-[90%] py-6 lg:py-8">{children}</div>
           </main>
         </div>
         <MobileDrawer isOpen={drawerOpen} onClose={() => setDrawerOpen(false)} />

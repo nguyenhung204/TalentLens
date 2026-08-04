@@ -37,7 +37,7 @@ export default function AnalyticsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div>
       <h1 className="text-2xl font-bold text-foreground mb-6">
         {t('analytics.title')}
       </h1>
