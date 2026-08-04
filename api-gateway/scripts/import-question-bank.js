@@ -14,6 +14,21 @@ function parseArgs(argv) {
   return values;
 }
 
+/** Drop crawler junk: `$81` tokens and trailing Next.js RSC flight rows. */
+function sanitizeExpectedAnswer(value) {
+  if (value == null) return '';
+  let text = String(value);
+  const flight = /(?<![0-9a-fA-F])([0-9a-fA-F]{1,6}):T([0-9a-fA-F]+),/.exec(text);
+  if (flight && flight.index >= 40) {
+    text = text.slice(0, flight.index);
+  }
+  text = text.trim();
+  if (!text) return '';
+  if (/^\$[0-9a-fA-F]{2,4}$/.test(text)) return '';
+  if (text.length <= 5 && /^\$/.test(text)) return '';
+  return text;
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const organizationId = args['organization-id'];
@@ -75,8 +90,8 @@ async function main() {
           [
             question.question_text_en,
             question.question_text_vi,
-            question.expected_answer_en,
-            question.expected_answer_vi,
+            sanitizeExpectedAnswer(question.expected_answer_en),
+            sanitizeExpectedAnswer(question.expected_answer_vi),
             tags,
             existing.rows[0].id,
           ],
@@ -92,8 +107,8 @@ async function main() {
             organizationId,
             question.question_text_en,
             question.question_text_vi,
-            question.expected_answer_en,
-            question.expected_answer_vi,
+            sanitizeExpectedAnswer(question.expected_answer_en),
+            sanitizeExpectedAnswer(question.expected_answer_vi),
             tags,
           ],
         );
