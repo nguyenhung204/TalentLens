@@ -20,6 +20,7 @@ import (
 const (
 	TopicSessionCreated       = "session.created"
 	TopicSessionMediaReady    = "session.media_ready"
+	TopicSTTOfflineReady      = "stt.offline.ready"
 	TopicCVProcessed          = "cv.processed"
 	TopicJDAnalyzed           = "job_description.analyzed"
 	TopicUserProfileChanged   = "user.profile.changed"
@@ -69,6 +70,7 @@ func DefaultConsumerConfig() ConsumerConfig {
 			TopicJDAnalyzed,
 			TopicUserProfileChanged,
 			TopicSessionMediaReady,
+			TopicSTTOfflineReady,
 		},
 		IdempotentStoreTTL:             DefaultTTL,
 		IdempotentStoreCleanupInterval: DefaultCleanupInterval,
@@ -213,6 +215,8 @@ func (c *Consumer) processMessage(ctx context.Context, reader *kafkago.Reader, m
 		processErr = c.handleUserProfileChanged(spanCtx, msg)
 	case TopicSessionMediaReady:
 		processErr = c.handleSessionMediaReady(spanCtx, msg)
+	case TopicSTTOfflineReady:
+		processErr = c.handleSTTOfflineReady(spanCtx, msg)
 	case TopicSessionCreated:
 		log.Printf("Ignoring session.created on Kafka (workflow started via gRPC only): session may be in payload")
 		processErr = nil
@@ -359,6 +363,59 @@ func (c *Consumer) handleSessionMediaReady(ctx context.Context, msg kafkago.Mess
 	}
 
 	log.Printf("media_ready signal sent for session %s (revision=%d)", payload.SessionID, payload.Revision)
+	return nil
+}
+
+// OfflineReadyPayload is the payload for stt.offline.ready events.
+type OfflineReadyPayload struct {
+	SessionID string `json:"sessionId"`
+}
+
+// handleSTTOfflineReady signals the InterviewWorkflow that offline STT write-back is done.
+func (c *Consumer) handleSTTOfflineReady(ctx context.Context, msg kafkago.Message) error {
+	var payload OfflineReadyPayload
+	if err := json.Unmarshal(msg.Value, &payload); err != nil {
+		var envelope struct {
+			Payload OfflineReadyPayload `json:"payload"`
+		}
+		if err2 := json.Unmarshal(msg.Value, &envelope); err2 != nil {
+			return fmt.Errorf("failed to unmarshal stt.offline.ready: %w", err)
+		}
+		payload = envelope.Payload
+	}
+	if payload.SessionID == "" {
+		// Accept snake_case producers.
+		var raw map[string]interface{}
+		if err := json.Unmarshal(msg.Value, &raw); err == nil {
+			if v, ok := raw["session_id"].(string); ok {
+				payload.SessionID = v
+			}
+			if payload.SessionID == "" {
+				if inner, ok := raw["payload"].(map[string]interface{}); ok {
+					if v, ok := inner["sessionId"].(string); ok {
+						payload.SessionID = v
+					} else if v, ok := inner["session_id"].(string); ok {
+						payload.SessionID = v
+					}
+				}
+			}
+		}
+	}
+	if payload.SessionID == "" {
+		return fmt.Errorf("stt.offline.ready missing sessionId")
+	}
+	if c.temporalClient == nil {
+		log.Printf("Temporal unavailable, cannot signal stt_offline_ready for session %s", payload.SessionID)
+		return nil
+	}
+	workflowID := "interview-" + payload.SessionID
+	err := c.temporalClient.SignalWorkflow(ctx, workflowID, "", "stt_offline_ready", map[string]interface{}{
+		"sessionId": payload.SessionID,
+	})
+	if err != nil {
+		return fmt.Errorf("signal stt_offline_ready for session %s: %w", payload.SessionID, err)
+	}
+	log.Printf("stt_offline_ready signal sent for session %s", payload.SessionID)
 	return nil
 }
 

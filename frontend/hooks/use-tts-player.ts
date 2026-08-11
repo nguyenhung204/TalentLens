@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
+import { computeGaplessStart } from '@/lib/tts-gapless-schedule';
 
 /**
  * TTS playback via Web Audio (gapless) with HTMLAudio fallback.
  *
- * Hybrid backend may send VieNeu mini-WAVs (~300ms) or Piper sentence WAVs
- * (~1.5–3s). AudioContext schedules buffers back-to-back with underrun reset.
+ * Hybrid backend may send VieNeu mini-WAVs (~0.5–1.5s packs) or Piper sentence
+ * WAVs. AudioContext schedules buffers back-to-back; underrun reschedules with
+ * a 100ms jitter delay (never startAt === currentTime).
  *
  * Fullscreen/focus: AudioContext can suspend — unlock on Start, resume on
  * visibility/focus, and force idle if suspended too long so the mic reopens.
@@ -15,6 +17,13 @@ import { useInterviewSessionStore } from '@/stores/interview-session-store';
 const MAX_TTS_MS = 90_000;
 const SUSPEND_WATCHDOG_MS = 2_500;
 const CHUNK_WATCHDOG_PAD_MS = 400;
+/** Ahead-of-now delay when the schedule clock has fallen behind. */
+const JITTER_DELAY_SEC = 0.03;
+/** Hold first packs until we have enough scheduled audio (or 2 packs). */
+const PREFETCH_PACKS = 1;
+const PREFETCH_SEC = 0.25;
+/** Playback gain — VieNeu ONNX output can be quiet in browser mix. */
+const TTS_GAIN = 1.35;
 
 type AudioContextCtor = typeof AudioContext;
 
@@ -109,7 +118,17 @@ function chunkToBlob(chunk: ArrayBuffer): Blob {
   return new Blob([chunk], { type: 'audio/wav' });
 }
 
-export function useTTSPlayer() {
+export type TtsFirstAudibleInfo = {
+  /** Ms until AudioContext actually emits (schedule lead / jitter). */
+  delayMs: number;
+};
+
+type UseTTSPlayerOptions = {
+  /** Fires once per TTS turn when speech is first scheduled/started. */
+  onFirstAudible?: (info: TtsFirstAudibleInfo) => void;
+};
+
+export function useTTSPlayer(options: UseTTSPlayerOptions = {}) {
   const setTTSPlaying = useInterviewSessionStore((s) => s.setTTSPlaying);
   const isTTSPlaying = useInterviewSessionStore((s) => s.isTTSPlaying);
 
@@ -117,10 +136,19 @@ export function useTTSPlayer() {
   const suspendedRef = useRef(false);
   const playingRef = useRef(false);
   const preferWebAudioRef = useRef(true);
+  const playheadSentRef = useRef(false);
+  const onFirstAudibleRef = useRef(options.onFirstAudible);
+  onFirstAudibleRef.current = options.onFirstAudible;
 
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const gainNodeRef = useRef<GainNode | null>(null);
   const nextPlayTimeRef = useRef(0);
   const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  /** Pending PCM packs before first schedule (jitter buffer). */
+  const pendingPcmRef = useRef<
+    Array<{ sampleRate: number; pcm: Float32Array }>
+  >([]);
+  const primedRef = useRef(false);
   const endWatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suspendWatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const maxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -171,7 +199,18 @@ export function useTTSPlayer() {
     }
     activeSourcesRef.current = [];
     nextPlayTimeRef.current = 0;
+    pendingPcmRef.current = [];
+    primedRef.current = false;
+    playheadSentRef.current = false;
   }, [clearEndWatch]);
+
+  const emitFirstAudible = useCallback((delayMs: number) => {
+    if (playheadSentRef.current) return;
+    playheadSentRef.current = true;
+    onFirstAudibleRef.current?.({
+      delayMs: Math.max(0, Math.floor(delayMs)),
+    });
+  }, []);
 
   const stopHtmlAudio = useCallback(() => {
     clearHtmlChunkTimer();
@@ -251,6 +290,10 @@ export function useTTSPlayer() {
     if (!audioCtxRef.current) {
       try {
         audioCtxRef.current = new Ctor();
+        const gain = audioCtxRef.current.createGain();
+        gain.gain.value = TTS_GAIN;
+        gain.connect(audioCtxRef.current.destination);
+        gainNodeRef.current = gain;
       } catch {
         return null;
       }
@@ -273,17 +316,23 @@ export function useTTSPlayer() {
 
       const source = ctx.createBufferSource();
       source.buffer = buffer;
-      source.connect(ctx.destination);
+      const output = gainNodeRef.current ?? ctx.destination;
+      source.connect(output);
 
       const now = ctx.currentTime;
-      let startAt = nextPlayTimeRef.current;
-      if (startAt < now) {
-        console.warn('[TTS Player] Buffer underrun detected. Resetting schedule clock.');
-        startAt = now;
+      if (nextPlayTimeRef.current < now) {
+        if (nextPlayTimeRef.current > 0) {
+          console.warn(
+            '[TTS Player] Buffer underrun — reschedule with jitter.',
+          );
+        }
+        nextPlayTimeRef.current = now + JITTER_DELAY_SEC;
       }
+      const startAt = computeGaplessStart(now, nextPlayTimeRef.current);
       source.start(startAt);
       nextPlayTimeRef.current = startAt + buffer.duration;
       activeSourcesRef.current.push(source);
+      emitFirstAudible(Math.max(0, (startAt - now) * 1000));
 
       source.onended = () => {
         activeSourcesRef.current = activeSourcesRef.current.filter((s) => s !== source);
@@ -315,6 +364,7 @@ export function useTTSPlayer() {
       clearMaxTimer,
       clearSuspendWatch,
       ensureAudioContext,
+      emitFirstAudible,
       setTTSPlaying,
     ],
   );
@@ -359,12 +409,24 @@ export function useTTSPlayer() {
         clearHtmlChunkTimer();
         htmlChunkTimerRef.current = setTimeout(advance, dur * 1000 + CHUNK_WATCHDOG_PAD_MS);
       };
-      void audio.play().catch(() => {
-        generationRef.current += 1;
-        markIdle();
-      });
+      void audio.play().then(
+        () => {
+          emitFirstAudible(0);
+        },
+        () => {
+          generationRef.current += 1;
+          markIdle();
+        },
+      );
     };
-  }, [clearHtmlChunkTimer, clearMaxTimer, markIdle, setTTSPlaying, stopHtmlAudio]);
+  }, [
+    clearHtmlChunkTimer,
+    clearMaxTimer,
+    emitFirstAudible,
+    markIdle,
+    setTTSPlaying,
+    stopHtmlAudio,
+  ]);
 
   const enqueueHtmlFallback = useCallback(
     (chunk: ArrayBuffer, generation: number) => {
@@ -411,8 +473,40 @@ export function useTTSPlayer() {
 
       if (preferWebAudioRef.current && chunkLooksLikeWav(chunk)) {
         const parsed = parsePcmWav(chunk);
-        if (parsed && schedulePcmBuffer(generation, parsed.sampleRate, parsed.pcm)) {
-          return;
+        if (parsed) {
+          // Prefetch: hold until ≥2 packs or ≥0.4s of PCM before first schedule.
+          if (!primedRef.current) {
+            pendingPcmRef.current.push({
+              sampleRate: parsed.sampleRate,
+              pcm: parsed.pcm,
+            });
+            const pending = pendingPcmRef.current;
+            const totalSec = pending.reduce(
+              (acc, p) => acc + p.pcm.length / p.sampleRate,
+              0,
+            );
+            if (
+              pending.length < PREFETCH_PACKS &&
+              totalSec < PREFETCH_SEC
+            ) {
+              return;
+            }
+            primedRef.current = true;
+            const toFlush = pending.splice(0, pending.length);
+            for (const pack of toFlush) {
+              if (
+                !schedulePcmBuffer(generation, pack.sampleRate, pack.pcm)
+              ) {
+                preferWebAudioRef.current = false;
+                enqueueHtmlFallback(chunk, generation);
+                return;
+              }
+            }
+            return;
+          }
+          if (schedulePcmBuffer(generation, parsed.sampleRate, parsed.pcm)) {
+            return;
+          }
         }
       }
       enqueueHtmlFallback(chunk, generation);
@@ -468,6 +562,7 @@ export function useTTSPlayer() {
       stopHtmlAudio();
       const ctx = audioCtxRef.current;
       audioCtxRef.current = null;
+      gainNodeRef.current = null;
       if (ctx) {
         void ctx.close().catch(() => {
           /* ignore */

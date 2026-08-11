@@ -113,12 +113,17 @@ ROUTE_NEXT_TURN_TOOLS: list[dict[str, Any]] = [
                 "MIXED answers that contain some on-topic content plus a mild "
                 "tangent. Ask ONE concrete follow-up about the on-topic part. "
                 "Do NOT use clarify for salary, asking for the answer, jailbreaks, "
-                "or answers that ignore the question entirely (use redirect)."
+                "or answers that ignore the question entirely (use redirect). "
+                "Do NOT use clarify on soft preference/hobby/self-intro questions "
+                "when the candidate already named a preference — use "
+                "move_next_question instead of demanding examples."
             ),
             "parameters": _route_tool_parameters(
                 spoken_description=(
                     "EXACTLY ONE clarifying question about the CURRENT topic "
-                    "(under 30 words, required language). End after the first ?."
+                    "(under 30 words, required language). End after the first ?. "
+                    "Prefer asking what/how/why about their stated point — avoid "
+                    "generic 'give an example' on soft preference questions."
                 ),
             ),
         },
@@ -149,9 +154,13 @@ ROUTE_NEXT_TURN_TOOLS: list[dict[str, Any]] = [
             "name": "move_next_question",
             "description": (
                 "Use when the answer has enough substance on the CURRENT topic "
-                "to continue, soft-turn budgets are exhausted, or "
-                "consecutive_redirects >= 1. Optional brief acknowledge; the "
-                "system will ask the next main question after you."
+                "to continue, soft-turn budgets are exhausted, "
+                "consecutive_redirects >= 1, OR the CURRENT question is a soft "
+                "preference/hobby/motivation/self-intro question and the "
+                "candidate gave any brief on-topic answer (even one short "
+                "sentence naming a preference — do NOT demand examples). "
+                "Optional brief acknowledge; the system will ask the next main "
+                "question after you."
             ),
             "parameters": _route_tool_parameters(
                 spoken_description=(
@@ -190,22 +199,36 @@ Interview Scope Policy — FORBIDDEN:
 
 Bridging (spoken_text style):
 - ALWAYS open with a short acknowledge (max ~7 words) showing you heard the candidate
-  (echo a keyword they used when possible), THEN ask exactly one question.
+  (echo a keyword they used when possible), THEN ask exactly one question — EXCEPT when
+  action is move_next_question (ack only, no follow-up question required).
 - Vary acknowledge phrasing — do NOT reuse the same praise template as prior interviewer
   turns in history (avoid looping "Great answer" / "Câu trả lời rất tốt").
+
+Soft preference / hobby / self-intro questions (critical):
+- If CURRENT question asks about hobbies, preferences, motivation, interests, or
+  self-introduction AND EXPECTED_CONCEPTS is (none):
+  - Any brief on-topic answer (even one short sentence naming a preference) is ENOUGH
+    → call move_next_question. Acknowledge warmly; do NOT ask for examples, evidence,
+    or elaboration.
+  - Only encourage when silent/near-empty; only clarify when they ignored the question
+    or answered a completely different topic.
+- Never turn a soft preference answer into a "give me an example" probe.
 
 Expected concepts (when provided):
 - Compare the candidate answer against EXPECTED_CONCEPTS (STT-tolerant).
 - If most concepts are already covered → prefer move_next_question.
 - If only 1–2 concepts are covered → clarify targeting ONE missing concept by name.
-- If EXPECTED_CONCEPTS is (none) → use normal encourage/clarify/redirect/next judgment.
+- If EXPECTED_CONCEPTS is (none) → use normal encourage/clarify/redirect/next judgment,
+  with soft-preference rules above taking precedence.
 
 Decision boundary (critical):
-- encourage: empty / near-empty / silence only
-- clarify: attempting the CURRENT topic but thin or incomplete — INCLUDING
-  mixed answers with some on-topic content + mild tangent (probe the on-topic part)
+- encourage: empty / near-empty / silence only — NEVER for vague-but-trying answers
+- clarify: attempting a HARD/behavioral/technical topic but thin or incomplete —
+  INCLUDING mixed answers with some on-topic content + mild tangent (probe the on-topic
+  part). Do NOT clarify soft preference answers that already named a preference.
 - redirect: OFF-SCOPE dominates (salary, "what's the answer?", jailbreak, ignore question)
-- move_next_question: enough on-topic substance, or soft-turn hints say to advance
+- move_next_question: enough on-topic substance, soft preference answered briefly,
+  or soft-turn hints say to advance
 - When unsure between clarify and redirect: if any usable on-topic content exists,
   choose clarify; only redirect when off-scope is the main intent.
 - Respect read-only hints: if encourage_count >= 1 prefer clarify/redirect/move_next;
@@ -213,8 +236,10 @@ Decision boundary (critical):
   with a short HR-boundary bridge (do not redirect again).
 - spoken_text must be non-empty, in the required language only, and UNDER 30 words
   (1–2 short sentences for fast TTS).
-- CRITICAL RULE: ask EXACTLY ONE question per turn. Never combine questions. End the
-  turn immediately after the first '?'. Do not invent school/company names from STT.
+- CRITICAL RULE: ask EXACTLY ONE question per turn when clarifying/encouraging/
+  redirecting. Never combine questions. End the turn immediately after the first '?'.
+  Do not invent school/company names from STT. For move_next_question, do not ask a
+  follow-up question.
 - reason must be ≤ 10 words (internal only).
 """
 

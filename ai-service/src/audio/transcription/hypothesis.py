@@ -172,12 +172,34 @@ def normalize_hypothesis(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
+def is_youtube_cta_hallucination(folded: str) -> bool:
+    """True for YouTube / short-form CTA hallucinations (VI + EN substrings)."""
+    if "la la school" in folded or "lalaschool" in folded:
+        return True
+    if "không bỏ lỡ những video" in folded or "không bỏ lỡ video" in folded:
+        return True
+    if "hãy subscribe" in folded:
+        return True
+    if "subscribe" in folded and (
+        "kênh" in folded
+        or "channel" in folded
+        or "la la school" in folded
+        or "lalaschool" in folded
+        or "không bỏ lỡ" in folded
+        or "video hấp dẫn" in folded
+        or "please subscribe" in folded
+    ):
+        return True
+    return False
+
+
 def is_degenerate_repetition(
-    text: str, max_consecutive_repeat: int = 3
+    text: str, max_consecutive_repeat: int = 2
 ) -> bool:
     """True when a unigram or bigram repeats consecutively ≥ N times.
 
-    Catches ``IT, IT, IT`` and ``Đợi, đợi, đợi`` (N=3).
+    Default N=2 catches VI short-window loops (``hình hình``, ``cổ tích cổ tích``,
+    trailing ``nhất nhất``) without waiting for a third echo.
     Bigrams are checked as non-overlapping units so alternating pairs match.
     """
     if not text:
@@ -199,12 +221,62 @@ def is_degenerate_repetition(
     return False
 
 
+# Role-keyword priming bleed — Whisper echoes mangled VI job titles on noise.
+_ROLE_HOTWORD_ECHO_RE = re.compile(
+    r"^(?:"
+    r"k[ỹyỳ]\s*s[ưừu]\s*ph[ầảáa]n(?:g)?(?:\s*m[ềe]m)?|"
+    r"l[ậạa]p\s*tr[ìiỉ]\s*nh?\s*vi[êe]n|"
+    r"l[ậạa]p\s*tr[ìiỉ]nh\s*vi[êe]n"
+    r")"
+    r"(?:[\s,;:.–-]+(?:"
+    r"k[ỹyỳ]\s*s[ưừu]\s*ph[ầảáa]n(?:g)?(?:\s*m[ềe]m)?|"
+    r"l[ậạa]p\s*tr[ìiỉ]\s*nh?\s*vi[êe]n|"
+    r"l[ậạa]p\s*tr[ìiỉ]nh\s*vi[êe]n"
+    r"))*"
+    r"[\s.,!?;:'\"-]*$",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def is_role_hotword_echo(text: str) -> bool:
+    """True when the utterance is only a (possibly mangled) role hotword echo."""
+    cleaned = normalize_hypothesis(text)
+    if not cleaned:
+        return False
+    folded = cleaned.casefold().strip(".,!?;:\"'")
+    return bool(_ROLE_HOTWORD_ECHO_RE.fullmatch(folded))
+
+
+# Non-Vietnamese Latin scripts Whisper invents under a forced VI lock.
+_FOREIGN_LATIN_UNDER_VI = frozenset(
+    {
+        "hvernig",
+        "hann",
+        "hala",
+        "hver",
+        "það",
+        "thad",
+        "ekki",
+    }
+)
+_NORDIC_CHARS_RE = re.compile(r"[ðþæøåÐÞÆØÅ]")
+
+
 def is_degenerate_hypothesis(text: str) -> bool:
     """True for repetitive / known-garbage Whisper outputs (not real speech)."""
     cleaned = normalize_hypothesis(text)
     if not cleaned:
         return True
     if is_degenerate_repetition(cleaned):
+        return True
+    if is_role_hotword_echo(cleaned):
+        return True
+    # Mangled hotword bleed ("phần mềm" → "phầng") never appears in real speech.
+    # Match only the mangled forms as a standalone token so real words like
+    # "phảng" (phảng phất) or "phang" inside a longer answer are not dropped.
+    if re.search(
+        r"(?<![\wÀ-ỹ])ph[ầá]ng(?![\wÀ-ỹ])", cleaned, flags=re.IGNORECASE
+    ):
         return True
     # After stripping *...*/[...], nothing alphanumeric left (e.g. lone ".").
     if not re.search(r"[0-9A-Za-zÀ-ỹ]", cleaned):
@@ -214,8 +286,22 @@ def is_degenerate_hypothesis(text: str) -> bool:
         return True
     if folded in _KNOWN_HALLUCINATION_PHRASES:
         return True
+    if is_youtube_cta_hallucination(folded):
+        return True
     if _CONVERSATIONAL_HALLUCINATION_RE.fullmatch(folded):
         return True
+    # Icelandic / Nordic garbage under forced VI (e.g. "Hvernig hann hann?").
+    if _NORDIC_CHARS_RE.search(cleaned):
+        return True
+    latin_toks = [
+        re.sub(r"[^a-zðþæøå]", "", w.lower())
+        for w in re.findall(r"[A-Za-zÀ-ỹðþæøå']+", cleaned)
+    ]
+    latin_toks = [t for t in latin_toks if t]
+    if latin_toks and not _VI_DIACRITIC_RE.search(cleaned):
+        foreign_hits = sum(1 for t in latin_toks if t in _FOREIGN_LATIN_UNDER_VI)
+        if foreign_hits >= 1 and len(latin_toks) <= 6:
+            return True
     # Prompt-echo / podcast / YouTube outro leaks.
     if "the candidate is answering" in folded:
         return True
@@ -448,20 +534,27 @@ def is_latin_dominant_under_vi_lock(text: str) -> bool:
         return False
     if folded in _KNOWN_HALLUCINATION_PHRASES:
         return True
+    if is_youtube_cta_hallucination(folded):
+        return True
     if _CONVERSATIONAL_HALLUCINATION_RE.fullmatch(folded):
         return True
-    latin_words = re.findall(r"[A-Za-z']{2,}", cleaned)
+    if _NORDIC_CHARS_RE.search(cleaned):
+        return True
+    latin_words = re.findall(r"[A-Za-zðþæøå']{2,}", cleaned, flags=re.IGNORECASE)
     if not latin_words:
         return False
-    letters = re.findall(r"[A-Za-zÀ-ỹ]", cleaned)
+    letters = re.findall(r"[A-Za-zÀ-ỹðþæøå]", cleaned, flags=re.IGNORECASE)
     if letters:
         ascii_ratio = sum(1 for c in letters if ord(c) < 128) / len(letters)
         if ascii_ratio < 0.9:
-            return False
-    lowered = [re.sub(r"[^a-z]", "", w.lower()) for w in latin_words]
+            # Non-ASCII Latin (Nordic etc.) with no VI diacritics → reject.
+            return True
+    lowered = [re.sub(r"[^a-zðþæøå]", "", w.lower()) for w in latin_words]
     lowered = [w for w in lowered if w]
     if not lowered:
         return False
+    if any(w in _FOREIGN_LATIN_UNDER_VI for w in lowered):
+        return True
     if len(lowered) == 1:
         return lowered[0] in _EN_SINGLE_UNDER_VI
     # Multi-word: require ≥2 English function/filler words so undiacritized
@@ -474,10 +567,19 @@ def is_latin_dominant_under_vi_lock(text: str) -> bool:
 _WORD_SPLIT = re.compile(r"[^\wÀ-ỹ]+", re.UNICODE)
 
 
+def normalize_for_jaccard(text: str) -> str:
+    """Casefold, strip punctuation, collapse whitespace for VI-stable Jaccard."""
+    cleaned = normalize_hypothesis(text or "")
+    cleaned = cleaned.casefold()
+    cleaned = re.sub(r"[^\wÀ-ỹ\s]+", " ", cleaned, flags=re.UNICODE)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
 def _token_set(text: str) -> set[str]:
+    norm = normalize_for_jaccard(text)
     return {
-        t.lower()
-        for t in _WORD_SPLIT.split(text or "")
+        t
+        for t in _WORD_SPLIT.split(norm)
         if len(t) > 1
     }
 

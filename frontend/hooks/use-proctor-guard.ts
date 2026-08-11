@@ -25,6 +25,8 @@ interface UseProctorGuardOptions {
 }
 
 const DEBOUNCE_MS = 500;
+/** Ignore browser fullscreen drops right after enterFullscreen / screen-share. */
+const FULLSCREEN_GRACE_MS = 8_000;
 
 export function useProctorGuard({
   sessionId,
@@ -39,6 +41,11 @@ export function useProctorGuard({
   const pendingReasonsRef = useRef<InterruptReason[]>([]);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const listenersAttachedRef = useRef(false);
+  const fullscreenGraceUntilRef = useRef(0);
+
+  const armFullscreenGrace = useCallback((ms = FULLSCREEN_GRACE_MS) => {
+    fullscreenGraceUntilRef.current = Date.now() + ms;
+  }, []);
 
   const flushInterrupt = useCallback(async () => {
     if (isInterruptingRef.current || pendingReasonsRef.current.length === 0) {
@@ -83,6 +90,14 @@ export function useProctorGuard({
   const scheduleInterrupt = useCallback(
     (reason: InterruptReason) => {
       if (!enabled || isInterruptingRef.current) return;
+      // Browser often drops fullscreen briefly after getDisplayMedia /
+      // requestFullscreen — do not treat that as cheating.
+      if (
+        reason === 'fullscreen_exit' &&
+        Date.now() < fullscreenGraceUntilRef.current
+      ) {
+        return;
+      }
       // Stop capture immediately so audio/STT does not keep running under the
       // pause modal while the interrupt API call is debounced.
       if (pendingReasonsRef.current.length === 0) {
@@ -99,8 +114,14 @@ export function useProctorGuard({
   );
 
   useEffect(() => {
-    if (!enabled || listenersAttachedRef.current) return;
+    if (!enabled) {
+      listenersAttachedRef.current = false;
+      return;
+    }
+    if (listenersAttachedRef.current) return;
     listenersAttachedRef.current = true;
+    // Fresh arm when proctoring becomes active (post start / resume).
+    armFullscreenGrace();
 
     const onVisibility = () => {
       if (document.hidden) scheduleInterrupt('tab_hidden');
@@ -144,15 +165,23 @@ export function useProctorGuard({
         void flushInterrupt();
       }
     };
-  }, [enabled, screenStream, cameraStream, scheduleInterrupt, flushInterrupt]);
+  }, [
+    enabled,
+    screenStream,
+    cameraStream,
+    scheduleInterrupt,
+    flushInterrupt,
+    armFullscreenGrace,
+  ]);
 
   const resetGuard = useCallback(() => {
     isInterruptingRef.current = false;
     pendingReasonsRef.current = [];
     listenersAttachedRef.current = false;
-  }, []);
+    armFullscreenGrace();
+  }, [armFullscreenGrace]);
 
-  return { resetGuard };
+  return { resetGuard, armFullscreenGrace };
 }
 
 export async function enterFullscreen(): Promise<boolean> {

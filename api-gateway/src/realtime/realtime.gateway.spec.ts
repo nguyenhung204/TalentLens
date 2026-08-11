@@ -51,6 +51,7 @@ describe('RealtimeGateway', () => {
       language_preference: 'vi',
       user_id: 'user-123',
     }),
+    updateTtsPlayhead: jest.fn().mockResolvedValue(1),
   };
 
   const mockSttHotwordsService = {
@@ -654,6 +655,68 @@ describe('RealtimeGateway', () => {
       expect(gateway.server.to).toHaveBeenCalledWith('user:user-123');
       const emitFn = (gateway.server.to as jest.Mock).mock.results[0].value.emit;
       expect(emitFn).toHaveBeenCalledWith('audio:response', audioData);
+    });
+  });
+
+  describe('replayPendingQuestion', () => {
+    const emittedEvents = (): string[] => {
+      const toMock = gateway.server.to as jest.Mock;
+      return toMock.mock.results.flatMap((r) =>
+        (r.value.emit as jest.Mock).mock.calls.map((c) => c[0]),
+      );
+    };
+
+    it('re-runs the concluding handshake for a cached closing turn instead of re-asking', () => {
+      gateway.cacheSessionQuestion('session-1', {
+        questionText: 'Thank you for your time. Goodbye!',
+        questionId: 'hr-q-1-closing',
+        topic: 'closing',
+        voiceId: 'en',
+      });
+
+      gateway.replayPendingQuestion('user-123', 'session-1');
+
+      const events = emittedEvents();
+      expect(events).toContain('session:concluding');
+      expect(events).not.toContain('session:question');
+      expect(mockAudioStreamManager.generateTTS).toHaveBeenCalledWith(
+        expect.objectContaining({ questionId: 'hr-q-1-closing' }),
+        expect.any(Object),
+      );
+
+      // Cancel the concluding fallback timer so it does not leak into other tests.
+      gateway.sendSessionComplete('user-123', 'session-1');
+    });
+
+    it('detects a closing turn from the questionId suffix even without a topic', () => {
+      gateway.cacheSessionQuestion('session-1', {
+        questionText: 'That is all for today.',
+        questionId: 'hr-q-3-closing',
+        voiceId: 'en',
+      });
+
+      gateway.replayPendingQuestion('user-123', 'session-1');
+
+      const events = emittedEvents();
+      expect(events).toContain('session:concluding');
+      expect(events).not.toContain('session:question');
+
+      gateway.sendSessionComplete('user-123', 'session-1');
+    });
+
+    it('replays a normal pending question as an answerable turn', () => {
+      gateway.cacheSessionQuestion('session-1', {
+        questionText: 'Tell me about a hard bug you fixed.',
+        questionId: 'hr-q-2',
+        topic: 'technical',
+        voiceId: 'en',
+      });
+
+      gateway.replayPendingQuestion('user-123', 'session-1');
+
+      const events = emittedEvents();
+      expect(events).toContain('session:question');
+      expect(events).not.toContain('session:concluding');
     });
   });
 

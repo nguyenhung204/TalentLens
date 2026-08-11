@@ -11,7 +11,7 @@ ALTER TABLE interview_sessions
 
 -- Expand status values (no strict enum — application enforced)
 COMMENT ON COLUMN interview_sessions.status IS
-    'created|interviewing|paused|awaiting_media|evaluating|completed|forfeited|media_failed|evaluation_failed';
+    'created|interviewing|paused|awaiting_media|evaluating|completed|forfeited|media_failed|evaluation_failed|system_failed';
 
 -- Prevent duplicate answers per question
 CREATE UNIQUE INDEX IF NOT EXISTS idx_interview_qa_session_question

@@ -104,6 +104,7 @@ def build_pip_audio_filter(
     *,
     mic_stream: str,
     tts_inputs: list[tuple[int, int]],
+    video_duration_ms: int | None = None,
 ) -> str:
     """Build audio filtergraph nodes ending in ``[aout]``.
 
@@ -111,12 +112,18 @@ def build_pip_audio_filter(
 
     Hard rules (amix gotchas):
     - ``adelay=MS:all=1`` so mono TTS delays all channels
+    - ``atrim=0:D`` when ``video_duration_ms`` is set — clamp delayed TTS to
+      the MediaRecorder timeline (no AI voice past EOF)
     - ``normalize=0`` so candidate mic is not ducked by N inputs
     - ``alimiter=limit=0.95`` to catch additive peaks
-    - ``duration=longest`` so video is not cut when TTS ends first
+    - ``duration=first`` so output length follows the mic/video track
     """
     if not tts_inputs:
         return f"{mic_stream}aresample=async=1,apad[aout]"
+
+    dur_sec: float | None = None
+    if video_duration_ms is not None and video_duration_ms > 0:
+        dur_sec = max(0.001, float(video_duration_ms) / 1000.0)
 
     parts: list[str] = [
         f"{mic_stream}aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[mic]"
@@ -124,17 +131,29 @@ def build_pip_audio_filter(
     labels = ["[mic]"]
     for i, (inp, start_ms) in enumerate(tts_inputs, start=1):
         delay = max(0, int(start_ms))
+        if dur_sec is not None and delay >= int(dur_sec * 1000):
+            continue
+        delayed = f"tts{i}d"
         lab = f"tts{i}"
         parts.append(
             f"[{inp}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,"
-            f"adelay={delay}:all=1[{lab}]"
+            f"adelay={delay}:all=1[{delayed}]"
         )
+        if dur_sec is not None:
+            parts.append(f"[{delayed}]atrim=0:{dur_sec:.3f},asetpts=PTS-STARTPTS[{lab}]")
+        else:
+            parts.append(f"[{delayed}]anull[{lab}]")
         labels.append(f"[{lab}]")
+
+    if len(labels) == 1:
+        # All TTS clips were past EOF — mic only.
+        parts.append("[mic]anull[aout]")
+        return ";".join(parts)
 
     n = len(labels)
     parts.append(
-        f"{''.join(labels)}amix=inputs={n}:duration=longest:"
-        f"dropout_transition=0:normalize=0[amixed]"
+        f"{''.join(labels)}amix=inputs={n}:duration=first:"
+        f"dropout_transition=2:normalize=0[amixed]"
     )
     parts.append("[amixed]alimiter=limit=0.95[aout]")
     return ";".join(parts)
@@ -265,16 +284,31 @@ def _assign_tts_indices(
     tts_clips: list[TtsClip],
     *,
     first_input_index: int,
+    video_duration_ms: int | None = None,
 ) -> tuple[list[str], list[tuple[int, int]]]:
     args: list[str] = []
     refs: list[tuple[int, int]] = []
     idx = first_input_index
+    max_start = (
+        int(video_duration_ms)
+        if video_duration_ms is not None and video_duration_ms > 0
+        else None
+    )
     for clip in tts_clips:
         if not clip.path.is_file():
             logger.warning("Skipping missing TTS clip: %s", clip.path)
             continue
+        start_ms = max(0, int(clip.start_ms))
+        if max_start is not None and start_ms >= max_start:
+            logger.info(
+                "Dropping TTS clip past video EOF: start_ms=%d duration_ms=%d path=%s",
+                start_ms,
+                max_start,
+                clip.path.name,
+            )
+            continue
         args.extend(["-i", str(clip.path)])
-        refs.append((idx, max(0, int(clip.start_ms))))
+        refs.append((idx, start_ms))
         idx += 1
     return args, refs
 
@@ -327,10 +361,19 @@ def stitch_pip_from_chunks(
     _write_concat_list(screen_cfr, screen_list)
     _write_concat_list(camera_cfr, camera_list)
 
+    video_duration_ms = sum(probe_duration_ms(p) for p in screen_cfr)
+    if video_duration_ms <= 0:
+        video_duration_ms = sum(probe_duration_ms(p) for p in camera_cfr)
+    logger.info(
+        "PiP stitch video_duration_ms=%d tts_clips=%d",
+        video_duration_ms,
+        len(clips),
+    )
+
     ffmpeg = _ffmpeg_bin()
     if single_track:
         return _stitch_single_track(
-            ffmpeg, screen_list, output_path, clips
+            ffmpeg, screen_list, output_path, clips, video_duration_ms
         )
 
     # Prefer camera mic; on missing [1:a] inject anullsrc (Fatal crash otherwise).
@@ -340,6 +383,7 @@ def stitch_pip_from_chunks(
         camera_list,
         output_path,
         clips,
+        video_duration_ms,
         use_anullsrc=False,
     ):
         return True
@@ -351,6 +395,7 @@ def stitch_pip_from_chunks(
         camera_list,
         output_path,
         clips,
+        video_duration_ms,
         use_anullsrc=True,
     )
 
@@ -382,8 +427,13 @@ def _stitch_single_track(
     screen_list: Path,
     output_path: Path,
     tts_clips: list[TtsClip],
+    video_duration_ms: int = 0,
 ) -> bool:
-    tts_args, tts_refs = _assign_tts_indices(tts_clips, first_input_index=1)
+    tts_args, tts_refs = _assign_tts_indices(
+        tts_clips,
+        first_input_index=1,
+        video_duration_ms=video_duration_ms or None,
+    )
     if not tts_refs:
         cmd = [
             ffmpeg,
@@ -397,7 +447,11 @@ def _stitch_single_track(
             *_encode_tail(output_path),
         ]
     else:
-        audio = build_pip_audio_filter(mic_stream="[0:a]", tts_inputs=tts_refs)
+        audio = build_pip_audio_filter(
+            mic_stream="[0:a]",
+            tts_inputs=tts_refs,
+            video_duration_ms=video_duration_ms or None,
+        )
         cmd = [
             ffmpeg,
             "-y",
@@ -424,7 +478,9 @@ def _stitch_single_track(
     if proc.returncode != 0:
         # Mic missing on single track — retry with anullsrc.
         if tts_refs:
-            return _stitch_single_track_anull(ffmpeg, screen_list, output_path, tts_clips)
+            return _stitch_single_track_anull(
+                ffmpeg, screen_list, output_path, tts_clips, video_duration_ms
+            )
         logger.error("Single-track stitch failed: %s", (proc.stderr or "")[-2000:])
         return False
     return output_path.is_file() and output_path.stat().st_size > 0
@@ -435,10 +491,19 @@ def _stitch_single_track_anull(
     screen_list: Path,
     output_path: Path,
     tts_clips: list[TtsClip],
+    video_duration_ms: int = 0,
 ) -> bool:
     # Inputs: 0=video, 1=anullsrc, 2..=tts
-    tts_args, tts_refs = _assign_tts_indices(tts_clips, first_input_index=2)
-    audio = build_pip_audio_filter(mic_stream="[1:a]", tts_inputs=tts_refs)
+    tts_args, tts_refs = _assign_tts_indices(
+        tts_clips,
+        first_input_index=2,
+        video_duration_ms=video_duration_ms or None,
+    )
+    audio = build_pip_audio_filter(
+        mic_stream="[1:a]",
+        tts_inputs=tts_refs,
+        video_duration_ms=video_duration_ms or None,
+    )
     cmd = [
         ffmpeg,
         "-y",
@@ -474,14 +539,23 @@ def _stitch_dual(
     camera_list: Path,
     output_path: Path,
     tts_clips: list[TtsClip],
+    video_duration_ms: int = 0,
     *,
     use_anullsrc: bool,
 ) -> bool:
     video = _video_overlay_filter()
     if use_anullsrc:
         # 0=screen, 1=camera, 2=anullsrc, 3..=tts
-        tts_args, tts_refs = _assign_tts_indices(tts_clips, first_input_index=3)
-        audio = build_pip_audio_filter(mic_stream="[2:a]", tts_inputs=tts_refs)
+        tts_args, tts_refs = _assign_tts_indices(
+            tts_clips,
+            first_input_index=3,
+            video_duration_ms=video_duration_ms or None,
+        )
+        audio = build_pip_audio_filter(
+            mic_stream="[2:a]",
+            tts_inputs=tts_refs,
+            video_duration_ms=video_duration_ms or None,
+        )
         cmd = [
             ffmpeg,
             "-y",
@@ -512,8 +586,16 @@ def _stitch_dual(
         ]
     else:
         # 0=screen, 1=camera, 2..=tts
-        tts_args, tts_refs = _assign_tts_indices(tts_clips, first_input_index=2)
-        audio = build_pip_audio_filter(mic_stream="[1:a]", tts_inputs=tts_refs)
+        tts_args, tts_refs = _assign_tts_indices(
+            tts_clips,
+            first_input_index=2,
+            video_duration_ms=video_duration_ms or None,
+        )
+        audio = build_pip_audio_filter(
+            mic_stream="[1:a]",
+            tts_inputs=tts_refs,
+            video_duration_ms=video_duration_ms or None,
+        )
         cmd = [
             ffmpeg,
             "-y",

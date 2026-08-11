@@ -103,7 +103,10 @@ describe('AudioAssembledConsumer', () => {
     });
 
     it('should accept snake_case payloads from the AI Service', async () => {
-      mockPool.query.mockResolvedValueOnce({ rowCount: 1, rows: [{ id: QA_UUID }] });
+      mockPool.query.mockResolvedValue({
+        rowCount: 1,
+        rows: [{ id: QA_UUID, with_audio: 0, decided: 0 }],
+      });
 
       const event = {
         event_id: 'evt-snake',
@@ -127,7 +130,10 @@ describe('AudioAssembledConsumer', () => {
     });
 
     it('should update interview_qa with audio path on valid event', async () => {
-      mockPool.query.mockResolvedValueOnce({ rowCount: 1, rows: [{ id: QA_UUID }] });
+      mockPool.query.mockResolvedValue({
+        rowCount: 1,
+        rows: [{ id: QA_UUID, with_audio: 0, decided: 0 }],
+      });
 
       const event = {
         event_id: 'evt-456',
@@ -151,8 +157,11 @@ describe('AudioAssembledConsumer', () => {
     });
 
     it('should fallback to question_index update for numeric questionId', async () => {
-      // questionId is not a UUID, so only the question_index query runs
-      mockPool.query.mockResolvedValueOnce({ rowCount: 1, rows: [{ id: QA_UUID }] });
+      // questionId is not a UUID, so only the question_index query runs for match
+      mockPool.query.mockResolvedValue({
+        rowCount: 1,
+        rows: [{ id: QA_UUID, with_audio: 0, decided: 0 }],
+      });
 
       const event = {
         event_id: 'evt-789',
@@ -165,14 +174,46 @@ describe('AudioAssembledConsumer', () => {
       const payload = createPayload(event);
       await (consumer as any).handleMessage(payload);
 
-      expect(mockPool.query).toHaveBeenCalledTimes(1);
-      expect(mockPool.query).toHaveBeenLastCalledWith(
+      expect(mockPool.query).toHaveBeenCalledWith(
         expect.stringContaining('question_index'),
         [event.minioPath, event.sessionId, 3],
       );
       expect(mockIdempotentService.markAsProcessed).toHaveBeenCalledWith(
         'evt-789',
         'audio.assembled',
+      );
+    });
+
+    it('should write back offline_transcript when richer than live text', async () => {
+      mockPool.query
+        .mockResolvedValueOnce({ rowCount: 1, rows: [{ id: QA_UUID }] }) // path update
+        .mockResolvedValueOnce({
+          rowCount: 1,
+          rows: [{ answer_text: 'làm việc nhỏ' }],
+        }) // live fetch
+        .mockResolvedValueOnce({ rowCount: 1, rows: [] }) // write-back
+        .mockResolvedValueOnce({
+          rowCount: 1,
+          rows: [{ with_audio: 1, decided: 1 }],
+        }); // ready check
+
+      const event = {
+        event_id: 'evt-offline',
+        sessionId: 'session-1',
+        questionId: QA_UUID,
+        minioPath: `s3://bucket/users/u1/audio/session-1/${QA_UUID}.wav`,
+        offline_transcript: 'làm việc nhóm và làm việc một mình',
+      };
+
+      await (consumer as any).handleMessage(createPayload(event));
+
+      expect(mockPool.query).toHaveBeenCalledWith(
+        expect.stringContaining("transcript_source', 'offline'"),
+        expect.arrayContaining([
+          'làm việc nhóm và làm việc một mình',
+          'làm việc nhỏ',
+          QA_UUID,
+        ]),
       );
     });
 
@@ -230,9 +271,9 @@ describe('AudioAssembledConsumer', () => {
     });
 
     it('should map hr-q-N to workflow question_index N (1-based real questions)', async () => {
-      mockPool.query.mockResolvedValueOnce({
+      mockPool.query.mockResolvedValue({
         rowCount: 1,
-        rows: [{ id: 'qa-hr-1' }],
+        rows: [{ id: 'qa-hr-1', with_audio: 0, decided: 0 }],
       });
 
       const event = {
@@ -259,7 +300,10 @@ describe('AudioAssembledConsumer', () => {
     it('should attach to earliest unanswered QA when index match misses', async () => {
       mockPool.query
         .mockResolvedValueOnce({ rowCount: 0 })
-        .mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'qa-fallback' }] });
+        .mockResolvedValue({
+          rowCount: 1,
+          rows: [{ id: 'qa-fallback', with_audio: 0, decided: 0 }],
+        });
 
       const event = {
         event_id: 'evt-fallback',
@@ -272,8 +316,7 @@ describe('AudioAssembledConsumer', () => {
       const payload = createPayload(event);
       await (consumer as any).handleMessage(payload);
 
-      expect(mockPool.query).toHaveBeenCalledTimes(2);
-      expect(mockPool.query).toHaveBeenLastCalledWith(
+      expect(mockPool.query).toHaveBeenCalledWith(
         expect.stringContaining('answer_audio_path IS NULL'),
         [event.minioPath, event.sessionId],
       );
@@ -338,7 +381,10 @@ describe('AudioAssembledConsumer', () => {
     });
 
     it('should use message key as event_id fallback', async () => {
-      mockPool.query.mockResolvedValueOnce({ rowCount: 1, rows: [{ id: QA_UUID }] });
+      mockPool.query.mockResolvedValue({
+        rowCount: 1,
+        rows: [{ id: QA_UUID, with_audio: 0, decided: 0 }],
+      });
 
       const event = {
         // no event_id field

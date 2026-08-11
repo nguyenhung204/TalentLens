@@ -258,6 +258,8 @@ export default function CandidateReviewPage() {
               return t('review.statusAlerts', { count: Number(value) });
             case 'technical':
               return t('review.statusTechnical', { count: Number(value) });
+            case 'system':
+              return t('review.statusSystemFailed');
             default:
               return reason;
           }

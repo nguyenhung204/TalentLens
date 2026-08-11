@@ -126,6 +126,7 @@ def iter_stream_audio(
                             session_id=chunk.session_id,
                             question_id=assembly_question_id,
                             user_id="stream",
+                            language=language_hint,
                         )
                     if chunk.data:
                         assembly_state = audio_assembler.append_chunk(

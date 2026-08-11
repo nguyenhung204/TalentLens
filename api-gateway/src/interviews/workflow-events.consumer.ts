@@ -7,9 +7,11 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Kafka, Consumer, EachMessagePayload } from 'kafkajs';
 import { RealtimeGateway } from '../realtime';
+import { SessionCompletionService } from './session-completion.service';
 
 const TOPIC_QUESTION_GENERATED = 'workflow.question_generated';
 const TOPIC_EVALUATION_COMPLETED = 'workflow.evaluation_completed';
+const TOPIC_STEP_FAILED = 'workflow.step_failed';
 const GROUP_ID = 'api-gateway-workflow-events';
 
 /**
@@ -41,6 +43,19 @@ export interface EvaluationCompletedEvent {
 }
 
 /**
+ * Workflow aborted after activity retries exhausted (AI down, etc.).
+ * Must NOT be treated as a successful interview completion.
+ */
+export interface WorkflowStepFailedEvent {
+  workflowId?: string;
+  sessionId?: string;
+  step?: string;
+  phase?: string;
+  error?: string;
+  languagePreference?: string;
+}
+
+/**
  * Kafka consumer that listens for workflow question generation and evaluation
  * events from the Workflow Service. On receipt, forwards the data to the
  * appropriate WebSocket clients via the RealtimeGateway.
@@ -57,6 +72,7 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly realtimeGateway: RealtimeGateway,
     private readonly configService: ConfigService,
+    private readonly sessionCompletion: SessionCompletionService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -86,7 +102,11 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
     this.consumer = kafka.consumer({ groupId: GROUP_ID });
     await this.consumer.connect();
     await this.consumer.subscribe({
-      topics: [TOPIC_QUESTION_GENERATED, TOPIC_EVALUATION_COMPLETED],
+      topics: [
+        TOPIC_QUESTION_GENERATED,
+        TOPIC_EVALUATION_COMPLETED,
+        TOPIC_STEP_FAILED,
+      ],
       fromBeginning: false,
     });
 
@@ -98,7 +118,7 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
 
     this.isRunning = true;
     this.logger.log(
-      `Kafka consumer started for topics: ${TOPIC_QUESTION_GENERATED}, ${TOPIC_EVALUATION_COMPLETED}`,
+      `Kafka consumer started for topics: ${TOPIC_QUESTION_GENERATED}, ${TOPIC_EVALUATION_COMPLETED}, ${TOPIC_STEP_FAILED}`,
     );
   }
 
@@ -130,6 +150,9 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
           break;
         case TOPIC_EVALUATION_COMPLETED:
           await this.handleEvaluationCompleted(eventPayload as EvaluationCompletedEvent);
+          break;
+        case TOPIC_STEP_FAILED:
+          await this.handleStepFailed(eventPayload as WorkflowStepFailedEvent);
           break;
         default:
           this.logger.warn(`Unexpected topic: ${topic}`);
@@ -170,6 +193,15 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
       topic: event.topic,
       voiceId,
     });
+
+    // Proctor pause: keep the turn cached but do not push question/TTS to the
+    // client (resume will replay). Prevents silent question advance while paused.
+    if (this.realtimeGateway.isTtsSuspended(event.sessionId)) {
+      this.logger.log(
+        `Deferring question ${event.questionId} for paused session ${event.sessionId}`,
+      );
+      return;
+    }
 
     // Final closing turn: lock mic + play goodbye TTS + handshake teardown.
     if (event.topic === 'closing') {
@@ -228,5 +260,46 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
       event.score,
       event.feedback,
     );
+  }
+
+  private resolveSessionId(event: WorkflowStepFailedEvent): string | null {
+    if (event.sessionId) {
+      return event.sessionId;
+    }
+    // Legacy events / fallback: workflowId is "interview-{sessionId}".
+    const wf = event.workflowId ?? '';
+    const match = /^interview-(.+)$/.exec(wf);
+    return match?.[1] ?? null;
+  }
+
+  private async handleStepFailed(event: WorkflowStepFailedEvent): Promise<void> {
+    const sessionId = this.resolveSessionId(event);
+    if (!sessionId) {
+      this.logger.warn(
+        'Received workflow.step_failed without sessionId/workflowId; skipping',
+      );
+      return;
+    }
+
+    this.logger.error(
+      `Workflow step failed for session ${sessionId}: step=${event.step ?? '?'}, phase=${event.phase ?? '?'}, error=${event.error ?? '?'}`,
+    );
+
+    const result = await this.sessionCompletion.markSystemFailed(sessionId, {
+      step: event.step,
+      phase: event.phase,
+      error: event.error,
+    });
+    if (!result) {
+      this.logger.warn(
+        `Cannot notify system failure for unknown session ${sessionId}`,
+      );
+      return;
+    }
+
+    this.realtimeGateway.sendSessionTerminated(result.userId, {
+      sessionId,
+      reason: 'system',
+    });
   }
 }

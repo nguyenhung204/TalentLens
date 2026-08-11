@@ -7,7 +7,9 @@ export interface InterviewSessionStore {
 
   // Session
   sessionId: string | null;
-  phase: 'setup' | 'ready' | 'interview' | 'completed';
+  phase: 'setup' | 'ready' | 'interview' | 'completed' | 'failed';
+  /** Set when phase becomes failed (infrastructure / workflow abort). */
+  failureReason: 'handshake' | 'timeout' | 'system' | null;
 
   // Audio flow
   flowState: 'READY' | 'WAIT';
@@ -42,6 +44,7 @@ export interface InterviewSessionStore {
   setProcessing: (processing: boolean) => void;
   setConcluding: (concluding: boolean) => void;
   completeSession: () => void;
+  failSession: (reason?: 'handshake' | 'timeout' | 'system') => void;
   reset: () => void;
 }
 
@@ -52,6 +55,7 @@ const initialState = {
   // Session
   sessionId: null,
   phase: 'setup' as const,
+  failureReason: null as InterviewSessionStore['failureReason'],
 
   // Audio flow
   flowState: 'WAIT' as const,
@@ -86,16 +90,19 @@ export const useInterviewSessionStore = create<InterviewSessionStore>((set) => (
       if (prev.questions.some((q) => q.questionId === question.questionId)) {
         return prev;
       }
-      const isSoftTurn =
+      // Soft turns (greeting / encourage / clarify / acknowledge) and the final
+      // closing goodbye must not advance the main question counter — otherwise a
+      // replayed closing shows as "Question N".
+      const isNonAdvancingTurn =
         question.topic === 'greeting' ||
         question.topic === 'encourage' ||
         question.topic === 'clarify' ||
-        question.topic === 'acknowledge';
+        question.topic === 'acknowledge' ||
+        question.topic === 'closing';
       return {
         questions: [...prev.questions, question],
         currentQuestion: question,
-        // Soft turns (greeting / encourage / clarify) do not advance the main counter.
-        currentQuestionIndex: isSoftTurn
+        currentQuestionIndex: isNonAdvancingTurn
           ? prev.currentQuestionIndex
           : prev.currentQuestionIndex + 1,
       };
@@ -127,7 +134,17 @@ export const useInterviewSessionStore = create<InterviewSessionStore>((set) => (
 
   setConcluding: (concluding) => set({ isConcluding: concluding }),
 
-  completeSession: () => set({ phase: 'completed', isConcluding: false }),
+  completeSession: () =>
+    set({ phase: 'completed', isConcluding: false, failureReason: null }),
+
+  failSession: (reason = 'system') =>
+    set({
+      phase: 'failed',
+      isConcluding: false,
+      isProcessing: false,
+      isTTSPlaying: false,
+      failureReason: reason,
+    }),
 
   reset: () => set({ ...initialState, evaluations: new Map<string, SessionEvaluation>() }),
 }));

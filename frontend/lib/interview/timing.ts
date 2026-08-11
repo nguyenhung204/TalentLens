@@ -28,4 +28,4 @@ export const POST_FINAL_GRACE_MS = SHORT_POST_FINAL_GRACE_MS;
 export const MAX_TURN_LISTEN_MS = 180_000;
 
 /** Unlock processing if the AI never returns audio/question. */
-export const PROCESSING_SAFETY_MS = 20_000;
+export const PROCESSING_SAFETY_MS = 45_000;

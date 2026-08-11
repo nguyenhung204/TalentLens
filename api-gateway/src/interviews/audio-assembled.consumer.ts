@@ -4,18 +4,22 @@ import {
   Logger,
   OnModuleInit,
   OnModuleDestroy,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Kafka, Consumer, EachMessagePayload } from 'kafkajs';
+import type { Producer } from 'kafkajs';
 import { Pool } from 'pg';
 import { PG_POOL } from './pg.provider';
 import { IdempotentConsumerService } from '../kafka';
+import { KAFKA_PRODUCER } from '../outbox';
 import {
   isNonAnswerListeningId,
   toMainListeningQuestionId,
 } from '../realtime/listening-question';
 
 const TOPIC = 'audio.assembled';
+const OFFLINE_READY_TOPIC = 'stt.offline.ready';
 const GROUP_ID = 'api-gateway-audio-assembled';
 
 const UUID_REGEX =
@@ -40,6 +44,28 @@ function isTransientError(error: unknown): boolean {
   );
 }
 
+function tokenCount(text: string): number {
+  return text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length > 1).length;
+}
+
+/** Prefer full-WAV offline when non-empty and at least as informative as live. */
+export function shouldPreferOffline(live: string, offline: string): boolean {
+  const o = (offline || '').trim();
+  if (!o) return false;
+  const l = (live || '').trim();
+  if (!l) return true;
+  const ot = tokenCount(o);
+  const lt = tokenCount(l);
+  if (ot >= lt) return true;
+  return ot >= Math.max(3, Math.floor(lt * 0.6));
+}
+
+
 /**
  * Payload shape for audio.assembled events from the AI Service.
  * The AI Service publishes snake_case keys; camelCase is accepted for
@@ -52,6 +78,7 @@ export interface AudioAssembledEvent {
   minioPath: string;
   durationMs?: number;
   cadence?: Record<string, unknown>;
+  offlineTranscript?: string;
 }
 
 /** Normalize a raw Kafka payload (snake_case or camelCase) into AudioAssembledEvent. */
@@ -69,6 +96,8 @@ function normalizeAudioAssembledEvent(
       cadenceRaw && typeof cadenceRaw === 'object' && !Array.isArray(cadenceRaw)
         ? (cadenceRaw as Record<string, unknown>)
         : undefined,
+    offlineTranscript: (raw.offlineTranscript ??
+      raw.offline_transcript) as string | undefined,
   };
 }
 
@@ -88,6 +117,7 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
     @Inject(PG_POOL) private readonly pool: Pool,
     private readonly configService: ConfigService,
     private readonly idempotentService: IdempotentConsumerService,
+    @Optional() @Inject(KAFKA_PRODUCER) private readonly kafkaProducer?: Producer,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -270,6 +300,14 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
         );
       }
 
+      if (matched && matchedRowId) {
+        await this.applyOfflineWriteBack(
+          matchedRowId,
+          event.offlineTranscript,
+        );
+        await this.maybeEmitOfflineReady(event.sessionId);
+      }
+
       if (!matched) {
         // Expected when the candidate pauses/ends before submitting an
         // answer (no QA row yet). Skip without warn noise.
@@ -299,6 +337,103 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
       }
       this.logger.warn(
         'Dropping non-retryable audio.assembled event to avoid poisoning the consumer group',
+      );
+    }
+  }
+
+  private async applyOfflineWriteBack(
+    rowId: string,
+    offlineTranscript: string | undefined,
+  ): Promise<void> {
+    const offline = (offlineTranscript || '').trim();
+    if (!offline) {
+      await this.pool.query(
+        `UPDATE interview_qa
+         SET feedback = COALESCE(feedback, '{}'::jsonb)
+           || jsonb_build_object('transcript_source', 'offline_failed')
+         WHERE id = $1
+           AND COALESCE(feedback->>'transcript_source', '') = ''`,
+        [rowId],
+      );
+      return;
+    }
+
+    const current = await this.pool.query(
+      `SELECT answer_text FROM interview_qa WHERE id = $1`,
+      [rowId],
+    );
+    const live = String(current.rows[0]?.answer_text ?? '');
+    if (!shouldPreferOffline(live, offline)) {
+      await this.pool.query(
+        `UPDATE interview_qa
+         SET feedback = COALESCE(feedback, '{}'::jsonb)
+           || jsonb_build_object(
+                'transcript_source', 'live_kept',
+                'answer_text_offline', $1::text
+              )
+         WHERE id = $2`,
+        [offline, rowId],
+      );
+      return;
+    }
+
+    await this.pool.query(
+      `UPDATE interview_qa
+       SET answer_text = $1,
+           feedback = COALESCE(feedback, '{}'::jsonb)
+             || jsonb_build_object(
+                  'transcript_source', 'offline',
+                  'answer_text_live', $2::text
+                )
+       WHERE id = $3`,
+      [offline, live, rowId],
+    );
+    this.logger.debug(`Offline write-back applied for interview_qa ${rowId}`);
+  }
+
+  private async maybeEmitOfflineReady(sessionId: string): Promise<void> {
+    const result = await this.pool.query(
+      `SELECT
+         COUNT(*) FILTER (
+           WHERE NULLIF(BTRIM(answer_audio_path), '') IS NOT NULL
+         )::int AS with_audio,
+         COUNT(*) FILTER (
+           WHERE NULLIF(BTRIM(answer_audio_path), '') IS NOT NULL
+             AND COALESCE(feedback->>'transcript_source', '') <> ''
+         )::int AS decided
+       FROM interview_qa
+       WHERE session_id = $1`,
+      [sessionId],
+    );
+    const withAudio = Number(result.rows[0]?.with_audio ?? 0);
+    const decided = Number(result.rows[0]?.decided ?? 0);
+    if (withAudio === 0 || decided < withAudio) {
+      return;
+    }
+    if (!this.kafkaProducer) {
+      this.logger.debug(
+        `Offline ready for ${sessionId} but no Kafka producer; Temporal timer will fall back`,
+      );
+      return;
+    }
+    try {
+      await this.kafkaProducer.send({
+        topic: OFFLINE_READY_TOPIC,
+        messages: [
+          {
+            key: sessionId,
+            value: JSON.stringify({
+              event_type: 'stt.offline.ready',
+              sessionId,
+              session_id: sessionId,
+            }),
+          },
+        ],
+      });
+      this.logger.log(`Published ${OFFLINE_READY_TOPIC} for session ${sessionId}`);
+    } catch (err) {
+      this.logger.warn(
+        `Failed to publish ${OFFLINE_READY_TOPIC}: ${(err as Error).message}`,
       );
     }
   }

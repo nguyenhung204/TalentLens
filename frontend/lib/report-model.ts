@@ -511,11 +511,16 @@ export function deriveSystemStatus(
     if (technicalHits > 0) reasons.push(`technical:${technicalHits}`);
   }
 
+  if (sessionStatus === 'system_failed') {
+    reasons.push('system:failed');
+  }
+
   if (reasons.length > 0) return { kind: 'attention', reasons };
 
   const settled =
     sessionStatus === 'completed' ||
     sessionStatus === 'forfeited' ||
+    sessionStatus === 'system_failed' ||
     integrity != null ||
     technical != null;
 

@@ -241,6 +241,9 @@
   "interview.pausedDetail": "Một quy tắc giám sát đã bị kích hoạt. Bạn còn {count} lượt.",
   "interview.forfeitedTitle": "Phỏng vấn đã kết thúc",
   "interview.forfeitedDetail": "Đã hết số lần vi phạm cho phép. Không thể tiếp tục phiên này.",
+  "interview.systemFailedTitle": "Phỏng vấn bị gián đoạn",
+  "interview.systemFailedDetail": "Hệ thống gặp sự cố tạm thời nên buổi phỏng vấn dừng trước khi hoàn tất. Lần thử này không được ghi nhận là đã hoàn thành.",
+  "interview.systemFailedHint": "Vui lòng đợi vài phút rồi bắt đầu phiên phỏng vấn mới khi nhà tuyển dụng hướng dẫn.",
   "interview.resumeButton": "Tiếp tục phỏng vấn",
   "interview.exitButton": "Thoát",
   "interview.fullscreenRequiredTitle": "Cần chế độ toàn màn hình",
@@ -533,6 +536,7 @@
   "review.statusIntegrityTag": "Liêm chính {tag}",
   "review.statusAlerts": "{count} cảnh báo",
   "review.statusTechnical": "{count} sự kiện kỹ thuật",
+  "review.statusSystemFailed": "Phỏng vấn bị dừng do lỗi hệ thống (không phải lần hoàn thành)",
   "review.sidebarReviewHint": "Một phần của đánh giá này cần người xem lại.",
   "review.decisionDisclaimer": "Báo cáo này hỗ trợ quyết định tuyển dụng, không thay thế quyết định. Phần giám sát kỹ thuật chỉ ghi nhận sự kiện quan sát được, không phải bằng chứng gian lận hay đánh giá tính cách.",
 
@@ -589,6 +593,7 @@
   "device.cameraPreview": "Xem trước camera",
   "device.cameraUnavailable": "Không dùng được camera — hãy cấp quyền camera trong cài đặt trình duyệt và thử lại.",
   "device.looksGood": "Ổn rồi",
+  "mic.clipping": "Micro của bạn quá to và bị méo tiếng. Hãy giảm âm lượng micro hoặc để xa hơn để câu trả lời được ghi chính xác.",
 
   "orb.speaking": "Đang nói",
   "orb.listening": "Đang lắng nghe",
@@ -598,7 +603,7 @@
   "orb.speakingHint": "Người phỏng vấn đang nói",
   "orb.listeningHint": "Hãy trả lời thành tiếng",
   "orb.thinkingHint": "Đang xử lý câu trả lời của bạn",
-  "orb.processingHint": "Đang thiết lập",
+  "orb.processingHint": "Phỏng vấn viên sẽ nói ngay",
   "orb.idleHint": "Sẵn sàng khi bạn bắt đầu",
 
   "room.welcome": "Chào mừng",

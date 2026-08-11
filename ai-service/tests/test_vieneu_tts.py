@@ -13,8 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from vieneu_tts import (  # noqa: E402
     VieNeuTTSEngine,
+    apply_edge_fade,
     find_zero_crossing_cut,
     float32_to_wav_pcm16,
+    normalize_peak,
     try_create_vieneu_engine,
 )
 
@@ -67,16 +69,15 @@ def test_find_zero_crossing_cut_prefers_sign_change():
     )
 
 
-def test_resolve_voice_and_style_per_language(monkeypatch):
-    monkeypatch.setenv("VIENEU_VOICE_VI", "Trúc Ly")
-    monkeypatch.setenv("VIENEU_VOICE_EN", "Minh Đức")
+def test_resolve_voice_and_style_vi_only(monkeypatch):
+    monkeypatch.setenv("VIENEU_VOICE_VI", "Ngọc Lan")
     monkeypatch.setenv("VIENEU_STYLE_VI", "tu_nhien")
-    monkeypatch.setenv("VIENEU_STYLE_EN", "tin_tuc")
     engine = VieNeuTTSEngine(engine=MagicMock())
-    assert engine.resolve_voice("vi") == "Trúc Ly"
-    assert engine.resolve_voice("en") == "Minh Đức"
+    assert engine.resolve_voice("vi") == "Ngọc Lan"
+    # EN is routed to Piper in hybrid mode; VieNeu always uses the VI voice.
+    assert engine.resolve_voice("en") == "Ngọc Lan"
     assert engine.resolve_style("vi") == "tu_nhien"
-    assert engine.resolve_style("en") == "tin_tuc"
+    assert engine.resolve_style("en") == "tu_nhien"
     assert engine.resolve_voice("Custom Voice") == "Custom Voice"
 
 
@@ -87,7 +88,8 @@ def test_ensure_known_voice_falls_back_on_unknown():
 
     engine = VieNeuTTSEngine(engine=_Engine())
     assert engine._ensure_known_voice(_Engine(), "Trúc Ly") == "Trúc Ly"
-    assert engine._ensure_known_voice(_Engine(), "Đức Trí") == "Trúc Ly"
+    # Unknown voice → Ngọc Lan not in list → first preset label.
+    assert engine._ensure_known_voice(_Engine(), "Đức Trí") == "Youthful"
 
 
 def test_synthesize_stream_yields_one_wav_per_sentence_blocking():
@@ -121,8 +123,7 @@ def test_synthesize_stream_emits_multiple_mini_wavs():
 
 
 def test_progressive_cadence_reduces_fragment_count_for_medium_sentence():
-    # 32k samples (~0.67s) should be emitted as 2 chunks with 0.25/0.45 cadence:
-    # first ~12k samples + remaining tail (instead of many ~0.30s fragments).
+    # 32k samples (~0.67s) with 0.50/1.50 cadence → first chunk + tail.
     frames = [np.zeros(32_000, dtype=np.float32)]
     fake = _StreamEngine(frames)
     engine = VieNeuTTSEngine(engine=fake, sample_rate=48_000)
@@ -138,6 +139,39 @@ def test_bootstrap_warmup_marks_warmed():
     engine.bootstrap_warmup()
     assert engine.warmed is True
     assert fake.infer_calls >= 1
+
+
+def test_apply_edge_fade_can_skip_internal_pack_edges():
+    audio = np.ones(4800, dtype=np.float32)
+    faded = apply_edge_fade(audio, 48_000, lead=False, trail=False)
+    np.testing.assert_array_equal(faded, audio)
+    lead_only = apply_edge_fade(audio, 48_000, lead=True, trail=False)
+    assert float(lead_only[0]) < 1.0
+    assert float(lead_only[-1]) == 1.0
+
+
+def test_normalize_peak_boosts_quiet_audio():
+    quiet = np.full(100, 0.05, dtype=np.float32)
+    boosted = normalize_peak(quiet, target_peak=0.88)
+    assert float(np.max(np.abs(boosted))) == pytest.approx(0.88)
+
+
+class _CapturingStreamEngine(_StreamEngine):
+    def __init__(self, frames: list[np.ndarray]) -> None:
+        super().__init__(frames)
+        self.last_text = ""
+
+    def infer_stream(self, text: str, **kwargs):  # noqa: ARG002
+        self.last_text = text
+        return super().infer_stream(text, **kwargs)
+
+
+def test_synthesize_stream_normalizes_english_tokens():
+    frames = [np.zeros(4800, dtype=np.float32)]
+    fake = _CapturingStreamEngine(frames)
+    engine = VieNeuTTSEngine(engine=fake, sample_rate=48_000)
+    list(engine.synthesize_stream("Chào TalentsLens.", voice_hint="vi"))
+    assert "Talents Lens" in fake.last_text
 
 
 def test_try_create_vieneu_engine_failure_returns_none():

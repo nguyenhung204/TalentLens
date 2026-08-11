@@ -394,6 +394,41 @@ def scrub_chapter_noise_wrappers(text: str) -> str:
     return cleaned
 
 
+def transcribe_answer_text_offline(
+    wav_path: Path,
+    *,
+    language: str | None = None,
+) -> str:
+    """Full-utterance offline transcript for report write-back (CPU whisper).
+
+    Joins non-noise sentence chapters from the same offline path as PiP chapters.
+    """
+    from audio.transcription.hypothesis import is_degenerate_hypothesis
+
+    chapters = build_chapters_for_qa(
+        wav_path,
+        question_index=0,
+        timeline_offset_ms=0,
+        language=language,
+    )
+    parts = [
+        str(ch.get("sentence_text") or "").strip()
+        for ch in chapters
+        if str(ch.get("sentence_text") or "").strip()
+    ]
+    joined = re.sub(r"\s+", " ", " ".join(parts)).strip()
+    # Final safety net: a loop split across single-word chapters ("đi nào" ×N)
+    # survives per-chapter checks but is caught once re-joined. Never write back
+    # a degenerate loop as the candidate's answer.
+    if joined and is_degenerate_hypothesis(joined):
+        logger.info(
+            "Offline answer text rejected (degenerate/loop): %s",
+            joined[:120],
+        )
+        return ""
+    return joined
+
+
 def build_chapters_for_qa(
     wav_path: Path,
     *,
@@ -402,6 +437,10 @@ def build_chapters_for_qa(
     language: str | None = None,
 ) -> list[dict[str, Any]]:
     """Transcribe one answer WAV → sentence chapters with global timeline offset."""
+    # Lazy import (matches model_loader pattern): keeps module import free of the
+    # audio package __init__ chain (minio, etc.) for CPU-only worker environments.
+    from audio.transcription.hypothesis import is_degenerate_repetition
+
     normalized = ensure_pcm_wav_16k(wav_path)
     words = transcribe_words_offline(normalized, language=language)
     sentences = words_to_sentences(words)
@@ -412,6 +451,15 @@ def build_chapters_for_qa(
             continue
         text = scrub_chapter_noise_wrappers(text)
         if not text:
+            continue
+        # Offline decode has no context bias but the greedy pass can still loop
+        # a token on over-hot / compressed audio ("đi nào, đi nào, …"). Drop the
+        # chapter so the loop never reaches the transcript or PiP timeline.
+        if is_degenerate_repetition(text):
+            logger.info(
+                "Offline chapter dropped (degenerate repetition): %s",
+                text[:80],
+            )
             continue
         chapters.append(
             {

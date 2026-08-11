@@ -223,7 +223,14 @@ export class MediaService {
 
       await client.query(
         `UPDATE interview_sessions
-         SET media_manifest_revision = $1, status = 'awaiting_media'
+         SET media_manifest_revision = $1,
+             status = CASE
+               WHEN status IN (
+                 'system_failed', 'forfeited', 'completed',
+                 'evaluating', 'evaluation_failed', 'media_failed'
+               ) THEN status
+               ELSE 'awaiting_media'
+             END
          WHERE id = $2`,
         [revision, sessionId],
       );

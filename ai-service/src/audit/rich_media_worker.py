@@ -29,7 +29,13 @@ from audit.voice_integrity import download_minio_object, parse_s3_path
 from audit.word_chapters import (
     build_chapters_for_qa,
     compute_question_timeline_offsets,
+    transcribe_answer_text_offline,
     wav_duration_ms,
+)
+from audit.offline_answer_text import (
+    mark_offline_attempted,
+    maybe_emit_offline_ready,
+    write_back_answer_text,
 )
 
 logger = logging.getLogger("rich_media_worker")
@@ -550,10 +556,66 @@ def process_session(
                     language=lang,
                 )
                 all_chapters.extend(chapters)
+                # Backup write-back for report/eval when assemble-time STT skipped.
+                try:
+                    offline_text = " ".join(
+                        str(ch.get("sentence_text") or "").strip()
+                        for ch in chapters
+                        if str(ch.get("sentence_text") or "").strip()
+                    ).strip()
+                    if not offline_text:
+                        offline_text = transcribe_answer_text_offline(
+                            dest, language=lang
+                        )
+                    if offline_text:
+                        write_back_answer_text(
+                            conn,
+                            session_id=session_id,
+                            question_index=qi,
+                            offline_text=offline_text,
+                        )
+                    else:
+                        mark_offline_attempted(
+                            conn,
+                            session_id=session_id,
+                            question_index=qi,
+                            source="offline_failed",
+                        )
+                except Exception as wb_exc:  # noqa: BLE001
+                    logger.warning(
+                        "Offline write-back failed session=%s q=%s: %s",
+                        session_id,
+                        qi,
+                        wb_exc,
+                    )
+                    try:
+                        mark_offline_attempted(
+                            conn,
+                            session_id=session_id,
+                            question_index=qi,
+                            source="offline_failed",
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "Chapter STT failed session=%s q=%s: %s", session_id, qi, exc
                 )
+                try:
+                    mark_offline_attempted(
+                        conn,
+                        session_id=session_id,
+                        question_index=qi,
+                        source="offline_failed",
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+        try:
+            maybe_emit_offline_ready(conn, session_id)
+        except Exception as ready_exc:  # noqa: BLE001
+            logger.warning(
+                "offline ready emit failed session=%s: %s", session_id, ready_exc
+            )
         if all_chapters:
             _replace_chapters(conn, session_id, all_chapters)
             logger.info(

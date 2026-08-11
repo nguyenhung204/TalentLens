@@ -25,4 +25,29 @@ export class SessionQueryService {
 
     return result.rows[0] as InterviewSession;
   }
+
+  /**
+   * Correct TTS adelay after the client reports when speech was actually audible.
+   * Matches persist path pattern sessions/{sid}/tts/{qid}-*.wav
+   */
+  async updateTtsPlayhead(
+    sessionId: string,
+    questionId: string,
+    startMs: number,
+  ): Promise<number> {
+    const safeQid = (questionId || 'unknown')
+      .replace(/[^a-zA-Z0-9._-]+/g, '_')
+      .slice(0, 80);
+    const start = Math.max(0, Math.floor(startMs));
+    const result = await this.pool.query(
+      `UPDATE interview_media
+       SET start_ms = $1,
+           end_ms = $1 + GREATEST(0, COALESCE(end_ms, 0) - COALESCE(start_ms, 0))
+       WHERE session_id = $2
+         AND media_type = 'tts'
+         AND minio_path LIKE $3`,
+      [start, sessionId, `%/tts/${safeQid}-%`],
+    );
+    return result.rowCount ?? 0;
+  }
 }

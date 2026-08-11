@@ -38,6 +38,12 @@ func stubRouteNextTurn(ctx context.Context, input RouteNextTurnInput) (*RouteNex
 		Reason:     "stub",
 	}, nil
 }
+func stubCheckOfflineReady(ctx context.Context, input CheckOfflineReadyInput) (*OfflineReadyStatus, error) {
+	return &OfflineReadyStatus{Ready: true}, nil
+}
+func stubSyncPendingAnswers(ctx context.Context, input SyncPendingAnswersInput) ([]PendingAnswer, error) {
+	return input.Pending, nil
+}
 
 // registerTestActivities registers all activity stubs in the test environment
 // so that OnActivity mocking by string name works correctly.
@@ -49,6 +55,8 @@ func registerTestActivities(env *testsuite.TestWorkflowEnvironment) {
 	env.RegisterActivityWithOptions(stubEmitWorkflowStepFailed, activity.RegisterOptions{Name: EmitWorkflowStepFailedActivityName})
 	env.RegisterActivityWithOptions(stubEmitQuestionGenerated, activity.RegisterOptions{Name: EmitQuestionGeneratedActivityName})
 	env.RegisterActivityWithOptions(stubRouteNextTurn, activity.RegisterOptions{Name: RouteNextTurnActivityName})
+	env.RegisterActivityWithOptions(stubCheckOfflineReady, activity.RegisterOptions{Name: CheckOfflineReadyActivityName})
+	env.RegisterActivityWithOptions(stubSyncPendingAnswers, activity.RegisterOptions{Name: SyncPendingAnswersActivityName})
 }
 
 // signalCandidateGates sends joined + ready so the greeting phase can proceed in tests.
@@ -219,13 +227,10 @@ func TestInterviewWorkflow_ActivityFailure(t *testing.T) {
 	})
 
 	assert.True(t, env.IsWorkflowCompleted())
-	assert.NoError(t, env.GetWorkflowError())
-
-	var result WorkflowResult
-	assert.NoError(t, env.GetWorkflowResult(&result))
-	assert.Equal(t, PhaseError, result.FinalPhase)
-	assert.Contains(t, result.ErrorMessage, "GenerateQuestion")
-	assert.Contains(t, result.ErrorMessage, "greeting")
+	err := env.GetWorkflowError()
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "GenerateQuestion")
+	assert.Contains(t, err.Error(), "InterviewStepFailed")
 }
 
 // TestInterviewWorkflow_NextQuestionFailureAfterAnswer tests error transition when
@@ -274,13 +279,10 @@ func TestInterviewWorkflow_NextQuestionFailureAfterAnswer(t *testing.T) {
 	})
 
 	assert.True(t, env.IsWorkflowCompleted())
-	assert.NoError(t, env.GetWorkflowError())
-
-	var result WorkflowResult
-	assert.NoError(t, env.GetWorkflowResult(&result))
-	assert.Equal(t, PhaseError, result.FinalPhase)
-	assert.Contains(t, result.ErrorMessage, "GenerateQuestion")
-	assert.Contains(t, result.ErrorMessage, "questioning")
+	err := env.GetWorkflowError()
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "GenerateQuestion")
+	assert.Contains(t, err.Error(), "questioning")
 }
 
 // TestInterviewWorkflow_SkipCommand tests the skip command signal.

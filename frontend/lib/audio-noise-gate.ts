@@ -17,6 +17,47 @@ export const NOISE_GATE_THRESHOLD = 0.02;
 export const NOISE_GATE_CLOSED_GAIN = 0.02;
 
 /**
+ * Brick-wall limiter (DynamicsCompressor) applied AFTER the gate so a hot mic /
+ * over-eager browser AGC cannot drive the encoder into hard clipping. Peaks are
+ * pinned a few dB below full-scale; speech dynamics survive because the knee is
+ * hard and only the loudest transients are touched.
+ */
+export const LIMITER_THRESHOLD_DB = -3;
+export const LIMITER_KNEE_DB = 0;
+export const LIMITER_RATIO = 20;
+export const LIMITER_ATTACK_S = 0.003;
+export const LIMITER_RELEASE_S = 0.25;
+
+/**
+ * Clip detection thresholds. getByteTimeDomainData centers silence at 128;
+ * samples pinned within CLIP_BYTE_MARGIN of a rail (0 / 255) are treated as
+ * clipped. The limiter cannot undo clipping already baked into the mic input,
+ * so we surface a warning telling the candidate to lower the mic gain.
+ */
+export const CLIP_BYTE_MARGIN = 2;
+/** Fraction of clipped samples in a frame that counts as "this frame clipped". */
+export const CLIP_FRAME_FRACTION = 0.02;
+/** Smoothed clip score above this (0–1 EMA) flips the clipping flag on. */
+export const CLIP_SCORE_ON = 0.15;
+/** Hysteresis: score must fall below this to clear the flag. */
+export const CLIP_SCORE_OFF = 0.05;
+/** EMA smoothing factor per frame for the clip score. */
+export const CLIP_EMA_ALPHA = 0.1;
+
+/** Fraction of samples in a byte time-domain frame pinned near a rail. */
+export function computeClipFraction(
+  data: Uint8Array,
+  margin = CLIP_BYTE_MARGIN,
+): number {
+  if (data.length === 0) return 0;
+  let clipped = 0;
+  for (let i = 0; i < data.length; i++) {
+    if (data[i] <= margin || data[i] >= 255 - margin) clipped++;
+  }
+  return clipped / data.length;
+}
+
+/**
  * Pure gate decision used by the RAF loop and unit tests.
  * Hold keeps the gate open briefly after level drops below threshold.
  */
@@ -54,6 +95,8 @@ export interface NoiseGatedStream {
   audioContext: AudioContext;
   /** Normalized 0–1 level from the gated path (for UI meters). */
   getLevel: () => number;
+  /** True while the raw mic input is clipping (hot gain) — surface a warning. */
+  getClipping: () => boolean;
   dispose: () => void;
 }
 
@@ -89,20 +132,33 @@ export async function createNoiseGatedStream(
   const gateGain = audioContext.createGain();
   gateGain.gain.value = 1;
 
+  // Brick-wall limiter after the gate: stops a hot mic / AGC overshoot from
+  // clipping the Opus encoder (root cause of Whisper hallucinating on distortion).
+  const limiter = audioContext.createDynamicsCompressor();
+  limiter.threshold.value = LIMITER_THRESHOLD_DB;
+  limiter.knee.value = LIMITER_KNEE_DB;
+  limiter.ratio.value = LIMITER_RATIO;
+  limiter.attack.value = LIMITER_ATTACK_S;
+  limiter.release.value = LIMITER_RELEASE_S;
+
   const analyser = audioContext.createAnalyser();
   analyser.fftSize = 256;
 
   const destination = audioContext.createMediaStreamDestination();
 
   source.connect(gateGain);
-  gateGain.connect(destination);
-  // Meter pre-gate so UI still reacts to quiet speech while deciding to open.
+  gateGain.connect(limiter);
+  limiter.connect(destination);
+  // Meter + clip-detect pre-gate so UI reacts to quiet speech and we can see
+  // the raw mic level before any downstream taming.
   source.connect(analyser);
 
   const timeData = new Uint8Array(analyser.fftSize);
   let open = true;
   let msBelow = 0;
   let lastLevel = 0;
+  let clipScore = 0;
+  let clipping = false;
   let rafId = 0;
   let disposed = false;
   let lastFrameMs = performance.now();
@@ -129,6 +185,14 @@ export async function createNoiseGatedStream(
     const rms = computeRmsFromTimeDomain(timeData);
     lastLevel = Math.min(1, rms * 4);
 
+    // Clip score: EMA of "did this frame have a burst of rail-pinned samples".
+    // Only true hard-clipping warns the candidate — a merely loud/hot mic that
+    // still transcribes fine must not nag; the server-side guards handle the rest.
+    const frameClipped = computeClipFraction(timeData) >= CLIP_FRAME_FRACTION;
+    clipScore += CLIP_EMA_ALPHA * ((frameClipped ? 1 : 0) - clipScore);
+    if (!clipping && clipScore >= CLIP_SCORE_ON) clipping = true;
+    else if (clipping && clipScore <= CLIP_SCORE_OFF) clipping = false;
+
     const previouslyOpen = open;
     // Drive hold with real frame delta instead of a fixed 16ms assumption.
     if (rms >= NOISE_GATE_THRESHOLD) {
@@ -151,12 +215,14 @@ export async function createNoiseGatedStream(
     processedStream: destination.stream,
     audioContext,
     getLevel: () => lastLevel,
+    getClipping: () => clipping,
     dispose: () => {
       disposed = true;
       cancelAnimationFrame(rafId);
       try {
         source.disconnect();
         gateGain.disconnect();
+        limiter.disconnect();
         analyser.disconnect();
       } catch {
         // already disconnected

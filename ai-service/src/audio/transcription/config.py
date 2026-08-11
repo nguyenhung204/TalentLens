@@ -50,28 +50,12 @@ INITIAL_PROMPTS = INITIAL_PROMPT_STEMS
 
 MAX_STT_HOTWORDS = 18
 
-# Always-on role / architecture compounds. Vietnamese-accent English often
-# splits "backend" → "back and"; priming these phrases steers Whisper without
-# a full sentence stem (which used to echo into the transcript).
-ROLE_ARCHITECTURE_HOTWORDS: tuple[str, ...] = (
-    "backend developer",
-    "frontend developer",
-    "fullstack",
-    "software engineer",
-    "microservices",
-    "systems architecture",
-)
-
-# Vietnamese interview framing — keep as Keywords entries (no sentence stem).
-ROLE_ARCHITECTURE_HOTWORDS_VI: tuple[str, ...] = (
-    "kỹ sư phần mềm",
-    "lập trình viên",
-    "backend",
-    "frontend",
-    "fullstack",
-    "microservices",
-    "kiến trúc hệ thống",
-)
+# No always-on role/title or HR-phrase priming. Whisper echoes any words in
+# the initial prompt onto silence/noise ("kỹ sư phầng…"). Candidate answers are
+# unpredictable, so lexical priming with guessed phrases hurts more than helps —
+# transcript quality is fixed by offline full-WAV re-transcribe, not hotwords.
+ROLE_ARCHITECTURE_HOTWORDS: tuple[str, ...] = ()
+ROLE_ARCHITECTURE_HOTWORDS_VI: tuple[str, ...] = ()
 
 # Prefer well-known tech tokens when extracting from JD / competencies.
 _TECH_HOTWORD_CANDIDATES = (
@@ -191,25 +175,15 @@ def build_initial_prompt(
     language: str | None,
     hotwords: Sequence[str] | None = None,
 ) -> str:
-    """Stable Whisper conditioning prompt: role compounds + optional JD keywords.
+    """Stable Whisper conditioning prompt: session JD/CV keywords only.
 
-    Never use a sentence stem like "Professional IT interview." — Whisper was
-    echoing those stems as the transcript. Role compounds stay as Keywords
-    entries so Self-Attention can bias technical terms without echo.
+    Never use a sentence stem, job titles, or guessed HR phrases — Whisper echoes
+    prompt words as the transcript on short/noisy windows. Only session-specific
+    hotwords (JD tech tokens, CV school/company names) are legitimate context.
     Must stay stable for the stream lifetime to avoid prompt-cache churn.
     """
-    lang = (language or "en").strip().lower()[:2]
-    role_words = (
-        ROLE_ARCHITECTURE_HOTWORDS_VI
-        if lang == "vi"
-        else ROLE_ARCHITECTURE_HOTWORDS
-    )
-    jd_slots = max(0, MAX_STT_HOTWORDS - len(role_words))
-    jd_words = normalize_hotwords(hotwords, limit=jd_slots)
-    words = normalize_hotwords(
-        [*role_words, *jd_words],
-        limit=MAX_STT_HOTWORDS,
-    )
+    del language  # reserved for future per-lang keyword shaping
+    words = normalize_hotwords(hotwords, limit=MAX_STT_HOTWORDS)
     if not words:
         return ""
     return f"Keywords: {', '.join(words)}."
@@ -239,11 +213,18 @@ class StreamConfig:
     speech_rms: float = 350.0
     silence_rms: float = 500.0
     # Hard floor before GPU infer — below this is ambient noise / near-silence.
-    infer_min_rms: float = 400.0
+    # Raised from 400: real close-mic speech in prod logs is typically ≥3k–8k;
+    # 400 let room hiss / soft garbage reach whisper.cpp.
+    infer_min_rms: float = 1000.0
     # Silero max speech probability across the window must clear this gate.
     # Real close-mic speech is typically ≥0.8–0.95; room chatter / scrapes
     # often sit 0.45–0.70 and previously leaked into Whisper as hallucinations.
     infer_min_vad_prob: float = 0.75
+    # Mid-RMS ambient (hiss / far mic) with only middling VAD → skip before
+    # GPU. Catches YouTube-CTA hallucinations at RMS~1300–1800 that cleared
+    # the hard floor + infer_min_vad_prob=0.75 but were not real speech.
+    weak_signal_rms_max: float = 1800.0
+    weak_signal_min_vad_prob: float = 0.90
     # Drop short, very-loud bursts (chair scrape, bang) unless Silero is
     # extremely confident — energy alone must not open the Whisper path.
     noise_spike_rms: float = 2000.0
@@ -295,8 +276,12 @@ class StreamConfig:
             min_transcribe_seconds=_env_float("STT_MIN_TRANSCRIBE_SECONDS", "0.8"),
             speech_rms=_env_float("STT_SPEECH_RMS", "350"),
             silence_rms=_env_float("STT_SILENCE_RMS", "500"),
-            infer_min_rms=_env_float("STT_INFER_MIN_RMS", "400"),
+            infer_min_rms=_env_float("STT_INFER_MIN_RMS", "1000"),
             infer_min_vad_prob=_env_float("STT_INFER_MIN_VAD_PROB", "0.75"),
+            weak_signal_rms_max=_env_float("STT_WEAK_SIGNAL_RMS_MAX", "1800"),
+            weak_signal_min_vad_prob=_env_float(
+                "STT_WEAK_SIGNAL_MIN_VAD_PROB", "0.90"
+            ),
             noise_spike_rms=_env_float("STT_NOISE_SPIKE_RMS", "2000"),
             noise_spike_max_sec=_env_float("STT_NOISE_SPIKE_MAX_SEC", "1.2"),
             noise_spike_min_vad_prob=_env_float(

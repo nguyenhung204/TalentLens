@@ -72,11 +72,19 @@ export class SttHotwordsService {
         }
       }
 
-      if (jdHotwords.length === 0 && cvSkillHotwords.length === 0 && cvEntityHotwords.length === 0) {
+      if (
+        jdHotwords.length === 0 &&
+        cvSkillHotwords.length === 0 &&
+        cvEntityHotwords.length === 0
+      ) {
         return [];
       }
 
-      return this.mergeJdCvHotwords(jdHotwords, cvSkillHotwords, cvEntityHotwords);
+      return this.mergeJdCvHotwords(
+        jdHotwords,
+        cvSkillHotwords,
+        cvEntityHotwords,
+      );
     } catch (err) {
       this.logger.warn(
         `getSttHotwordsForSession(${sessionId}): ${(err as Error).message}`,

@@ -22,23 +22,32 @@ import numpy as np
 
 from piper_tts import split_sentences
 
+from tts_text_normalize import normalize_mixed_language_text
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_SAMPLE_RATE = 48_000
-DEFAULT_VOICE_VI = "Trúc Ly"
-DEFAULT_VOICE_EN = "Minh Đức"  # kept for warm-up; hybrid routes EN to Piper
-DEFAULT_STYLE_VI = "tin_tuc"
-DEFAULT_STYLE_EN = "tin_tuc"
-FALLBACK_VOICE = "Trúc Ly"
+# Ngọc Lan: v3 default — soft, natural, strong En–Vi code-switching.
+# English interviews use Piper (see tts_service.py); VieNeu is VI-only.
+DEFAULT_VOICE_VI = "Ngọc Lan"
+# Conversational interview tone — tin_tuc (news anchor) sounds stiff/robotic.
+DEFAULT_STYLE_VI = "tu_nhien"
+FALLBACK_VOICE = "Ngọc Lan"
+# Interview turns are short; one infer pass avoids sentence restart gaps.
+_SHORT_UTTERANCE_CHARS = int(os.environ.get("VIENEU_SHORT_UTTERANCE_CHARS", "800"))
+# Boost quiet ONNX output without clipping normal speech.
+_TARGET_PEAK = float(os.environ.get("VIENEU_TARGET_PEAK", "0.88"))
 
 # True-stream pack targets (seconds of PCM @ native SR).
-FIRST_CHUNK_SECONDS = float(os.environ.get("VIENEU_FIRST_CHUNK_SECONDS", "0.25"))
-STREAM_CHUNK_SECONDS = float(os.environ.get("VIENEU_STREAM_CHUNK_SECONDS", "0.45"))
+# Slightly larger chunks → fewer mini-WAV seams (less stutter on playback).
+FIRST_CHUNK_SECONDS = float(os.environ.get("VIENEU_FIRST_CHUNK_SECONDS", "0.50"))
+STREAM_CHUNK_SECONDS = float(os.environ.get("VIENEU_STREAM_CHUNK_SECONDS", "1.50"))
 # Zero-crossing search window around the target cut (default ±50ms).
 ZERO_CROSS_WINDOW_SECONDS = float(
     os.environ.get("VIENEU_ZERO_CROSS_WINDOW_SECONDS", "0.050")
 )
-EDGE_FADE_MS = float(os.environ.get("VIENEU_EDGE_FADE_MS", "0"))
+# Linear edge fade (ms). Keep short so VI stop consonants (c/ch/p/t) stay crisp.
+EDGE_FADE_MS = float(os.environ.get("VIENEU_EDGE_FADE_MS", "4"))
 
 
 class VieNeuTTSError(Exception):
@@ -63,18 +72,42 @@ def _rss_mb() -> float | None:
 
 
 def apply_edge_fade(
-    samples: np.ndarray, sample_rate: int, fade_ms: float = EDGE_FADE_MS
+    samples: np.ndarray,
+    sample_rate: int,
+    fade_ms: float = EDGE_FADE_MS,
+    *,
+    lead: bool = True,
+    trail: bool = True,
 ) -> np.ndarray:
-    """Optional edge fade (default 0 — zero-crossing cuts replace fades)."""
+    """Linear edge fade (default ~4ms) on selected pack edges only.
+
+    Internal stream pack cuts skip fade so gapless playback stays loud and
+    continuous; only utterance lead/trail edges are ducked to avoid clicks.
+    """
     audio = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if not lead and not trail:
+        return audio
     n = int(sample_rate * max(fade_ms, 0.0) / 1000.0)
     if n <= 0 or audio.size < 2 * n:
         return audio
     out = audio.copy()
     ramp = np.linspace(0.0, 1.0, n, dtype=np.float32)
-    out[:n] *= ramp
-    out[-n:] *= ramp[::-1]
+    if lead:
+        out[:n] *= ramp
+    if trail:
+        out[-n:] *= ramp[::-1]
     return out
+
+
+def normalize_peak(audio: np.ndarray, target_peak: float = _TARGET_PEAK) -> np.ndarray:
+    """Gently raise quiet synthesis without reducing already-loud audio."""
+    samples = np.asarray(audio, dtype=np.float32).reshape(-1)
+    if samples.size == 0:
+        return samples
+    peak = float(np.max(np.abs(samples)))
+    if peak < 1e-6 or peak >= target_peak:
+        return samples
+    return samples * (target_peak / peak)
 
 
 def find_zero_crossing_cut(
@@ -114,11 +147,22 @@ def find_zero_crossing_cut(
     return best_zc if best_zc is not None else best_abs
 
 
-def float32_to_wav_pcm16(audio_f32: np.ndarray, sample_rate: int) -> bytes:
+def float32_to_wav_pcm16(
+    audio_f32: np.ndarray,
+    sample_rate: int,
+    *,
+    fade_lead: bool = False,
+    fade_trail: bool = False,
+) -> bytes:
     """Quantize float32 [-1, 1] to mono 16-bit PCM WAV (RIFF header included)."""
-    samples = apply_edge_fade(
-        np.asarray(audio_f32, dtype=np.float32).reshape(-1), sample_rate
-    )
+    samples = normalize_peak(np.asarray(audio_f32, dtype=np.float32).reshape(-1))
+    if fade_lead or fade_trail:
+        samples = apply_edge_fade(
+            samples,
+            sample_rate,
+            lead=fade_lead,
+            trail=fade_trail,
+        )
     if samples.size == 0:
         return b""
     audio_i16 = np.clip(samples * 32767.0, -32768, 32767).astype(np.int16)
@@ -139,28 +183,19 @@ class VieNeuTTSEngine:
         *,
         backend: str | None = None,
         voice_vi: str | None = None,
-        voice_en: str | None = None,
         style: str | None = None,
         style_vi: str | None = None,
-        style_en: str | None = None,
         sample_rate: int | None = None,
         engine: Any | None = None,
     ) -> None:
         self._backend = (backend or _env("VIENEU_BACKEND", "onnx")).lower()
         self._voice_vi = voice_vi or _env("VIENEU_VOICE_VI", DEFAULT_VOICE_VI)
-        self._voice_en = voice_en or _env("VIENEU_VOICE_EN", DEFAULT_VOICE_EN)
         legacy_style = style or _env("VIENEU_STYLE", "")
         self._style_vi = (
             style_vi
             or _env("VIENEU_STYLE_VI", "")
             or legacy_style
             or DEFAULT_STYLE_VI
-        )
-        self._style_en = (
-            style_en
-            or _env("VIENEU_STYLE_EN", "")
-            or legacy_style
-            or DEFAULT_STYLE_EN
         )
         self._sample_rate = sample_rate or int(
             _env("VIENEU_SAMPLE_RATE", str(DEFAULT_SAMPLE_RATE))
@@ -176,17 +211,22 @@ class VieNeuTTSEngine:
 
     def resolve_voice(self, voice_hint: str) -> str:
         hint = (voice_hint or "").strip().lower()
-        if hint in ("vi", "vi-vn", "vietnamese"):
+        if hint in (
+            "vi",
+            "vi-vn",
+            "vietnamese",
+            "en",
+            "en-us",
+            "en-gb",
+            "english",
+            "default",
+            "",
+        ):
             return self._voice_vi
-        if hint in ("en", "en-us", "en-gb", "english", "default", ""):
-            return self._voice_en
-        return voice_hint.strip() or self._voice_en
+        return voice_hint.strip() or self._voice_vi
 
     def resolve_style(self, voice_hint: str) -> str:
-        hint = (voice_hint or "").strip().lower()
-        if hint in ("vi", "vi-vn", "vietnamese"):
-            return self._style_vi
-        return self._style_en
+        return self._style_vi
 
     def _preset_voice_names(self, engine: Any) -> list[str]:
         names: list[str] = []
@@ -264,7 +304,6 @@ class VieNeuTTSEngine:
         rss_before = _rss_mb()
         engine = self._ensure_engine()
         self._voice_vi = self._ensure_known_voice(engine, self._voice_vi)
-        self._voice_en = self._ensure_known_voice(engine, self._voice_en)
         sample_rate = self._resolve_sample_rate(engine)
         logger.info(
             "[VieNeu-TTS] Executing warm-up (vi=%s/%s sr=%d precision=%s)...",
@@ -332,7 +371,7 @@ class VieNeuTTSEngine:
         pending = np.zeros(0, dtype=np.float32)
         wav_count = 0
 
-        def emit_cut(need: int) -> bytes | None:
+        def emit_cut(need: int, *, fade_lead: bool, fade_trail: bool) -> bytes | None:
             nonlocal pending
             if pending.size < need:
                 return None
@@ -340,7 +379,12 @@ class VieNeuTTSEngine:
             cut = max(1, min(cut, int(pending.size)))
             chunk = pending[:cut]
             pending = pending[cut:]
-            return float32_to_wav_pcm16(chunk, sample_rate)
+            return float32_to_wav_pcm16(
+                chunk,
+                sample_rate,
+                fade_lead=fade_lead,
+                fade_trail=fade_trail,
+            )
 
         cls_stream = getattr(type(engine), "infer_stream", None)
         if callable(cls_stream):
@@ -366,7 +410,11 @@ class VieNeuTTSEngine:
                     )
                     need = first_samples if first_yield else chunk_samples
                     while pending.size >= need:
-                        wav = emit_cut(need)
+                        wav = emit_cut(
+                            need,
+                            fade_lead=first_yield,
+                            fade_trail=False,
+                        )
                         if not wav:
                             break
                         wav_count += 1
@@ -384,8 +432,12 @@ class VieNeuTTSEngine:
                         yield wav
                         need = chunk_samples
                 if pending.size > 0:
-                    # Tiny tail (<50ms): attach to previous if possible by yielding.
-                    wav = float32_to_wav_pcm16(pending, sample_rate)
+                    wav = float32_to_wav_pcm16(
+                        pending,
+                        sample_rate,
+                        fade_lead=first_yield,
+                        fade_trail=True,
+                    )
                     pending = np.zeros(0, dtype=np.float32)
                     if wav:
                         wav_count += 1
@@ -420,8 +472,13 @@ class VieNeuTTSEngine:
                 sample_rate = int(sr)
         else:
             audio = result
-        audio_f32 = np.asarray(audio, dtype=np.float32).reshape(-1)
-        wav = float32_to_wav_pcm16(audio_f32, sample_rate)
+        audio_f32 = normalize_peak(np.asarray(audio, dtype=np.float32).reshape(-1))
+        wav = float32_to_wav_pcm16(
+            audio_f32,
+            sample_rate,
+            fade_lead=True,
+            fade_trail=True,
+        )
         if wav:
             logger.info(
                 "[VieNeu-TTS] first_audio_ms=%.0f chars=%d voice=%s style=%s (blocking)",
@@ -438,7 +495,14 @@ class VieNeuTTSEngine:
         voice_hint: str = "vi",
     ) -> Generator[bytes, None, None]:
         """Yield true-stream mini-WAVs per sentence (worker-thread safe)."""
-        sentences = split_sentences(text, min_words=4)
+        clean_all = normalize_mixed_language_text((text or "").strip())
+        if not clean_all:
+            return
+        # Short bridging lines: synthesize as one unit (no sentence restart seams).
+        if len(clean_all) <= _SHORT_UTTERANCE_CHARS:
+            sentences = [clean_all]
+        else:
+            sentences = split_sentences(clean_all, min_words=6)
         if not sentences:
             return
         engine = self._ensure_engine()
@@ -450,7 +514,7 @@ class VieNeuTTSEngine:
             voice,
             style,
             len(sentences),
-            len(text),
+            len(clean_all),
         )
         for sentence in sentences:
             clean = sentence.strip()

@@ -241,6 +241,9 @@
   "interview.pausedDetail": "A proctoring rule was triggered. You have {count} attempt(s) remaining.",
   "interview.forfeitedTitle": "Interview ended",
   "interview.forfeitedDetail": "Maximum violation attempts reached. This session cannot be continued.",
+  "interview.systemFailedTitle": "Interview interrupted",
+  "interview.systemFailedDetail": "A temporary system issue stopped this interview before it could finish. This attempt was not counted as completed.",
+  "interview.systemFailedHint": "Please wait a few minutes, then start a new interview session when prompted by your recruiter.",
   "interview.resumeButton": "Continue interview",
   "interview.exitButton": "Exit",
   "interview.fullscreenRequiredTitle": "Fullscreen required",
@@ -533,6 +536,7 @@
   "review.statusIntegrityTag": "Integrity {tag}",
   "review.statusAlerts": "{count} alert(s)",
   "review.statusTechnical": "{count} technical event(s)",
+  "review.statusSystemFailed": "Interview aborted by system error (not a completed attempt)",
   "review.sidebarReviewHint": "Part of this evaluation is flagged for human review.",
   "review.decisionDisclaimer": "This report supports a hiring decision; it does not make one. Technical monitoring records observable events only and is not evidence of cheating or a judgement of personality.",
 
@@ -589,6 +593,7 @@
   "device.cameraPreview": "Camera preview",
   "device.cameraUnavailable": "Camera unavailable — allow camera access in your browser settings and try again.",
   "device.looksGood": "Looks good",
+  "mic.clipping": "Your microphone is too loud and distorting. Lower the mic volume or move it away to keep answers accurate.",
 
   "orb.speaking": "Speaking",
   "orb.listening": "Listening",
@@ -598,7 +603,7 @@
   "orb.speakingHint": "The interviewer is speaking",
   "orb.listeningHint": "Answer out loud",
   "orb.thinkingHint": "Processing your answer",
-  "orb.processingHint": "Setting things up",
+  "orb.processingHint": "The interviewer will speak in a moment",
   "orb.idleHint": "Ready when you are",
 
   "room.welcome": "Welcome",

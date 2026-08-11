@@ -79,8 +79,22 @@ export class RealtimeGateway
   /**
    * Session-clock epoch (Date.now at first room join / recording start).
    * Used so TTS adelay aligns with the continuous PiP timeline.
+   * Prefer {@link recordingClock} when the client reports MediaRecorder elapsed.
    */
   private readonly sessionStartedAt = new Map<string, number>();
+
+  /**
+   * Client MediaRecorder timeline SoT: elapsedMs at wallMs.
+   * Provisional tts_start_ms = elapsedMs + (Date.now() - wallMs) at requestTTS.
+   * Final adelay comes from {@link handleTtsPlayhead} (when speech is audible).
+   */
+  private readonly recordingClock = new Map<
+    string,
+    { elapsedMs: number; wallMs: number }
+  >();
+
+  /** In-flight playhead correction retries (persist may land after first audible). */
+  private readonly ttsPlayheadRetryTimers = new Map<string, NodeJS.Timeout>();
 
   /**
    * Sessions currently proctor-paused. In-flight workflow soft-turns must not
@@ -169,6 +183,8 @@ export class RealtimeGateway
       this.transcriptCoalesceBySession.delete(sessionId);
       this.listeningQuestionBySession.delete(sessionId);
       this.sessionStartedAt.delete(sessionId);
+      this.recordingClock.delete(sessionId);
+      this.clearTtsPlayheadRetries(sessionId);
       this.sessionConcluding.clear(sessionId);
       const controller = this.flowControllers.get(sessionId);
       if (controller) {
@@ -312,6 +328,92 @@ export class RealtimeGateway
       this.logger.log(`Session ${payload.sessionId} resumed — TTS unsuspended`);
     }
     this.server.to(`user:${userId}`).emit('session:resumed', payload);
+    // Soft-turns / questions that arrived while paused were cached but not
+    // spoken — replay the latest pending turn so the candidate hears it.
+    if (payload?.sessionId) {
+      this.replayPendingQuestion(userId, payload.sessionId);
+    }
+  }
+
+  /** True when proctor pause has latched TTS for this session. */
+  isTtsSuspended(sessionId: string): boolean {
+    return this.ttsSuspendedSessions.has(sessionId);
+  }
+
+  /**
+   * Replay the latest cached question + TTS after resume / late join.
+   * No-op when nothing is pending or TTS is still suspended.
+   */
+  replayPendingQuestion(userId: string, sessionId: string): void {
+    if (this.ttsSuspendedSessions.has(sessionId)) {
+      return;
+    }
+    const pending = this.lastQuestionBySession.get(sessionId);
+    if (!pending?.questionText || !pending.questionId) {
+      return;
+    }
+    // A closing turn is a goodbye, not an answerable question. Replaying it as
+    // a question drops the candidate back into a "Question N / listening" state
+    // (see re-join bug). Re-run the concluding handshake instead.
+    if (this.isClosingTurn(pending.questionId, pending.topic)) {
+      this.logger.log(
+        `Replaying closing turn as concluding for session ${sessionId}`,
+      );
+      this.replayConcludingTurn(userId, sessionId, pending);
+      return;
+    }
+    this.logger.log(
+      `Replaying pending question ${pending.questionId} (topic=${pending.topic ?? 'n/a'}) after resume for session ${sessionId}`,
+    );
+    this.sendSessionQuestion(
+      userId,
+      pending.questionText,
+      pending.questionId,
+      pending.topic,
+    );
+    try {
+      this.requestTTS(
+        userId,
+        sessionId,
+        pending.questionText,
+        pending.voiceId,
+        pending.questionId,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Resume TTS replay failed for session ${sessionId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  /** A closing/goodbye turn must never be replayed as an answerable question. */
+  private isClosingTurn(questionId?: string, topic?: string): boolean {
+    if ((topic ?? '').toLowerCase() === 'closing') {
+      return true;
+    }
+    return toMainListeningQuestionId(questionId ?? '')
+      .toLowerCase()
+      .endsWith('-closing');
+  }
+
+  /** Re-arm the concluding handshake for a cached closing turn on rejoin/resume. */
+  private replayConcludingTurn(
+    userId: string,
+    sessionId: string,
+    pending: { questionText: string; questionId: string; voiceId: string },
+  ): void {
+    const words = pending.questionText.split(/\s+/).filter(Boolean).length;
+    const estimatedTtsDurationMs = Math.max(2500, words * 420);
+    this.beginSessionConcluding(
+      userId,
+      sessionId,
+      pending.questionText,
+      estimatedTtsDurationMs + 3000,
+      pending.voiceId,
+      pending.questionId,
+    );
   }
 
   /**
@@ -333,6 +435,8 @@ export class RealtimeGateway
     this.noAnswerIndexBySession.delete(sessionId);
     this.transcriptCoalesceBySession.delete(sessionId);
     this.sessionStartedAt.delete(sessionId);
+    this.recordingClock.delete(sessionId);
+    this.clearTtsPlayheadRetries(sessionId);
     this.sessionConcluding.clear(sessionId);
     clearAssembledEmitsForSession(this.assembledEmitBySessionKey, sessionId);
     this.server.to(`user:${userId}`).emit('session:complete', { sessionId });
@@ -427,8 +531,9 @@ export class RealtimeGateway
       throw new WsException('Session ID required');
     }
 
+    let session;
     try {
-      const session = await this.sessionQuery.getSession(sessionId);
+      session = await this.sessionQuery.getSession(sessionId);
       if (!session || session.user_id !== client.data.userId) {
         throw new WsException('Forbidden');
       }
@@ -437,6 +542,31 @@ export class RealtimeGateway
         throw error;
       }
       throw new WsException('Session not found');
+    }
+
+    // Terminal system failure — do not pretend the interview completed.
+    if (session.status === 'system_failed') {
+      client.emit('session:terminated', {
+        sessionId,
+        reason: 'system',
+      });
+      return;
+    }
+    if (
+      session.status === 'completed' ||
+      session.status === 'awaiting_media' ||
+      session.status === 'evaluating'
+    ) {
+      client.emit('session:complete', { sessionId });
+      return;
+    }
+    // Forfeited / paused: do not signal the workflow; client stays on current UI.
+
+    if (
+      session.status === 'forfeited' ||
+      session.status === 'paused'
+    ) {
+      return;
     }
 
     try {
@@ -452,11 +582,34 @@ export class RealtimeGateway
       this.logger.warn(
         `Failed to notify candidate joined for session ${sessionId}: ${message}`,
       );
-      // The workflow is gone (completed, timed out, or errored) — no greeting
-      // or question will ever arrive. Tell the client instead of leaving it
-      // in a listening state forever.
+      // Workflow already gone — distinguish success completion vs system error.
       if (/already completed|not found/i.test(message)) {
-        client.emit('session:complete', { sessionId });
+        try {
+          const latest = await this.sessionQuery.getSession(sessionId);
+          if (latest.status === 'system_failed') {
+            client.emit('session:terminated', {
+              sessionId,
+              reason: 'system',
+            });
+            return;
+          }
+          if (
+            latest.status === 'completed' ||
+            latest.status === 'awaiting_media' ||
+            latest.status === 'evaluating'
+          ) {
+            client.emit('session:complete', { sessionId });
+            return;
+          }
+        } catch {
+          // fall through to conservative system termination
+        }
+        // Interviewing/created but workflow died without a status update yet —
+        // treat as infrastructure failure, not a successful complete.
+        client.emit('session:terminated', {
+          sessionId,
+          reason: 'system',
+        });
         return;
       }
     }
@@ -466,6 +619,15 @@ export class RealtimeGateway
     const pending = this.lastQuestionBySession.get(sessionId);
     if (pending) {
       const userId = client.data.userId as string;
+      // Closing turn on rejoin: conclude, never re-ask (avoids "Question N /
+      // listening" on the goodbye message).
+      if (this.isClosingTurn(pending.questionId, pending.topic)) {
+        this.logger.log(
+          `Replaying closing turn as concluding on rejoin for session ${sessionId}`,
+        );
+        this.replayConcludingTurn(userId, sessionId, pending);
+        return;
+      }
       this.logger.log(
         `Replaying pending question ${pending.questionId} (topic=${pending.topic ?? 'n/a'}) to session ${sessionId}`,
       );
@@ -635,7 +797,8 @@ export class RealtimeGateway
         session.status === 'forfeited' ||
         session.status === 'completed' ||
         session.status === 'awaiting_media' ||
-        session.status === 'evaluating'
+        session.status === 'evaluating' ||
+        session.status === 'system_failed'
       ) {
         this.logger.debug(
           `Ignoring no_answer for session ${sessionId} (status=${session.status})`,
@@ -918,9 +1081,129 @@ export class RealtimeGateway
   }
 
   /**
+   * Client MediaRecorder timeline SoT for PiP TTS adelay.
+   * Emit on recording start (elapsedMs=0) and after each resume with cumulative
+   * recording elapsed (excluding proctor pauses).
+   */
+  @SubscribeMessage('media:recording_clock')
+  handleRecordingClock(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { sessionId?: string; elapsedMs?: number },
+  ): void {
+    if (!client.data?.userId) {
+      throw new WsException('Not authenticated');
+    }
+    const sessionId = data?.sessionId ?? client.data.sessionId;
+    if (!sessionId) {
+      throw new WsException('Session ID required');
+    }
+    const elapsedMs = Math.max(0, Math.floor(Number(data?.elapsedMs) || 0));
+    const wallMs = Date.now();
+    this.recordingClock.set(sessionId, { elapsedMs, wallMs });
+    // Keep legacy epoch aligned for any code still reading sessionStartedAt.
+    this.sessionStartedAt.set(sessionId, wallMs - elapsedMs);
+    this.logger.debug(
+      `Recording clock session=${sessionId} elapsedMs=${elapsedMs}`,
+    );
+  }
+
+  /**
+   * Client reports when TTS actually becomes audible (after network + prefetch
+   * + AudioContext schedule). Rewrites interview_media.tts start_ms used by
+   * PiP adelay — requestTTS latch is only a provisional fallback.
+   */
+  @SubscribeMessage('media:tts_playhead')
+  handleTtsPlayhead(
+    @ConnectedSocket() client: Socket,
+    @MessageBody()
+    data: {
+      sessionId?: string;
+      questionId?: string;
+      elapsedMs?: number;
+    },
+  ): void {
+    if (!client.data?.userId) {
+      throw new WsException('Not authenticated');
+    }
+    const sessionId = data?.sessionId ?? client.data.sessionId;
+    const questionId = String(data?.questionId ?? '').trim();
+    if (!sessionId || !questionId) {
+      throw new WsException('Session ID and questionId required');
+    }
+    const elapsedMs = Math.max(0, Math.floor(Number(data?.elapsedMs) || 0));
+    const wallMs = Date.now();
+    this.recordingClock.set(sessionId, { elapsedMs, wallMs });
+    this.sessionStartedAt.set(sessionId, wallMs - elapsedMs);
+
+    void this.applyTtsPlayheadWithRetry(sessionId, questionId, elapsedMs);
+  }
+
+  private clearTtsPlayheadRetries(sessionId: string): void {
+    for (const [key, timer] of this.ttsPlayheadRetryTimers) {
+      if (key.startsWith(`${sessionId}:`)) {
+        clearTimeout(timer);
+        this.ttsPlayheadRetryTimers.delete(key);
+      }
+    }
+  }
+
+  private async applyTtsPlayheadWithRetry(
+    sessionId: string,
+    questionId: string,
+    elapsedMs: number,
+  ): Promise<void> {
+    const key = `${sessionId}:${questionId}`;
+    const existing = this.ttsPlayheadRetryTimers.get(key);
+    if (existing) {
+      clearTimeout(existing);
+      this.ttsPlayheadRetryTimers.delete(key);
+    }
+
+    const maxAttempts = 10;
+    const tryApply = async (attempt: number): Promise<void> => {
+      try {
+        const updated = await this.sessionQuery.updateTtsPlayhead(
+          sessionId,
+          questionId,
+          elapsedMs,
+        );
+        if (updated > 0) {
+          this.logger.log(
+            `TTS playhead corrected session=${sessionId} q=${questionId} ` +
+              `start_ms=${elapsedMs} rows=${updated}`,
+          );
+          return;
+        }
+      } catch (err) {
+        this.logger.warn(
+          `TTS playhead update failed session=${sessionId} q=${questionId}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+      if (attempt >= maxAttempts) {
+        this.logger.warn(
+          `TTS playhead gave up session=${sessionId} q=${questionId} ` +
+            `start_ms=${elapsedMs} (persist row missing?)`,
+        );
+        return;
+      }
+      const delayMs = Math.min(2_000, 250 * attempt);
+      const timer = setTimeout(() => {
+        this.ttsPlayheadRetryTimers.delete(key);
+        void tryApply(attempt + 1);
+      }, delayMs);
+      this.ttsPlayheadRetryTimers.set(key, timer);
+    };
+
+    await tryApply(1);
+  }
+
+  /**
    * Request TTS audio generation from the AI Service and stream back to client.
    * Called when a new interview question is generated and needs to be spoken.
-   * Latches session-clock tts_start_ms for offline PiP amix persistence.
+   * Latches provisional session-clock tts_start_ms for offline PiP amix.
+   * Client {@link handleTtsPlayhead} rewrites start_ms when speech is audible.
    */
   requestTTS(
     userId: string,
@@ -936,12 +1219,21 @@ export class RealtimeGateway
       return;
     }
 
-    let startedAt = this.sessionStartedAt.get(sessionId);
-    if (startedAt === undefined) {
-      startedAt = Date.now();
-      this.sessionStartedAt.set(sessionId, startedAt);
+    const clock = this.recordingClock.get(sessionId);
+    let ttsStartMs: number;
+    if (clock) {
+      ttsStartMs = Math.max(
+        0,
+        clock.elapsedMs + (Date.now() - clock.wallMs),
+      );
+    } else {
+      let startedAt = this.sessionStartedAt.get(sessionId);
+      if (startedAt === undefined) {
+        startedAt = Date.now();
+        this.sessionStartedAt.set(sessionId, startedAt);
+      }
+      ttsStartMs = Math.max(0, Date.now() - startedAt);
     }
-    const ttsStartMs = Math.max(0, Date.now() - startedAt);
 
     const ttsRequest: TTSRequest = {
       text,

@@ -21,15 +21,15 @@ const TOAST_COPY: Record<
 > = {
   en: {
     multiple:
-      'The system detects some ambient noise in your video/audio environment. Please sit alone in a quiet space so we can capture your voice clearly.',
+      'Multiple faces detected. Please sit alone in front of the camera — only one person should be visible during the interview.',
     framing:
-      'Your camera angle looks off. Please face the screen directly so the connection stays stable.',
+      'Your face is missing or off-center. Please face the camera directly so the interview can continue.',
   },
   vi: {
     multiple:
-      'Hệ thống phát hiện âm thanh/hình ảnh môi trường xung quanh hơi ồn. Bạn vui lòng ngồi ở không gian yên tĩnh và một mình để AI thu âm giọng tốt nhất nhé!',
+      'Phát hiện thêm khuôn mặt trên camera. Vui lòng ngồi một mình trước máy quay — chỉ một người được xuất hiện trong buổi phỏng vấn.',
     framing:
-      'Camera hoặc góc ngồi của bạn đang bị lệch. Bạn điều chỉnh lại chính diện màn hình để đường truyền ổn định nhé!',
+      'Không thấy khuôn mặt hoặc góc camera bị lệch. Vui lòng nhìn thẳng vào camera để tiếp tục phỏng vấn.',
   },
 };
 

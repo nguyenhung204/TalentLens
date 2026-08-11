@@ -97,7 +97,7 @@ func (a *InterviewActivities) EmitWorkflowStepFailed(ctx context.Context, event 
 		return nil
 	}
 
-	if err := a.kafkaProducer.PublishWorkflowStepFailed(ctx, event.WorkflowID, event.Step, event.Error, event.CurrentSubPhase, event.LanguagePreference); err != nil {
+	if err := a.kafkaProducer.PublishWorkflowStepFailed(ctx, event.WorkflowID, event.SessionID, event.Step, event.Phase, event.Error, event.CurrentSubPhase, event.LanguagePreference); err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "failed to publish workflow_step_failed event")
 		return fmt.Errorf("emit workflow_step_failed: %w", err)

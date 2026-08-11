@@ -530,7 +530,7 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
             audio_input = audio_array.astype(np.float32) / 32768.0
 
             # Gate 2 — Silero: require real speech regions + max_prob floor,
-            # then drop short high-RMS spikes (chair / bang) without strong VAD.
+            # weak-signal / noise-spike gates, then re-check speech-slice RMS.
             if cfg.vad_filter and self._vad is not None:
                 gated = apply_silero_speech_gate(
                     vad=self._vad,
@@ -546,6 +546,8 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
                     noise_spike_rms=cfg.noise_spike_rms,
                     noise_spike_max_sec=cfg.noise_spike_max_sec,
                     noise_spike_min_vad_prob=cfg.noise_spike_min_vad_prob,
+                    weak_signal_rms_max=cfg.weak_signal_rms_max,
+                    weak_signal_min_vad_prob=cfg.weak_signal_min_vad_prob,
                 )
                 if gated is None:
                     return ""
@@ -621,6 +623,9 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
             accepted: list[str] = []
             accepted_timing: list[dict[str, Any]] = []
             rejected_dbg: list[str] = []
+            # Partial and final share this acceptance path — no is_final bypass.
+            # Filter RAW segment.text before join/normalize so short finals like
+            # "Hvernig hann hann?" cannot slip after a longer degenerate partial.
             for segment in segment_list:
                 no_speech = getattr(segment, "no_speech_prob", None)
                 avg_logprob = getattr(segment, "avg_logprob", None)

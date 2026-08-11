@@ -51,6 +51,9 @@ const (
 	// MediaReadySignalName is sent when client finalizes media manifest.
 	MediaReadySignalName = "media_ready"
 
+	// OfflineReadySignalName is sent when offline STT write-back finished for all QA audio.
+	OfflineReadySignalName = "stt_offline_ready"
+
 	// CandidateEventSignalName is sent when the candidate joins the room or is ready.
 	CandidateEventSignalName = "candidate_event"
 
@@ -59,6 +62,9 @@ const (
 
 	// CandidateReadyTimeout is how long greeting waits for the candidate to click ready.
 	CandidateReadyTimeout = 5 * time.Minute
+
+	// OfflineSTTTimeout is how long to wait for offline write-back before evaluating with best text.
+	OfflineSTTTimeout = 2 * time.Minute
 
 	// DefaultSessionTimeout is the default maximum duration of an interview session.
 	DefaultSessionTimeout = 30 * time.Minute
@@ -175,6 +181,11 @@ type CommandSignal struct {
 // MediaReadySignal indicates client finalized camera/screen uploads.
 type MediaReadySignal struct {
 	Revision int `json:"revision"`
+}
+
+// OfflineReadySignal indicates offline STT write-back completed for session QA audio.
+type OfflineReadySignal struct {
+	SessionID string `json:"sessionId,omitempty"`
 }
 
 // CandidateEventSignal is sent when the candidate joins the interview room
@@ -305,6 +316,7 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 	answerCh := workflow.GetSignalChannel(ctx, SubmitAnswerSignalName)
 	commandCh := workflow.GetSignalChannel(ctx, CommandSignalName)
 	mediaReadyCh := workflow.GetSignalChannel(ctx, MediaReadySignalName)
+	offlineReadyCh := workflow.GetSignalChannel(ctx, OfflineReadySignalName)
 	candidateEventCh := workflow.GetSignalChannel(ctx, CandidateEventSignalName)
 
 	// Set up session timeout using workflow.NewTimer (integrates directly with selectors).
@@ -323,12 +335,11 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 	// --- PHASE: Greeting ---
 	logger.Info("Entering greeting phase", "sessionId", state.SessionID)
 
-	// Wait until the candidate has joined the interview room (WebSocket session:join).
-	// Without this gate, greeting/TTS can be emitted into the void before the client connects.
-	waitForCandidateEvent(ctx, candidateEventCh, "joined", CandidateJoinedTimeout, logger, state.SessionID)
-
-	var greeting QuestionRecord
-	err := workflow.ExecuteActivity(actCtx, GenerateQuestionActivityName, GenerateQuestionInput{
+	// Prefetch greeting while the candidate unlocks audio / shares screen.
+	// Emit only after "joined" so TTS is not lost before the client is ready.
+	// Previously we waited for joined THEN called the LLM — that left a silent
+	// gap after Start that made candidates wonder what to do next.
+	greetingFuture := workflow.ExecuteActivity(actCtx, GenerateQuestionActivityName, GenerateQuestionInput{
 		SessionID:           state.SessionID,
 		JDID:                state.JDID,
 		CVID:                state.CVID,
@@ -338,7 +349,12 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 		ConversationHistory: state.ConversationHistory,
 		HasCV:               state.HasCV,
 		IsGreeting:          true,
-	}).Get(ctx, &greeting)
+	})
+
+	waitForCandidateEvent(ctx, candidateEventCh, "joined", CandidateJoinedTimeout, logger, state.SessionID)
+
+	var greeting QuestionRecord
+	err := greetingFuture.Get(ctx, &greeting)
 
 	if err != nil {
 		logger.Error("Greeting phase failed", "error", err)
@@ -740,18 +756,22 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 	// Cancel the timer if it hasn't fired yet
 	cancelTimer()
 
-	// If in error state, return error result
+	// If in error state, return FAILED (not a successful complete).
 	if state.CurrentPhase == PhaseError {
 		now := workflow.Now(ctx)
 		state.CompletedAt = &now
+		msg := state.ErrorMessage
+		if msg == "" {
+			msg = "interview workflow aborted"
+		}
 		return &WorkflowResult{
 			SessionID:    state.SessionID,
 			FinalPhase:   PhaseError,
 			Questions:    state.Questions,
 			Evaluations:  state.Evaluations,
-			ErrorMessage: state.ErrorMessage,
+			ErrorMessage: msg,
 			CompletedAt:  now,
-		}, nil
+		}, temporal.NewApplicationError(msg, "InterviewStepFailed")
 	}
 
 	// --- PHASE: Awaiting media ---
@@ -776,6 +796,70 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 			}
 		})
 		selector.Select(ctx)
+	}
+
+	// --- PHASE: Await offline STT write-back (anti-zombie 2m) ---
+	// Live PendingAnswers still hold live STT; refresh from DB before batch eval.
+	logger.Info("Awaiting offline STT write-back", "sessionId", state.SessionID)
+	offlineDone := false
+	checkOpts := workflow.ActivityOptions{
+		StartToCloseTimeout: 15 * time.Second,
+		RetryPolicy:         defaultRetryPolicy(),
+	}
+	checkCtx := workflow.WithActivityOptions(ctx, checkOpts)
+	var offlineStatus OfflineReadyStatus
+	if checkErr := workflow.ExecuteActivity(checkCtx, CheckOfflineReadyActivityName, CheckOfflineReadyInput{
+		SessionID: state.SessionID,
+	}).Get(ctx, &offlineStatus); checkErr != nil {
+		logger.Warn("CheckOfflineReady failed — will wait on signal/timer", "error", checkErr)
+	} else if offlineStatus.Ready {
+		logger.Info("Offline STT already ready", "sessionId", state.SessionID,
+			"withAudio", offlineStatus.WithAudio, "decided", offlineStatus.Decided)
+		offlineDone = true
+	}
+
+	offlineTimeout := workflow.NewTimer(ctx, OfflineSTTTimeout)
+	for !offlineDone {
+		selector := workflow.NewSelector(ctx)
+		selector.AddReceive(offlineReadyCh, func(c workflow.ReceiveChannel, more bool) {
+			var sig OfflineReadySignal
+			c.Receive(ctx, &sig)
+			logger.Info("Offline STT ready signal received", "sessionId", state.SessionID)
+			// Re-verify — early mid-interview signals may be stale.
+			var status OfflineReadyStatus
+			if err := workflow.ExecuteActivity(checkCtx, CheckOfflineReadyActivityName, CheckOfflineReadyInput{
+				SessionID: state.SessionID,
+			}).Get(ctx, &status); err != nil {
+				logger.Warn("CheckOfflineReady after signal failed", "error", err)
+				return
+			}
+			if status.Ready {
+				offlineDone = true
+			} else {
+				logger.Info("Ignoring stale offline ready signal",
+					"withAudio", status.WithAudio, "decided", status.Decided)
+			}
+		})
+		selector.AddFuture(offlineTimeout, func(f workflow.Future) {
+			err := f.Get(ctx, nil)
+			if err == nil {
+				logger.Warn("Offline STT timeout — evaluating with best available text",
+					"sessionId", state.SessionID)
+				offlineDone = true
+			}
+		})
+		selector.Select(ctx)
+	}
+
+	var synced []PendingAnswer
+	if syncErr := workflow.ExecuteActivity(checkCtx, SyncPendingAnswersActivityName, SyncPendingAnswersInput{
+		SessionID: state.SessionID,
+		Pending:   state.PendingAnswers,
+	}).Get(ctx, &synced); syncErr != nil {
+		logger.Warn("SyncPendingAnswers failed — using in-memory live text", "error", syncErr)
+	} else if len(synced) > 0 {
+		state.PendingAnswers = synced
+		logger.Info("Synced pending answers from DB", "count", len(synced))
 	}
 
 	// --- PHASE: Batch evaluation (post-interview) ---
@@ -807,19 +891,7 @@ func InterviewWorkflow(ctx workflow.Context, input WorkflowInput) (*WorkflowResu
 		evalErr := slot.future.Get(ctx, &evaluation)
 		if evalErr != nil {
 			logger.Error("Batch evaluation failed", "error", evalErr, "questionId", slot.pending.QuestionID)
-			result, _ := handleActivityFailure(ctx, evalCtx, state, "evaluation", "EvaluateAnswer", evalErr)
-			state.CurrentPhase = PhaseError
-			state.ErrorMessage = result.ErrorMessage
-			now := workflow.Now(ctx)
-			state.CompletedAt = &now
-			return &WorkflowResult{
-				SessionID:    state.SessionID,
-				FinalPhase:   PhaseError,
-				Questions:    state.Questions,
-				Evaluations:  state.Evaluations,
-				ErrorMessage: state.ErrorMessage,
-				CompletedAt:  now,
-			}, nil
+			return handleActivityFailure(ctx, evalCtx, state, "evaluation", "EvaluateAnswer", evalErr)
 		}
 
 		evaluation.QuestionID = slot.pending.QuestionID
@@ -977,14 +1049,18 @@ func handleActivityFailure(
 		"error", actErr.Error(),
 	)
 
-	return &WorkflowResult{
+	result := &WorkflowResult{
 		SessionID:    state.SessionID,
 		FinalPhase:   PhaseError,
 		Questions:    state.Questions,
 		Evaluations:  state.Evaluations,
 		ErrorMessage: state.ErrorMessage,
 		CompletedAt:  now,
-	}, nil
+	}
+	// Return ApplicationError so Temporal records FAILED (not COMPLETED). That
+	// enables WorkflowIDReusePolicyAllowDuplicateFailedOnly and makes ops
+	// distinguish infra aborts from successful interviews.
+	return result, temporal.NewApplicationError(state.ErrorMessage, "InterviewStepFailed")
 }
 
 // waitForCandidateEvent blocks until the given candidate event type is received

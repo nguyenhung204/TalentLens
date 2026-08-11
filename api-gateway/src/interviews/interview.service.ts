@@ -161,6 +161,7 @@ export class InterviewService {
       'paused',
       'awaiting_media',
       'evaluating',
+      'system_failed',
     ];
     if (blockedStatuses.includes(session.status)) {
       throw new BadRequestException(
@@ -260,6 +261,7 @@ export class InterviewService {
     sessionId: string,
   ): Promise<InterviewSession> {
     const session = await this.assertSessionOwner(userId, sessionId);
+    // system_failed is retryable once AI/infra recovers — not a permanent end.
     if (['forfeited', 'completed'].includes(session.status)) {
       throw new BadRequestException(`Session is ${session.status}`);
     }
@@ -267,7 +269,15 @@ export class InterviewService {
     const result = await this.pool.query(
       `UPDATE interview_sessions
        SET status = 'interviewing',
-           started_at = COALESCE(started_at, NOW())
+           started_at = COALESCE(started_at, NOW()),
+           completed_at = CASE
+             WHEN status = 'system_failed' THEN NULL
+             ELSE completed_at
+           END,
+           last_interrupt_reason = CASE
+             WHEN status = 'system_failed' THEN NULL
+             ELSE last_interrupt_reason
+           END
        WHERE id = $1 AND user_id = $2
        RETURNING *`,
       [sessionId, userId],
@@ -277,6 +287,7 @@ export class InterviewService {
     // Ensure the Temporal workflow exists before the client signals joined/ready.
     // Workflow init at session creation is best-effort and can be missed (gRPC
     // failure, session created before workflow-service was up, etc.).
+    // Also restarts a completed/failed prior run after system_failed (reuse policy).
     try {
       await this.grpcClientService.callInitiateWorkflow({
         sessionId,
@@ -295,6 +306,10 @@ export class InterviewService {
       } else {
         this.logger.error(
           `Failed to ensure workflow for session ${sessionId}: ${message}`,
+        );
+        // Surface infra failure so the client does not enter a dead room.
+        throw new ServiceUnavailableException(
+          'Interview engine is temporarily unavailable. Please try again shortly.',
         );
       }
     }
@@ -345,14 +360,24 @@ export class InterviewService {
   async markAwaitingMedia(userId: string, sessionId: string): Promise<void> {
     await this.assertSessionOwner(userId, sessionId);
     await this.pool.query(
-      `UPDATE interview_sessions SET status = 'awaiting_media' WHERE id = $1`,
+      `UPDATE interview_sessions
+       SET status = 'awaiting_media'
+       WHERE id = $1
+         AND status NOT IN (
+           'system_failed', 'forfeited', 'completed',
+           'evaluating', 'evaluation_failed', 'media_failed'
+         )`,
       [sessionId],
     );
   }
 
   async endSession(userId: string, sessionId: string): Promise<void> {
     const session = await this.assertSessionOwner(userId, sessionId);
-    if (['completed', 'forfeited', 'evaluating'].includes(session.status)) {
+    if (
+      ['completed', 'forfeited', 'evaluating', 'system_failed'].includes(
+        session.status,
+      )
+    ) {
       return;
     }
 

@@ -64,9 +64,13 @@ export class InterviewProctoringService {
       let forfeited = false;
 
       if (
-        ['completed', 'forfeited', 'awaiting_media', 'evaluating'].includes(
-          status,
-        )
+        [
+          'completed',
+          'forfeited',
+          'awaiting_media',
+          'evaluating',
+          'system_failed',
+        ].includes(status)
       ) {
         await client.query('COMMIT');
         return this.buildInterruptResult(session);

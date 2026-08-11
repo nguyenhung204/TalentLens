@@ -320,10 +320,10 @@ func TestGRPCDeadline_EnforcedPerCall(t *testing.T) {
 			if !ok {
 				t.Error("expected deadline to be set on call context")
 			} else {
-				// Deadline should be approximately 30 seconds from now
+				// Deadline should match grpcDeadline (~90s) from now
 				remaining := time.Until(deadline)
-				if remaining > 31*time.Second || remaining < 28*time.Second {
-					t.Errorf("expected ~30s deadline, got remaining: %v", remaining)
+				if remaining > 91*time.Second || remaining < 88*time.Second {
+					t.Errorf("expected ~90s deadline, got remaining: %v", remaining)
 				}
 			}
 			return &pb.QuestionResponse{

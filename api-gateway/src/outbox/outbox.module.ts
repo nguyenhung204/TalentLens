@@ -3,7 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { OutboxService } from './outbox.service';
 import { OutboxRelayWorker } from './outbox-relay.worker';
 import { pgPoolProvider } from './pg.provider';
-import { kafkaProducerProvider } from './kafka.provider';
+import { kafkaProducerProvider, KAFKA_PRODUCER } from './kafka.provider';
 
 @Module({
   imports: [ConfigModule],
@@ -13,6 +13,6 @@ import { kafkaProducerProvider } from './kafka.provider';
     OutboxService,
     OutboxRelayWorker,
   ],
-  exports: [OutboxService],
+  exports: [OutboxService, KAFKA_PRODUCER],
 })
 export class OutboxModule {}

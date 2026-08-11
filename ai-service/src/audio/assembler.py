@@ -17,6 +17,7 @@ import os
 import tempfile
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from minio import Minio
@@ -64,6 +65,11 @@ class AudioAssemblyState:
     completed: bool = False
     minio_path: str | None = None
     cadence: dict[str, Any] | None = None
+    language: str | None = None
+    # Fraction of rail-pinned (clipped) samples in the assembled answer, if measured.
+    clip_ratio: float | None = None
+    # True when clip_ratio crossed the flag threshold (STT is low-confidence).
+    clipped: bool = False
 
 
 @dataclass
@@ -77,6 +83,7 @@ class AudioAssemblyResult:
         duration_ms: Time taken for the assembly process in milliseconds.
         file_size_bytes: Size of the uploaded audio file in bytes.
         kafka_published: True when audio.assembled was published (or no producer).
+        offline_transcript: Best-effort full-utterance offline STT for report write-back.
     """
 
     session_id: str
@@ -85,6 +92,7 @@ class AudioAssemblyResult:
     duration_ms: int
     file_size_bytes: int
     kafka_published: bool = False
+    offline_transcript: str | None = None
 
 
 class AudioAssemblyError(Exception):
@@ -127,6 +135,7 @@ class AudioAssemblerService:
         session_id: str,
         question_id: str,
         user_id: str,
+        language: str | None = None,
     ) -> AudioAssemblyState:
         """Begin a new audio assembly session by creating a temp file.
 
@@ -134,6 +143,7 @@ class AudioAssemblerService:
             session_id: The interview session identifier.
             question_id: The question identifier being answered.
             user_id: The user recording the audio.
+            language: Optional session language hint for offline re-transcribe.
 
         Returns:
             AudioAssemblyState tracking the assembly progress.
@@ -148,6 +158,7 @@ class AudioAssemblerService:
             user_id=user_id,
             temp_file_path=temp_path,
             started_at=time.time(),
+            language=(language or "").strip().lower()[:2] or None,
         )
 
         logger.info(
@@ -264,6 +275,8 @@ class AudioAssemblerService:
         state.completed = True
         state.minio_path = minio_path
 
+        offline_transcript = self._offline_transcribe_best_effort(state)
+
         # Build result
         result = AudioAssemblyResult(
             session_id=state.session_id,
@@ -272,6 +285,7 @@ class AudioAssemblerService:
             duration_ms=duration_ms,
             file_size_bytes=file_size,
             kafka_published=False,
+            offline_transcript=offline_transcript,
         )
 
         # Publish success event — verbal nudge gate depends on this succeeding.
@@ -335,6 +349,13 @@ class AudioAssemblerService:
         }
         if state.cadence:
             payload["cadence"] = state.cadence
+        if result.offline_transcript:
+            payload["offline_transcript"] = result.offline_transcript
+        if state.language:
+            payload["language"] = state.language
+        if state.clip_ratio is not None:
+            payload["clip_ratio"] = state.clip_ratio
+            payload["clipped"] = state.clipped
 
         try:
             self._kafka_producer.publish(
@@ -349,6 +370,93 @@ class AudioAssemblerService:
                 f"session={state.session_id}, error={e}"
             )
             return False
+
+    def _offline_transcribe_best_effort(self, state: AudioAssemblyState) -> str | None:
+        """Re-transcribe assembled WAV for report write-back (best-effort).
+
+        The assembled temp file is headerless raw PCM16; we first run it through
+        the clip guard, which measures clipping, softly reconstructs clipped runs,
+        normalizes headroom, and writes a proper RIFF WAV that the offline ffmpeg
+        path can read. Disabled when ``ASSEMBLE_OFFLINE_STT=0``. Never raises —
+        live assembly must not fail because offline STT is unavailable.
+        """
+        enabled = os.environ.get("ASSEMBLE_OFFLINE_STT", "true").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+        )
+        if not enabled:
+            return None
+        path = state.temp_file_path
+        if not path or not os.path.exists(path):
+            return None
+
+        prepared_path = f"{path}.stt.wav"
+        transcribe_path = path
+        try:
+            from audio.clip_guard import prepare_for_offline
+
+            stats = prepare_for_offline(Path(path), Path(prepared_path))
+            state.clip_ratio = round(stats.clip_fraction, 4)
+            # Only true hard-clipping marks the answer low-confidence. A merely
+            # hot/loud mic that still transcribes fine is logged for diagnostics
+            # but must not degrade the report or nag the candidate.
+            state.clipped = stats.clipped
+            transcribe_path = prepared_path
+            if stats.clipped:
+                logger.warning(
+                    "Clipping detected session=%s question=%s clip_ratio=%.3f "
+                    "peak_dbfs=%.1f rms_dbfs=%.1f — audio was hot; STT low-confidence",
+                    state.session_id,
+                    state.question_id,
+                    stats.clip_fraction,
+                    stats.peak_dbfs,
+                    stats.rms_dbfs,
+                )
+            elif stats.hot:
+                logger.info(
+                    "Hot mic (diagnostic) session=%s question=%s rms_dbfs=%.1f "
+                    "peak_dbfs=%.1f — loud input, not flagged low-confidence",
+                    state.session_id,
+                    state.question_id,
+                    stats.rms_dbfs,
+                    stats.peak_dbfs,
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Clip guard skipped session=%s question=%s: %s",
+                state.session_id,
+                state.question_id,
+                exc,
+            )
+            transcribe_path = path
+
+        try:
+            from audit.word_chapters import transcribe_answer_text_offline
+
+            text = transcribe_answer_text_offline(
+                Path(transcribe_path),
+                language=state.language,
+            )
+            text = (text or "").strip()
+            if text:
+                logger.info(
+                    "Offline assemble transcript session=%s question=%s chars=%d",
+                    state.session_id,
+                    state.question_id,
+                    len(text),
+                )
+            return text or None
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Offline assemble STT skipped session=%s question=%s: %s",
+                state.session_id,
+                state.question_id,
+                exc,
+            )
+            return None
+        finally:
+            self._cleanup_temp_file(prepared_path)
 
     def _publish_failure_event(
         self,

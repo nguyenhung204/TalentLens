@@ -1,8 +1,12 @@
-"""Unit tests for STT infer gates (RMS / Silero / noise-spike)."""
+"""Unit tests for STT infer gates (RMS / Silero / noise-spike / weak-signal)."""
 
 from __future__ import annotations
 
-from audio.transcription.whisper_policy import gate_noise_spike, gate_rms_floor
+from audio.transcription.whisper_policy import (
+    gate_noise_spike,
+    gate_rms_floor,
+    gate_weak_signal,
+)
 
 
 class _Energy:
@@ -18,17 +22,59 @@ def test_gate_rms_floor_skips_quiet_windows() -> None:
         _Energy(200),
         b"\x00\x01" * 100,
         200,
-        infer_min_rms=400,
+        infer_min_rms=1000,
+        duration_sec=1.0,
+        is_final=True,
+    )
+    assert gate_rms_floor(
+        _Energy(800),
+        b"\x00\x40" * 100,
+        200,
+        infer_min_rms=1000,
         duration_sec=1.0,
         is_final=True,
     )
     assert not gate_rms_floor(
-        _Energy(800),
+        _Energy(1500),
         b"\x00\x40" * 100,
         200,
-        infer_min_rms=400,
+        infer_min_rms=1000,
         duration_sec=1.0,
         is_final=True,
+    )
+
+
+def test_gate_weak_signal_skips_mid_rms_middling_vad() -> None:
+    # Prod YouTube-CTA window: RMS~1373 cleared floor=400 + vad≥0.75.
+    assert gate_weak_signal(
+        window_rms=1373,
+        max_vad_prob=0.80,
+        weak_signal_rms_max=1800,
+        weak_signal_min_vad_prob=0.90,
+        duration_sec=1.5,
+        is_final=False,
+    )
+
+
+def test_gate_weak_signal_keeps_mid_rms_with_strong_vad() -> None:
+    assert not gate_weak_signal(
+        window_rms=1373,
+        max_vad_prob=0.94,
+        weak_signal_rms_max=1800,
+        weak_signal_min_vad_prob=0.90,
+        duration_sec=1.5,
+        is_final=True,
+    )
+
+
+def test_gate_weak_signal_ignores_loud_speech() -> None:
+    assert not gate_weak_signal(
+        window_rms=5200,
+        max_vad_prob=0.70,
+        weak_signal_rms_max=1800,
+        weak_signal_min_vad_prob=0.90,
+        duration_sec=2.0,
+        is_final=False,
     )
 
 

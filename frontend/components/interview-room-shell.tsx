@@ -28,7 +28,8 @@ type RoomGate =
   | 'active'
   | 'paused'
   | 'forfeited'
-  | 'completed';
+  | 'completed'
+  | 'system_failed';
 
 export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const router = useRouter();
@@ -57,10 +58,34 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
       ? transcriptHistory[transcriptHistory.length - 1].text
       : undefined;
 
+  const recordingOriginRef = useRef<number | null>(null);
+  const pausedAccumRef = useRef(0);
+  const pauseStartedRef = useRef<number | null>(null);
+
+  const getRecordingElapsedMs = useCallback((): number | null => {
+    if (recordingOriginRef.current == null) return null;
+    if (pauseStartedRef.current != null) {
+      // Frozen during proctor pause — MediaRecorder is not advancing.
+      return Math.max(
+        0,
+        pauseStartedRef.current -
+          recordingOriginRef.current -
+          pausedAccumRef.current,
+      );
+    }
+    return Math.max(
+      0,
+      performance.now() -
+        recordingOriginRef.current -
+        pausedAccumRef.current,
+    );
+  }, []);
+
   const {
     isPlaying,
     isRecording: micRecording,
     audioLevel,
+    isClipping,
     audioInputs,
     selectedDeviceId,
     setAudioInputDevice,
@@ -72,7 +97,27 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     sendReady,
     sendJoined,
     unlockAudio,
-  } = useInterviewSession({ sessionId, autoStartMic: roomGate === 'active' });
+    syncRecordingClock,
+  } = useInterviewSession({
+    sessionId,
+    autoStartMic: roomGate === 'active',
+    getRecordingElapsedMs,
+  });
+
+  const pushRecordingClock = useCallback(() => {
+    const elapsed = getRecordingElapsedMs();
+    if (elapsed == null) return;
+    syncRecordingClock(elapsed);
+  }, [getRecordingElapsedMs, syncRecordingClock]);
+
+  // Keep gateway extrapolation fresh so provisional tts_start_ms stays close
+  // even before the audible playhead correction lands.
+  useEffect(() => {
+    if (roomGate !== 'active') return;
+    pushRecordingClock();
+    const id = window.setInterval(pushRecordingClock, 5_000);
+    return () => window.clearInterval(id);
+  }, [roomGate, pushRecordingClock]);
 
   const handleMicChange = useCallback(
     (deviceId: string) => {
@@ -83,6 +128,18 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     },
     [setAudioInputDevice, t],
   );
+
+  // Warn (throttled) when the mic is clipping — a hot input distorts the audio
+  // and makes STT hallucinate. The limiter tames the encoder, but hardware
+  // clipping can only be fixed by the candidate lowering the mic gain.
+  const lastClipWarnRef = useRef(0);
+  useEffect(() => {
+    if (!isClipping || roomGate !== 'active') return;
+    const now = Date.now();
+    if (now - lastClipWarnRef.current < 15000) return;
+    lastClipWarnRef.current = now;
+    showToast(t('mic.clipping'), 'error', 6000);
+  }, [isClipping, roomGate, t]);
 
   const isTTSPlaying = useInterviewSessionStore((s) => s.isTTSPlaying);
   const isProcessing = useInterviewSessionStore((s) => s.isProcessing);
@@ -142,7 +199,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     [stopAllAudio],
   );
 
-  const { resetGuard } = useProctorGuard({
+  const { resetGuard, armFullscreenGrace } = useProctorGuard({
     sessionId,
     questionIndex: currentQuestionIndex,
     enabled: roomGate === 'active',
@@ -150,6 +207,9 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     cameraStream,
     onInterrupt: handleInterrupt,
     onStopMedia: () => {
+      if (pauseStartedRef.current == null) {
+        pauseStartedRef.current = performance.now();
+      }
       void stopMedia();
       stopAllAudio();
       // Optimistic pause: flip gate immediately so autoStartMic stops and the
@@ -166,15 +226,18 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     locale: locale === 'vi' ? 'vi' : 'en',
   });
 
+  const awaitingGreeting =
+    (roomGate === 'active' || roomGate === 'starting') && !currentQuestion;
+
   const turnPhase = deriveTurnPhase({
     active: roomGate === 'active',
     ttsPlaying: isPlaying,
-    processing: isProcessing,
+    processing: isProcessing || awaitingGreeting,
     recording: micRecording,
     greeting: isGreeting,
   });
   const aiState =
-    turnPhase === 'idle' && roomGate === 'starting'
+    turnPhase === 'idle' && (roomGate === 'starting' || awaitingGreeting)
       ? 'processing'
       : orbStateForPhase(turnPhase);
 
@@ -199,12 +262,51 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     unlockAudio();
     setRoomGate('starting');
     try {
-      await apiFetch(`/interviews/sessions/${sessionId}/start`, { method: 'POST' });
+      const startRes = await apiFetch(`/interviews/sessions/${sessionId}/start`, {
+        method: 'POST',
+      });
+      if (!startRes.ok) {
+        const body = (await startRes.json().catch(() => null)) as {
+          message?: string;
+        } | null;
+        const msg = body?.message ?? '';
+        // Infra still down — show retry overlay (do not treat as completed).
+        if (
+          startRes.status === 503 ||
+          /unavailable|temporarily/i.test(msg)
+        ) {
+          setRoomGate('system_failed');
+          useInterviewSessionStore.getState().failSession('system');
+          showToast(t('interview.systemFailedDetail'), 'error');
+          return;
+        }
+        if (
+          startRes.status === 400 &&
+          /forfeited|completed/i.test(msg)
+        ) {
+          showToast(msg, 'error');
+          setRoomGate('idle');
+          gateStartedRef.current = false;
+          return;
+        }
+        throw new Error(msg || 'Could not start interview');
+      }
       // Screen share first (user request), then fullscreen. If the browser
       // drops fullscreen after the share prompt, block until they re-enter —
       // and do NOT signal joined / start TTS until then.
       await startMedia();
+      if (recordingOriginRef.current == null) {
+        recordingOriginRef.current = performance.now();
+        pausedAccumRef.current = 0;
+        pauseStartedRef.current = null;
+      } else if (pauseStartedRef.current != null) {
+        pausedAccumRef.current += performance.now() - pauseStartedRef.current;
+        pauseStartedRef.current = null;
+      }
+      pushRecordingClock();
+      armFullscreenGrace();
       await enterFullscreen();
+      armFullscreenGrace();
       if (!document.fullscreenElement) {
         setNeedsFullscreen(true);
         setRoomGate('awaiting_fullscreen');
@@ -225,7 +327,15 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
         'error',
       );
     }
-  }, [sessionId, startMedia, unlockAudio, beginInterviewAfterMedia, t]);
+  }, [
+    sessionId,
+    startMedia,
+    unlockAudio,
+    beginInterviewAfterMedia,
+    armFullscreenGrace,
+    pushRecordingClock,
+    t,
+  ]);
 
   const handleReady = useCallback(() => {
     if (readySent) return;
@@ -241,6 +351,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const handleEnterFullscreen = useCallback(async () => {
     const ok = await enterFullscreen();
     if (!ok || !document.fullscreenElement) return;
+    armFullscreenGrace();
     if (roomGate === 'awaiting_fullscreen') {
       try {
         await beginInterviewAfterMedia();
@@ -253,7 +364,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
       return;
     }
     setNeedsFullscreen(false);
-  }, [roomGate, beginInterviewAfterMedia, t]);
+  }, [roomGate, beginInterviewAfterMedia, armFullscreenGrace, t]);
 
   const handleResume = useCallback(async () => {
     setResumeBusy(true);
@@ -270,7 +381,18 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
       // prompts — so a failed fullscreen request cannot leave audio latched.
       resumeIncomingAudio();
       await startMedia();
+      if (recordingOriginRef.current == null) {
+        recordingOriginRef.current = performance.now();
+        pausedAccumRef.current = 0;
+        pauseStartedRef.current = null;
+      } else if (pauseStartedRef.current != null) {
+        pausedAccumRef.current += performance.now() - pauseStartedRef.current;
+        pauseStartedRef.current = null;
+      }
+      pushRecordingClock();
+      armFullscreenGrace();
       await enterFullscreen();
+      armFullscreenGrace();
       if (!document.fullscreenElement) {
         setNeedsFullscreen(true);
         setRoomGate('awaiting_fullscreen');
@@ -285,7 +407,16 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     } finally {
       setResumeBusy(false);
     }
-  }, [sessionId, resetGuard, startMedia, startMic, resumeIncomingAudio, t]);
+  }, [
+    sessionId,
+    resetGuard,
+    startMedia,
+    startMic,
+    resumeIncomingAudio,
+    armFullscreenGrace,
+    pushRecordingClock,
+    t,
+  ]);
 
   const handleEndInterview = useCallback(async () => {
     const confirmed = window.confirm(t('room.leaveEarlyConfirm'));
@@ -311,6 +442,16 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
       })();
     }
   }, [phase, roomGate, stopMedia, stopMic, finalizeManifest, router, sessionId]);
+
+  useEffect(() => {
+    if (phase === 'failed') {
+      void (async () => {
+        await stopMedia();
+        await stopMic();
+        setRoomGate('system_failed');
+      })();
+    }
+  }, [phase, stopMedia, stopMic]);
 
   // Callback ref: the <video> element only mounts once roomGate becomes
   // 'active', which happens after cameraStream is set — so a plain useEffect
@@ -487,6 +628,29 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
           onExit={() => router.push('/')}
           busy={resumeBusy}
         />
+      )}
+
+      {roomGate === 'system_failed' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/95 backdrop-blur-sm">
+          <div className="mx-4 max-w-md rounded-lg border border-border bg-surface p-8 text-center shadow-lg">
+            <h2 className="text-lg font-semibold text-foreground">
+              {t('interview.systemFailedTitle')}
+            </h2>
+            <p className="mt-2 text-sm text-muted">
+              {t('interview.systemFailedDetail')}
+            </p>
+            <p className="mt-3 text-xs text-muted">
+              {t('interview.systemFailedHint')}
+            </p>
+            <button
+              type="button"
+              onClick={() => router.push('/')}
+              className="mt-6 w-full rounded-md border border-border bg-surface px-4 py-2.5 text-sm font-medium text-foreground hover:bg-foreground/5"
+            >
+              {t('interview.exitButton')}
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );

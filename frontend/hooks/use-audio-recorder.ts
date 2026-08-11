@@ -43,6 +43,8 @@ interface UseAudioRecorderReturn {
   isRecording: boolean;
   permissionDenied: boolean;
   audioLevel: number;
+  /** True while the mic input is clipping (too hot) — driven by the noise gate. */
+  isClipping: boolean;
   audioInputs: AudioInputDevice[];
   selectedDeviceId: string | null;
 }
@@ -71,6 +73,7 @@ export function useAudioRecorder({
   const [isRecording, setIsRecording] = useState(false);
   const [permissionDenied, setPermissionDenied] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0);
+  const [isClipping, setIsClipping] = useState(false);
   const [audioInputs, setAudioInputs] = useState<AudioInputDevice[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(
     () => readPreferredAudioInputId(),
@@ -114,6 +117,7 @@ export function useAudioRecorder({
       animationFrameRef.current = null;
     }
     setAudioLevel(0);
+    setIsClipping(false);
   }, []);
 
   const startLevelLoop = useCallback(() => {
@@ -122,6 +126,7 @@ export function useAudioRecorder({
       const gate = gateRef.current;
       if (!gate) return;
       setAudioLevel(gate.getLevel());
+      setIsClipping(gate.getClipping());
       animationFrameRef.current = requestAnimationFrame(tick);
     };
     animationFrameRef.current = requestAnimationFrame(tick);
@@ -352,6 +357,7 @@ export function useAudioRecorder({
     isRecording,
     permissionDenied,
     audioLevel,
+    isClipping,
     audioInputs,
     selectedDeviceId,
   };

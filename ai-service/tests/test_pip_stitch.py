@@ -44,13 +44,27 @@ def test_build_pip_audio_filter_amix_gotchas():
     filt = build_pip_audio_filter(
         mic_stream="[1:a]",
         tts_inputs=[(2, 2500), (3, 15000)],
+        video_duration_ms=60_000,
     )
     assert "adelay=2500:all=1" in filt
     assert "adelay=15000:all=1" in filt
+    assert "atrim=0:60.000" in filt
     assert "normalize=0" in filt
     assert "alimiter=limit=0.95" in filt
     assert "amix=inputs=3" in filt
+    assert "duration=first" in filt
     assert "[aout]" in filt
+
+
+def test_build_pip_audio_filter_drops_tts_past_eof():
+    filt = build_pip_audio_filter(
+        mic_stream="[1:a]",
+        tts_inputs=[(2, 2500), (3, 90_000)],
+        video_duration_ms=60_000,
+    )
+    assert "adelay=2500:all=1" in filt
+    assert "adelay=90000" not in filt
+    assert "amix=inputs=2" in filt
 
 
 def test_build_pip_audio_filter_mic_only():

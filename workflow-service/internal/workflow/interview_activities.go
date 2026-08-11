@@ -466,6 +466,96 @@ func (a *InterviewActivities) GenerateSessionSummary(ctx context.Context, input 
 	}, nil
 }
 
+// CheckOfflineReady reports whether every interview_qa row with audio has an
+// offline transcript decision (write-back, live_kept, or offline_failed).
+func (a *InterviewActivities) CheckOfflineReady(ctx context.Context, input CheckOfflineReadyInput) (*OfflineReadyStatus, error) {
+	if input.SessionID == "" {
+		return &OfflineReadyStatus{Ready: true}, nil
+	}
+	db, err := getHydrateDB()
+	if err != nil {
+		return nil, fmt.Errorf("CheckOfflineReady db: %w", err)
+	}
+	var withAudio, decided int
+	err = db.QueryRowContext(ctx, `
+		SELECT
+		  COUNT(*) FILTER (
+		    WHERE NULLIF(BTRIM(answer_audio_path), '') IS NOT NULL
+		  ),
+		  COUNT(*) FILTER (
+		    WHERE NULLIF(BTRIM(answer_audio_path), '') IS NOT NULL
+		      AND COALESCE(feedback->>'transcript_source', '') <> ''
+		  )
+		FROM interview_qa
+		WHERE session_id = $1
+	`, input.SessionID).Scan(&withAudio, &decided)
+	if err != nil {
+		return nil, fmt.Errorf("CheckOfflineReady query: %w", err)
+	}
+	ready := withAudio == 0 || decided >= withAudio
+	return &OfflineReadyStatus{
+		Ready:     ready,
+		WithAudio: withAudio,
+		Decided:   decided,
+	}, nil
+}
+
+// SyncPendingAnswers refreshes pending answer text from interview_qa so batch
+// EvaluateAnswer uses offline write-back when available.
+func (a *InterviewActivities) SyncPendingAnswers(ctx context.Context, input SyncPendingAnswersInput) ([]PendingAnswer, error) {
+	if len(input.Pending) == 0 {
+		return input.Pending, nil
+	}
+	db, err := getHydrateDB()
+	if err != nil {
+		return nil, fmt.Errorf("SyncPendingAnswers db: %w", err)
+	}
+	rows, err := db.QueryContext(ctx, `
+		SELECT question_index, COALESCE(answer_text, ''), COALESCE(answer_audio_path, '')
+		FROM interview_qa
+		WHERE session_id = $1
+	`, input.SessionID)
+	if err != nil {
+		return nil, fmt.Errorf("SyncPendingAnswers query: %w", err)
+	}
+	defer rows.Close()
+
+	byIndex := map[int]struct {
+		text string
+		path string
+	}{}
+	for rows.Next() {
+		var qi int
+		var text, path string
+		if scanErr := rows.Scan(&qi, &text, &path); scanErr != nil {
+			return nil, scanErr
+		}
+		byIndex[qi] = struct {
+			text string
+			path string
+		}{text: text, path: path}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	out := make([]PendingAnswer, len(input.Pending))
+	copy(out, input.Pending)
+	for i := range out {
+		row, ok := byIndex[out[i].QuestionIndex]
+		if !ok {
+			continue
+		}
+		if strings.TrimSpace(row.text) != "" {
+			out[i].AnswerText = row.text
+		}
+		if strings.TrimSpace(row.path) != "" {
+			out[i].AnswerAudioPath = row.path
+		}
+	}
+	return out, nil
+}
+
 // buildBilingualMetadata constructs gRPC metadata headers for bilingual interview
 // flow fields. These headers are extracted by the AI Service's gRPC servicer to
 // determine language preference, interview phase, CV presence, and conversation context.

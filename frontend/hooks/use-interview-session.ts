@@ -60,6 +60,8 @@ export const SILENCE_TIMEOUT_MS = NO_SPEECH_SILENCE_MS;
 interface UseInterviewSessionOptions {
   sessionId: string;
   autoStartMic?: boolean;
+  /** Recording timeline SoT from the room (excludes proctor pauses). */
+  getRecordingElapsedMs?: () => number | null;
 }
 
 interface UseInterviewSessionReturn {
@@ -72,12 +74,14 @@ interface UseInterviewSessionReturn {
   isRecording: boolean;
   permissionDenied: boolean;
   audioLevel: number;
+  isClipping: boolean;
   audioInputs: AudioInputDevice[];
   selectedDeviceId: string | null;
   isPlaying: boolean;
   sendReady: () => void;
   sendJoined: () => void;
   unlockAudio: () => void;
+  syncRecordingClock: (elapsedMs: number) => void;
 }
 
 /**
@@ -87,6 +91,7 @@ interface UseInterviewSessionReturn {
 export function useInterviewSession({
   sessionId,
   autoStartMic = false,
+  getRecordingElapsedMs,
 }: UseInterviewSessionOptions): UseInterviewSessionReturn {
   // V2 is the only implementation; flag documents the modular path and preserves API.
   void INTERVIEW_HOOK_V2;
@@ -94,6 +99,7 @@ export function useInterviewSession({
   const addQuestion = useInterviewSessionStore((s) => s.addQuestion);
   const setPartialTranscript = useInterviewSessionStore((s) => s.setPartialTranscript);
   const completeSession = useInterviewSessionStore((s) => s.completeSession);
+  const failSession = useInterviewSessionStore((s) => s.failSession);
   const setConcluding = useInterviewSessionStore((s) => s.setConcluding);
 
   const { emit: socketEmit, on: socketOn, off: socketOff } = useSocket({
@@ -134,12 +140,33 @@ export function useInterviewSession({
     isRecording,
     permissionDenied,
     audioLevel,
+    isClipping,
     audioInputs,
     selectedDeviceId,
   } = useAudioRecorder({ onChunk, onDeviceLost });
 
+  const getRecordingElapsedMsRef = useRef(getRecordingElapsedMs);
+  getRecordingElapsedMsRef.current = getRecordingElapsedMs;
+
+  const reportTtsPlayhead = useCallback(
+    (info: { delayMs: number }) => {
+      const questionId =
+        useInterviewSessionStore.getState().currentQuestion?.questionId ?? '';
+      if (!questionId) return;
+      const base = getRecordingElapsedMsRef.current?.() ?? null;
+      if (base == null || !Number.isFinite(base)) return;
+      const elapsedMs = Math.max(0, Math.floor(base + info.delayMs));
+      socketEmit('media:tts_playhead', {
+        sessionId,
+        questionId,
+        elapsedMs,
+      });
+    },
+    [socketEmit, sessionId],
+  );
+
   const { enqueueChunk, isPlaying, unlockAudio, stopPlayback, suspendPlayback, resumePlayback } =
-    useTTSPlayer();
+    useTTSPlayer({ onFirstAudible: reportTtsPlayhead });
   const isTTSPlaying = useInterviewSessionStore((s) => s.isTTSPlaying);
   const isProcessing = useInterviewSessionStore((s) => s.isProcessing);
 
@@ -339,6 +366,29 @@ export function useInterviewSession({
       };
       addQuestion(next);
 
+      // A closing turn is a goodbye, not a question. Never open a listening
+      // window or advance the counter for it — mirror the concluding handshake
+      // so a replayed/late closing does not strand the candidate in
+      // "Question N / Answer out loud".
+      if (data.topic === 'closing') {
+        isConcludingRef.current = true;
+        setConcluding(true);
+        proctorPausedRef.current = true;
+        suppressTtsRef.current = false;
+        noAnswerSentForTurnRef.current = null;
+        lastFinalAtRef.current = null;
+        listenStartedAtRef.current = null;
+        resetAnswerBuffers();
+        setPartialTranscript('');
+        clearListenTimers();
+        clearPendingCommit();
+        stopRecording();
+        endProcessing();
+        stopPlayback();
+        resumePlayback();
+        return;
+      }
+
       const soft =
         data.topic === 'greeting' ||
         data.topic === 'encourage' ||
@@ -416,13 +466,26 @@ export function useInterviewSession({
       resumePlayback();
     };
 
-    const handleSessionTerminated = (_payload: unknown) => {
+    const handleSessionTerminated = (payload: unknown) => {
       isConcludingRef.current = false;
       setConcluding(false);
       clearListenTimers();
       clearPendingCommit();
       endProcessing();
-      completeSession();
+      const reason =
+        payload &&
+        typeof payload === 'object' &&
+        'reason' in payload &&
+        typeof (payload as { reason: unknown }).reason === 'string'
+          ? (payload as { reason: string }).reason
+          : 'system';
+      // Closing handshake / timeout after a real interview → success path.
+      // Infrastructure abort (AI down, workflow error) → failed, not complete.
+      if (reason === 'handshake' || reason === 'timeout') {
+        completeSession();
+        return;
+      }
+      failSession('system');
     };
 
     const handlePartialTranscript = (payload: unknown) => {
@@ -588,6 +651,7 @@ export function useInterviewSession({
     suspendPlayback,
     resumePlayback,
     completeSession,
+    failSession,
     setConcluding,
     stopRecording,
     clearProcessingSafetyTimer,
@@ -624,6 +688,16 @@ export function useInterviewSession({
     resumePlayback();
   }, [resumePlayback]);
 
+  const syncRecordingClock = useCallback(
+    (elapsedMs: number) => {
+      socketEmit('media:recording_clock', {
+        sessionId,
+        elapsedMs: Math.max(0, Math.floor(elapsedMs)),
+      });
+    },
+    [socketEmit, sessionId],
+  );
+
   return {
     startRecording,
     stopRecording,
@@ -631,9 +705,11 @@ export function useInterviewSession({
     pauseIncomingAudio,
     resumeIncomingAudio,
     setAudioInputDevice,
+    syncRecordingClock,
     isRecording,
     permissionDenied,
     audioLevel,
+    isClipping,
     audioInputs,
     selectedDeviceId,
     isPlaying,

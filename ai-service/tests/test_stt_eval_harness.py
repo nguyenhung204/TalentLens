@@ -81,18 +81,17 @@ def test_build_initial_prompt_static_plus_hotwords() -> None:
     prompt = build_initial_prompt(
         "en", ["Docker", "Kubernetes", "React", "Nodejs", "CQRS", "EXTRA"]
     )
-    # No echo-prone sentence stem — Keywords only (role compounds + JD).
+    # No echo-prone sentence stem / role titles / HR phrases — Keywords = session JD only.
     assert "IT interview" not in prompt
     assert "Professional IT interview" not in prompt
     assert "Technical terms" not in prompt
     assert prompt.startswith("Keywords:")
-    assert "backend developer" in prompt
-    assert "frontend developer" in prompt
+    assert "backend developer" not in prompt
+    assert "software engineer" not in prompt
+    assert "teamwork" not in prompt
     assert "Docker" in prompt
     assert "Kubernetes" in prompt
-    empty_jd = build_initial_prompt("en", [])
-    assert empty_jd.startswith("Keywords:")
-    assert "backend developer" in empty_jd
+    assert build_initial_prompt("en", []) == ""
     assert "Tell me about" not in prompt
     assert "candidate is answering" not in prompt.lower()
 

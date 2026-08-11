@@ -103,6 +103,38 @@ def gate_noise_spike(
     return False
 
 
+def gate_weak_signal(
+    *,
+    window_rms: float,
+    max_vad_prob: float,
+    weak_signal_rms_max: float,
+    weak_signal_min_vad_prob: float,
+    duration_sec: float,
+    is_final: bool,
+) -> bool:
+    """Return True to skip mid-RMS ambient without strong Silero confidence.
+
+    Hard RMS floor alone misses YouTube-CTA / hiss windows at ~1300–1800 RMS
+    that still clear infer_min_vad_prob=0.75. Require high VAD for weak energy.
+    """
+    if (
+        window_rms < weak_signal_rms_max
+        and max_vad_prob < weak_signal_min_vad_prob
+    ):
+        logger.info(
+            "Infer skip: weak signal RMS=%.0f<%.0f vad=%.3f<%.2f "
+            "(%.1fs is_final=%s)",
+            window_rms,
+            weak_signal_rms_max,
+            max_vad_prob,
+            weak_signal_min_vad_prob,
+            duration_sec,
+            is_final,
+        )
+        return True
+    return False
+
+
 def apply_silero_speech_gate(
     *,
     vad: _VadLike,
@@ -118,6 +150,8 @@ def apply_silero_speech_gate(
     noise_spike_rms: float = 2000.0,
     noise_spike_max_sec: float = 1.2,
     noise_spike_min_vad_prob: float = 0.85,
+    weak_signal_rms_max: float = 1800.0,
+    weak_signal_min_vad_prob: float = 0.90,
 ) -> Any | None:
     """Trim with Silero and re-check RMS. Returns audio float32 or None to skip."""
     vad.reset_state()
@@ -135,7 +169,7 @@ def apply_silero_speech_gate(
             is_final,
         )
         return None
-    rms_for_spike = (
+    rms_for_gate = (
         float(window_rms)
         if window_rms is not None
         else float(energy.rms(
@@ -144,8 +178,17 @@ def apply_silero_speech_gate(
             .tobytes()
         ))
     )
+    if gate_weak_signal(
+        window_rms=rms_for_gate,
+        max_vad_prob=max_prob,
+        weak_signal_rms_max=weak_signal_rms_max,
+        weak_signal_min_vad_prob=weak_signal_min_vad_prob,
+        duration_sec=duration_sec,
+        is_final=is_final,
+    ):
+        return None
     if gate_noise_spike(
-        window_rms=rms_for_spike,
+        window_rms=rms_for_gate,
         duration_sec=duration_sec,
         max_vad_prob=max_prob,
         noise_spike_rms=noise_spike_rms,

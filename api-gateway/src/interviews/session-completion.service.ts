@@ -110,6 +110,59 @@ export class SessionCompletionService {
       client.release();
     }
   }
+
+  /**
+   * Mark a session as system_failed when the Temporal workflow aborts
+   * (e.g. AI service unavailable). Does NOT mark invite/candidate COMPLETED —
+   * the candidate should be able to retry; HR must see a failed attempt, not a
+   * successful interview.
+   *
+   * Idempotent: terminal success statuses are left untouched.
+   */
+  async markSystemFailed(
+    sessionId: string,
+    detail: { step?: string; phase?: string; error?: string },
+  ): Promise<{ userId: string; updated: boolean } | null> {
+    const reason = [
+      detail.phase && `phase=${detail.phase}`,
+      detail.step && `step=${detail.step}`,
+      detail.error,
+    ]
+      .filter(Boolean)
+      .join('; ')
+      .slice(0, 500);
+
+    const result = await this.pool.query(
+      `UPDATE interview_sessions
+       SET status = 'system_failed',
+           completed_at = COALESCE(completed_at, NOW()),
+           last_interrupt_reason = COALESCE($2, last_interrupt_reason)
+       WHERE id = $1
+         AND status NOT IN (
+           'completed', 'forfeited', 'system_failed',
+           'awaiting_media', 'evaluating', 'evaluation_failed'
+         )
+       RETURNING user_id`,
+      [sessionId, reason || null],
+    );
+
+    if (result.rowCount && result.rowCount > 0) {
+      return { userId: result.rows[0].user_id as string, updated: true };
+    }
+
+    // Already terminal — still return userId so WS can notify reconnecting clients.
+    const existing = await this.pool.query(
+      `SELECT user_id, status FROM interview_sessions WHERE id = $1`,
+      [sessionId],
+    );
+    if (existing.rows.length === 0) {
+      return null;
+    }
+    return {
+      userId: existing.rows[0].user_id as string,
+      updated: existing.rows[0].status === 'system_failed',
+    };
+  }
 }
 
 const EXPECTED_FIT_VALUES = new Set([

@@ -66,6 +66,11 @@ func (s *WorkflowServicer) InitiateWorkflow(ctx context.Context, req *pb.Workflo
 		client.StartWorkflowOptions{
 			ID:        workflowID,
 			TaskQueue: worker.InterviewTaskQueue,
+			// system_failed interviews complete the prior run (or fail it). Allow
+			// a new run on the same interview-{sessionId} so candidates can retry
+			// after infrastructure recovers. API gateway still blocks completed/
+			// forfeited sessions from calling InitiateWorkflow.
+			WorkflowIDReusePolicy: enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
 		},
 		bgworkflow.InterviewWorkflow,
 		bgworkflow.WorkflowInput{

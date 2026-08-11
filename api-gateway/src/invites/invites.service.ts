@@ -199,6 +199,23 @@ export class InvitesService {
       ]);
 
       let sessionId = invite.session_id as string | null;
+      let createdNewSession = false;
+
+      // Prior attempt aborted by infrastructure (AI down, etc.) — issue a fresh
+      // session so the candidate can retry. Do not reuse system_failed rows.
+      if (sessionId) {
+        const prior = await client.query(
+          `SELECT status FROM interview_sessions WHERE id = $1`,
+          [sessionId],
+        );
+        if (prior.rows[0]?.status === 'system_failed') {
+          this.logger.warn(
+            `Invite ${invite.id} linked to system_failed session ${sessionId}; creating a new session for retry`,
+          );
+          sessionId = null;
+        }
+      }
+
       if (!sessionId) {
         const session = await client.query(
           `INSERT INTO interview_sessions
@@ -216,6 +233,7 @@ export class InvitesService {
           ],
         );
         sessionId = session.rows[0].id;
+        createdNewSession = true;
         await this.outbox.publishEvent(client, {
           aggregateType: 'session',
           aggregateId: sessionId!,
@@ -248,7 +266,7 @@ export class InvitesService {
       await client.query('COMMIT');
 
       // Start Temporal workflow only when a brand-new session was created
-      if (!invite.session_id && sessionId) {
+      if (createdNewSession && sessionId) {
         try {
           await this.grpcClientService.callInitiateWorkflow({
             sessionId,
@@ -282,7 +300,8 @@ export class InvitesService {
       return {
         access_token: accessToken,
         session_id: sessionId,
-        resume: !!invite.session_id,
+        // resume=true only when reusing an in-progress attempt, not a fresh retry
+        resume: !!invite.session_id && !createdNewSession,
         // Interview language chosen by HR — drives the candidate-facing UI copy.
         language: (invite.language_preference as string) || 'en',
       };

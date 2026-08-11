@@ -13,6 +13,12 @@ const (
 	// GenerateSessionSummaryActivityName is the activity that calls AI Service to generate a session summary.
 	GenerateSessionSummaryActivityName = "GenerateSessionSummary"
 
+	// CheckOfflineReadyActivityName reports whether offline STT write-back finished for session QA.
+	CheckOfflineReadyActivityName = "CheckOfflineReady"
+
+	// SyncPendingAnswersActivityName refreshes pending answer text from interview_qa (offline write-back).
+	SyncPendingAnswersActivityName = "SyncPendingAnswers"
+
 	// EmitWorkflowStepFailedActivityName is the activity that publishes a workflow_step_failed event to Kafka.
 	EmitWorkflowStepFailedActivityName = "EmitWorkflowStepFailed"
 
@@ -101,6 +107,24 @@ type GenerateSessionSummaryInput struct {
 	Evaluations        []EvaluationRecord `json:"evaluations"`
 	Questions          []QuestionRecord   `json:"questions"`
 	LanguagePreference string             `json:"languagePreference"` // "en" or "vi"
+}
+
+// CheckOfflineReadyInput is the input for CheckOfflineReady.
+type CheckOfflineReadyInput struct {
+	SessionID string `json:"sessionId"`
+}
+
+// OfflineReadyStatus reports whether every QA with audio has an offline decision.
+type OfflineReadyStatus struct {
+	Ready     bool `json:"ready"`
+	WithAudio int  `json:"withAudio"`
+	Decided   int  `json:"decided"`
+}
+
+// SyncPendingAnswersInput refreshes pending answer text from Postgres.
+type SyncPendingAnswersInput struct {
+	SessionID string          `json:"sessionId"`
+	Pending   []PendingAnswer `json:"pending"`
 }
 
 // EmitSessionCompletedInput is the input for the EmitSessionCompleted activity.

@@ -68,7 +68,9 @@ type SessionCompletedPayload struct {
 // WorkflowStepFailedPayload is the payload for workflow.step_failed events.
 type WorkflowStepFailedPayload struct {
 	WorkflowID         string `json:"workflowId"`
+	SessionID          string `json:"sessionId"`
 	Step               string `json:"step"`
+	Phase              string `json:"phase,omitempty"`
 	Error              string `json:"error"`
 	CurrentSubPhase    string `json:"currentSubPhase,omitempty"`
 	LanguagePreference string `json:"languagePreference,omitempty"`
@@ -281,13 +283,14 @@ func (p *Producer) PublishEvaluationCompleted(ctx context.Context, payload Evalu
 // PublishWorkflowStepFailed publishes a workflow.step_failed event
 // an activity exceeds all retry attempts.
 // Trace context is propagated in Kafka message headers.
-func (p *Producer) PublishWorkflowStepFailed(ctx context.Context, workflowID string, step string, errMsg string, currentSubPhase string, languagePreference string) error {
+func (p *Producer) PublishWorkflowStepFailed(ctx context.Context, workflowID string, sessionID string, step string, phase string, errMsg string, currentSubPhase string, languagePreference string) error {
 	ctx, span := tracing.Tracer().Start(ctx, "kafka.publish.workflow_step_failed",
 		trace.WithSpanKind(trace.SpanKindProducer),
 		trace.WithAttributes(
 			attribute.String("messaging.system", "kafka"),
 			attribute.String("messaging.destination.name", TopicWorkflowStepFailed),
 			attribute.String("workflow.id", workflowID),
+			attribute.String("session.id", sessionID),
 			attribute.String("workflow.step", step),
 		),
 	)
@@ -295,10 +298,18 @@ func (p *Producer) PublishWorkflowStepFailed(ctx context.Context, workflowID str
 
 	payload := WorkflowStepFailedPayload{
 		WorkflowID:         workflowID,
+		SessionID:          sessionID,
 		Step:               step,
+		Phase:              phase,
 		Error:              errMsg,
 		CurrentSubPhase:    currentSubPhase,
 		LanguagePreference: languagePreference,
+	}
+
+	// Prefer sessionId as the Kafka key so consumers can partition/dedupe by session.
+	key := sessionID
+	if key == "" {
+		key = workflowID
 	}
 
 	event := DomainEvent{
@@ -309,14 +320,14 @@ func (p *Producer) PublishWorkflowStepFailed(ctx context.Context, workflowID str
 		Payload:   payload,
 	}
 
-	if err := p.publishEvent(ctx, span, TopicWorkflowStepFailed, workflowID, event); err != nil {
+	if err := p.publishEvent(ctx, span, TopicWorkflowStepFailed, key, event); err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "failed to publish workflow.step_failed event")
 		return fmt.Errorf("publish workflow.step_failed: %w", err)
 	}
 
 	span.SetStatus(codes.Ok, "")
-	log.Printf("[KafkaProducer] Published workflow.step_failed event: workflowId=%s, step=%s, eventId=%s", workflowID, step, event.EventID)
+	log.Printf("[KafkaProducer] Published workflow.step_failed event: workflowId=%s, sessionId=%s, step=%s, eventId=%s", workflowID, sessionID, step, event.EventID)
 	return nil
 }
 

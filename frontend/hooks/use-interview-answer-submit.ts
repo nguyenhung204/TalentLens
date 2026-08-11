@@ -169,17 +169,22 @@ export function useInterviewAnswerSubmit({
       submittedTurnIdsRef.current.delete(currentTurnId);
       noAnswerSentForTurnRef.current = null;
     }
-    if (typeof window !== 'undefined') {
+    // Don't nag "repeat your answer" while proctor-paused — the pipeline is
+    // intentionally silent until the candidate resumes.
+    if (
+      typeof window !== 'undefined' &&
+      !proctorPausedRef.current
+    ) {
       interviewToast('toast.interviewerSlow', 'warning');
     }
     if (!useInterviewSessionStore.getState().isTTSPlaying) {
       armListenTimersRef.current();
     }
-  }, [setProcessing, armListenTimersRef]);
+  }, [setProcessing, armListenTimersRef, proctorPausedRef]);
 
   /**
-   * Arm (or re-arm) the processing safety net. On timeout, retry the POST once
-   * (network/gateway hiccup), then fall back to unlocking the turn so the
+   * Arm (or re-arm) the processing safety net. On timeout, silently retry the
+   * POST once (network/gateway hiccup), then unlock with a toast so the
    * candidate is never stuck staring at a frozen interviewer.
    */
   const armProcessingSafety = useCallback(() => {
@@ -187,6 +192,11 @@ export function useInterviewAnswerSubmit({
     processingSafetyTimerRef.current = setTimeout(() => {
       processingSafetyTimerRef.current = null;
       if (!isProcessingRef.current) return;
+      if (proctorPausedRef.current) {
+        // Stay in processing visually until resume — do not spam retry toasts.
+        armProcessingSafetyRef.current();
+        return;
+      }
       const submission = lastAnswerSubmissionRef.current;
       const currentTurnId =
         useInterviewSessionStore.getState().currentQuestion?.questionId ?? null;
@@ -196,12 +206,13 @@ export function useInterviewAnswerSubmit({
         processingRetryUsedRef.current !== submission.turnId
       ) {
         processingRetryUsedRef.current = submission.turnId;
+        // Silent retry — toast only on final failProcessing.
         retrySubmitAnswerRef.current();
         return;
       }
       failProcessing();
     }, PROCESSING_SAFETY_MS);
-  }, [clearProcessingSafetyTimer, failProcessing]);
+  }, [clearProcessingSafetyTimer, failProcessing, proctorPausedRef]);
 
   useEffect(() => {
     armProcessingSafetyRef.current = armProcessingSafety;
@@ -387,9 +398,8 @@ export function useInterviewAnswerSubmit({
       failProcessing();
       return;
     }
-    if (typeof window !== 'undefined') {
-      interviewToast('toast.reconnecting', 'info');
-    }
+    // Silent retry — no "reconnecting" toast on the first safety timeout.
+    // session:processing heartbeats already re-arm the window.
     void (async () => {
       try {
         const res = await apiFetch('/interviews/answers', {

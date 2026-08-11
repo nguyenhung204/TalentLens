@@ -256,6 +256,11 @@ class TTSService:
         use_vi = _is_vietnamese_voice(voice_id)
         route = "vieneu" if use_vi and self._vieneu is not None else "piper"
 
+        if use_vi:
+            from tts_text_normalize import normalize_mixed_language_text
+
+            text = normalize_mixed_language_text(text)
+
         logger.info(
             "[Hybrid-TTS] route=%s lang=%s session_id=%s voice_id=%s "
             "provider=%s text_length=%d",

@@ -3,9 +3,25 @@ from audio.transcription.hypothesis import (
     is_degenerate_hypothesis,
     is_degenerate_repetition,
     is_latin_dominant_under_vi_lock,
+    is_role_hotword_echo,
     prefer_stable_partial,
     token_jaccard,
 )
+
+
+def test_youtube_cta_vietnamese_hallucination_is_degenerate() -> None:
+    assert is_degenerate_hypothesis(
+        "Hãy subscribe cho kênh La La School Để không bỏ lỡ những video hấp dẫn"
+    )
+    assert is_degenerate_hypothesis(
+        "Hãy subscribe cho kênh lalaschool Để không bỏ lỡ những video hấp dẫn"
+    )
+    assert is_degenerate_hypothesis(
+        "Hãy subscribe cho kênh lalas. "
+    )
+    assert is_degenerate_hypothesis(
+        "Please subscribe to my channel so you don't miss any videos"
+    )
 
 
 def test_mic_check_and_hallucination_phrases_are_degenerate() -> None:
@@ -43,17 +59,26 @@ def test_initial_prompt_stems_are_empty() -> None:
     assert "IT interview" not in build_initial_prompt("en", ["Docker"])
     prompt = build_initial_prompt("en", ["Docker"])
     assert prompt.startswith("Keywords:")
-    assert "backend developer" in prompt
     assert "Docker" in prompt
+    # No always-on role titles or guessed HR phrases — only session hotwords.
+    assert "backend developer" not in prompt
+    assert "software engineer" not in prompt
+    assert "teamwork" not in prompt
 
 
 def test_initial_prompt_vi_uses_vietnamese_role_keywords() -> None:
-    prompt = build_initial_prompt("vi", ["React"])
+    prompt = build_initial_prompt("vi", ["React", "IUH"])
     assert prompt.startswith("Keywords:")
-    assert "kỹ sư phần mềm" in prompt
-    assert "backend developer" not in prompt
     assert "React" in prompt
+    assert "IUH" in prompt
+    # Job-title priming removed — was echoed as "kỹ sư phầng…" on silence.
+    assert "kỹ sư phần mềm" not in prompt
+    assert "lập trình viên" not in prompt
+    assert "backend" not in prompt
     assert "Phỏng vấn IT" not in prompt
+    # No guessed HR phrases — candidate speech is unpredictable.
+    assert "làm việc nhóm" not in prompt
+    assert build_initial_prompt("vi", []) == ""
 
 
 def test_real_short_answers_are_not_degenerate() -> None:
@@ -62,6 +87,8 @@ def test_real_short_answers_are_not_degenerate() -> None:
     assert not is_degenerate_hypothesis(
         "In my last role I designed microservices with Docker and Kubernetes"
     )
+    assert not is_degenerate_hypothesis("Tiền là quan trọng với tôi")
+    assert not is_degenerate_hypothesis("Sở thích của tôi là đọc sách")
 
 
 def test_consecutive_unigram_and_bigram_repetition_is_degenerate() -> None:
@@ -70,11 +97,27 @@ def test_consecutive_unigram_and_bigram_repetition_is_degenerate() -> None:
     assert is_degenerate_repetition("Ngoại Ma Ngoại Ma Ngoại Ma Ngoại Ma")
     assert is_degenerate_hypothesis("Ngoại Ma Ngoại Ma Ngoại Ma Ngoại Ma")
     assert is_degenerate_repetition("raco raco raco raco")
-    # N=3 threshold — three consecutive repeats are degenerate.
-    assert is_degenerate_repetition("IT IT IT")
-    assert is_degenerate_repetition("Đợi, đợi, đợi")
-    assert is_degenerate_hypothesis("Đợi, đợi, đợi")
+    # N=2 threshold — short-window VI stutter / trailing digram.
+    assert is_degenerate_repetition("IT IT")
+    assert is_degenerate_repetition("Đợi, đợi")
+    assert is_degenerate_hypothesis("Đợi, đợi")
+    assert is_degenerate_hypothesis("Tiền là quan trọng nhất nhất.")
+    assert is_degenerate_hypothesis("Thở sách cổ tích cổ tích vưu lằng.")
+    assert is_degenerate_hypothesis("hình hình hình hình hì")
     assert not is_degenerate_repetition("I used Docker and Kubernetes daily")
+
+
+def test_role_hotword_echo_and_icelandic_under_vi() -> None:
+    assert is_role_hotword_echo("kỹ sư phầng")
+    assert is_role_hotword_echo("kỹ sư phần mềm, kỹ sư phần mềm")
+    assert is_degenerate_hypothesis("kỹ sư phầng, kỹ sư phầng, kỹ sư phầng, k")
+    # Prod bug: long loop rejected (N≥3) but short final "Hvernig hann hann?"
+    # slipped when threshold was N=3. N=2 + foreign-Latin gate both catch it.
+    assert is_degenerate_repetition("Hvernig hann hann?")
+    assert is_degenerate_hypothesis("Hvernig hann hann?")
+    assert is_degenerate_hypothesis("Hvernig hann hann hann hann hann hann ha")
+    assert is_latin_dominant_under_vi_lock("Hvernig hann?")
+    assert not is_role_hotword_echo("Tôi là kỹ sư phần mềm tại công ty A")
 
 
 def test_youtube_sound_tags_and_noise_loops_are_degenerate() -> None:

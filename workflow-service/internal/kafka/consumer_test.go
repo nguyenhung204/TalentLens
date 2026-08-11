@@ -549,7 +549,10 @@ func TestDefaultConsumerConfig(t *testing.T) {
 	cfg := DefaultConsumerConfig()
 
 	assert.Equal(t, ConsumerGroupID, cfg.GroupID)
-	assert.Contains(t, cfg.Topics, TopicSessionCreated)
+	// session.created is intentionally omitted — workflows start via gRPC only.
+	assert.NotContains(t, cfg.Topics, TopicSessionCreated)
+	assert.Contains(t, cfg.Topics, TopicSessionMediaReady)
+	assert.Contains(t, cfg.Topics, TopicSTTOfflineReady)
 	assert.Contains(t, cfg.Topics, TopicCVProcessed)
 	assert.Contains(t, cfg.Topics, TopicJDAnalyzed)
 	assert.Contains(t, cfg.Topics, TopicUserProfileChanged)
