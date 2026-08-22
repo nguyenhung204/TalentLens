@@ -20,7 +20,7 @@ class ContextMatcher:
     def verify_skills(self, structured_data: dict[str, list[str]]) -> list[dict]:
         """Verify each skill against experience/projects via LLM.
 
-        Uses llama-3.1-8b-instant for fast structured matching.
+        Uses openai/gpt-oss-20b for fast structured matching.
         """
         skills = structured_data.get("skills", [])
         experience = structured_data.get("experience", [])
@@ -61,7 +61,7 @@ Return ONLY a JSON array. No explanation outside JSON."""
                 system_prompt="You are a precise technical skill verifier for IT resumes. Return only valid JSON array.",
                 user_prompt=prompt,
                 temperature=0.2,
-                model="llama-3.1-8b-instant",
+                model="openai/gpt-oss-20b",
             )
             if isinstance(result, list):
                 return result

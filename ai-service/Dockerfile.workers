@@ -88,6 +88,7 @@ COPY --chown=app:app ai-service/src/audit/rich_media_worker.py ./src/audit/
 COPY --chown=app:app ai-service/src/audit/pip_stitch.py ./src/audit/
 COPY --chown=app:app ai-service/src/audit/word_chapters.py ./src/audit/
 COPY --chown=app:app ai-service/src/audit/voice_integrity.py ./src/audit/
+COPY --chown=app:app ai-service/src/audit/offline_answer_text.py ./src/audit/
 
 # Minimal transcription surface for offline Whisper (avoid full live STT package).
 COPY --chown=app:app ai-service/docker/worker-audio-init.py ./src/audio/__init__.py

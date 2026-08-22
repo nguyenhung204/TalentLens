@@ -72,14 +72,32 @@ def extract_structured_data(text: str) -> dict[str, list[str]]:
 
 
 def extract_with_llm(text: str) -> dict[str, list[str]]:
-    """Use Groq LLM to extract structured CV data from raw text."""
-    import json as json_module
+    """Use Groq LLM (via GroqLLMClient) to extract structured CV data.
+
+    Uses the shared GroqLLMClient so the full fallback chain (gpt-oss-120b →
+    gpt-oss-20b → qwen3.6-27b → OpenAI gpt-4o-mini) applies automatically,
+    instead of a single-shot httpx call that fails silently on 400/429.
+    """
     import os
-    import httpx
+
+    from cv_analysis.groq_client import GroqLLMClient
 
     api_key = os.environ.get("GROQ_API_KEY", "")
     if not api_key:
         raise RuntimeError("GROQ_API_KEY not set")
+
+    openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
+
+    # Disable strict json_object mode for CV extraction: Vietnamese Unicode
+    # and certain CV layouts cause Groq to return an empty generation when
+    # json_object is enforced (json_validate_failed / failed_generation: "").
+    # The GroqLLMClient already extracts the JSON block from free-form text
+    # via _parse_json_content, so this is safe and more robust.
+    client = GroqLLMClient(
+        api_key=api_key,
+        openai_api_key=openai_key if openai_key.startswith("sk-") else None,
+        use_json_response_format=False,
+    )
 
     system_prompt = """You are a CV/resume parser. Extract structured data from the provided CV text.
 Return a JSON object with these keys, each containing a list of strings:
@@ -118,29 +136,13 @@ OTHER RULES:
 - Include ALL content from the CV. Do not skip or summarize anything.
 - Return ONLY valid JSON. No explanation or markdown."""
 
-    response = httpx.post(
-        "https://api.groq.com/openai/v1/chat/completions",
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
-        json={
-            "model": "llama-3.1-8b-instant",
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": f"Parse this CV:\n\n{text[:6000]}"},
-            ],
-            "temperature": 0.1,
-            "response_format": {"type": "json_object"},
-        },
-        timeout=30.0,
+    parsed = client.generate_json(
+        system_prompt=system_prompt,
+        user_prompt=f"Parse this CV:\n\n{text[:6000]}",
+        temperature=0.1,
+        max_tokens=4096,
     )
-    response.raise_for_status()
 
-    content = response.json()["choices"][0]["message"]["content"]
-    parsed = json_module.loads(content)
-
-    # Validate structure
     result: dict[str, list[str]] = {}
     for key in ["contact_info", "summary", "skills", "experience", "education", "projects"]:
         val = parsed.get(key, [])
@@ -157,7 +159,6 @@ OTHER RULES:
         f"education={len(result['education'])}, "
         f"projects={len(result['projects'])}"
     )
-    # Detailed log of what LLM returned for each section
     logger.info(f"[LLM-PARSE] contact_info: {result.get('contact_info', [])}")
     logger.info(f"[LLM-PARSE] summary: {result.get('summary', [])}")
     logger.info(f"[LLM-PARSE] skills: {result.get('skills', [])}")

@@ -38,13 +38,15 @@ class GroqLLMClient:
     rate limit resilience and cost optimization.
     """
 
-    # Groq free-tier production model fallback chain (ordered by preference).
+    # Groq production model fallback chain (ordered by preference).
+    # Updated 2026-08: llama-3.1-8b-instant, llama-3.3-70b-versatile, and
+    # qwen/qwen3-32b were deprecated by Groq on 2026-06-17.
+    # Live replacements: openai/gpt-oss-120b (primary), openai/gpt-oss-20b
+    # (fast/cheap), qwen/qwen3.6-27b (preview alternative).
     FREE_MODELS = [
         "openai/gpt-oss-120b",
         "openai/gpt-oss-20b",
-        "llama-3.1-8b-instant",
-        "llama-3.3-70b-versatile",
-        "qwen/qwen3-32b",
+        "qwen/qwen3.6-27b",
     ]
 
     # Retry next Groq model (and eventually OpenAI) on these statuses.
@@ -153,9 +155,12 @@ class GroqLLMClient:
 
         Tries the primary Groq model first. On HTTP 429/413 (rate limited / TPM),
         404 (model not found), or certain 400 codes, falls back to the next Groq
-        model. After the Groq chain is exhausted, retries once via OpenAI ChatGPT
-        when OPENAI_API_KEY is configured — same prompt size (no truncation).
+        model. Respects Retry-After header from 429 responses to avoid wasting
+        calls against shared TPM budgets. After the Groq chain is exhausted,
+        retries once via OpenAI ChatGPT when OPENAI_API_KEY is configured.
         """
+        import time
+
         models_to_try = self._build_model_chain(primary_override=model)
 
         last_status: int | None = None
@@ -174,6 +179,16 @@ class GroqLLMClient:
                 status = e.response.status_code
                 should_fallback = self._should_fallback_status(status, e.response)
                 if should_fallback:
+                    # Respect Retry-After if present (Groq sends it on 429).
+                    # Cap at 5s to avoid blocking too long during batch CV imports.
+                    if status == 429:
+                        retry_after_raw = e.response.headers.get("retry-after", "")
+                        try:
+                            wait = min(float(retry_after_raw), 5.0)
+                        except (ValueError, TypeError):
+                            wait = 0.0
+                        if wait > 0:
+                            time.sleep(wait)
                     logger.warning(
                         f"HTTP {status} on model={model}, "
                         f"trying next ({models_to_try.index(model)+1}/{len(models_to_try)}): "

@@ -44,7 +44,8 @@ dependencies = [
     # Hugging Face hub client for MiniLM ONNX / Piper / VieNeu asset downloads.
     "huggingface_hub>=0.20.0",
     # Default local TTS (TTS_PROVIDER=vieneu). Torch-free ONNX path for En–Vi.
-    "vieneu>=1.1.0",
+    # v3.3.0+: native bilingual code-switching (Vi/En in a single pass — Piper EN no longer needed).
+    "vieneu>=3.3.0",
     # Emergency local TTS (TTS_PROVIDER=piper or VieNeu warm-up failure).
     # Voices are NOT baked into the image — they download lazily into the
     # bind-mounted PIPER_VOICE_DIR volume.

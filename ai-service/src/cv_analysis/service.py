@@ -323,7 +323,7 @@ class CVAnalysisService:
         """Agent 3: Generate personalized interview questions via dedicated LLM call.
 
         Uses skill analysis to focus questions on well-evidenced skills and
-        probe unsupported claims. Model: llama-3.1-8b-instant (fast).
+        probe unsupported claims. Model: openai/gpt-oss-20b (fast).
         """
         well_evidenced = [a.skill_name for a in skills_analysis.well_evidenced[:8]]
         unsupported = [a.skill_name for a in skills_analysis.unsupported[:5]]
@@ -364,7 +364,7 @@ Return ONLY the JSON object."""
                 system_prompt="You are a senior technical interviewer. Generate specific, probing interview questions based on CV analysis.",
                 user_prompt=prompt,
                 temperature=0.5,
-                model="llama-3.1-8b-instant",
+                model="openai/gpt-oss-20b",
             )
 
             raw_questions = []
