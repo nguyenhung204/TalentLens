@@ -15,7 +15,7 @@ import React from 'react';
  */
 
 // --- Navigation mocks ---
-let mockPathname = '/login';
+const mockPathname = '/login';
 const mockReplace = vi.fn();
 const mockPush = vi.fn();
 
@@ -33,22 +33,9 @@ vi.mock('next/link', () => ({
   ),
 }));
 
-// --- Phosphor icons mock ---
-vi.mock('@phosphor-icons/react', () => ({
-  SpinnerGap: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon-spinner', ...props }),
-  House: (props: Record<string, unknown>) => React.createElement('span', { ...props }),
-  User: (props: Record<string, unknown>) => React.createElement('span', { ...props }),
-  FileArrowUp: (props: Record<string, unknown>) => React.createElement('span', { ...props }),
-  Briefcase: (props: Record<string, unknown>) => React.createElement('span', { ...props }),
-  Microphone: (props: Record<string, unknown>) => React.createElement('span', { ...props }),
-  ChartBar: (props: Record<string, unknown>) => React.createElement('span', { ...props }),
-  List: (props: Record<string, unknown>) => React.createElement('span', { ...props }),
-  X: (props: Record<string, unknown>) => React.createElement('span', { ...props }),
-  SignOut: (props: Record<string, unknown>) => React.createElement('span', { ...props }),
-  Globe: (props: Record<string, unknown>) => React.createElement('span', { ...props }),
-  CaretLeft: (props: Record<string, unknown>) => React.createElement('span', { ...props }),
-  CaretRight: (props: Record<string, unknown>) => React.createElement('span', { ...props }),
-}));
+// Icon mocking is handled globally in vitest.setup.ts (auto-derived from the
+// @phosphor-icons/react package so it never goes stale). Do not add a local
+// override here — it would shadow the global mock for every icon.
 
 // We use the real stores and api-client, but mock fetch
 const mockFetch = vi.fn();

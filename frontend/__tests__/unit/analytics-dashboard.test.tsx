@@ -167,7 +167,9 @@ describe('AnalyticsPage', () => {
       };
       renderAnalytics();
 
-      expect(screen.getByText('—')).toBeInTheDocument();
+      // Empty-value placeholder uses a plain hyphen, not an em-dash
+      // (Section 9.G / Pre-Flight zero-em-dash rule).
+      expect(screen.getByText('-')).toBeInTheDocument();
     });
   });
 
@@ -238,9 +240,11 @@ describe('AnalyticsPage', () => {
       mockIsLoading = true;
       renderAnalytics();
 
-      // Should show skeleton elements with animate-pulse
+      // Each of the 4 metric cards renders two skeleton shapes (value + label)
+      // via the shared Skeleton primitive, which pulses per-shape rather than
+      // the whole card as one block.
       const skeletons = document.querySelectorAll('.animate-pulse');
-      expect(skeletons.length).toBe(4);
+      expect(skeletons.length).toBe(8);
     });
 
     it('does not display metrics cards while loading', () => {

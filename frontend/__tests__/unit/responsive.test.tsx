@@ -34,26 +34,15 @@ vi.mock('@/stores/auth-store', () => ({
   },
 }));
 
-vi.mock('@phosphor-icons/react', () => ({
-  House: (props: Record<string, unknown>) => <span data-testid="icon-house" {...props} />,
-  User: (props: Record<string, unknown>) => <span data-testid="icon-user" {...props} />,
-  Buildings: (props: Record<string, unknown>) => <span data-testid="icon-buildings" {...props} />,
-  Question: (props: Record<string, unknown>) => <span data-testid="icon-question" {...props} />,
-  UsersThree: (props: Record<string, unknown>) => <span data-testid="icon-users" {...props} />,
-  Briefcase: (props: Record<string, unknown>) => <span data-testid="icon-briefcase" {...props} />,
-  Microphone: (props: Record<string, unknown>) => <span data-testid="icon-microphone" {...props} />,
-  ChartBar: (props: Record<string, unknown>) => <span data-testid="icon-chart" {...props} />,
-  List: (props: Record<string, unknown>) => <span data-testid="icon-list" {...props} />,
-  X: (props: Record<string, unknown>) => <span data-testid="icon-x" {...props} />,
-  SignOut: (props: Record<string, unknown>) => <span data-testid="icon-signout" {...props} />,
-  Globe: (props: Record<string, unknown>) => <span data-testid="icon-globe" {...props} />,
-  SpinnerGap: (props: Record<string, unknown>) => <span data-testid="icon-spinner" {...props} />,
-}));
+// Icon mocking is handled globally in vitest.setup.ts (auto-derived from the
+// @phosphor-icons/react package so it never goes stale). Do not add a local
+// override here — it would shadow the global mock for every icon.
 
 import { I18nProvider } from '@/lib/i18n';
 import { Sidebar } from '@/components/sidebar';
 import { Topbar } from '@/components/topbar';
 import { MobileDrawer } from '@/components/mobile-drawer';
+import { useUiStore } from '@/stores/ui-store';
 
 function renderWithI18n(ui: React.ReactElement) {
   return render(<I18nProvider>{ui}</I18nProvider>);
@@ -80,11 +69,21 @@ describe('Responsive Behavior', () => {
       expect(aside).toHaveClass('lg:flex');
     });
 
-    it('sidebar has lg:w-56 class for desktop width', () => {
+    it('sidebar width is driven by inline style (collapsed/expanded), not a fixed lg: class', () => {
+      // The sidebar animates its width via Motion (inline `style`) between a
+      // collapsed (48px) and expanded (220px) state rather than a static
+      // Tailwind width class, so desktop width is asserted via the style
+      // attribute instead of a `lg:w-*` class.
       renderWithI18n(<Sidebar />);
 
       const aside = screen.getByRole('complementary', { name: /main navigation/i });
-      expect(aside).toHaveClass('lg:w-56');
+      expect(aside).toHaveStyle({ width: '48px' });
+
+      useUiStore.getState().setSidebarExpanded(true);
+      cleanup();
+      renderWithI18n(<Sidebar />);
+      const expandedAside = screen.getByRole('complementary', { name: /main navigation/i });
+      expect(expandedAside).toHaveStyle({ width: '220px' });
     });
   });
 
@@ -122,19 +121,22 @@ describe('Responsive Behavior', () => {
   });
 
   describe('Form layout stacks vertically on mobile with full-width inputs', () => {
-    it('login form inputs have w-full class for full-width on mobile', async () => {
-      // We need to import LoginPage dynamically since it uses different mocks
+    it('login form inputs are full-width via the shared field-control class on mobile', async () => {
+      // We need to import LoginPage dynamically since it uses different mocks.
+      // Inputs use the shared `.field-control` token class (globals.css sets
+      // width: 100%) instead of a literal Tailwind `w-full`, so both the
+      // spacing token and the full-width behavior stay centralized.
       const { default: LoginPage } = await import('@/app/(public)/login/page');
       renderWithI18n(<LoginPage />);
 
       const emailInput = screen.getByPlaceholderText('you@company.com');
       const passwordInput = screen.getByPlaceholderText('••••••••');
 
-      expect(emailInput).toHaveClass('w-full');
-      expect(passwordInput).toHaveClass('w-full');
+      expect(emailInput).toHaveClass('field-control');
+      expect(passwordInput).toHaveClass('field-control');
     });
 
-    it('login submit button has w-full class for full-width on mobile', async () => {
+    it('login submit button is full-width on mobile', async () => {
       const { default: LoginPage } = await import('@/app/(public)/login/page');
       renderWithI18n(<LoginPage />);
 
@@ -142,7 +144,7 @@ describe('Responsive Behavior', () => {
       expect(submitButton).toHaveClass('w-full');
     });
 
-    it('register form inputs have w-full class for full-width on mobile', async () => {
+    it('register form inputs are full-width via the shared field-control class on mobile', async () => {
       const { default: RegisterPage } = await import('@/app/(public)/register/page');
       renderWithI18n(<RegisterPage />);
 
@@ -150,13 +152,19 @@ describe('Responsive Behavior', () => {
       const passwordInput = screen.getByLabelText(/^password$/i);
       const confirmInput = screen.getByLabelText(/confirm password/i);
 
-      expect(emailInput).toHaveClass('w-full');
-      expect(passwordInput).toHaveClass('w-full');
-      expect(confirmInput).toHaveClass('w-full');
+      expect(emailInput).toHaveClass('field-control');
+      expect(passwordInput).toHaveClass('field-control');
+      expect(confirmInput).toHaveClass('field-control');
     });
   });
 
   describe('Sidebar shows correct navigation links', () => {
+    beforeEach(() => {
+      // Sidebar collapses to icon-only by default (persisted preference).
+      // Expand it so nav labels are queryable by text in these assertions.
+      useUiStore.getState().setSidebarExpanded(true);
+    });
+
     it('shows only the candidate home link for candidate users', () => {
       renderWithI18n(<Sidebar />);
 

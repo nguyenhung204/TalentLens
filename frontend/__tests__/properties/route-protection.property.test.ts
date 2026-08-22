@@ -33,18 +33,9 @@ vi.mock('next/navigation', () => ({
   }),
 }));
 
-// Mock phosphor icons
-vi.mock('@phosphor-icons/react', () => ({
-  House: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
-  User: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
-  Buildings: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
-  Question: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
-  UsersThree: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
-  Briefcase: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
-  Microphone: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
-  ChartBar: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'icon', ...props }),
-  SpinnerGap: (props: Record<string, unknown>) => React.createElement('span', { 'data-testid': 'spinner', ...props }),
-}));
+// Icon mocking is handled globally in vitest.setup.ts (auto-derived from the
+// @phosphor-icons/react package so it never goes stale). Do not add a local
+// override here — it would shadow the global mock for every icon.
 
 // Mock i18n
 vi.mock('@/lib/i18n', () => ({

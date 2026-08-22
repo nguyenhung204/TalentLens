@@ -38,27 +38,16 @@ vi.mock('@/stores/auth-store', () => ({
   },
 }));
 
-// Mock phosphor icons to avoid rendering issues
-vi.mock('@phosphor-icons/react', () => ({
-  House: (props: Record<string, unknown>) => <span data-testid="icon-house" {...props} />,
-  User: (props: Record<string, unknown>) => <span data-testid="icon-user" {...props} />,
-  Buildings: (props: Record<string, unknown>) => <span data-testid="icon-buildings" {...props} />,
-  Question: (props: Record<string, unknown>) => <span data-testid="icon-question" {...props} />,
-  UsersThree: (props: Record<string, unknown>) => <span data-testid="icon-users" {...props} />,
-  Briefcase: (props: Record<string, unknown>) => <span data-testid="icon-briefcase" {...props} />,
-  Microphone: (props: Record<string, unknown>) => <span data-testid="icon-microphone" {...props} />,
-  ChartBar: (props: Record<string, unknown>) => <span data-testid="icon-chart" {...props} />,
-  List: (props: Record<string, unknown>) => <span data-testid="icon-list" {...props} />,
-  X: (props: Record<string, unknown>) => <span data-testid="icon-x" {...props} />,
-  SignOut: (props: Record<string, unknown>) => <span data-testid="icon-signout" {...props} />,
-  Globe: (props: Record<string, unknown>) => <span data-testid="icon-globe" {...props} />,
-}));
+// Icon mocking is handled globally in vitest.setup.ts (auto-derived from the
+// @phosphor-icons/react package so it never goes stale). Do not add a local
+// override here — it would shadow the global mock for every icon.
 
 import { I18nProvider } from '@/lib/i18n';
 import { Sidebar } from '@/components/sidebar';
 import { Topbar } from '@/components/topbar';
 import { MobileDrawer } from '@/components/mobile-drawer';
 import { UserMenu } from '@/components/user-menu';
+import { useUiStore } from '@/stores/ui-store';
 
 function renderWithI18n(ui: React.ReactElement) {
   return render(<I18nProvider>{ui}</I18nProvider>);
@@ -68,6 +57,10 @@ describe('Sidebar', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockPathname = '/dashboard';
+    // Sidebar collapses to icon-only by default (persisted preference).
+    // Expand it so nav labels are queryable by text in these assertions —
+    // the collapsed state is covered separately by the responsive tests.
+    useUiStore.getState().setSidebarExpanded(true);
   });
 
   afterEach(() => {

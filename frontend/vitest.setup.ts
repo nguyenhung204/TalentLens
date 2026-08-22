@@ -1,9 +1,42 @@
 import '@testing-library/jest-dom/vitest';
 import { vi } from 'vitest';
 import React from 'react';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 
-// Global mock for @phosphor-icons/react to avoid EMFILE errors from loading thousands of icon files
-// Individual test files can override this with their own vi.mock() calls
+// Global mock for @phosphor-icons/react to avoid EMFILE errors from loading
+// thousands of real icon files. Rather than hand-maintaining a list of icon
+// names (which goes stale every time a component picks a new icon — this was
+// causing "No X export is defined" failures across the shell/sidebar/topbar
+// suites), the mock is built from the package's own type declarations so
+// every icon it ships is automatically covered.
+//
+// IMPORTANT: do not add a local `vi.mock('@phosphor-icons/react', ...)` in
+// individual test files — a local mock shadows this global one entirely
+// (Vitest mock resolution is last-one-wins per module, not merged), which is
+// exactly how this list went stale before. If a test needs to find an icon,
+// query by `data-testid="icon-<IconName>"` which every mocked icon renders.
+function readPhosphorIconNames(): string[] {
+  try {
+    const setupDir = path.dirname(fileURLToPath(import.meta.url));
+    const dtsPath = path.join(
+      setupDir,
+      'node_modules/@phosphor-icons/react/dist/index.d.ts',
+    );
+    const contents = readFileSync(dtsPath, 'utf-8');
+    // Lines look like: export * from './csr/SidebarSimple';
+    const names = [...contents.matchAll(/export \* from '\.\/csr\/([\w]+)'/g)].map(
+      (m) => m[1],
+    );
+    return names;
+  } catch {
+    // If the package layout ever changes, fall back to an empty list —
+    // individual tests can still override with their own vi.mock().
+    return [];
+  }
+}
+
 vi.mock('@phosphor-icons/react', () => {
   const createIcon = (name: string) => {
     const IconComponent = (props: Record<string, unknown>) =>
@@ -16,35 +49,9 @@ vi.mock('@phosphor-icons/react', () => {
     return IconComponent;
   };
 
-  return {
-    Globe: createIcon('Globe'),
-    SpinnerGap: createIcon('SpinnerGap'),
-    Spinner: createIcon('Spinner'),
-    House: createIcon('House'),
-    User: createIcon('User'),
-    FileArrowUp: createIcon('FileArrowUp'),
-    Briefcase: createIcon('Briefcase'),
-    Microphone: createIcon('Microphone'),
-    MicrophoneSlash: createIcon('MicrophoneSlash'),
-    ChartBar: createIcon('ChartBar'),
-    List: createIcon('List'),
-    SignOut: createIcon('SignOut'),
-    X: createIcon('X'),
-    CaretLeft: createIcon('CaretLeft'),
-    CaretRight: createIcon('CaretRight'),
-    UploadSimple: createIcon('UploadSimple'),
-    CheckCircle: createIcon('CheckCircle'),
-    XCircle: createIcon('XCircle'),
-    CircleNotch: createIcon('CircleNotch'),
-    Plus: createIcon('Plus'),
-    Clock: createIcon('Clock'),
-    WarningCircle: createIcon('WarningCircle'),
-    ArrowClockwise: createIcon('ArrowClockwise'),
-    Trash: createIcon('Trash'),
-    FilePdf: createIcon('FilePdf'),
-    SpeakerSimpleX: createIcon('SpeakerSimpleX'),
-    SpeakerSimpleHigh: createIcon('SpeakerSimpleHigh'),
-    SquaresFour: createIcon('SquaresFour'),
-    Question: createIcon('Question'),
-  };
+  const mocked: Record<string, ReturnType<typeof createIcon>> = {};
+  for (const name of readPhosphorIconNames()) {
+    mocked[name] = createIcon(name);
+  }
+  return mocked;
 });

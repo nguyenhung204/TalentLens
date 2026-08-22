@@ -8,25 +8,9 @@ vi.mock('next/navigation', () => ({
   useParams: () => ({ id: '263513db-da7c-4e98-9f38-16b6b45c9377' }),
 }));
 
-vi.mock('@phosphor-icons/react', () => {
-  const icon = () => React.createElement('span', { 'data-testid': 'icon' });
-  return {
-    ArrowLeft: icon,
-    ArrowClockwise: icon,
-    CheckCircle: icon,
-    Lightbulb: icon,
-    Spinner: icon,
-    Star: icon,
-    Target: icon,
-    Warning: icon,
-    XCircle: icon,
-    Quotes: icon,
-    MagnifyingGlass: icon,
-    ArrowSquareOut: icon,
-    FileText: icon,
-    FilePdf: icon,
-  };
-});
+// Icon mocking is handled globally in vitest.setup.ts (auto-derived from the
+// @phosphor-icons/react package so it never goes stale). Do not add a local
+// override here — it would shadow the global mock for every icon.
 
 vi.mock('@/components/cv-side-preview', () => ({
   CvSidePreview: ({ fileId }: { fileId: string }) => (
