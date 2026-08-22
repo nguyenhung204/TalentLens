@@ -6,8 +6,26 @@ import { apiFetch } from '@/lib/api-client';
 import { useI18n } from '@/lib/i18n';
 import { showToast } from '@/components/toast-stack';
 
-export const CAMPAIGN_WIZARD_STEPS = ['basics', 'questions', 'cvs'] as const;
+// Question selection used to be one crammed screen. It is now four focused
+// screens (suggested -> bank -> custom -> review) so HR moves through a
+// single decision at a time instead of scanning one long page.
+export const CAMPAIGN_WIZARD_STEPS = [
+  'basics',
+  'suggested',
+  'bank',
+  'custom',
+  'review',
+  'cvs',
+] as const;
 export type CampaignWizardStep = (typeof CAMPAIGN_WIZARD_STEPS)[number];
+
+/** Sub-steps that make up the "question selection" phase of the wizard. */
+export const QUESTION_PHASE_STEPS: readonly CampaignWizardStep[] = [
+  'suggested',
+  'bank',
+  'custom',
+  'review',
+];
 
 export function useCampaignWizard() {
   const { t } = useI18n();
@@ -52,7 +70,7 @@ export function useCampaignWizard() {
       }
       const campaign = await res.json();
       setCampaignId(campaign.id);
-      setStep('questions');
+      setStep('suggested');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Error', 'error');
     } finally {

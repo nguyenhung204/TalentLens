@@ -2,21 +2,42 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { useI18n } from '@/lib/i18n';
 import { useAuthStore } from '@/stores/auth-store';
 import { validateEmail, validateNonEmpty } from '@/lib/validators';
-import { SpinnerGap } from '@phosphor-icons/react';
+import { Button } from '@/components/ui/button';
+import { Field } from '@/components/ui/input';
+import { BrandMark } from '@/components/brand-mark';
 
+/**
+ * Login page — editorial split-panel.
+ *
+ * Layout:
+ *   Left panel  (45%, lg+) : editorial brand statement on warm paper ground.
+ *   Right panel (flex-1)   : clean white form surface.
+ *
+ * Design intent:
+ * - The left panel uses `bg-ink` (deep editorial dark) rather than solid
+ *   accent — consistent with the CtaBand approach. The accent appears as a
+ *   bright accent *on* the dark ground.
+ * - A single editorial statement in Source Serif 4 italic sets the tone —
+ *   this is not a login utility, it is the entry point to a serious product.
+ * - The form panel is pure white with generous padding. Form inputs are the
+ *   only visual elements — no cards, no shadows, no container boxes.
+ *   The editorial principle: trust white space to create structure.
+ * - A thin accent rule above the form heading anchors it without weight.
+ */
 export default function LoginPage() {
-  const router = useRouter();
-  const { t } = useI18n();
+  const router      = useRouter();
+  const { t }       = useI18n();
   const { login, isLoading } = useAuthStore();
 
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [emailError, setEmailError] = useState<string | null>(null);
+  const [email, setEmail]               = useState('');
+  const [password, setPassword]         = useState('');
+  const [emailError, setEmailError]     = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError]       = useState<string | null>(null);
 
   function clearFieldErrors() {
     setEmailError(null);
@@ -28,12 +49,12 @@ export default function LoginPage() {
     clearFieldErrors();
     setFormError(null);
 
-    const emailValidation = validateEmail(email);
-    const passwordValidation = validateNonEmpty(password, 'Password');
+    const emailErr    = validateEmail(email);
+    const passwordErr = validateNonEmpty(password, 'Password');
 
-    if (emailValidation || passwordValidation) {
-      setEmailError(emailValidation);
-      setPasswordError(passwordValidation);
+    if (emailErr || passwordErr) {
+      setEmailError(emailErr);
+      setPasswordError(passwordErr);
       return;
     }
 
@@ -49,161 +70,143 @@ export default function LoginPage() {
         sessionStorage.removeItem('redirect_after_login');
         router.push(redirectPath);
       } else {
-        // "/" routes by role: HR -> /campaigns, candidates -> /candidate
-        router.push('/');
+        const user  = useAuthStore.getState().user;
+        const roles = user?.roles ?? [];
+        router.push(
+          roles.includes('recruiter') || roles.includes('admin')
+            ? '/campaigns'
+            : '/candidate',
+        );
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : t('login.error');
-      setFormError(message);
+      setFormError(err instanceof Error ? err.message : t('login.error'));
     }
   }
 
   return (
     <div className="flex min-h-screen">
-      {/* Left panel - branding */}
-      <div className="hidden lg:flex lg:w-[45%] lg:flex-col lg:justify-between bg-accent p-12">
-        <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-md bg-white/20">
-            <span className="text-sm font-bold text-white">AI</span>
-          </div>
-          <span className="text-sm font-semibold text-white/90">
-            TalentLens
-          </span>
+
+      {/* ── Left panel: brand statement on accent ──────────────────────── */}
+      <div className="hidden lg:flex lg:w-[44%] lg:flex-col lg:justify-between bg-accent px-14 py-12">
+
+        {/* Brand — links back to landing page */}
+        <div>
+          <Link href="/" aria-label="TalentLens home" className="inline-block opacity-90 hover:opacity-100 transition-opacity duration-[var(--duration-fast)]">
+            <BrandMark size="md" onAccent />
+          </Link>
         </div>
 
-        <div className="max-w-sm">
-          <h2 className="text-3xl font-semibold leading-tight text-white tracking-tight">
-            Hire smarter with AI-powered interviews
-          </h2>
-          <p className="mt-4 text-sm leading-relaxed text-white/70">
-            Structured interviews, real-time evaluation, and objective scoring
-            to help your team make better hiring decisions.
+        {/* Editorial statement */}
+        <div className="max-w-[28ch]">
+          {/* White opener rule */}
+          <div className="mb-6 h-px w-10 bg-white/40" aria-hidden="true" />
+          <p className="text-display text-[2rem] leading-[1.15] text-white">
+            {t('login.brandHeadline')}
+          </p>
+          <p className="mt-5 text-[14px] leading-[1.75] text-white/70">
+            {t('login.brandSubtext')}
           </p>
         </div>
 
-        <p className="text-xs text-white/40">
-          © 2024 TalentLens
+        {/* Footer note */}
+        <p className="text-[11px] text-white/40">
+          © {new Date().getFullYear()} TalentLens
         </p>
+
       </div>
 
-      {/* Right panel - form */}
-      <div className="flex flex-1 items-center justify-center bg-background px-6">
-        <div className="w-full max-w-sm">
+      {/* ── Right panel: form ───────────────────────────────────────────── */}
+      <div className="flex flex-1 flex-col justify-center bg-surface px-8 py-12 sm:px-14 lg:px-16">
+        <div className="w-full max-w-[360px]">
+
+          {/* Mobile brand (hidden on lg where left panel shows) */}
+          <div className="mb-10 lg:hidden">
+            <BrandMark size="md" />
+          </div>
+
+          {/* Form heading */}
           <div className="mb-8">
-            <h1 className="text-xl font-semibold text-foreground">
+            {/* Thin accent rule — editorial opener */}
+            <div className="mb-4 h-px w-8 bg-accent" aria-hidden="true" />
+            <h1 className="text-[22px] font-semibold tracking-tight text-foreground">
               {t('login.title')}
             </h1>
-            <p className="mt-1 text-sm text-muted">
-              Enter your credentials to continue
+            <p className="mt-1.5 text-[14px] text-muted">
+              {t('login.subtitle')}
             </p>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-5" noValidate>
-            {/* Email field */}
-            <div className="space-y-1.5">
-              <label
-                htmlFor="login-email"
-                className="block text-[13px] font-medium text-foreground"
-              >
-                {t('login.email')}
-              </label>
+
+            <Field label={t('login.email')} htmlFor="login-email" error={emailError}>
               <input
                 id="login-email"
                 type="email"
                 value={email}
-                onChange={(e) => {
-                  setEmail(e.target.value);
-                  if (emailError) setEmailError(null);
-                }}
+                onChange={(e) => { setEmail(e.target.value); if (emailError) setEmailError(null); }}
                 aria-invalid={!!emailError}
                 aria-describedby={emailError ? 'login-email-error' : undefined}
                 disabled={isLoading}
-                className="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-foreground
-                  placeholder:text-muted/60
-                  focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent
-                  disabled:opacity-50 transition-colors"
+                className="field-control"
                 placeholder="you@company.com"
+                autoComplete="email"
               />
-              {emailError && (
-                <p id="login-email-error" role="alert" className="text-xs text-red-500">
-                  {emailError}
-                </p>
-              )}
-            </div>
+            </Field>
 
-            {/* Password field */}
-            <div className="space-y-1.5">
-              <label
-                htmlFor="login-password"
-                className="block text-[13px] font-medium text-foreground"
-              >
-                {t('login.password')}
-              </label>
+            <Field label={t('login.password')} htmlFor="login-password" error={passwordError}>
               <input
                 id="login-password"
                 type="password"
                 value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  if (passwordError) setPasswordError(null);
-                }}
+                onChange={(e) => { setPassword(e.target.value); if (passwordError) setPasswordError(null); }}
                 aria-invalid={!!passwordError}
                 aria-describedby={passwordError ? 'login-password-error' : undefined}
                 disabled={isLoading}
-                className="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-foreground
-                  placeholder:text-muted/60
-                  focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent
-                  disabled:opacity-50 transition-colors"
+                className="field-control"
                 placeholder="••••••••"
+                autoComplete="current-password"
               />
-              {passwordError && (
-                <p id="login-password-error" role="alert" className="text-xs text-red-500">
-                  {passwordError}
-                </p>
-              )}
-            </div>
+            </Field>
 
-            {/* Form-level error */}
             {formError && (
               <div
                 role="alert"
                 aria-live="assertive"
-                className="rounded-md border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-400"
+                className="rounded-md border border-destructive/25 bg-destructive-subtle px-3.5 py-2.5 text-[13px] text-destructive"
               >
                 {formError}
               </div>
             )}
 
-            {/* Submit */}
-            <button
+            <Button
               type="submit"
+              size="md"
               disabled={isLoading}
-              className="w-full rounded-md bg-accent px-4 py-2.5 text-sm font-medium text-white
-                hover:bg-accent-hover focus:outline-none focus:ring-2 focus:ring-accent/40 focus:ring-offset-2 focus:ring-offset-background
-                disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"
+              loading={isLoading}
+              className="w-full"
             >
-              {isLoading && (
-                <SpinnerGap
-                  size={16}
-                  className="animate-spin text-white"
-                  aria-hidden="true"
-                />
-              )}
               {isLoading ? t('login.loading') : t('login.submit')}
-            </button>
+            </Button>
 
-            {/* Links */}
-            <div className="flex items-center justify-between text-xs text-muted">
-              <a href="/forgot-password" className="hover:text-accent transition-colors">
-                Forgot password?
-              </a>
-              <a href="/register" className="hover:text-accent transition-colors">
-                Create account
-              </a>
+            <div className="flex items-center justify-between text-[12px] text-muted">
+              <Link
+                href="/forgot-password"
+                className="transition-colors duration-[var(--duration-fast)] hover:text-foreground"
+              >
+                {t('login.forgotPassword')}
+              </Link>
+              <Link
+                href="/register"
+                className="transition-colors duration-[var(--duration-fast)] hover:text-foreground"
+              >
+                {t('login.createAccount')}
+              </Link>
             </div>
+
           </form>
         </div>
       </div>
+
     </div>
   );
 }

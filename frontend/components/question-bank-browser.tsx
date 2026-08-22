@@ -22,11 +22,18 @@ export interface QuestionBankBrowserProps {
   selectedIds?: ReadonlySet<string>;
   onToggle?: (item: QuestionBankItem) => void;
   language?: 'en' | 'vi';
-  /** Dense list height for embedded campaign panels. */
+  /** Dense list height for embedded campaign panels. Pass '' for full-page (no inner scroll box). */
   maxHeightClassName?: string;
   pageSize?: number;
   /** Prefill hr-group filter (e.g. from JD recommend reason.jdGroups). */
   initialHrGroup?: string;
+  /**
+   * Show the non-selected language as a muted secondary line under each
+   * question. Campaign contexts have a single fixed interview language, so
+   * this defaults to false there; the system-wide question-bank admin view
+   * opts in to see both languages at a glance.
+   */
+  bilingual?: boolean;
 }
 
 function hrGroupLabelKey(group: string): string {
@@ -44,6 +51,7 @@ export function QuestionBankBrowser({
   maxHeightClassName = 'max-h-[28rem]',
   pageSize = PAGE_SIZE,
   initialHrGroup = '',
+  bilingual = false,
 }: QuestionBankBrowserProps) {
   const { t } = useI18n();
   const pickMode = Boolean(onToggle);
@@ -275,7 +283,7 @@ export function QuestionBankBrowser({
         <p className="text-sm text-muted">{t('questionBank.emptyFiltered')}</p>
       ) : (
         <div
-          className={`overflow-y-auto rounded-lg border border-border ${maxHeightClassName}`}
+          className={`rounded-lg border border-border ${maxHeightClassName ? `overflow-y-auto ${maxHeightClassName}` : ''}`}
         >
           <ul className="divide-y divide-border-subtle">
             {items.map((item) => {
@@ -285,12 +293,13 @@ export function QuestionBankBrowser({
                 language === 'vi'
                   ? item.question_text_vi || item.question_text_en
                   : item.question_text_en;
-              const secondary =
-                language === 'vi'
+              const secondary = bilingual
+                ? language === 'vi'
                   ? item.question_text_en !== text
                     ? item.question_text_en
                     : null
-                  : item.question_text_vi;
+                  : item.question_text_vi
+                : null;
 
               const row = (
                 <>

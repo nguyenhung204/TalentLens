@@ -4,6 +4,9 @@ import { useEffect, useState } from 'react';
 import { useI18n } from '@/lib/i18n';
 import { useOrgStore } from '@/stores/org-store';
 import { apiFetch } from '@/lib/api-client';
+import { Button } from '@/components/ui/button';
+import { Card, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
 
 interface OrgDetail {
   id: string;
@@ -104,18 +107,20 @@ export default function OrganizationPage() {
       )}
 
       {loading ? (
-        <div className="h-32 animate-pulse rounded-lg bg-foreground/5" />
+        <Skeleton className="h-32 w-full" />
       ) : !currentOrgId ? (
         <p className="rounded-lg border border-border bg-surface p-5 text-sm text-muted">
           No organization yet. Create a workspace from the Campaigns page.
         </p>
       ) : detail ? (
         <>
-          <div className="rounded-lg border border-border bg-surface p-5">
-            <h2 className="text-sm font-medium uppercase tracking-wide text-muted">
-              Workspace
-            </h2>
-            <dl className="mt-3 grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-sm font-medium uppercase tracking-wide text-muted">
+                Workspace
+              </CardTitle>
+            </CardHeader>
+            <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
               <div>
                 <dt className="text-xs text-muted">Name</dt>
                 <dd className="mt-0.5 font-medium text-foreground">
@@ -135,41 +140,42 @@ export default function OrganizationPage() {
                 </dd>
               </div>
             </dl>
-          </div>
+          </Card>
 
-          <form
-            onSubmit={handleInvite}
-            className="rounded-lg border border-border bg-surface p-5"
-          >
-            <h2 className="text-sm font-medium uppercase tracking-wide text-muted">
-              {t('organization.inviteMember')}
-            </h2>
-            <p className="mt-1 text-xs text-muted">
-              The user must already have an account. They will be added with
-              the HR role.
-            </p>
-            <div className="mt-3 flex gap-2">
-              <input
-                type="email"
-                value={memberEmail}
-                onChange={(e) => setMemberEmail(e.target.value)}
-                required
-                placeholder="colleague@company.com"
-                aria-label="Member email"
-                className="flex-1 rounded-md border border-border bg-surface px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent/30 focus:border-accent"
-              />
-              <button
-                type="submit"
-                disabled={inviting || !memberEmail.trim()}
-                className="rounded-md bg-accent px-3.5 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50 transition-colors"
-              >
-                {inviting ? t('common.loading') : t('organization.inviteMember')}
-              </button>
-            </div>
-            {inviteResult && (
-              <p className="mt-2 text-sm text-success">{inviteResult}</p>
-            )}
-          </form>
+          <Card>
+            <form onSubmit={handleInvite}>
+              <CardHeader>
+                <CardTitle className="text-sm font-medium uppercase tracking-wide text-muted">
+                  {t('organization.inviteMember')}
+                </CardTitle>
+                <CardDescription>
+                  The user must already have an account. They will be added with
+                  the HR role.
+                </CardDescription>
+              </CardHeader>
+              <div className="flex gap-2">
+                <input
+                  type="email"
+                  value={memberEmail}
+                  onChange={(e) => setMemberEmail(e.target.value)}
+                  required
+                  placeholder="colleague@company.com"
+                  aria-label="Member email"
+                  className="field-control flex-1"
+                />
+                <Button
+                  type="submit"
+                  disabled={inviting || !memberEmail.trim()}
+                  loading={inviting}
+                >
+                  {t('organization.inviteMember')}
+                </Button>
+              </div>
+              {inviteResult && (
+                <p className="mt-2 text-sm text-success">{inviteResult}</p>
+              )}
+            </form>
+          </Card>
         </>
       ) : null}
     </div>

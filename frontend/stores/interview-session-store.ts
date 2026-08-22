@@ -90,13 +90,17 @@ export const useInterviewSessionStore = create<InterviewSessionStore>((set) => (
       if (prev.questions.some((q) => q.questionId === question.questionId)) {
         return prev;
       }
-      // Soft turns (greeting / encourage / clarify / acknowledge) and the final
-      // closing goodbye must not advance the main question counter — otherwise a
-      // replayed closing shows as "Question N".
+      // Soft turns (greeting / encourage / clarify / redirect / acknowledge)
+      // and the final closing goodbye must not advance the main question
+      // counter — otherwise a replayed closing shows as "Question N", and a
+      // redirect would split the next utterance onto a new interview_qa row.
       const isNonAdvancingTurn =
         question.topic === 'greeting' ||
         question.topic === 'encourage' ||
         question.topic === 'clarify' ||
+        question.topic === 'redirect' ||
+        question.topic === 'follow_up' ||
+        question.topic === 'confirm' ||
         question.topic === 'acknowledge' ||
         question.topic === 'closing';
       return {

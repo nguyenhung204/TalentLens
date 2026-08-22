@@ -64,7 +64,7 @@ export function CvProfileDetail({
 }) {
   const { t } = useI18n();
   if (!hasPreviewContent(preview) || !preview) {
-    return <p className="text-sm text-muted">—</p>;
+    return <p className="text-sm text-muted">-</p>;
   }
 
   const summary = preview.summary ?? [];

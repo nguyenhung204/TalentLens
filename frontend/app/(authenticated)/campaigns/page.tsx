@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import type { ColumnDef } from '@tanstack/react-table';
+import { AnimatePresence, motion } from 'motion/react';
+import { Briefcase } from '@phosphor-icons/react';
 import { useI18n } from '@/lib/i18n';
 import { useOrgStore } from '@/stores/org-store';
 import { refreshSession } from '@/lib/api-client';
@@ -10,11 +12,31 @@ import { useAuthStore } from '@/stores/auth-store';
 import { RowActionsMenu } from '@/components/row-actions-menu';
 import { showToast } from '@/components/toast-stack';
 import { DataTable } from '@/components/data-table';
+import { Button } from '@/components/ui/button';
+import { Badge, type BadgeVariant } from '@/components/ui/badge';
+import { Skeleton } from '@/components/ui/skeleton';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Card } from '@/components/ui/card';
 import {
   useCampaignsQuery,
   useDeleteCampaignMutation,
   type Campaign,
 } from '@/hooks/queries/use-campaigns';
+
+function statusBadgeVariant(status: string): BadgeVariant {
+  switch (status) {
+    case 'published':
+    case 'active':
+      return 'success';
+    case 'draft':
+      return 'neutral';
+    case 'expired':
+    case 'closed':
+      return 'destructive';
+    default:
+      return 'neutral';
+  }
+}
 
 export default function CampaignsPage() {
   const { t } = useI18n();
@@ -50,11 +72,11 @@ export default function CampaignsPage() {
       );
     }
   }
+
   async function handleCreateOrg(e: React.FormEvent) {
     e.preventDefault();
     try {
       await createOrg(orgName, orgSlug);
-      // Rotate the session so the new recruiter role lands in the access token.
       if (await refreshSession()) {
         await restoreSession();
       }
@@ -74,7 +96,7 @@ export default function CampaignsPage() {
         cell: ({ row }) => (
           <Link
             href={`/campaigns/${row.original.id}`}
-            className="font-medium text-accent hover:underline"
+            className="font-medium text-foreground hover:text-accent transition-colors"
           >
             {row.original.title}
           </Link>
@@ -84,17 +106,19 @@ export default function CampaignsPage() {
         accessorKey: 'status',
         header: t('campaigns.status'),
         cell: ({ row }) => (
-          <span className="capitalize">{row.original.status}</span>
+          <Badge variant={statusBadgeVariant(row.original.status)} className="capitalize">
+            {row.original.status}
+          </Badge>
         ),
       },
       {
         accessorKey: 'expires_at',
         header: t('campaigns.expires'),
         cell: ({ row }) => (
-          <span className="text-muted">
+          <span className="text-[13px] tabular-nums text-muted">
             {row.original.expires_at
               ? new Date(row.original.expires_at).toLocaleDateString()
-              : '—'}
+              : '-'}
           </span>
         ),
       },
@@ -102,7 +126,9 @@ export default function CampaignsPage() {
         accessorKey: 'language_preference',
         header: 'Lang',
         cell: ({ row }) => (
-          <span className="uppercase">{row.original.language_preference}</span>
+          <span className="font-mono text-[11px] uppercase text-muted">
+            {row.original.language_preference}
+          </span>
         ),
       },
       {
@@ -136,13 +162,14 @@ export default function CampaignsPage() {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
+      {/* Page header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
-          <h1 className="text-lg font-semibold text-foreground">
+          <h1 className="text-[20px] font-semibold tracking-tight text-foreground">
             {t('campaigns.title')}
           </h1>
-          <p className="mt-1 text-sm text-muted">
+          <p className="mt-1 text-[13px] text-muted">
             Import CVs, set questions, export invite links for candidates.
           </p>
         </div>
@@ -160,74 +187,97 @@ export default function CampaignsPage() {
               ))}
             </select>
           )}
-          <button
-            type="button"
-            onClick={() => setShowCreateOrg(true)}
-            className="btn btn-secondary"
-          >
+          <Button variant="secondary" onClick={() => setShowCreateOrg((v) => !v)}>
             {t('organization.create')}
-          </button>
+          </Button>
           {currentOrgId && (
-            <Link href="/campaigns/new" className="btn btn-primary">
-              {t('campaigns.create')}
-            </Link>
+            <Button asChild>
+              <Link href="/campaigns/new">{t('campaigns.create')}</Link>
+            </Button>
           )}
         </div>
       </div>
 
-      {showCreateOrg && (
-        <form
-          onSubmit={handleCreateOrg}
-          className="rounded-lg border border-border bg-surface p-5 space-y-3"
-        >
-          <h2 className="text-sm font-medium">{t('organization.create')}</h2>
-          <input
-            className="field-control"
-            placeholder="Company name"
-            value={orgName}
-            onChange={(e) => {
-              setOrgName(e.target.value);
-              setOrgSlug(
-                e.target.value
-                  .toLowerCase()
-                  .replace(/[^a-z0-9]+/g, '-')
-                  .replace(/^-|-$/g, ''),
-              );
-            }}
-            required
-          />
-          <input
-            className="field-control"
-            placeholder="slug"
-            value={orgSlug}
-            onChange={(e) => setOrgSlug(e.target.value)}
-            required
-          />
-          <div className="flex flex-wrap gap-2">
-            <button type="submit" className="btn btn-primary">
-              Create
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => setShowCreateOrg(false)}
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      )}
+      {/* Create org form — animated */}
+      <AnimatePresence initial={false}>
+        {showCreateOrg && (
+          <motion.div
+            key="create-org-form"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2, ease: 'easeInOut' }}
+            className="overflow-hidden"
+          >
+            <Card>
+              <form onSubmit={(e) => void handleCreateOrg(e)}>
+                <h2 className="text-[12px] font-medium uppercase tracking-widest text-muted mb-4">
+                  {t('organization.create')}
+                </h2>
+                <div className="space-y-3">
+                  {error && (
+                    <p className="text-[13px] text-destructive">{error}</p>
+                  )}
+                  <input
+                    className="field-control"
+                    placeholder="Company name"
+                    value={orgName}
+                    onChange={(e) => {
+                      setOrgName(e.target.value);
+                      setOrgSlug(
+                        e.target.value
+                          .toLowerCase()
+                          .replace(/[^a-z0-9]+/g, '-')
+                          .replace(/^-|-$/g, ''),
+                      );
+                    }}
+                    required
+                  />
+                  <input
+                    className="field-control"
+                    placeholder="slug"
+                    value={orgSlug}
+                    onChange={(e) => setOrgSlug(e.target.value)}
+                    required
+                  />
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <Button type="submit">Create</Button>
+                    <Button type="button" variant="secondary" onClick={() => setShowCreateOrg(false)}>
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              </form>
+            </Card>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      {(error || listError) && (
-        <p className="text-sm text-destructive">{error || listError}</p>
+      {listError && (
+        <p className="text-[13px] text-destructive">{listError}</p>
       )}
 
       {loading ? (
-        <div className="h-24 animate-pulse rounded-lg bg-foreground/5" />
+        <div className="space-y-2">
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-10 w-full" />
+        </div>
       ) : !currentOrgId ? (
-        <p className="text-sm text-muted">{t('campaigns.empty')}</p>
+        <EmptyState
+          icon={<Briefcase size={28} />}
+          title={t('campaigns.empty')}
+        />
       ) : campaigns.length === 0 ? (
-        <p className="text-sm text-muted">{t('campaigns.empty')}</p>
+        <EmptyState
+          icon={<Briefcase size={28} />}
+          title={t('campaigns.empty')}
+          action={
+            <Button asChild>
+              <Link href="/campaigns/new">{t('campaigns.create')}</Link>
+            </Button>
+          }
+        />
       ) : (
         <DataTable
           columns={columns}

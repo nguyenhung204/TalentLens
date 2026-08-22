@@ -250,7 +250,7 @@ export function useInterviewSession({
 
   // When TTS starts: clear timers. When TTS stops and not processing: re-arm listen.
   // Emit tts:playback_finished on every TTS stop so gateway rotates the listening
-  // stream onto the *main* question (soft-turn encourage/clarify/redirect IDs
+  // stream onto the *main* question (soft-turn encourage/clarify/redirect/followup/confirm IDs
   // must not become assembly keys). Also finalizes concluding handshake.
   useEffect(() => {
     if (wasTtsPlayingRef.current && !isTTSPlaying) {
@@ -394,6 +394,8 @@ export function useInterviewSession({
         data.topic === 'encourage' ||
         data.topic === 'clarify' ||
         data.topic === 'redirect' ||
+        data.topic === 'follow_up' ||
+        data.topic === 'confirm' ||
         data.topic === 'acknowledge';
       if (!soft) {
         mainQuestionRef.current = next;

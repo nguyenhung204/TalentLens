@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { ArrowLeft, Spinner, Warning, XCircle } from '@phosphor-icons/react';
+import { ArrowLeft, Brain, Warning, XCircle, Check } from '@phosphor-icons/react';
 import { useI18n } from '@/lib/i18n';
 import { apiFetch } from '@/lib/api-client';
 import {
@@ -12,6 +12,104 @@ import {
 } from '@/stores/jd-match-store';
 import { JdBriefingPanel } from '@/components/jd-briefing-panel';
 import { CvSidePreview } from '@/components/cv-side-preview';
+
+/**
+ * Animated multi-stage progress card shown while the AI pipeline runs.
+ * Stages cycle on a timer to reflect real pipeline phases without requiring
+ * back-end progress events. Each stage has a label and estimated duration.
+ */
+function AiProgressPanel() {
+  const { t } = useI18n();
+
+  const STAGES = [
+    { key: 'aiStage1', durationMs: 5000 },
+    { key: 'aiStage2', durationMs: 10000 },
+    { key: 'aiStage3', durationMs: 99999 },
+  ] as const;
+
+  const [stageIdx, setStageIdx] = useState(0);
+
+  useEffect(() => {
+    if (stageIdx >= STAGES.length - 1) return;
+    const timer = setTimeout(() => {
+      setStageIdx((i) => Math.min(i + 1, STAGES.length - 1));
+    }, STAGES[stageIdx].durationMs);
+    return () => clearTimeout(timer);
+  }, [stageIdx]);
+
+  return (
+    <div className="flex min-h-[45vh] flex-col items-center justify-center gap-6 rounded-xl border border-border bg-surface px-6 py-10">
+      {/* Animated brain icon with subtle pulse ring */}
+      <div className="relative flex items-center justify-center">
+        <span className="absolute h-16 w-16 animate-ping rounded-full bg-accent/10" />
+        <span className="relative flex h-12 w-12 items-center justify-center rounded-full bg-accent/10">
+          <Brain size={24} className="text-accent" weight="duotone" />
+        </span>
+      </div>
+
+      {/* Headline */}
+      <div className="space-y-1 text-center">
+        <p className="text-[15px] font-semibold text-foreground">
+          {t('cvBriefing.matching')}
+        </p>
+        <p className="max-w-xs text-[12px] leading-relaxed text-muted">
+          {t('cvBriefing.matchingHint')}
+        </p>
+      </div>
+
+      {/* Stage stepper */}
+      <ol className="w-full max-w-sm space-y-2.5">
+        {STAGES.map((stage, i) => {
+          const done = i < stageIdx;
+          const active = i === stageIdx;
+          return (
+            <li key={stage.key} className="flex items-center gap-3">
+              {/* Step indicator */}
+              <span
+                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold transition-colors ${
+                  done
+                    ? 'bg-accent text-white'
+                    : active
+                      ? 'border-2 border-accent bg-accent/10 text-accent'
+                      : 'border border-border bg-surface-raised text-muted'
+                }`}
+              >
+                {done ? (
+                  <Check size={10} weight="bold" aria-hidden />
+                ) : (
+                  <span>{i + 1}</span>
+                )}
+              </span>
+              {/* Stage label */}
+              <span
+                className={`text-[13px] transition-colors ${
+                  done
+                    ? 'text-muted line-through decoration-muted/40'
+                    : active
+                      ? 'font-medium text-foreground'
+                      : 'text-muted'
+                }`}
+              >
+                {t(`cvBriefing.${stage.key}` as 'cvBriefing.aiStage1')}
+              </span>
+              {/* Spinning dot for active stage */}
+              {active && (
+                <span className="ml-auto flex h-3 w-3 shrink-0 items-center justify-center">
+                  <span className="h-2 w-2 animate-ping rounded-full bg-accent/60" />
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+
+      {/* Disclaimer */}
+      <p className="max-w-xs text-center text-[11px] text-muted/70">
+        {t('cvBriefing.aiNote')}
+      </p>
+    </div>
+  );
+}
 
 /**
  * HR JD briefing workspace — compare CV to campaign JD with evidence.
@@ -165,13 +263,7 @@ export default function CvAnalysisPage() {
       <BackLink />
 
       {loading && !matchResult ? (
-        <div className="flex min-h-[40vh] flex-col items-center justify-center gap-3 rounded-xl border border-border bg-surface">
-          <Spinner size={28} className="animate-spin text-accent" />
-          <p className="text-sm font-medium text-foreground">
-            {t('cvBriefing.matching')}
-          </p>
-          <p className="text-xs text-muted">{t('cvBriefing.matchingHint')}</p>
-        </div>
+        <AiProgressPanel />
       ) : matchError && !matchResult ? (
         <div
           role="alert"

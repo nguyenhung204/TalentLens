@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { useI18n } from '@/lib/i18n';
 import { useAuthStore } from '@/stores/auth-store';
 import { useAnalyticsStore } from '@/stores/analytics-store';
+import { Card } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
 
 export default function AnalyticsPage() {
   const router = useRouter();
@@ -37,8 +39,8 @@ export default function AnalyticsPage() {
   }
 
   return (
-    <div>
-      <h1 className="text-2xl font-bold text-foreground mb-6">
+    <div className="space-y-6">
+      <h1 className="text-[20px] font-semibold tracking-tight text-foreground">
         {t('analytics.title')}
       </h1>
 
@@ -47,20 +49,20 @@ export default function AnalyticsPage() {
         <div
           role="alert"
           aria-live="assertive"
-          className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400"
+          className="rounded-lg border border-destructive/30 bg-destructive-subtle px-4 py-3 text-sm text-destructive"
         >
           {error}
         </div>
       )}
 
       {/* Time-range filter controls */}
-      <div className="mb-6 rounded-xl border border-foreground/10 bg-white/5 p-4">
+      <Card>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           {/* Start Date */}
           <div className="space-y-1">
             <label
               htmlFor="analytics-period-start"
-              className="block text-sm font-medium text-foreground/80"
+              className="block text-[12px] font-medium uppercase tracking-wide text-muted"
             >
               {t('analytics.periodStart')}
             </label>
@@ -77,7 +79,7 @@ export default function AnalyticsPage() {
           <div className="space-y-1">
             <label
               htmlFor="analytics-period-end"
-              className="block text-sm font-medium text-foreground/80"
+              className="block text-[12px] font-medium uppercase tracking-wide text-muted"
             >
               {t('analytics.periodEnd')}
             </label>
@@ -94,7 +96,7 @@ export default function AnalyticsPage() {
           <div className="space-y-1">
             <label
               htmlFor="analytics-granularity"
-              className="block text-sm font-medium text-foreground/80"
+              className="block text-[12px] font-medium uppercase tracking-wide text-muted"
             >
               {t('analytics.granularity')}
             </label>
@@ -114,7 +116,7 @@ export default function AnalyticsPage() {
             </select>
           </div>
         </div>
-      </div>
+      </Card>
 
       {/* Metrics cards */}
       {isLoading ? (
@@ -135,7 +137,7 @@ export default function AnalyticsPage() {
               value={
                 metrics.averageScore != null
                   ? `${metrics.averageScore.toFixed(1)}%`
-                  : '—'
+                  : '-'
               }
             />
             <MetricCard
@@ -151,10 +153,10 @@ export default function AnalyticsPage() {
 
 function MetricCard({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-foreground/10 bg-white/5 p-6 flex flex-col items-center justify-center">
-      <span className="text-3xl font-bold text-accent">{value}</span>
-      <span className="mt-2 text-sm text-foreground/60">{label}</span>
-    </div>
+    <Card className="flex flex-col items-center justify-center text-center">
+      <span className="text-[28px] font-semibold tabular-nums text-accent">{value}</span>
+      <span className="mt-2 text-[13px] text-muted">{label}</span>
+    </Card>
   );
 }
 
@@ -162,13 +164,10 @@ function MetricsSkeletons() {
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
       {Array.from({ length: 4 }).map((_, i) => (
-        <div
-          key={i}
-          className="rounded-xl border border-foreground/10 bg-white/5 p-6 flex flex-col items-center justify-center animate-pulse motion-reduce:animate-none"
-        >
-          <div className="h-9 w-20 rounded bg-foreground/10" />
-          <div className="mt-2 h-4 w-28 rounded bg-foreground/10" />
-        </div>
+        <Card key={i} className="flex flex-col items-center justify-center gap-2">
+          <Skeleton className="h-9 w-20" />
+          <Skeleton className="h-4 w-28" />
+        </Card>
       ))}
     </div>
   );

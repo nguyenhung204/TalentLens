@@ -4,12 +4,18 @@ import { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import type { ColumnDef } from '@tanstack/react-table';
+import { CaretDown, CaretUp, Plus, UsersThree } from '@phosphor-icons/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useI18n } from '@/lib/i18n';
 import { useOrgStore } from '@/stores/org-store';
 import { RowActionsMenu } from '@/components/row-actions-menu';
 import { InviteLinkCell } from '@/components/invite-link-cell';
 import { showToast } from '@/components/toast-stack';
 import { DataTable } from '@/components/data-table';
+import { Button } from '@/components/ui/button';
+import { Badge, type BadgeVariant } from '@/components/ui/badge';
+import { Skeleton } from '@/components/ui/skeleton';
+import { EmptyState } from '@/components/ui/empty-state';
 import { useCampaignsQuery } from '@/hooks/queries/use-campaigns';
 import {
   useAddCandidateMutation,
@@ -21,33 +27,28 @@ import {
   type AggregatedCandidate,
 } from '@/hooks/queries/use-candidates';
 
-function statusBadgeClass(status: string): string {
+function statusBadgeVariant(status: string): BadgeVariant {
   switch (status) {
     case 'completed':
-      return 'bg-success/10 text-success border-success/20';
+      return 'success';
     case 'in_progress':
     case 'invited':
-      return 'bg-warning/10 text-warning border-warning/20';
+      return 'warning';
     case 'expired':
-      return 'bg-destructive/10 text-destructive border-destructive/20';
+      return 'destructive';
     default:
-      return 'bg-muted/10 text-muted border-border';
+      return 'neutral';
   }
 }
 
-function inviteUrlFor(
-  origin: string,
-  token: string | null | undefined,
-): string | null {
+function inviteUrlFor(origin: string, token: string | null | undefined): string | null {
   if (!token || !origin) return null;
   return `${origin}/i/${token}`;
 }
 
 export default function CandidatesPage() {
   return (
-    <Suspense
-      fallback={<div className="h-32 animate-pulse rounded-lg bg-foreground/5" />}
-    >
+    <Suspense fallback={<Skeleton className="h-32 w-full" />}>
       <CandidatesPageInner />
     </Suspense>
   );
@@ -71,26 +72,22 @@ function CandidatesPageInner() {
   const allRows = candidatesQuery.data ?? [];
   const campaigns = campaignsQuery.data ?? [];
   const loading = Boolean(currentOrgId) && candidatesQuery.isPending;
-  const error = candidatesQuery.error
-    ? (candidatesQuery.error as Error).message
-    : null;
+  const error = candidatesQuery.error ? (candidatesQuery.error as Error).message : null;
 
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [addCampaignId, setAddCampaignId] = useState(campaignFilter);
+  const [showAddForm, setShowAddForm] = useState(false);
 
-  useEffect(() => {
-    void fetchOrgs();
-  }, [fetchOrgs]);
+  useEffect(() => { void fetchOrgs(); }, [fetchOrgs]);
+  useEffect(() => { setOrigin(window.location.origin); }, []);
+  useEffect(() => { if (campaignFilter) setAddCampaignId(campaignFilter); }, [campaignFilter]);
 
+  // Show add form by default when list is empty
   useEffect(() => {
-    setOrigin(window.location.origin);
-  }, []);
-
-  useEffect(() => {
-    if (campaignFilter) setAddCampaignId(campaignFilter);
-  }, [campaignFilter]);
+    if (!loading && allRows.length === 0) setShowAddForm(true);
+  }, [loading, allRows.length]);
 
   const filteredRows = useMemo(() => {
     if (!campaignFilter) return allRows;
@@ -104,60 +101,35 @@ function CandidatesPageInner() {
     try {
       await removeCandidate.mutateAsync(row);
     } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Failed to remove candidate',
-        'error',
-      );
+      showToast(err instanceof Error ? err.message : 'Failed to remove candidate', 'error');
     }
   }
 
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
-    if (!addCampaignId) {
-      showToast(t('candidates.pickCampaign'), 'warning');
-      return;
-    }
+    if (!addCampaignId) { showToast(t('candidates.pickCampaign'), 'warning'); return; }
     try {
-      await addCandidate.mutateAsync({
-        campaignId: addCampaignId,
-        email,
-        full_name: fullName,
-        phone: phone || undefined,
-      });
+      await addCandidate.mutateAsync({ campaignId: addCampaignId, email, full_name: fullName, phone: phone || undefined });
       setEmail('');
       setFullName('');
       setPhone('');
       showToast(t('candidates.added'), 'success');
     } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Failed to add candidate',
-        'error',
-      );
+      showToast(err instanceof Error ? err.message : 'Failed to add candidate', 'error');
     }
   }
 
   async function handleGenerateInvite(row: AggregatedCandidate) {
     try {
-      await generateInvite.mutateAsync({
-        campaignId: row.campaign_id,
-        candidateId: row.candidate_id,
-        expiresAt: row.campaign_expires_at,
-      });
+      await generateInvite.mutateAsync({ campaignId: row.campaign_id, candidateId: row.candidate_id, expiresAt: row.campaign_expires_at });
     } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Failed to generate invite',
-        'error',
-      );
+      showToast(err instanceof Error ? err.message : 'Failed to generate invite', 'error');
     }
   }
 
   async function handleUploadCv(row: AggregatedCandidate, file: File) {
     try {
-      await uploadCv.mutateAsync({
-        campaignId: row.campaign_id,
-        candidateId: row.candidate_id,
-        file,
-      });
+      await uploadCv.mutateAsync({ campaignId: row.campaign_id, candidateId: row.candidate_id, file });
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'CV upload failed', 'error');
     }
@@ -168,10 +140,7 @@ function CandidatesPageInner() {
     try {
       await deleteCv.mutateAsync(row);
     } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Failed to delete CV',
-        'error',
-      );
+      showToast(err instanceof Error ? err.message : 'Failed to delete CV', 'error');
     }
   }
 
@@ -182,13 +151,9 @@ function CandidatesPageInner() {
         header: t('candidates.colCandidate'),
         cell: ({ row }) => (
           <div className="min-w-[10rem]">
-            <div className="font-medium text-foreground">
-              {row.original.full_name}
-            </div>
-            <div className="text-xs text-muted">{row.original.email}</div>
-            {row.original.phone ? (
-              <div className="text-xs text-muted">{row.original.phone}</div>
-            ) : null}
+            <div className="text-[13px] font-medium text-foreground">{row.original.full_name}</div>
+            <div className="text-[12px] text-muted">{row.original.email}</div>
+            {row.original.phone && <div className="text-[12px] text-muted">{row.original.phone}</div>}
           </div>
         ),
       },
@@ -198,7 +163,7 @@ function CandidatesPageInner() {
         cell: ({ row }) => (
           <Link
             href={`/campaigns/${row.original.campaign_id}`}
-            className="text-sm font-medium text-accent hover:underline"
+            className="text-[13px] font-medium text-accent hover:underline"
             onClick={(e) => e.stopPropagation()}
           >
             {row.original.campaign_title}
@@ -209,11 +174,9 @@ function CandidatesPageInner() {
         accessorKey: 'status',
         header: t('candidates.colStatus'),
         cell: ({ row }) => (
-          <span
-            className={`rounded-full border px-2 py-0.5 text-xs font-medium capitalize ${statusBadgeClass(row.original.status)}`}
-          >
+          <Badge variant={statusBadgeVariant(row.original.status)} className="capitalize">
             {row.original.status.replace('_', ' ')}
-          </span>
+          </Badge>
         ),
       },
       {
@@ -222,17 +185,14 @@ function CandidatesPageInner() {
         enableSorting: false,
         cell: ({ row }) => {
           const c = row.original;
-          const uploading =
-            uploadCv.isPending &&
-            uploadCv.variables?.candidateId === c.candidate_id;
-          const deleting =
-            deleteCv.isPending && deleteCv.variables?.key === c.key;
+          const uploading = uploadCv.isPending && uploadCv.variables?.candidateId === c.candidate_id;
+          const deleting = deleteCv.isPending && deleteCv.variables?.key === c.key;
           if (c.cv_document_id) {
             return (
               <div className="flex min-w-0 max-w-[11rem] items-center gap-1">
                 <Link
                   href={`/cv/${c.cv_document_id}/analysis`}
-                  className="min-w-0 truncate text-xs text-accent hover:underline"
+                  className="min-w-0 truncate text-[12px] text-accent hover:underline"
                   title={c.cv_filename ?? 'CV.pdf'}
                   onClick={(e) => e.stopPropagation()}
                 >
@@ -242,9 +202,7 @@ function CandidatesPageInner() {
                   ariaLabel={t('common.moreActions')}
                   actions={[
                     {
-                      label: deleting
-                        ? t('common.deleting')
-                        : t('common.delete'),
+                      label: deleting ? t('common.deleting') : t('common.delete'),
                       destructive: true,
                       disabled: deleting,
                       onSelect: () => void handleDeleteCv(c),
@@ -255,15 +213,10 @@ function CandidatesPageInner() {
             );
           }
           if (uploading) {
-            return (
-              <span className="text-xs text-muted">{t('campaigns.cvUploading')}</span>
-            );
+            return <span className="text-[12px] text-muted">{t('campaigns.cvUploading')}</span>;
           }
           return (
-            <label
-              className="cursor-pointer text-xs text-accent hover:underline"
-              onClick={(e) => e.stopPropagation()}
-            >
+            <label className="cursor-pointer text-[12px] text-accent hover:underline" onClick={(e) => e.stopPropagation()}>
               {t('campaigns.cvUpload')}
               <input
                 type="file"
@@ -287,32 +240,22 @@ function CandidatesPageInner() {
         cell: ({ row }) => {
           const c = row.original;
           const url = inviteUrlFor(origin, c.invite_token);
-          if (url) {
-            return <InviteLinkCell url={url} copyKey={c.key} />;
-          }
+          if (url) return <InviteLinkCell url={url} copyKey={c.key} />;
           if (c.campaign_status === 'published') {
-            const busy =
-              generateInvite.isPending &&
-              generateInvite.variables?.candidateId === c.candidate_id;
+            const busy = generateInvite.isPending && generateInvite.variables?.candidateId === c.candidate_id;
             return (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
+              <Button
+                variant="secondary"
+                size="sm"
                 disabled={busy}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void handleGenerateInvite(c);
-                }}
+                loading={busy}
+                onClick={(e) => { e.stopPropagation(); void handleGenerateInvite(c); }}
               >
-                {busy ? t('common.loading') : t('campaigns.generateInvite')}
-              </button>
+                {t('campaigns.generateInvite')}
+              </Button>
             );
           }
-          return (
-            <span className="text-xs text-muted">
-              {t('candidates.publishFirst')}
-            </span>
-          );
+          return <span className="text-[12px] text-muted">{t('candidates.publishFirst')}</span>;
         },
       },
       {
@@ -323,13 +266,13 @@ function CandidatesPageInner() {
           row.original.session_id ? (
             <Link
               href={`/campaigns/${row.original.campaign_id}/candidates/${row.original.candidate_id}/review`}
-              className="text-xs font-medium text-accent hover:underline"
+              className="text-[12px] font-medium text-accent hover:underline"
               onClick={(e) => e.stopPropagation()}
             >
               {t('review.title')}
             </Link>
           ) : (
-            <span className="text-xs text-muted">—</span>
+            <span className="text-[12px] text-muted">-</span>
           ),
       },
       {
@@ -337,23 +280,16 @@ function CandidatesPageInner() {
         header: () => <span className="sr-only">Actions</span>,
         enableSorting: false,
         cell: ({ row }) => {
-          const busy =
-            removeCandidate.isPending &&
-            removeCandidate.variables?.key === row.original.key;
+          const busy = removeCandidate.isPending && removeCandidate.variables?.key === row.original.key;
           return (
             <div className="flex justify-end">
               <RowActionsMenu
                 ariaLabel={t('common.moreActions')}
                 actions={[
                   {
-                    label: busy
-                      ? t('common.deleting')
-                      : t('campaigns.removeCandidate'),
+                    label: busy ? t('common.deleting') : t('campaigns.removeCandidate'),
                     destructive: true,
-                    disabled:
-                      busy ||
-                      row.original.status === 'in_progress' ||
-                      row.original.invite_status === 'IN_PROGRESS',
+                    disabled: busy || row.original.status === 'in_progress' || row.original.invite_status === 'IN_PROGRESS',
                     onSelect: () => void handleRemove(row.original),
                   },
                 ]}
@@ -364,127 +300,141 @@ function CandidatesPageInner() {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      t,
-      origin,
-      removeCandidate.isPending,
-      removeCandidate.variables,
-      generateInvite.isPending,
-      generateInvite.variables,
-      uploadCv.isPending,
-      uploadCv.variables,
-      deleteCv.isPending,
-      deleteCv.variables,
-    ],
+    [t, origin, removeCandidate.isPending, removeCandidate.variables, generateInvite.isPending, generateInvite.variables, uploadCv.isPending, uploadCv.variables, deleteCv.isPending, deleteCv.variables],
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
+      {/* Page header */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold text-foreground">
+          <h1 className="text-[20px] font-semibold tracking-tight text-foreground">
             {t('nav.candidates')}
           </h1>
-          <p className="mt-1 text-sm text-muted">{t('candidates.subtitle')}</p>
-          {filterCampaign ? (
-            <p className="mt-2 text-sm text-foreground">
-              {t('candidates.filteredBy')}{' '}
-              <Link
-                href={`/campaigns/${filterCampaign.id}`}
-                className="font-medium text-accent hover:underline"
-              >
+          <p className="mt-1 text-[13px] text-muted">{t('candidates.subtitle')}</p>
+          {filterCampaign && (
+            <div className="mt-3 inline-flex items-center gap-2 rounded-md border border-border bg-surface-raised px-3 py-1.5 text-[13px]">
+              <span className="text-muted">{t('candidates.filteredBy')}</span>
+              <Link href={`/campaigns/${filterCampaign.id}`} className="font-medium text-accent hover:underline">
                 {filterCampaign.title}
               </Link>
-              {' · '}
-              <Link
-                href="/candidates"
-                className="text-muted hover:text-accent hover:underline"
-              >
+              <span className="text-border-subtle">·</span>
+              <Link href="/candidates" className="text-muted hover:text-accent hover:underline">
                 {t('candidates.clearFilter')}
               </Link>
-            </p>
-          ) : null}
+            </div>
+          )}
         </div>
       </div>
 
-      <form
-        onSubmit={(e) => void handleAdd(e)}
-        className="rounded-lg border border-border bg-surface p-5"
-      >
-        <h2 className="text-sm font-medium uppercase tracking-wide text-muted">
-          {t('campaigns.manualAdd')}
-        </h2>
-        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <select
-            value={addCampaignId}
-            onChange={(e) => setAddCampaignId(e.target.value)}
-            required
-            aria-label={t('candidates.colCampaign')}
-            className="field-control"
-          >
-            <option value="">{t('candidates.pickCampaign')}</option>
-            {campaigns.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.title}
-              </option>
-            ))}
-          </select>
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            placeholder="Email"
-            aria-label="Candidate email"
-            className="field-control"
-          />
-          <input
-            type="text"
-            value={fullName}
-            onChange={(e) => setFullName(e.target.value)}
-            required
-            placeholder="Full name"
-            aria-label="Candidate full name"
-            className="field-control"
-          />
-          <input
-            type="tel"
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            placeholder="Phone (optional)"
-            aria-label="Candidate phone"
-            className="field-control"
-          />
-        </div>
+      {/* Add candidate — collapsible */}
+      <div className="rounded-lg border border-border bg-surface">
         <button
-          type="submit"
-          disabled={addCandidate.isPending}
-          className="btn btn-primary mt-3"
+          type="button"
+          onClick={() => setShowAddForm((v) => !v)}
+          className="flex w-full items-center justify-between px-5 py-3.5 text-left"
         >
-          {addCandidate.isPending
-            ? t('common.loading')
-            : t('campaigns.addCandidate')}
+          <div className="flex items-center gap-2">
+            <Plus size={14} className="text-muted" aria-hidden />
+            <span className="text-[12px] font-medium uppercase tracking-widest text-muted">
+              {t('campaigns.manualAdd')}
+            </span>
+          </div>
+          {showAddForm ? (
+            <CaretUp size={14} className="text-muted" aria-hidden />
+          ) : (
+            <CaretDown size={14} className="text-muted" aria-hidden />
+          )}
         </button>
-      </form>
+
+        <AnimatePresence initial={false}>
+          {showAddForm && (
+            <motion.div
+              key="add-form"
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.18, ease: 'easeInOut' }}
+              className="overflow-hidden"
+            >
+              <form
+                onSubmit={(e) => void handleAdd(e)}
+                className="border-t border-border px-5 pb-5 pt-4"
+              >
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <select
+                    value={addCampaignId}
+                    onChange={(e) => setAddCampaignId(e.target.value)}
+                    required
+                    aria-label={t('candidates.colCampaign')}
+                    className="field-control"
+                  >
+                    <option value="">{t('candidates.pickCampaign')}</option>
+                    {campaigns.map((c) => (
+                      <option key={c.id} value={c.id}>{c.title}</option>
+                    ))}
+                  </select>
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                    placeholder="Email"
+                    aria-label="Candidate email"
+                    className="field-control"
+                  />
+                  <input
+                    type="text"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    required
+                    placeholder="Full name"
+                    aria-label="Candidate full name"
+                    className="field-control"
+                  />
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="Phone (optional)"
+                    aria-label="Candidate phone"
+                    className="field-control"
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  disabled={addCandidate.isPending}
+                  loading={addCandidate.isPending}
+                  className="mt-3"
+                >
+                  {t('campaigns.addCandidate')}
+                </Button>
+              </form>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
 
       {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
+        <p role="alert" className="text-[13px] text-destructive">{error}</p>
       )}
 
       {loading ? (
-        <div className="h-32 animate-pulse rounded-lg bg-foreground/5" />
-      ) : filteredRows.length === 0 && allRows.length === 0 ? (
-        <div className="rounded-lg border border-border bg-surface p-8 text-center">
-          <p className="text-sm text-muted">{t('candidates.empty')}</p>
-          <Link
-            href="/campaigns"
-            className="mt-3 inline-block rounded-md bg-accent px-3.5 py-2 text-sm font-medium text-white hover:bg-accent-hover transition-colors"
-          >
-            {t('campaigns.title')}
-          </Link>
+        <div className="space-y-2">
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-10 w-full" />
         </div>
+      ) : filteredRows.length === 0 && allRows.length === 0 ? (
+        <EmptyState
+          icon={<UsersThree size={28} />}
+          title={t('candidates.empty')}
+          action={
+            <Button asChild>
+              <Link href="/campaigns">{t('campaigns.title')}</Link>
+            </Button>
+          }
+        />
       ) : (
         <DataTable
           columns={columns}

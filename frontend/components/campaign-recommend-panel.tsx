@@ -136,7 +136,7 @@ export function CampaignRecommendPanel({
         )}
       </div>
 
-      <div className="max-h-[min(36rem,60vh)] space-y-6 overflow-y-auto pr-1">
+      <div className="space-y-6">
         {displaySections.length === 0 ? (
           <p className="text-sm text-muted">{t('campaigns.wizardBrowseHint')}</p>
         ) : (

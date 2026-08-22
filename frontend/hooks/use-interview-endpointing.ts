@@ -172,6 +172,8 @@ export function useInterviewEndpointing({
       topic === 'encourage' ||
       topic === 'clarify' ||
       topic === 'redirect' ||
+      topic === 'follow_up' ||
+      topic === 'confirm' ||
       topic === 'acknowledge';
     return softTopic ? SHORT_POST_FINAL_GRACE_MS : OPEN_ENDED_POST_FINAL_GRACE_MS;
   }, []);

@@ -5,6 +5,8 @@ import { AdminGuard } from '@/components/admin-guard';
 import { QuestionBankBrowser } from '@/components/question-bank-browser';
 import { useI18n } from '@/lib/i18n';
 import { apiFetch } from '@/lib/api-client';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
 
 export default function QuestionBankPage() {
   const { t } = useI18n();
@@ -75,13 +77,9 @@ export default function QuestionBankPage() {
             </h1>
             <p className="mt-1 text-sm text-muted">{t('questionBank.adminOnly')}</p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowForm((v) => !v)}
-            className="rounded-md bg-accent px-3.5 py-2 text-sm font-medium text-white hover:bg-accent-hover transition-colors"
-          >
+          <Button onClick={() => setShowForm((v) => !v)}>
             {t('questionBank.create')}
-          </button>
+          </Button>
         </div>
 
         {error && (
@@ -91,12 +89,13 @@ export default function QuestionBankPage() {
         )}
 
         {showForm && (
+          <Card>
           <form
             onSubmit={handleCreate}
-            className="rounded-lg border border-border bg-surface p-5 space-y-4"
+            className="space-y-4"
           >
             <h2 className="text-sm font-medium uppercase tracking-wide text-muted">
-              {t('questionBank.create')} — {t('questionBank.scopeSystem')}
+              {t('questionBank.create')} · {t('questionBank.scopeSystem')}
             </h2>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <textarea
@@ -157,33 +156,27 @@ export default function QuestionBankPage() {
               />
             </div>
             <div className="flex gap-2">
-              <button
-                type="submit"
-                disabled={saving || !questionEn.trim()}
-                className="rounded-md bg-accent px-3.5 py-2 text-sm font-medium text-white disabled:opacity-50"
-              >
-                {saving ? t('common.loading') : t('common.save')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowForm(false)}
-                className="rounded-md border border-border px-3.5 py-2 text-sm"
-              >
+              <Button type="submit" disabled={saving || !questionEn.trim()} loading={saving}>
+                {t('common.save')}
+              </Button>
+              <Button type="button" variant="secondary" onClick={() => setShowForm(false)}>
                 {t('common.cancel')}
-              </button>
+              </Button>
             </div>
           </form>
+          </Card>
         )}
 
-        <section className="rounded-lg border border-border bg-surface p-5">
+        <Card>
           <h2 className="mb-4 text-sm font-medium uppercase tracking-wide text-muted">
             {t('questionBank.browseTitle')}
           </h2>
           <QuestionBankBrowser
             key={reloadKey}
             maxHeightClassName="max-h-[36rem]"
+            bilingual
           />
-        </section>
+        </Card>
       </div>
     </AdminGuard>
   );

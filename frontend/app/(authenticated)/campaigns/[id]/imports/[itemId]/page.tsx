@@ -10,6 +10,7 @@ import {
   type CvStructuredPreview,
 } from '@/components/cv-profile-preview';
 import { ImportStatusBadge } from '@/components/import-status-badge';
+import { Button } from '@/components/ui/button';
 
 interface ImportItem {
   id: string;
@@ -123,10 +124,10 @@ export default function ImportCvProfilePage() {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
             <p className="font-medium text-foreground">
-              {item.extracted_full_name ?? '—'}
+              {item.extracted_full_name ?? '-'}
             </p>
             <p className="break-all text-sm text-muted">
-              {item.extracted_email ?? '—'}
+              {item.extracted_email ?? '-'}
             </p>
             {item.extracted_phone && (
               <p className="text-sm text-muted">{item.extracted_phone}</p>
@@ -162,12 +163,9 @@ export default function ImportCvProfilePage() {
       </div>
 
       {item.cv_document_id && (
-        <Link
-          href={`/cv/${item.cv_document_id}/analysis`}
-          className="btn btn-primary"
-        >
-          {t('cvAnalysis.title')}
-        </Link>
+        <Button asChild>
+          <Link href={`/cv/${item.cv_document_id}/analysis`}>{t('cvAnalysis.title')}</Link>
+        </Button>
       )}
     </div>
   );

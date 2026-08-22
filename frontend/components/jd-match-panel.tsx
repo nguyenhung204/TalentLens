@@ -13,6 +13,7 @@ import {
   CheckCircle,
   Warning,
   Wrench,
+  Brain,
 } from '@phosphor-icons/react';
 import { motion } from 'motion/react';
 import { apiFetch } from '@/lib/api-client';
@@ -82,9 +83,12 @@ export function JdMatchPanel({ fileId }: JdMatchPanelProps) {
 
   if (contextLoading || isLoading) {
     return (
-      <div className="flex items-center gap-2 rounded-lg border border-border bg-surface p-4 text-sm text-muted">
-        <Spinner size={16} className="animate-spin text-accent" />
-        {t('cvAnalysis.jdMatching')}
+      <div className="flex items-center gap-2.5 rounded-lg border border-border bg-surface p-4 text-sm text-muted">
+        <span className="relative flex h-5 w-5 shrink-0 items-center justify-center">
+          <span className="absolute h-4 w-4 animate-ping rounded-full bg-accent/20" />
+          <Brain size={16} className="relative text-accent" weight="duotone" />
+        </span>
+        <span className="font-medium text-foreground">{t('cvAnalysis.jdMatching')}</span>
       </div>
     );
   }
@@ -241,7 +245,7 @@ export function FitResultDisplay({ result }: { result: JdMatchResult }) {
               <li key={s.skill_name} className="text-foreground">
                 {s.skill_name}
                 {s.reasoning ? (
-                  <span className="text-muted"> — {s.reasoning}</span>
+                  <span className="text-muted">: {s.reasoning}</span>
                 ) : null}
               </li>
             ))}
@@ -260,7 +264,7 @@ export function FitResultDisplay({ result }: { result: JdMatchResult }) {
               <li key={`${item.priority}-${item.title}`}>
                 <span className="font-medium">{item.title}</span>
                 {item.description ? (
-                  <span className="text-muted"> — {item.description}</span>
+                  <span className="text-muted">: {item.description}</span>
                 ) : null}
               </li>
             ))}

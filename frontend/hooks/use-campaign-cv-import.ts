@@ -5,6 +5,7 @@ import { apiFetch } from '@/lib/api-client';
 import { useI18n } from '@/lib/i18n';
 import type { CvStructuredPreview } from '@/components/cv-profile-preview';
 import { showToast } from '@/components/toast-stack';
+import { MAX_BULK_CV_FILES } from '@/lib/cv-import';
 
 export interface CampaignImportItem {
   id: string;
@@ -62,11 +63,18 @@ export function useCampaignCvImport({
     }
     setUploading(true);
     try {
-      const pdfs = Array.from(files).filter((f) =>
+      let pdfs = Array.from(files).filter((f) =>
         f.name.toLowerCase().endsWith('.pdf'),
       );
       if (pdfs.length === 0) {
         throw new Error('Only PDF files are supported');
+      }
+      if (pdfs.length > MAX_BULK_CV_FILES) {
+        showToast(
+          t('campaigns.bulkImportMaxFiles', { max: MAX_BULK_CV_FILES }),
+          'warning',
+        );
+        pdfs = pdfs.slice(0, MAX_BULK_CV_FILES);
       }
       const failures: string[] = [];
       for (const file of pdfs) {
@@ -225,6 +233,8 @@ export function useCampaignCvImport({
         return t('campaigns.importReady');
       case 'extracting':
         return t('campaigns.importExtracting');
+      case 'analyzing':
+        return t('campaigns.importAnalyzing');
       case 'duplicate':
         return t('campaigns.importDuplicate');
       case 'confirmed':
