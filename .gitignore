@@ -40,6 +40,12 @@ htmlcov/
 # Docker
 *.log
 
+# Runtime temp files
+data/tmp/
+
+# Windows NUL device artifact
+nul
+
 # Debug / introspection artifacts
 _introspect_out.txt
 *_logs.txt
