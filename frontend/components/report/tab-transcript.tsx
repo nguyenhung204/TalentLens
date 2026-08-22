@@ -6,16 +6,25 @@ import type { TFunction } from '@/lib/i18n';
 import {
   chaptersByQuestion,
   clipRange,
+  coverageForQuestion,
   fitTone,
   formatMs,
   qaNeedsReview,
   questionLabel,
   readAnswerDetail,
+  readCoverageItems,
   scoreTone,
   stripReviewFlag,
   toNumber,
 } from '@/lib/report-model';
-import type { Chapter, InterruptEvent, QAEntry, SessionDetail } from '@/types/report';
+import { CoverageMatrix } from './coverage-matrix';
+import type {
+  Chapter,
+  CoverageItem,
+  InterruptEvent,
+  QAEntry,
+  SessionDetail,
+} from '@/types/report';
 import {
   EmptyNote,
   Eyebrow,
@@ -39,10 +48,6 @@ interface Props {
 
 type Filter = 'all' | 'review';
 
-/**
- * Tier 2: every question with its evidence. The recording lives here because
- * each answer's clip range is only useful next to something that can play it.
- */
 export function TabTranscript({
   t,
   session,
@@ -54,10 +59,9 @@ export function TabTranscript({
   const [filter, setFilter] = useState<Filter>('all');
   const [open, setOpen] = useState<Set<number>>(new Set());
   const [activeChapter, setActiveChapter] = useState<number | null>(null);
-  const seekRef = useRef<((globalIdx: number, startMs: number) => void) | null>(
-    null,
-  );
+  const seekRef = useRef<((globalIdx: number, startMs: number) => void) | null>(null);
 
+  const coverageItems = useMemo(() => readCoverageItems(session), [session]);
   const chapterMap = useMemo(() => chaptersByQuestion(chapters), [chapters]);
   const interruptsByQuestion = useMemo(() => {
     const map = new Map<number, InterruptEvent[]>();
@@ -96,9 +100,10 @@ export function TabTranscript({
 
   return (
     <div className="space-y-8">
+      {/* Video player */}
       <section>
         <Eyebrow>{t('review.pipPlayback')}</Eyebrow>
-        <div className="mt-2.5">
+        <div className="mt-3 overflow-hidden rounded-lg bg-black">
           <ReportPipPlayer
             t={t}
             src={pipPlaybackUrl}
@@ -110,11 +115,13 @@ export function TabTranscript({
         </div>
       </section>
 
+      {/* Transcript list */}
       <section className="border-t border-border pt-8">
         <div className="flex flex-wrap items-baseline justify-between gap-3">
           <SectionTitle>{t('review.transcriptTitle')}</SectionTitle>
+          {/* Pill toggle filter */}
           <div
-            className="flex gap-4 text-xs"
+            className="flex items-center gap-1.5 rounded-full border border-border p-0.5"
             role="group"
             aria-label={t('review.filterLabel')}
           >
@@ -129,10 +136,10 @@ export function TabTranscript({
                 type="button"
                 onClick={() => setFilter(value)}
                 aria-pressed={filter === value}
-                className={`border-b pb-0.5 font-medium transition-colors ${
+                className={`rounded-full px-3 py-1 text-[12px] font-medium transition-colors ${
                   filter === value
-                    ? 'border-accent text-accent'
-                    : 'border-transparent text-muted hover:text-foreground'
+                    ? 'bg-accent text-white'
+                    : 'text-muted hover:text-foreground'
                 }`}
               >
                 {label}
@@ -142,15 +149,13 @@ export function TabTranscript({
         </div>
 
         {visible.length === 0 ? (
-          <div className="mt-4">
+          <div className="mt-5">
             <EmptyNote>
-              {questions.length === 0
-                ? t('review.noQuestions')
-                : t('review.noFilterMatch')}
+              {questions.length === 0 ? t('review.noQuestions') : t('review.noFilterMatch')}
             </EmptyNote>
           </div>
         ) : (
-          <ul className="mt-2 divide-y divide-border">
+          <ul className="mt-3 divide-y divide-border">
             {visible.map((qa) => (
               <AnswerRow
                 key={qa.id}
@@ -163,6 +168,7 @@ export function TabTranscript({
                 activeChapter={activeChapter}
                 onSeek={seek}
                 canSeek={Boolean(pipPlaybackUrl)}
+                coverage={coverageForQuestion(coverageItems, qa.question_index)}
               />
             ))}
           </ul>
@@ -182,6 +188,7 @@ interface RowProps {
   activeChapter: number | null;
   onSeek: (globalIdx: number, startMs: number) => void;
   canSeek: boolean;
+  coverage: CoverageItem[];
 }
 
 function AnswerRow({
@@ -194,6 +201,7 @@ function AnswerRow({
   activeChapter,
   onSeek,
   canSeek,
+  coverage,
 }: RowProps) {
   const detail = readAnswerDetail(qa);
   const needsReview = qaNeedsReview(qa);
@@ -215,7 +223,8 @@ function AnswerRow({
         className="flex w-full items-start justify-between gap-4 text-left"
       >
         <div className="flex min-w-0 gap-3">
-          <span className="font-report-mono pt-0.5 text-xs text-muted">
+          {/* Teal mono question number */}
+          <span className="shrink-0 pt-0.5 font-report-mono text-[11px] text-accent">
             {qa.question_index <= 0
               ? '00'
               : String(qa.question_index).padStart(2, '0')}
@@ -231,9 +240,7 @@ function AnswerRow({
                   <span aria-hidden>·</span>
                   <span>
                     {t('review.questionSource')}:{' '}
-                    {t(
-                      `review.source.${qa.question_source}` as 'review.source.hr',
-                    )}
+                    {t(`review.source.${qa.question_source}` as 'review.source.hr')}
                   </span>
                 </>
               )}
@@ -249,22 +256,17 @@ function AnswerRow({
         <div className="flex flex-none items-center gap-3 pt-0.5">
           {fit && (
             <FitBadge
-              label={
-                t(`review.fit.${fit}` as 'review.fit.no_match') ||
-                fit.replace(/_/g, ' ')
-              }
+              label={t(`review.fit.${fit}` as 'review.fit.no_match') || fit.replace(/_/g, ' ')}
               tone={fitTone(fit)}
             />
           )}
           {score != null && (
-            <span
-              className={`font-report-mono text-xs tabular-nums ${TONE_TEXT[tone]}`}
-            >
+            <span className={`font-report-mono text-[12px] tabular-nums ${TONE_TEXT[tone]}`}>
               {score.toFixed(1)}
             </span>
           )}
           <CaretDown
-            className={`shrink-0 text-muted transition-transform ${open ? 'rotate-180' : ''}`}
+            className={`shrink-0 text-muted transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
             size={14}
             aria-hidden
           />
@@ -272,13 +274,13 @@ function AnswerRow({
       </button>
 
       {open && (
-        <div id={panelId} className="mt-3 space-y-3 pl-7 text-[13px]">
+        <div id={panelId} className="mt-4 space-y-4 pl-7 text-[13px]">
           {answerText ? (
-            <blockquote className="border-l-2 border-border pl-3 text-foreground">
+            <blockquote className="border-l-2 border-accent pl-3 text-[13px] leading-relaxed text-foreground">
               {answerText}
             </blockquote>
           ) : (
-            <p className="text-muted">{t('review.noAnswerRecorded')}</p>
+            <p className="italic text-muted">{t('review.noAnswerRecorded')}</p>
           )}
 
           {answerSummary && (
@@ -290,7 +292,7 @@ function AnswerRow({
           {detail.criteria.length > 0 && (
             <div className="rounded-md border border-border bg-surface-raised p-3">
               <Eyebrow>{t('review.evaluationDetail')}</Eyebrow>
-              <ul className="mt-2 space-y-1.5">
+              <ul className="mt-2.5 space-y-2">
                 {detail.criteria.map((criterion, index) => (
                   <li
                     key={`${index}-${criterion.label.slice(0, 24)}`}
@@ -309,18 +311,30 @@ function AnswerRow({
             </div>
           )}
 
+          {coverage.length > 0 && (
+            <div>
+              <Eyebrow>{t('review.coverageMatrix')}</Eyebrow>
+              <CoverageMatrix
+                t={t}
+                items={coverage}
+                canPlay={canSeek}
+                onPlay={(startMs) => onSeek(-1, startMs)}
+              />
+            </div>
+          )}
+
           {(detail.matched.length > 0 || detail.missing.length > 0) && (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <Eyebrow>{t('review.conceptsMatched')}</Eyebrow>
-                <p className="mt-1 text-success">
-                  {detail.matched.join(', ') || '—'}
+                <p className="mt-1.5 text-[13px] text-success">
+                  {detail.matched.join(', ') || '-'}
                 </p>
               </div>
               <div>
                 <Eyebrow>{t('review.conceptsMissing')}</Eyebrow>
-                <p className="mt-1 text-destructive">
-                  {detail.missing.join(', ') || '—'}
+                <p className="mt-1.5 text-[13px] text-destructive">
+                  {detail.missing.join(', ') || '-'}
                 </p>
               </div>
             </div>
@@ -329,7 +343,7 @@ function AnswerRow({
           {detail.hrNotes && (
             <div>
               <Eyebrow>{t('review.hrNotes')}</Eyebrow>
-              <p className="mt-1 text-muted">{detail.hrNotes}</p>
+              <p className="mt-1.5 text-muted">{detail.hrNotes}</p>
             </div>
           )}
 
@@ -340,9 +354,9 @@ function AnswerRow({
           )}
 
           {interrupts.length > 0 && (
-            <div className="flex items-start gap-2 rounded-md bg-surface-raised px-3 py-2 text-muted">
-              <VideoCamera className="mt-0.5 shrink-0" size={14} aria-hidden />
-              <span>
+            <div className="flex items-start gap-2 rounded-md bg-surface-raised px-3 py-2.5 text-muted">
+              <VideoCamera className="mt-0.5 shrink-0" size={13} aria-hidden />
+              <span className="text-[12.5px]">
                 {t('review.answerHadInterrupt', { count: interrupts.length })}
               </span>
             </div>
@@ -351,23 +365,25 @@ function AnswerRow({
           {chapters.length > 0 && (
             <div>
               <Eyebrow>{t('review.chapters')}</Eyebrow>
-              <ul className="mt-2 space-y-1">
+              <ul className="mt-2.5 space-y-1.5">
                 {chapters.map(({ chapter, globalIdx }) => (
                   <li key={`${chapter.question_index}-${chapter.sentence_index}`}>
                     <button
                       type="button"
                       onClick={() => onSeek(globalIdx, chapter.start_ms)}
                       disabled={!canSeek}
-                      className={`w-full rounded-md border px-2.5 py-1.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                      className={`w-full rounded-md border px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                         activeChapter === globalIdx
-                          ? 'border-accent bg-accent-subtle text-accent'
+                          ? 'border-l-2 border-accent bg-surface-raised text-foreground'
                           : 'border-border bg-surface hover:bg-surface-raised'
                       }`}
                     >
-                      <span className="font-report-mono text-xs tabular-nums text-muted">
+                      <span className="font-report-mono text-[11px] tabular-nums text-muted">
                         {formatMs(chapter.start_ms)}
                       </span>
-                      <span className="mt-0.5 block">{chapter.sentence_text}</span>
+                      <span className="mt-0.5 block text-[12.5px]">
+                        {chapter.sentence_text}
+                      </span>
                     </button>
                   </li>
                 ))}
@@ -376,7 +392,7 @@ function AnswerRow({
           )}
 
           {chapters.length === 0 && (
-            <p className="text-xs text-muted">{t('review.chaptersPending')}</p>
+            <p className="text-[12px] italic text-muted">{t('review.chaptersPending')}</p>
           )}
 
           {qa.question_source === 'cv_verify' && (

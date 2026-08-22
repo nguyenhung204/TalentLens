@@ -3,7 +3,6 @@
 import {
   Camera,
   CheckCircle,
-  Circle,
   Eye,
   Lock,
   Microphone,
@@ -32,11 +31,6 @@ interface Props {
   auditUnavailable: boolean;
 }
 
-/**
- * Tier 5: provenance. What happened when, what the candidate agreed to, and who
- * has opened this report. This is the tab that answers "can we defend this
- * decision", so absent data is stated rather than hidden.
- */
 export function TabSession({
   t,
   locale,
@@ -54,24 +48,9 @@ export function TabSession({
     consent
       ? [
           { key: 'mic', label: t('review.consentMic'), granted: consent.mic, icon: Microphone },
-          {
-            key: 'camera',
-            label: t('review.consentCamera'),
-            granted: consent.camera,
-            icon: Camera,
-          },
-          {
-            key: 'screen',
-            label: t('review.consentScreen'),
-            granted: consent.screen,
-            icon: Monitor,
-          },
-          {
-            key: 'llm',
-            label: t('review.consentLlm'),
-            granted: consent.llm_processing,
-            icon: Sparkle,
-          },
+          { key: 'camera', label: t('review.consentCamera'), granted: consent.camera, icon: Camera },
+          { key: 'screen', label: t('review.consentScreen'), granted: consent.screen, icon: Monitor },
+          { key: 'llm', label: t('review.consentLlm'), granted: consent.llm_processing, icon: Sparkle },
         ]
       : [];
 
@@ -79,31 +58,32 @@ export function TabSession({
     <div className="space-y-6">
       <SectionTitle>{t('review.sessionLogTitle')}</SectionTitle>
 
+      {/* Timeline */}
       <ReportCard>
         <Eyebrow>{t('review.sessionTimeline')}</Eyebrow>
         {timeline.length === 0 ? (
-          <p className="mt-2 text-[12.5px] text-muted">{t('review.noTimeline')}</p>
+          <p className="mt-2 text-[12.5px] italic text-muted">{t('review.noTimeline')}</p>
         ) : (
-          <ol className="mt-3">
+          <ol className="mt-4 ml-1">
             {timeline.map((entry, index) => (
               <li
                 key={`${entry.labelKey}-${entry.timestamp}-${index}`}
-                className="flex gap-3 border-l border-border pb-3 pl-4 last:border-transparent last:pb-0"
-                style={{ marginLeft: 3 }}
+                className="flex gap-3 border-l-2 border-border pb-4 pl-4 last:border-transparent last:pb-0"
               >
-                <Circle
-                  className="-ml-[22px] mt-1 shrink-0 text-muted"
-                  size={10}
-                  weight="fill"
+                {/* Dot on the rail */}
+                <span
+                  className="-ml-[21px] mt-1.5 h-2 w-2 shrink-0 rounded-full bg-accent ring-2 ring-background"
                   aria-hidden
                 />
-                <p className="text-[12.5px] text-foreground">
-                  <span className="font-report-mono text-muted">
+                <p className="text-[13px] text-foreground">
+                  <span className="font-report-mono text-[11px] text-muted">
                     {formatDateTime(entry.timestamp, locale)}
                   </span>{' '}
-                  {t(entry.labelKey as 'review.timelineStarted')}
+                  <span className="ml-1">
+                    {t(entry.labelKey as 'review.timelineStarted')}
+                  </span>
                   {entry.detail && (
-                    <span className="text-muted"> — {entry.detail}</span>
+                    <span className="text-muted">: {entry.detail}</span>
                   )}
                 </p>
               </li>
@@ -121,19 +101,17 @@ export function TabSession({
         )}
       </ReportCard>
 
+      {/* Consent */}
       <ReportCard>
         <Eyebrow>{t('review.consentRecorded')}</Eyebrow>
         {consent ? (
           <>
-            <ul className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <ul className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
               {consentItems.map((item) => {
                 const Icon = item.icon;
                 const StateIcon = item.granted ? CheckCircle : XCircle;
                 return (
-                  <li
-                    key={item.key}
-                    className="flex items-center gap-1.5 text-[12.5px] text-foreground"
-                  >
+                  <li key={item.key} className="flex items-center gap-2 text-[12.5px] text-foreground">
                     <StateIcon
                       className={item.granted ? 'text-success' : 'text-destructive'}
                       size={14}
@@ -141,7 +119,7 @@ export function TabSession({
                       aria-hidden
                     />
                     <Icon className="text-muted" size={13} aria-hidden />
-                    {item.label}
+                    <span>{item.label}</span>
                     <span className="sr-only">
                       {item.granted ? t('review.consentGranted') : t('review.consentDenied')}
                     </span>
@@ -149,45 +127,41 @@ export function TabSession({
                 );
               })}
             </ul>
-            <p className="mt-2.5 text-xs text-muted">
-              {t('review.consentAcceptedAt', {
-                timestamp: formatDateTime(consent.accepted_at, locale),
-              })}{' '}
-              ·{' '}
-              {t('review.consentRetention', { days: consent.retention_days })}
+            <p className="mt-3 text-[11px] text-muted">
+              {t('review.consentAcceptedAt', { timestamp: formatDateTime(consent.accepted_at, locale) })}{' '}
+              · {t('review.consentRetention', { days: consent.retention_days })}
             </p>
           </>
         ) : (
-          <p className="mt-2 text-[12.5px] text-muted">
-            {consentUnavailable
-              ? t('review.consentUnavailable')
-              : t('review.noConsent')}
+          <p className="mt-2 text-[12.5px] italic text-muted">
+            {consentUnavailable ? t('review.consentUnavailable') : t('review.noConsent')}
           </p>
         )}
       </ReportCard>
 
+      {/* Audit trail */}
       <ReportCard>
         <div className="flex items-center gap-1.5">
-          <Lock className="text-muted" size={13} aria-hidden />
+          <Lock className="text-muted" size={12} aria-hidden />
           <Eyebrow>{t('review.auditTrail')}</Eyebrow>
         </div>
         {auditUnavailable ? (
-          <p className="mt-2 text-[12.5px] text-muted">{t('review.auditUnavailable')}</p>
+          <p className="mt-2 text-[12.5px] italic text-muted">{t('review.auditUnavailable')}</p>
         ) : audit.length === 0 ? (
-          <p className="mt-2 text-[12.5px] text-muted">{t('review.noAudit')}</p>
+          <p className="mt-2 text-[12.5px] italic text-muted">{t('review.noAudit')}</p>
         ) : (
-          <ul className="mt-2 space-y-1.5">
+          <ul className="mt-2.5 space-y-2">
             {audit.map((entry, index) => (
               <li
                 key={`${entry.created_at}-${entry.actor}-${index}`}
-                className="flex items-center gap-2 text-[12.5px] text-foreground"
+                className="flex items-center gap-2 text-[12px] text-foreground"
               >
-                <Eye className="shrink-0 text-muted" size={13} aria-hidden />
+                <Eye className="shrink-0 text-muted" size={12} aria-hidden />
                 <span className="font-report-mono text-muted">
                   {formatDateTime(entry.created_at, locale)}
                 </span>
                 <span className="truncate">{entry.actor}</span>
-                <span className="text-muted">— {entry.action}</span>
+                <span className="text-muted">: {entry.action}</span>
               </li>
             ))}
           </ul>

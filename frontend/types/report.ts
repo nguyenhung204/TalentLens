@@ -29,6 +29,7 @@ export interface QAEntry {
   semantic_match?: Record<string, unknown> | null;
   expected_answer_fit?: string | null;
   question_source?: string | null;
+  expected_concepts?: string[] | null;
 }
 
 export interface SessionDetail {
@@ -45,7 +46,25 @@ export interface SessionDetail {
   attempt_count?: number | null;
   max_attempts?: number | null;
   last_interrupt_reason?: string | null;
+  coverage_json?: CoverageMatrix | CoverageItem[] | { items?: CoverageItem[] } | null;
   questions: QAEntry[];
+}
+
+export type CoverageStatus = 'covered' | 'vague' | 'missing';
+
+export interface CoverageItem {
+  concept: string;
+  status: CoverageStatus | string;
+  quote?: string | null;
+  source_question_index?: number;
+  assigned_question_index?: number;
+  start_ms?: number | null;
+  end_ms?: number | null;
+}
+
+export interface CoverageMatrix {
+  overall_score?: number;
+  items: CoverageItem[];
 }
 
 export interface ObservableSignal {

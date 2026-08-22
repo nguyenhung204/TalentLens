@@ -1,5 +1,7 @@
 import { resolveHrBriefing } from '@/lib/hr-briefing';
+import { readCoverageItems } from '@/lib/report-model';
 import type { CvAnalysisResult } from '@/types/cv-analysis';
+import type { CoverageItem, SessionDetail } from '@/types/report';
 
 export interface PdfQaEntry {
   question_index: number;
@@ -15,6 +17,7 @@ export interface PdfSessionDetail {
   id: string;
   overall_score: number | null;
   summary: Record<string, unknown> | null;
+  coverage_json?: unknown;
   cv_document_id?: string | null;
   questions: PdfQaEntry[];
 }
@@ -122,4 +125,11 @@ export function pdfSummaryText(
 
 export function pdfBriefing(cv: CvAnalysisResult | null) {
   return cv ? resolveHrBriefing(cv) : null;
+}
+
+export function pdfCoverageItems(
+  session: PdfSessionDetail | null | undefined,
+): CoverageItem[] {
+  if (!session) return [];
+  return readCoverageItems(session as Pick<SessionDetail, 'coverage_json' | 'summary'>);
 }

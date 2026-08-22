@@ -2,6 +2,7 @@ import { headers } from 'next/headers';
 import {
   loadPdfReportBundle,
   pdfBriefing,
+  pdfCoverageItems,
   pdfSummaryText,
 } from '@/lib/pdf-report-data';
 import type { SkillAssessment } from '@/types/cv-analysis';
@@ -59,6 +60,7 @@ export default async function PdfTemplatePage({ params }: PageProps) {
     hasReviewFlag(summaryRaw) ||
     hasReviewFlag(session?.summary?.needs_human_review);
   const briefing = pdfBriefing(bundle.cv);
+  const coverage = pdfCoverageItems(session);
 
   const summaryObj = (session?.summary ?? {}) as Record<string, unknown>;
   const rating = String(
@@ -173,7 +175,7 @@ export default async function PdfTemplatePage({ params }: PageProps) {
                 >
                   {session.overall_score != null
                     ? Number(session.overall_score).toFixed(1)
-                    : '—'}
+                    : '-'}
                 </div>
               </div>
             </div>
@@ -225,6 +227,51 @@ export default async function PdfTemplatePage({ params }: PageProps) {
               </div>
             )}
           </section>
+
+          {coverage.length > 0 && (
+            <section className="mt-8">
+              <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+                Coverage matrix
+              </h2>
+              <ul className="mt-3 space-y-2 text-sm">
+                {coverage.map((item, index) => {
+                  const assigned = item.assigned_question_index ?? 0;
+                  const source = item.source_question_index ?? 0;
+                  const cross = source > 0 && assigned > 0 && source !== assigned;
+                  return (
+                    <li
+                      key={`${assigned}-${item.concept}-${index}`}
+                      className="border-b border-gray-100 pb-2"
+                    >
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <span className="font-medium text-gray-900">
+                          {item.concept}
+                        </span>
+                        <span className="text-xs uppercase tracking-wide text-gray-500">
+                          {String(item.status || 'missing')}
+                        </span>
+                        {assigned > 0 && (
+                          <span className="text-xs text-gray-500">
+                            Q{assigned}
+                          </span>
+                        )}
+                        {cross && (
+                          <span className="text-xs text-gray-600">
+                            Extracted from Q{source}
+                          </span>
+                        )}
+                      </div>
+                      {item.quote ? (
+                        <p className="mt-1 text-xs italic text-gray-600">
+                          “{item.quote}”
+                        </p>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
 
           {/* Q&A cards */}
           <section className="mt-8">
@@ -392,16 +439,16 @@ export default async function PdfTemplatePage({ params }: PageProps) {
               <p className="mt-1 text-sm">
                 Integrity:{' '}
                 <span className="font-medium">
-                  {String(bundle.integrity.integrity_tag ?? '—')}
+                  {String(bundle.integrity.integrity_tag ?? '-')}
                 </span>
                 {' · '}
                 Trust:{' '}
                 {bundle.integrity.final_trust_score != null
                   ? Number(bundle.integrity.final_trust_score).toFixed(2)
-                  : '—'}
+                  : '-'}
               </p>
               <p className="mt-1 text-xs text-gray-500">
-                Soft audit for HR review — observational only, not automatic
+                Soft audit for HR review, observational only, not automatic
                 pass/fail.
               </p>
             </section>

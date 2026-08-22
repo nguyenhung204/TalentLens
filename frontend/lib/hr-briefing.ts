@@ -63,7 +63,7 @@ export function resolveHrBriefing(result: CvAnalysisResult): HrBriefing {
 
   let hire_recommendation: HrBriefing['hire_recommendation'] = 'interview';
   let recommendation_rationale =
-    'Derived from stored JD signals — re-run analysis for a full HR briefing.';
+    'Derived from stored JD signals. Re-run analysis for a full HR briefing.';
 
   if (fit_score != null && fit_score < 40) {
     hire_recommendation = 'reject';
@@ -71,7 +71,7 @@ export function resolveHrBriefing(result: CvAnalysisResult): HrBriefing {
   } else if (criticalGaps >= 3 || (fit_score != null && fit_score < 60)) {
     hire_recommendation = 'hold';
     recommendation_rationale =
-      'Material JD gaps in legacy analysis — hold for a focused screen.';
+      'Material JD gaps in legacy analysis. Hold for a focused screen.';
   } else if (fit_score != null && fit_score >= 80 && criticalGaps === 0) {
     hire_recommendation = 'advance';
     recommendation_rationale = 'Strong JD fit in legacy analysis data.';

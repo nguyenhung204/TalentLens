@@ -26,10 +26,6 @@ interface Props {
 /**
  * Persistent verdict rail. Visible on every tab so the headline numbers never
  * scroll out of reach while HR is reading evidence.
- *
- * There is deliberately no accept / reject control here: the platform has no
- * hiring-decision field or endpoint yet, and a button that silently does
- * nothing is worse than no button.
  */
 export function ReportSidebar({
   t,
@@ -52,54 +48,57 @@ export function ReportSidebar({
   return (
     <aside className="lg:sticky lg:top-6 lg:self-start">
       <div className="rounded-lg border border-border bg-surface p-5">
+        {/* Rating */}
         <Eyebrow>{t('review.performanceRating')}</Eyebrow>
-        <div className="mt-2 flex items-center gap-2">
+        <div className="mt-2.5 flex items-center gap-2.5">
           <span
-            className={`h-2 w-2 shrink-0 rounded-full ${TONE_DOT[summary.tone]}`}
+            className={`h-2.5 w-2.5 shrink-0 rounded-full ${TONE_DOT[summary.tone]}`}
             aria-hidden
           />
-          <span className="font-report-serif text-xl font-semibold capitalize text-foreground">
+          <span className="font-report-serif text-[22px] font-semibold capitalize leading-tight text-foreground">
             {summary.rating || t('review.ratingPending')}
           </span>
         </div>
         {recommendation && (
-          <p className="mt-1.5 text-xs text-muted">
+          <p className="mt-1.5 text-[11px] text-muted">
             {t('review.cvDecisionShort')}:{' '}
             {t(`cvAnalysis.rec.${recommendation}` as 'cvAnalysis.rec.interview')}
           </p>
         )}
 
+        {/* Score bars */}
         <div className="mt-5 space-y-4 border-t border-border pt-4">
           <div>
             <div className="flex items-baseline justify-between">
-              <span className="text-xs text-muted">{t('review.overallScore')}</span>
-              <span className="font-report-mono text-sm font-medium tabular-nums text-foreground">
-                {overall != null ? `${overall.toFixed(1)}/10` : '—'}
+              <span className="text-[11px] text-muted">{t('review.overallScore')}</span>
+              <span className="font-report-mono text-[13px] font-medium tabular-nums text-foreground">
+                {overall != null ? `${overall.toFixed(1)}/10` : '-'}
               </span>
             </div>
-            <div className="mt-1.5">
+            <div className="mt-2">
               <ScoreBar value={overall ?? 0} tone={scoreTone(overall)} />
             </div>
           </div>
 
-          <div>
+          <div className="border-t border-border-subtle pt-3">
             <div className="flex items-baseline justify-between">
-              <span className="text-xs text-muted">{t('review.trustScore')}</span>
-              <span className="font-report-mono text-sm font-medium tabular-nums text-foreground">
-                {trust != null ? trust.toFixed(2) : '—'}
+              <span className="text-[11px] text-muted">{t('review.trustScore')}</span>
+              <span className="font-report-mono text-[13px] font-medium tabular-nums text-foreground">
+                {trust != null ? trust.toFixed(2) : '-'}
                 {tag ? ` · ${tag}` : ''}
               </span>
             </div>
-            <div className="mt-1.5">
-              {/* Trust is stored 0–1; the bar shares the 0–10 scale. */}
+            <div className="mt-2">
+              {/* Trust stored 0–1; bar shares the 0–10 scale */}
               <ScoreBar value={(trust ?? 0) * 10} tone={trustTone(tag)} />
             </div>
           </div>
         </div>
 
+        {/* System status */}
         <div className="mt-5 border-t border-border pt-4">
           <div className="flex items-start justify-between gap-2">
-            <span className="text-xs text-muted">{t('review.systemStatus')}</span>
+            <span className="text-[11px] text-muted">{t('review.systemStatus')}</span>
             <Pill tone={statusTone}>
               {statusKind === 'attention'
                 ? t('review.statusAttention')
@@ -109,10 +108,11 @@ export function ReportSidebar({
             </Pill>
           </div>
           {statusDetail && (
-            <p className="mt-1.5 text-xs text-muted">{statusDetail}</p>
+            <p className="mt-1.5 text-[11px] text-muted">{statusDetail}</p>
           )}
         </div>
 
+        {/* Metadata */}
         <dl className="mt-5 space-y-2 border-t border-border pt-4">
           <MetricRow
             asDefinition
@@ -127,12 +127,12 @@ export function ReportSidebar({
           <MetricRow
             asDefinition
             label={t('review.language')}
-            value={(session?.language_preference ?? '—').toUpperCase()}
+            value={(session?.language_preference ?? '-').toUpperCase()}
           />
           <MetricRow
             asDefinition
             label={t('review.sessionStatus')}
-            value={session?.status ?? '—'}
+            value={session?.status ?? '-'}
           />
           <MetricRow
             asDefinition
@@ -143,13 +143,13 @@ export function ReportSidebar({
 
         {summary.needsReview && (
           <div className="mt-5 flex items-start gap-2 border-t border-border pt-4">
-            <Warning className="mt-0.5 shrink-0 text-warning" size={14} aria-hidden />
-            <p className="text-xs text-muted">{t('review.sidebarReviewHint')}</p>
+            <Warning className="mt-0.5 shrink-0 text-warning" size={13} aria-hidden />
+            <p className="text-[11px] text-muted">{t('review.sidebarReviewHint')}</p>
           </div>
         )}
       </div>
 
-      <p className="mt-3 px-1 text-[11px] leading-relaxed text-muted">
+      <p className="mt-3 px-1 text-[10px] italic leading-relaxed text-muted/60">
         {t('review.decisionDisclaimer')}
       </p>
     </aside>
