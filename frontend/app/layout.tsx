@@ -6,11 +6,15 @@ import {
   Source_Serif_4,
 } from "next/font/google";
 import { Providers } from "./providers";
+import { SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site-config";
 import "./globals.css";
 
+// "vietnamese" subset added alongside "latin" — the product ships a vi.json
+// locale end-to-end (interview UI, question bank, candidate invite pages),
+// so Inter needs Vietnamese diacritic coverage, not just Latin glyphs.
 const inter = Inter({
   variable: "--font-inter",
-  subsets: ["latin"],
+  subsets: ["latin", "vietnamese"],
 });
 
 const jetbrainsMono = JetBrains_Mono({
@@ -35,9 +39,19 @@ const reportMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "TalentLens",
-  description:
-    "Real-time AI-powered interview sessions with live transcription, feedback, and evaluation",
+  metadataBase: new URL(SITE_URL),
+  title: {
+    default: `${SITE_NAME}: AI Interview and CV Screening Platform`,
+    template: `%s | ${SITE_NAME}`,
+  },
+  description: SITE_DESCRIPTION,
+  openGraph: {
+    siteName: SITE_NAME,
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+  },
 };
 
 export default function RootLayout({
@@ -50,7 +64,7 @@ export default function RootLayout({
       lang="en"
       className={`${inter.variable} ${jetbrainsMono.variable} ${reportSerif.variable} ${reportMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full font-sans">
+      <body className="h-full overflow-hidden font-sans">
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:rounded-md focus:bg-accent focus:px-3 focus:py-1.5 focus:text-sm focus:text-white"

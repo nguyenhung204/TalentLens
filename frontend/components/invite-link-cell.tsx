@@ -22,7 +22,7 @@ export function InviteLinkCell({ url, copyKey }: InviteLinkCellProps) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      showToast('Could not copy — copy the link manually.', 'warning');
+      showToast('Could not copy. Copy the link manually.', 'warning');
     }
   }
 

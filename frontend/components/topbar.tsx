@@ -1,40 +1,60 @@
 'use client';
 
+import Link from 'next/link';
 import { List } from '@phosphor-icons/react';
 import { LanguageSwitcher } from './language-switcher';
 import { UserMenu } from './user-menu';
+import { BrandMark } from './brand-mark';
 
 interface TopbarProps {
   onMenuToggle?: () => void;
 }
 
+/**
+ * Authenticated app topbar — editorial product shell.
+ *
+ * Design intent:
+ * - Exact 56px height: tall enough to be comfortable, compact enough to
+ *   give maximum vertical space to the content below.
+ * - Left: BrandMark (glyph + wordmark on lg, glyph-only handled by mobile
+ *   drawer pattern). Hamburger only shown on mobile.
+ * - Right: LanguageSwitcher + UserMenu — restrained utility cluster.
+ * - The border-b is the only structural separator — no background gradients,
+ *   no drop shadow, no elevated z-layer effect. The surface is flat and clean.
+ * - Same bg-surface token as the sidebar, creating a visually unified chrome
+ *   band across the full top of the viewport.
+ */
 export function Topbar({ onMenuToggle }: TopbarProps) {
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-surface px-4 lg:px-6">
+    <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-surface px-4 lg:px-5">
+
       <div className="flex items-center gap-3">
+        {/* Hamburger — mobile only; sidebar toggle handles desktop */}
         <button
           type="button"
           onClick={onMenuToggle}
           aria-label="Open navigation menu"
-          className="flex items-center justify-center rounded-md p-1.5 text-muted transition-colors hover:bg-surface-raised hover:text-foreground lg:hidden"
+          className="flex items-center justify-center rounded-md p-1.5 text-muted transition-colors duration-[var(--duration-fast)] hover:bg-surface-raised hover:text-foreground lg:hidden"
         >
-          <List size={20} weight="bold" aria-hidden="true" />
+          <List size={18} weight="regular" aria-hidden="true" />
         </button>
 
-        <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-md bg-accent">
-            <span className="text-[10px] font-semibold text-white">AI</span>
-          </div>
-          <span className="text-sm font-semibold text-foreground">
-            TalentLens
-          </span>
-        </div>
+        {/* BrandMark: links back to landing page — visible on mobile topbar */}
+        <Link
+          href="/"
+          aria-label="TalentLens home"
+          className="transition-opacity duration-[var(--duration-fast)] hover:opacity-75"
+        >
+          <BrandMark size="sm" />
+        </Link>
       </div>
 
-      <div className="flex items-center gap-1">
+      {/* Right cluster — utility controls only, no nav items */}
+      <div className="flex items-center gap-0.5">
         <LanguageSwitcher />
         <UserMenu />
       </div>
+
     </header>
   );
 }

@@ -3,6 +3,7 @@
 import { SignOut } from '@phosphor-icons/react';
 import { useAuthStore } from '@/stores/auth-store';
 import { useI18n } from '@/lib/i18n';
+import { Button } from '@/components/ui/button';
 
 export function UserMenu() {
   const { t } = useI18n();
@@ -14,15 +15,16 @@ export function UserMenu() {
       <span className="hidden text-[13px] text-muted sm:inline-block">
         {user?.email ?? ''}
       </span>
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="sm"
         onClick={logout}
         aria-label={t('nav.logout')}
-        className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] text-muted transition-colors hover:bg-surface-raised hover:text-foreground"
+        leftIcon={<SignOut size={16} aria-hidden="true" />}
       >
-        <SignOut size={16} aria-hidden="true" />
         <span className="hidden sm:inline">{t('nav.logout')}</span>
-      </button>
+      </Button>
     </div>
   );
 }
