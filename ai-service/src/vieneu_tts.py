@@ -1,11 +1,17 @@
-"""VieNeu-TTS adapter — v3 Turbo ONNX, Vietnamese true-stream mini-WAV PCM16.
+"""VieNeu-TTS adapter — v3.3.0 Turbo ONNX, bilingual Vi+En true-stream mini-WAV PCM16.
 
 Forces ``backend="onnx"`` so inference stays torch-free and does not steal
 CUDA VRAM from whisper.cpp.
 
+VieNeu v3.3.0 uses a Qwen3 talker backbone + sea-g2p phonemizer that switches
+between Vietnamese and English G2P in a single inference pass.  Mixed sentences
+like "Bạn có kinh nghiệm với React và Node.js không?" are spoken naturally
+without splitting across engines.
+
 True streaming: ``infer_stream`` emits a playable RIFF WAV every ~300ms,
 cut at a zero-crossing inside a 280–320ms window (no click/pop, no fade).
-Default precision is fp32 for vocoder quality on CPU.
+Default precision is int8 (fastest on CPU); use VIENEU_PRECISION=fp32 for
+maximum vocoder quality.
 """
 
 from __future__ import annotations
@@ -28,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_SAMPLE_RATE = 48_000
 # Ngọc Lan: v3 default — soft, natural, strong En–Vi code-switching.
-# English interviews use Piper (see tts_service.py); VieNeu is VI-only.
+# VieNeu v3.3.0 handles both Vi and En natively; this voice is used for all languages.
 DEFAULT_VOICE_VI = "Ngọc Lan"
 # Conversational interview tone — tin_tuc (news anchor) sounds stiff/robotic.
 DEFAULT_STYLE_VI = "tu_nhien"
@@ -200,7 +206,7 @@ class VieNeuTTSEngine:
         self._sample_rate = sample_rate or int(
             _env("VIENEU_SAMPLE_RATE", str(DEFAULT_SAMPLE_RATE))
         )
-        self._precision = _env("VIENEU_PRECISION", "fp32")
+        self._precision = _env("VIENEU_PRECISION", "int8")
         self._infer_lock = threading.Lock()
         self._engine = engine
         self._warmed = False
@@ -210,6 +216,12 @@ class VieNeuTTSEngine:
         return self._warmed
 
     def resolve_voice(self, voice_hint: str) -> str:
+        """Map any voice hint to a VieNeu preset name.
+
+        VieNeu v3.3.0 handles En–Vi bilingual natively, so both "en" and "vi"
+        hints resolve to the configured Vietnamese preset voice — the engine
+        will code-switch to English pronunciation automatically via sea-g2p.
+        """
         hint = (voice_hint or "").strip().lower()
         if hint in (
             "vi",
@@ -300,22 +312,36 @@ class VieNeuTTSEngine:
         return self._engine
 
     def bootstrap_warmup(self) -> None:
-        """Load models + short VI infer so first speak has ~0 load cost."""
+        """Load models + bilingual infer so first speak has ~0 load cost.
+
+        Runs one Vietnamese sentence and one mixed En–Vi sentence to warm up
+        both the Vi and En G2P paths of the sea-g2p phonemizer.
+        """
         rss_before = _rss_mb()
         engine = self._ensure_engine()
         self._voice_vi = self._ensure_known_voice(engine, self._voice_vi)
         sample_rate = self._resolve_sample_rate(engine)
         logger.info(
-            "[VieNeu-TTS] Executing warm-up (vi=%s/%s sr=%d precision=%s)...",
+            "[VieNeu-TTS] Executing bilingual warm-up (voice=%s/%s sr=%d precision=%s)...",
             self._voice_vi,
             self._style_vi,
             sample_rate,
             self._precision,
         )
         with self._infer_lock:
+            # Warm up Vietnamese path.
             list(
                 self._stream_sentence_wavs(
                     "Khởi động hệ thống.",
+                    self._voice_vi,
+                    self._style_vi,
+                    engine,
+                )
+            )
+            # Warm up bilingual code-switching path (En terms inside Vi sentence).
+            list(
+                self._stream_sentence_wavs(
+                    "Bạn có kinh nghiệm với React và Node.js không?",
                     self._voice_vi,
                     self._style_vi,
                     engine,
@@ -325,7 +351,7 @@ class VieNeuTTSEngine:
         rss_after = _rss_mb()
         if rss_before is not None and rss_after is not None:
             logger.info(
-                "[VieNeu-TTS] Warm-up complete (vi=%s sr=%d rss_mb=%.0f→%.0f).",
+                "[VieNeu-TTS] Bilingual warm-up complete (voice=%s sr=%d rss_mb=%.0f→%.0f).",
                 self._voice_vi,
                 sample_rate,
                 rss_before,
@@ -333,7 +359,7 @@ class VieNeuTTSEngine:
             )
         else:
             logger.info(
-                "[VieNeu-TTS] Warm-up complete (vi=%s/%s sr=%d).",
+                "[VieNeu-TTS] Bilingual warm-up complete (voice=%s/%s sr=%d).",
                 self._voice_vi,
                 self._style_vi,
                 sample_rate,

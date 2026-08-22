@@ -46,3 +46,36 @@ def test_lexicon_override_from_env(monkeypatch):
 def test_empty_and_whitespace_passthrough():
     assert normalize_mixed_language_text("") == ""
     assert normalize_mixed_language_text("   ") == "   "
+
+
+def test_it_lexicon_keeps_english_tokens():
+    out = normalize_mixed_language_text(
+        "Bạn dùng React, Kubernetes, Docker và GraphQL chứ?"
+    )
+    assert "React" in out
+    assert "Kubernetes" in out
+    assert "Docker" in out
+    assert "Graph QL" in out
+    assert "ri-ách" not in out.lower()
+    assert "Kiu-bơ" not in out
+
+
+def test_k8s_expands_to_kubernetes():
+    out = normalize_mixed_language_text("Cluster K8s trên AWS.")
+    assert "Kubernetes" in out
+
+
+def test_phrase_pauses_use_em_dash_not_ellipsis():
+    from tts_text_normalize import insert_phrase_pauses
+
+    out = insert_phrase_pauses("Cảm ơn bạn. Chúng ta sang câu tiếp theo.")
+    assert "—" in out
+    assert "..." not in out
+    assert out.startswith("Cảm ơn bạn. —")
+
+
+def test_phrase_pauses_skip_already_dashed():
+    from tts_text_normalize import insert_phrase_pauses
+
+    src = "Cảm ơn. — Câu tiếp."
+    assert insert_phrase_pauses(src) == src

@@ -1,4 +1,8 @@
 from unittest.mock import MagicMock
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
@@ -172,6 +176,62 @@ def test_route_next_turn_truncates_long_tool_reason() -> None:
     assert len(result.reason.split()) <= 10
 
 
+def test_route_next_turn_overlap_hits_from_previous_topics() -> None:
+    client = MagicMock()
+    client.generate_tool_call.return_value = {
+        "name": "clarify",
+        "arguments": {
+            "spoken_text": "Noted on polymorphism. Back to REST — how do you version APIs?",
+            "reason": "overlap plus current",
+            "overlap_hits": [
+                {
+                    "question_index": 1,
+                    "excerpt": "I used polymorphism for the strategy",
+                    "confidence": 0.92,
+                    "evidence": "polymorphism",
+                    "is_explicit": True,
+                },
+                {"question_index": 99, "excerpt": "ignored"},
+            ],
+        },
+    }
+    service = LLMService(llm_client=client)
+    topic = pb2.PreviousTopic(
+        question_index=1,
+        question_text="Explain OOP.",
+        expected_concepts=["polymorphism"],
+    )
+    result = service.route_next_turn(
+        _request(
+            current_question_text="What is REST?",
+            answer_text="For REST I use JSON. Also polymorphism via strategy pattern.",
+            previous_topics=[topic],
+        )
+    )
+    assert result.action == "clarify"
+    hits = list(result.overlap_hits)
+    assert len(hits) == 1
+    assert hits[0].question_index == 1
+    assert "polymorphism" in hits[0].excerpt.lower()
+
+
+def test_format_previous_topics_trims_answer() -> None:
+    from interview.routing import format_previous_topics_block
+
+    topic = pb2.PreviousTopic(
+        question_index=2,
+        question_text="What is Docker?",
+        expected_concepts=["containers"],
+        answer_so_far="x" * 400,
+    )
+    block = format_previous_topics_block(
+        pb2.RouteNextTurnRequest(previous_topics=[topic])
+    )
+    assert "Q2:" in block
+    assert "containers" in block
+    assert len(block) < 500
+
+
 def test_route_tools_distinguish_clarify_and_redirect() -> None:
     from interview.llm_service import ROUTE_NEXT_TURN_TOOLS
 
@@ -179,3 +239,168 @@ def test_route_tools_distinguish_clarify_and_redirect() -> None:
     assert "MIXED" in by_name["clarify"] or "mixed" in by_name["clarify"].lower()
     assert "salary" in by_name["redirect"].lower()
     assert "on-topic" in by_name["redirect"].lower() or "OFF-SCOPE" in by_name["redirect"]
+    assert "PREVIOUS_TOPICS" in by_name["redirect"] or "overlap" in by_name["redirect"].lower()
+    params = ROUTE_NEXT_TURN_TOOLS[0]["function"]["parameters"]["properties"]
+    assert "overlap_hits" in params
+    assert "follow_up" in by_name
+    assert "confirm" in by_name
+    assert "sibling" in by_name["follow_up"].lower() or "explicit" in by_name["follow_up"].lower()
+
+
+def test_follow_up_explicit_kafka_with_overlap() -> None:
+    client = MagicMock()
+    client.generate_tool_call.return_value = {
+        "name": "follow_up",
+        "arguments": {
+            "spoken_text": "How do you tune Kafka consumer lag?",
+            "reason": "explicit kafka",
+            "topic": "Kafka Consumer",
+            "confidence": 0.93,
+            "evidence": "Kafka Consumer",
+            "is_explicit": True,
+            "value": "high",
+            "overlap_hits": [
+                {
+                    "question_index": 7,
+                    "excerpt": "Kafka Consumer",
+                    "confidence": 0.93,
+                    "evidence": "Kafka Consumer",
+                    "is_explicit": True,
+                }
+            ],
+        },
+    }
+    service = LLMService(llm_client=client)
+    prior = pb2.PreviousTopic(
+        question_index=7,
+        question_text="Explain Kafka consumers.",
+        expected_concepts=["consumer groups"],
+    )
+    result = service.route_next_turn(
+        _request(
+            current_question_text="Tell me about a challenging project.",
+            answer_text="We used Redis and a Kafka Consumer for the pipeline.",
+            previous_topics=[prior],
+        )
+    )
+    assert result.action == "follow_up"
+    assert result.follow_up.topic == "Kafka Consumer"
+    assert result.follow_up.is_explicit
+    hits = list(result.overlap_hits)
+    assert len(hits) == 1
+    assert hits[0].question_index == 7
+
+
+def test_follow_up_inferred_docker_networking_stripped() -> None:
+    client = MagicMock()
+    client.generate_tool_call.return_value = {
+        "name": "follow_up",
+        "arguments": {
+            "spoken_text": "How do you design Docker networking?",
+            "reason": "inferred",
+            "topic": "Docker networking",
+            "confidence": 0.9,
+            "evidence": "Docker",
+            "is_explicit": False,
+            "value": "high",
+        },
+    }
+    service = LLMService(llm_client=client)
+    result = service.route_next_turn(
+        _request(answer_text="Em dùng Docker.")
+    )
+    assert result.action == "next"
+    assert not result.follow_up.topic
+
+
+def test_follow_up_evidence_not_in_transcript_stripped() -> None:
+    client = MagicMock()
+    client.generate_tool_call.return_value = {
+        "name": "follow_up",
+        "arguments": {
+            "spoken_text": "How do you use Cilium?",
+            "reason": "hallucinated evidence",
+            "topic": "Cilium",
+            "confidence": 0.94,
+            "evidence": "Cilium",
+            "is_explicit": True,
+            "value": "high",
+        },
+    }
+    service = LLMService(llm_client=client)
+    result = service.route_next_turn(
+        _request(answer_text="Em dùng Docker.")
+    )
+    assert result.action == "next"
+
+
+def test_confirm_on_mangled_asr() -> None:
+    client = MagicMock()
+    client.generate_tool_call.return_value = {
+        "name": "confirm",
+        "arguments": {
+            "spoken_text": "Anh nghe em nhắc đến Cilium, đúng không?",
+            "reason": "asr mangle",
+            "topic": "Cilium",
+            "confidence": 0.70,
+            "evidence": "li um",
+            "is_explicit": True,
+            "value": "high",
+        },
+    }
+    service = LLMService(llm_client=client)
+    result = service.route_next_turn(
+        _request(
+            language_preference="vi",
+            answer_text="Em dùng li um cho network policy.",
+        )
+    )
+    assert result.action == "confirm"
+    assert result.follow_up.topic == "Cilium"
+    assert result.follow_up.evidence == "li um"
+    assert "Cilium" in result.spoken_text or "cilium" in result.spoken_text.lower()
+
+
+def test_overlap_low_confidence_dropped() -> None:
+    from interview.routing import parse_overlap_hits
+
+    hits = parse_overlap_hits(
+        [
+            {
+                "question_index": 7,
+                "excerpt": "maybe kafka",
+                "confidence": 0.4,
+                "evidence": "kafka",
+                "is_explicit": True,
+            }
+        ],
+        allowed_indexes={7},
+        answer_text="maybe kafka",
+    )
+    assert hits == []
+
+
+def test_confirm_yes_skips_evidence_in_current_answer() -> None:
+    client = MagicMock()
+    client.generate_tool_call.return_value = {
+        "name": "follow_up",
+        "arguments": {
+            "spoken_text": "Em xử lý node failure với Cilium thế nào?",
+            "reason": "confirmed",
+            "topic": "Cilium",
+            "confidence": 0.70,
+            "evidence": "Cilium",
+            "is_explicit": True,
+            "value": "high",
+        },
+    }
+    service = LLMService(llm_client=client)
+    result = service.route_next_turn(
+        _request(
+            language_preference="vi",
+            answer_text="Đúng.",
+            pending_confirm_topic="Cilium",
+        )
+    )
+    assert result.action == "follow_up"
+    assert result.follow_up.topic == "Cilium"

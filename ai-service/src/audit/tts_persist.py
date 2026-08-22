@@ -16,6 +16,27 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _SAFE_KEY = re.compile(r"[^a-zA-Z0-9._-]+")
+_HR_Q_INDEX = re.compile(r"hr-q-(\d+)$", re.IGNORECASE)
+_SOFT_TURN = re.compile(
+    r"-(encourage|clarify|redirect|followup|confirm)-\d+$", re.IGNORECASE
+)
+
+
+def question_index_from_id(question_id: str) -> int:
+    """Parse 1-based bank index from hr-q-N (soft-turn suffixes stripped)."""
+    raw = (question_id or "").strip()
+    if not raw:
+        return 0
+    stripped = _SOFT_TURN.sub("", raw)
+    match = _HR_Q_INDEX.search(stripped)
+    if match:
+        try:
+            return max(0, int(match.group(1)))
+        except ValueError:
+            return 0
+    if stripped.isdigit():
+        return int(stripped)
+    return 0
 
 
 def _safe_key_part(value: str, *, fallback: str = "unknown", max_len: int = 80) -> str:
@@ -140,7 +161,7 @@ def persist_tts_clip(
                     """,
                     (
                         session_id,
-                        0,
+                        question_index_from_id(question_id),
                         minio_path,
                         start_ms,
                         end_ms,

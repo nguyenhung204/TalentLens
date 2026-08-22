@@ -51,10 +51,10 @@ class TestGroqLLMClientInit:
         assert client._fallback_models == GroqLLMClient.FREE_MODELS
 
     def test_free_models_constant(self) -> None:
-        assert len(GroqLLMClient.FREE_MODELS) == 5
+        assert len(GroqLLMClient.FREE_MODELS) == 3
         assert GroqLLMClient.FREE_MODELS[0] == "openai/gpt-oss-120b"
         assert "openai/gpt-oss-20b" in GroqLLMClient.FREE_MODELS
-        assert "llama-3.1-8b-instant" in GroqLLMClient.FREE_MODELS
+        assert "qwen/qwen3.6-27b" in GroqLLMClient.FREE_MODELS
 
 
 class TestBuildModelChain:

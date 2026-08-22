@@ -489,6 +489,31 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
                 exc,
             )
 
+    def EvaluateSession(
+        self,
+        request: pb2.SessionEvaluationRequest,
+        context: grpc.ServicerContext,
+    ) -> pb2.SessionEvaluationResponse:
+        """Holistic post-session Evidence Hunter evaluation."""
+        logger.info(
+            "EvaluateSession called: session_id=%s turns=%d",
+            request.session_id,
+            len(request.turns),
+        )
+        metadata = _extract_bilingual_metadata(context)
+        language_preference = metadata["language_preference"]
+        llm_service = self._registry.llm_service
+        if llm_service is not None:
+            return llm_service.evaluate_session(
+                request,
+                language_preference=language_preference,
+            )
+        return pb2.SessionEvaluationResponse(
+            overall_score=5.0,
+            performance_rating="average",
+            summary_text="Evaluation pending.",
+        )
+
     def GenerateSessionSummary(
         self,
         request: pb2.SessionSummaryRequest,

@@ -70,6 +70,8 @@ from .question_gen import (
     QUESTION_GENERATION_SYSTEM_PROMPT,
     QUESTION_GENERATION_USER_TEMPLATE,
 )
+from .session_eval import evaluate_session as run_evaluate_session
+from .quote_align import load_sentence_chapters
 from .routing import (
     ROUTE_FALLBACK_SPOKEN,
     ROUTE_NEXT_TURN_SYSTEM_PROMPT,
@@ -532,6 +534,20 @@ class LLMService:
                 session_id=request.session_id,
             ) from e
 
+    def evaluate_session(
+        self,
+        request: pb2.SessionEvaluationRequest,
+        language_preference: str = "en",
+    ) -> pb2.SessionEvaluationResponse:
+        """Holistic Evidence Hunter pass over the full transcript."""
+        chapters = load_sentence_chapters(request.session_id or "")
+        return run_evaluate_session(
+            self._llm_client,
+            request,
+            chapters=chapters,
+            language_preference=language_preference,
+        )
+
     def generate_session_summary(
         self,
         request: pb2.SessionSummaryRequest,
@@ -770,7 +786,7 @@ class LLMService:
         consecutive_redirects: int = 0,
         scripted_reading_nudge: bool = False,
     ) -> pb2.RouteNextTurnResponse:
-        """Decide encourage | clarify | redirect | next via forced tool-calling.
+        """Decide encourage | clarify | redirect | confirm | follow_up | next via forced tool-calling.
 
         On any parse/validation failure returns a safe fallback: action=next
         with a language-correct spoken bridge.

@@ -1,10 +1,11 @@
-"""TTSService — Hybrid TTS: VI→VieNeu, EN→Piper, VieNeu fail→Piper.
+"""TTSService — Hybrid TTS: VI→VieNeu (bilingual code-switching), EN→Piper, VieNeu fail→Piper.
 
 Priority:
 1. If TTS_DISABLED=true → raise TTSDisabledError (UI should show text-first)
 2. If TTS_PROVIDER=vieneu (default / hybrid):
-   - voice_id vi* → VieNeu (fp32 mini-WAV true stream)
-   - voice_id en* / default → Piper (native EN, low TTFB)
+   - voice_id vi* → VieNeu v3.3.0 (native En–Vi code-switching — tech terms like
+     "React", "Node.js" inside Vietnamese sentences are pronounced correctly)
+   - voice_id en* / default → Piper (native EN voice)
    - VieNeu error → Piper fallback
 3. If TTS_PROVIDER=piper → Piper only
 4. Else → raise TTSDisabledError
@@ -73,7 +74,7 @@ def _is_vietnamese_voice(voice_id: str) -> bool:
 
 
 class TTSService:
-    """Hybrid Text-to-Speech: VieNeu (VI) + Piper (EN), with Piper fallback."""
+    """Hybrid Text-to-Speech: VieNeu (VI, bilingual code-switching) + Piper (EN), with Piper fallback."""
 
     def __init__(
         self,
@@ -92,7 +93,8 @@ class TTSService:
             return
 
         if self._provider == "vieneu":
-            # Hybrid: keep both engines. VieNeu lazy; Piper always for EN + fallback.
+            # Hybrid: VieNeu for VI (handles En tech terms via code-switching),
+            # Piper for EN, Piper as fallback when VieNeu fails.
             self._try_init_vieneu_lazy()
             self._piper = self._try_init_piper()
             if not skip_warmup and self._vieneu is not None:
@@ -109,7 +111,7 @@ class TTSService:
                 skip_warmup or self._vieneu.warmed
             ):
                 logger.info(
-                    "TTS hybrid: VieNeu ready (warmed=%s) + Piper=%s",
+                    "TTS hybrid: VieNeu v3.3.0 ready (warmed=%s, bilingual VI) + Piper=%s",
                     self._vieneu.warmed,
                     self._piper is not None,
                 )
@@ -256,6 +258,8 @@ class TTSService:
         use_vi = _is_vietnamese_voice(voice_id)
         route = "vieneu" if use_vi and self._vieneu is not None else "piper"
 
+        # Normalize mixed-language text for VI sessions: VieNeu v3.3.0 code-switches
+        # En tech terms (React, Node.js, etc.) automatically via sea-g2p.
         if use_vi:
             from tts_text_normalize import normalize_mixed_language_text
 

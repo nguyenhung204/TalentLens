@@ -1,9 +1,9 @@
 """TTS text normalization for mixed Vietnamese + English interview speech.
 
-VieNeu v3 uses sea-g2p for bilingual code-switching, but unspaced Latin tokens
-(CamelCase product names, glued acronyms) are often read as Vietnamese syllables.
-This module splits those tokens and applies a small pronunciation lexicon before
-synthesis.
+VieNeu v3.3.0 uses sea-g2p for bilingual code-switching, handling En–Vi
+mixed sentences natively in one inference pass.  This module still normalises
+glued tokens (CamelCase, acronyms) so sea-g2p sees clean word boundaries and
+switches to English G2P correctly.
 """
 
 from __future__ import annotations
@@ -19,27 +19,126 @@ _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _LATIN_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9+.#/_-]*")
 
 _DEFAULT_LEXICON: dict[str, str] = {
+    # ── Product / Brand names ────────────────────────────────────────────────
     "TalentsLens": "Talents Lens",
     "talentslens": "Talents Lens",
     "Talents Lens": "Talents Lens",
     "GitHub": "Git Hub",
+    "GitLab": "Git Lab",
     "LinkedIn": "Linked In",
+    "YouTube": "You Tube",
+    "Figma": "Figma",
+    "Jira": "Jira",
+    "Confluence": "Confluence",
+    "Slack": "Slack",
+    "Notion": "Notion",
+    # ── Languages & Frameworks ───────────────────────────────────────────────
     "JavaScript": "Java Script",
     "TypeScript": "Type Script",
     "NestJS": "Nest JS",
     "Next.js": "Next JS",
     "Node.js": "Node JS",
     "Vue.js": "Vue JS",
+    "Nuxt.js": "Nuxt JS",
+    "Express.js": "Express JS",
+    "React": "React",
+    "ReactNative": "React Native",
+    "Angular": "Angular",
+    "Svelte": "Svelte",
+    "FastAPI": "Fast API",
+    "Django": "Django",
+    "Flask": "Flask",
+    "SpringBoot": "Spring Boot",
+    "Golang": "Go lang",
+    "Kotlin": "Kotlin",
+    "Rust": "Rust",
+    # ── Databases ────────────────────────────────────────────────────────────
     "PostgreSQL": "Postgre SQL",
     "MongoDB": "Mongo DB",
+    "MySQL": "My SQL",
+    "SQLite": "S Q L ite",
+    "Redis": "Redis",
+    "Elasticsearch": "Elastic search",
+    "Cassandra": "Cassandra",
+    "DynamoDB": "Dynamo DB",
+    "Firestore": "Fire store",
+    "Supabase": "Supa base",
+    # ── DevOps / Infra ───────────────────────────────────────────────────────
+    "Docker": "Docker",
+    "Kubernetes": "Kubernetes",
+    "K8s": "Kubernetes",
+    "Terraform": "Terraform",
+    "Ansible": "Ansible",
+    "Jenkins": "Jenkins",
+    "ArgoCD": "Argo C D",
+    "GitOps": "Git Ops",
     "DevOps": "Dev Ops",
     "CI/CD": "C I C D",
+    "CICD": "C I C D",
+    # ── Cloud ────────────────────────────────────────────────────────────────
+    "AWS": "A W S",
+    "GCP": "G C P",
+    "Azure": "Azure",
+    "S3": "S 3",
+    "EC2": "E C 2",
+    "ECS": "E C S",
+    "EKS": "E K S",
+    "Lambda": "Lambda",
+    "CloudFront": "Cloud Front",
+    "Cloudflare": "Cloud flare",
+    # ── Concepts & Acronyms ──────────────────────────────────────────────────
     "API": "A P I",
     "REST": "R E S T",
+    "GraphQL": "Graph QL",
+    "gRPC": "G R P C",
     "SQL": "S Q L",
+    "NoSQL": "No SQL",
+    "ORM": "O R M",
+    "JWT": "J W T",
+    "OAuth": "O Auth",
+    "SSO": "S S O",
+    "MFA": "M F A",
+    "RBAC": "R B A C",
+    "CORS": "C O R S",
+    "CDN": "C D N",
+    "DNS": "D N S",
+    "HTTP": "H T T P",
+    "HTTPS": "H T T P S",
+    "WebSocket": "Web Socket",
+    "WebRTC": "Web R T C",
+    "SPA": "S P A",
+    "SSR": "S S R",
+    "CSR": "C S R",
+    "PWA": "P W A",
+    "MVP": "M V P",
+    "MVC": "M V C",
+    "SOLID": "S O L I D",
+    "DDD": "D D D",
+    "TDD": "T D D",
+    "BDD": "B D D",
+    "OOP": "O O P",
+    "FP": "F P",
     "HR": "H R",
     "AI": "A I",
     "ML": "M L",
+    "LLM": "L L M",
+    "NLP": "N L P",
+    "CV": "C V",
+    "UI": "U I",
+    "UX": "U X",
+    "PR": "P R",
+    "SLA": "S L A",
+    "KPI": "K P I",
+    "OKR": "O K R",
+    # ── Keep as-is (sea-g2p handles English pronunciation correctly) ──────────
+    "Python": "Python",
+    "Java": "Java",
+    "Kafka": "Kafka",
+    "RabbitMQ": "Rabbit M Q",
+    "Nginx": "Nginx",
+    "Linux": "Linux",
+    "Ubuntu": "Ubuntu",
+    "Debian": "Debian",
 }
 
 
@@ -89,6 +188,33 @@ def _normalize_latin_token(token: str, lexicon: dict[str, str]) -> str:
     return _split_camel(token)
 
 
+# Sentence-final punct + whitespace → professional pause (em dash keeps pitch).
+# Only matches when the period is followed by space, so "Node.js" is untouched
+# if it survives the lexicon (it is rewritten to "Node JS" first).
+_PAUSE_AFTER = re.compile(r"([.?!])(\s+)")
+_EM_DASH_PAUSE = " — "
+
+
+def insert_phrase_pauses(text: str) -> str:
+    """Insert an em-dash pause after sentence punctuation (HR pacing).
+
+    Ellipsis is avoided: many TTS models drop pitch on ``...`` (hesitation).
+    Em dash keeps tone while marking a professional beat.
+    """
+    if not text or not text.strip():
+        return text
+
+    def repl(match: re.Match[str]) -> str:
+        punct, space = match.group(1), match.group(2)
+        following = text[match.end() :]
+        trimmed = (space + following).lstrip()
+        if trimmed.startswith("—") or trimmed.startswith("–") or trimmed.startswith("..."):
+            return match.group(0)
+        return punct + _EM_DASH_PAUSE
+
+    return _PAUSE_AFTER.sub(repl, text)
+
+
 def normalize_mixed_language_text(text: str) -> str:
     """Prepare interview TTS text so embedded English terms are spoken correctly."""
     if not text or not text.strip():
@@ -98,4 +224,5 @@ def normalize_mixed_language_text(text: str) -> str:
     def repl(match: re.Match[str]) -> str:
         return _normalize_latin_token(match.group(0), lexicon)
 
-    return _LATIN_TOKEN.sub(repl, text)
+    normalized = _LATIN_TOKEN.sub(repl, text)
+    return insert_phrase_pauses(normalized)

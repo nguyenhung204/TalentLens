@@ -10,7 +10,12 @@ from unittest.mock import MagicMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from audit.tts_persist import merge_wav_chunks, persist_tts_clip, wav_duration_ms
+from audit.tts_persist import (
+    merge_wav_chunks,
+    persist_tts_clip,
+    question_index_from_id,
+    wav_duration_ms,
+)
 
 
 def _wav_bytes(*, frames: bytes = b"\x00\x01" * 100, rate: int = 22050) -> bytes:
@@ -60,8 +65,41 @@ def test_persist_tts_clip_uploads_and_inserts():
     # DELETE prior + INSERT
     assert cur.execute.call_count == 2
     insert_args = cur.execute.call_args_list[1][0][1]
+    assert insert_args[1] == 0  # unknown q-1 → index 0
     assert insert_args[3] == 2500  # start_ms
     assert insert_args[4] > 2500  # end_ms includes duration
+
+
+def test_question_index_from_id():
+    assert question_index_from_id("hr-q-3") == 3
+    assert question_index_from_id("hr-q-3-encourage-1") == 3
+    assert question_index_from_id("hr-q-2-clarify-2") == 2
+    assert question_index_from_id("hr-q-3-followup-1") == 3
+    assert question_index_from_id("hr-q-3-confirm-1") == 3
+    assert question_index_from_id("4") == 4
+    assert question_index_from_id("uuid-not-an-index") == 0
+    assert question_index_from_id("") == 0
+
+
+def test_persist_tts_clip_stores_hr_question_index():
+    minio = MagicMock()
+    conn = MagicMock()
+    cur = MagicMock()
+    conn.cursor.return_value.__enter__.return_value = cur
+    conn.cursor.return_value.__exit__.return_value = False
+
+    persist_tts_clip(
+        minio_client=minio,
+        bucket="interview-platform",
+        session_id="11111111-1111-1111-1111-111111111111",
+        question_id="hr-q-4-redirect-1",
+        tts_start_ms=100,
+        wav_bytes=_wav_bytes(),
+        db_connect=lambda: conn,
+        seq=1,
+    )
+    insert_args = cur.execute.call_args_list[1][0][1]
+    assert insert_args[1] == 4
 
 
 def test_persist_tts_clip_unique_seq_by_default():
