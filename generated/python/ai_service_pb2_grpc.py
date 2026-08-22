@@ -66,6 +66,11 @@ class AIServiceStub:
                 request_serializer=ai__service__pb2.RouteNextTurnRequest.SerializeToString,
                 response_deserializer=ai__service__pb2.RouteNextTurnResponse.FromString,
                 _registered_method=True)
+        self.EvaluateSession = channel.unary_unary(
+                '/ai_service.AIService/EvaluateSession',
+                request_serializer=ai__service__pb2.SessionEvaluationRequest.SerializeToString,
+                response_deserializer=ai__service__pb2.SessionEvaluationResponse.FromString,
+                _registered_method=True)
 
 
 class AIServiceServicer:
@@ -117,6 +122,14 @@ class AIServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def EvaluateSession(self, request, context):
+        """Holistic post-session evaluation: one Evidence Hunter pass over the full
+        transcript against the union of expected_concepts. Does not run live.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_AIServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -149,6 +162,11 @@ def add_AIServiceServicer_to_server(servicer, server):
                     servicer.RouteNextTurn,
                     request_deserializer=ai__service__pb2.RouteNextTurnRequest.FromString,
                     response_serializer=ai__service__pb2.RouteNextTurnResponse.SerializeToString,
+            ),
+            'EvaluateSession': grpc.unary_unary_rpc_method_handler(
+                    servicer.EvaluateSession,
+                    request_deserializer=ai__service__pb2.SessionEvaluationRequest.FromString,
+                    response_serializer=ai__service__pb2.SessionEvaluationResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -315,6 +333,33 @@ class AIService:
             '/ai_service.AIService/RouteNextTurn',
             ai__service__pb2.RouteNextTurnRequest.SerializeToString,
             ai__service__pb2.RouteNextTurnResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def EvaluateSession(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ai_service.AIService/EvaluateSession',
+            ai__service__pb2.SessionEvaluationRequest.SerializeToString,
+            ai__service__pb2.SessionEvaluationResponse.FromString,
             options,
             channel_credentials,
             insecure,

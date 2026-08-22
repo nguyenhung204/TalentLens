@@ -25,6 +25,7 @@ const (
 	AIService_GenerateTTS_FullMethodName            = "/ai_service.AIService/GenerateTTS"
 	AIService_GenerateSessionSummary_FullMethodName = "/ai_service.AIService/GenerateSessionSummary"
 	AIService_RouteNextTurn_FullMethodName          = "/ai_service.AIService/RouteNextTurn"
+	AIService_EvaluateSession_FullMethodName        = "/ai_service.AIService/EvaluateSession"
 )
 
 // AIServiceClient is the client API for AIService service.
@@ -45,6 +46,9 @@ type AIServiceClient interface {
 	// Live interviewer router: decide encourage | clarify | next from answer context.
 	// Does NOT score; returns a spoken reply in the campaign language.
 	RouteNextTurn(ctx context.Context, in *RouteNextTurnRequest, opts ...grpc.CallOption) (*RouteNextTurnResponse, error)
+	// Holistic post-session evaluation: one Evidence Hunter pass over the full
+	// transcript against the union of expected_concepts. Does not run live.
+	EvaluateSession(ctx context.Context, in *SessionEvaluationRequest, opts ...grpc.CallOption) (*SessionEvaluationResponse, error)
 }
 
 type aIServiceClient struct {
@@ -154,6 +158,15 @@ func (c *aIServiceClient) RouteNextTurn(ctx context.Context, in *RouteNextTurnRe
 	return out, nil
 }
 
+func (c *aIServiceClient) EvaluateSession(ctx context.Context, in *SessionEvaluationRequest, opts ...grpc.CallOption) (*SessionEvaluationResponse, error) {
+	out := new(SessionEvaluationResponse)
+	err := c.cc.Invoke(ctx, AIService_EvaluateSession_FullMethodName, in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AIServiceServer is the server API for AIService service.
 // All implementations must embed UnimplementedAIServiceServer
 // for forward compatibility
@@ -172,6 +185,9 @@ type AIServiceServer interface {
 	// Live interviewer router: decide encourage | clarify | next from answer context.
 	// Does NOT score; returns a spoken reply in the campaign language.
 	RouteNextTurn(context.Context, *RouteNextTurnRequest) (*RouteNextTurnResponse, error)
+	// Holistic post-session evaluation: one Evidence Hunter pass over the full
+	// transcript against the union of expected_concepts. Does not run live.
+	EvaluateSession(context.Context, *SessionEvaluationRequest) (*SessionEvaluationResponse, error)
 	mustEmbedUnimplementedAIServiceServer()
 }
 
@@ -196,6 +212,9 @@ func (UnimplementedAIServiceServer) GenerateSessionSummary(context.Context, *Ses
 }
 func (UnimplementedAIServiceServer) RouteNextTurn(context.Context, *RouteNextTurnRequest) (*RouteNextTurnResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method RouteNextTurn not implemented")
+}
+func (UnimplementedAIServiceServer) EvaluateSession(context.Context, *SessionEvaluationRequest) (*SessionEvaluationResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method EvaluateSession not implemented")
 }
 func (UnimplementedAIServiceServer) mustEmbedUnimplementedAIServiceServer() {}
 
@@ -329,6 +348,24 @@ func _AIService_RouteNextTurn_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AIService_EvaluateSession_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SessionEvaluationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AIServiceServer).EvaluateSession(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AIService_EvaluateSession_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AIServiceServer).EvaluateSession(ctx, req.(*SessionEvaluationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AIService_ServiceDesc is the grpc.ServiceDesc for AIService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -351,6 +388,10 @@ var AIService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RouteNextTurn",
 			Handler:    _AIService_RouteNextTurn_Handler,
+		},
+		{
+			MethodName: "EvaluateSession",
+			Handler:    _AIService_EvaluateSession_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

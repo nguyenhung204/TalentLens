@@ -222,8 +222,50 @@ class ConversationTurn(_message.Message):
     text: str
     def __init__(self, role: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
 
+class PreviousTopic(_message.Message):
+    __slots__ = ("question_index", "question_text", "expected_concepts", "answer_so_far")
+    QUESTION_INDEX_FIELD_NUMBER: _ClassVar[int]
+    QUESTION_TEXT_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_CONCEPTS_FIELD_NUMBER: _ClassVar[int]
+    ANSWER_SO_FAR_FIELD_NUMBER: _ClassVar[int]
+    question_index: int
+    question_text: str
+    expected_concepts: _containers.RepeatedScalarFieldContainer[str]
+    answer_so_far: str
+    def __init__(self, question_index: _Optional[int] = ..., question_text: _Optional[str] = ..., expected_concepts: _Optional[_Iterable[str]] = ..., answer_so_far: _Optional[str] = ...) -> None: ...
+
+class OverlapHit(_message.Message):
+    __slots__ = ("question_index", "excerpt", "confidence", "evidence", "is_explicit")
+    QUESTION_INDEX_FIELD_NUMBER: _ClassVar[int]
+    EXCERPT_FIELD_NUMBER: _ClassVar[int]
+    CONFIDENCE_FIELD_NUMBER: _ClassVar[int]
+    EVIDENCE_FIELD_NUMBER: _ClassVar[int]
+    IS_EXPLICIT_FIELD_NUMBER: _ClassVar[int]
+    question_index: int
+    excerpt: str
+    confidence: float
+    evidence: str
+    is_explicit: bool
+    def __init__(self, question_index: _Optional[int] = ..., excerpt: _Optional[str] = ..., confidence: _Optional[float] = ..., evidence: _Optional[str] = ..., is_explicit: _Optional[bool] = ...) -> None: ...
+
+class TopicCandidate(_message.Message):
+    __slots__ = ("topic", "confidence", "evidence", "is_explicit", "source", "value")
+    TOPIC_FIELD_NUMBER: _ClassVar[int]
+    CONFIDENCE_FIELD_NUMBER: _ClassVar[int]
+    EVIDENCE_FIELD_NUMBER: _ClassVar[int]
+    IS_EXPLICIT_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    VALUE_FIELD_NUMBER: _ClassVar[int]
+    topic: str
+    confidence: float
+    evidence: str
+    is_explicit: bool
+    source: str
+    value: str
+    def __init__(self, topic: _Optional[str] = ..., confidence: _Optional[float] = ..., evidence: _Optional[str] = ..., is_explicit: _Optional[bool] = ..., source: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
+
 class RouteNextTurnRequest(_message.Message):
-    __slots__ = ("session_id", "language_preference", "current_question_text", "answer_text", "conversation_history", "job_description_text", "cv_summary", "encourage_count", "clarify_count", "consecutive_redirect_count", "expected_concepts")
+    __slots__ = ("session_id", "language_preference", "current_question_text", "answer_text", "conversation_history", "job_description_text", "cv_summary", "encourage_count", "clarify_count", "consecutive_redirect_count", "expected_concepts", "previous_topics", "follow_up_depth", "max_follow_up_depth", "explored_topics", "concepts_covered", "pending_confirm_topic")
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     LANGUAGE_PREFERENCE_FIELD_NUMBER: _ClassVar[int]
     CURRENT_QUESTION_TEXT_FIELD_NUMBER: _ClassVar[int]
@@ -235,6 +277,12 @@ class RouteNextTurnRequest(_message.Message):
     CLARIFY_COUNT_FIELD_NUMBER: _ClassVar[int]
     CONSECUTIVE_REDIRECT_COUNT_FIELD_NUMBER: _ClassVar[int]
     EXPECTED_CONCEPTS_FIELD_NUMBER: _ClassVar[int]
+    PREVIOUS_TOPICS_FIELD_NUMBER: _ClassVar[int]
+    FOLLOW_UP_DEPTH_FIELD_NUMBER: _ClassVar[int]
+    MAX_FOLLOW_UP_DEPTH_FIELD_NUMBER: _ClassVar[int]
+    EXPLORED_TOPICS_FIELD_NUMBER: _ClassVar[int]
+    CONCEPTS_COVERED_FIELD_NUMBER: _ClassVar[int]
+    PENDING_CONFIRM_TOPIC_FIELD_NUMBER: _ClassVar[int]
     session_id: str
     language_preference: str
     current_question_text: str
@@ -246,14 +294,116 @@ class RouteNextTurnRequest(_message.Message):
     clarify_count: int
     consecutive_redirect_count: int
     expected_concepts: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, session_id: _Optional[str] = ..., language_preference: _Optional[str] = ..., current_question_text: _Optional[str] = ..., answer_text: _Optional[str] = ..., conversation_history: _Optional[_Iterable[_Union[ConversationTurn, _Mapping]]] = ..., job_description_text: _Optional[str] = ..., cv_summary: _Optional[str] = ..., encourage_count: _Optional[int] = ..., clarify_count: _Optional[int] = ..., consecutive_redirect_count: _Optional[int] = ..., expected_concepts: _Optional[_Iterable[str]] = ...) -> None: ...
+    previous_topics: _containers.RepeatedCompositeFieldContainer[PreviousTopic]
+    follow_up_depth: int
+    max_follow_up_depth: int
+    explored_topics: _containers.RepeatedScalarFieldContainer[str]
+    concepts_covered: _containers.RepeatedScalarFieldContainer[str]
+    pending_confirm_topic: str
+    def __init__(self, session_id: _Optional[str] = ..., language_preference: _Optional[str] = ..., current_question_text: _Optional[str] = ..., answer_text: _Optional[str] = ..., conversation_history: _Optional[_Iterable[_Union[ConversationTurn, _Mapping]]] = ..., job_description_text: _Optional[str] = ..., cv_summary: _Optional[str] = ..., encourage_count: _Optional[int] = ..., clarify_count: _Optional[int] = ..., consecutive_redirect_count: _Optional[int] = ..., expected_concepts: _Optional[_Iterable[str]] = ..., previous_topics: _Optional[_Iterable[_Union[PreviousTopic, _Mapping]]] = ..., follow_up_depth: _Optional[int] = ..., max_follow_up_depth: _Optional[int] = ..., explored_topics: _Optional[_Iterable[str]] = ..., concepts_covered: _Optional[_Iterable[str]] = ..., pending_confirm_topic: _Optional[str] = ...) -> None: ...
 
 class RouteNextTurnResponse(_message.Message):
-    __slots__ = ("action", "spoken_text", "reason")
+    __slots__ = ("action", "spoken_text", "reason", "overlap_hits", "follow_up", "concepts_covered_delta")
     ACTION_FIELD_NUMBER: _ClassVar[int]
     SPOKEN_TEXT_FIELD_NUMBER: _ClassVar[int]
     REASON_FIELD_NUMBER: _ClassVar[int]
+    OVERLAP_HITS_FIELD_NUMBER: _ClassVar[int]
+    FOLLOW_UP_FIELD_NUMBER: _ClassVar[int]
+    CONCEPTS_COVERED_DELTA_FIELD_NUMBER: _ClassVar[int]
     action: str
     spoken_text: str
     reason: str
-    def __init__(self, action: _Optional[str] = ..., spoken_text: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
+    overlap_hits: _containers.RepeatedCompositeFieldContainer[OverlapHit]
+    follow_up: TopicCandidate
+    concepts_covered_delta: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, action: _Optional[str] = ..., spoken_text: _Optional[str] = ..., reason: _Optional[str] = ..., overlap_hits: _Optional[_Iterable[_Union[OverlapHit, _Mapping]]] = ..., follow_up: _Optional[_Union[TopicCandidate, _Mapping]] = ..., concepts_covered_delta: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class SessionEvaluationTurn(_message.Message):
+    __slots__ = ("question_index", "question_id", "question_text", "answer_text", "expected_concepts", "expected_answer")
+    QUESTION_INDEX_FIELD_NUMBER: _ClassVar[int]
+    QUESTION_ID_FIELD_NUMBER: _ClassVar[int]
+    QUESTION_TEXT_FIELD_NUMBER: _ClassVar[int]
+    ANSWER_TEXT_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_CONCEPTS_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_ANSWER_FIELD_NUMBER: _ClassVar[int]
+    question_index: int
+    question_id: str
+    question_text: str
+    answer_text: str
+    expected_concepts: _containers.RepeatedScalarFieldContainer[str]
+    expected_answer: str
+    def __init__(self, question_index: _Optional[int] = ..., question_id: _Optional[str] = ..., question_text: _Optional[str] = ..., answer_text: _Optional[str] = ..., expected_concepts: _Optional[_Iterable[str]] = ..., expected_answer: _Optional[str] = ...) -> None: ...
+
+class SessionEvaluationRequest(_message.Message):
+    __slots__ = ("session_id", "job_description_text", "competencies", "turns", "language_preference")
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    JOB_DESCRIPTION_TEXT_FIELD_NUMBER: _ClassVar[int]
+    COMPETENCIES_FIELD_NUMBER: _ClassVar[int]
+    TURNS_FIELD_NUMBER: _ClassVar[int]
+    LANGUAGE_PREFERENCE_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    job_description_text: str
+    competencies: _containers.RepeatedScalarFieldContainer[str]
+    turns: _containers.RepeatedCompositeFieldContainer[SessionEvaluationTurn]
+    language_preference: str
+    def __init__(self, session_id: _Optional[str] = ..., job_description_text: _Optional[str] = ..., competencies: _Optional[_Iterable[str]] = ..., turns: _Optional[_Iterable[_Union[SessionEvaluationTurn, _Mapping]]] = ..., language_preference: _Optional[str] = ...) -> None: ...
+
+class CoverageItem(_message.Message):
+    __slots__ = ("concept", "status", "quote", "source_question_index", "assigned_question_index", "start_ms", "end_ms")
+    CONCEPT_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    QUOTE_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_QUESTION_INDEX_FIELD_NUMBER: _ClassVar[int]
+    ASSIGNED_QUESTION_INDEX_FIELD_NUMBER: _ClassVar[int]
+    START_MS_FIELD_NUMBER: _ClassVar[int]
+    END_MS_FIELD_NUMBER: _ClassVar[int]
+    concept: str
+    status: str
+    quote: str
+    source_question_index: int
+    assigned_question_index: int
+    start_ms: int
+    end_ms: int
+    def __init__(self, concept: _Optional[str] = ..., status: _Optional[str] = ..., quote: _Optional[str] = ..., source_question_index: _Optional[int] = ..., assigned_question_index: _Optional[int] = ..., start_ms: _Optional[int] = ..., end_ms: _Optional[int] = ...) -> None: ...
+
+class PerQuestionEval(_message.Message):
+    __slots__ = ("question_index", "question_id", "score", "answer_summary", "expected_answer_fit", "semantic_match", "strengths", "weaknesses", "improvement_suggestions")
+    QUESTION_INDEX_FIELD_NUMBER: _ClassVar[int]
+    QUESTION_ID_FIELD_NUMBER: _ClassVar[int]
+    SCORE_FIELD_NUMBER: _ClassVar[int]
+    ANSWER_SUMMARY_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_ANSWER_FIT_FIELD_NUMBER: _ClassVar[int]
+    SEMANTIC_MATCH_FIELD_NUMBER: _ClassVar[int]
+    STRENGTHS_FIELD_NUMBER: _ClassVar[int]
+    WEAKNESSES_FIELD_NUMBER: _ClassVar[int]
+    IMPROVEMENT_SUGGESTIONS_FIELD_NUMBER: _ClassVar[int]
+    question_index: int
+    question_id: str
+    score: float
+    answer_summary: str
+    expected_answer_fit: str
+    semantic_match: SemanticMatch
+    strengths: _containers.RepeatedScalarFieldContainer[str]
+    weaknesses: _containers.RepeatedScalarFieldContainer[str]
+    improvement_suggestions: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, question_index: _Optional[int] = ..., question_id: _Optional[str] = ..., score: _Optional[float] = ..., answer_summary: _Optional[str] = ..., expected_answer_fit: _Optional[str] = ..., semantic_match: _Optional[_Union[SemanticMatch, _Mapping]] = ..., strengths: _Optional[_Iterable[str]] = ..., weaknesses: _Optional[_Iterable[str]] = ..., improvement_suggestions: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class SessionEvaluationResponse(_message.Message):
+    __slots__ = ("overall_score", "performance_rating", "summary_text", "strengths", "areas_for_improvement", "recommendations", "coverage", "per_question")
+    OVERALL_SCORE_FIELD_NUMBER: _ClassVar[int]
+    PERFORMANCE_RATING_FIELD_NUMBER: _ClassVar[int]
+    SUMMARY_TEXT_FIELD_NUMBER: _ClassVar[int]
+    STRENGTHS_FIELD_NUMBER: _ClassVar[int]
+    AREAS_FOR_IMPROVEMENT_FIELD_NUMBER: _ClassVar[int]
+    RECOMMENDATIONS_FIELD_NUMBER: _ClassVar[int]
+    COVERAGE_FIELD_NUMBER: _ClassVar[int]
+    PER_QUESTION_FIELD_NUMBER: _ClassVar[int]
+    overall_score: float
+    performance_rating: str
+    summary_text: str
+    strengths: _containers.RepeatedScalarFieldContainer[str]
+    areas_for_improvement: _containers.RepeatedScalarFieldContainer[str]
+    recommendations: _containers.RepeatedScalarFieldContainer[str]
+    coverage: _containers.RepeatedCompositeFieldContainer[CoverageItem]
+    per_question: _containers.RepeatedCompositeFieldContainer[PerQuestionEval]
+    def __init__(self, overall_score: _Optional[float] = ..., performance_rating: _Optional[str] = ..., summary_text: _Optional[str] = ..., strengths: _Optional[_Iterable[str]] = ..., areas_for_improvement: _Optional[_Iterable[str]] = ..., recommendations: _Optional[_Iterable[str]] = ..., coverage: _Optional[_Iterable[_Union[CoverageItem, _Mapping]]] = ..., per_question: _Optional[_Iterable[_Union[PerQuestionEval, _Mapping]]] = ...) -> None: ...

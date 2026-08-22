@@ -26,6 +26,10 @@ service AIService {
   // Live interviewer router: decide encourage | clarify | next from answer context.
   // Does NOT score; returns a spoken reply in the campaign language.
   rpc RouteNextTurn(RouteNextTurnRequest) returns (RouteNextTurnResponse);
+
+  // Holistic post-session evaluation: one Evidence Hunter pass over the full
+  // transcript against the union of expected_concepts. Does not run live.
+  rpc EvaluateSession(SessionEvaluationRequest) returns (SessionEvaluationResponse);
 }
 
 // Request to generate an interview question.
@@ -179,6 +183,34 @@ message ConversationTurn {
   string text = 2;
 }
 
+// Prior bank question for overlap detection (exclude the current question).
+message PreviousTopic {
+  int32 question_index = 1;
+  string question_text = 2;
+  repeated string expected_concepts = 3;
+  // Truncated answer so far; may be empty to keep RouteNextTurn P90 under 1.5s.
+  string answer_so_far = 4;
+}
+
+// Credit a prior question while the FSM stays on the current index.
+message OverlapHit {
+  int32 question_index = 1;
+  string excerpt = 2;
+  float confidence = 3;   // semantic 0-1; live append only if >= 0.85
+  string evidence = 4;    // verbatim substring of answer_text
+  bool is_explicit = 5;
+}
+
+// Validated candidate for FOLLOW_UP / CONFIRM (not a raw ASR token).
+message TopicCandidate {
+  string topic = 1;
+  float confidence = 2;     // semantic, 0-1; not ASR logprob
+  string evidence = 3;      // verbatim substring of the originating answer
+  bool is_explicit = 4;     // false = inferred → Temporal rejects
+  string source = 5;        // "candidate_answer"
+  string value = 6;         // high | medium | low
+}
+
 // Request for context-aware live routing (encourage / clarify / redirect / next).
 message RouteNextTurnRequest {
   string session_id = 1;
@@ -195,11 +227,71 @@ message RouteNextTurnRequest {
   int32 consecutive_redirect_count = 10;
   // Short rubric keywords for live coverage compare (from question bank extract).
   repeated string expected_concepts = 11;
+  repeated PreviousTopic previous_topics = 12;
+  int32 follow_up_depth = 13;
+  int32 max_follow_up_depth = 14;
+  repeated string explored_topics = 15;
+  repeated string concepts_covered = 16;
+  string pending_confirm_topic = 17;
 }
 
 // Response from RouteNextTurn — structured action + spoken reply.
 message RouteNextTurnResponse {
-  string action = 1;       // "encourage" | "clarify" | "redirect" | "next"
+  string action = 1;       // encourage | clarify | redirect | wait | confirm | follow_up | next
   string spoken_text = 2;  // What the AI says to the candidate
   string reason = 3;       // Short internal rationale (logging only)
+  repeated OverlapHit overlap_hits = 4;
+  TopicCandidate follow_up = 5;
+  repeated string concepts_covered_delta = 6;
+}
+
+// One Q/A turn for holistic session evaluation.
+message SessionEvaluationTurn {
+  int32 question_index = 1;
+  string question_id = 2;
+  string question_text = 3;
+  string answer_text = 4;
+  repeated string expected_concepts = 5;
+  string expected_answer = 6;
+}
+
+message SessionEvaluationRequest {
+  string session_id = 1;
+  string job_description_text = 2;
+  repeated string competencies = 3;
+  repeated SessionEvaluationTurn turns = 4;
+  string language_preference = 5;
+}
+
+message CoverageItem {
+  string concept = 1;
+  string status = 2;  // covered | vague | missing
+  string quote = 3;
+  int32 source_question_index = 4;
+  int32 assigned_question_index = 5;
+  int64 start_ms = 6;  // filled by backend fuzzy-match; 0 = unknown
+  int64 end_ms = 7;
+}
+
+message PerQuestionEval {
+  int32 question_index = 1;
+  string question_id = 2;
+  float score = 3;
+  string answer_summary = 4;
+  string expected_answer_fit = 5;
+  SemanticMatch semantic_match = 6;
+  repeated string strengths = 7;
+  repeated string weaknesses = 8;
+  repeated string improvement_suggestions = 9;
+}
+
+message SessionEvaluationResponse {
+  float overall_score = 1;
+  string performance_rating = 2;
+  string summary_text = 3;
+  repeated string strengths = 4;
+  repeated string areas_for_improvement = 5;
+  repeated string recommendations = 6;
+  repeated CoverageItem coverage = 7;
+  repeated PerQuestionEval per_question = 8;
 }
