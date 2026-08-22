@@ -1,0 +1,105 @@
+package workflow
+
+import "go.temporal.io/sdk/workflow"
+
+// runQuestioning is the live FSM loop: answer / command / session timer.
+func (r *interviewRun) runQuestioning() (*WorkflowResult, error) {
+	r.state.CurrentPhase = PhaseQuestioning
+	r.logger.Info("Entering questioning phase", "sessionId", r.state.SessionID)
+
+	for !r.questioningDone {
+		selector := workflow.NewSelector(r.ctx)
+		selector.AddReceive(r.answerCh, func(c workflow.ReceiveChannel, more bool) {
+			var signal SubmitAnswerSignal
+			c.Receive(r.ctx, &signal)
+			r.handleAnswer(signal)
+		})
+		selector.AddReceive(r.commandCh, func(c workflow.ReceiveChannel, more bool) {
+			var signal CommandSignal
+			c.Receive(r.ctx, &signal)
+			r.handleCommand(signal)
+		})
+		selector.AddFuture(r.sessionTimer, func(f workflow.Future) {
+			err := f.Get(r.ctx, nil)
+			if err == nil {
+				r.logger.Warn("Session timeout reached", "sessionId", r.state.SessionID, "timeout", r.timeout)
+				r.questioningDone = true
+			}
+		})
+		selector.Select(r.ctx)
+
+		if r.state.CurrentPhase == PhaseError {
+			break
+		}
+	}
+
+	r.cancelTimer()
+	if r.state.CurrentPhase == PhaseError {
+		return r.errorResult()
+	}
+	return nil, nil
+}
+
+func (r *interviewRun) handleCommand(signal CommandSignal) {
+	r.logger.Info("Command received",
+		"sessionId", r.state.SessionID,
+		"command", signal.Command,
+	)
+
+	switch signal.Command {
+	case "end":
+		r.questioningDone = true
+	case "skip":
+		if r.state.QuestionIndex >= r.state.MaxQuestions {
+			r.questioningDone = true
+			return
+		}
+		if err := r.generateNextBankQuestion("", false); err != nil {
+			r.logger.Error("Question generation on skip failed", "error", err)
+			result, _ := handleActivityFailure(r.ctx, r.actCtx, r.state, "questioning", "GenerateQuestion", err)
+			r.state.CurrentPhase = PhaseError
+			r.state.ErrorMessage = result.ErrorMessage
+			r.questioningDone = true
+		}
+	}
+}
+
+// generateNextBankQuestion loads the next HR-bank question.
+// recordHistory is true for live "next" (ack + question in ConversationHistory)
+// and false for skip (emit only).
+func (r *interviewRun) generateNextBankQuestion(spokenBridge string, recordHistory bool) error {
+	nextIndex := r.state.QuestionIndex + 1
+	r.state.CurrentPhase = PhaseQuestioning
+	r.state.CurrentSubPhase = subPhaseForQuestionIndex(
+		nextIndex, r.state.MaxQuestions, r.state.HasCV,
+	)
+	var nextQuestion QuestionRecord
+	genErr := workflow.ExecuteActivity(r.actCtx, GenerateQuestionActivityName, GenerateQuestionInput{
+		SessionID:           r.state.SessionID,
+		JDID:                r.state.JDID,
+		CVID:                r.state.CVID,
+		QuestionIndex:       nextIndex,
+		LanguagePreference:  r.state.LanguagePreference,
+		InterviewPhase:      r.state.CurrentSubPhase,
+		ConversationHistory: r.state.ConversationHistory,
+		HasCV:               r.state.HasCV,
+		IsGreeting:          false,
+	}).Get(r.ctx, &nextQuestion)
+	if genErr != nil {
+		return genErr
+	}
+
+	emitText := nextQuestion.QuestionText
+	if spokenBridge != "" {
+		emitText = prependAcknowledge(spokenBridge, nextQuestion.QuestionText)
+		nextQuestion.QuestionText = emitText
+	}
+	nextQuestion.QuestionIndex = nextIndex
+	r.state.Questions = append(r.state.Questions, nextQuestion)
+	r.state.QuestionIndex = nextIndex
+	if recordHistory {
+		r.appendInterviewer(emitText)
+	}
+	r.emitGeneratedQuestion(nextQuestion.QuestionID, emitText, nextQuestion.Topic)
+	return nil
+}

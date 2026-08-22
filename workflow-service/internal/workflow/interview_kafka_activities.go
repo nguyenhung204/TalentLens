@@ -133,6 +133,9 @@ func (a *InterviewActivities) EmitSessionCompleted(ctx context.Context, input Em
 		if s.Feedback != nil {
 			entry["feedback"] = s.Feedback
 		}
+		if len(s.ExpectedConcepts) > 0 {
+			entry["expected_concepts"] = s.ExpectedConcepts
+		}
 		scores = append(scores, entry)
 	}
 

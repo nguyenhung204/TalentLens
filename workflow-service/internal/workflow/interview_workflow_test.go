@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -419,6 +420,85 @@ func TestInterviewWorkflow_MaxQuestionsReached(t *testing.T) {
 	assert.NoError(t, env.GetWorkflowResult(&result))
 	assert.Equal(t, PhaseCompleted, result.FinalPhase)
 	assert.Len(t, result.Evaluations, 2)
+}
+
+// TestInterviewWorkflow_WaitAfterEncourageDoesNotEmit keeps the mic open on
+// the second silence: applyRouteCaps must preserve wait and the workflow must
+// not publish another question_generated event.
+func TestInterviewWorkflow_WaitAfterEncourageDoesNotEmit(t *testing.T) {
+	testSuite := &testsuite.WorkflowTestSuite{}
+	env := testSuite.NewTestWorkflowEnvironment()
+	registerTestActivities(env)
+
+	env.OnActivity(GenerateQuestionActivityName, mock.Anything, mock.Anything).Return(
+		&QuestionRecord{
+			QuestionID:      "hr-q-1",
+			QuestionText:    "Tell me about OOP.",
+			Topic:           "oop",
+			DifficultyLevel: "medium",
+			QuestionIndex:   1,
+		}, nil,
+	)
+	env.OnActivity(GenerateSessionSummaryActivityName, mock.Anything, mock.Anything).Return(
+		&SessionSummary{OverallScore: 0, PerformanceRating: "incomplete", SummaryText: "ended"}, nil,
+	)
+	env.OnActivity(EmitSessionCompletedActivityName, mock.Anything, mock.Anything).Return(nil)
+
+	emitCount := 0
+	env.OnActivity(EmitQuestionGeneratedActivityName, mock.Anything, mock.Anything).Return(
+		func(ctx context.Context, input EmitQuestionGeneratedInput) error {
+			emitCount++
+			return nil
+		},
+	)
+	env.OnActivity(RouteNextTurnActivityName, mock.Anything, mock.Anything).Return(
+		func(ctx context.Context, input RouteNextTurnInput) (*RouteNextTurnResult, error) {
+			if strings.TrimSpace(input.AnswerText) == "" && input.EncourageCount >= 1 {
+				return &RouteNextTurnResult{Action: "wait", SpokenText: "", Reason: "silent_wait_after_encourage"}, nil
+			}
+			if strings.TrimSpace(input.AnswerText) == "" {
+				return &RouteNextTurnResult{Action: "encourage", SpokenText: "Take your time.", Reason: "silence"}, nil
+			}
+			return &RouteNextTurnResult{Action: "next", SpokenText: "Thanks."}, nil
+		},
+	)
+
+	signalCandidateGates(env)
+
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(SubmitAnswerSignalName, SubmitAnswerSignal{
+			QuestionID: "hr-q-1",
+			AnswerText: "",
+		})
+	}, time.Millisecond*100)
+
+	var afterEncourage int
+	env.RegisterDelayedCallback(func() {
+		afterEncourage = emitCount
+		env.SignalWorkflow(SubmitAnswerSignalName, SubmitAnswerSignal{
+			QuestionID: "hr-q-1",
+			AnswerText: "",
+		})
+	}, time.Millisecond*200)
+
+	var afterWait int
+	env.RegisterDelayedCallback(func() {
+		afterWait = emitCount
+		env.SignalWorkflow(CommandSignalName, CommandSignal{Command: "end"})
+	}, time.Millisecond*300)
+
+	env.ExecuteWorkflow(InterviewWorkflow, WorkflowInput{
+		SessionID:    "session-wait",
+		UserID:       "user-456",
+		JDID:         "jd-789",
+		CVID:         "cv-012",
+		MaxQuestions: 5,
+	})
+
+	assert.True(t, env.IsWorkflowCompleted())
+	assert.NoError(t, env.GetWorkflowError())
+	assert.GreaterOrEqual(t, afterEncourage, 3, "greeting + Q1 + encourage")
+	assert.Equal(t, afterEncourage, afterWait, "wait must not emit question_generated")
 }
 
 // TestDefaultRetryPolicy verifies the retry policy configuration.

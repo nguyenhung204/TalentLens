@@ -33,9 +33,12 @@ func applyRouteCaps(
 	answerWordCount int,
 	answerDurationMs int64,
 	language string,
+	followUpDepth int,
 ) string {
 	normalized := strings.ToLower(strings.TrimSpace(action))
 	switch normalized {
+	case "follow_up", "confirm":
+		return normalized
 	case "encourage":
 		if encourageCount >= 1 {
 			if clarifyCount == 0 {
@@ -45,6 +48,9 @@ func applyRouteCaps(
 		}
 		return "encourage"
 	case "clarify":
+		if followUpDepth >= 1 {
+			return "next"
+		}
 		if clarifyCount >= 2 {
 			return "next"
 		}
@@ -60,6 +66,9 @@ func applyRouteCaps(
 			return "next"
 		}
 		return "redirect"
+	case "wait":
+		// Second silence after encourage: keep the mic open, emit nothing.
+		return "wait"
 	default:
 		return "next"
 	}
@@ -80,13 +89,18 @@ func prependAcknowledge(spoken, questionText string) string {
 	if strings.Contains(strings.ToLower(ack), strings.ToLower(q)) {
 		return ack
 	}
+	// Separate ack and bank question into two sentences so VieNeu pauses
+	// (em-dash preprocess) and the 3-beat bridge stays audible.
+	if !strings.HasSuffix(ack, ".") && !strings.HasSuffix(ack, "?") && !strings.HasSuffix(ack, "!") {
+		ack += "."
+	}
 	return ack + " " + q
 }
 
 // Prefer the LLM spoken bridge when the applied action matches the model
 // route. When caps remapped the action, speak action-appropriate fallback
 // text so encourage wording is not TTS'd while advancing to next.
-func resolveSpokenAfterCaps(routeAction, appliedAction, llmSpoken, language string) string {
+func resolveSpokenAfterCaps(routeAction, appliedAction, llmSpoken, language, confirmTopic string) string {
 	routeAct := strings.ToLower(strings.TrimSpace(routeAction))
 	action := strings.ToLower(strings.TrimSpace(appliedAction))
 	spoken := strings.TrimSpace(llmSpoken)
@@ -99,6 +113,12 @@ func resolveSpokenAfterCaps(routeAction, appliedAction, llmSpoken, language stri
 		if action == "clarify" {
 			return clarifyFallbackSpoken(language)
 		}
+		if action == "confirm" {
+			return confirmFallbackSpoken(language, confirmTopic)
+		}
+		if action == "follow_up" {
+			return followUpFallbackSpoken(language, confirmTopic)
+		}
 		if action == "next" {
 			return routeFallbackSpoken(language)
 		}
@@ -108,6 +128,12 @@ func resolveSpokenAfterCaps(routeAction, appliedAction, llmSpoken, language stri
 	}
 	if action == "clarify" {
 		return clarifyFallbackSpoken(language)
+	}
+	if action == "confirm" {
+		return confirmFallbackSpoken(language, confirmTopic)
+	}
+	if action == "follow_up" {
+		return followUpFallbackSpoken(language, confirmTopic)
 	}
 	return routeFallbackSpoken(language)
 }

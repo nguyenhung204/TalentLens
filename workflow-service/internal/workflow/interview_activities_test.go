@@ -18,6 +18,7 @@ type mockAIServiceClient struct {
 	evaluateAnswerFunc         func(ctx context.Context, in *pb.EvaluationRequest, opts ...grpc.CallOption) (*pb.EvaluationResponse, error)
 	generateSessionSummaryFunc func(ctx context.Context, in *pb.SessionSummaryRequest, opts ...grpc.CallOption) (*pb.SessionSummaryResponse, error)
 	routeNextTurnFunc          func(ctx context.Context, in *pb.RouteNextTurnRequest, opts ...grpc.CallOption) (*pb.RouteNextTurnResponse, error)
+	evaluateSessionFunc        func(ctx context.Context, in *pb.SessionEvaluationRequest, opts ...grpc.CallOption) (*pb.SessionEvaluationResponse, error)
 }
 
 func (m *mockAIServiceClient) GenerateQuestion(ctx context.Context, in *pb.QuestionRequest, opts ...grpc.CallOption) (*pb.QuestionResponse, error) {
@@ -57,6 +58,17 @@ func (m *mockAIServiceClient) RouteNextTurn(ctx context.Context, in *pb.RouteNex
 		Action:     "next",
 		SpokenText: "Thank you. Let's move on to the next question.",
 		Reason:     "mock_default",
+	}, nil
+}
+
+func (m *mockAIServiceClient) EvaluateSession(ctx context.Context, in *pb.SessionEvaluationRequest, opts ...grpc.CallOption) (*pb.SessionEvaluationResponse, error) {
+	if m.evaluateSessionFunc != nil {
+		return m.evaluateSessionFunc(ctx, in, opts...)
+	}
+	return &pb.SessionEvaluationResponse{
+		OverallScore:      5,
+		PerformanceRating: "average",
+		SummaryText:       "mock",
 	}, nil
 }
 

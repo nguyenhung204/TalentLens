@@ -57,3 +57,24 @@ func TestAttachAnswersToQuestions(t *testing.T) {
 		t.Fatalf("unexpected answer on q2: %q", out[1].AnswerText)
 	}
 }
+
+func TestUpsertPendingAnswerCrossAppendCreditsPriorQuestion(t *testing.T) {
+	pending := []PendingAnswer{
+		{QuestionID: "hr-q-1", QuestionIndex: 1, AnswerText: "I used polymorphism."},
+		{QuestionID: "hr-q-4", QuestionIndex: 4, AnswerText: "REST plus polymorphism."},
+	}
+	upsertPendingAnswer(&pending, PendingAnswer{
+		QuestionID:    "hr-q-1",
+		QuestionIndex: 1,
+		AnswerText:    "[from Q4] I used polymorphism.",
+	})
+	if len(pending) != 2 {
+		t.Fatalf("must not add a third pending row, got %d", len(pending))
+	}
+	if pending[0].AnswerText != "I used polymorphism.\n[from Q4] I used polymorphism." {
+		t.Fatalf("expected appended credit, got %q", pending[0].AnswerText)
+	}
+	if pending[1].AnswerText != "REST plus polymorphism." {
+		t.Fatalf("current answer must stay intact, got %q", pending[1].AnswerText)
+	}
+}

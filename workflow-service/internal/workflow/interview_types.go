@@ -1,0 +1,194 @@
+package workflow
+
+import "time"
+
+// Signal and channel names used by the InterviewWorkflow.
+const (
+	SubmitAnswerSignalName   = "submit_answer"
+	CommandSignalName        = "workflow_command"
+	MediaReadySignalName     = "media_ready"
+	OfflineReadySignalName   = "stt_offline_ready"
+	CandidateEventSignalName = "candidate_event"
+
+	CandidateJoinedTimeout = 2 * time.Minute
+	CandidateReadyTimeout  = 5 * time.Minute
+	OfflineSTTTimeout      = 2 * time.Minute
+	DefaultSessionTimeout  = 30 * time.Minute
+	DefaultMaxQuestions    = 5
+	mediaReadyTimeout      = 15 * time.Minute
+)
+
+// InterviewPhase represents the current phase of an interview workflow.
+type InterviewPhase string
+
+const (
+	PhaseGreeting      InterviewPhase = "greeting"
+	PhaseQuestioning   InterviewPhase = "questioning"
+	PhaseEvaluation    InterviewPhase = "evaluation"
+	PhaseAwaitingMedia InterviewPhase = "awaiting_media"
+	PhaseSummary       InterviewPhase = "summary"
+	PhaseError         InterviewPhase = "error"
+	PhaseCompleted     InterviewPhase = "completed"
+)
+
+// WorkflowInput contains the input parameters for starting an interview workflow.
+type WorkflowInput struct {
+	SessionID string `json:"sessionId"`
+	UserID    string `json:"userId"`
+	JDID      string `json:"jdId"`
+	CVID      string `json:"cvId"`
+
+	LanguagePreference string `json:"languagePreference"` // "en" or "vi"
+	HasCV              bool   `json:"hasCv"`
+
+	SessionTimeout time.Duration `json:"sessionTimeout,omitempty"`
+	MaxQuestions   int           `json:"maxQuestions,omitempty"`
+}
+
+// ConversationEntry represents a single turn in the interview conversation history.
+type ConversationEntry struct {
+	Role string `json:"role"` // "interviewer" or "candidate"
+	Text string `json:"text"`
+}
+
+// WorkflowState holds the mutable state of an interview workflow execution.
+type WorkflowState struct {
+	WorkflowID    string             `json:"workflowId"`
+	SessionID     string             `json:"sessionId"`
+	UserID        string             `json:"userId"`
+	JDID          string             `json:"jdId"`
+	CVID          string             `json:"cvId"`
+	CurrentPhase  InterviewPhase     `json:"currentPhase"`
+	QuestionIndex int                `json:"questionIndex"`
+	Questions     []QuestionRecord   `json:"questions"`
+	Evaluations   []EvaluationRecord `json:"evaluations"`
+	StartedAt     time.Time          `json:"startedAt"`
+	CompletedAt   *time.Time         `json:"completedAt"`
+	ErrorMessage  string             `json:"errorMessage,omitempty"`
+	MaxQuestions  int                `json:"maxQuestions"`
+
+	LanguagePreference  string              `json:"languagePreference"`
+	HasCV               bool                `json:"hasCv"`
+	CurrentSubPhase     string              `json:"currentSubPhase"` // "cv_discovery", "warm_up", "structured"
+	ConversationHistory []ConversationEntry `json:"conversationHistory"`
+	PendingAnswers      []PendingAnswer     `json:"pendingAnswers"`
+
+	EncourageCount       int `json:"encourageCount"`
+	ClarifyCount         int `json:"clarifyCount"`
+	ConsecutiveRedirects int `json:"consecutiveRedirects"`
+
+	FollowUpDepth     int      `json:"followUpDepth"`
+	MaxFollowUpDepth  int      `json:"maxFollowUpDepth"`
+	ExploredTopics    []string `json:"exploredTopics,omitempty"`
+	ConceptsCovered   []string `json:"conceptsCovered,omitempty"`
+	LastFollowUpTopic string   `json:"lastFollowUpTopic,omitempty"`
+
+	PendingConfirmTopic      string  `json:"pendingConfirmTopic,omitempty"`
+	PendingConfirmEvidence   string  `json:"pendingConfirmEvidence,omitempty"`
+	PendingConfirmConfidence float32 `json:"pendingConfirmConfidence,omitempty"`
+	PendingConfirmCount      int     `json:"pendingConfirmCount,omitempty"`
+	PendingConfirmExplicit   bool    `json:"pendingConfirmExplicit,omitempty"`
+	PendingConfirmValue      string  `json:"pendingConfirmValue,omitempty"`
+}
+
+// QuestionRecord stores a generated question within the workflow state.
+type QuestionRecord struct {
+	QuestionID       string    `json:"questionId"`
+	QuestionText     string    `json:"questionText"`
+	Text             string    `json:"text"` // Alias for QuestionText (used by state machine tests)
+	AnswerText       string    `json:"answerText,omitempty"`
+	Topic            string    `json:"topic"`
+	DifficultyLevel  string    `json:"difficultyLevel"`
+	ExpectedConcepts []string  `json:"expectedConcepts,omitempty"`
+	GeneratedAt      time.Time `json:"generatedAt"`
+	QuestionIndex    int       `json:"questionIndex,omitempty"`
+}
+
+// EvaluationRecord stores an evaluation result within the workflow state.
+type EvaluationRecord struct {
+	QuestionID             string         `json:"questionId"`
+	QuestionIndex          int            `json:"questionIndex,omitempty"`
+	AnswerText             string         `json:"answerText"`
+	Score                  float32        `json:"score"`
+	Strengths              []string       `json:"strengths"`
+	Weaknesses             []string       `json:"weaknesses"`
+	ImprovementSuggestions []string       `json:"improvementSuggestions"`
+	FollowUpSuggestion     string         `json:"followUpSuggestion,omitempty"`
+	AnswerSummary          string         `json:"answerSummary,omitempty"`
+	ExpectedAnswerFit      string         `json:"expectedAnswerFit,omitempty"`
+	SemanticMatch          map[string]any `json:"semanticMatch,omitempty"`
+	Feedback               string         `json:"feedback,omitempty"`
+	EvaluatedAt            time.Time      `json:"evaluatedAt"`
+}
+
+// SubmitAnswerSignal represents a candidate's answer submission signal.
+type SubmitAnswerSignal struct {
+	QuestionID       string `json:"questionId"`
+	AnswerText       string `json:"answerText"`
+	AnswerAudioPath  string `json:"answerAudioPath,omitempty"`
+	AnswerDurationMs int64  `json:"answerDurationMs,omitempty"`
+}
+
+// CommandSignal represents a workflow command signal (skip, end).
+type CommandSignal struct {
+	Command string `json:"command"` // "skip" or "end"
+}
+
+// MediaReadySignal indicates client finalized camera/screen uploads.
+type MediaReadySignal struct {
+	Revision int `json:"revision"`
+}
+
+// OfflineReadySignal indicates offline STT write-back completed for session QA audio.
+type OfflineReadySignal struct {
+	SessionID string `json:"sessionId,omitempty"`
+}
+
+// CandidateEventSignal is sent when the candidate joins the interview room
+// or confirms they are ready to begin after the greeting.
+type CandidateEventSignal struct {
+	EventType string `json:"eventType"` // "joined" or "ready"
+}
+
+// PendingAnswer stores an answer awaiting deferred batch evaluation.
+type PendingAnswer struct {
+	QuestionID      string `json:"questionId"`
+	QuestionText    string `json:"questionText"`
+	AnswerText      string `json:"answerText"`
+	AnswerAudioPath string `json:"answerAudioPath,omitempty"`
+	QuestionIndex   int    `json:"questionIndex"`
+}
+
+// WorkflowResult is the output of a completed interview workflow.
+type WorkflowResult struct {
+	SessionID    string             `json:"sessionId"`
+	FinalPhase   InterviewPhase     `json:"finalPhase"`
+	Questions    []QuestionRecord   `json:"questions"`
+	Evaluations  []EvaluationRecord `json:"evaluations"`
+	Summary      *SessionSummary    `json:"summary,omitempty"`
+	ErrorMessage string             `json:"errorMessage,omitempty"`
+	CompletedAt  time.Time          `json:"completedAt"`
+}
+
+// SessionSummary contains the final session summary from the AI service.
+type SessionSummary struct {
+	OverallScore        float32        `json:"overallScore"`
+	PerformanceRating   string         `json:"performanceRating"`
+	SummaryText         string         `json:"summaryText"`
+	Strengths           []string       `json:"strengths"`
+	AreasForImprovement []string       `json:"areasForImprovement"`
+	Recommendations     []string       `json:"recommendations"`
+	Coverage            []CoverageItem `json:"coverage,omitempty"`
+}
+
+// WorkflowStepFailedEvent is published to Kafka when an activity fails after all retries.
+type WorkflowStepFailedEvent struct {
+	WorkflowID         string `json:"workflowId"`
+	SessionID          string `json:"sessionId"`
+	Step               string `json:"step"`
+	Phase              string `json:"phase"`
+	Error              string `json:"error"`
+	Timestamp          string `json:"timestamp"`
+	CurrentSubPhase    string `json:"currentSubPhase,omitempty"`
+	LanguagePreference string `json:"languagePreference,omitempty"`
+}

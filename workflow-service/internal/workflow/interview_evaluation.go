@@ -1,0 +1,284 @@
+package workflow
+
+import (
+	"fmt"
+	"time"
+
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/workflow"
+)
+
+// runCloseout waits for media + offline STT, then evaluates and emits session.completed.
+func (r *interviewRun) runCloseout() (*WorkflowResult, error) {
+	r.awaitMediaManifest()
+	r.awaitOfflineSTT()
+	return r.evaluateAndComplete()
+}
+
+func (r *interviewRun) awaitMediaManifest() {
+	r.state.CurrentPhase = PhaseAwaitingMedia
+	r.logger.Info("Awaiting media manifest", "sessionId", r.state.SessionID)
+
+	mediaTimeout := workflow.NewTimer(r.ctx, mediaReadyTimeout)
+	mediaReceived := false
+	for !mediaReceived {
+		selector := workflow.NewSelector(r.ctx)
+		selector.AddReceive(r.mediaReadyCh, func(c workflow.ReceiveChannel, more bool) {
+			var sig MediaReadySignal
+			c.Receive(r.ctx, &sig)
+			r.logger.Info("Media ready signal received", "sessionId", r.state.SessionID, "revision", sig.Revision)
+			mediaReceived = true
+		})
+		selector.AddFuture(mediaTimeout, func(f workflow.Future) {
+			err := f.Get(r.ctx, nil)
+			if err == nil {
+				r.logger.Warn("Media ready timeout — proceeding with evaluation", "sessionId", r.state.SessionID)
+				mediaReceived = true
+			}
+		})
+		selector.Select(r.ctx)
+	}
+}
+
+func (r *interviewRun) awaitOfflineSTT() {
+	r.logger.Info("Awaiting offline STT write-back", "sessionId", r.state.SessionID)
+	offlineDone := false
+	checkCtx := workflow.WithActivityOptions(r.ctx, workflow.ActivityOptions{
+		StartToCloseTimeout: 15 * time.Second,
+		RetryPolicy:         defaultRetryPolicy(),
+	})
+	var offlineStatus OfflineReadyStatus
+	if checkErr := workflow.ExecuteActivity(checkCtx, CheckOfflineReadyActivityName, CheckOfflineReadyInput{
+		SessionID: r.state.SessionID,
+	}).Get(r.ctx, &offlineStatus); checkErr != nil {
+		r.logger.Warn("CheckOfflineReady failed — will wait on signal/timer", "error", checkErr)
+	} else if offlineStatus.Ready {
+		r.logger.Info("Offline STT already ready", "sessionId", r.state.SessionID,
+			"withAudio", offlineStatus.WithAudio, "decided", offlineStatus.Decided)
+		offlineDone = true
+	}
+
+	offlineTimeout := workflow.NewTimer(r.ctx, OfflineSTTTimeout)
+	for !offlineDone {
+		selector := workflow.NewSelector(r.ctx)
+		selector.AddReceive(r.offlineReadyCh, func(c workflow.ReceiveChannel, more bool) {
+			var sig OfflineReadySignal
+			c.Receive(r.ctx, &sig)
+			r.logger.Info("Offline STT ready signal received", "sessionId", r.state.SessionID)
+			var status OfflineReadyStatus
+			if err := workflow.ExecuteActivity(checkCtx, CheckOfflineReadyActivityName, CheckOfflineReadyInput{
+				SessionID: r.state.SessionID,
+			}).Get(r.ctx, &status); err != nil {
+				r.logger.Warn("CheckOfflineReady after signal failed", "error", err)
+				return
+			}
+			if status.Ready {
+				offlineDone = true
+			} else {
+				r.logger.Info("Ignoring stale offline ready signal",
+					"withAudio", status.WithAudio, "decided", status.Decided)
+			}
+		})
+		selector.AddFuture(offlineTimeout, func(f workflow.Future) {
+			err := f.Get(r.ctx, nil)
+			if err == nil {
+				r.logger.Warn("Offline STT timeout — evaluating with best available text",
+					"sessionId", r.state.SessionID)
+				offlineDone = true
+			}
+		})
+		selector.Select(r.ctx)
+	}
+
+	var synced []PendingAnswer
+	if syncErr := workflow.ExecuteActivity(checkCtx, SyncPendingAnswersActivityName, SyncPendingAnswersInput{
+		SessionID: r.state.SessionID,
+		Pending:   r.state.PendingAnswers,
+	}).Get(r.ctx, &synced); syncErr != nil {
+		r.logger.Warn("SyncPendingAnswers failed — using in-memory live text", "error", syncErr)
+	} else if len(synced) > 0 {
+		r.state.PendingAnswers = synced
+		r.logger.Info("Synced pending answers from DB", "count", len(synced))
+	}
+}
+
+func (r *interviewRun) evaluateAndComplete() (*WorkflowResult, error) {
+	r.state.CurrentPhase = PhaseEvaluation
+	r.logger.Info("Batch evaluating answers", "sessionId", r.state.SessionID, "count", len(r.state.PendingAnswers))
+
+	var summary SessionSummary
+	holisticOK := false
+	if len(r.state.PendingAnswers) > 0 {
+		turns := make([]SessionEvaluationTurn, 0, len(r.state.PendingAnswers))
+		for _, pending := range r.state.PendingAnswers {
+			turns = append(turns, SessionEvaluationTurn{
+				QuestionIndex:    pending.QuestionIndex,
+				QuestionID:       pending.QuestionID,
+				QuestionText:     pending.QuestionText,
+				AnswerText:       pending.AnswerText,
+				ExpectedConcepts: conceptsForQuestion(r.state, pending.QuestionID, pending.QuestionIndex),
+			})
+		}
+		var sessionEval SessionEvaluationResult
+		holisticErr := workflow.ExecuteActivity(r.evalCtx, EvaluateSessionActivityName, EvaluateSessionInput{
+			SessionID:          r.state.SessionID,
+			JDID:               r.state.JDID,
+			LanguagePreference: r.state.LanguagePreference,
+			Turns:              turns,
+		}).Get(r.ctx, &sessionEval)
+		if holisticErr != nil {
+			r.logger.Warn("EvaluateSession failed — falling back to per-question eval", "error", holisticErr)
+		} else {
+			holisticOK = true
+			answerByID := map[string]string{}
+			for _, pending := range r.state.PendingAnswers {
+				answerByID[pending.QuestionID] = pending.AnswerText
+			}
+			for _, rec := range sessionEval.PerQuestion {
+				rec.AnswerText = answerByID[rec.QuestionID]
+				if rec.AnswerText == "" {
+					for _, pending := range r.state.PendingAnswers {
+						if rec.QuestionIndex > 0 && pending.QuestionIndex == rec.QuestionIndex {
+							rec.AnswerText = pending.AnswerText
+							if rec.QuestionID == "" {
+								rec.QuestionID = pending.QuestionID
+							}
+							break
+						}
+					}
+				}
+				if rec.QuestionID == "" && rec.QuestionIndex > 0 {
+					rec.QuestionID = fmt.Sprintf("hr-q-%d", rec.QuestionIndex)
+				}
+				r.state.Evaluations = append(r.state.Evaluations, rec)
+			}
+			summary = SessionSummary{
+				OverallScore:        sessionEval.OverallScore,
+				PerformanceRating:   sessionEval.PerformanceRating,
+				SummaryText:         sessionEval.SummaryText,
+				Strengths:           sessionEval.Strengths,
+				AreasForImprovement: sessionEval.AreasForImprovement,
+				Recommendations:     sessionEval.Recommendations,
+				Coverage:            sessionEval.Coverage,
+			}
+		}
+	}
+
+	if !holisticOK {
+		type evalSlot struct {
+			pending PendingAnswer
+			future  workflow.Future
+		}
+		slots := make([]evalSlot, 0, len(r.state.PendingAnswers))
+		for _, pending := range r.state.PendingAnswers {
+			slots = append(slots, evalSlot{
+				pending: pending,
+				future: workflow.ExecuteActivity(r.evalCtx, EvaluateAnswerActivityName, EvaluateAnswerInput{
+					SessionID:          r.state.SessionID,
+					QuestionID:         pending.QuestionID,
+					QuestionText:       pending.QuestionText,
+					AnswerText:         pending.AnswerText,
+					JDID:               r.state.JDID,
+					LanguagePreference: r.state.LanguagePreference,
+					QuestionIndex:      pending.QuestionIndex,
+				}),
+			})
+		}
+
+		for _, slot := range slots {
+			var evaluation EvaluationRecord
+			evalErr := slot.future.Get(r.ctx, &evaluation)
+			if evalErr != nil {
+				r.logger.Error("Batch evaluation failed", "error", evalErr, "questionId", slot.pending.QuestionID)
+				return handleActivityFailure(r.ctx, r.evalCtx, r.state, "evaluation", "EvaluateAnswer", evalErr)
+			}
+			evaluation.QuestionID = slot.pending.QuestionID
+			evaluation.AnswerText = slot.pending.AnswerText
+			r.state.Evaluations = append(r.state.Evaluations, evaluation)
+		}
+
+		r.state.CurrentPhase = PhaseSummary
+		r.logger.Info("Entering summary phase", "sessionId", r.state.SessionID, "questionsAnswered", len(r.state.Evaluations))
+
+		err := workflow.ExecuteActivity(r.evalCtx, GenerateSessionSummaryActivityName, GenerateSessionSummaryInput{
+			SessionID:          r.state.SessionID,
+			Evaluations:        r.state.Evaluations,
+			Questions:          r.state.Questions,
+			LanguagePreference: r.state.LanguagePreference,
+		}).Get(r.ctx, &summary)
+		if err != nil {
+			r.logger.Error("Summary generation failed", "error", err)
+			return handleActivityFailure(r.ctx, r.evalCtx, r.state, "summary", "GenerateSessionSummary", err)
+		}
+	} else {
+		r.state.CurrentPhase = PhaseSummary
+		r.logger.Info("Holistic evaluation supplied summary", "sessionId", r.state.SessionID, "coverage", len(summary.Coverage))
+	}
+
+	r.state.CurrentPhase = PhaseCompleted
+	now := workflow.Now(r.ctx)
+	r.state.CompletedAt = &now
+
+	emitCtx := workflow.WithActivityOptions(r.ctx, workflow.ActivityOptions{
+		StartToCloseTimeout: 10 * time.Second,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:    500 * time.Millisecond,
+			BackoffCoefficient: 2.0,
+			MaximumInterval:    5 * time.Second,
+			MaximumAttempts:    3,
+		},
+	})
+
+	scores := make([]ScoreEntry, 0, len(r.state.Evaluations))
+	for _, eval := range r.state.Evaluations {
+		qIndex := questionIndexForID(r.state.Questions, r.state.PendingAnswers, eval.QuestionID)
+		qText := getQuestionText(r.state, eval.QuestionID)
+		if qText == "" {
+			qText = getQuestionTextByID(r.state.Questions, eval.QuestionID)
+		}
+		scores = append(scores, ScoreEntry{
+			QuestionID:       eval.QuestionID,
+			QuestionIndex:    qIndex,
+			QuestionText:     qText,
+			AnswerText:       eval.AnswerText,
+			Score:            eval.Score,
+			ExpectedConcepts: conceptsForQuestion(r.state, eval.QuestionID, qIndex),
+			Feedback: map[string]interface{}{
+				"strengths":              eval.Strengths,
+				"weaknesses":             eval.Weaknesses,
+				"improvementSuggestions": eval.ImprovementSuggestions,
+				"followUpSuggestion":     eval.FollowUpSuggestion,
+				"answer_summary":         eval.AnswerSummary,
+				"expected_answer_fit":    eval.ExpectedAnswerFit,
+				"semantic_match":         eval.SemanticMatch,
+			},
+		})
+	}
+
+	emitErr := workflow.ExecuteActivity(emitCtx, EmitSessionCompletedActivityName, EmitSessionCompletedInput{
+		SessionID:          r.state.SessionID,
+		Summary:            &summary,
+		Scores:             scores,
+		CurrentSubPhase:    r.state.CurrentSubPhase,
+		LanguagePreference: r.state.LanguagePreference,
+	}).Get(r.ctx, nil)
+	if emitErr != nil {
+		r.logger.Error("Failed to emit session.completed event", "error", emitErr)
+	}
+
+	r.logger.Info("InterviewWorkflow completed",
+		"sessionId", r.state.SessionID,
+		"questionsAsked", len(r.state.Questions),
+		"questionsEvaluated", len(r.state.Evaluations),
+		"overallScore", summary.OverallScore,
+	)
+
+	return &WorkflowResult{
+		SessionID:   r.state.SessionID,
+		FinalPhase:  PhaseCompleted,
+		Questions:   attachAnswersToQuestions(r.state.Questions, r.state.Evaluations),
+		Evaluations: r.state.Evaluations,
+		Summary:     &summary,
+		CompletedAt: now,
+	}, nil
+}

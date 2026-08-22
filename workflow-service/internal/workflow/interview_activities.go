@@ -169,13 +169,16 @@ func (a *InterviewActivities) GenerateQuestion(ctx context.Context, input Genera
 		if hrPrescribed && hydrated != nil && hydrated.QuestionText != "" {
 			span.RecordError(err)
 			span.SetStatus(codes.Ok, "hr-question-bank-local-fallback")
-			return &QuestionRecord{
+			rec := &QuestionRecord{
 				QuestionID:       fmt.Sprintf("hr-q-%d", input.QuestionIndex),
 				QuestionText:     hydrated.QuestionText,
 				Topic:            "hr_prescribed",
 				DifficultyLevel:  "medium",
 				ExpectedConcepts: nil,
-			}, nil
+				QuestionIndex:    input.QuestionIndex,
+			}
+			persistExpectedConcepts(ctx, input.SessionID, rec)
+			return rec, nil
 		}
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "GenerateQuestion failed after retries")
@@ -196,16 +199,63 @@ func (a *InterviewActivities) GenerateQuestion(ctx context.Context, input Genera
 		attribute.Int("question.expected_concepts", len(resp.GetExpectedConcepts())),
 	)
 
-	return &QuestionRecord{
+	rec := &QuestionRecord{
 		QuestionID:       questionID,
 		QuestionText:     resp.GetQuestionText(),
 		Topic:            resp.GetTopic(),
 		DifficultyLevel:  resp.GetDifficultyLevel(),
 		ExpectedConcepts: append([]string(nil), resp.GetExpectedConcepts()...),
-	}, nil
+		QuestionIndex:    input.QuestionIndex,
+	}
+	persistExpectedConcepts(ctx, input.SessionID, rec)
+	return rec, nil
 }
 
-// RouteNextTurn calls the AI Service to decide encourage | clarify | redirect | next.
+// persistExpectedConcepts writes GenerateQuestion rubric onto interview_qa.
+// Best-effort: Temporal remains source of truth if Postgres is unavailable.
+func persistExpectedConcepts(ctx context.Context, sessionID string, rec *QuestionRecord) {
+	if rec == nil || sessionID == "" || rec.QuestionIndex <= 0 || len(rec.ExpectedConcepts) == 0 {
+		return
+	}
+	db, err := getHydrateDB()
+	if err != nil || db == nil {
+		return
+	}
+	payload, err := json.Marshal(rec.ExpectedConcepts)
+	if err != nil {
+		return
+	}
+	questionText := strings.TrimSpace(rec.QuestionText)
+	if questionText == "" {
+		questionText = strings.TrimSpace(rec.Text)
+	}
+	if questionText == "" {
+		questionText = rec.QuestionID
+	}
+	_, err = db.ExecContext(ctx, `
+		INSERT INTO interview_qa (session_id, question_index, question_text, expected_concepts)
+		VALUES ($1, $2, $3, $4::jsonb)
+		ON CONFLICT (session_id, question_index)
+		DO UPDATE SET
+			expected_concepts = CASE
+				WHEN interview_qa.expected_concepts IS NULL
+				  OR interview_qa.expected_concepts = '[]'::jsonb
+				THEN EXCLUDED.expected_concepts
+				ELSE interview_qa.expected_concepts
+			END,
+			question_text = CASE
+				WHEN NULLIF(BTRIM(COALESCE(interview_qa.question_text, '')), '') IS NULL
+				THEN EXCLUDED.question_text
+				ELSE interview_qa.question_text
+			END
+	`, sessionID, rec.QuestionIndex, questionText, string(payload))
+	if err != nil {
+		log.Printf("[GenerateQuestion] persist expected_concepts failed: session=%s q=%d err=%v",
+			sessionID, rec.QuestionIndex, err)
+	}
+}
+
+// RouteNextTurn calls the AI Service to decide encourage | clarify | redirect | confirm | follow_up | next.
 // Pure I/O: does not mutate workflow state or counters.
 func (a *InterviewActivities) RouteNextTurn(ctx context.Context, input RouteNextTurnInput) (*RouteNextTurnResult, error) {
 	ctx, span := tracing.StartActivitySpan(ctx, "workflow.activity.route_next_turn", input.SessionID)
@@ -247,6 +297,16 @@ func (a *InterviewActivities) RouteNextTurn(ctx context.Context, input RouteNext
 		})
 	}
 
+	prev := make([]*pb.PreviousTopic, 0, len(input.PreviousTopics))
+	for _, topic := range input.PreviousTopics {
+		prev = append(prev, &pb.PreviousTopic{
+			QuestionIndex:    int32(topic.QuestionIndex),
+			QuestionText:     topic.QuestionText,
+			ExpectedConcepts: append([]string(nil), topic.ExpectedConcepts...),
+			AnswerSoFar:      topic.AnswerSoFar,
+		})
+	}
+
 	req := &pb.RouteNextTurnRequest{
 		SessionId:                input.SessionID,
 		LanguagePreference:       input.LanguagePreference,
@@ -259,6 +319,12 @@ func (a *InterviewActivities) RouteNextTurn(ctx context.Context, input RouteNext
 		ClarifyCount:             int32(input.ClarifyCount),
 		ConsecutiveRedirectCount: int32(input.ConsecutiveRedirects),
 		ExpectedConcepts:         append([]string(nil), input.ExpectedConcepts...),
+		PreviousTopics:           prev,
+		FollowUpDepth:            int32(input.FollowUpDepth),
+		MaxFollowUpDepth:         int32(input.MaxFollowUpDepth),
+		ExploredTopics:           append([]string(nil), input.ExploredTopics...),
+		ConceptsCovered:          append([]string(nil), input.ConceptsCovered...),
+		PendingConfirmTopic:      input.PendingConfirmTopic,
 	}
 
 	// Soft short-circuit: second consecutive off-topic → boundary + next
@@ -302,21 +368,69 @@ func (a *InterviewActivities) RouteNextTurn(ctx context.Context, input RouteNext
 
 	action := strings.ToLower(strings.TrimSpace(resp.GetAction()))
 	spoken := strings.TrimSpace(resp.GetSpokenText())
-	if action != "encourage" && action != "clarify" && action != "redirect" && action != "next" && action != "wait" {
+	if !isLiveRouteAction(action) {
 		action = "next"
 	}
 	if spoken == "" {
-		spoken = routeFallbackSpoken(input.LanguagePreference)
-		action = "next"
+		if action == "confirm" {
+			topic := ""
+			if resp.GetFollowUp() != nil {
+				topic = resp.GetFollowUp().GetTopic()
+			}
+			spoken = confirmFallbackSpoken(input.LanguagePreference, topic)
+		} else {
+			spoken = routeFallbackSpoken(input.LanguagePreference)
+			action = "next"
+		}
+	}
+
+	hits := make([]OverlapHit, 0, len(resp.GetOverlapHits()))
+	for _, hit := range resp.GetOverlapHits() {
+		idx := int(hit.GetQuestionIndex())
+		excerpt := strings.TrimSpace(hit.GetExcerpt())
+		if idx <= 0 {
+			continue
+		}
+		hits = append(hits, OverlapHit{
+			QuestionIndex: idx,
+			Excerpt:       excerpt,
+			Confidence:    hit.GetConfidence(),
+			Evidence:      strings.TrimSpace(hit.GetEvidence()),
+			IsExplicit:    hit.GetIsExplicit(),
+		})
+	}
+
+	var candidate TopicCandidate
+	if fu := resp.GetFollowUp(); fu != nil {
+		candidate = TopicCandidate{
+			Topic:      strings.TrimSpace(fu.GetTopic()),
+			Confidence: fu.GetConfidence(),
+			Evidence:   strings.TrimSpace(fu.GetEvidence()),
+			IsExplicit: fu.GetIsExplicit(),
+			Source:     strings.TrimSpace(fu.GetSource()),
+			Value:      strings.TrimSpace(fu.GetValue()),
+		}
 	}
 
 	span.SetAttributes(attribute.String("route.action", action))
 	span.SetStatus(codes.Ok, "")
 	return &RouteNextTurnResult{
-		Action:     action,
-		SpokenText: spoken,
-		Reason:     resp.GetReason(),
+		Action:               action,
+		SpokenText:           spoken,
+		Reason:               resp.GetReason(),
+		OverlapHits:          hits,
+		FollowUp:             candidate,
+		ConceptsCoveredDelta: append([]string(nil), resp.GetConceptsCoveredDelta()...),
 	}, nil
+}
+
+func isLiveRouteAction(action string) bool {
+	switch action {
+	case "encourage", "clarify", "redirect", "wait", "confirm", "follow_up", "next":
+		return true
+	default:
+		return false
+	}
 }
 
 // EvaluateAnswer is a Temporal activity that calls the AI Service via gRPC to
@@ -744,4 +858,119 @@ func parseCVDataJSON(raw string) *pb.CVData {
 		}
 	}
 	return out
+}
+
+// AppendCrossAnswer appends an overlap excerpt onto interview_qa for a prior index.
+// Workflow-owned FSM index is unchanged; this is a DB side effect only.
+func (a *InterviewActivities) AppendCrossAnswer(ctx context.Context, input AppendCrossAnswerInput) error {
+	if input.QuestionIndex <= 0 || strings.TrimSpace(input.Excerpt) == "" || input.SessionID == "" {
+		return nil
+	}
+	db, err := getHydrateDB()
+	if err != nil || db == nil {
+		return fmt.Errorf("AppendCrossAnswer db: %w", err)
+	}
+	excerpt := strings.TrimSpace(input.Excerpt)
+	_, err = db.ExecContext(ctx, `
+		UPDATE interview_qa
+		SET answer_text = CASE
+			WHEN NULLIF(BTRIM(COALESCE(answer_text, '')), '') IS NULL THEN $3
+			WHEN answer_text = $3
+			  OR RIGHT(answer_text, LENGTH($3) + 1) = E'\n' || $3
+			THEN answer_text
+			ELSE answer_text || E'\n' || $3
+		END
+		WHERE session_id = $1 AND question_index = $2
+	`, input.SessionID, input.QuestionIndex, excerpt)
+	if err != nil {
+		return fmt.Errorf("AppendCrossAnswer update: %w", err)
+	}
+	return nil
+}
+
+// EvaluateSession runs one holistic Evidence Hunter pass over the full transcript.
+func (a *InterviewActivities) EvaluateSession(ctx context.Context, input EvaluateSessionInput) (*SessionEvaluationResult, error) {
+	ctx, span := tracing.StartActivitySpan(ctx, "workflow.activity.evaluate_session", input.SessionID)
+	defer span.End()
+
+	jdText := ""
+	hydrated, herr := HydrateSessionContext(ctx, input.JDID, "", input.SessionID, 0)
+	if herr == nil && hydrated != nil {
+		jdText = hydrated.JobDescriptionText
+	}
+
+	turns := make([]*pb.SessionEvaluationTurn, 0, len(input.Turns))
+	for _, t := range input.Turns {
+		expected := t.ExpectedAnswer
+		if expected == "" && hydrated != nil {
+			idxHydrated, hErr := HydrateSessionContext(ctx, input.JDID, "", input.SessionID, t.QuestionIndex)
+			if hErr == nil && idxHydrated != nil {
+				expected = idxHydrated.ExpectedAnswer
+			}
+		}
+		turns = append(turns, &pb.SessionEvaluationTurn{
+			QuestionIndex:    int32(t.QuestionIndex),
+			QuestionId:       t.QuestionID,
+			QuestionText:     t.QuestionText,
+			AnswerText:       t.AnswerText,
+			ExpectedConcepts: append([]string(nil), t.ExpectedConcepts...),
+			ExpectedAnswer:   expected,
+		})
+	}
+
+	req := &pb.SessionEvaluationRequest{
+		SessionId:          input.SessionID,
+		JobDescriptionText: jdText,
+		Turns:              turns,
+		LanguagePreference: input.LanguagePreference,
+	}
+	md := buildBilingualMetadata(input.LanguagePreference, "", false, nil)
+	resp, err := retryGRPCCall(ctx, span, "EvaluateSession", func(callCtx context.Context) (*pb.SessionEvaluationResponse, error) {
+		callCtx = metadata.NewOutgoingContext(callCtx, md)
+		return a.aiClient.EvaluateSession(callCtx, req)
+	})
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "EvaluateSession failed after retries")
+		return nil, fmt.Errorf("EvaluateSession failed: %w", err)
+	}
+
+	coverage := make([]CoverageItem, 0, len(resp.GetCoverage()))
+	for _, item := range resp.GetCoverage() {
+		coverage = append(coverage, CoverageItem{
+			Concept:               item.GetConcept(),
+			Status:                item.GetStatus(),
+			Quote:                 item.GetQuote(),
+			SourceQuestionIndex:   int(item.GetSourceQuestionIndex()),
+			AssignedQuestionIndex: int(item.GetAssignedQuestionIndex()),
+			StartMs:               item.GetStartMs(),
+			EndMs:                 item.GetEndMs(),
+		})
+	}
+	perQ := make([]EvaluationRecord, 0, len(resp.GetPerQuestion()))
+	for _, pq := range resp.GetPerQuestion() {
+		perQ = append(perQ, EvaluationRecord{
+			QuestionID:             pq.GetQuestionId(),
+			QuestionIndex:          int(pq.GetQuestionIndex()),
+			Score:                  pq.GetScore(),
+			AnswerSummary:          pq.GetAnswerSummary(),
+			ExpectedAnswerFit:      pq.GetExpectedAnswerFit(),
+			SemanticMatch:          semanticMatchToMap(pq.GetSemanticMatch()),
+			Strengths:              pq.GetStrengths(),
+			Weaknesses:             pq.GetWeaknesses(),
+			ImprovementSuggestions: pq.GetImprovementSuggestions(),
+		})
+	}
+
+	span.SetStatus(codes.Ok, "")
+	return &SessionEvaluationResult{
+		OverallScore:        resp.GetOverallScore(),
+		PerformanceRating:   resp.GetPerformanceRating(),
+		SummaryText:         resp.GetSummaryText(),
+		Strengths:           resp.GetStrengths(),
+		AreasForImprovement: resp.GetAreasForImprovement(),
+		Recommendations:     resp.GetRecommendations(),
+		Coverage:            coverage,
+		PerQuestion:         perQ,
+	}, nil
 }

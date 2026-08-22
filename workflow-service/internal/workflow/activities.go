@@ -37,6 +37,12 @@ const (
 	// RouteNextTurnActivityName is the pure I/O activity that asks the AI service
 	// how to continue the live interview (encourage | clarify | next).
 	RouteNextTurnActivityName = "RouteNextTurn"
+
+	// AppendCrossAnswerActivityName appends overlap excerpts onto a prior interview_qa row.
+	AppendCrossAnswerActivityName = "AppendCrossAnswer"
+
+	// EvaluateSessionActivityName is the holistic Evidence Hunter pass.
+	EvaluateSessionActivityName = "EvaluateSession"
 )
 
 // GenerateQuestionInput is the input for the GenerateQuestion activity.
@@ -61,26 +67,83 @@ type GenerateQuestionInput struct {
 // RouteNextTurnInput is the input for the RouteNextTurn activity (pure I/O).
 // Counters are read-only hints; the workflow owns caps and mutation.
 type RouteNextTurnInput struct {
-	SessionID              string              `json:"sessionId"`
-	LanguagePreference     string              `json:"languagePreference"`
-	CurrentQuestionText    string              `json:"currentQuestionText"`
-	AnswerText             string              `json:"answerText"`
-	ConversationHistory    []ConversationEntry `json:"conversationHistory,omitempty"`
-	JobDescriptionText     string              `json:"jobDescriptionText,omitempty"`
-	CvSummary              string              `json:"cvSummary,omitempty"`
-	EncourageCount         int                 `json:"encourageCount"`
-	ClarifyCount           int                 `json:"clarifyCount"`
-	ConsecutiveRedirects   int                 `json:"consecutiveRedirects"`
-	JDID                   string              `json:"jdId,omitempty"`
-	CVID                   string              `json:"cvId,omitempty"`
-	ExpectedConcepts       []string            `json:"expectedConcepts,omitempty"`
+	SessionID            string              `json:"sessionId"`
+	LanguagePreference   string              `json:"languagePreference"`
+	CurrentQuestionText  string              `json:"currentQuestionText"`
+	AnswerText           string              `json:"answerText"`
+	ConversationHistory  []ConversationEntry `json:"conversationHistory,omitempty"`
+	JobDescriptionText   string              `json:"jobDescriptionText,omitempty"`
+	CvSummary            string              `json:"cvSummary,omitempty"`
+	EncourageCount       int                 `json:"encourageCount"`
+	ClarifyCount         int                 `json:"clarifyCount"`
+	ConsecutiveRedirects int                 `json:"consecutiveRedirects"`
+	JDID                 string              `json:"jdId,omitempty"`
+	CVID                 string              `json:"cvId,omitempty"`
+	ExpectedConcepts     []string            `json:"expectedConcepts,omitempty"`
+	PreviousTopics       []PreviousTopic     `json:"previousTopics,omitempty"`
+	FollowUpDepth        int                 `json:"followUpDepth,omitempty"`
+	MaxFollowUpDepth     int                 `json:"maxFollowUpDepth,omitempty"`
+	ExploredTopics       []string            `json:"exploredTopics,omitempty"`
+	ConceptsCovered      []string            `json:"conceptsCovered,omitempty"`
+	PendingConfirmTopic  string              `json:"pendingConfirmTopic,omitempty"`
 }
 
 // RouteNextTurnResult is the validated action returned by RouteNextTurn.
 type RouteNextTurnResult struct {
-	Action     string `json:"action"` // encourage | clarify | redirect | next
-	SpokenText string `json:"spokenText"`
-	Reason     string `json:"reason,omitempty"`
+	Action               string         `json:"action"` // encourage | clarify | redirect | wait | confirm | follow_up | next
+	SpokenText           string         `json:"spokenText"`
+	Reason               string         `json:"reason,omitempty"`
+	OverlapHits          []OverlapHit   `json:"overlapHits,omitempty"`
+	FollowUp             TopicCandidate `json:"followUp,omitempty"`
+	ConceptsCoveredDelta []string       `json:"conceptsCoveredDelta,omitempty"`
+}
+
+// AppendCrossAnswerInput writes an overlap excerpt onto a prior question row.
+type AppendCrossAnswerInput struct {
+	SessionID     string `json:"sessionId"`
+	QuestionIndex int    `json:"questionIndex"`
+	Excerpt       string `json:"excerpt"`
+}
+
+// EvaluateSessionInput is the holistic post-interview evaluation payload.
+type EvaluateSessionInput struct {
+	SessionID          string                  `json:"sessionId"`
+	JDID               string                  `json:"jdId"`
+	LanguagePreference string                  `json:"languagePreference"`
+	Turns              []SessionEvaluationTurn `json:"turns"`
+}
+
+// SessionEvaluationTurn is one Q/A + rubric for EvaluateSession.
+type SessionEvaluationTurn struct {
+	QuestionIndex    int      `json:"questionIndex"`
+	QuestionID       string   `json:"questionId"`
+	QuestionText     string   `json:"questionText"`
+	AnswerText       string   `json:"answerText"`
+	ExpectedConcepts []string `json:"expectedConcepts,omitempty"`
+	ExpectedAnswer   string   `json:"expectedAnswer,omitempty"`
+}
+
+// CoverageItem is one global-rubric cell for the HR matrix.
+type CoverageItem struct {
+	Concept               string `json:"concept"`
+	Status                string `json:"status"` // covered | vague | missing
+	Quote                 string `json:"quote,omitempty"`
+	SourceQuestionIndex   int    `json:"source_question_index"`
+	AssignedQuestionIndex int    `json:"assigned_question_index"`
+	StartMs               int64  `json:"start_ms,omitempty"`
+	EndMs                 int64  `json:"end_ms,omitempty"`
+}
+
+// SessionEvaluationResult is the Evidence Hunter output.
+type SessionEvaluationResult struct {
+	OverallScore        float32            `json:"overallScore"`
+	PerformanceRating   string             `json:"performanceRating"`
+	SummaryText         string             `json:"summaryText"`
+	Strengths           []string           `json:"strengths"`
+	AreasForImprovement []string           `json:"areasForImprovement"`
+	Recommendations     []string           `json:"recommendations"`
+	Coverage            []CoverageItem     `json:"coverage,omitempty"`
+	PerQuestion         []EvaluationRecord `json:"perQuestion,omitempty"`
 }
 
 // EvaluateAnswerInput is the input for the EvaluateAnswer activity.
@@ -138,12 +201,13 @@ type EmitSessionCompletedInput struct {
 
 // ScoreEntry represents an individual question score in the session completion event.
 type ScoreEntry struct {
-	QuestionID    string                 `json:"questionId"`
-	QuestionIndex int                    `json:"question_index"`
-	QuestionText  string                 `json:"question_text"`
-	AnswerText    string                 `json:"answer_text"`
-	Score         float32                `json:"score"`
-	Feedback      map[string]interface{} `json:"feedback,omitempty"`
+	QuestionID       string                 `json:"questionId"`
+	QuestionIndex    int                    `json:"question_index"`
+	QuestionText     string                 `json:"question_text"`
+	AnswerText       string                 `json:"answer_text"`
+	Score            float32                `json:"score"`
+	Feedback         map[string]interface{} `json:"feedback,omitempty"`
+	ExpectedConcepts []string               `json:"expected_concepts,omitempty"`
 }
 
 // EmitEvaluationCompletedInput is the input for the EmitEvaluationCompleted activity.
