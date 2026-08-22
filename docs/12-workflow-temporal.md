@@ -39,8 +39,33 @@ Các giá trị chưa đặt tên hằng số nhưng cố định trong mã:
 |-----|---------|
 | Timeout chờ signal `media_ready` | **15 phút** |
 | `applyRouteCaps` — trần `encourage` | 1 lần mỗi câu hỏi chính |
-| `applyRouteCaps` — trần `clarify` | 1 lần mỗi câu hỏi chính |
+| `applyRouteCaps` — trần `clarify` | 2 lần mỗi câu hỏi chính khi câu trả lời "meaty" (EN ≥30 từ / VI ≥45 từ / thời lượng ≥10s); lần 2 trên câu ngắn → `next` |
 | `applyRouteCaps` — trần `redirect` liên tiếp | 1 lần |
+| `applyRouteCaps` — `wait` | Giữ nguyên `wait` (im lặng lần 2 sau encourage; không emit TTS) |
+| `applyRouteCaps` — `follow_up` / `confirm` | Passthrough; `clarify` khi `FollowUpDepth >= 1` → `next` (cấm cây) |
+| `applyFollowUpGate` | Fail-closed trên `TopicCandidate` (explicit + semantic confidence) |
+| `FollowUpConfidenceDirect` | **0.85** — follow_up trực tiếp |
+| `FollowUpConfidenceConfirm` | **0.60** — confirm perception; không tăng `FollowUpDepth` |
+| `DefaultMaxFollowUpDepth` | **3** mỗi câu HR |
+| `FollowUpMinRemaining` | **90 giây** — dưới ngưỡng thì không FOLLOW_UP |
+
+## 12.2b. Bố cục mã nguồn `InterviewWorkflow`
+
+Cùng package `workflow`. `InterviewWorkflow` chỉ còn hàm điều phối; logic từng pha nằm file riêng để thêm action FSM hoặc bước post-session không phải sửa một hàm 1000 dòng.
+
+| File | Trách nhiệm |
+|------|-------------|
+| `interview_workflow.go` | Orchestrator: greeting → questioning → closeout |
+| `interview_types.go` | Signal, `WorkflowState`, result |
+| `interview_run.go` | Context mỗi lần chạy, activity options, emit TTS |
+| `interview_greeting.go` | joined / ready / Q1 |
+| `interview_questioning.go` | Vòng selector answer / command / timer |
+| `interview_answer.go` | `RouteNextTurn` + caps + FOLLOW_UP gate + soft-turn |
+| `interview_evaluation.go` | Media, offline STT, `EvaluateSession`, `session.completed` |
+| `interview_failure.go` | Lỗi activity + chờ candidate event |
+| `interview_state.go` | Pending answers, overlap, lookup |
+| `follow_up_gate.go` | Gate fail-closed CONFIRM / FOLLOW_UP |
+| `route_policy.go` | Trần encourage / clarify / redirect |
 
 ## 12.3. Cấu hình activity
 
@@ -213,7 +238,7 @@ flowchart TD
 
     LOG --> SWITCH{"action"}
 
-    SWITCH -->|"wait (KHÔNG TỚI ĐƯỢC —<br/>applyRouteCaps đã đổi thành next)"| WAIT["case wait: return<br/>nhánh chết"]
+    SWITCH -->|wait| WAIT["case wait: return<br/>không EmitQuestionGenerated<br/>không tăng bộ đếm"]
 
     SWITCH -->|encourage| ENC["EncourageCount++<br/>ConsecutiveRedirects = 0<br/>ConversationHistory += { interviewer, spoken }<br/>softID = {QuestionID}-encourage-{count}<br/>EmitQuestionGenerated(topic='encourage')"]
 
@@ -237,38 +262,46 @@ flowchart TD
 | `encourage` | `encourageCount >= 1` **và** `clarifyCount == 0` | `clarify` |
 | `encourage` | `encourageCount >= 1` **và** `clarifyCount >= 1` | `next` |
 | `encourage` | `encourageCount == 0` | `encourage` |
-| `clarify` | `clarifyCount >= 1` | `next` |
+| `clarify` | `clarifyCount >= 2` | `next` |
+| `clarify` | `clarifyCount == 1` và câu trả lời meaty | `clarify` |
+| `clarify` | `clarifyCount == 1` và câu trả lời ngắn | `next` |
 | `clarify` | `clarifyCount == 0` | `clarify` |
 | `redirect` | `consecutiveRedirects >= 1` | `next` |
 | `redirect` | `consecutiveRedirects == 0` | `redirect` |
-| Bất kỳ giá trị khác (kể cả `wait` từ LLM) | — | `next` |
+| `wait` | — | `wait` (không TTS, không tăng index) |
+| `follow_up` / `confirm` | — | passthrough (gate Temporal mới là lớp fail-closed) |
+| `clarify` | `FollowUpDepth >= 1` | `next` (không cây FOLLOW_UP → CLARIFY → FOLLOW_UP) |
+| Bất kỳ giá trị khác | — | `next` |
 
 Chú thích trong hàm ghi rõ: trần thuộc quyền workflow, **không** thuộc activity. Khi
 `encourage` đã hết lượt, hàm **ưu tiên `clarify`** (nếu chưa dùng) trước khi buộc `next`.
 
-### Nhánh `wait` hiện không tới được
+### Nhánh `wait` — giữ mic sau encourage
 
-Đây là một quan sát về mã nguồn cần ghi lại chính xác.
+Thứ tự: `applyRouteCaps` rồi `switch action`. `case "wait"` trả về `wait` (không rơi `default`).
 
-Thứ tự thực thi trong `interview_workflow.go`:
+Khi ứng viên im lặng lần thứ hai trở đi (`AnswerText` rỗng và `EncourageCount >= 1`),
+activity `RouteNextTurn` short-circuit `{Action: "wait"}`. Workflow **không** gọi
+`EmitQuestionGenerated`, **không** tăng bộ đếm, `QuestionIndex` giữ nguyên — ứng viên
+tiếp tục có khoảng lặng để suy nghĩ.
 
-| Dòng | Nội dung |
-|------|----------|
-| 469 | `action := applyRouteCaps(route.Action, ...)` |
-| 506 | `switch action { ... }` |
-| 507 | `case "wait":` |
+### FOLLOW_UP / CONFIRM — bounded contextual exploration
 
-`applyRouteCaps` chỉ có bốn nhánh `case`: `encourage`, `clarify`, `redirect`, và `default`.
-Giá trị `"wait"` rơi vào `default` và được trả về thành **`"next"`**. Vì `switch` ở dòng 506
-nhận giá trị **sau** khi áp trần, nhánh `case "wait"` tại dòng 507 **không bao giờ được
-thực thi**.
+`FOLLOW_UP` không chạy từ transcript ASR thô. LLM trích `TopicCandidate`
+(`topic`, semantic `confidence`, `evidence` substring, `is_explicit`, `value`);
+Temporal `applyFollowUpGate` fail-closed:
 
-Hệ quả thực tế: khi ứng viên im lặng lần thứ hai trở đi, activity `RouteNextTurn`
-short-circuit trả `action = "wait"` (không gọi LLM), nhưng workflow chuyển nó thành `next`
-— tức **chuyển sang câu hỏi kế tiếp** thay vì tiếp tục lắng nghe như ý định của
-short-circuit (`reason = "silent_wait_after_encourage"`).
+- `confidence >= 0.85` và `is_explicit` → `FOLLOW_UP` (`FollowUpDepth++`, `QuestionIndex` giữ nguyên)
+- `0.60 <= confidence < 0.85` → `CONFIRM` (không tăng depth, không thêm `ExploredTopics`)
+- `< 0.60` hoặc inferred (`is_explicit=false`) hoặc evidence không có trong câu trả lời → `NEXT`
 
-Đây là điểm cần biết khi đọc mã và khi phân tích hành vi buổi phỏng vấn với ứng viên im lặng.
+CONFIRM YES (`"Đúng."`) dùng `PendingConfirm*` + `skipEvidenceInCurrentAnswer` — không đòi `"Cilium" ∈ "Đúng."`, không sửa transcript. YES vẫn đi qua FOLLOW_UP gate (depth=3 + yes → NEXT, không thành depth 4).
+
+CONFIRM NO discard pending; candidate mới (Selenium) phải tự vượt gate. `PendingConfirmCount` là **per pending topic** (max 1); discard reset count nên Istio 0.70 vẫn được CONFIRM một lần.
+
+`expected_concepts` rỗng không chặn FOLLOW_UP. Overlap hit chỉ `AppendCrossAnswer` khi `confidence >= 0.85` và explicit.
+
+Ví dụ: `"Em dùng li um..."` (0.70) → CONFIRM Cilium → `"Đúng."` → FOLLOW_UP. `"Em dùng Docker..."` inferred networking → fail-closed. `"Em dùng Kubernetes với Cilium..."` (0.94, explicit) → FOLLOW_UP thẳng.
 
 **Câu thoại dự phòng theo ngôn ngữ** (`route_policy.go`):
 
@@ -277,6 +310,8 @@ short-circuit (`reason = "silent_wait_after_encourage"`).
 | `routeFallbackSpoken` | "Thank you. Let's move on to the next question." | "Cảm ơn bạn. Chúng ta sẽ chuyển sang câu hỏi tiếp theo." |
 | `clarifyFallbackSpoken` | "Could you share a bit more detail or a concrete example?" | "Bạn có thể chia sẻ thêm một ví dụ cụ thể được không?" |
 | `redirectBarrierSpoken` | "We can discuss those details later with HR. Let's move on to the next question." | "Những nội dung đó chúng ta có thể trao đổi sau với HR. Bây giờ hãy chuyển sang câu hỏi tiếp theo." |
+| `confirmFallbackSpoken` | "I heard you mention {topic} — is that right?" | "Anh nghe em nhắc đến {topic}, đúng không?" |
+| `followUpFallbackSpoken` | "Could you tell me a bit more about {topic}?" | "Em có thể nói rõ hơn về {topic} được không?" |
 | `closingSpoken` | Cảm ơn + đã thu đủ thông tin vòng kỹ thuật + HR sẽ liên hệ | Tương đương bằng tiếng Việt |
 
 **`prependAcknowledge(spoken, questionText)`** — Ghép câu bridge vào đầu câu hỏi chính để
@@ -527,7 +562,7 @@ flowchart TD
     SC2 -->|Không| CALL["retryGRPCCall RouteNextTurn"]
     CALL --> ERR{"Lỗi sau retry?"}
     ERR -->|Có| FB["return { Action: 'next',<br/>SpokenText: routeFallbackSpoken(lang),<br/>Reason: 'activity_grpc_fallback' }"]
-    ERR -->|Không| VAL["action = ToLower(TrimSpace(resp.Action))<br/>Nếu không thuộc {encourage, clarify, redirect, next, wait}<br/>→ action = 'next'"]
+    ERR -->|Không| VAL["action = ToLower(TrimSpace(resp.Action))<br/>Nếu không thuộc {encourage, clarify, redirect, wait, confirm, follow_up, next}<br/>→ action = 'next'"]
     VAL --> SPK{"spoken rỗng?"}
     SPK -->|Có| FORCE["spoken = routeFallbackSpoken(lang)<br/>action = 'next'"]
     SPK -->|Không| OK["return { Action, SpokenText, Reason }"]
@@ -644,13 +679,14 @@ Chú thích ghi: với 1000 workflow task đồng thời mỗi instance, triển
 | 2 | Index 0 dành riêng cho lượt chào | Câu hỏi thật bắt đầu từ 1 | `PrescribedBankIndex` |
 | 3 | Lượt chào không tính vào `MaxQuestions` | Không thêm vào `state.Questions` | `interview_workflow.go` pha greeting |
 | 4 | Tối đa 1 lượt `encourage` mỗi câu hỏi | `encourageCount >= 1` → `clarify` hoặc `next` | `applyRouteCaps` |
-| 5 | Tối đa 1 lượt `clarify` mỗi câu hỏi | `clarifyCount >= 1` → `next` | `applyRouteCaps` |
+| 5 | Tối đa 2 lượt `clarify` khi câu trả lời meaty | `clarifyCount >= 2` → `next`; lần 2 chỉ khi EN≥30 / VI≥45 / ≥10s | `applyRouteCaps` |
 | 6 | Tối đa 1 lượt `redirect` liên tiếp | `consecutiveRedirects >= 1` → `next` + câu rào HR | `applyRouteCaps` + short-circuit activity |
-| 7 | Reset bộ đếm khi sang câu hỏi mới | Cả 3 bộ đếm về 0 ở nhánh `next` | `interview_workflow.go` |
+| 7 | Reset bộ đếm khi sang câu hỏi mới | Encourage/Clarify/Redirect + `PendingConfirm*` / `FollowUpDepth` / `ConceptsCovered` / `ExploredTopics` | `interview_workflow.go` |
+| 7b | FOLLOW_UP tối đa 3 / CONFIRM không ăn depth | `applyFollowUpGate`; YES không bypass cap | `follow_up_gate.go` |
 | 8 | Chỉ lưu câu trả lời khác rỗng để chấm điểm | `strings.TrimSpace(AnswerText) != ""` | `upsertPendingAnswer` |
 | 9 | Gộp ID soft-turn về câu hỏi chính | `pendingQID` = ID câu hỏi cuối trong `state.Questions` | `interview_workflow.go` |
 | 10 | Một câu trả lời mới nhất cho mỗi câu hỏi | `upsertPendingAnswer` ghi đè theo `QuestionID` | `interview_workflow.go` |
-| 11 | Im lặng lần 2 trở đi: activity **định** trả `wait` | `AnswerText` rỗng + `EncourageCount >= 1` → `wait`. **Nhưng** `applyRouteCaps` đổi `wait` → `next`, nên thực tế workflow chuyển sang câu hỏi kế tiếp (xem mục 12.6) | Short-circuit `RouteNextTurn` + `applyRouteCaps` |
+| 11 | Im lặng lần 2 trở đi: `wait` | `AnswerText` rỗng + `EncourageCount >= 1` → `wait`; caps giữ `wait`; không emit TTS | Short-circuit `RouteNextTurn` + `applyRouteCaps` |
 | 12 | Không chấm điểm trong buổi phỏng vấn | `RouteNextTurn` không trả điểm; `EvaluateAnswer` chỉ chạy ở `PhaseEvaluation` | Prompt AI + cấu trúc pha |
 | 13 | Ghép câu bridge vào câu hỏi kế tiếp | `prependAcknowledge` → một lượt TTS | `route_policy.go` |
 | 14 | Chấm điểm song song | Khởi chạy hết future trước khi thu | `PhaseEvaluation` |
