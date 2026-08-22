@@ -265,7 +265,7 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
       // of warning on a benign race. Skip when the id still looks like a
       // soft-turn that failed to strip (avoid stealing another question's slot).
       const looksLikeSoftTurn =
-        /-(?:encourage|clarify|redirect)-\d+$/i.test(event.questionId) &&
+        /-(?:encourage|clarify|redirect|followup|confirm)-\d+$/i.test(event.questionId) &&
         questionId === event.questionId;
       if (!matched && !looksLikeSoftTurn) {
         const result = await this.pool.query(

@@ -332,6 +332,7 @@ describe('SessionCompletionService', () => {
           event.duration_seconds,
           expect.any(String),
           event.sessionId,
+          null,
         ],
       );
       expect(mockClient.query).toHaveBeenCalledWith(

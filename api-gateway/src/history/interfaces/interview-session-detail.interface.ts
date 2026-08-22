@@ -10,6 +10,7 @@ export interface InterviewQAEntry {
   expected_answer_fit: string | null;
   semantic_match: Record<string, unknown> | null;
   question_source: string | null;
+  expected_concepts?: unknown;
   created_at: Date;
 }
 
@@ -32,5 +33,6 @@ export interface InterviewSessionDetail {
   max_attempts: number | null;
   paused_at: Date | null;
   last_interrupt_reason: string | null;
+  coverage_json?: unknown;
   questions: InterviewQAEntry[];
 }

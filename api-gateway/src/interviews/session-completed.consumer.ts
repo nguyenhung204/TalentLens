@@ -114,6 +114,11 @@ export class SessionCompletedConsumer implements OnModuleInit, OnModuleDestroy {
           entry.feedback && typeof entry.feedback === 'object'
             ? (entry.feedback as Record<string, unknown>)
             : {},
+        expected_concepts: Array.isArray(entry.expected_concepts)
+          ? entry.expected_concepts.map(String)
+          : Array.isArray(entry.expectedConcepts)
+            ? (entry.expectedConcepts as unknown[]).map(String)
+            : [],
       }));
 
       const event: SessionCompletedEvent = {

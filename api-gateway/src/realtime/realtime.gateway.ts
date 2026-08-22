@@ -1159,7 +1159,7 @@ export class RealtimeGateway
       this.ttsPlayheadRetryTimers.delete(key);
     }
 
-    const maxAttempts = 10;
+    const maxAttempts = 15;
     const tryApply = async (attempt: number): Promise<void> => {
       try {
         const updated = await this.sessionQuery.updateTtsPlayhead(

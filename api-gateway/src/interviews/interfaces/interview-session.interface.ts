@@ -68,5 +68,6 @@ export interface SessionCompletedEvent {
     answer_text: string;
     score: number;
     feedback: Record<string, unknown>;
+    expected_concepts?: string[];
   }>;
 }

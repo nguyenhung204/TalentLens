@@ -8,6 +8,8 @@ describe('listening-question helpers', () => {
     expect(toMainListeningQuestionId('hr-q-1-encourage-1')).toBe('hr-q-1');
     expect(toMainListeningQuestionId('abc-clarify-2')).toBe('abc');
     expect(toMainListeningQuestionId('uuid-redirect-3')).toBe('uuid');
+    expect(toMainListeningQuestionId('hr-q-1-followup-1')).toBe('hr-q-1');
+    expect(toMainListeningQuestionId('hr-q-1-confirm-1')).toBe('hr-q-1');
     expect(toMainListeningQuestionId('hr-q-2')).toBe('hr-q-2');
   });
 

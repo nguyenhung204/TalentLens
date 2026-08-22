@@ -180,7 +180,8 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
       `Forwarding question to client: session=${event.sessionId}, questionId=${event.questionId}, topic=${event.topic ?? 'n/a'}`,
     );
 
-    // Voice for Piper TTS, selected by language.
+    // Route by language: VI → VieNeu (bilingual code-switching for tech terms),
+    // EN → Piper (native English voice).
     const voiceId =
       event.languagePreference === 'vi' || event.languagePreference === 'en'
         ? event.languagePreference

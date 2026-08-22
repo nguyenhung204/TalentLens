@@ -20,21 +20,57 @@ export class SessionCompletionService {
       await client.query('BEGIN');
 
       // Update interview session with completion data
+      const coverage = extractCoverageJson(event.summary);
       await client.query(
         `UPDATE interview_sessions
          SET status = 'completed',
              completed_at = NOW(),
              overall_score = $1,
              duration_seconds = $2,
-             summary = $3
+             summary = $3,
+             coverage_json = COALESCE($5::jsonb, coverage_json)
          WHERE id = $4`,
         [
           event.overall_score,
           event.duration_seconds,
           JSON.stringify(event.summary),
           event.sessionId,
+          coverage,
         ],
       );
+
+      if (coverage) {
+        const run = await client.query(
+          `INSERT INTO evaluation_runs (session_id, status, started_at, completed_at)
+           SELECT $1, 'completed', NOW(), NOW()
+           WHERE NOT EXISTS (
+             SELECT 1 FROM evaluation_runs
+             WHERE session_id = $1 AND status = 'completed'
+           )
+           RETURNING id`,
+          [event.sessionId],
+        );
+        const runId = run.rows[0]?.id as string | undefined;
+        if (runId && event.scores?.length) {
+          for (const scoreEntry of event.scores) {
+            await client.query(
+              `INSERT INTO evaluation_results
+                 (run_id, session_id, question_index, score, feedback)
+               VALUES ($1, $2, $3, $4, $5::jsonb)
+               ON CONFLICT (run_id, question_index) DO UPDATE SET
+                 score = EXCLUDED.score,
+                 feedback = EXCLUDED.feedback`,
+              [
+                runId,
+                event.sessionId,
+                scoreEntry.question_index,
+                scoreEntry.score,
+                JSON.stringify(scoreEntry.feedback ?? {}),
+              ],
+            );
+          }
+        }
+      }
 
       // Persist/update scores and feedback for each question
       if (event.scores && event.scores.length > 0) {
@@ -48,7 +84,8 @@ export class SessionCompletionService {
                  question_text = COALESCE(NULLIF($6, ''), question_text),
                  answer_summary = COALESCE($7, answer_summary),
                  expected_answer_fit = COALESCE($8, expected_answer_fit),
-                 semantic_match = COALESCE($9::jsonb, semantic_match)
+                 semantic_match = COALESCE($9::jsonb, semantic_match),
+                 expected_concepts = COALESCE($10::jsonb, expected_concepts)
              WHERE session_id = $3 AND question_index = $4`,
             [
               scoreEntry.score,
@@ -60,6 +97,7 @@ export class SessionCompletionService {
               extractAnswerSummary(scoreEntry.feedback),
               extractExpectedAnswerFit(scoreEntry.feedback),
               extractSemanticMatchJson(scoreEntry.feedback),
+              extractExpectedConceptsJson(scoreEntry.expected_concepts),
             ],
           );
 
@@ -68,9 +106,10 @@ export class SessionCompletionService {
             await client.query(
               `INSERT INTO interview_qa (
                  session_id, question_index, question_text, answer_text,
-                 score, feedback, answer_summary, expected_answer_fit, semantic_match
+                 score, feedback, answer_summary, expected_answer_fit, semantic_match,
+                 expected_concepts
                )
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)`,
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb)`,
               [
                 event.sessionId,
                 scoreEntry.question_index,
@@ -81,6 +120,7 @@ export class SessionCompletionService {
                 extractAnswerSummary(scoreEntry.feedback),
                 extractExpectedAnswerFit(scoreEntry.feedback),
                 extractSemanticMatchJson(scoreEntry.feedback),
+                extractExpectedConceptsJson(scoreEntry.expected_concepts),
               ],
             );
           }
@@ -190,6 +230,30 @@ function extractExpectedAnswerFit(
   if (typeof raw !== 'string') return null;
   const normalized = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
   return EXPECTED_FIT_VALUES.has(normalized) ? normalized : null;
+}
+
+function extractCoverageJson(
+  summary: Record<string, unknown> | undefined,
+): string | null {
+  if (!summary) return null;
+  const raw = summary.coverage ?? summary.Coverage;
+  const items = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown }).items)
+      ? ((raw as { items: unknown[] }).items)
+      : [];
+  if (items.length === 0) return null;
+  const overall =
+    summary.overallScore ?? summary.overall_score ?? summary.overallScore;
+  return JSON.stringify({
+    overall_score: typeof overall === 'number' ? overall : undefined,
+    items,
+  });
+}
+
+function extractExpectedConceptsJson(concepts: string[] | undefined): string | null {
+  if (!concepts || concepts.length === 0) return null;
+  return JSON.stringify(concepts);
 }
 
 function extractSemanticMatchJson(

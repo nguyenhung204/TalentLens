@@ -57,7 +57,7 @@ export class HistoryService {
               s.started_at, s.completed_at, s.duration_seconds, s.overall_score,
               s.summary, s.created_at, s.campaign_id, s.candidate_id,
               s.language_preference, s.attempt_count, s.max_attempts,
-              s.paused_at, s.last_interrupt_reason
+              s.paused_at, s.last_interrupt_reason, s.coverage_json
        FROM interview_sessions s
        WHERE s.id = $1
          AND (
@@ -90,7 +90,7 @@ export class HistoryService {
       `SELECT id, question_index, question_text, answer_text,
               answer_audio_path, score, feedback, created_at,
               answer_summary, semantic_match, expected_answer_fit,
-              video_segment_id, question_source
+              video_segment_id, question_source, expected_concepts
        FROM interview_qa
        WHERE session_id = $1
        ORDER BY question_index ASC`,
