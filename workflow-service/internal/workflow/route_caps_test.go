@@ -21,8 +21,13 @@ func TestApplyRouteCaps(t *testing.T) {
 		want                 string
 	}{
 		{name: "encourage allowed", action: "encourage", want: "encourage"},
-		{name: "encourage capped prefers clarify", action: "encourage", encourageCount: 1, want: "clarify"},
-		{name: "encourage and clarify exhausted", action: "encourage", encourageCount: 1, clarifyCount: 1, want: "next"},
+		// Tiered silence: a SECOND encourage nudge is now allowed (was clarify),
+		// and only the THIRD advances. This is the intentional new behavior.
+		{name: "encourage second nudge allowed", action: "encourage", encourageCount: 1, want: "encourage"},
+		{name: "encourage second nudge ignores clarify count", action: "encourage", encourageCount: 1, clarifyCount: 1, want: "encourage"},
+		{name: "encourage exhausted advances", action: "encourage", encourageCount: 2, want: "next"},
+		{name: "meta passthrough", action: "meta", want: "meta"},
+		{name: "meta passthrough with counts", action: "meta", encourageCount: 1, clarifyCount: 2, want: "meta"},
 		{name: "clarify allowed", action: "clarify", want: "clarify"},
 		{name: "clarify capped short answer", action: "clarify", clarifyCount: 1, answerWords: 5, want: "next"},
 		{name: "clarify depth2 meaty en words", action: "clarify", clarifyCount: 1, answerWords: 35, language: "en", want: "clarify"},
@@ -63,6 +68,41 @@ func TestApplyRouteCaps(t *testing.T) {
 			)
 			if got != tc.want {
 				t.Fatalf("applyRouteCaps(...) = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolveSilenceEscalation(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name           string
+		encourageCount int
+		lang           string
+		wantAction     string
+		wantSpokenNon  bool // true => spoken must be non-empty
+	}{
+		{name: "first silence defers to llm", encourageCount: 0, lang: "en", wantAction: "", wantSpokenNon: false},
+		{name: "second silence nudges (en)", encourageCount: 1, lang: "en", wantAction: "encourage", wantSpokenNon: true},
+		{name: "second silence nudges (vi)", encourageCount: 1, lang: "vi", wantAction: "encourage", wantSpokenNon: true},
+		{name: "third silence advances (en)", encourageCount: 2, lang: "en", wantAction: "next", wantSpokenNon: true},
+		{name: "beyond cap still advances", encourageCount: 5, lang: "vi", wantAction: "next", wantSpokenNon: true},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			action, spoken := resolveSilenceEscalation(tc.encourageCount, tc.lang)
+			if action != tc.wantAction {
+				t.Fatalf("resolveSilenceEscalation action = %q, want %q", action, tc.wantAction)
+			}
+			if tc.wantSpokenNon && strings.TrimSpace(spoken) == "" {
+				t.Fatalf("resolveSilenceEscalation spoken must be non-empty for %s", tc.name)
+			}
+			if !tc.wantSpokenNon && spoken != "" {
+				t.Fatalf("resolveSilenceEscalation spoken must be empty for %s, got %q", tc.name, spoken)
 			}
 		})
 	}

@@ -59,18 +59,19 @@ func newInterviewRun(ctx workflow.Context, input WorkflowInput) *interviewRun {
 	}
 
 	state := &WorkflowState{
-		WorkflowID:         info.WorkflowExecution.ID,
-		SessionID:          input.SessionID,
-		UserID:             input.UserID,
-		JDID:               input.JDID,
-		CVID:               input.CVID,
-		CurrentPhase:       PhaseGreeting,
-		StartedAt:          workflow.Now(ctx),
-		MaxQuestions:       maxQuestions,
-		LanguagePreference: languagePreference,
-		HasCV:              input.HasCV,
-		CurrentSubPhase:    openingSubPhase(maxQuestions, input.HasCV),
-		MaxFollowUpDepth:   DefaultMaxFollowUpDepth,
+		WorkflowID:             info.WorkflowExecution.ID,
+		SessionID:              input.SessionID,
+		UserID:                 input.UserID,
+		JDID:                   input.JDID,
+		CVID:                   input.CVID,
+		CurrentPhase:           PhaseGreeting,
+		StartedAt:              workflow.Now(ctx),
+		MaxQuestions:           maxQuestions,
+		LanguagePreference:     languagePreference,
+		HasCV:                  input.HasCV,
+		CurrentSubPhase:        openingSubPhase(maxQuestions, input.HasCV),
+		MaxFollowUpDepth:       DefaultMaxFollowUpDepth,
+		ProcessedSubmissionIDs: make(map[string]struct{}),
 	}
 
 	logger.Info("InterviewWorkflow started",
@@ -121,8 +122,8 @@ func newInterviewRun(ctx workflow.Context, input WorkflowInput) *interviewRun {
 	}
 }
 
-func (r *interviewRun) emitGeneratedQuestion(questionID, text, topic string) {
-	_ = workflow.ExecuteActivity(r.emitQCtx, EmitQuestionGeneratedActivityName, EmitQuestionGeneratedInput{
+func (r *interviewRun) emitGeneratedQuestion(questionID, text, topic string) error {
+	return workflow.ExecuteActivity(r.emitQCtx, EmitQuestionGeneratedActivityName, EmitQuestionGeneratedInput{
 		SessionID:          r.state.SessionID,
 		UserID:             r.state.UserID,
 		QuestionID:         questionID,

@@ -22,6 +22,38 @@ type EmitQuestionGeneratedInput struct {
 	LanguagePreference string `json:"languagePreference,omitempty"` // "en" or "vi"
 }
 
+// EmitAnswerProcessedInput is the durable receipt of one submit_answer signal.
+type EmitAnswerProcessedInput struct {
+	SessionID     string `json:"sessionId"`
+	UserID        string `json:"userId"`
+	SubmissionID  string `json:"submissionId"`
+	QuestionID    string `json:"questionId"`
+	Status        string `json:"status"`
+	AppliedAction string `json:"appliedAction,omitempty"`
+}
+
+// EmitAnswerProcessed publishes a workflow.answer_processed receipt. Temporal
+// retries this activity, so Gateway can safely wait before closing its relay row.
+func (a *InterviewActivities) EmitAnswerProcessed(ctx context.Context, input EmitAnswerProcessedInput) error {
+	if input.SubmissionID == "" {
+		return nil // rolling-deployment compatibility: legacy clients have no key
+	}
+	if a.kafkaProducer == nil {
+		return fmt.Errorf("Kafka producer is not configured")
+	}
+	if err := a.kafkaProducer.PublishAnswerProcessed(ctx, kafka.AnswerProcessedPayload{
+		SessionID:     input.SessionID,
+		UserID:        input.UserID,
+		SubmissionID:  input.SubmissionID,
+		QuestionID:    input.QuestionID,
+		Status:        input.Status,
+		AppliedAction: input.AppliedAction,
+	}); err != nil {
+		return fmt.Errorf("emit answer_processed: %w", err)
+	}
+	return nil
+}
+
 // EmitQuestionGenerated is a Temporal activity that publishes a workflow.question_generated
 // event to Kafka when a question is successfully generated.
 func (a *InterviewActivities) EmitQuestionGenerated(ctx context.Context, input EmitQuestionGeneratedInput) error {
@@ -31,9 +63,11 @@ func (a *InterviewActivities) EmitQuestionGenerated(ctx context.Context, input E
 	defer span.End()
 
 	if a.kafkaProducer == nil {
-		log.Printf("[EmitQuestionGenerated] No Kafka producer configured, skipping: sessionId=%s", input.SessionID)
-		span.SetStatus(codes.Ok, "no producer configured")
-		return nil
+		err := fmt.Errorf("Kafka producer is not configured")
+		log.Printf("[EmitQuestionGenerated] %v: sessionId=%s", err, input.SessionID)
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return err
 	}
 
 	if err := a.kafkaProducer.PublishQuestionGenerated(ctx, input.SessionID, input.UserID, input.QuestionID, input.QuestionText, input.Topic, input.CurrentSubPhase, input.LanguagePreference); err != nil {

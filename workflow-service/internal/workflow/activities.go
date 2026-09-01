@@ -31,6 +31,10 @@ const (
 	// EmitEvaluationCompletedActivityName is the activity that publishes a workflow.evaluation_completed event to Kafka.
 	EmitEvaluationCompletedActivityName = "EmitEvaluationCompleted"
 
+	// EmitAnswerProcessedActivityName publishes the final Temporal decision for
+	// one stable submission ID so Gateway can close its durable relay record.
+	EmitAnswerProcessedActivityName = "EmitAnswerProcessed"
+
 	// ScheduleReminderActivityName is the activity that schedules interview reminders.
 	ScheduleReminderActivityName = "ScheduleReminder"
 
@@ -96,6 +100,8 @@ type RouteNextTurnResult struct {
 	OverlapHits          []OverlapHit   `json:"overlapHits,omitempty"`
 	FollowUp             TopicCandidate `json:"followUp,omitempty"`
 	ConceptsCoveredDelta []string       `json:"conceptsCoveredDelta,omitempty"`
+	Relevance            float32        `json:"relevance,omitempty"`
+	MissingConcepts      []string       `json:"missingConcepts,omitempty"`
 }
 
 // AppendCrossAnswerInput writes an overlap excerpt onto a prior question row.

@@ -32,6 +32,9 @@ const (
 	// TopicEvaluationCompleted is the Kafka topic for evaluation completed events.
 	TopicEvaluationCompleted = "workflow.evaluation_completed"
 
+	// TopicAnswerProcessed is the Kafka receipt topic for Temporal turn decisions.
+	TopicAnswerProcessed = "workflow.answer_processed"
+
 	// defaultWriteTimeout is the timeout for individual Kafka write operations.
 	defaultWriteTimeout = 10 * time.Second
 
@@ -98,6 +101,16 @@ type QuestionGeneratedPayload struct {
 	Topic              string `json:"topic"`
 	CurrentSubPhase    string `json:"currentSubPhase,omitempty"`
 	LanguagePreference string `json:"languagePreference,omitempty"`
+}
+
+// AnswerProcessedPayload confirms how InterviewWorkflow handled one stable submission.
+type AnswerProcessedPayload struct {
+	SessionID     string `json:"sessionId"`
+	UserID        string `json:"userId"`
+	SubmissionID  string `json:"submissionId"`
+	QuestionID    string `json:"questionId"`
+	Status        string `json:"status"`
+	AppliedAction string `json:"appliedAction,omitempty"`
 }
 
 // Producer is a Kafka producer that publishes workflow events with trace context
@@ -242,6 +255,37 @@ func (p *Producer) PublishQuestionGenerated(ctx context.Context, sessionID, user
 
 	span.SetStatus(codes.Ok, "")
 	log.Printf("[KafkaProducer] Published question_generated event: sessionId=%s, questionId=%s", sessionID, questionID)
+	return nil
+}
+
+// PublishAnswerProcessed publishes a durable receipt after Temporal has made
+// its deterministic decision for a submit_answer signal.
+func (p *Producer) PublishAnswerProcessed(ctx context.Context, payload AnswerProcessedPayload) error {
+	ctx, span := tracing.Tracer().Start(ctx, "kafka.publish.answer_processed",
+		trace.WithSpanKind(trace.SpanKindProducer),
+		trace.WithAttributes(
+			attribute.String("messaging.system", "kafka"),
+			attribute.String("messaging.destination.name", TopicAnswerProcessed),
+			attribute.String("sessionId", payload.SessionID),
+			attribute.String("submissionId", payload.SubmissionID),
+			attribute.String("workflow.receipt_status", payload.Status),
+		),
+	)
+	defer span.End()
+
+	event := DomainEvent{
+		EventID:   uuid.New().String(),
+		EventType: TopicAnswerProcessed,
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+		Source:    eventSource,
+		Payload:   payload,
+	}
+	if err := p.publishEvent(ctx, span, TopicAnswerProcessed, payload.SessionID, event); err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "failed to publish answer_processed event")
+		return fmt.Errorf("publish answer_processed: %w", err)
+	}
+	span.SetStatus(codes.Ok, "")
 	return nil
 }
 

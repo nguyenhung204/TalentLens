@@ -3,10 +3,28 @@ package workflow
 import "strings"
 
 const (
-	meatyWordThresholdEN   = 30
-	meatyWordThresholdVI   = 45
-	meatyDurationThreshold = int64(10_000) // 10s
+	meatyWordThresholdEN     = 30
+	meatyWordThresholdVI     = 45
+	meatyDurationThreshold   = int64(10_000) // 10s
+	minimumSoftTurnRelevance = float32(0.60)
 )
+
+// applyRouteRelevanceGuard is a fail-closed ownership boundary: a fluent LLM
+// cannot spend a clarify/follow-up/confirm turn on a rubric topic unless it
+// explicitly judged that turn relevant. The workflow, not the prompt, applies
+// this rule. A topic without a rubric remains conversationally flexible.
+func applyRouteRelevanceGuard(action string, relevance float32, expected []string) string {
+	if len(expected) == 0 {
+		return action
+	}
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "clarify", "follow_up", "confirm":
+		if relevance < minimumSoftTurnRelevance {
+			return "next"
+		}
+	}
+	return action
+}
 
 // wordThresholdForLanguage returns the Dynamic Clarify word floor.
 // language must come from WorkflowState (deterministic) — never guessed.
@@ -25,8 +43,48 @@ func answerIsMeaty(answerWordCount int, answerDurationMs int64, language string)
 	return answerDurationMs > 0 && answerDurationMs >= meatyDurationThreshold
 }
 
-// applyRouteCaps enforces max 1 encourage, up to 2 clarify when meaty, and
-// 1 consecutive redirect per main question. Caps are owned by the workflow.
+// maxMetaPerQuestion caps interaction (meta) turns on a single main question so
+// a candidate cannot stall or fish for hints indefinitely. After the cap the
+// workflow advances to the next question.
+const maxMetaPerQuestion = 3
+
+// resolveSilenceEscalation decides the deterministic reply to a SILENT turn
+// (empty answer), given how many encourage nudges already fired on this main
+// question. It returns ("", "") for the first silence so the caller defers to
+// the LLM for a natural first nudge; tier 2 emits a softer nudge; tier 3+ auto
+// advances. This keeps the tiered-silence policy in one testable place.
+func resolveSilenceEscalation(encourageCount int, language string) (action, spoken string) {
+	switch {
+	case encourageCount >= 2:
+		return "next", silenceAdvanceSpoken(language)
+	case encourageCount == 1:
+		return "encourage", secondNudgeSpoken(language)
+	default:
+		return "", "" // first silence → let the LLM produce a natural nudge
+	}
+}
+
+// secondNudgeSpoken is the softer second silence prompt — it offers to repeat
+// the question and reassures the candidate, without revealing anything.
+func secondNudgeSpoken(lang string) string {
+	if lang == "vi" {
+		return "Nếu cần, tôi có thể nhắc lại câu hỏi. Bạn cứ từ từ trả lời theo ý mình nhé."
+	}
+	return "If it helps, I can repeat the question. Take your time and answer in your own words."
+}
+
+// silenceAdvanceSpoken gracefully moves on after repeated silence so the
+// interview never gets stuck waiting on a candidate who is not responding.
+func silenceAdvanceSpoken(lang string) string {
+	if lang == "vi" {
+		return "Không sao, chúng ta sẽ chuyển sang câu hỏi tiếp theo nhé."
+	}
+	return "No problem, let's move on to the next question."
+}
+
+// applyRouteCaps enforces the per-question soft-turn budgets: up to 2 encourage
+// nudges (tiered silence), up to 2 clarify when meaty, 1 consecutive redirect,
+// and passes meta through (capped in routeLiveTurn). Caps are owned by the workflow.
 func applyRouteCaps(
 	action string,
 	encourageCount, clarifyCount, consecutiveRedirects int,
@@ -40,13 +98,19 @@ func applyRouteCaps(
 	case "follow_up", "confirm":
 		return normalized
 	case "encourage":
-		if encourageCount >= 1 {
-			if clarifyCount == 0 {
-				return "clarify"
-			}
+		// Tiered silence: allow up to TWO gentle nudges (encourage #1 then a
+		// softer "want me to repeat?" #2), then advance so a silent candidate
+		// never deadlocks the interview. The escalation text is chosen by
+		// resolveSilenceEscalation / the silent guard, not here.
+		if encourageCount >= 2 {
 			return "next"
 		}
 		return "encourage"
+	case "meta":
+		// Interaction turn — stays on the CURRENT question. The per-question cap
+		// (maxMetaPerQuestion) is enforced in routeLiveTurn where MetaCount is
+		// available; here it simply passes through.
+		return "meta"
 	case "clarify":
 		if followUpDepth >= 1 {
 			return "next"

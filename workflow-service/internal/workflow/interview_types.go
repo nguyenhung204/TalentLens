@@ -76,6 +76,9 @@ type WorkflowState struct {
 	EncourageCount       int `json:"encourageCount"`
 	ClarifyCount         int `json:"clarifyCount"`
 	ConsecutiveRedirects int `json:"consecutiveRedirects"`
+	// MetaCount tracks interaction (meta) turns on the current main question so
+	// a candidate cannot stall or fish for hints indefinitely. Reset on advance.
+	MetaCount int `json:"metaCount"`
 
 	FollowUpDepth     int      `json:"followUpDepth"`
 	MaxFollowUpDepth  int      `json:"maxFollowUpDepth"`
@@ -89,6 +92,9 @@ type WorkflowState struct {
 	PendingConfirmCount      int     `json:"pendingConfirmCount,omitempty"`
 	PendingConfirmExplicit   bool    `json:"pendingConfirmExplicit,omitempty"`
 	PendingConfirmValue      string  `json:"pendingConfirmValue,omitempty"`
+	// ProcessedSubmissionIDs makes submit_answer idempotent across gRPC and
+	// frontend retries. It is reconstructed deterministically during replay.
+	ProcessedSubmissionIDs map[string]struct{} `json:"-"`
 }
 
 // QuestionRecord stores a generated question within the workflow state.
@@ -124,6 +130,7 @@ type EvaluationRecord struct {
 // SubmitAnswerSignal represents a candidate's answer submission signal.
 type SubmitAnswerSignal struct {
 	QuestionID       string `json:"questionId"`
+	SubmissionID     string `json:"submissionId,omitempty"`
 	AnswerText       string `json:"answerText"`
 	AnswerAudioPath  string `json:"answerAudioPath,omitempty"`
 	AnswerDurationMs int64  `json:"answerDurationMs,omitempty"`

@@ -329,9 +329,10 @@ func TestConsumer_HandleSessionCreated_NilTemporalClient(t *testing.T) {
 		Value: payload,
 	}
 
-	// Should not error (gracefully skips workflow trigger)
+	// A durable start must not be acknowledged while Temporal is unavailable.
 	err := consumer.handleSessionCreated(context.Background(), msg)
-	assert.NoError(t, err)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "Temporal client not available")
 }
 
 func TestConsumer_HandleSessionCreated_WithWorkflowStarter(t *testing.T) {
@@ -363,9 +364,10 @@ func TestConsumer_HandleSessionCreated_WithWorkflowStarter(t *testing.T) {
 		Value: payload,
 	}
 
-	// Without temporal client, should skip workflow
+	// Without Temporal, do not acknowledge the durable start event.
 	err := consumer.handleSessionCreated(context.Background(), msg)
-	assert.NoError(t, err)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "Temporal client not available")
 	assert.False(t, starterCalled)
 
 	// Simulate having a temporal client (just checking the code path)
@@ -550,7 +552,7 @@ func TestDefaultConsumerConfig(t *testing.T) {
 
 	assert.Equal(t, ConsumerGroupID, cfg.GroupID)
 	// session.created is intentionally omitted — workflows start via gRPC only.
-	assert.NotContains(t, cfg.Topics, TopicSessionCreated)
+	assert.Contains(t, cfg.Topics, TopicSessionCreated)
 	assert.Contains(t, cfg.Topics, TopicSessionMediaReady)
 	assert.Contains(t, cfg.Topics, TopicSTTOfflineReady)
 	assert.Contains(t, cfg.Topics, TopicCVProcessed)

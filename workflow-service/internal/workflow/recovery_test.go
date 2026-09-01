@@ -333,6 +333,7 @@ func registerRecoveryTestActivities(env *testsuite.TestWorkflowEnvironment) {
 	env.RegisterActivityWithOptions(stubEmitSessionCompleted, activity.RegisterOptions{Name: EmitSessionCompletedActivityName})
 	env.RegisterActivityWithOptions(stubEmitWorkflowStepFailed, activity.RegisterOptions{Name: EmitWorkflowStepFailedActivityName})
 	env.RegisterActivityWithOptions(stubEmitQuestionGenerated, activity.RegisterOptions{Name: EmitQuestionGeneratedActivityName})
+	env.RegisterActivityWithOptions(stubEmitAnswerProcessed, activity.RegisterOptions{Name: EmitAnswerProcessedActivityName})
 	env.RegisterActivityWithOptions(stubRouteNextTurn, activity.RegisterOptions{Name: RouteNextTurnActivityName})
 	env.RegisterActivityWithOptions(stubCheckOfflineReady, activity.RegisterOptions{Name: CheckOfflineReadyActivityName})
 	env.RegisterActivityWithOptions(stubSyncPendingAnswers, activity.RegisterOptions{Name: SyncPendingAnswersActivityName})

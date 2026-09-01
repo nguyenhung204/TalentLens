@@ -64,6 +64,72 @@ func conceptsForQuestion(state *WorkflowState, questionID string, index int) []s
 	return nil
 }
 
+// claimAnswerSubmission is the Temporal-owned exactly-once gate for a live
+// turn.  A retry may reach Temporal after the original signal was accepted but
+// before the caller received its acknowledgement.  It must not route twice.
+// It also rejects an answer for an older question once the workflow moved on.
+func (r *interviewRun) claimAnswerSubmission(signal SubmitAnswerSignal) (bool, string) {
+	questionID := stripSoftTurnSuffix(strings.TrimSpace(signal.QuestionID))
+	if questionID == "" || len(r.state.Questions) == 0 {
+		if r.logger != nil {
+			r.logger.Warn("Ignoring answer without an active question", "questionId", signal.QuestionID)
+		}
+		return false, "stale"
+	}
+	activeQuestionID := r.state.Questions[len(r.state.Questions)-1].QuestionID
+	if questionID != activeQuestionID {
+		if r.logger != nil {
+			r.logger.Warn("Ignoring stale answer", "questionId", signal.QuestionID, "activeQuestionId", activeQuestionID)
+		}
+		return false, "stale"
+	}
+
+	submissionID := strings.TrimSpace(signal.SubmissionID)
+	if submissionID == "" {
+		// New clients always provide an ID. Legacy signals retain their prior
+		// behaviour instead of being rejected solely for a rolling deployment.
+		return true, "accepted"
+	}
+	if r.state.ProcessedSubmissionIDs == nil {
+		r.state.ProcessedSubmissionIDs = make(map[string]struct{})
+	}
+	if _, duplicate := r.state.ProcessedSubmissionIDs[submissionID]; duplicate {
+		if r.logger != nil {
+			r.logger.Info("Ignoring duplicate answer submission", "submissionId", submissionID, "questionId", questionID)
+		}
+		return false, "duplicate"
+	}
+	r.state.ProcessedSubmissionIDs[submissionID] = struct{}{}
+	return true, "accepted"
+}
+
+// admitCoveredConcepts prevents an LLM routing response from declaring a
+// rubric item covered without direct textual evidence in this answer. This is
+// routing control only; final evaluation can still use semantic matching.
+func admitCoveredConcepts(expected, proposed []string, answer string) []string {
+	answerKey := collapseWS(strings.ToLower(answer))
+	if answerKey == "" || len(expected) == 0 || len(proposed) == 0 {
+		return nil
+	}
+	expectedByKey := make(map[string]string, len(expected))
+	for _, item := range expected {
+		key := collapseWS(strings.ToLower(item))
+		if key != "" {
+			expectedByKey[key] = strings.TrimSpace(item)
+		}
+	}
+	accepted := make([]string, 0, len(proposed))
+	for _, item := range proposed {
+		key := collapseWS(strings.ToLower(item))
+		canonical, isExpected := expectedByKey[key]
+		if !isExpected || key == "" || !strings.Contains(answerKey, key) {
+			continue
+		}
+		accepted = append(accepted, canonical)
+	}
+	return mergeUniqueFold(nil, accepted)
+}
+
 // getQuestionText looks up the question text by ID from the workflow state.
 // Soft-turn suffixes and bank indexes are resolved via IndexByQuestionID.
 func getQuestionText(state *WorkflowState, questionID string) string {

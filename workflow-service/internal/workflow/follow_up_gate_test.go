@@ -217,6 +217,20 @@ func TestApplyFollowUpGate_SoftQuestionEmptyExpected(t *testing.T) {
 	}
 }
 
+func TestApplyFollowUpGate_OffRubricMediumValueDoesNotDerailTopicPlan(t *testing.T) {
+	t.Parallel()
+	out := applyFollowUpGate(FollowUpGateInput{
+		Action:           "follow_up",
+		AnswerText:       "I used Cilium for network policies.",
+		ExpectedConcepts: []string{"pods", "services"},
+		Remaining:        10 * time.Minute,
+		Candidate:        testCandidate("Cilium", 0.94, "Cilium", true, "medium"),
+	})
+	if out.Action != "next" {
+		t.Fatalf("medium-value off-rubric detour: got %q want next", out.Action)
+	}
+}
+
 func TestApplyFollowUpGate_NoTreeAfterFollowUp(t *testing.T) {
 	t.Parallel()
 	out := applyFollowUpGate(FollowUpGateInput{

@@ -100,6 +100,5 @@ func (r *interviewRun) generateNextBankQuestion(spokenBridge string, recordHisto
 	if recordHistory {
 		r.appendInterviewer(emitText)
 	}
-	r.emitGeneratedQuestion(nextQuestion.QuestionID, emitText, nextQuestion.Topic)
-	return nil
+	return r.emitGeneratedQuestion(nextQuestion.QuestionID, emitText, nextQuestion.Topic)
 }

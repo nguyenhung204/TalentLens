@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
+	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
@@ -86,20 +87,32 @@ func main() {
 				maxQuestions = n
 			}
 			_, err := tc.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
-				ID:        "interview-" + payload.SessionID,
-				TaskQueue: worker.InterviewTaskQueue,
+				ID:                    "interview-" + payload.SessionID,
+				TaskQueue:             worker.InterviewTaskQueue,
+				WorkflowIDReusePolicy: enumspb.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE,
 			}, "InterviewWorkflow", bgworkflow.WorkflowInput{
-				SessionID:    payload.SessionID,
-				UserID:       payload.UserID,
-				JDID:         payload.JDID,
-				CVID:         payload.CVID,
-				MaxQuestions: maxQuestions,
+				SessionID:          payload.SessionID,
+				UserID:             payload.UserID,
+				JDID:               payload.JDID,
+				CVID:               payload.CVID,
+				LanguagePreference: payload.LanguagePreference,
+				HasCV:              payload.CVID != "",
+				MaxQuestions:       maxQuestions,
 			})
 			return err
 		}
 		kafkaConsumer = kafkaconsumer.NewConsumer(kafkaCfg, workerPool.Client(), readModel, starter)
 	} else {
-		// Without Temporal, start consumer in read-model-only mode (no workflow triggers)
+		// Do not consume session.created without Temporal. Leaving that topic out
+		// preserves its offset for a healthy Workflow Service instance to perform
+		// the durable workflow start later.
+		filteredTopics := make([]string, 0, len(kafkaCfg.Topics)-1)
+		for _, topic := range kafkaCfg.Topics {
+			if topic != kafkaconsumer.TopicSessionCreated {
+				filteredTopics = append(filteredTopics, topic)
+			}
+		}
+		kafkaCfg.Topics = filteredTopics
 		kafkaConsumer = kafkaconsumer.NewConsumer(kafkaCfg, nil, readModel, nil)
 	}
 	kafkaConsumer.Start(ctx)

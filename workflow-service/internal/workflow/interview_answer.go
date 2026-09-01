@@ -9,6 +9,12 @@ import (
 
 // handleAnswer is the live turn: persist → RouteNextTurn → caps → FOLLOW_UP gate → emit.
 func (r *interviewRun) handleAnswer(signal SubmitAnswerSignal) {
+	accepted, status := r.claimAnswerSubmission(signal)
+	if !accepted {
+		r.emitAnswerProcessed(signal, status, "")
+		return
+	}
+
 	r.logger.Info("Answer received",
 		"sessionId", r.state.SessionID,
 		"questionId", signal.QuestionID,
@@ -39,7 +45,13 @@ func (r *interviewRun) handleAnswer(signal SubmitAnswerSignal) {
 		Text: signal.AnswerText,
 	})
 
-	if strings.TrimSpace(signal.AnswerText) != "" {
+	action, spoken, gate := r.routeLiveTurn(signal, currentQuestionText, expectedConcepts, answerWordCount, answerDurationMs)
+
+	// Record the utterance as a scorable answer only when it is a real answer.
+	// A meta (interaction) turn — "can you hear me?", "please repeat the question"
+	// — must NOT pollute PendingAnswers / deferred scoring. Recording after
+	// routing keeps replay deterministic (action comes from a recorded activity).
+	if strings.TrimSpace(signal.AnswerText) != "" && action != "meta" {
 		pendingQID := signal.QuestionID
 		if len(r.state.Questions) > 0 {
 			pendingQID = r.state.Questions[len(r.state.Questions)-1].QuestionID
@@ -53,8 +65,29 @@ func (r *interviewRun) handleAnswer(signal SubmitAnswerSignal) {
 		})
 	}
 
-	action, spoken, gate := r.routeLiveTurn(signal, currentQuestionText, expectedConcepts, answerWordCount, answerDurationMs)
+	r.emitAnswerProcessed(signal, "accepted", action)
 	r.applyLiveAction(signal, action, spoken, gate)
+}
+
+// emitAnswerProcessed closes Gateway's durable submission relay only after
+// this Workflow has classified the signal. Receipt delivery is retried by
+// Temporal; failure here must not discard an otherwise valid interview turn.
+func (r *interviewRun) emitAnswerProcessed(signal SubmitAnswerSignal, status, action string) {
+	if strings.TrimSpace(signal.SubmissionID) == "" {
+		return
+	}
+	err := workflow.ExecuteActivity(r.actCtx, EmitAnswerProcessedActivityName, EmitAnswerProcessedInput{
+		SessionID:     r.state.SessionID,
+		UserID:        r.state.UserID,
+		SubmissionID:  signal.SubmissionID,
+		QuestionID:    signal.QuestionID,
+		Status:        status,
+		AppliedAction: action,
+	}).Get(r.ctx, nil)
+	if err != nil {
+		r.logger.Error("Answer receipt delivery failed; relay will redeliver signal", "error", err,
+			"submissionId", signal.SubmissionID, "status", status)
+	}
 }
 
 func (r *interviewRun) routeLiveTurn(
@@ -93,7 +126,15 @@ func (r *interviewRun) routeLiveTurn(
 		}
 	}
 
-	r.state.ConceptsCovered = mergeUniqueFold(r.state.ConceptsCovered, route.ConceptsCoveredDelta)
+	// The LLM may propose coverage, but Temporal only accepts concepts that are
+	// both in the current rubric and explicitly present in the candidate answer.
+	// This keeps a fluent follow-up from silently drifting the interview plan.
+	admittedConcepts := admitCoveredConcepts(
+		expectedConcepts,
+		route.ConceptsCoveredDelta,
+		signal.AnswerText,
+	)
+	r.state.ConceptsCovered = mergeUniqueFold(r.state.ConceptsCovered, admittedConcepts)
 	applyOverlapHits(r.ctx, r.actCtx, r.state, signal.AnswerText, route.OverlapHits, r.logger)
 
 	capped := applyRouteCaps(
@@ -106,6 +147,35 @@ func (r *interviewRun) routeLiveTurn(
 		r.state.LanguagePreference,
 		r.state.FollowUpDepth,
 	)
+	// Do not allow a conversational soft turn to consume rubric time when the
+	// router cannot assert it is relevant. `next` uses the deterministic bridge.
+	capped = applyRouteRelevanceGuard(capped, route.Relevance, expectedConcepts)
+
+	// Meta (interaction) turn: enforce the per-question cap, otherwise emit as-is
+	// and BYPASS the follow-up/confirm gate (which could remap it on a stale
+	// pending-confirm). Spoken text is already safe-composed (ack + re-anchor to
+	// the current question) by the AI service, so keep it verbatim.
+	if capped == "meta" {
+		if r.state.MetaCount >= maxMetaPerQuestion {
+			r.logger.Info("[slo] meta_cap_forced_next",
+				"sessionId", r.state.SessionID,
+				"questionId", signal.QuestionID,
+				"metaCount", r.state.MetaCount,
+			)
+			capped = "next"
+		} else {
+			r.logger.Info("[slo] route_next_turn",
+				"sessionId", r.state.SessionID,
+				"questionId", signal.QuestionID,
+				"routeAction", route.Action,
+				"appliedAction", "meta",
+				"metaCount", r.state.MetaCount,
+				"reason", route.Reason,
+			)
+			return "meta", route.SpokenText, FollowUpGateResult{Action: "meta"}
+		}
+	}
+
 	gate = applyFollowUpGate(FollowUpGateInput{
 		Action:                   capped,
 		Candidate:                route.FollowUp,
@@ -155,9 +225,19 @@ func (r *interviewRun) routeLiveTurn(
 		"answerWords", answerWordCount,
 		"answerDurationMs", answerDurationMs,
 		"consecutiveRedirects", r.state.ConsecutiveRedirects,
+		"relevance", route.Relevance,
+		"missingConcepts", route.MissingConcepts,
 		"reason", route.Reason,
 	)
 	return action, spoken, gate
+}
+
+func (r *interviewRun) failQuestionDelivery(err error) {
+	r.logger.Error("Question delivery failed", "error", err)
+	result, _ := handleActivityFailure(r.ctx, r.actCtx, r.state, "questioning", "EmitQuestionGenerated", err)
+	r.state.CurrentPhase = PhaseError
+	r.state.ErrorMessage = result.ErrorMessage
+	r.questioningDone = true
 }
 
 func (r *interviewRun) applyLiveAction(signal SubmitAnswerSignal, action, spoken string, gate FollowUpGateResult) {
@@ -168,20 +248,24 @@ func (r *interviewRun) applyLiveAction(signal SubmitAnswerSignal, action, spoken
 		r.state.EncourageCount++
 		r.state.ConsecutiveRedirects = 0
 		r.appendInterviewer(spoken)
-		r.emitGeneratedQuestion(
+		if err := r.emitGeneratedQuestion(
 			fmt.Sprintf("%s-encourage-%d", signal.QuestionID, r.state.EncourageCount),
 			spoken,
 			"encourage",
-		)
+		); err != nil {
+			r.failQuestionDelivery(err)
+		}
 	case "clarify":
 		r.state.ClarifyCount++
 		r.state.ConsecutiveRedirects = 0
 		r.appendInterviewer(spoken)
-		r.emitGeneratedQuestion(
+		if err := r.emitGeneratedQuestion(
 			fmt.Sprintf("%s-clarify-%d", signal.QuestionID, r.state.ClarifyCount),
 			spoken,
 			"clarify",
-		)
+		); err != nil {
+			r.failQuestionDelivery(err)
+		}
 	case "redirect":
 		r.state.ConsecutiveRedirects++
 		r.logger.Info("[slo] redirect_soft_turn",
@@ -190,19 +274,36 @@ func (r *interviewRun) applyLiveAction(signal SubmitAnswerSignal, action, spoken
 			"consecutiveRedirects", r.state.ConsecutiveRedirects,
 		)
 		r.appendInterviewer(spoken)
-		r.emitGeneratedQuestion(
+		if err := r.emitGeneratedQuestion(
 			fmt.Sprintf("%s-redirect-%d", signal.QuestionID, r.state.ConsecutiveRedirects),
 			spoken,
 			"redirect",
-		)
+		); err != nil {
+			r.failQuestionDelivery(err)
+		}
 	case "confirm":
 		r.state.ConsecutiveRedirects = 0
 		r.appendInterviewer(spoken)
-		r.emitGeneratedQuestion(
+		if err := r.emitGeneratedQuestion(
 			fmt.Sprintf("%s-confirm-%d", signal.QuestionID, r.state.PendingConfirmCount),
 			spoken,
 			"confirm",
-		)
+		); err != nil {
+			r.failQuestionDelivery(err)
+		}
+	case "meta":
+		// Interaction turn: reply and STAY on the current question. Do not advance,
+		// do not touch silence/clarify progress, do not record a scorable answer.
+		r.state.MetaCount++
+		r.state.ConsecutiveRedirects = 0
+		r.appendInterviewer(spoken)
+		if err := r.emitGeneratedQuestion(
+			fmt.Sprintf("%s-meta-%d", signal.QuestionID, r.state.MetaCount),
+			spoken,
+			"meta",
+		); err != nil {
+			r.failQuestionDelivery(err)
+		}
 	case "follow_up":
 		r.state.FollowUpDepth++
 		r.state.ConsecutiveRedirects = 0
@@ -213,24 +314,30 @@ func (r *interviewRun) applyLiveAction(signal SubmitAnswerSignal, action, spoken
 		r.state.LastFollowUpTopic = topic
 		r.state.clearPendingConfirm()
 		r.appendInterviewer(spoken)
-		r.emitGeneratedQuestion(
+		if err := r.emitGeneratedQuestion(
 			fmt.Sprintf("%s-followup-%d", signal.QuestionID, r.state.FollowUpDepth),
 			spoken,
 			"follow_up",
-		)
+		); err != nil {
+			r.failQuestionDelivery(err)
+		}
 	default:
 		r.state.EncourageCount = 0
 		r.state.ClarifyCount = 0
 		r.state.ConsecutiveRedirects = 0
+		r.state.MetaCount = 0
 		r.state.resetFollowUpOnNext()
 
 		if r.state.QuestionIndex >= r.state.MaxQuestions {
 			closing := closingSpoken(r.state.LanguagePreference)
-			r.emitGeneratedQuestion(
+			if err := r.emitGeneratedQuestion(
 				fmt.Sprintf("%s-closing", signal.QuestionID),
 				closing,
 				"closing",
-			)
+			); err != nil {
+				r.failQuestionDelivery(err)
+				return
+			}
 			r.questioningDone = true
 			return
 		}

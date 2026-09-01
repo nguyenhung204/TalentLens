@@ -32,6 +32,9 @@ func stubEmitWorkflowStepFailed(ctx context.Context, event WorkflowStepFailedEve
 func stubEmitQuestionGenerated(ctx context.Context, input EmitQuestionGeneratedInput) error {
 	return nil
 }
+func stubEmitAnswerProcessed(ctx context.Context, input EmitAnswerProcessedInput) error {
+	return nil
+}
 func stubRouteNextTurn(ctx context.Context, input RouteNextTurnInput) (*RouteNextTurnResult, error) {
 	return &RouteNextTurnResult{
 		Action:     "next",
@@ -55,6 +58,7 @@ func registerTestActivities(env *testsuite.TestWorkflowEnvironment) {
 	env.RegisterActivityWithOptions(stubEmitSessionCompleted, activity.RegisterOptions{Name: EmitSessionCompletedActivityName})
 	env.RegisterActivityWithOptions(stubEmitWorkflowStepFailed, activity.RegisterOptions{Name: EmitWorkflowStepFailedActivityName})
 	env.RegisterActivityWithOptions(stubEmitQuestionGenerated, activity.RegisterOptions{Name: EmitQuestionGeneratedActivityName})
+	env.RegisterActivityWithOptions(stubEmitAnswerProcessed, activity.RegisterOptions{Name: EmitAnswerProcessedActivityName})
 	env.RegisterActivityWithOptions(stubRouteNextTurn, activity.RegisterOptions{Name: RouteNextTurnActivityName})
 	env.RegisterActivityWithOptions(stubCheckOfflineReady, activity.RegisterOptions{Name: CheckOfflineReadyActivityName})
 	env.RegisterActivityWithOptions(stubSyncPendingAnswers, activity.RegisterOptions{Name: SyncPendingAnswersActivityName})
@@ -221,10 +225,10 @@ func TestInterviewWorkflow_ActivityFailure(t *testing.T) {
 
 	// Execute workflow
 	env.ExecuteWorkflow(InterviewWorkflow, WorkflowInput{
-		SessionID:  "session-fail",
-		UserID:     "user-456",
-		JDID:       "jd-789",
-		CVID:       "cv-012",
+		SessionID: "session-fail",
+		UserID:    "user-456",
+		JDID:      "jd-789",
+		CVID:      "cv-012",
 	})
 
 	assert.True(t, env.IsWorkflowCompleted())
@@ -387,21 +391,31 @@ func TestInterviewWorkflow_MaxQuestionsReached(t *testing.T) {
 	env.OnActivity(RouteNextTurnActivityName, mock.Anything, mock.Anything).Return(
 		&RouteNextTurnResult{Action: "next", SpokenText: "Thanks."}, nil,
 	)
+	receipts := make([]EmitAnswerProcessedInput, 0, 2)
+	env.OnActivity(EmitAnswerProcessedActivityName, mock.Anything, mock.Anything).Return(
+		func(ctx context.Context, input EmitAnswerProcessedInput) error {
+			receipts = append(receipts, input)
+			return nil
+		},
+	)
 
 	signalCandidateGates(env)
 
 	// Set MaxQuestions to 2, send 2 answers
 	env.RegisterDelayedCallback(func() {
 		env.SignalWorkflow(SubmitAnswerSignalName, SubmitAnswerSignal{
-			QuestionID: "q-0",
-			AnswerText: "Answer 1",
+			// q-0 is the greeting; the first main question is q-1.
+			QuestionID:   "q-1",
+			SubmissionID: "submission-q-1",
+			AnswerText:   "Answer 1",
 		})
 	}, time.Millisecond*100)
 
 	env.RegisterDelayedCallback(func() {
 		env.SignalWorkflow(SubmitAnswerSignalName, SubmitAnswerSignal{
-			QuestionID: "q-1",
-			AnswerText: "Answer 2",
+			QuestionID:   "q-2",
+			SubmissionID: "submission-q-2",
+			AnswerText:   "Answer 2",
 		})
 	}, time.Millisecond*200)
 
@@ -420,6 +434,9 @@ func TestInterviewWorkflow_MaxQuestionsReached(t *testing.T) {
 	assert.NoError(t, env.GetWorkflowResult(&result))
 	assert.Equal(t, PhaseCompleted, result.FinalPhase)
 	assert.Len(t, result.Evaluations, 2)
+	assert.Len(t, receipts, 2)
+	assert.Equal(t, "accepted", receipts[0].Status)
+	assert.Equal(t, "submission-q-1", receipts[0].SubmissionID)
 }
 
 // TestInterviewWorkflow_WaitAfterEncourageDoesNotEmit keeps the mic open on

@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -9,6 +10,7 @@ import (
 	pb "github.com/ai-interview/generated"
 	"go.opentelemetry.io/otel/attribute"
 	enumspb "go.temporal.io/api/enums/v1"
+	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 
 	"github.com/ai-interview/workflow-service/internal/analytics"
@@ -84,6 +86,17 @@ func (s *WorkflowServicer) InitiateWorkflow(ctx context.Context, req *pb.Workflo
 		},
 	)
 	if err != nil {
+		var alreadyStarted *serviceerror.WorkflowExecutionAlreadyStarted
+		if errors.As(err, &alreadyStarted) {
+			// A previous request can start the workflow while its gRPC response is
+			// lost. With a deterministic ID, that is a successful ensure operation.
+			log.Printf("InterviewWorkflow already running: workflowId=%s sessionId=%s runId=%s",
+				workflowID, req.GetSessionId(), alreadyStarted.RunId)
+			return &pb.WorkflowInitResponse{
+				WorkflowId: workflowID,
+				Status:     "already_running",
+			}, nil
+		}
 		log.Printf("Failed to start InterviewWorkflow for session %s: %v", req.GetSessionId(), err)
 		return nil, fmt.Errorf("start InterviewWorkflow: %w", err)
 	}
@@ -115,6 +128,7 @@ func (s *WorkflowServicer) SubmitAnswer(ctx context.Context, req *pb.AnswerSubmi
 		bgworkflow.SubmitAnswerSignalName,
 		bgworkflow.SubmitAnswerSignal{
 			QuestionID:       req.GetQuestionId(),
+			SubmissionID:     req.GetSubmissionId(),
 			AnswerText:       req.GetAnswerText(),
 			AnswerAudioPath:  req.GetAnswerAudioPath(),
 			AnswerDurationMs: req.GetAnswerDurationMs(),

@@ -342,13 +342,25 @@ func (a *InterviewActivities) RouteNextTurn(ctx context.Context, input RouteNext
 		}, nil
 	}
 
-	// Silent guard: allow one encourage, then hold and keep listening.
-	if strings.TrimSpace(input.AnswerText) == "" && input.EncourageCount >= 1 {
-		return &RouteNextTurnResult{
-			Action:     "wait",
-			SpokenText: "",
-			Reason:     "silent_wait_after_encourage",
-		}, nil
+	// Tiered silence escalation (no LLM call): first silence defers to the LLM
+	// for a natural nudge; the second silence emits a softer "want me to repeat?"
+	// nudge; further silence auto-advances so the interview never deadlocks.
+	if strings.TrimSpace(input.AnswerText) == "" {
+		if act, spoken := resolveSilenceEscalation(
+			input.EncourageCount, input.LanguagePreference,
+		); act != "" {
+			activity.GetLogger(ctx).Info(
+				"[slo] silence_escalation",
+				"sessionId", input.SessionID,
+				"encourageCount", input.EncourageCount,
+				"action", act,
+			)
+			return &RouteNextTurnResult{
+				Action:     act,
+				SpokenText: spoken,
+				Reason:     "silence_tier",
+			}, nil
+		}
 	}
 
 	resp, err := retryGRPCCall(ctx, span, "RouteNextTurn", func(callCtx context.Context) (*pb.RouteNextTurnResponse, error) {
@@ -421,12 +433,14 @@ func (a *InterviewActivities) RouteNextTurn(ctx context.Context, input RouteNext
 		OverlapHits:          hits,
 		FollowUp:             candidate,
 		ConceptsCoveredDelta: append([]string(nil), resp.GetConceptsCoveredDelta()...),
+		Relevance:            resp.GetRelevance(),
+		MissingConcepts:      append([]string(nil), resp.GetMissingConcepts()...),
 	}, nil
 }
 
 func isLiveRouteAction(action string) bool {
 	switch action {
-	case "encourage", "clarify", "redirect", "wait", "confirm", "follow_up", "next":
+	case "encourage", "clarify", "redirect", "wait", "confirm", "follow_up", "next", "meta":
 		return true
 	default:
 		return false

@@ -27,7 +27,11 @@ func (r *interviewRun) runGreeting() (*WorkflowResult, error) {
 		return handleActivityFailure(r.ctx, r.actCtx, r.state, "greeting", "GenerateQuestion", err)
 	}
 
-	r.emitGeneratedQuestion(greeting.QuestionID, greeting.QuestionText, "greeting")
+	if err := r.emitGeneratedQuestion(greeting.QuestionID, greeting.QuestionText, "greeting"); err != nil {
+		r.logger.Error("Greeting delivery failed", "error", err)
+		r.cancelTimer()
+		return handleActivityFailure(r.ctx, r.actCtx, r.state, "greeting", "EmitQuestionGenerated", err)
+	}
 	waitForCandidateEvent(r.ctx, r.candidateEventCh, "ready", CandidateReadyTimeout, r.logger, r.state.SessionID)
 
 	var firstQuestion QuestionRecord
@@ -52,6 +56,10 @@ func (r *interviewRun) runGreeting() (*WorkflowResult, error) {
 	r.state.Questions = append(r.state.Questions, firstQuestion)
 	r.state.QuestionIndex = 1
 	r.appendInterviewer(firstQuestion.QuestionText)
-	r.emitGeneratedQuestion(firstQuestion.QuestionID, firstQuestion.QuestionText, firstQuestion.Topic)
+	if err := r.emitGeneratedQuestion(firstQuestion.QuestionID, firstQuestion.QuestionText, firstQuestion.Topic); err != nil {
+		r.logger.Error("First question delivery failed", "error", err)
+		r.cancelTimer()
+		return handleActivityFailure(r.ctx, r.actCtx, r.state, "questioning", "EmitQuestionGenerated", err)
+	}
 	return nil, nil
 }

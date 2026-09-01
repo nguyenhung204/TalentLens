@@ -3,6 +3,7 @@ package kafka
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	kafkago "github.com/segmentio/kafka-go"
+	enumspb "go.temporal.io/api/enums/v1"
+	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 
 	"github.com/ai-interview/workflow-service/internal/tracing"
@@ -18,12 +21,12 @@ import (
 
 // Topics the Workflow Service subscribes to.
 const (
-	TopicSessionCreated       = "session.created"
-	TopicSessionMediaReady    = "session.media_ready"
-	TopicSTTOfflineReady      = "stt.offline.ready"
-	TopicCVProcessed          = "cv.processed"
-	TopicJDAnalyzed           = "job_description.analyzed"
-	TopicUserProfileChanged   = "user.profile.changed"
+	TopicSessionCreated     = "session.created"
+	TopicSessionMediaReady  = "session.media_ready"
+	TopicSTTOfflineReady    = "stt.offline.ready"
+	TopicCVProcessed        = "cv.processed"
+	TopicJDAnalyzed         = "job_description.analyzed"
+	TopicUserProfileChanged = "user.profile.changed"
 )
 
 // ConsumerGroupID is the Kafka consumer group ID for the Workflow Service.
@@ -66,6 +69,7 @@ func DefaultConsumerConfig() ConsumerConfig {
 		// session.created is intentionally omitted — workflows start only via
 		// gRPC InitiateWorkflow from the API Gateway (avoids dual start).
 		Topics: []string{
+			TopicSessionCreated,
 			TopicCVProcessed,
 			TopicJDAnalyzed,
 			TopicUserProfileChanged,
@@ -204,9 +208,10 @@ func (c *Consumer) processMessage(ctx context.Context, reader *kafkago.Reader, m
 	spanCtx, span := tracing.StartKafkaConsumerSpan(ctx, msg, fmt.Sprintf("kafka.consume.%s", msg.Topic), extractSessionID(msg))
 	defer span.End()
 
-	// Process based on topic. session.created is handled only via gRPC InitiateWorkflow.
 	var processErr error
 	switch msg.Topic {
+	case TopicSessionCreated:
+		processErr = c.handleSessionCreated(spanCtx, msg)
 	case TopicCVProcessed:
 		processErr = c.handleCVProcessed(spanCtx, msg)
 	case TopicJDAnalyzed:
@@ -217,9 +222,6 @@ func (c *Consumer) processMessage(ctx context.Context, reader *kafkago.Reader, m
 		processErr = c.handleSessionMediaReady(spanCtx, msg)
 	case TopicSTTOfflineReady:
 		processErr = c.handleSTTOfflineReady(spanCtx, msg)
-	case TopicSessionCreated:
-		log.Printf("Ignoring session.created on Kafka (workflow started via gRPC only): session may be in payload")
-		processErr = nil
 	default:
 		log.Printf("Unknown topic: %s", msg.Topic)
 	}
@@ -251,19 +253,22 @@ func (c *Consumer) handleSessionCreated(ctx context.Context, msg kafkago.Message
 	}
 
 	if c.temporalClient == nil {
-		log.Printf("Temporal client not available, cannot trigger workflow for session %s", payload.SessionID)
-		return nil
+		return fmt.Errorf("Temporal client not available; leaving session.created uncommitted for session %s", payload.SessionID)
 	}
 
 	if c.workflowStarter == nil {
-		log.Printf("Workflow starter not configured, cannot trigger workflow for session %s", payload.SessionID)
-		return nil
+		return fmt.Errorf("workflow starter not configured; leaving session.created uncommitted for session %s", payload.SessionID)
 	}
 
 	log.Printf("Triggering InterviewWorkflow for session %s (user=%s, jd=%s, cv=%s)",
 		payload.SessionID, payload.UserID, payload.JDID, payload.CVID)
 
 	if err := c.workflowStarter(ctx, c.temporalClient, payload); err != nil {
+		var alreadyStarted *serviceerror.WorkflowExecutionAlreadyStarted
+		if errors.As(err, &alreadyStarted) {
+			log.Printf("InterviewWorkflow already exists for session %s; treating durable start as complete", payload.SessionID)
+			return nil
+		}
 		return fmt.Errorf("failed to start InterviewWorkflow for session %s: %w", payload.SessionID, err)
 	}
 
@@ -423,10 +428,11 @@ func (c *Consumer) handleSTTOfflineReady(ctx context.Context, msg kafkago.Messag
 
 // SessionCreatedPayload represents the payload of a session.created Kafka event.
 type SessionCreatedPayload struct {
-	SessionID string `json:"sessionId"`
-	UserID    string `json:"userId"`
-	JDID      string `json:"jdId"`
-	CVID      string `json:"cvId"`
+	SessionID          string `json:"sessionId"`
+	UserID             string `json:"userId"`
+	JDID               string `json:"jdId"`
+	CVID               string `json:"cvId"`
+	LanguagePreference string `json:"languagePreference"`
 }
 
 // CVProcessedPayload represents the payload of a cv.processed Kafka event.
@@ -461,18 +467,21 @@ type UserProfileChangedPayload struct {
 // workflow applies DefaultMaxQuestions.
 func DefaultWorkflowStarter(ctx context.Context, temporalClient client.Client, payload SessionCreatedPayload) error {
 	workflowOptions := client.StartWorkflowOptions{
-		ID:        fmt.Sprintf("interview-%s", payload.SessionID),
-		TaskQueue: worker.InterviewTaskQueue,
+		ID:                    fmt.Sprintf("interview-%s", payload.SessionID),
+		TaskQueue:             worker.InterviewTaskQueue,
+		WorkflowIDReusePolicy: enumspb.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE,
 	}
 
 	// Use a typed-shaped map so optional numeric fields (maxQuestions) deserialize
 	// correctly on the worker. Keep MaxQuestions omitted here to avoid an import
 	// cycle with the workflow package; main wires a starter that sets it.
 	input := map[string]interface{}{
-		"sessionId": payload.SessionID,
-		"userId":    payload.UserID,
-		"jdId":      payload.JDID,
-		"cvId":      payload.CVID,
+		"sessionId":          payload.SessionID,
+		"userId":             payload.UserID,
+		"jdId":               payload.JDID,
+		"cvId":               payload.CVID,
+		"languagePreference": payload.LanguagePreference,
+		"hasCv":              payload.CVID != "",
 	}
 
 	_, err := temporalClient.ExecuteWorkflow(ctx, workflowOptions, "InterviewWorkflow", input)

@@ -262,6 +262,16 @@ func runFollowUpGate(in FollowUpGateInput, candidate TopicCandidate, skipEvidenc
 		base.Action = "next"
 		return base
 	}
+	// An off-rubric tangent is allowed only when the router explicitly marks it
+	// high value. This retains a human conversational detour without allowing
+	// every named technology to pull the interview away from its topic plan.
+	// When the current topic has an explicit rubric, an off-rubric detour
+	// must prove high value before it can consume a follow-up turn.  Interviews
+	// without an explicit rubric keep the existing conversational behaviour.
+	if len(in.ExpectedConcepts) > 0 && !followUpValueHigh(candidate.Value) {
+		base.Action = "next"
+		return base
+	}
 	conf := candidate.Confidence
 	if conf < FollowUpConfidenceConfirm {
 		base.Action = "next"
