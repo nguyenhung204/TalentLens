@@ -71,19 +71,19 @@ describe('Responsive Behavior', () => {
 
     it('sidebar width is driven by inline style (collapsed/expanded), not a fixed lg: class', () => {
       // The sidebar animates its width via Motion (inline `style`) between a
-      // collapsed (48px) and expanded (220px) state rather than a static
+      // collapsed (52px) and expanded (224px) state rather than a static
       // Tailwind width class, so desktop width is asserted via the style
       // attribute instead of a `lg:w-*` class.
       renderWithI18n(<Sidebar />);
 
       const aside = screen.getByRole('complementary', { name: /main navigation/i });
-      expect(aside).toHaveStyle({ width: '48px' });
+      expect(aside).toHaveStyle({ width: '52px' });
 
       useUiStore.getState().setSidebarExpanded(true);
       cleanup();
       renderWithI18n(<Sidebar />);
       const expandedAside = screen.getByRole('complementary', { name: /main navigation/i });
-      expect(expandedAside).toHaveStyle({ width: '220px' });
+      expect(expandedAside).toHaveStyle({ width: '224px' });
     });
   });
 

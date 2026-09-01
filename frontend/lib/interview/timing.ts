@@ -27,5 +27,18 @@ export const POST_FINAL_GRACE_MS = SHORT_POST_FINAL_GRACE_MS;
 /** Hard cap per turn: commit buffer even without end-turn silence. */
 export const MAX_TURN_LISTEN_MS = 180_000;
 
+/**
+ * Tiered-silence client cap: how many `session:no_answer` signals the client
+ * may emit for one MAIN question before it stops re-firing.
+ *
+ * The SERVER owns the escalation ladder (nudge #1 → softer nudge #2 →
+ * auto-advance), keyed on its encourage count. The client just needs to keep
+ * reporting continued silence on each ~NO_SPEECH_SILENCE_MS window so the ladder
+ * can progress. 3 aligns with the server tiers (two nudges + the advance turn);
+ * it is purely a safety ceiling so a broken/slow server can never make the
+ * client spam no_answer forever.
+ */
+export const MAX_NO_ANSWER_PER_QUESTION = 3;
+
 /** Unlock processing if the AI never returns audio/question. */
 export const PROCESSING_SAFETY_MS = 45_000;

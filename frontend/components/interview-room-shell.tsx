@@ -248,12 +248,23 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const beginInterviewAfterMedia = useCallback(async () => {
     if (!joinedSentRef.current) {
       joinedSentRef.current = true;
-      sendJoined();
+      try {
+        await sendJoined();
+      } catch {
+        // Do not enable the microphone/active UI when Temporal did not accept
+        // the joined signal. The user can retry from the failure state.
+        joinedSentRef.current = false;
+        setRoomGate('system_failed');
+        useInterviewSessionStore.getState().failSession('system');
+        showToast(t('interview.systemFailedDetail'), 'error');
+        return false;
+      }
     }
     await startMic();
     setNeedsFullscreen(false);
     setRoomGate('active');
-  }, [sendJoined, startMic]);
+    return true;
+  }, [sendJoined, startMic, t]);
 
   const startRoom = useCallback(async () => {
     if (gateStartedRef.current) return;
@@ -337,7 +348,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     t,
   ]);
 
-  const handleReady = useCallback(() => {
+  const handleReady = useCallback(async () => {
     if (readySent) return;
     setReadySent(true);
     // Barge-in only: stop greeting audio without latching proctor-pause.
@@ -345,8 +356,14 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     // (fullscreen → "only listens"). Gateway cancelTTS on session:ready
     // drops in-flight greeting chunks server-side.
     stopPlayback();
-    sendReady();
-  }, [readySent, sendReady, stopPlayback]);
+    try {
+      await sendReady();
+    } catch {
+      // Preserve a retry path when the workflow did not accept the signal.
+      setReadySent(false);
+      showToast(t('interview.systemFailedDetail'), 'error');
+    }
+  }, [readySent, sendReady, stopPlayback, t]);
 
   const handleEnterFullscreen = useCallback(async () => {
     const ok = await enterFullscreen();

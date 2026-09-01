@@ -141,7 +141,10 @@ export default function CvAnalysisPage() {
   const startedRef = useRef(false);
   const matchedLocaleRef = useRef<string | null>(null);
   const localeRef = useRef(locale);
-  localeRef.current = locale;
+
+  useEffect(() => {
+    localeRef.current = locale;
+  }, [locale]);
 
   const bootstrap = useCallback(
     async (opts?: { forceRematch?: boolean }) => {

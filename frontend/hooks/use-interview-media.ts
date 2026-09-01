@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch } from '@/lib/api-client';
 import { INTERVIEW_AUDIO_CONSTRAINTS } from '@/lib/media-constraints';
 
@@ -67,11 +67,14 @@ export function useInterviewMedia({
   const chunkCounters = useRef({ camera: 0, screen: 0 });
   const uploadQueueRef = useRef<Promise<void>>(Promise.resolve());
   const questionIndexRef = useRef(questionIndex);
-  questionIndexRef.current = questionIndex;
   const onErrorRef = useRef(onError);
-  onErrorRef.current = onError;
   const sessionIdRef = useRef(sessionId);
-  sessionIdRef.current = sessionId;
+
+  useEffect(() => {
+    questionIndexRef.current = questionIndex;
+    onErrorRef.current = onError;
+    sessionIdRef.current = sessionId;
+  }, [onError, questionIndex, sessionId]);
 
   const enqueueUpload = useCallback((task: () => Promise<void>) => {
     uploadQueueRef.current = uploadQueueRef.current.then(task).catch(() => {});

@@ -26,6 +26,13 @@ export interface SessionProcessingPayload {
   sessionId: string;
 }
 
+export interface SessionTurnProcessedPayload {
+  sessionId: string;
+  submissionId: string;
+  status: 'accepted' | 'duplicate' | 'stale' | 'failed';
+  appliedAction?: string;
+}
+
 export interface SessionConcludingPayload {
   sessionId: string;
   message: string;

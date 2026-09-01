@@ -110,13 +110,13 @@ describe('Property 19: Navigation active state', () => {
             // The matching link should have aria-current="page"
             expect(link.getAttribute('aria-current')).toBe('page');
             // Should have active styling class
-            expect(link.className).toContain('bg-accent/10');
-            expect(link.className).toContain('text-accent');
+            expect(link.className).toContain('bg-accent/8');
+            expect(link.className).toContain('text-foreground');
           } else {
             // Non-matching links should NOT have aria-current
             expect(link.getAttribute('aria-current')).toBeNull();
             // Should NOT have active styling class
-            expect(link.className).not.toContain('bg-accent/10');
+            expect(link.className).not.toContain('bg-accent/8');
           }
         }
 
@@ -151,7 +151,7 @@ describe('Property 19: Navigation active state', () => {
           if (href === item.href) {
             // The parent link should be marked active for sub-routes
             expect(link.getAttribute('aria-current')).toBe('page');
-            expect(link.className).toContain('bg-accent/10');
+            expect(link.className).toContain('bg-accent/8');
           } else {
             // Other links should not be active (unless pathname also matches another item's prefix)
             const matchesOther = mockPathname === href || mockPathname.startsWith(href + '/');

@@ -19,9 +19,16 @@ const SUSPEND_WATCHDOG_MS = 2_500;
 const CHUNK_WATCHDOG_PAD_MS = 400;
 /** Ahead-of-now delay when the schedule clock has fallen behind. */
 const JITTER_DELAY_SEC = 0.03;
-/** Hold first packs until we have enough scheduled audio (or 2 packs). */
-const PREFETCH_PACKS = 1;
-const PREFETCH_SEC = 0.25;
+/**
+ * Hold the first packs until we have enough scheduled audio to survive jitter.
+ *
+ * VieNeu streams a ~0.5s lead chunk then ~1.5s packs, synthesized at roughly
+ * 1x realtime. A 0.25s prefetch let playback start on the lead chunk and then
+ * underrun before the next pack arrived (audible stutter / robotic gaps). Prime
+ * on ~2 packs / ~0.8s so nextPlayTime stays ahead of the AudioContext clock.
+ */
+const PREFETCH_PACKS = 2;
+const PREFETCH_SEC = 0.8;
 /** Playback gain — VieNeu ONNX output can be quiet in browser mix. */
 const TTS_GAIN = 1.35;
 
@@ -138,7 +145,10 @@ export function useTTSPlayer(options: UseTTSPlayerOptions = {}) {
   const preferWebAudioRef = useRef(true);
   const playheadSentRef = useRef(false);
   const onFirstAudibleRef = useRef(options.onFirstAudible);
-  onFirstAudibleRef.current = options.onFirstAudible;
+
+  useEffect(() => {
+    onFirstAudibleRef.current = options.onFirstAudible;
+  }, [options.onFirstAudible]);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const gainNodeRef = useRef<GainNode | null>(null);
@@ -526,6 +536,14 @@ export function useTTSPlayer(options: UseTTSPlayerOptions = {}) {
 
   const resumePlayback = useCallback(() => {
     suspendedRef.current = false;
+    // Proactively kick the AudioContext out of suspended state so the first
+    // chunk that arrives after a proctor-pause/tab-resume schedules cleanly.
+    const ctx = audioCtxRef.current;
+    if (ctx && ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {
+        /* ignore — will retry on next chunk */
+      });
+    }
   }, []);
 
   useEffect(() => {

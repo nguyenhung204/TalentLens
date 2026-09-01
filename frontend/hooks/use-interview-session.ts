@@ -8,11 +8,15 @@ import { useFlowControl } from './use-flow-control';
 import { useInterviewAnswerSubmit } from './use-interview-answer-submit';
 import { useInterviewEndpointing } from './use-interview-endpointing';
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
+import { apiFetch } from '@/lib/api-client';
 import { emitInterviewSlo } from '@/lib/interview-slo';
 import { showToast } from '@/components/toast-stack';
 import { useI18n } from '@/lib/i18n';
 import type { AudioInputDevice } from '@/lib/audio-devices';
-import type { SessionQuestionPayload } from '@/types/ws-events';
+import type {
+  SessionQuestionPayload,
+  SessionTurnProcessedPayload,
+} from '@/types/ws-events';
 import type { SessionQuestion } from '@/types/session';
 import {
   NO_SPEECH_SILENCE_MS,
@@ -57,6 +61,70 @@ export {
 /** @deprecated Prefer NO_SPEECH_SILENCE_MS — kept for older imports. */
 export const SILENCE_TIMEOUT_MS = NO_SPEECH_SILENCE_MS;
 
+function assertCandidateEventAcknowledged(
+  ack: unknown,
+  eventType: 'joined' | 'ready',
+): void {
+  if (
+    typeof ack === 'object' &&
+    ack !== null &&
+    'acknowledged' in ack &&
+    (ack as { acknowledged?: unknown }).acknowledged === true
+  ) {
+    return;
+  }
+
+  const reason =
+    typeof ack === 'object' && ack !== null && 'error' in ack
+      ? (ack as { error?: unknown }).error
+      : undefined;
+  throw new Error(
+    `Interview workflow did not acknowledge ${eventType}${typeof reason === 'string' ? `: ${reason}` : ''}`,
+  );
+}
+
+function persistedQuestionKey(sessionId: string): string {
+  return `interview:current-question:${sessionId}`;
+}
+
+function persistQuestion(sessionId: string, question: SessionQuestion): boolean {
+  try {
+    window.sessionStorage.setItem(
+      persistedQuestionKey(sessionId),
+      JSON.stringify(question),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readPersistedQuestion(sessionId: string): SessionQuestion | null {
+  try {
+    const raw = window.sessionStorage.getItem(persistedQuestionKey(sessionId));
+    if (!raw) return null;
+    const question = JSON.parse(raw) as SessionQuestion;
+    if (!question.questionId || !question.questionText) return null;
+    return question;
+  } catch {
+    return null;
+  }
+}
+
+type DurableSubmissionStatus =
+  | 'pending'
+  | 'delivering'
+  | 'retry_wait'
+  | 'signaled'
+  | 'processed'
+  | 'rejected';
+
+interface AnswerSubmissionRecoveryResponse {
+  submission_id: string;
+  status: DurableSubmissionStatus;
+  workflow_status: 'accepted' | 'duplicate' | 'stale' | 'failed' | null;
+}
+
 interface UseInterviewSessionOptions {
   sessionId: string;
   autoStartMic?: boolean;
@@ -78,8 +146,8 @@ interface UseInterviewSessionReturn {
   audioInputs: AudioInputDevice[];
   selectedDeviceId: string | null;
   isPlaying: boolean;
-  sendReady: () => void;
-  sendJoined: () => void;
+  sendReady: () => Promise<void>;
+  sendJoined: () => Promise<void>;
   unlockAudio: () => void;
   syncRecordingClock: (elapsedMs: number) => void;
 }
@@ -102,9 +170,26 @@ export function useInterviewSession({
   const failSession = useInterviewSessionStore((s) => s.failSession);
   const setConcluding = useInterviewSessionStore((s) => s.setConcluding);
 
-  const { emit: socketEmit, on: socketOn, off: socketOff } = useSocket({
+  const {
+    emit: socketEmit,
+    emitWithAck: socketEmitWithAck,
+    on: socketOn,
+    off: socketOff,
+  } = useSocket({
     sessionId,
   });
+
+  // An acknowledged question must survive a same-tab refresh. Without this,
+  // Redis would correctly consider it delivered while the freshly loaded UI no
+  // longer knows which turn it is showing.
+  useEffect(() => {
+    const persisted = readPersistedQuestion(sessionId);
+    if (!persisted) return;
+    const state = useInterviewSessionStore.getState();
+    if (!state.questions.some((question) => question.questionId === persisted.questionId)) {
+      addQuestion(persisted);
+    }
+  }, [addQuestion, sessionId]);
 
   const onChunk = useCallback(
     (chunk: Blob) => {
@@ -146,7 +231,10 @@ export function useInterviewSession({
   } = useAudioRecorder({ onChunk, onDeviceLost });
 
   const getRecordingElapsedMsRef = useRef(getRecordingElapsedMs);
-  getRecordingElapsedMsRef.current = getRecordingElapsedMs;
+
+  useEffect(() => {
+    getRecordingElapsedMsRef.current = getRecordingElapsedMs;
+  }, [getRecordingElapsedMs]);
 
   const reportTtsPlayhead = useCallback(
     (info: { delayMs: number }) => {
@@ -209,8 +297,13 @@ export function useInterviewSession({
   const {
     submitAnswerFromTranscript,
     emitNoAnswer,
+    beginProcessing,
     endProcessing,
+    failProcessing,
     clearProcessingSafetyTimer,
+    restorePersistedSubmission,
+    clearPersistedSubmission,
+    clearLastAnswerSubmission,
     resetAnswerBuffers,
     syncDraftTranscript,
     refs: answerRefs,
@@ -247,6 +340,69 @@ export function useInterviewSession({
     armListenTimersBridgeRef.current = armListenTimers;
     clearListenTimersBridgeRef.current = clearListenTimers;
   }, [armListenTimers, clearListenTimers]);
+
+  /**
+   * A receipt is a fast-path only.  Reconnect/reload first checks the durable
+   * submission row, then keeps the UI in processing until the next question
+   * is replayed or a terminal rejection is known.
+   */
+  const recoverAnswerSubmission = useCallback(async () => {
+    const snapshot = restorePersistedSubmission();
+    if (!snapshot) return;
+
+    const retainProcessing = () => {
+      answerRefs.submittedTurnIdsRef.current.add(snapshot.turnId);
+      beginProcessing();
+    };
+
+    try {
+      const response = await apiFetch(
+        `/interviews/sessions/${encodeURIComponent(sessionId)}/submissions/${encodeURIComponent(snapshot.submissionId)}`,
+      );
+      if (response.status === 404) {
+        // A stale browser entry (for example after a local reset) must not
+        // block a new interview turn forever.
+        clearPersistedSubmission();
+        clearLastAnswerSubmission();
+        return;
+      }
+      if (!response.ok) {
+        retainProcessing();
+        return;
+      }
+
+      const recovered = await response.json() as AnswerSubmissionRecoveryResponse;
+      if (recovered.submission_id !== snapshot.submissionId) return;
+      if (recovered.status === 'rejected') {
+        clearPersistedSubmission();
+        clearLastAnswerSubmission();
+        failProcessing();
+        return;
+      }
+      // pending/delivering/retry_wait/signaled/processed all wait for the
+      // workflow's next durable question.  No re-POST is issued after reload.
+      retainProcessing();
+    } catch {
+      // Network loss cannot invalidate a committed HTTP write.  Preserve the
+      // submission identity and let a later reconnect retry this DB read.
+      retainProcessing();
+    }
+  }, [
+    answerRefs,
+    beginProcessing,
+    clearPersistedSubmission,
+    clearLastAnswerSubmission,
+    failProcessing,
+    restorePersistedSubmission,
+    sessionId,
+  ]);
+
+  useEffect(() => {
+    void recoverAnswerSubmission();
+    const handleConnect = () => void recoverAnswerSubmission();
+    socketOn('connect', handleConnect);
+    return () => socketOff('connect', handleConnect);
+  }, [recoverAnswerSubmission, socketOn, socketOff]);
 
   // When TTS starts: clear timers. When TTS stops and not processing: re-arm listen.
   // Emit tts:playback_finished on every TTS stop so gateway rotates the listening
@@ -299,13 +455,33 @@ export function useInterviewSession({
     answerRefs,
   ]);
 
-  const sendReady = useCallback(() => {
-    socketEmit('session:ready', { sessionId });
-  }, [socketEmit, sessionId]);
+  const sendReady = useCallback(async () => {
+    const ack = await socketEmitWithAck('session:ready', { sessionId });
+    assertCandidateEventAcknowledged(ack, 'ready');
+  }, [socketEmitWithAck, sessionId]);
 
-  const sendJoined = useCallback(() => {
-    socketEmit('session:joined', { sessionId });
-  }, [socketEmit, sessionId]);
+  const sendJoined = useCallback(async () => {
+    const ack = await socketEmitWithAck('session:joined', { sessionId });
+    assertCandidateEventAcknowledged(ack, 'joined');
+  }, [socketEmitWithAck, sessionId]);
+
+  // useSocket restores `session:join` after a transport reconnect. Re-send the
+  // idempotent joined signal once the room is active so Redis-backed pending
+  // questions are replayed even when the reconnect lands on another Gateway.
+  useEffect(() => {
+    if (!autoStartMic) return;
+    const handleConnected = (payload: unknown) => {
+      if (
+        typeof payload === 'object' &&
+        payload !== null &&
+        (payload as { status?: unknown }).status === 'connected'
+      ) {
+        void sendJoined().catch(() => undefined);
+      }
+    };
+    socketOn('stream:status', handleConnected);
+    return () => socketOff('stream:status', handleConnected);
+  }, [autoStartMic, sendJoined, socketOn, socketOff]);
 
   const onDataLossNotification = useCallback((message: string) => {
     if (typeof window !== 'undefined') {
@@ -358,6 +534,13 @@ export function useInterviewSession({
 
     const handleQuestion = (payload: unknown) => {
       const data = payload as SessionQuestionPayload;
+      const alreadyReceived = useInterviewSessionStore
+        .getState()
+        .questions.some((question) => question.questionId === data.questionId);
+      if (alreadyReceived) {
+        socketEmit('session:question_ack', { questionId: data.questionId });
+        return;
+      }
       const next: SessionQuestion = {
         questionId: data.questionId,
         questionText: data.questionText,
@@ -365,6 +548,12 @@ export function useInterviewSession({
         topic: data.topic,
       };
       addQuestion(next);
+      // Delivery is complete only after the client has stored the stable
+      // questionId durably enough to survive a page reload in this tab.
+      // Repeated WebSocket replays send the same ACK safely.
+      if (persistQuestion(sessionId, next)) {
+        socketEmit('session:question_ack', { questionId: next.questionId });
+      }
 
       // A closing turn is a goodbye, not a question. Never open a listening
       // window or advance the counter for it — mirror the concluding handshake
@@ -396,7 +585,8 @@ export function useInterviewSession({
         data.topic === 'redirect' ||
         data.topic === 'follow_up' ||
         data.topic === 'confirm' ||
-        data.topic === 'acknowledge';
+        data.topic === 'acknowledge' ||
+        data.topic === 'meta';
       if (!soft) {
         mainQuestionRef.current = next;
         silentEncouragedMainTurnRef.current.clear();
@@ -412,6 +602,7 @@ export function useInterviewSession({
       submittedTurnIdsRef.current.delete(next.questionId);
       lastFinalAtRef.current = null;
       lastAnswerSubmissionRef.current = null;
+      clearPersistedSubmission();
       processingRetryUsedRef.current = null;
       listenStartedAtRef.current = null;
       resetAnswerBuffers();
@@ -453,6 +644,10 @@ export function useInterviewSession({
       isConcludingRef.current = false;
       proctorPausedRef.current = false;
       suppressTtsRef.current = false;
+      // Clear the "already encouraged" gate so that if the session was paused
+      // while a no-answer encourage sub-turn was pending, the silence timer can
+      // fire again after resume and eventually advance to the next question.
+      silentEncouragedMainTurnRef.current.clear();
       resumePlayback();
     };
 
@@ -614,12 +809,30 @@ export function useInterviewSession({
       }
     };
 
+    // Unlike session:processing, this arrives only after Temporal classified
+    // the stable submission. Ignore an old receipt after a reconnect/new turn.
+    const handleTurnProcessed = (payload: unknown) => {
+      const data = payload as SessionTurnProcessedPayload;
+      const active = lastAnswerSubmissionRef.current;
+      if (!active || data?.submissionId !== active.submissionId) return;
+      if (data.status === 'accepted' || data.status === 'duplicate') {
+        if (isProcessingRef.current) armProcessingSafetyRef.current();
+        return;
+      }
+      if (data.status === 'stale' || data.status === 'failed') {
+        clearPersistedSubmission();
+        lastAnswerSubmissionRef.current = null;
+        failProcessing();
+      }
+    };
+
     socketOn('session:question', handleQuestion);
     socketOn('session:interrupted', handleSessionInterrupted);
     socketOn('session:resumed', handleSessionResumed);
     socketOn('session:concluding', handleSessionConcluding);
     socketOn('session:terminated', handleSessionTerminated);
     socketOn('session:processing', handleSessionProcessing);
+    socketOn('session:turn_processed', handleTurnProcessed);
     socketOn('transcript:partial', handlePartialTranscript);
     socketOn('transcript:final', handleFinalTranscript);
     socketOn('audio:response', handleAudioResponse);
@@ -632,6 +845,7 @@ export function useInterviewSession({
       socketOff('session:concluding', handleSessionConcluding);
       socketOff('session:terminated', handleSessionTerminated);
       socketOff('session:processing', handleSessionProcessing);
+      socketOff('session:turn_processed', handleTurnProcessed);
       socketOff('transcript:partial', handlePartialTranscript);
       socketOff('transcript:final', handleFinalTranscript);
       socketOff('audio:response', handleAudioResponse);
@@ -657,10 +871,12 @@ export function useInterviewSession({
     setConcluding,
     stopRecording,
     clearProcessingSafetyTimer,
+    clearPersistedSubmission,
     armListenTimers,
     armSilenceTimer,
     armPostFinalGrace,
     endProcessing,
+    failProcessing,
     resetAnswerBuffers,
     syncDraftTranscript,
     clearPendingCommit,

@@ -20,7 +20,7 @@ vi.mock('@/stores/auth-store', () => ({
 }));
 
 // Configurable analytics store mock
-let mockMetrics: any = null;
+let mockMetrics: unknown = null;
 let mockIsLoading = false;
 let mockError: string | null = null;
 let mockFilters = { periodStart: '2024-01-01', periodEnd: '2024-01-31', granularity: 'daily' as const };

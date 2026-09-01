@@ -35,7 +35,6 @@ export function useAudioInputDevices(
 ): UseAudioInputDevicesReturn {
   const { onDeviceLost } = options;
   const onDeviceLostRef = useRef(onDeviceLost);
-  onDeviceLostRef.current = onDeviceLost;
 
   const [devices, setDevices] = useState<AudioInputDevice[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(
@@ -43,7 +42,14 @@ export function useAudioInputDevices(
   );
   const [permissionDenied, setPermissionDenied] = useState(false);
   const selectedRef = useRef(selectedDeviceId);
-  selectedRef.current = selectedDeviceId;
+
+  useEffect(() => {
+    onDeviceLostRef.current = onDeviceLost;
+  }, [onDeviceLost]);
+
+  useEffect(() => {
+    selectedRef.current = selectedDeviceId;
+  }, [selectedDeviceId]);
 
   const refreshDevices = useCallback(async () => {
     const list = await listAudioInputDevices();

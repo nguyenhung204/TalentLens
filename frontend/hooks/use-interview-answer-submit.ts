@@ -18,6 +18,7 @@ import { translate } from '@/lib/i18n';
 import type { Locale } from '@/types/i18n';
 import {
   END_TURN_SILENCE_MS,
+  MAX_NO_ANSWER_PER_QUESTION,
   PROCESSING_SAFETY_MS,
 } from '@/lib/interview/timing';
 import {
@@ -67,16 +68,72 @@ export interface InterviewAnswerSubmitRefs {
   postStartedAtRef: MutableRefObject<number | null>;
   postQuestionIdRef: MutableRefObject<string | null>;
   firstTtsLoggedForPostRef: MutableRefObject<boolean>;
-  lastAnswerSubmissionRef: MutableRefObject<{
-    turnId: string;
-    questionIndex: number;
-    questionText: string;
-    answerText: string;
-    answerDurationMs: number;
-  } | null>;
+  lastAnswerSubmissionRef: MutableRefObject<TrackedAnswerSubmission | null>;
   processingRetryUsedRef: MutableRefObject<string | null>;
-  silentEncouragedMainTurnRef: MutableRefObject<Set<string>>;
+  /** Per MAIN question → count of `session:no_answer` already emitted (tiered silence). */
+  silentEncouragedMainTurnRef: MutableRefObject<Map<string, number>>;
   armProcessingSafetyRef: MutableRefObject<() => void>;
+}
+
+/** Only durable routing identity/metadata is kept in sessionStorage, never answer text. */
+export interface PersistedAnswerSubmission {
+  submissionId: string;
+  turnId: string;
+  questionId: string;
+  questionIndex: number;
+  questionText: string;
+  answerDurationMs: number;
+}
+
+interface TrackedAnswerSubmission extends PersistedAnswerSubmission {
+  answerText: string;
+  /** Reloaded state has no answer text, so it must not create a second POST. */
+  retryable: boolean;
+}
+
+function persistedSubmissionKey(sessionId: string): string {
+  return `interview:answer-submission:${sessionId}`;
+}
+
+export function readPersistedAnswerSubmission(
+  sessionId: string,
+): PersistedAnswerSubmission | null {
+  try {
+    const raw = window.sessionStorage.getItem(persistedSubmissionKey(sessionId));
+    if (!raw) return null;
+    const value = JSON.parse(raw) as PersistedAnswerSubmission;
+    if (!value.submissionId || !value.questionId || !value.turnId) return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+function persistAnswerSubmission(
+  sessionId: string,
+  value: PersistedAnswerSubmission,
+): void {
+  try {
+    window.sessionStorage.setItem(persistedSubmissionKey(sessionId), JSON.stringify(value));
+  } catch {
+    // The database remains the source of truth if storage is unavailable.
+  }
+}
+
+function removePersistedAnswerSubmission(sessionId: string): void {
+  try {
+    window.sessionStorage.removeItem(persistedSubmissionKey(sessionId));
+  } catch {
+    // Ignore private-browsing/storage policy failures.
+  }
+}
+
+function createSubmissionId(): string {
+  const randomUUID = globalThis.crypto?.randomUUID;
+  if (typeof randomUUID === 'function') return randomUUID.call(globalThis.crypto);
+  // Kept only for older WebViews. The value remains stable because it is
+  // captured in lastAnswerSubmissionRef and reused by retrySubmitAnswer.
+  return `submission-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 interface UseInterviewAnswerSubmitOptions {
@@ -125,17 +182,11 @@ export function useInterviewAnswerSubmit({
   const postStartedAtRef = useRef<number | null>(null);
   const postQuestionIdRef = useRef<string | null>(null);
   const firstTtsLoggedForPostRef = useRef(false);
-  const lastAnswerSubmissionRef = useRef<{
-    turnId: string;
-    questionIndex: number;
-    questionText: string;
-    answerText: string;
-    answerDurationMs: number;
-  } | null>(null);
+  const lastAnswerSubmissionRef = useRef<TrackedAnswerSubmission | null>(null);
   const processingRetryUsedRef = useRef<string | null>(null);
   const retrySubmitAnswerRef = useRef<() => void>(() => {});
   const armProcessingSafetyRef = useRef<() => void>(() => {});
-  const silentEncouragedMainTurnRef = useRef(new Set<string>());
+  const silentEncouragedMainTurnRef = useRef(new Map<string, number>());
 
   const clearProcessingSafetyTimer = useCallback(() => {
     if (processingSafetyTimerRef.current !== null) {
@@ -148,6 +199,25 @@ export function useInterviewAnswerSubmit({
     answerBufferRef.current = '';
     latestPartialRef.current = '';
     hasSubstantiveSpeechRef.current = false;
+  }, []);
+
+  const restorePersistedSubmission = useCallback((): PersistedAnswerSubmission | null => {
+    const persisted = readPersistedAnswerSubmission(sessionId);
+    if (!persisted) return null;
+    lastAnswerSubmissionRef.current = {
+      ...persisted,
+      answerText: '',
+      retryable: false,
+    };
+    return persisted;
+  }, [sessionId]);
+
+  const clearPersistedSubmission = useCallback(() => {
+    removePersistedAnswerSubmission(sessionId);
+  }, [sessionId]);
+
+  const clearLastAnswerSubmission = useCallback(() => {
+    lastAnswerSubmissionRef.current = null;
   }, []);
 
   const syncDraftTranscript = useCallback(() => {
@@ -243,7 +313,12 @@ export function useInterviewAnswerSubmit({
     if (!question || question.topic === 'greeting') return;
     const main = mainQuestionRef.current ?? question;
     const mainTurnId = main.questionId;
-    if (silentEncouragedMainTurnRef.current.has(mainTurnId)) {
+    // Tiered silence: keep reporting continued silence so the SERVER can climb
+    // its escalation ladder (nudge #1 → softer nudge #2 → auto-advance) instead
+    // of the AI going silent forever after a single nudge. Stop only at the
+    // client safety cap (server should have advanced to a new question by then).
+    const priorNoAnswers = silentEncouragedMainTurnRef.current.get(mainTurnId) ?? 0;
+    if (priorNoAnswers >= MAX_NO_ANSWER_PER_QUESTION) {
       armListenTimersRef.current();
       return;
     }
@@ -251,7 +326,7 @@ export function useInterviewAnswerSubmit({
     if (submittedTurnIdsRef.current.has(turnId)) return;
     if (noAnswerSentForTurnRef.current === turnId) return;
     noAnswerSentForTurnRef.current = turnId;
-    silentEncouragedMainTurnRef.current.add(mainTurnId);
+    silentEncouragedMainTurnRef.current.set(mainTurnId, priorNoAnswers + 1);
     endpointingPathRef.current = 'no_answer';
     beginProcessing();
     resetAnswerBuffers();
@@ -311,13 +386,25 @@ export function useInterviewAnswerSubmit({
           ? Math.min(120_000, Math.max(0, Date.now() - started))
           : 0;
       listenStartedAtRef.current = null;
+      const submissionId = createSubmissionId();
       lastAnswerSubmissionRef.current = {
+        submissionId,
         turnId,
+        questionId: main.questionId,
         questionIndex: state.currentQuestionIndex,
         questionText: main.questionText,
         answerText: trimmed,
         answerDurationMs,
+        retryable: true,
       };
+      persistAnswerSubmission(sessionId, {
+        submissionId,
+        turnId,
+        questionId: main.questionId,
+        questionIndex: state.currentQuestionIndex,
+        questionText: main.questionText,
+        answerDurationMs,
+      });
       processingRetryUsedRef.current = null;
       const now = Date.now();
       const finalAt = lastFinalAtRef.current;
@@ -352,6 +439,8 @@ export function useInterviewAnswerSubmit({
           body: JSON.stringify({
             session_id: sessionId,
             question_index: state.currentQuestionIndex,
+            question_id: main.questionId,
+            submission_id: submissionId,
             question_text: main.questionText,
             answer_text: trimmed,
             answer_duration_ms: answerDurationMs,
@@ -398,6 +487,13 @@ export function useInterviewAnswerSubmit({
       failProcessing();
       return;
     }
+    // Recovery restores identity only, not the candidate's answer text.  Do
+    // not generate a new submission after reload; keep waiting for the
+    // durable relay/receipt instead.
+    if (!submission.retryable) {
+      armProcessingSafety();
+      return;
+    }
     // Silent retry — no "reconnecting" toast on the first safety timeout.
     // session:processing heartbeats already re-arm the window.
     void (async () => {
@@ -408,6 +504,8 @@ export function useInterviewAnswerSubmit({
           body: JSON.stringify({
             session_id: sessionId,
             question_index: submission.questionIndex,
+            question_id: submission.questionId,
+            submission_id: submission.submissionId,
             question_text: submission.questionText,
             answer_text: submission.answerText,
             answer_duration_ms: submission.answerDurationMs,
@@ -457,6 +555,9 @@ export function useInterviewAnswerSubmit({
     failProcessing,
     armProcessingSafety,
     clearProcessingSafetyTimer,
+    restorePersistedSubmission,
+    clearPersistedSubmission,
+    clearLastAnswerSubmission,
     resetAnswerBuffers,
     syncDraftTranscript,
     refs,

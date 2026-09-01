@@ -34,11 +34,14 @@ export function JdMatchPanel({ fileId }: JdMatchPanelProps) {
   const startedRef = useRef(false);
   const matchedLocaleRef = useRef<string | null>(null);
   const localeRef = useRef(locale);
-  localeRef.current = locale;
   const [campaignTitle, setCampaignTitle] = useState<string | null>(null);
   const [hasJd, setHasJd] = useState(false);
   const [campaignId, setCampaignId] = useState<string | null>(null);
   const [contextLoading, setContextLoading] = useState(true);
+
+  useEffect(() => {
+    localeRef.current = locale;
+  }, [locale]);
 
   const bootstrap = useCallback(async () => {
     setContextLoading(true);

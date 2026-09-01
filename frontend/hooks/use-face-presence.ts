@@ -68,7 +68,10 @@ export function useFacePresence({
   const gazeSinceRef = useRef<number | null>(null);
   const lastToastAtRef = useRef<Record<string, number>>({});
   const questionIndexRef = useRef(questionIndex);
-  questionIndexRef.current = questionIndex;
+
+  useEffect(() => {
+    questionIndexRef.current = questionIndex;
+  }, [questionIndex]);
 
   useEffect(() => {
     if (!enabled || !cameraStream || !sessionId) return;

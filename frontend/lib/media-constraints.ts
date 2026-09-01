@@ -24,10 +24,13 @@ export const INTERVIEW_AUDIO_CONSTRAINTS_SOFT: MediaTrackConstraints = {
 /**
  * Minimal DSP profile if AEC itself is rejected on older hardware.
  * Never drop AGC + noise suppression for interview capture.
+ * Keep echoCancellation: true even in base profile — speaker-mic echo
+ * causes Whisper hallucinations ('Hãy subscribe cho kênh La La School').
  */
 export const INTERVIEW_AUDIO_CONSTRAINTS_BASE: MediaTrackConstraints = {
   autoGainControl: true,
   noiseSuppression: true,
+  echoCancellation: true,
 };
 
 const CONSTRAINT_ATTEMPTS: readonly MediaTrackConstraints[] = [

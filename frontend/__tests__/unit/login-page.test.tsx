@@ -9,16 +9,22 @@ vi.mock('next/navigation', () => ({
 }));
 
 // Mock auth store
-const mockLogin = vi.fn();
+const { mockLogin, mockGetAuthState } = vi.hoisted(() => ({
+  mockLogin: vi.fn(),
+  mockGetAuthState: vi.fn(),
+}));
 let mockIsLoading = false;
 
 vi.mock('@/stores/auth-store', () => ({
-  useAuthStore: () => ({
-    login: mockLogin,
-    get isLoading() {
-      return mockIsLoading;
-    },
-  }),
+  useAuthStore: Object.assign(
+    () => ({
+      login: mockLogin,
+      get isLoading() {
+        return mockIsLoading;
+      },
+    }),
+    { getState: mockGetAuthState },
+  ),
 }));
 
 import { I18nProvider } from '@/lib/i18n';
@@ -36,6 +42,9 @@ describe('LoginPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockIsLoading = false;
+    mockGetAuthState.mockReturnValue({
+      user: { email: 'user@example.com', roles: ['candidate'] },
+    });
   });
 
   afterEach(() => {
@@ -140,7 +149,7 @@ describe('LoginPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
 
     await waitFor(() => {
-      expect(mockPush).toHaveBeenCalledWith('/');
+      expect(mockPush).toHaveBeenCalledWith('/candidate');
     });
   });
 });

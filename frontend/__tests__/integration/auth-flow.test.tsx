@@ -135,7 +135,7 @@ describe('Auth Flow Integration', () => {
       fillAndSubmitLogin();
 
       await waitFor(() => {
-        expect(mockPush).toHaveBeenCalledWith('/');
+        expect(mockPush).toHaveBeenCalledWith('/candidate');
       });
 
       const state = useAuthStore.getState();

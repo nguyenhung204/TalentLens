@@ -1,8 +1,8 @@
 'use client';
 
 import {
+  useCallback,
   useEffect,
-  useEffectEvent,
   useRef,
   useState,
   type KeyboardEvent,
@@ -83,9 +83,11 @@ export function ReportPipPlayer({
   })();
 
   const ticksRef = useRef<ChapterTick[]>([]);
-  ticksRef.current = ticks;
+  useEffect(() => {
+    ticksRef.current = ticks;
+  }, [ticks]);
 
-  const seekTo = useEffectEvent((globalIdx: number, startMs: number) => {
+  const seekTo = useCallback((globalIdx: number, startMs: number) => {
     onActiveChapterChange(globalIdx);
     const list = ticksRef.current;
     activeIdxRef.current = list.findIndex((x) => x.globalIdx === globalIdx);
@@ -94,7 +96,7 @@ export function ReportPipPlayer({
     el.currentTime = Math.max(0, startMs / 1000);
     void el.play().catch(() => undefined);
     setPlaying(true);
-  });
+  }, [onActiveChapterChange]);
 
   useEffect(() => {
     onSeekReady?.(seekTo);
@@ -104,7 +106,7 @@ export function ReportPipPlayer({
     const el = videoRef.current;
     if (!el) return;
 
-    let raf = 0;
+    const raf = 0;
     let lastEmit = 0;
 
     const onMeta = () => {

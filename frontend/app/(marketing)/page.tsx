@@ -215,7 +215,7 @@ export default function HomePage() {
       {/* ── 6. Audience split ────────────────────────────────────────────── */}
       <Section>
         <Container className="mb-10">
-          <SectionLabel>Who it's for</SectionLabel>
+          <SectionLabel>Who it&apos;s for</SectionLabel>
           <h2 className="mt-4 text-[1.875rem] font-semibold tracking-tight text-foreground sm:text-[2.25rem] leading-[1.15]">
             Built for both sides of the interview
           </h2>

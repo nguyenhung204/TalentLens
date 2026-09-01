@@ -9,6 +9,7 @@ import type { StreamStatusPayload } from '@/types/ws-events';
 const INITIAL_DELAY = 1000; // 1 second
 const MAX_DELAY = 30000; // 30 seconds
 const JITTER_FACTOR = 0.3;
+const ACK_TIMEOUT_MS = 10_000;
 
 /**
  * Compute reconnection delay with exponential backoff and bounded jitter.
@@ -26,6 +27,7 @@ interface UseSocketOptions {
 
 interface UseSocketReturn {
   emit: (event: string, ...args: unknown[]) => void;
+  emitWithAck: (event: string, ...args: unknown[]) => Promise<unknown>;
   on: (event: string, handler: (...args: unknown[]) => void) => void;
   off: (event: string, handler: (...args: unknown[]) => void) => void;
 }
@@ -99,6 +101,22 @@ export function useSocket({ sessionId }: UseSocketOptions): UseSocketReturn {
     socketRef.current?.emit(event, ...args);
   }, []);
 
+  /**
+   * Lifecycle signals change Temporal state, so fire-and-forget is unsafe.
+   * A timeout is intentionally surfaced to the room UI rather than allowing it
+   * to enter the interview while the server may never have received the event.
+   */
+  const emitWithAck = useCallback(
+    async (event: string, ...args: unknown[]): Promise<unknown> => {
+      const socket = socketRef.current;
+      if (!socket) {
+        throw new Error('Interview connection is not ready');
+      }
+      return socket.timeout(ACK_TIMEOUT_MS).emitWithAck(event, ...args);
+    },
+    [],
+  );
+
   const on = useCallback((event: string, handler: (...args: unknown[]) => void) => {
     socketRef.current?.on(event, handler);
   }, []);
@@ -109,5 +127,8 @@ export function useSocket({ sessionId }: UseSocketOptions): UseSocketReturn {
 
   // Stable identity — a fresh object each render rebinds interview session
   // listeners and was clearing Dual-Timer commit timers mid-grace (AI "freeze").
-  return useMemo(() => ({ emit, on, off }), [emit, on, off]);
+  return useMemo(
+    () => ({ emit, emitWithAck, on, off }),
+    [emit, emitWithAck, on, off],
+  );
 }
