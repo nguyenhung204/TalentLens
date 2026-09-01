@@ -230,7 +230,7 @@ class TestAIServiceServicer:
                     yield None
 
         class DummyAssembler:
-            def begin_assembly(self, session_id, question_id, user_id):
+            def begin_assembly(self, session_id, question_id, user_id, language=None):
                 return type(
                     "S",
                     (),
@@ -259,10 +259,10 @@ class TestAIServiceServicer:
         assert len(results) == 1
         assert results[0].HasField("flow_control")
 
-    def test_stream_audio_uses_stable_numeric_question_id_not_sequence_prefix(
+    def test_stream_audio_uses_stable_greeting_question_id_not_sequence_prefix(
         self, registry, context
     ):
-        """Generated assembly question_id no longer uses q-{sequence_number}."""
+        """First metadata-free turn uses the stable greeting question id."""
 
         class DummyTranscription:
             def process_stream(self, chunks, _ctx, **_kwargs):
@@ -275,7 +275,7 @@ class TestAIServiceServicer:
             def __init__(self):
                 self.started_ids = []
 
-            def begin_assembly(self, session_id, question_id, user_id):
+            def begin_assembly(self, session_id, question_id, user_id, language=None):
                 self.started_ids.append(question_id)
                 return type(
                     "S",
@@ -316,8 +316,7 @@ class TestAIServiceServicer:
         assembly = [r for r in results if r.HasField("assembly")]
         assert len(assembly) == 1
         assert assembler.started_ids
-        assert not assembler.started_ids[0].startswith("q-")
-        assert assembler.started_ids[0].isdigit()
+        assert assembler.started_ids[0] == "greeting"
 
     def test_stream_audio_idempotent_lock_blocks_duplicate_finalize_same_turn(
         self, registry
@@ -345,7 +344,7 @@ class TestAIServiceServicer:
             def __init__(self):
                 self.finish_calls = 0
 
-            def begin_assembly(self, session_id, question_id, user_id):
+            def begin_assembly(self, session_id, question_id, user_id, language=None):
                 return type(
                     "S",
                     (),

@@ -56,7 +56,7 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
         config: StreamConfig | None = None,
         loader: WhisperModelLoader | None = None,
     ) -> None:
-        self._config = config or StreamConfig.from_env()
+        self._config = config or StreamConfig.from_db()
         self._energy = SpeechEnergyAnalyzer(self._config)
         resolved_device, resolved_compute = resolve_device_and_compute_type(
             device=device,
@@ -144,6 +144,13 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
 
     def create_stream_engine(self) -> WhisperTranscriptionEngine:
         engine = copy.copy(self)
+        # Pick up Admin Settings for every new interview stream. The loaded
+        # Whisper model remains shared, while in-flight streams keep their
+        # original immutable config and are never altered mid-answer.
+        engine._config = StreamConfig.from_db()
+        engine._energy = SpeechEnergyAnalyzer(engine._config)
+        engine._sample_rate = engine._config.sample_rate
+        engine._bytes_per_sample = engine._config.bytes_per_sample
         engine._audio_buffer = bytearray()
         engine._format = None
         engine._decoder = None

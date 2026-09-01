@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from audio.transcription.config import (
     MAX_SPEECH_PAD_MS,
     build_initial_prompt,
-    extract_jd_hotwords,
     normalize_hotwords,
 )
 from audio.transcription.hypothesis import is_degenerate_hypothesis
@@ -98,17 +97,6 @@ def test_build_initial_prompt_static_plus_hotwords() -> None:
 
 def test_speech_pad_cap_constant() -> None:
     assert MAX_SPEECH_PAD_MS == 600
-
-
-def test_extract_jd_hotwords_caps_at_limit() -> None:
-    jd = (
-        "We need Docker Kubernetes React Node.js CQRS GraphQL AWS Python "
-        "TypeScript Redis Kafka gRPC Terraform Linux Microservices Django "
-        "FastAPI Angular Vue experience"
-    )
-    words = extract_jd_hotwords(jd)
-    assert len(words) <= 18
-    assert "Docker" in words
 
 
 def test_normalize_hotwords_dedupes() -> None:

@@ -57,44 +57,6 @@ MAX_STT_HOTWORDS = 18
 ROLE_ARCHITECTURE_HOTWORDS: tuple[str, ...] = ()
 ROLE_ARCHITECTURE_HOTWORDS_VI: tuple[str, ...] = ()
 
-# Prefer well-known tech tokens when extracting from JD / competencies.
-_TECH_HOTWORD_CANDIDATES = (
-    "Docker",
-    "Kubernetes",
-    "K8s",
-    "React",
-    "ReactJS",
-    "Nodejs",
-    "Node.js",
-    "TypeScript",
-    "JavaScript",
-    "Python",
-    "Java",
-    "Go",
-    "Golang",
-    "CQRS",
-    "GraphQL",
-    "PostgreSQL",
-    "MongoDB",
-    "Redis",
-    "AWS",
-    "Azure",
-    "GCP",
-    "Kafka",
-    "gRPC",
-    "Spring",
-    "Django",
-    "FastAPI",
-    "Next.js",
-    "Vue",
-    "Angular",
-    "CI/CD",
-    "Terraform",
-    "Linux",
-    "Microservices",
-)
-
-
 def _env_bool(name: str, default: str = "false") -> bool:
     return os.environ.get(name, default).strip().lower() in ("1", "true", "yes")
 
@@ -136,39 +98,6 @@ def normalize_hotwords(hotwords: Sequence[str] | None, *, limit: int = MAX_STT_H
         if len(result) >= limit:
             break
     return result
-
-
-def extract_jd_hotwords(
-    *sources: str | Sequence[str] | None,
-    limit: int = MAX_STT_HOTWORDS,
-) -> list[str]:
-    """Pick up to `limit` tech hotwords from JD text / competency lists."""
-    blob_parts: list[str] = []
-    for source in sources:
-        if source is None:
-            continue
-        if isinstance(source, str):
-            blob_parts.append(source)
-        else:
-            blob_parts.extend(str(item) for item in source if item)
-    blob = " ".join(blob_parts)
-    if not blob.strip():
-        return []
-
-    found: list[str] = []
-    seen: set[str] = set()
-    for candidate in _TECH_HOTWORD_CANDIDATES:
-        pattern = re.compile(rf"(?<![A-Za-z0-9]){re.escape(candidate)}(?![A-Za-z0-9])", re.I)
-        if pattern.search(blob):
-            key = candidate.casefold()
-            if key in seen:
-                continue
-            seen.add(key)
-            # Canonical spelling from the catalog (not JD casing noise).
-            found.append(candidate.replace("Node.js", "Nodejs").replace("ReactJS", "React"))
-            if len(found) >= limit:
-                return found
-    return found
 
 
 def build_initial_prompt(
@@ -268,14 +197,16 @@ class StreamConfig:
         return cls(
             vad_filter=_env_bool("STT_VAD_FILTER", "true"),
             vad_parameters=vad_params,
-            cpu_partial_interval_seconds=_env_float("STT_CPU_PARTIAL_INTERVAL", "1.0"),
-            partial_interval_seconds=_env_float("STT_PARTIAL_INTERVAL", "0.9"),
-            partial_window_seconds=_env_float("STT_PARTIAL_WINDOW_SECONDS", "6.0"),
+            cpu_partial_interval_seconds=cfg.getfloat(
+                "stt.cpu_partial_interval_seconds", 0.0
+            ),
+            partial_interval_seconds=cfg.getfloat("stt.partial_interval_seconds", 2.0),
+            partial_window_seconds=cfg.getfloat("stt.partial_window_seconds", 6.0),
             max_utterance_seconds=_env_float("STT_MAX_UTTERANCE_SECONDS", "16"),
             trailing_silence_seconds=_env_float("STT_TRAILING_SILENCE_SECONDS", "0.9"),
-            min_transcribe_seconds=_env_float("STT_MIN_TRANSCRIBE_SECONDS", "0.8"),
+            min_transcribe_seconds=cfg.getfloat("stt.min_transcribe_seconds", 1.0),
             speech_rms=_env_float("STT_SPEECH_RMS", "350"),
-            silence_rms=_env_float("STT_SILENCE_RMS", "500"),
+            silence_rms=cfg.getfloat("stt.silence_rms", 500.0),
             infer_min_rms=_env_float("STT_INFER_MIN_RMS", "1000"),
             infer_min_vad_prob=_env_float("STT_INFER_MIN_VAD_PROB", "0.75"),
             weak_signal_rms_max=_env_float("STT_WEAK_SIGNAL_RMS_MAX", "1800"),
@@ -299,4 +230,50 @@ class StreamConfig:
             beam_size=_env_int("STT_BEAM_SIZE", "2"),
             partial_beam_size=_env_int("STT_PARTIAL_BEAM_SIZE", "1"),
             force_language=_env_bool("STT_FORCE_LANGUAGE", "true"),
+        )
+
+    @classmethod
+    def from_db(cls) -> "StreamConfig":
+        """Build StreamConfig from platform_settings (DB-backed cfg).
+
+        Reads from config_loader.cfg which is populated from api-gateway
+        /internal/settings. Falls back to from_env() if cfg is not yet loaded.
+        This is called once at service startup; STT config is NOT hot-reloaded
+        mid-stream (would break active audio sessions).
+        """
+        from config_loader import cfg  # local import to avoid circular at module load
+
+        vad_params = _clamp_vad_parameters(dict(_DEFAULT_VAD_PARAMETERS))
+        return cls(
+            vad_filter=True,  # VAD is always on
+            vad_parameters=vad_params,
+            cpu_partial_interval_seconds=_env_float("STT_CPU_PARTIAL_INTERVAL", "1.0"),
+            partial_interval_seconds=_env_float("STT_PARTIAL_INTERVAL", "0.9"),
+            partial_window_seconds=_env_float("STT_PARTIAL_WINDOW_SECONDS", "6.0"),
+            max_utterance_seconds=cfg.getfloat("stt.max_utterance_seconds", 16.0),
+            trailing_silence_seconds=cfg.getfloat("stt.trailing_silence_seconds", 0.9),
+            min_transcribe_seconds=_env_float("STT_MIN_TRANSCRIBE_SECONDS", "0.8"),
+            speech_rms=cfg.getfloat("stt.speech_rms", 350.0),
+            silence_rms=_env_float("STT_SILENCE_RMS", "500"),
+            infer_min_rms=cfg.getfloat("stt.infer_min_rms", 1000.0),
+            infer_min_vad_prob=cfg.getfloat("stt.infer_min_vad_prob", 0.75),
+            weak_signal_rms_max=cfg.getfloat("stt.weak_signal_rms_max", 1800.0),
+            weak_signal_min_vad_prob=cfg.getfloat(
+                "stt.weak_signal_min_vad_prob", 0.90
+            ),
+            noise_spike_rms=cfg.getfloat("stt.noise_spike_rms", 2000.0),
+            noise_spike_max_sec=cfg.getfloat("stt.noise_spike_max_seconds", 1.2),
+            noise_spike_min_vad_prob=cfg.getfloat(
+                "stt.noise_spike_min_vad_prob", 0.85
+            ),
+            no_speech_threshold=cfg.getfloat("stt.no_speech_threshold", 0.72),
+            entropy_threshold=cfg.getfloat("stt.entropy_threshold", 2.2),
+            compression_ratio_threshold=cfg.getfloat(
+                "stt.compression_ratio_threshold", 1.9
+            ),
+            logprob_threshold=cfg.getfloat("stt.logprob_threshold", -1.0),
+            segment_no_speech_reject=cfg.getfloat("stt.segment_no_speech_reject", 0.85),
+            beam_size=cfg.getint("stt.beam_size", 2),
+            partial_beam_size=cfg.getint("stt.partial_beam_size", 1),
+            force_language=cfg.getbool("stt.force_language", True),
         )

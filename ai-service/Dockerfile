@@ -5,7 +5,7 @@
 #                  run on nvidia/cuda runtime (G3).
 # INCLUDE_CUDA=0 → CPU-only pywhispercpp on python:3.11-slim.
 
-ARG INCLUDE_CUDA=1
+ARG INCLUDE_CUDA=0
 ARG CUDA_VERSION=12.4.1
 
 # ── CPU binding (PyPI wheel) ──────────────────────────────────────────────────
@@ -71,7 +71,7 @@ PY
 FROM whisper-cpu-build AS whisper-binding-0
 FROM whisper-cuda-build AS whisper-binding-1
 
-ARG INCLUDE_CUDA=1
+ARG INCLUDE_CUDA=0
 FROM whisper-binding-${INCLUDE_CUDA} AS whisper-binding
 
 # ── App dependencies + bake MiniLM ONNX / ggml-base / Silero ──────────────────
@@ -169,7 +169,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 FROM runtime-gpu AS runtime-selected-1
 FROM runtime-cpu AS runtime-selected-0
 
-ARG INCLUDE_CUDA=1
+ARG INCLUDE_CUDA=0
 FROM runtime-selected-${INCLUDE_CUDA} AS runtime
 
 WORKDIR /app

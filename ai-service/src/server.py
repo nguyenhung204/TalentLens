@@ -347,6 +347,13 @@ def serve(port: int = 50051, max_workers: int = 10) -> None:
     # Initialize OpenTelemetry tracing
     init_tracing()
 
+    # The API gateway starts after ai-service, so load the persisted admin
+    # settings directly from PostgreSQL before constructing TTS/STT engines.
+    # The background API poller continues to provide hot updates afterwards.
+    from config_loader import cfg
+
+    cfg.refresh_from_db_once()
+
     # Create server with service registry
     server, registry = create_server(port=port, max_workers=max_workers)
 

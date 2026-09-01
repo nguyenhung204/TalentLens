@@ -293,6 +293,14 @@ def load_pywhisper_model(
     n_threads: int | None = None,
 ) -> Any:
     """Construct ``pywhispercpp.Model`` for the given GGML weights path."""
+    import os
+
+    # When running CPU-only, prevent pywhispercpp (compiled with CUDA support)
+    # from trying to dlopen libcuda.so / libcublas.so at init time.
+    if device != "cuda":
+        os.environ.setdefault("CUDA_VISIBLE_DEVICES", "-1")
+        os.environ.setdefault("GGML_CUDA_NO_PINNED", "1")
+
     from pywhispercpp.model import Model  # type: ignore[import-untyped]
 
     kwargs: dict[str, Any] = {

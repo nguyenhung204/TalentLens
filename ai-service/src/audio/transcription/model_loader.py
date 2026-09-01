@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -78,7 +79,12 @@ class WhisperModelLoader:
         model_name: str,
         device: str,
         compute_type: str,
+        infer_lock: threading.Lock | None = None,
     ) -> None:
+        # Optional dedicated inference lock. Offline/rich-media callers pass their
+        # own lock so a slow CPU pass never blocks the realtime GPU stream engines
+        # (which share the module-wide default lock in WhisperCppBackend).
+        self.infer_lock = infer_lock
         if model_name.endswith(".en"):
             model_name = model_name[: -len(".en")]
         if device == "cpu" and model_name in _CPU_HEAVY_ALIASES:
@@ -139,8 +145,10 @@ class WhisperModelLoader:
                     default_model_dir(),
                 )
                 return
-            if self.device != "cuda" or not is_cuda_runtime_error(exc):
+            if not is_cuda_runtime_error(exc):
+                # Unknown error — not missing model, not CUDA — give up.
                 return
+            # CUDA runtime error (libcuda.so / GPU init) — retry with CPU.
             try:
                 self._downgrade_to_cpu()
                 self.model = self.instantiate(self.model_name)
@@ -172,7 +180,11 @@ class WhisperModelLoader:
             device=self.device,
             n_threads=int(n_threads) if n_threads else None,
         )
-        return WhisperCppBackend(raw, device=self.device)
+        return WhisperCppBackend(
+            raw,
+            device=self.device,
+            infer_lock=self.infer_lock,
+        )
 
     def _downgrade_to_cpu(self) -> None:
         self.device = "cpu"

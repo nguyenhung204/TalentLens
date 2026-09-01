@@ -46,8 +46,12 @@ def cuda_is_available() -> bool:
 
 
 def is_missing_model_error(exc: BaseException) -> bool:
-    """True when GGML weights are missing on disk."""
+    """True when GGML weights are missing on disk (not a CUDA/library error)."""
     msg = str(exc).lower()
+    # Exclude shared-library load failures — those are CUDA/driver errors,
+    # not missing model files.
+    if "libcuda" in msg or "libcublas" in msg or "shared object" in msg:
+        return False
     needles = (
         "no such file",
         "not found",
@@ -80,6 +84,9 @@ def is_cuda_runtime_error(exc: BaseException) -> bool:
         "cudnn_status",
         "ggml-cuda",
         "failed to initialize cuda",
+        "shared object",   # libcuda.so / libcublas.so load failures
+        "libcuda",
+        "libcublas",
     )
     return any(n in msg for n in needles)
 
