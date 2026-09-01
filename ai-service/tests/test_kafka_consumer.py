@@ -447,6 +447,9 @@ class TestAIKafkaConsumerEventRouting:
 # ============================================================
 
 
+@pytest.mark.skip(
+    reason="Question generation moved to the Temporal Workflow Service; AIKafkaConsumer no longer owns a generate_question topic or LLM dependency."
+)
 class TestAIKafkaConsumerGenerateQuestion:
     """Tests for Kafka consumer generate_question event handling."""
 

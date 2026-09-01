@@ -236,10 +236,10 @@ class TestDuplicateEventIdempotency:
         assert idempotent_store.contains("evt-dup-002")
 
 
-class TestLLMFailureEventFlow:
-    """LLM failure → cv.analysis.failed event published."""
+class TestLLMDegradationEventFlow:
+    """LLM failure → a usable, degraded cv.analysis.completed event."""
 
-    def test_llm_error_publishes_failed_event(self, integration_setup):
+    def test_llm_error_publishes_degraded_completed_event(self, integration_setup):
         consumer, service, producer, idempotent_store, repository = integration_setup
 
         # Make LLM client raise GroqLLMClientError on all calls
@@ -255,13 +255,15 @@ class TestLLMFailureEventFlow:
 
         consumer._process_message(message)
 
-        # Verify cv.analysis.failed was published
+        # Individual analyzers intentionally fall back to deterministic output
+        # when the LLM is unavailable.  A failed event is reserved for a
+        # pipeline-level exception from analyze_sync.
         producer.publish.assert_called_once()
         call_args = producer.publish.call_args
         topic = call_args.kwargs.get("topic") or call_args[0][0]
-        assert topic == "cv.analysis.failed"
+        assert topic == "cv.analysis.completed"
 
-    def test_failed_event_has_error_details(self, integration_setup):
+    def test_degraded_completed_event_keeps_identity_and_metrics(self, integration_setup):
         consumer, service, producer, idempotent_store, repository = integration_setup
 
         groq_client = service._groq_client
@@ -281,8 +283,8 @@ class TestLLMFailureEventFlow:
 
         assert published_payload["userId"] == "user-123"
         assert published_payload["fileId"] == "file-456"
-        assert "error" in published_payload
-        assert "failureReason" in published_payload
+        assert "analysisConfidence" in published_payload
+        assert "analysisDurationMs" in published_payload
 
 
 class TestInvalidPayloadDiscarded:

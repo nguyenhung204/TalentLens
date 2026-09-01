@@ -436,5 +436,8 @@ class TestEvaluationOutputStructureCompleteness:
         assert 0.0 <= result.score <= 10.0
         # Verify clamping behavior
         expected = max(0.0, min(10.0, score))
-        assert abs(result.score - expected) < 1e-9
+        # EvaluationResponse.score is a protobuf ``float`` (IEEE-754 binary32),
+        # so the wire representation cannot retain an arbitrary Python float to
+        # 1e-9 precision (for example, 0.42 becomes 0.4199999868...).
+        assert result.score == pytest.approx(expected, abs=1e-6)
 

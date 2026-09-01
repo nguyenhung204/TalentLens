@@ -10,7 +10,7 @@ indicating LLM-powered analysis is temporarily unavailable.
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -93,6 +93,18 @@ def _make_service_with_failing_llm() -> CVAnalysisService:
     return CVAnalysisService(groq_client, analysis_repository, config)
 
 
+def _analyze_with_llm_unavailable(
+    service: CVAnalysisService,
+    structured_data: dict[str, list[str]],
+) -> AnalysisResult:
+    """Exercise the LLM fallback with no external database dependency."""
+    return service._analyze_sync_v1(
+        user_id="test-user",
+        file_id="test-file",
+        structured_data=structured_data,
+    )
+
+
 # --- Property 30 Tests ---
 
 
@@ -108,7 +120,9 @@ class TestPropertyGracefulDegradationWithoutLLM:
     """
 
     @given(structured_data=structured_data_strategy())
-    @settings(max_examples=100)
+    # This validates recovery semantics across the complete V1 analysis path;
+    # latency is covered separately and is not a Hypothesis correctness oracle.
+    @settings(max_examples=100, deadline=None)
     def test_returns_valid_completeness_report_when_llm_unavailable(
         self,
         structured_data: dict[str, list[str]],
@@ -116,11 +130,7 @@ class TestPropertyGracefulDegradationWithoutLLM:
         """Rule-based CV completeness report is valid when LLM is unavailable."""
         service = _make_service_with_failing_llm()
 
-        result = service._analyze_sync_v1(
-            user_id="test-user",
-            file_id="test-file",
-            structured_data=structured_data,
-        )
+        result = _analyze_with_llm_unavailable(service, structured_data)
 
         # Result is a valid AnalysisResult
         assert isinstance(result, AnalysisResult)
@@ -151,7 +161,7 @@ class TestPropertyGracefulDegradationWithoutLLM:
             assert len(report.missing_sections) > 0
 
     @given(structured_data=structured_data_with_experience())
-    @settings(max_examples=100)
+    @settings(max_examples=100, deadline=None)
     def test_returns_valid_quantifiable_coverage_when_llm_unavailable(
         self,
         structured_data: dict[str, list[str]],
@@ -159,11 +169,7 @@ class TestPropertyGracefulDegradationWithoutLLM:
         """Rule-based quantifiable coverage ratio is computed when LLM is unavailable."""
         service = _make_service_with_failing_llm()
 
-        result = service._analyze_sync_v1(
-            user_id="test-user",
-            file_id="test-file",
-            structured_data=structured_data,
-        )
+        result = _analyze_with_llm_unavailable(service, structured_data)
 
         # Quantifiable achievement result is valid
         qa = result.quantifiable_achievement
@@ -179,7 +185,7 @@ class TestPropertyGracefulDegradationWithoutLLM:
             assert qa.quantifiable_coverage_ratio == expected_ratio
 
     @given(structured_data=structured_data_strategy())
-    @settings(max_examples=100)
+    @settings(max_examples=100, deadline=None)
     def test_includes_llm_unavailable_notification(
         self,
         structured_data: dict[str, list[str]],
@@ -187,11 +193,7 @@ class TestPropertyGracefulDegradationWithoutLLM:
         """Result includes a notification that LLM analysis is temporarily unavailable."""
         service = _make_service_with_failing_llm()
 
-        result = service._analyze_sync_v1(
-            user_id="test-user",
-            file_id="test-file",
-            structured_data=structured_data,
-        )
+        result = _analyze_with_llm_unavailable(service, structured_data)
 
         # Check that the hr_briefing surfaces an LLM unavailability notification
         briefing = result.hr_briefing
@@ -209,7 +211,7 @@ class TestPropertyGracefulDegradationWithoutLLM:
         )
 
     @given(structured_data=structured_data_strategy())
-    @settings(max_examples=100)
+    @settings(max_examples=100, deadline=None)
     def test_result_has_valid_structure_when_llm_unavailable(
         self,
         structured_data: dict[str, list[str]],
@@ -217,11 +219,7 @@ class TestPropertyGracefulDegradationWithoutLLM:
         """The returned AnalysisResult has all required fields populated."""
         service = _make_service_with_failing_llm()
 
-        result = service._analyze_sync_v1(
-            user_id="test-user",
-            file_id="test-file",
-            structured_data=structured_data,
-        )
+        result = _analyze_with_llm_unavailable(service, structured_data)
 
         # Verify AnalysisResult has all required top-level fields
         assert result.user_id == "test-user"
@@ -240,7 +238,7 @@ class TestPropertyGracefulDegradationWithoutLLM:
         assert result.analysis_duration_ms >= 0
 
     @given(structured_data=structured_data_strategy())
-    @settings(max_examples=100)
+    @settings(max_examples=100, deadline=None)
     def test_failure_reason_set_to_connection_refused(
         self,
         structured_data: dict[str, list[str]],
@@ -248,10 +246,6 @@ class TestPropertyGracefulDegradationWithoutLLM:
         """Service records the failure reason as llm_connection_refused."""
         service = _make_service_with_failing_llm()
 
-        service._analyze_sync_v1(
-            user_id="test-user",
-            file_id="test-file",
-            structured_data=structured_data,
-        )
+        _analyze_with_llm_unavailable(service, structured_data)
 
         assert service.last_failure_reason == "llm_connection_refused"

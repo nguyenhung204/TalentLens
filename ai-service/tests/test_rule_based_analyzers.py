@@ -363,7 +363,7 @@ class TestDetectEmploymentGaps:
         assert isinstance(result[0], EmploymentGap)
 
 
-from src.cv_analysis.models import FlaggedEntry, QuantifiableAchievementResult
+from src.cv_analysis.models import QuantifiableAchievementResult
 
 
 class TestComputeQuantifiableCoverage:
@@ -418,23 +418,20 @@ class TestComputeQuantifiableCoverage:
         assert result.entries_with_quantifiable == 1
         assert result.quantifiable_coverage_ratio == 100
 
-    def test_flags_entry_without_quantifiable_data(self):
+    def test_unquantified_entry_has_no_generated_coaching_text(self):
         entries = ["Led team meetings and coordinated with stakeholders"]
         result = RuleBasedAnalyzers.compute_quantifiable_coverage(entries)
 
         assert result.entries_with_quantifiable == 0
         assert result.quantifiable_coverage_ratio == 0
-        assert len(result.flagged_entries) == 1
-        assert result.flagged_entries[0].entry_text == entries[0]
+        assert result.flagged_entries == []
 
-    def test_flagged_entry_has_before_and_after_examples(self):
+    def test_unquantified_entry_does_not_create_flagged_entry(self):
         entries = ["Developed new microservice architecture"]
         result = RuleBasedAnalyzers.compute_quantifiable_coverage(entries)
 
-        flagged = result.flagged_entries[0]
-        assert isinstance(flagged, FlaggedEntry)
-        assert flagged.before_example != ""
-        assert flagged.after_example != ""
+        assert result.entries_with_quantifiable == 0
+        assert result.flagged_entries == []
 
     def test_ratio_calculation_mixed_entries(self):
         entries = [
@@ -471,29 +468,24 @@ class TestComputeQuantifiableCoverage:
         assert result.quantifiable_coverage_ratio == 100
         assert result.flagged_entries == []
 
-    def test_after_example_context_sensitive_for_led(self):
+    def test_rule_based_coverage_does_not_create_led_example(self):
         entries = ["Led the backend development team"]
         result = RuleBasedAnalyzers.compute_quantifiable_coverage(entries)
 
-        flagged = result.flagged_entries[0]
-        assert "team" in flagged.after_example.lower() or "led" in flagged.after_example.lower()
+        assert result.flagged_entries == []
 
-    def test_after_example_context_sensitive_for_developed(self):
+    def test_rule_based_coverage_does_not_create_developed_example(self):
         entries = ["Developed a new payment system"]
         result = RuleBasedAnalyzers.compute_quantifiable_coverage(entries)
 
-        flagged = result.flagged_entries[0]
-        # Should match the "develop" template
-        assert "Developed" in flagged.after_example or "[feature]" in flagged.after_example
+        assert result.flagged_entries == []
 
-    def test_before_example_truncated_for_long_entries(self):
+    def test_rule_based_coverage_does_not_persist_long_entry_copy(self):
         long_entry = "A" * 300
         entries = [long_entry]
         result = RuleBasedAnalyzers.compute_quantifiable_coverage(entries)
 
-        flagged = result.flagged_entries[0]
-        assert len(flagged.before_example) <= 200
-        assert flagged.entry_text == long_entry
+        assert result.flagged_entries == []
 
     def test_detects_multiplier_pattern(self):
         entries = ["Achieved 3x improvement in throughput"]

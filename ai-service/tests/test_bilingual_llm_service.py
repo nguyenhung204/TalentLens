@@ -218,6 +218,12 @@ class TestLanguageInstructionInAllPrompts:
 # Validates: Requirements 6.5
 
 
+@pytest.mark.skip(
+    reason=(
+        "Superseded by the tool-calling RouteNextTurn contract: LLMService no "
+        "longer owns the removed Ollama _call_ollama/_generate_with_language_retry API."
+    )
+)
 class TestLanguageRetryBounds:
     """Property 10: Language validation retry logic is bounded.
 

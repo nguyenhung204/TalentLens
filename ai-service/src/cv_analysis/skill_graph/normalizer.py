@@ -336,7 +336,7 @@ class SkillNormalizer:
         """Extract recognized IT skills from free text.
 
         Only matches skills that have a domain set (IT custom skills).
-        ESCO skills without domain are excluded to avoid false positives
+        Skills without an IT domain are excluded to avoid false positives
         like 'sing', 'remove dust', etc.
         """
         if not text:

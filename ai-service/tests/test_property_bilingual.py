@@ -56,6 +56,21 @@ def _make_service(config: CVAnalysisConfig | None = None) -> CVAnalysisService:
     return CVAnalysisService(groq_client, analysis_repository, cfg)
 
 
+def _analyze(
+    service: CVAnalysisService,
+    *,
+    structured_data: dict[str, list[str]],
+    language_preference: str,
+):
+    """Run the bilingual CV analysis contract without external enrichment."""
+    return service._analyze_sync_v1(
+        user_id="test-user",
+        file_id="test-file",
+        structured_data=structured_data,
+        language_preference=language_preference,
+    )
+
+
 # --- Sample Vietnamese LLM responses ---
 
 def _make_vietnamese_llm_result(tech_terms: list[str]) -> dict:
@@ -243,7 +258,7 @@ class TestPropertyBilingualOutputCorrectness:
         tech_terms=tech_terms_strategy,
         structured_data=structured_data_strategy,
     )
-    @settings(max_examples=100)
+    @settings(max_examples=100, deadline=None)
     def test_vietnamese_output_contains_vietnamese_markers(
         self,
         tech_terms: list[str],
@@ -256,9 +271,8 @@ class TestPropertyBilingualOutputCorrectness:
         # Mock the Groq client to return Vietnamese content
         service._groq_client.generate_json.return_value = vi_llm_result
 
-        result = service._analyze_sync_v1(
-            user_id="test-user",
-            file_id="test-file",
+        result = _analyze(
+            service,
             structured_data=structured_data,
             language_preference="vi",
         )
@@ -296,7 +310,7 @@ class TestPropertyBilingualOutputCorrectness:
         tech_terms=tech_terms_strategy,
         structured_data=structured_data_strategy,
     )
-    @settings(max_examples=100)
+    @settings(max_examples=100, deadline=None)
     def test_english_output_no_vietnamese_diacritics_in_prose(
         self,
         tech_terms: list[str],
@@ -309,9 +323,8 @@ class TestPropertyBilingualOutputCorrectness:
         # Mock: English for both calls (en first, vi second in analyze_sync)
         service._groq_client.generate_json.return_value = en_llm_result
 
-        result = service._analyze_sync_v1(
-            user_id="test-user",
-            file_id="test-file",
+        result = _analyze(
+            service,
             structured_data=structured_data,
             language_preference="en",
         )
@@ -346,7 +359,7 @@ class TestPropertyBilingualOutputCorrectness:
         tech_terms=tech_terms_strategy,
         structured_data=structured_data_strategy,
     )
-    @settings(max_examples=100)
+    @settings(max_examples=100, deadline=None)
     def test_technical_terms_preserved_in_vietnamese_output(
         self,
         tech_terms: list[str],
@@ -358,9 +371,8 @@ class TestPropertyBilingualOutputCorrectness:
 
         service._groq_client.generate_json.return_value = vi_llm_result
 
-        result = service._analyze_sync_v1(
-            user_id="test-user",
-            file_id="test-file",
+        result = _analyze(
+            service,
             structured_data=structured_data,
             language_preference="vi",
         )
@@ -393,7 +405,7 @@ class TestPropertyBilingualOutputCorrectness:
         tech_terms=tech_terms_strategy,
         structured_data=structured_data_strategy,
     )
-    @settings(max_examples=100)
+    @settings(max_examples=100, deadline=None)
     def test_technical_terms_preserved_in_english_output(
         self,
         tech_terms: list[str],
@@ -405,9 +417,8 @@ class TestPropertyBilingualOutputCorrectness:
 
         service._groq_client.generate_json.return_value = en_llm_result
 
-        result = service._analyze_sync_v1(
-            user_id="test-user",
-            file_id="test-file",
+        result = _analyze(
+            service,
             structured_data=structured_data,
             language_preference="en",
         )

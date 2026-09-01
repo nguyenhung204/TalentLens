@@ -181,10 +181,6 @@ class CVAnalysisService:
         role, level = self._context_matcher.detect_role_and_level(structured_data)
         role_focus = self._context_matcher.get_role_focus(role)
 
-        # Lookup ESCO job context for target role
-        from .job_context import find_job_context
-        job_context = find_job_context(role, skills)
-
         # Agent 2: Technical review (single language based on preference)
         # Pass evidenced skills to prevent LLM from contradicting rule-based analysis
         evidenced_skill_names = [a.skill_name for a in skills_analysis.well_evidenced]
@@ -192,7 +188,6 @@ class CVAnalysisService:
             extracted_text, structured_data,
             language=language_preference,
             role=role, level=level, role_focus=role_focus,
-            job_context=job_context,
             evidenced_skills=evidenced_skill_names,
         )
 

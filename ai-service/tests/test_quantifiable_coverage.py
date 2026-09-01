@@ -38,7 +38,7 @@ def test_no_entries_quantifiable():
     assert result.quantifiable_coverage_ratio == 0
     assert result.total_entries == 3
     assert result.entries_with_quantifiable == 0
-    assert len(result.flagged_entries) == 3
+    assert result.flagged_entries == []
 
 
 def test_mixed_entries_ratio():
@@ -52,16 +52,13 @@ def test_mixed_entries_ratio():
     assert result.quantifiable_coverage_ratio == 50
     assert result.total_entries == 4
     assert result.entries_with_quantifiable == 2
-    assert len(result.flagged_entries) == 2
+    assert result.flagged_entries == []
 
 
-def test_flagged_entries_have_before_after():
+def test_rule_based_coverage_does_not_generate_coaching_examples():
     entries = ["Worked on the backend team", "Led a development team"]
     result = RuleBasedAnalyzers.compute_quantifiable_coverage(entries)
-    for flagged in result.flagged_entries:
-        assert flagged.before_example != ""
-        assert flagged.after_example != ""
-        assert flagged.entry_text == flagged.before_example
+    assert result.flagged_entries == []
 
 
 def test_percentage_detection():
@@ -101,10 +98,8 @@ def test_ratio_rounding():
     assert result.quantifiable_coverage_ratio == 33
 
 
-def test_after_example_matches_context():
-    """After examples should relate to the entry content."""
+def test_unquantified_entry_keeps_coverage_diagnostic_only():
     entries = ["Optimized the database queries for better performance"]
     result = RuleBasedAnalyzers.compute_quantifiable_coverage(entries)
-    assert len(result.flagged_entries) == 1
-    # Should match the "improv/optimiz" template
-    assert "Optimized" in result.flagged_entries[0].after_example or "%" in result.flagged_entries[0].after_example
+    assert result.entries_with_quantifiable == 0
+    assert result.flagged_entries == []

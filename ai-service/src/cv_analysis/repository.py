@@ -26,6 +26,15 @@ class AnalysisRepository:
 
     def _init_pg(self) -> None:
         """Initialize PostgreSQL connection if DATABASE_URL is available."""
+        if os.environ.get("ANALYSIS_REPOSITORY_PERSIST", "true").lower() in {
+            "0",
+            "false",
+            "no",
+            "off",
+        }:
+            logger.debug("AnalysisRepository PostgreSQL persistence is disabled")
+            return
+
         db_url = os.environ.get("DATABASE_URL")
         if not db_url:
             # Build from individual vars (same as API Gateway)
@@ -38,7 +47,9 @@ class AnalysisRepository:
 
         try:
             import psycopg2
-            self._pg_pool = psycopg2.connect(db_url)
+            # Never let an optional persistence integration hold up service
+            # startup indefinitely when PostgreSQL is temporarily unavailable.
+            self._pg_pool = psycopg2.connect(db_url, connect_timeout=5)
             self._pg_pool.autocommit = True
             logger.info("AnalysisRepository connected to PostgreSQL")
         except ImportError:

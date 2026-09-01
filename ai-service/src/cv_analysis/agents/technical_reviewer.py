@@ -31,7 +31,6 @@ class TechnicalReviewer:
         role: str,
         level: str,
         role_focus: str,
-        job_context=None,
         evidenced_skills: list[str] | None = None,
     ) -> dict:
         """Run technical review via LLM. Returns parsed JSON result or fallback."""
@@ -39,7 +38,6 @@ class TechnicalReviewer:
 
         system_prompt = self._build_system_prompt(
             language=language, role=role, level=level, role_focus=role_focus,
-            job_context=job_context,
             evidenced_skills=evidenced_skills,
         )
         user_prompt = self._build_user_prompt(extracted_text, structured_data)
@@ -82,7 +80,6 @@ class TechnicalReviewer:
         role: str | None = None,
         level: str | None = None,
         role_focus: str | None = None,
-        job_context=None,
         evidenced_skills: list[str] | None = None,
     ) -> str:
         """Build the system prompt for LLM CV analysis with language and persona."""
@@ -109,24 +106,6 @@ You are evaluating this CV for a **{level} {role}** position. {role_focus or ''}
 Tailor your feedback to this role's specific requirements and expected seniority level.
 """
 
-        # Build job context section from ESCO data
-        job_context_section = ""
-        if job_context:
-            matched_str = ", ".join(job_context.matched_skills[:10]) if job_context.matched_skills else "None matched"
-            essential_str = ", ".join(job_context.essential_skills[:15]) if job_context.essential_skills else "N/A"
-            job_context_section = f"""
-## JOB KNOWLEDGE BASE (ESCO: {job_context.occupation_name})
-Based on industry standards, this role typically requires:
-- **Essential skills**: {essential_str}
-- **CV already covers**: {matched_str}
-
-USE THIS CONTEXT TO:
-1. Evaluate keyword_coverage score based on how well CV skills align with essential skills
-2. Suggest improvements to HOW existing skills are presented (not adding new skills)
-3. Identify which existing CV entries could better highlight relevance to this role
-4. DO NOT suggest adding skills the candidate doesn't already demonstrate
-"""
-
         # Build evidenced skills section to prevent contradictions
         evidenced_section = ""
         if evidenced_skills:
@@ -143,7 +122,6 @@ Only flag skills that are truly NOT mentioned anywhere in experience/projects.
 
         return f"""You are a senior technical recruiter and hiring panel reviewer with 15+ years of experience screening technical candidates. Perform an exhaustive, line-by-line analysis of the provided CV for HIRING DECISIONS — not candidate coaching.
 {persona_section}
-{job_context_section}
 {evidenced_section}
 ## ANALYSIS REQUIREMENTS
 

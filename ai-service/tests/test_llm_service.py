@@ -40,8 +40,8 @@ from tests.fakes import FakeLLMClient  # noqa: E402
 
 SAMPLE_QUESTION_RESPONSE = {
     "question_text": (
-        "Can you describe a time when you designed a microservices "
-        "architecture? What challenges did you face?"
+        "What challenges did you face when designing a microservices "
+        "architecture?"
     ),
     "topic": "system design",
     "difficulty_level": "medium",

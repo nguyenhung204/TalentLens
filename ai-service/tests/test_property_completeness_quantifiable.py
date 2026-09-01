@@ -146,7 +146,9 @@ class TestPropertyQuantifiableAchievementDetection:
 
         assert result.entries_with_quantifiable == 0
         assert result.quantifiable_coverage_ratio == 0
-        assert len(result.flagged_entries) == len(entries)
+        # Coverage is diagnostic only; the current pipeline intentionally does
+        # not synthesize per-entry coaching examples in this rule-based pass.
+        assert result.flagged_entries == []
 
 
 class TestPropertyCVCompletenessBooleanSectionReport:
