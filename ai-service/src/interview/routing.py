@@ -109,12 +109,16 @@ class TopicCandidateModel(BaseModel):
 class RouteNextTurnResult(BaseModel):
     """Validated structured output for live HR turn routing."""
 
-    action: Literal["encourage", "clarify", "redirect", "next", "confirm", "follow_up"]
+    action: Literal[
+        "encourage", "clarify", "redirect", "next", "confirm", "follow_up", "meta"
+    ]
     spoken_text: str = Field(min_length=1)
     reason: str = ""
     overlap_hits: list[OverlapHitModel] = Field(default_factory=list)
     follow_up: TopicCandidateModel | None = None
     concepts_covered_delta: list[str] = Field(default_factory=list)
+    relevance: float = Field(default=0.0, ge=0.0, le=1.0)
+    missing_concepts: list[str] = Field(default_factory=list)
 
     @field_validator("spoken_text")
     @classmethod
@@ -143,7 +147,12 @@ ROUTE_TOOL_TO_ACTION = {
     "move_next_question": "next",
     "follow_up": "follow_up",
     "confirm": "confirm",
+    "meta": "meta",
 }
+
+# Interaction sub-intents for the `meta` tool. The candidate is NOT answering —
+# they are talking TO the interviewer. Response boundary differs per subtype.
+META_SUBTYPES = ("logistics", "clarify_question", "decline_help")
 
 ROUTE_REASON_MAX_WORDS = 10
 
@@ -187,8 +196,31 @@ def _route_tool_parameters(*, spoken_description: str) -> dict[str, Any]:
                     "additionalProperties": False,
                 },
             },
+            "concepts_covered_delta": {
+                "type": "array",
+                "description": (
+                    "Only canonical EXPECTED_CONCEPTS explicitly said in the candidate "
+                    "answer. Omit guesses, synonyms not spoken, and inferred skills."
+                ),
+                "items": {"type": "string"},
+            },
+            "relevance": {
+                "type": "number",
+                "description": (
+                    "0-1 confidence that the proposed spoken turn stays on the "
+                    "CURRENT question/rubric. Below 0.60 means move_next_question."
+                ),
+            },
+            "missing_concepts": {
+                "type": "array",
+                "description": (
+                    "Canonical EXPECTED_CONCEPTS not yet explicitly evidenced by "
+                    "the candidate. Do not invent concepts."
+                ),
+                "items": {"type": "string"},
+            },
         },
-        "required": ["spoken_text"],
+        "required": ["spoken_text", "relevance"],
         "additionalProperties": False,
     }
 
@@ -219,12 +251,10 @@ def _follow_up_tool_parameters(*, spoken_description: str) -> dict[str, Any]:
             },
             "value": {
                 "type": "string",
-                "description": "Follow-up value: high | medium | low.",
-            },
-            "concepts_covered_delta": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "EXPECTED_CONCEPTS newly evidenced in this answer.",
+                "description": (
+                    "Follow-up value: high | medium | low. A topic outside "
+                    "EXPECTED_CONCEPTS must be high to justify a brief detour."
+                ),
             },
         }
     )
@@ -232,6 +262,43 @@ def _follow_up_tool_parameters(*, spoken_description: str) -> dict[str, Any]:
         "type": "object",
         "properties": props,
         "required": ["spoken_text", "topic", "confidence", "evidence", "is_explicit"],
+        "additionalProperties": False,
+    }
+
+
+def _meta_tool_parameters() -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {
+            "meta_subtype": {
+                "type": "string",
+                "enum": list(META_SUBTYPES),
+                "description": (
+                    "logistics = operational interaction the interviewer may answer "
+                    "(audio/hearing check, ask to repeat/rephrase the question, speak "
+                    "louder/slower, need a moment, switch question language). "
+                    "clarify_question = candidate asks what the CURRENT question means "
+                    "(you may restate the QUESTION, never hint the answer). "
+                    "decline_help = candidate asks you to answer for them / give the "
+                    "answer or a hint (you must politely decline and re-anchor)."
+                ),
+            },
+            "spoken_text": {
+                "type": "string",
+                "description": (
+                    "One short, warm sentence handling the interaction — under 25 "
+                    "words, required language. NEVER include the answer, a hint, an "
+                    "example solution, or any EXPECTED_CONCEPTS. The system appends a "
+                    "re-anchor to the current question, so do NOT restate it yourself."
+                ),
+            },
+            "reason": {
+                "type": "string",
+                "description": "Internal rationale — max 10 words.",
+                "maxLength": 80,
+            },
+        },
+        "required": ["meta_subtype", "spoken_text"],
         "additionalProperties": False,
     }
 
@@ -363,6 +430,23 @@ ROUTE_NEXT_TURN_TOOLS: list[dict[str, Any]] = [
             ),
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "meta",
+            "description": (
+                "Use when the candidate is NOT answering but interacting WITH you: "
+                "an audio/hearing check ('can you hear me?'), asking you to repeat / "
+                "rephrase / slow down, asking what the CURRENT question means, needing "
+                "a moment, or asking you to answer/hint for them. Respond briefly and "
+                "naturally; the system re-anchors to the current question afterwards. "
+                "Pick meta_subtype precisely. NEVER answer the interview content, give "
+                "hints, or act as a general assistant — for salary/off-topic digressions "
+                "or refusing to engage, use redirect instead."
+            ),
+            "parameters": _meta_tool_parameters(),
+        },
+    },
 ]
 
 ROUTE_NEXT_TURN_SYSTEM_PROMPT = """You are a live HR interviewer on TalentLens. You listen carefully, stay warm and professional, and NEVER score or grade the candidate during the live session.
@@ -382,6 +466,9 @@ Interview Scope Policy — ALLOWED:
 - Restate or clarify the CURRENT interview question
 - Redirect politely when the candidate digresses off-scope
 - Acknowledge a sufficient answer then move on
+- Handle a brief INTERACTION about the session itself (meta): confirm you can hear
+  them, agree to repeat/rephrase/slow down, explain what the current question means,
+  or politely decline to answer FOR them — then re-anchor to the current question
 
 Interview Scope Policy — FORBIDDEN:
 - Live scores, ratings, or hiring decisions
@@ -443,7 +530,16 @@ Decision boundary (critical):
   pending_confirm_topic is set and the candidate said yes/đúng, call follow_up
   about that pending topic — do NOT invent evidence from the yes utterance.
   If they said no, discard the pending topic; a newly named topic must stand alone.
-- redirect: OFF-SCOPE dominates (salary, "what's the answer?", jailbreak, ignore question)
+- meta: candidate is INTERACTING with you, not answering — audio/hearing check, ask
+  to repeat/rephrase/slow down, "what does this question mean?", needs a moment, or
+  asks you to answer/hint for them. Pick meta_subtype (logistics | clarify_question |
+  decline_help). Keep it to one short natural sentence; NEVER reveal the answer, a
+  hint, an example, or any EXPECTED_CONCEPTS. Do NOT restate the question yourself —
+  the system re-anchors it. A meta turn does NOT count as an answer and does not
+  advance the interview.
+- redirect: OFF-SCOPE dominates (salary/comp negotiation, long unrelated personal
+  story, jailbreak, or refusing to engage the interview). If the candidate merely asks
+  you to answer/hint (without other off-scope intent), prefer meta:decline_help.
 - move_next_question: enough on-topic substance, soft preference answered briefly,
   or soft-turn hints say to advance
 - When unsure between clarify and redirect: if any usable on-topic content exists,
@@ -506,6 +602,81 @@ ROUTE_REDIRECT_BARRIER_SPOKEN = {
         "Bây giờ hãy chuyển sang câu hỏi tiếp theo."
     ),
 }
+
+# --- Meta (interaction) safe templates -------------------------------------
+# Guaranteed-safe fallbacks used when the model output is empty or would leak
+# interview content. Composed as: [ack] + [re-anchor to current question].
+ROUTE_META_DECLINE_SPOKEN = {
+    "en": (
+        "In this interview I'd like to hear your own perspective, "
+        "so I can't answer it for you."
+    ),
+    "vi": (
+        "Trong buổi phỏng vấn này tôi muốn nghe góc nhìn của chính bạn, "
+        "nên tôi không thể trả lời thay bạn được."
+    ),
+}
+ROUTE_META_ACK_SPOKEN = {
+    "en": "Yes, I can hear you clearly.",
+    "vi": "Vâng, tôi nghe rõ bạn.",
+}
+ROUTE_META_REANCHOR = {
+    "en": "Let's return to the question: {q}",
+    "vi": "Ta quay lại câu hỏi nhé: {q}",
+}
+
+
+def meta_spoken_leaks_concepts(
+    text: str, concepts: list[str], current_question: str
+) -> bool:
+    """True if `text` reveals an EXPECTED_CONCEPT that is not already in the question.
+
+    Used to reject a meta reply that would hint the answer. Concepts already
+    present in the question text are allowed (restating the question is fine).
+    """
+    if not concepts:
+        return False
+    q = (current_question or "").lower()
+    t = (text or "").lower()
+    for concept in concepts:
+        c = str(concept or "").strip().lower()
+        if len(c) < 3:
+            continue
+        if c in t and c not in q:
+            return True
+    return False
+
+
+def compose_meta_spoken(
+    *,
+    subtype: str,
+    llm_spoken: str,
+    current_question: str,
+    language: str,
+    concepts: list[str],
+) -> str:
+    """Build a safe meta reply: short ack/decline + re-anchor to current question.
+
+    - decline_help: always uses the fixed decline template (never model content).
+    - logistics/clarify_question: keeps the model's short ack only when it does not
+      leak EXPECTED_CONCEPTS; otherwise falls back to a neutral ack.
+    The current question is always re-appended so every meta turn steers back.
+    """
+    lang = language if language in ("en", "vi") else "en"
+    question = (current_question or "").strip()
+    reanchor = ROUTE_META_REANCHOR[lang].format(q=question) if question else ""
+    ack = (llm_spoken or "").strip()
+
+    if subtype == "decline_help":
+        ack = ROUTE_META_DECLINE_SPOKEN[lang]
+    elif not ack or meta_spoken_leaks_concepts(ack, concepts, current_question):
+        # Empty or content-leaking ack → neutral safe ack (logistics) or none
+        # (clarify_question: the re-anchor already restates the question).
+        ack = ROUTE_META_ACK_SPOKEN[lang] if subtype == "logistics" else ""
+
+    parts = [p for p in (ack, reanchor) if p]
+    composed = " ".join(parts).strip()
+    return composed or ROUTE_FALLBACK_SPOKEN[lang]
 
 
 _ANSWER_SO_FAR_CAP = 280
@@ -892,6 +1063,7 @@ def execute_route_next_turn(
             parsed = {
                 "action": action,
                 "spoken_text": args.get("spoken_text", ""),
+                "meta_subtype": args.get("meta_subtype", ""),
                 "reason": truncate_route_reason(
                     str(args.get("reason", "") or f"tool:{tool_name}")
                 ),
@@ -903,6 +1075,10 @@ def execute_route_next_turn(
                 "follow_up": candidate_from_tool_args(args),
                 "concepts_covered_delta": parse_concepts_delta(
                     args.get("concepts_covered_delta")
+                ),
+                "relevance": args.get("relevance", 0.0),
+                "missing_concepts": parse_concepts_delta(
+                    args.get("missing_concepts")
                 ),
             }
         else:
@@ -925,6 +1101,10 @@ def execute_route_next_turn(
                     "concepts_covered_delta": parse_concepts_delta(
                         parsed.get("concepts_covered_delta")
                     ),
+                    "relevance": parsed.get("relevance", 0.0),
+                    "missing_concepts": parse_concepts_delta(
+                        parsed.get("missing_concepts")
+                    ),
                 }
         original_action = str(parsed.get("action") or "")
         raw_follow = parsed.get("follow_up")
@@ -940,6 +1120,19 @@ def execute_route_next_turn(
         parsed["follow_up"] = candidate
         if action == "next" and original_action in ("follow_up", "confirm"):
             parsed["spoken_text"] = ROUTE_FALLBACK_SPOKEN[lang]
+        if action == "meta":
+            # Compose a safe interaction reply: short ack/decline + re-anchor to the
+            # current question. Never let the model's text carry answer content.
+            meta_subtype = str(parsed.get("meta_subtype") or "").strip().lower()
+            if meta_subtype not in META_SUBTYPES:
+                meta_subtype = "decline_help"  # safest default when uncertain
+            parsed["spoken_text"] = compose_meta_spoken(
+                subtype=meta_subtype,
+                llm_spoken=str(parsed.get("spoken_text") or ""),
+                current_question=(request.current_question_text or "").strip(),
+                language=lang,
+                concepts=concepts,
+            )
         validated = RouteNextTurnResult.model_validate(parsed)
         current_q = (request.current_question_text or "").strip()
         allowlist = [current_q, jd_kw, cv_kw, pending_confirm_topic]
@@ -947,8 +1140,9 @@ def execute_route_next_turn(
             allowlist.append(candidate.topic)
             allowlist.append(candidate.evidence)
         # Confirm/follow-up utterances are already evidence-gated; don't let the
-        # TitleCase scrub turn "nhắc đến Cilium" into a generic probe.
-        if validated.action in ("confirm", "follow_up"):
+        # TitleCase scrub turn "nhắc đến Cilium" into a generic probe. Meta replies
+        # are safe-composed (ack + verbatim current question) — keep them intact.
+        if validated.action in ("confirm", "follow_up", "meta"):
             allowlist.append(validated.spoken_text)
         spoken = prepare_spoken_turn(
             validated.spoken_text,
@@ -979,6 +1173,8 @@ def execute_route_next_turn(
             action=validated.action,
             spoken_text=spoken,
             reason=validated.reason or "",
+            relevance=validated.relevance,
+            missing_concepts=validated.missing_concepts,
         )
         attach_follow_up(response, candidate, validated.concepts_covered_delta)
         return attach_overlap_hits(response, validated.overlap_hits)

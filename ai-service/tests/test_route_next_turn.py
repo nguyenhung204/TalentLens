@@ -124,6 +124,26 @@ def test_route_next_turn_empty_spoken_falls_back() -> None:
     assert result.spoken_text == ROUTE_FALLBACK_SPOKEN["en"]
 
 
+def test_route_next_turn_applies_language_validation_to_spoken_text() -> None:
+    client = MagicMock()
+    client.generate_tool_call.return_value = {
+        "name": "clarify",
+        "arguments": {
+            "spoken_text": "Could you give a concrete example?",
+            "reason": "thin answer",
+        },
+    }
+    service = LLMService(llm_client=client)
+    service._validate_language = MagicMock(return_value=False)
+
+    result = service.route_next_turn(
+        _request(language_preference="vi", answer_text="Em chÆ°a rĂµ lắm.")
+    )
+
+    assert result.action == "clarify"
+    service._validate_language.assert_called_once_with(result.spoken_text, "vi")
+
+
 def test_route_next_turn_legacy_json_when_no_tool_api() -> None:
     client = MagicMock(spec=["generate_json"])
     client.generate_json.return_value = {
@@ -242,6 +262,11 @@ def test_route_tools_distinguish_clarify_and_redirect() -> None:
     assert "PREVIOUS_TOPICS" in by_name["redirect"] or "overlap" in by_name["redirect"].lower()
     params = ROUTE_NEXT_TURN_TOOLS[0]["function"]["parameters"]["properties"]
     assert "overlap_hits" in params
+    # Every route action can report evidence, but only for canonical concepts
+    # the candidate explicitly said. Temporal remains the final policy owner.
+    assert "concepts_covered_delta" in params
+    assert "relevance" in params
+    assert "missing_concepts" in params
     assert "follow_up" in by_name
     assert "confirm" in by_name
     assert "sibling" in by_name["follow_up"].lower() or "explicit" in by_name["follow_up"].lower()
@@ -404,3 +429,103 @@ def test_confirm_yes_skips_evidence_in_current_answer() -> None:
     )
     assert result.action == "follow_up"
     assert result.follow_up.topic == "Cilium"
+
+
+# --- meta (interaction) turns -------------------------------------------------
+
+
+def test_route_next_turn_meta_logistics_reanchors_to_question() -> None:
+    client = MagicMock()
+    client.generate_tool_call.return_value = {
+        "name": "meta",
+        "arguments": {
+            "meta_subtype": "logistics",
+            "spoken_text": "Yes, I can hear you.",
+            "reason": "audio check",
+        },
+    }
+    service = LLMService(llm_client=client)
+
+    result = service.route_next_turn(
+        _request(
+            current_question_text="Explain database indexing.",
+            answer_text="Can you hear me?",
+        )
+    )
+
+    assert result.action == "meta"
+    # Always steers back: the current question is re-read in the reply.
+    assert "database indexing" in result.spoken_text.lower()
+
+
+def test_route_next_turn_meta_decline_help_never_leaks_answer() -> None:
+    """A candidate asking for the answer must be declined WITHOUT any concept leak."""
+    client = MagicMock()
+    client.generate_tool_call.return_value = {
+        "name": "meta",
+        "arguments": {
+            "meta_subtype": "decline_help",
+            # Model tries to leak the answer — must be discarded by the composer.
+            "spoken_text": "Sure, the answer is idempotency and transactions.",
+        },
+    }
+    service = LLMService(llm_client=client)
+
+    result = service.route_next_turn(
+        _request(
+            current_question_text="How do you make an API safe to retry?",
+            answer_text="Can you just tell me the answer?",
+            expected_concepts=["idempotency", "transactions"],
+        )
+    )
+
+    assert result.action == "meta"
+    lowered = result.spoken_text.lower()
+    assert "idempotency" not in lowered
+    assert "transactions" not in lowered
+    # Still re-anchors to the current question.
+    assert "retry" in lowered
+
+
+def test_route_next_turn_meta_logistics_drops_leaking_ack() -> None:
+    client = MagicMock()
+    client.generate_tool_call.return_value = {
+        "name": "meta",
+        "arguments": {
+            "meta_subtype": "logistics",
+            # Even a "logistics" ack must not carry a rubric concept.
+            "spoken_text": "Sure — hint: think about idempotency.",
+        },
+    }
+    service = LLMService(llm_client=client)
+
+    result = service.route_next_turn(
+        _request(
+            current_question_text="How do you make an API safe to retry?",
+            answer_text="Can you give me a small hint?",
+            expected_concepts=["idempotency"],
+        )
+    )
+
+    assert result.action == "meta"
+    assert "idempotency" not in result.spoken_text.lower()
+
+
+def test_route_next_turn_meta_missing_subtype_defaults_to_decline() -> None:
+    client = MagicMock()
+    client.generate_tool_call.return_value = {
+        "name": "meta",
+        "arguments": {"spoken_text": "ok"},
+    }
+    service = LLMService(llm_client=client)
+
+    result = service.route_next_turn(
+        _request(
+            current_question_text="Describe your testing strategy.",
+            answer_text="Can you answer this one for me?",
+        )
+    )
+
+    assert result.action == "meta"
+    # Safe default (decline) still re-anchors to the current question.
+    assert "testing strategy" in result.spoken_text.lower()
