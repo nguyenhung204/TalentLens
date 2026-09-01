@@ -243,6 +243,10 @@ message RouteNextTurnResponse {
   repeated OverlapHit overlap_hits = 4;
   TopicCandidate follow_up = 5;
   repeated string concepts_covered_delta = 6;
+  // Router's confidence that the proposed spoken turn stays on current rubric/topic.
+  float relevance = 7;
+  // Canonical current EXPECTED_CONCEPTS still missing from the answer.
+  repeated string missing_concepts = 8;
 }
 
 // One Q/A turn for holistic session evaluation.

@@ -303,20 +303,24 @@ class RouteNextTurnRequest(_message.Message):
     def __init__(self, session_id: _Optional[str] = ..., language_preference: _Optional[str] = ..., current_question_text: _Optional[str] = ..., answer_text: _Optional[str] = ..., conversation_history: _Optional[_Iterable[_Union[ConversationTurn, _Mapping]]] = ..., job_description_text: _Optional[str] = ..., cv_summary: _Optional[str] = ..., encourage_count: _Optional[int] = ..., clarify_count: _Optional[int] = ..., consecutive_redirect_count: _Optional[int] = ..., expected_concepts: _Optional[_Iterable[str]] = ..., previous_topics: _Optional[_Iterable[_Union[PreviousTopic, _Mapping]]] = ..., follow_up_depth: _Optional[int] = ..., max_follow_up_depth: _Optional[int] = ..., explored_topics: _Optional[_Iterable[str]] = ..., concepts_covered: _Optional[_Iterable[str]] = ..., pending_confirm_topic: _Optional[str] = ...) -> None: ...
 
 class RouteNextTurnResponse(_message.Message):
-    __slots__ = ("action", "spoken_text", "reason", "overlap_hits", "follow_up", "concepts_covered_delta")
+    __slots__ = ("action", "spoken_text", "reason", "overlap_hits", "follow_up", "concepts_covered_delta", "relevance", "missing_concepts")
     ACTION_FIELD_NUMBER: _ClassVar[int]
     SPOKEN_TEXT_FIELD_NUMBER: _ClassVar[int]
     REASON_FIELD_NUMBER: _ClassVar[int]
     OVERLAP_HITS_FIELD_NUMBER: _ClassVar[int]
     FOLLOW_UP_FIELD_NUMBER: _ClassVar[int]
     CONCEPTS_COVERED_DELTA_FIELD_NUMBER: _ClassVar[int]
+    RELEVANCE_FIELD_NUMBER: _ClassVar[int]
+    MISSING_CONCEPTS_FIELD_NUMBER: _ClassVar[int]
     action: str
     spoken_text: str
     reason: str
     overlap_hits: _containers.RepeatedCompositeFieldContainer[OverlapHit]
     follow_up: TopicCandidate
     concepts_covered_delta: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, action: _Optional[str] = ..., spoken_text: _Optional[str] = ..., reason: _Optional[str] = ..., overlap_hits: _Optional[_Iterable[_Union[OverlapHit, _Mapping]]] = ..., follow_up: _Optional[_Union[TopicCandidate, _Mapping]] = ..., concepts_covered_delta: _Optional[_Iterable[str]] = ...) -> None: ...
+    relevance: float
+    missing_concepts: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, action: _Optional[str] = ..., spoken_text: _Optional[str] = ..., reason: _Optional[str] = ..., overlap_hits: _Optional[_Iterable[_Union[OverlapHit, _Mapping]]] = ..., follow_up: _Optional[_Union[TopicCandidate, _Mapping]] = ..., concepts_covered_delta: _Optional[_Iterable[str]] = ..., relevance: _Optional[float] = ..., missing_concepts: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class SessionEvaluationTurn(_message.Message):
     __slots__ = ("question_index", "question_id", "question_text", "answer_text", "expected_concepts", "expected_answer")

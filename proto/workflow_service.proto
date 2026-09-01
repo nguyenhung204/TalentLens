@@ -48,11 +48,16 @@ message WorkflowInitResponse {
 // Submission of a candidate's answer during an interview.
 message AnswerSubmission {
   string session_id = 1;
+  // Stable ID of the main question emitted by the interview workflow. This is
+  // deliberately not the interview_qa database row ID.
   string question_id = 2;
   string answer_text = 3;
   string answer_audio_path = 4;  // MinIO path to audio recording, if available
   // Speech-clock listen duration (ms) for meaty-answer routing caps.
   int64 answer_duration_ms = 5;
+  // Opaque client-generated ID for exactly-once handling across HTTP/gRPC
+  // retries. A retry of one spoken answer must reuse this value.
+  string submission_id = 6;
 }
 
 // Acknowledgement of answer submission.
