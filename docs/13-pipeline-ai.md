@@ -291,17 +291,28 @@ provider còn khả dụng. Sau đó log `"TTS provider ready: %s"`.
 
 ### Tham số VieNeu
 
-| Biến môi trường | Mặc định | Ghi chú |
+VieNeu chỉ tổng hợp cho **phiên tiếng Việt** (voice_id = `vi`); nó tự code-switch các thuật
+ngữ kỹ thuật tiếng Anh (React, Node.js…) trong cùng một lượt nhờ backbone Qwen3/sea-g2p, nên
+**không có giọng tiếng Anh riêng** cho VieNeu. Phiên tiếng Anh dùng Piper.
+
+Phần lớn tham số VieNeu do admin chỉnh khi đang chạy qua bảng `platform_settings`
+(`config_loader.cfg`, làm mới mỗi 60s); giá trị dưới đây là mặc định. Một vài tham số hạ tầng
+(first/stream chunk, zero-cross, edge fade) là hằng số module trong `vieneu_tts.py`.
+
+| Khoá cfg / Biến | Mặc định | Ghi chú |
 |-----------------|----------|---------|
 | `VIENEU_BACKEND` | `onnx` | |
-| `VIENEU_PRECISION` | `fp32` | Chú thích: cho chất lượng vocoder tự nhiên trên CPU (~400–600 MB RAM so với int8) |
-| `VIENEU_FIRST_CHUNK_SECONDS` | `0.25` | Gói đầu nhanh |
-| `VIENEU_STREAM_CHUNK_SECONDS` | `0.45` | Chunk ổn định hơn (ít tệp WAV hơn) |
-| `VIENEU_ZERO_CROSS_WINDOW_SECONDS` | `0.050` | Cửa sổ tìm điểm cắt zero-crossing |
-| `VIENEU_VOICE_VI` | `Trúc Ly` | |
-| `VIENEU_VOICE_EN` | `Minh Đức` | |
-| `VIENEU_STYLE_VI` | `tu_nhien` | |
-| `VIENEU_STYLE_EN` | `tin_tuc` | |
+| `VIENEU_PRECISION` (`tts.vieneu.precision`) | `fp32` (compose) / `int8` (mặc định admin) | int8 nhanh & nhẹ hơn trên CPU; fp32 chất lượng vocoder tối đa |
+| `tts.vieneu.first_chunk_seconds` (`FIRST_CHUNK_SECONDS`) | `0.50` | Gói audio đầu tiên |
+| `tts.vieneu.stream_chunk_seconds` (`STREAM_CHUNK_SECONDS`) | `1.50` | Chunk kế tiếp (ít mối nối WAV hơn) |
+| `tts.vieneu.zero_cross_window_seconds` | `0.050` | Cửa sổ tìm điểm cắt zero-crossing |
+| `tts.vieneu.edge_fade_ms` | `4` | Fade rất ngắn ở biên gói để chống click/pop |
+| `tts.vieneu.short_utterance_chars` | `800` | Text ≤ mức này tổng hợp một lần (tránh mối nối câu) |
+| `tts.vieneu.target_peak` | `0.88` | Mức đỉnh chuẩn hoá đầu ra |
+| `tts.vieneu.voice_vi` (`VIENEU_VOICE_VI`) | `Đoan Trang` | Giọng tiếng Việt |
+| `tts.vieneu.style_vi` (`VIENEU_STYLE_VI`) | `tu_nhien` | `tu_nhien` / `tin_tuc` / `ke_chuyen` |
+| `tts.vieneu.silence_p` | `0.35` | Nhịp nói (xác suất khoảng nghỉ) — chỉ chỉnh qua Admin Settings |
+| `tts.vieneu.temperature` | `0.75` | Mức biểu cảm giọng — chỉ chỉnh qua Admin Settings |
 
 ### Tham số Piper
 
@@ -371,8 +382,9 @@ OpenAI chat completions.
 Chú thích ghi rõ các giá trị này đã được nâng lên so với yêu cầu gốc (10s / 15s / 20s)
 để phù hợp suy luận trên CPU.
 
-**Danh sách model dự phòng Groq mặc định** (từ `docker-compose.yml`):
-`openai/gpt-oss-20b`, `llama-3.1-8b-instant`, `llama-3.3-70b-versatile`, `qwen/qwen3-32b`.
+**Danh sách model dự phòng Groq mặc định** (mặc định trong `docker-compose.yml`):
+`openai/gpt-oss-20b`, `qwen/qwen3.6-27b`. Khi `INTERVIEW_GROQ_FALLBACK_MODELS` rỗng,
+`GroqLLMClient` dùng chuỗi mặc định nội bộ của nó.
 
 **Phân tích CV dùng client riêng** — `create_llm_client` với `CVAnalysisConfig`:
 `LLM_PROVIDER` (mặc định `groq`), `GROQ_MODEL` (mặc định `openai/gpt-oss-120b`), hoặc
@@ -443,20 +455,30 @@ current_phase, skip_requested)` trả một trong ba giá trị: `cv_discovery`,
 
 Đây là phần AI phức tạp nhất, dùng **forced tool-calling** thay vì JSON tự do.
 
-### Bốn tool
+### Bảy tool
 
 | Tool | Khi nào dùng (theo `description` trong mã) |
 |------|-------------------------------------------|
 | `encourage` | **Chỉ** khi ứng viên im lặng hoặc gần như không nói gì (rỗng / thử micro / từ đệm). Không dùng cho câu trả lời mơ hồ nhưng có cố gắng |
 | `clarify` | Ứng viên **đang** cố trả lời chủ đề hiện tại nhưng quá ngắn / mơ hồ / thiếu — **bao gồm** câu trả lời pha trộn có phần đúng chủ đề cộng một đoạn lệch nhẹ. Hỏi **một** câu cụ thể về phần đúng chủ đề |
 | `redirect` | Ý định chủ đạo **lệch phạm vi**: lương/thưởng, hỏi ngược đáp án, jailbreak/nói chuyện meta, kể chuyện cá nhân dài không liên quan, hoặc từ chối tham gia |
-| `move_next_question` | Câu trả lời đã đủ chất về chủ đề hiện tại, hoặc ngân sách soft-turn đã cạn, hoặc `consecutive_redirects >= 1` |
+| `move_next_question` | Câu trả lời đã đủ chất về chủ đề hiện tại, hoặc ngân sách soft-turn đã cạn, hoặc `consecutive_redirects >= 1`, hoặc câu hỏi mềm (sở thích/động lực) đã có câu trả lời ngắn |
+| `follow_up` | Ứng viên **nêu tên rõ ràng** một công nghệ / khái niệm mới NGOÀI `EXPECTED_CONCEPTS`, có bằng chứng verbatim, độ tự tin ngữ nghĩa `>= 0.85`. Hỏi một câu về đúng chủ đề đó (không suy diễn kỹ năng anh em) |
+| `confirm` | Ứng viên có vẻ nêu một chủ đề nhưng ASR không chắc (méo âm, confidence 0.60–0.85). Chỉ **xác nhận** đã nghe đúng, **không** hỏi kiến thức |
+| `meta` | Ứng viên **tương tác** với người phỏng vấn thay vì trả lời: kiểm tra âm thanh, nhờ nhắc/diễn giải lại/nói chậm, hỏi câu hiện tại nghĩa là gì, cần một chút thời gian. `meta_subtype` ∈ `logistics` / `clarify_question` / `decline_help`; hệ thống re-anchor về câu hỏi hiện tại và **không** để lộ `EXPECTED_CONCEPTS` |
 
-Tham số của mỗi tool: `spoken_text` (bắt buộc) và `reason` (tuỳ chọn, `maxLength: 80`,
-mô tả yêu cầu tối đa 10 từ). `additionalProperties: false`.
+Tham số chung: `spoken_text` (bắt buộc) và `reason` (tuỳ chọn, tối đa 10 từ). `follow_up`
+và `confirm` có thêm `topic`, `confidence`, `evidence`, `is_explicit`, `value`; `meta` có
+`meta_subtype`. `additionalProperties: false`.
 
 Ánh xạ `ROUTE_TOOL_TO_ACTION`: `encourage`→`encourage`, `clarify`→`clarify`,
-`redirect`→`redirect`, `move_next_question`→**`next`**.
+`redirect`→`redirect`, `move_next_question`→**`next`**, `follow_up`→`follow_up`,
+`confirm`→`confirm`, `meta`→`meta`.
+
+`RouteNextTurnResult` (pydantic) trả thêm: `overlap_hits[]` (ghi công câu hỏi trước),
+`follow_up` (`TopicCandidate`), `concepts_covered_delta[]`, **`relevance`** (0–1) và
+**`missing_concepts[]`**. Hai lớp fail-closed cho `follow_up`/`confirm`: `apply_follow_up_validation`
+ở AI Service (bằng chứng verbatim + confidence) và `applyFollowUpGate` ở Workflow Service.
 
 ### Nội dung prompt hệ thống
 
@@ -561,6 +583,14 @@ Kết quả kiểm tra **không** chặn phản hồi — chỉ ghi cảnh báo.
 `redirectBarrierSpoken` phía Workflow Service — hai bên có cùng nội dung.
 
 ## 13.7. Chấm điểm câu trả lời
+
+**Lưu ý về đường chấm điểm chính** — Sau buổi phỏng vấn, Workflow Service gọi **một** RPC
+`EvaluateSession` (holistic "Evidence Hunter") trên toàn transcript: trả `overall_score`,
+`performance_rating`, `summary_text`, `strengths`, `areas_for_improvement`,
+`recommendations`, **`coverage[]`** (ma trận phủ `covered`/`vague`/`missing` + trích dẫn)
+và **`per_question[]`**. `evaluate_answer` (từng câu, mô tả dưới đây) và
+`generate_session_summary` (mục 13.8) chỉ chạy ở **đường dự phòng** khi `EvaluateSession`
+lỗi. `EvaluateSession` được `llm_service.evaluate_session` xử lý.
 
 ```mermaid
 flowchart TD
@@ -899,7 +929,7 @@ tính năng bật/tắt nhất quán xuyên hệ thống.
 | LLM (Groq) | `GROQ_BASE_URL` | `https://api.groq.com/openai/v1` |
 | LLM (Groq) | `GROQ_MODEL` | `openai/gpt-oss-120b` |
 | LLM (Groq) | `INTERVIEW_GROQ_MODEL` | `openai/gpt-oss-120b` |
-| LLM (Groq) | `INTERVIEW_GROQ_FALLBACK_MODELS` | 4 model (xem mục 13.4) |
+| LLM (Groq) | `INTERVIEW_GROQ_FALLBACK_MODELS` | `openai/gpt-oss-20b,qwen/qwen3.6-27b` (compose) |
 | LLM (CV) | `LLM_PROVIDER` | `groq` |
 | LLM (CV) | `LOCAL_FT_BASE_URL` | `http://host.docker.internal:8000/v1` |
 | LLM (CV) | `LOCAL_FT_MODEL` | `cv-evaluator-lora` |
@@ -911,7 +941,7 @@ tính năng bật/tắt nhất quán xuyên hệ thống.
 | STT | 20 biến `STT_*` | Xem mục 13.2 |
 | TTS | `TTS_DISABLED` | `false` |
 | TTS | `TTS_PROVIDER` | `vieneu` |
-| TTS | 9 biến `VIENEU_*` | Xem mục 13.3 |
+| TTS | Tham số VieNeu (`tts.vieneu.*` qua `platform_settings`) | Xem mục 13.3 |
 | TTS | 3 biến `PIPER_*` | Xem mục 13.3 |
 | Embedding | `EMBEDDING_MODEL_DIR` | `/opt/app-home/minilm-onnx` |
 | Embedding | `BAKED_EMBEDDING_HOME` | `/opt/baked-minilm-onnx` |

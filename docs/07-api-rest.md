@@ -59,9 +59,8 @@ cookie khỏi request.
 | `401 Unauthorized` | Thiếu / sai / hết hạn token — thông điệp "Invalid or expired token" |
 | `403 Forbidden` | Có xác thực nhưng thiếu quyền, hoặc không sở hữu tài nguyên |
 | `404 Not Found` | Không tìm thấy, **hoặc** cố ý dùng để che sự tồn tại của tài nguyên không có quyền |
-| `409 Conflict` | Xung đột dữ liệu (email đã đăng ký, slug trùng) |
+| `409 Conflict` | Xung đột dữ liệu (email đã đăng ký, slug trùng, hoặc `submission_id` đã dùng với payload câu trả lời khác) |
 | `410 Gone` | Thư mời đã hết hạn / thu hồi / hoàn thành |
-| `503 Service Unavailable` | Không liên lạc được Workflow Service khi nộp câu trả lời |
 
 ## 7.2. Bảng tổng hợp toàn bộ endpoint
 
@@ -153,8 +152,13 @@ cookie khỏi request.
 | 84 | GET | `/analytics` | `admin` | 200 |
 | 85 | GET | `/reports/export/:sessionId/pdf` | `recruiter`, `admin` | 200 |
 | 86 | GET | `/reports/:sessionId/audit` | `recruiter`, `admin` | 200 |
+| 87 | GET | `/interviews/sessions/:sessionId/submissions/:submissionId` | Đã đăng nhập (chủ session) | 200 |
+| 88 | GET | `/settings` | `admin` | 200 |
+| 89 | PATCH | `/settings/:key` | `admin` | 200 |
+| 90 | POST | `/settings/bulk` | `admin` | 204 |
+| 91 | GET | `/internal/settings` | `@Public` (nội bộ, không thuộc CORS công khai) | 200 |
 
-**Tổng: 86 endpoint REST.**
+**Tổng: 91 endpoint REST.**
 
 ## 7.3. Nhóm Xác thực (`/auth`)
 
@@ -222,8 +226,8 @@ Chú thích mã nguồn nêu mục đích: cho trình duyệt phục hồi phiê
 Chú thích mã nguồn giải thích: chỉ lưu bản băm nên bản dump Redis không chứa token dùng
 được; TTL của Redis là nguồn chân lý duy nhất cho hạn dùng, nhờ đó **không cần job dọn dẹp**.
 
-Lưu ý: bảng `refresh_tokens` vẫn tồn tại trong schema (`01-schema.sql`) nhưng
-`AuthService` hiện tại **không còn đọc/ghi bảng này**.
+Lưu ý: bảng `refresh_tokens` **đã bị xoá** ở migration `11-drop-refresh-tokens.sql` và
+`01-schema.sql` không còn tạo nó — refresh token chỉ nằm ở Redis.
 
 ## 7.4. Nhóm Hồ sơ (`/users`)
 
@@ -497,17 +501,30 @@ phạm vi buổi phỏng vấn**; token vẫn nằm trong cookie httpOnly và kh
 |--------|------|----------|------------|
 | `session_id` | UUID | Có | `@IsNotEmpty()` "session_id is required" |
 | `question_index` | int | Có | `@Min(0)` |
+| `question_id` | string | Có | `@IsNotEmpty()` "question_id is required" — ID câu hỏi chính của workflow |
+| `submission_id` | string | Có | `@IsNotEmpty()` "submission_id is required" — ID client sinh, giữ nguyên khi HTTP retry |
 | `question_text` | string | Có | `@IsNotEmpty()` "question_text is required" |
 | `answer_text` | string | Có | `@IsNotEmpty()` "answer_text is required" |
 | `answer_audio_path` | string | Không | `@IsOptional()` |
+| `answer_duration_ms` | int | Không | `@Min(0) @Max(120000)` — thời lượng nghe theo speech-clock |
 
-**Phản hồi 201** — Bản ghi `interview_qa`.
+**Phản hồi 201** — Bản ghi `interview_qa`. Câu trả lời được ghi bền vững vào
+`interview_answer_submissions` cùng transaction, rồi relay signal `submit_answer` sang
+Temporal theo `submission_id` (đúng-một-lần) — xem [tài liệu 05, F-F4](./05-dac-ta-chuc-nang.md).
+
 **Lỗi** — `404` session không tồn tại/không sở hữu; `400` trạng thái bị chặn
-(`completed`, `forfeited`, `paused`, `awaiting_media`, `evaluating`);
-`503` không liên lạc được Workflow Service.
+(`completed`, `forfeited`, `paused`, `awaiting_media`, `evaluating`, `system_failed`);
+`409` `submission_id` đã dùng với payload khác.
 
 Vì `answer_text` có `@IsNotEmpty()`, trường hợp ứng viên im lặng **không** đi qua endpoint
 này mà dùng sự kiện WebSocket `session:no_answer`.
+
+### GET /interviews/sessions/:sessionId/submissions/:submissionId
+
+Cho client tra lại kết quả một lần nộp (phục hồi sau lỗi mạng) mà không gửi trùng.
+
+**Phản hồi 200 (`AnswerSubmissionRecovery`)** — trạng thái relay/workflow của lần nộp
+tương ứng `submission_id` và `qa_id` (nếu đã ghi). Chỉ chủ session truy cập được.
 
 ### POST /interviews/sessions/:sessionId/interrupt
 
@@ -645,7 +662,20 @@ session **không** xuất được PDF; lỗi trả `404` "Session {id} not foun
 | `GET /health` | `@Public` | Dùng cho healthcheck của Docker |
 | `GET /` | Đã đăng nhập | Trả chuỗi từ `AppService.getHello()` |
 
-## 7.18. Ghi chú về giới hạn tần suất
+## 7.18. Nhóm Cấu hình vận hành (`/settings`, `/internal/settings`)
+
+`SettingsController` (`@UseGuards(RolesGuard)`, các route gắn `@Roles(Role.Admin)`) và
+`InternalSettingsController` quản lý bảng `platform_settings` (tham số TTS/STT). Chi tiết
+nghiệp vụ ở [tài liệu 05, F-H5](./05-dac-ta-chuc-nang.md) và [tài liệu 15](./15-cau-hinh-van-hanh.md).
+
+| Endpoint | Quyền | Ghi chú |
+|----------|-------|---------|
+| `GET /settings` | `admin` | Liệt kê toàn bộ setting kèm metadata (label, type, min/max/step, options) để dựng UI |
+| `PATCH /settings/:key` | `admin` | Cập nhật một setting; body `UpdateSettingDto` (`value`), có `ValidationPipe` |
+| `POST /settings/bulk` | `admin` | Lưu nhiều setting trong một transaction; `204 No Content` |
+| `GET /internal/settings` | `@Public` | Trả map phẳng `key → value`; dùng cho AI Service (`ConfigLoader`) làm mới mỗi 60s; **không** nằm trong danh sách CORS công khai (chỉ gọi trong mạng Docker nội bộ) |
+
+## 7.19. Ghi chú về giới hạn tần suất
 
 Module `api-gateway/src/rate-limit/` chứa `RateLimitGuard` và `RateLimitService`
 (thuật toán cửa sổ trượt trên Redis, có bộ property-based test tại

@@ -158,6 +158,8 @@ tổ chức này hiện có cùng quyền truy cập dữ liệu.
 | `/invites/:token/claim` | Chỉ JWT + kiểm tra email khớp | Bất kỳ vai trò |
 | `/analytics` | `@Roles(Admin)` | `admin` |
 | `/reports/export/:sessionId/pdf`, `/reports/:sessionId/audit` | `@Roles(Recruiter, Admin)` | `recruiter`, `admin` |
+| `/settings`, `/settings/:key`, `/settings/bulk` | `@UseGuards(RolesGuard)` + `@Roles(Admin)` | `admin` |
+| `/internal/settings` (GET) | `@Public()` — chỉ dùng nội bộ (AI Service), không thuộc CORS công khai | — |
 
 **Quan sát về `/campaigns`** — Vì `@Roles(Role.Recruiter)` được gắn ở cấp class, tài khoản
 chỉ có vai trò `admin` (không có `recruiter`) sẽ **không** truy cập được nhóm endpoint
@@ -323,6 +325,7 @@ Không tìm thấy nội suy chuỗi trực tiếp vào câu SQL trong mã ngu�
 | `processed_events` | Consumer Gateway | Khoá chính `event_id` |
 | `IdempotentStore` | AI Service, Workflow Service | Theo `event_id` từ header Kafka |
 | `UNIQUE (session_id, question_index)` | `interview_qa` | Chống trùng câu trả lời |
+| `UNIQUE (session_id, submission_id)` + `ProcessedSubmissionIDs` | `interview_answer_submissions` (Gateway) + `WorkflowState` (Temporal) | Nộp câu trả lời đúng-một-lần; retry cùng `submission_id` không tạo lượt thứ hai |
 | `noAnswerIndexBySession` | `RealtimeGateway` | Bỏ tín hiệu `no_answer` trùng |
 | `assembledEmitBySessionKey` | `RealtimeGateway` | Bỏ emit `audio:assembled` trùng |
 | `StreamAudioAssemblerGuard` | AI Service | Lock `{session}:{question}` TTL 900s |
@@ -337,8 +340,9 @@ Tuy nhiên `RateLimitModule` **không nằm trong `imports` của `app.module.ts
 `APP_GUARD` hay `@UseGuards(RateLimitGuard)` nào ngoài chính module đó. Do vậy giới hạn
 tần suất **chưa được kích hoạt** trên endpoint REST nào.
 
-Bảng `rate_limit_config` cũng đã bị `DROP` trong migration `03` với chú thích "rate
-limiting uses Redis".
+Bảng `rate_limit_config` **vẫn được giữ** (migration `03` chú thích giữ lại; `13` tạo lại
+nếu volume cũ mất): `RateLimitService` nạp endpoint pattern từ Postgres, cửa sổ đếm thực
+thi bằng Redis — nhưng guard chưa được gắn nên bảng chưa có tác dụng thực tế.
 
 **Các giới hạn đang thực sự hoạt động**
 
@@ -483,8 +487,9 @@ Xoá `interview_sessions` sẽ `CASCADE` xoá: `interview_qa`, `consents`, `inte
 `evaluation_runs`, `evaluation_results`, `integrity_reports`,
 `interview_sentence_chapters`, `interview_pip_media`.
 
-Xoá `users` sẽ `CASCADE` xoá `refresh_tokens`, `profiles`, `cv_documents`, `consents`,
-`organization_members`; và `SET NULL` cho `candidates.user_id`.
+Xoá `users` sẽ `CASCADE` xoá `profiles`, `cv_documents`, `consents`,
+`organization_members`, `interview_answer_submissions`; và `SET NULL` cho
+`candidates.user_id`. (Bảng `refresh_tokens` đã bị xoá ở migration `11`, token nằm ở Redis.)
 
 Xoá `organizations` sẽ `CASCADE` xoá `organization_members`, `candidates`, `campaigns`,
 `question_bank_items`, `cv_import_batches`.
@@ -570,7 +575,7 @@ Kiểm thử xâm nhập và rà soát bảo mật chuyên sâu vẫn cần th�
 | 19 | Không có endpoint đặt lại mật khẩu | Trang `/forgot-password` tồn tại nhưng không có route backend |
 | 20 | Mất Redis làm mất toàn bộ phiên refresh | `RefreshTokenStore` chỉ lưu ở Redis |
 | 21 | `owner` và `hr` hiện có quyền dữ liệu như nhau | Truy vấn chỉ JOIN `organization_members`, không lọc theo `role` |
-| 22 | Nhánh `case "wait"` của workflow không tới được | `applyRouteCaps` đổi `wait` → `next` **trước** `switch action`; xem [tài liệu 12, mục 12.6](./12-workflow-temporal.md) |
+| 22 | `GET /internal/settings` không xác thực | Chủ ý — chỉ gọi trong mạng Docker, không nằm trong CORS công khai; nhưng phải chặn ở tầng mạng khi triển khai |
 
 Về điểm 15: proctoring dựa trên báo cáo của client là hạn chế cố hữu của kiểm soát phía
 trình duyệt. Hệ thống bù lại bằng audit hậu kỳ độc lập ở server (voiceprint ECAPA, nhịp

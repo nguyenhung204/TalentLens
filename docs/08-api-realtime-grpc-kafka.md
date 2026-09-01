@@ -145,15 +145,20 @@ và **reflection**.
 | `GenerateTTS` | **Server stream** | `TTSRequest` | `stream AudioChunk` |
 | `GenerateSessionSummary` | Unary | `SessionSummaryRequest` | `SessionSummaryResponse` |
 | `RouteNextTurn` | Unary | `RouteNextTurnRequest` | `RouteNextTurnResponse` |
+| `EvaluateSession` | Unary | `SessionEvaluationRequest` | `SessionEvaluationResponse` |
 
 #### Message chính
 
 **`QuestionRequest`** — `session_id`, `job_description_text`, `competencies[]`,
-`cv_data` (`CVData`), `question_index` (int32), `is_greeting` (bool).
+`cv_data` (`CVData`), `question_index` (int32), `is_greeting` (bool),
+`prescribed_question_text` (câu hỏi HR chỉ định — khi có thì AI bỏ qua LLM và chỉ trích
+`expected_concepts` từ `expected_answer`), `expected_answer`, `question_source`
+(ví dụ `campaign` / `system` / `""`).
 
 **`CVData`** — `skills[]`, `experience[]`, `education[]`, `raw_text`.
 
-**`QuestionResponse`** — `question_id`, `question_text`, `topic`, `difficulty_level`.
+**`QuestionResponse`** — `question_id`, `question_text`, `topic`, `difficulty_level`,
+`expected_concepts[]` (từ khoá rubric trích từ `expected_answer`, cap ~8).
 
 **`EvaluationRequest`** — `question_id`, `session_id`, `question_text`, `answer_text`,
 `job_description_text`, `competencies[]`.
@@ -181,7 +186,9 @@ và **reflection**.
 
 **`FlowSignalType`** — `FLOW_SIGNAL_TYPE_UNSPECIFIED = 0`, `READY = 1`, `WAIT = 2`.
 
-**`TTSRequest`** — `text`, `voice_id`, `session_id`.
+**`TTSRequest`** — `text`, `voice_id`, `session_id`, `question_id` (id câu hỏi/greeting
+để lưu clip TTS phục vụ ghép PiP offline), `tts_start_ms` (offset đồng hồ phiên khi lượt
+TTS bắt đầu).
 
 **`SessionSummaryRequest`** — `session_id`, `questions_and_answers[]`
 (`QuestionAndAnswer`: `question_id`, `question_text`, `answer_text`, `score`).
@@ -193,13 +200,39 @@ và **reflection**.
 `current_question_text`, `answer_text` (rỗng khi ứng viên im lặng),
 `conversation_history[]` (`ConversationTurn`: `role` = `assistant`/`candidate`, `text`),
 `job_description_text`, `cv_summary`, `encourage_count`, `clarify_count`,
-`consecutive_redirect_count`.
+`consecutive_redirect_count`, `expected_concepts[]` (từ khoá rubric để so phủ trực tiếp),
+`previous_topics[]` (`PreviousTopic`: `question_index`, `question_text`,
+`expected_concepts[]`, `answer_so_far` — phát hiện overlap câu hỏi trước),
+`follow_up_depth`, `max_follow_up_depth`, `explored_topics[]`, `concepts_covered[]`,
+`pending_confirm_topic`.
 
-Comment trong proto ghi rõ ba trường đếm là **gợi ý chỉ đọc** — workflow sở hữu các trần,
+Comment trong proto ghi rõ các trường đếm là **gợi ý chỉ đọc** — workflow sở hữu các trần,
 AI Service không được tự tăng chúng.
 
-**`RouteNextTurnResponse`** — `action` (`encourage`/`clarify`/`redirect`/`next`),
-`spoken_text`, `reason` (chỉ để log nội bộ).
+**`RouteNextTurnResponse`** — `action` (một trong `encourage` / `clarify` / `redirect` /
+`wait` / `confirm` / `follow_up` / `next`), `spoken_text`, `reason` (chỉ để log nội bộ),
+`overlap_hits[]` (`OverlapHit`: ghi công câu hỏi trước mà không dời FSM),
+`follow_up` (`TopicCandidate`: chủ đề mới ứng viên vừa nêu, cần bằng chứng verbatim),
+`concepts_covered_delta[]`, `relevance` (0–1, mức router tự tin lượt nói bám rubric),
+`missing_concepts[]` (khái niệm rubric hiện tại còn thiếu trong câu trả lời).
+
+Ghi chú: bên AI Service, `RouteNextTurnResult` (pydantic) còn có action `meta` (tương tác
+kỹ thuật: nhắc lại/hỏi rõ câu hỏi); workflow ánh xạ và áp trần. `relevance` và
+`missing_concepts` là hai trường **mới**; workflow dùng `relevance < 0.60` để hạ soft turn
+xuống `next` khi câu có rubric (xem [tài liệu 12](./12-workflow-temporal.md)).
+
+**`SessionEvaluationRequest`** (RPC `EvaluateSession`) — `session_id`,
+`job_description_text`, `competencies[]`, `language_preference`, `turns[]`
+(`SessionEvaluationTurn`: `question_index`, `question_id`, `question_text`, `answer_text`,
+`expected_concepts[]`, `expected_answer`).
+
+**`SessionEvaluationResponse`** — `overall_score`, `performance_rating`, `summary_text`,
+`strengths[]`, `areas_for_improvement[]`, `recommendations[]`, `coverage[]`
+(`CoverageItem`: `concept`, `status` = `covered`/`vague`/`missing`, `quote`,
+`source_question_index`, `assigned_question_index`, `start_ms`, `end_ms`),
+`per_question[]` (`PerQuestionEval`: `question_index`, `question_id`, `score`,
+`answer_summary`, `expected_answer_fit`, `semantic_match`, `strengths[]`, `weaknesses[]`,
+`improvement_suggestions[]`).
 
 #### gRPC metadata (Workflow Service → AI Service)
 
@@ -248,7 +281,9 @@ Hợp đồng: `proto/workflow_service.proto`. Health check qua `grpc_health_pro
 
 **`WorkflowInitResponse`** — `workflow_id`, `status` (trả cố định `"initiated"`).
 
-**`AnswerSubmission`** — `session_id`, `question_id`, `answer_text`, `answer_audio_path`.
+**`AnswerSubmission`** — `session_id`, `question_id`, `answer_text`, `answer_audio_path`,
+`answer_duration_ms` (int64, thời lượng nghe theo speech-clock), `submission_id`
+(ID client sinh cho xử lý đúng-một-lần khi retry HTTP/gRPC).
 
 **`AnswerAcknowledgement`** — `acknowledged` (bool), `next_action` (trả cố định
 `"evaluation"`).
@@ -314,12 +349,12 @@ flowchart LR
 
     GW -->|"InitiateWorkflow<br/>SubmitAnswer<br/>NotifyCandidateEvent<br/>GetAnalytics<br/>GetWorkflowStatus"| WF
     GW -->|"StreamAudio (bidi)<br/>GenerateTTS (server stream)"| AI
-    WF -->|"GenerateQuestion<br/>RouteNextTurn<br/>EvaluateAnswer<br/>GenerateSessionSummary"| AI
+    WF -->|"GenerateQuestion<br/>RouteNextTurn<br/>EvaluateAnswer<br/>GenerateSessionSummary<br/>EvaluateSession"| AI
 ```
 
-API Gateway **không** gọi `GenerateQuestion`, `EvaluateAnswer`, `RouteNextTurn` hay
-`GenerateSessionSummary` — bốn RPC đó thuộc quyền điều phối của Workflow Service.
-Ngược lại, Workflow Service **không** gọi `StreamAudio` hay `GenerateTTS`.
+API Gateway **không** gọi `GenerateQuestion`, `EvaluateAnswer`, `RouteNextTurn`,
+`GenerateSessionSummary` hay `EvaluateSession` — năm RPC đó thuộc quyền điều phối của
+Workflow Service. Ngược lại, Workflow Service **không** gọi `StreamAudio` hay `GenerateTTS`.
 
 ---
 
@@ -331,7 +366,7 @@ Ngược lại, Workflow Service **không** gọi `StreamAudio` hay `GenerateTTS
 |----------|---------|
 | Image | `apache/kafka:3.7.0`, chế độ **KRaft** (không cần ZooKeeper) |
 | Listener nội bộ | `PLAINTEXT://kafka:9092` |
-| Listener từ host | `PLAINTEXT_HOST://localhost:29092` |
+| Listener từ host | `PLAINTEXT_HOST://localhost:39092` (ánh xạ host `39092:39092`) |
 | Controller | `CONTROLLER://:9093`, quorum `1@kafka:9093` |
 | Replication factor | 1 (mọi topic) |
 | Partition | 1 (mọi topic tạo bởi `kafka-init`) |
@@ -339,7 +374,7 @@ Ngược lại, Workflow Service **không** gọi `StreamAudio` hay `GenerateTTS
 
 ### C.2. Danh mục topic
 
-**17 topic được tạo trước bởi `kafka-init`:**
+**18 topic được tạo trước bởi `kafka-init`:**
 
 | Topic | Producer | Consumer group |
 |-------|----------|----------------|
@@ -352,21 +387,23 @@ Ngược lại, Workflow Service **không** gọi `StreamAudio` hay `GenerateTTS
 | `cv.jd_match.failed` | ai-service | *(không có consumer trong mã nguồn)* |
 | `job_description.created` | api-gateway (outbox) | `ai-service-consumer` |
 | `job_description.analyzed` | ai-service | `workflow-service-consumer` |
-| `session.created` | api-gateway (outbox) | `workflow-service-consumer` (**cố ý bỏ qua**) |
+| `session.created` | api-gateway (outbox) | `workflow-service-consumer` (**cố ý bỏ qua khi Temporal khả dụng**) |
 | `session.completed` | workflow-service | `api-gateway-session-completed`, `ai-service-integrity-audit`, `ai-service-rich-media-lowprio` |
 | `workflow.question_generated` | workflow-service | `api-gateway-workflow-events` |
 | `workflow.evaluation_completed` | workflow-service | `api-gateway-workflow-events` |
-| `workflow.step_failed` | workflow-service | *(không có consumer trong mã nguồn)* |
+| `workflow.answer_processed` | workflow-service | `api-gateway-workflow-events` |
+| `workflow.step_failed` | workflow-service | `api-gateway-workflow-events` |
 | `user.profile.changed` | api-gateway | `workflow-service-consumer` |
 | `audio.assembled` | ai-service | `api-gateway-audio-assembled` |
 | `session.media_ready` | api-gateway (outbox) | `workflow-service-consumer`, `ai-service-rich-media-lowprio` |
 
-**2 topic không nằm trong `kafka-init`** (dựa vào auto-create):
+**Các topic không nằm trong `kafka-init`** (dựa vào auto-create):
 
 | Topic | Producer | Consumer |
 |-------|----------|----------|
 | `cv.analyze.requested` | api-gateway (outbox, từ `POST /cv/:fileId/analyze`) | *Không tìm thấy consumer trong mã nguồn* |
 | `audio_assembly_failed` | ai-service (`AudioAssemblerService`) | *Không tìm thấy consumer trong mã nguồn* |
+| `stt.offline.ready` | api-gateway (`AudioAssembledConsumer`) và ai-service (`audit/offline_answer_text.py`, gọi bởi `rich-media-worker`) | `workflow-service-consumer` (signal `stt_offline_ready`) |
 
 Các topic "không có consumer" là điểm mở rộng cho quan sát/telemetry, hoặc để frontend
 theo dõi qua polling (`GET /cv/:fileId/analysis`).
@@ -504,6 +541,14 @@ Ghi chú: struct payload phía Go **không có** `userId` và `feedback`, và kh
 nào gọi activity `EmitEvaluationCompleted` trong `interview_workflow.go`. Trên thực tế
 `session:evaluation` do đó không được phát trong luồng hiện tại — điều này khớp với thiết
 kế "không chấm điểm trực tiếp trong buổi phỏng vấn".
+
+#### `workflow.answer_processed` (workflow-service)
+
+Biên nhận để Gateway đóng bản ghi relay câu trả lời bền vững. Payload
+(`EmitAnswerProcessedInput`): `sessionId`, `userId`, `submissionId`, `questionId`,
+`status` (`accepted` / `duplicate` / `stale` / `failed`), `appliedAction`.
+`WorkflowEventsConsumer.handleAnswerProcessed` dùng `submissionId` để cập nhật trạng thái
+thực của lần nộp và phát `session:processing`/kết quả cho client.
 
 #### `workflow.step_failed` (workflow-service)
 

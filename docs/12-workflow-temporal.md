@@ -27,9 +27,11 @@ Khai báo tại đầu `interview_workflow.go`:
 | `SubmitAnswerSignalName` | `"submit_answer"` | Signal nộp câu trả lời |
 | `CommandSignalName` | `"workflow_command"` | Signal lệnh (`skip`, `end`) |
 | `MediaReadySignalName` | `"media_ready"` | Signal client đã chốt manifest media |
+| `OfflineReadySignalName` | `"stt_offline_ready"` | Signal chép lời offline đã ghi xong (nghe từ Kafka `stt.offline.ready`) |
 | `CandidateEventSignalName` | `"candidate_event"` | Signal vòng đời ứng viên (`joined`, `ready`) |
 | `CandidateJoinedTimeout` | **2 phút** | Thời gian chờ ứng viên vào phòng |
 | `CandidateReadyTimeout` | **5 phút** | Thời gian chờ ứng viên bấm "sẵn sàng" |
+| `OfflineSTTTimeout` | **2 phút** | Thời gian chờ chép lời offline trước khi chấm điểm |
 | `DefaultSessionTimeout` | **30 phút** | Thời lượng tối đa của vòng hỏi |
 | `DefaultMaxQuestions` | **5** | Số câu hỏi chính tối đa khi không có bộ câu hỏi HR |
 
@@ -38,7 +40,9 @@ Các giá trị chưa đặt tên hằng số nhưng cố định trong mã:
 | Nơi | Giá trị |
 |-----|---------|
 | Timeout chờ signal `media_ready` | **15 phút** |
-| `applyRouteCaps` — trần `encourage` | 1 lần mỗi câu hỏi chính |
+| `minimumSoftTurnRelevance` (`route_policy.go`) | **0.60** — hạ soft turn xuống `next` khi câu có rubric mà router không đủ tự tin |
+| `maxMetaPerQuestion` | **3** — số lượt `meta` (tương tác kỹ thuật) tối đa mỗi câu hỏi chính |
+| `applyRouteCaps` — trần `encourage` | 2 lần mỗi câu hỏi chính (tiered silence): `encourageCount >= 2` → `next` |
 | `applyRouteCaps` — trần `clarify` | 2 lần mỗi câu hỏi chính khi câu trả lời "meaty" (EN ≥30 từ / VI ≥45 từ / thời lượng ≥10s); lần 2 trên câu ngắn → `next` |
 | `applyRouteCaps` — trần `redirect` liên tiếp | 1 lần |
 | `applyRouteCaps` — `wait` | Giữ nguyên `wait` (im lặng lần 2 sau encourage; không emit TTS) |
@@ -69,12 +73,13 @@ Cùng package `workflow`. `InterviewWorkflow` chỉ còn hàm điều phối; lo
 
 ## 12.3. Cấu hình activity
 
-Bốn bộ `ActivityOptions` khác nhau được dùng trong cùng một workflow:
+Năm bộ `ActivityOptions` khác nhau được dùng trong cùng một workflow:
 
 | Ngữ cảnh | `StartToCloseTimeout` | Retry policy |
 |----------|----------------------|--------------|
 | `actCtx` — activity thường (`GenerateQuestion`, `RouteNextTurn`) | **45 giây** | `defaultRetryPolicy()`: initial 1s, hệ số 2.0, max interval 30s, tối đa 3 lần |
-| `evalCtx` — chấm điểm và tóm tắt (`EvaluateAnswer`, `GenerateSessionSummary`) | **120 giây** | `defaultRetryPolicy()` |
+| `evalCtx` — chấm điểm và tóm tắt (`EvaluateSession`, `EvaluateAnswer`, `GenerateSessionSummary`) | **120 giây** | `defaultRetryPolicy()` |
+| `checkCtx` — cổng offline STT (`CheckOfflineReady`, `SyncPendingAnswers`) | **15 giây** | `defaultRetryPolicy()` |
 | `emitQCtx` — phát câu hỏi (`EmitQuestionGenerated`) | **10 giây** | Chỉ `MaximumAttempts: 3` |
 | `emitCtx` — phát sự kiện hoàn thành / lỗi (`EmitSessionCompleted`, `EmitWorkflowStepFailed`) | **10 giây** | initial 500ms, hệ số 2.0, max interval 5s, tối đa 3 lần |
 
@@ -135,15 +140,18 @@ stateDiagram-v2
         WaitMedia --> [*]: signal media_ready<br/>HOẶC hết 15 phút
     }
 
-    PhaseAwaitingMedia --> PhaseEvaluation
+    PhaseAwaitingMedia --> AwaitOfflineSTT: CheckOfflineReady + chờ signal<br/>stt_offline_ready HOẶC hết 2 phút<br/>→ SyncPendingAnswers
+    AwaitOfflineSTT --> PhaseEvaluation
 
     state PhaseEvaluation {
-        [*] --> FanOut: khởi chạy song song<br/>EvaluateAnswer cho mỗi PendingAnswer
-        FanOut --> FanIn: thu kết quả tuần tự
-        FanIn --> [*]: mọi đánh giá thành công
+        [*] --> Holistic: EvaluateSession (Evidence Hunter tổng thể)<br/>→ score, summary, coverage[], per_question[]
+        Holistic --> [*]: thành công
+        Holistic --> FanOut: EvaluateSession lỗi (dự phòng)<br/>EvaluateAnswer song song mỗi PendingAnswer
+        FanOut --> GenSum: GenerateSessionSummary
+        GenSum --> [*]
     }
 
-    PhaseEvaluation --> PhaseError: EvaluateAnswer lỗi
+    PhaseEvaluation --> PhaseError: EvaluateAnswer/GenerateSessionSummary lỗi (dự phòng)
     PhaseEvaluation --> PhaseSummary
 
     state PhaseSummary {
@@ -215,7 +223,10 @@ không có câu hỏi HR nào cho lượt chào.
 
 ```mermaid
 flowchart TD
-    RECV["Nhận SubmitAnswerSignal<br/>{ QuestionID, AnswerText, AnswerAudioPath }"] --> QTEXT["Tra currentQuestionText qua getQuestionText<br/>Nếu rỗng → dùng câu hỏi cuối trong state.Questions"]
+    RECV["Nhận SubmitAnswerSignal<br/>{ QuestionID, SubmissionID, AnswerText,<br/>AnswerAudioPath, AnswerDurationMs }"] --> CLAIM{"claimAnswerSubmission<br/>(cổng đúng-một-lần)"}
+    CLAIM -->|"stale (không có câu đang hỏi<br/>hoặc QuestionID cũ)"| REJ["emitAnswerProcessed(status=stale)<br/>return"]
+    CLAIM -->|"duplicate (SubmissionID đã xử lý)"| DUP["emitAnswerProcessed(status=duplicate)<br/>return"]
+    CLAIM -->|"accepted (đánh dấu SubmissionID)"| QTEXT["Tra currentQuestionText qua getQuestionText<br/>Nếu rỗng → dùng câu hỏi cuối trong state.Questions"]
     QTEXT --> HIST["ConversationHistory += { role: 'candidate', text: AnswerText }"]
     HIST --> NONEMPTY{"TrimSpace(AnswerText)<br/>khác rỗng?"}
     NONEMPTY -->|Có| PEND["upsertPendingAnswer:<br/>pendingQID = QuestionID cuối trong state.Questions<br/>(gộp soft-turn ID và UUID của Gateway<br/>về câu hỏi chính hiện tại)"]
@@ -255,13 +266,21 @@ flowchart TD
     GERR -->|Không| MERGE["emitText = prependAcknowledge(spoken, questionText)<br/>→ MỘT lượt TTS duy nhất<br/>state.Questions += nextQuestion<br/>QuestionIndex = nextIndex<br/>ConversationHistory += { interviewer, emitText }<br/>EmitQuestionGenerated"]
 ```
 
+**Idempotency và biên nhận** — `claimAnswerSubmission` (`interview_state.go`) là cổng
+đúng-một-lần: từ chối `stale` khi không có câu hỏi đang hoạt động hoặc `QuestionID` không
+khớp câu cuối; từ chối `duplicate` khi `SubmissionID` đã nằm trong `ProcessedSubmissionIDs`
+(map `json:"-"`, dựng lại tất định khi replay); ngược lại đánh dấu ID và cho qua.
+`SubmissionID` rỗng (client cũ) vẫn được chấp nhận để tương thích khi rolling-deploy. Sau
+khi phân loại, workflow gọi activity `EmitAnswerProcessed` → Kafka `workflow.answer_processed`
+(kèm `status` và `appliedAction`) để Gateway đóng bản ghi relay bền vững.
+
 **Bảng `applyRouteCaps`** (`route_policy.go`):
 
 | `action` đầu vào | Điều kiện | Kết quả |
 |------------------|-----------|---------|
-| `encourage` | `encourageCount >= 1` **và** `clarifyCount == 0` | `clarify` |
-| `encourage` | `encourageCount >= 1` **và** `clarifyCount >= 1` | `next` |
-| `encourage` | `encourageCount == 0` | `encourage` |
+| `encourage` | `encourageCount >= 2` | `next` (đã đủ 2 nudge tiered silence) |
+| `encourage` | `encourageCount < 2` | `encourage` |
+| `clarify` | `FollowUpDepth >= 1` | `next` (không cây FOLLOW_UP → CLARIFY → FOLLOW_UP) |
 | `clarify` | `clarifyCount >= 2` | `next` |
 | `clarify` | `clarifyCount == 1` và câu trả lời meaty | `clarify` |
 | `clarify` | `clarifyCount == 1` và câu trả lời ngắn | `next` |
@@ -269,12 +288,26 @@ flowchart TD
 | `redirect` | `consecutiveRedirects >= 1` | `next` |
 | `redirect` | `consecutiveRedirects == 0` | `redirect` |
 | `wait` | — | `wait` (không TTS, không tăng index) |
+| `meta` | — | passthrough (cap `maxMetaPerQuestion = 3` ép ở `routeLiveTurn`, sau đó `next`) |
 | `follow_up` / `confirm` | — | passthrough (gate Temporal mới là lớp fail-closed) |
-| `clarify` | `FollowUpDepth >= 1` | `next` (không cây FOLLOW_UP → CLARIFY → FOLLOW_UP) |
 | Bất kỳ giá trị khác | — | `next` |
 
-Chú thích trong hàm ghi rõ: trần thuộc quyền workflow, **không** thuộc activity. Khi
-`encourage` đã hết lượt, hàm **ưu tiên `clarify`** (nếu chưa dùng) trước khi buộc `next`.
+Chú thích trong hàm ghi rõ: trần thuộc quyền workflow, **không** thuộc activity. Với
+`encourage`, workflow cho phép **hai** nudge (tiered silence: nudge #1, rồi lời "muốn tôi
+nhắc lại?" #2 — do `resolveSilenceEscalation` chọn nội dung), sau đó tự chuyển `next`.
+
+**Guard bám rubric (`applyRouteRelevanceGuard`)** — Áp **sau** `applyRouteCaps`: nếu action
+là `clarify` / `follow_up` / `confirm`, câu hỏi **có** `expected_concepts`, và
+`route.Relevance < minimumSoftTurnRelevance (0.60)` → hạ xuống `next`. Câu hỏi không có
+rubric vẫn giữ được sự linh hoạt hội thoại. Đây là ranh giới sở hữu fail-closed: LLM lưu
+loát không được tiêu thời gian rubric cho một lượt phụ mà router không dám khẳng định là
+liên quan.
+
+**Ghép công câu hỏi trước (`applyOverlapHits`)** — Router trả `overlap_hits`; workflow chỉ
+chấp nhận hit khi `is_explicit` và `confidence >= 0.85`, rồi gọi activity `AppendCrossAnswer`
+để chèn trích đoạn `"[from Q%d] ..."` vào bản ghi `interview_qa` của câu hỏi trước — không
+dời chỉ số câu hỏi hiện tại. `admitCoveredConcepts` chỉ ghi nhận `concepts_covered_delta`
+khi khái niệm vừa thuộc rubric vừa xuất hiện nguyên văn trong câu trả lời.
 
 ### Nhánh `wait` — giữ mic sau encourage
 
@@ -362,20 +395,23 @@ Signal `media_ready` đến từ Kafka topic `session.media_ready` qua
 
 ```mermaid
 flowchart TD
-    START["CurrentPhase = PhaseEvaluation<br/>Ghi log count = len(state.PendingAnswers)"] --> FANOUT["Với MỖI PendingAnswer:<br/>slots += { pending, future: ExecuteActivity(evalCtx,<br/>EvaluateAnswerActivityName, EvaluateAnswerInput{...}) }"]
-    FANOUT --> NOTE["Toàn bộ activity được khởi chạy TRƯỚC<br/>khi thu bất kỳ kết quả nào → chạy song song"]
-    NOTE --> FANIN["Với mỗi slot: future.Get(ctx, &evaluation)"]
+    PRE["awaitOfflineSTT: CheckOfflineReady + chờ signal<br/>stt_offline_ready HOẶC hết 2 phút → SyncPendingAnswers"] --> START["CurrentPhase = PhaseEvaluation<br/>Dựng SessionEvaluationTurn[] kèm expected_concepts"]
+    START --> HOL["ExecuteActivity(evalCtx, EvaluateSessionActivityName)<br/>— Evidence Hunter tổng thể (ĐƯỜNG CHÍNH)"]
+    HOL --> HOK{"Thành công?"}
+    HOK -->|Có| HRES["Điền state.Evaluations từ per_question[]<br/>summary = { OverallScore, PerformanceRating,<br/>SummaryText, Strengths, AreasForImprovement,<br/>Recommendations, Coverage }"]
+    HRES --> DONE
+
+    HOK -->|"Không (dự phòng)"| FANOUT["Với MỖI PendingAnswer:<br/>slots += future ExecuteActivity(EvaluateAnswerActivityName)"]
+    FANOUT --> FANIN["Với mỗi slot: future.Get(ctx, &evaluation)"]
     FANIN --> ERR{"Lỗi?"}
-    ERR -->|Có| FAIL["handleActivityFailure('evaluation', 'EvaluateAnswer')<br/>CurrentPhase = PhaseError<br/>CompletedAt = now<br/>return WorkflowResult { FinalPhase: error }"]
-    ERR -->|Không| ASSIGN["evaluation.QuestionID = slot.pending.QuestionID<br/>evaluation.AnswerText = slot.pending.AnswerText<br/>state.Evaluations += evaluation"]
+    ERR -->|Có| FAIL["handleActivityFailure('evaluation', 'EvaluateAnswer')<br/>return WorkflowResult { FinalPhase: error }"]
+    ERR -->|Không| ASSIGN["state.Evaluations += evaluation"]
     ASSIGN --> MORE{"Còn slot?"}
     MORE -->|Có| FANIN
-    MORE -->|Không| SUM["CurrentPhase = PhaseSummary<br/>Ghi log questionsAnswered = len(state.Evaluations)"]
-
-    SUM --> GENSUM["ExecuteActivity(evalCtx, GenerateSessionSummaryActivityName,<br/>{ SessionID, Evaluations, Questions, LanguagePreference })"]
+    MORE -->|Không| GENSUM["ExecuteActivity(evalCtx, GenerateSessionSummaryActivityName)"]
     GENSUM --> SERR{"Lỗi?"}
     SERR -->|Có| SFAIL["handleActivityFailure('summary', 'GenerateSessionSummary')"]
-    SERR -->|Không| DONE["CurrentPhase = PhaseCompleted<br/>CompletedAt = workflow.Now(ctx)"]
+    SERR -->|Không| DONE["CurrentPhase = PhaseSummary → PhaseCompleted<br/>CompletedAt = workflow.Now(ctx)"]
 
     DONE --> SCORES["Dựng []ScoreEntry:<br/>qIndex = questionIndexForID(Questions, PendingAnswers, eval.QuestionID)<br/>qText = getQuestionText → getQuestionTextByID<br/>Feedback map gồm strengths, weaknesses,<br/>improvementSuggestions, followUpSuggestion,<br/>answer_summary, expected_answer_fit, semantic_match"]
     SCORES --> EMIT["ExecuteActivity(emitCtx, EmitSessionCompletedActivityName)"]
@@ -578,13 +614,18 @@ workflow hay bộ đếm nào.
 |-------------|---------|-----------|---------|
 | `GenerateQuestionActivityName` | `GenerateQuestion` | `InterviewActivities.GenerateQuestion` | Gọi AI Service sinh câu hỏi, hoặc trả câu hỏi HR prescribed |
 | `RouteNextTurnActivityName` | `RouteNextTurn` | `InterviewActivities.RouteNextTurn` | Quyết định lượt tiếp theo (I/O thuần) |
-| `EvaluateAnswerActivityName` | `EvaluateAnswer` | `InterviewActivities.EvaluateAnswer` | Chấm điểm một câu trả lời |
-| `GenerateSessionSummaryActivityName` | `GenerateSessionSummary` | `InterviewActivities.GenerateSessionSummary` | Sinh tóm tắt buổi phỏng vấn |
+| `EvaluateSessionActivityName` | `EvaluateSession` | `InterviewActivities.EvaluateSession` | Chấm điểm tổng thể "Evidence Hunter" trên toàn transcript (ĐƯỜNG CHÍNH) |
+| `EvaluateAnswerActivityName` | `EvaluateAnswer` | `InterviewActivities.EvaluateAnswer` | Chấm điểm một câu trả lời (đường dự phòng) |
+| `GenerateSessionSummaryActivityName` | `GenerateSessionSummary` | `InterviewActivities.GenerateSessionSummary` | Sinh tóm tắt buổi phỏng vấn (đường dự phòng) |
+| `CheckOfflineReadyActivityName` | `CheckOfflineReady` | `InterviewActivities.CheckOfflineReady` | Kiểm tra chép lời offline đã ghi xong chưa |
+| `SyncPendingAnswersActivityName` | `SyncPendingAnswers` | `InterviewActivities.SyncPendingAnswers` | Nạp lại text câu trả lời từ `interview_qa` (bản chép offline) |
+| `AppendCrossAnswerActivityName` | `AppendCrossAnswer` | `InterviewActivities.AppendCrossAnswer` | Chèn trích đoạn overlap vào bản ghi `interview_qa` câu hỏi trước |
 | `EmitQuestionGeneratedActivityName` | `EmitQuestionGenerated` | `InterviewActivities.EmitQuestionGenerated` | Phát Kafka `workflow.question_generated` |
 | `EmitEvaluationCompletedActivityName` | `EmitEvaluationCompleted` | `InterviewActivities.EmitEvaluationCompleted` | Phát Kafka `workflow.evaluation_completed` |
 | `EmitSessionCompletedActivityName` | `EmitSessionCompleted` | `InterviewActivities.EmitSessionCompleted` | Phát Kafka `session.completed` |
 | `EmitWorkflowStepFailedActivityName` | `EmitWorkflowStepFailed` | `InterviewActivities.EmitWorkflowStepFailed` | Phát Kafka `workflow.step_failed` |
-| `ScheduleReminderActivityName` | `ScheduleReminder` | `background_activities.go` | Lập lịch nhắc nhở |
+| `EmitAnswerProcessedActivityName` | `EmitAnswerProcessed` | `InterviewActivities.EmitAnswerProcessed` | Phát Kafka `workflow.answer_processed` (biên nhận đóng relay Gateway) |
+| `ScheduleReminderActivityName` | `ScheduleReminder` | Chỉ khai báo hằng số (không tìm thấy hiện thực) | Lập lịch nhắc nhở |
 
 **Activity không được `InterviewWorkflow` gọi**: `EmitEvaluationCompleted` và
 `ScheduleReminder`. Không tìm thấy lời gọi nào trong `interview_workflow.go`. Hệ quả là
@@ -601,6 +642,7 @@ phù hợp với thiết kế "không chấm điểm trực tiếp trong buổi 
 | `workflow_command` | `CommandSignal` | gRPC `NotifyCandidateEvent` với `eventType='end'` | Gateway (`POST /interviews/sessions/:id/end`) |
 | `candidate_event` | `CandidateEventSignal` | gRPC `NotifyCandidateEvent` với `eventType='joined'` hoặc `'ready'` | Gateway (WS `session:joined`, `session:ready`) |
 | `media_ready` | `map[string]interface{}{"revision": n}` | Kafka `session.media_ready` | `Consumer.handleSessionMediaReady` |
+| `stt_offline_ready` | `OfflineReadySignal` (`sessionId`) | Kafka `stt.offline.ready` | `Consumer` (chép lời offline đã ghi xong) |
 
 Lưu ý về `media_ready`: consumer gửi một `map` chứa khoá `revision`, còn workflow khai báo
 struct `MediaReadySignal` với tag JSON `revision` — hai bên khớp nhau.
@@ -678,7 +720,7 @@ Chú thích ghi: với 1000 workflow task đồng thời mỗi instance, triển
 | 1 | Số câu hỏi chính tối đa | Bộ câu hỏi HR nếu có, ngược lại 5 | `CountPrescribedQuestions` + `DefaultMaxQuestions` |
 | 2 | Index 0 dành riêng cho lượt chào | Câu hỏi thật bắt đầu từ 1 | `PrescribedBankIndex` |
 | 3 | Lượt chào không tính vào `MaxQuestions` | Không thêm vào `state.Questions` | `interview_workflow.go` pha greeting |
-| 4 | Tối đa 1 lượt `encourage` mỗi câu hỏi | `encourageCount >= 1` → `clarify` hoặc `next` | `applyRouteCaps` |
+| 4 | Tối đa 2 lượt `encourage` (tiered silence) mỗi câu hỏi | `encourageCount >= 2` → `next` | `applyRouteCaps` + `resolveSilenceEscalation` |
 | 5 | Tối đa 2 lượt `clarify` khi câu trả lời meaty | `clarifyCount >= 2` → `next`; lần 2 chỉ khi EN≥30 / VI≥45 / ≥10s | `applyRouteCaps` |
 | 6 | Tối đa 1 lượt `redirect` liên tiếp | `consecutiveRedirects >= 1` → `next` + câu rào HR | `applyRouteCaps` + short-circuit activity |
 | 7 | Reset bộ đếm khi sang câu hỏi mới | Encourage/Clarify/Redirect + `PendingConfirm*` / `FollowUpDepth` / `ConceptsCovered` / `ExploredTopics` | `interview_workflow.go` |
@@ -689,7 +731,10 @@ Chú thích ghi: với 1000 workflow task đồng thời mỗi instance, triển
 | 11 | Im lặng lần 2 trở đi: `wait` | `AnswerText` rỗng + `EncourageCount >= 1` → `wait`; caps giữ `wait`; không emit TTS | Short-circuit `RouteNextTurn` + `applyRouteCaps` |
 | 12 | Không chấm điểm trong buổi phỏng vấn | `RouteNextTurn` không trả điểm; `EvaluateAnswer` chỉ chạy ở `PhaseEvaluation` | Prompt AI + cấu trúc pha |
 | 13 | Ghép câu bridge vào câu hỏi kế tiếp | `prependAcknowledge` → một lượt TTS | `route_policy.go` |
-| 14 | Chấm điểm song song | Khởi chạy hết future trước khi thu | `PhaseEvaluation` |
+| 14 | Chấm điểm tổng thể là chính | `EvaluateSession` (Evidence Hunter) trước; chỉ khi lỗi mới chạy `EvaluateAnswer` song song + `GenerateSessionSummary` | `PhaseEvaluation` (`interview_evaluation.go`) |
+| 14b | Chờ chép lời offline trước khi chấm | `CheckOfflineReady` + signal `stt_offline_ready` / 2 phút, rồi `SyncPendingAnswers` | `awaitOfflineSTT` |
+| 14c | Nộp câu trả lời đúng-một-lần | `claimAnswerSubmission` (`ProcessedSubmissionIDs`) + biên nhận `workflow.answer_processed` | `interview_state.go` + `EmitAnswerProcessed` |
+| 14d | Guard bám rubric cho soft turn | `relevance < 0.60` + có rubric → `next` | `applyRouteRelevanceGuard` |
 | 15 | Ưu tiên bản chụp câu hỏi của thư mời | `invites.questions_snapshot` trước `campaign_questions` | `HydrateSessionContext` |
 | 16 | Câu hỏi HR bỏ qua LLM | `hydrated.QuestionText != ""` → trả trực tiếp | `GenerateQuestion` activity |
 | 17 | Soft-fail khi DB không khả dụng | Trả `HydratedContext` rỗng, `error = nil` | `HydrateSessionContext` |

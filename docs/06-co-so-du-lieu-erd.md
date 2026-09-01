@@ -1,7 +1,7 @@
 # 06. Cơ sở dữ liệu và sơ đồ ERD
 
-Nguồn: 11 tệp SQL trong `docker/init-db/` (`00-temporal-db.sql` đến
-`10-hr-review-rich-media.sql`), chạy tuần tự theo tên tệp bởi entrypoint của PostgreSQL.
+Nguồn: 21 tệp SQL trong `docker/init-db/` (`00-temporal-db.sql` đến
+`20-answer-submission-relay-lease.sql`), chạy tuần tự theo tên tệp bởi entrypoint của PostgreSQL.
 
 ## 6.1. Thông tin chung
 
@@ -15,36 +15,41 @@ Nguồn: 11 tệp SQL trong `docker/init-db/` (`00-temporal-db.sql` đến
 | Sinh khoá chính | `gen_random_uuid()` cho toàn bộ bảng dùng `UUID PRIMARY KEY` |
 | Kiểu thời gian | `TIMESTAMPTZ` toàn hệ thống, mặc định `NOW()` |
 | Lớp truy cập | SQL thuần qua `pg.Pool` (Node.js), `lib/pq` (Go), `psycopg2` (Python) — **không dùng ORM** |
-| Tổng số bảng | **37** |
+| Tổng số bảng | **42** (không tính schema riêng của Temporal) |
 
-Bảng `rate_limit_config` được tạo ở `01-schema.sql` nhưng bị `DROP TABLE IF EXISTS` ở
-`03-hr-campaign-schema.sql` với chú thích "rate limiting uses Redis". Bảng này không còn
-tồn tại trong schema cuối.
+Bảng `rate_limit_config` được tạo ở `01-schema.sql` và **vẫn được giữ lại**:
+`03-hr-campaign-schema.sql` có chú thích rõ giữ bảng này (RateLimitService còn nạp
+endpoint pattern từ Postgres, cửa sổ đếm thực thi bằng Redis), và
+`13-question-bank-recommend-indexes.sql` tạo lại bảng nếu volume cũ bị mất.
+
+Bảng `refresh_tokens` **đã bị xoá** ở `11-drop-refresh-tokens.sql`; `01-schema.sql`
+không còn tạo bảng này. Refresh token chỉ nằm ở Redis.
 
 ## 6.2. Phân nhóm bảng
 
 | Nhóm | Bảng |
 |------|------|
-| **Danh tính** (3) | `users`, `refresh_tokens`, `profiles` |
+| **Danh tính** (2) | `users`, `profiles` |
 | **Tổ chức** (3) | `organizations`, `organization_members`, `candidates` |
 | **Tài liệu** (2) | `cv_documents`, `job_descriptions` |
 | **Phân tích CV** (4) | `cv_analysis_results`, `cv_structured_data`, `cv_jd_match_results`, `job_roles` |
+| **Skill graph** (3) | `skills`, `skill_synonyms`, `skill_relations` (migration 14) |
 | **Nhập CV theo lô** (2) | `cv_import_batches`, `cv_import_items` |
 | **Chiến dịch** (4) | `campaigns`, `campaign_candidates`, `campaign_questions`, `question_bank_items` |
 | **Thư mời** (1) | `invites` |
-| **Buổi phỏng vấn** (3) | `interview_sessions`, `interview_qa`, `consents` |
+| **Buổi phỏng vấn** (4) | `interview_sessions`, `interview_qa`, `consents`, `interview_answer_submissions` (migration 19/20) |
 | **Media và proctoring** (7) | `interview_media`, `media_upload_reservations`, `session_media_manifests`, `observable_signals`, `session_interrupt_events`, `technical_media_events`, `technical_reports` |
 | **Chấm điểm** (2) | `evaluation_runs`, `evaluation_results` |
 | **Liêm chính** (1) | `integrity_reports` |
 | **Rich media** (2) | `interview_sentence_chapters`, `interview_pip_media` |
 | **Hạ tầng sự kiện** (2) | `outbox_events`, `processed_events` |
+| **Cấu hình / vận hành** (2) | `platform_settings` (migration 16/18), `rate_limit_config` |
 | **Audit** (1) | `audit_logs` |
 
 ## 6.3. Sơ đồ ERD — Toàn cảnh (quan hệ chính)
 
 ```mermaid
 erDiagram
-    users ||--o{ refresh_tokens : "sở hữu"
     users ||--|| profiles : "có 1"
     users ||--o{ cv_documents : "tải lên"
     users ||--o{ job_descriptions : "tạo"
@@ -86,6 +91,7 @@ erDiagram
     invites |o--o| interview_sessions : "sinh session"
 
     interview_sessions ||--o{ interview_qa : "gồm"
+    interview_sessions ||--o{ interview_answer_submissions : "relay câu trả lời"
     interview_sessions ||--o{ consents : "có"
     interview_sessions ||--o{ interview_media : "có"
     interview_sessions ||--o{ media_upload_reservations : "có"
@@ -115,14 +121,6 @@ erDiagram
         TEXT_ARRAY roles "NOT NULL, DEFAULT '{candidate}'"
         TIMESTAMPTZ created_at "NOT NULL, NOW()"
         TIMESTAMPTZ updated_at "NOT NULL, NOW()"
-    }
-
-    refresh_tokens {
-        UUID id PK "KHÔNG CÒN ĐƯỢC DÙNG"
-        UUID user_id FK "NOT NULL, CASCADE"
-        VARCHAR255 token_hash "NOT NULL, SHA-256"
-        TIMESTAMPTZ expires_at "NOT NULL"
-        TIMESTAMPTZ created_at "NOT NULL"
     }
 
     profiles {
@@ -163,7 +161,6 @@ erDiagram
         TIMESTAMPTZ created_at
     }
 
-    users ||--o{ refresh_tokens : ""
     users ||--|| profiles : ""
     users ||--o{ organization_members : ""
     organizations ||--o{ organization_members : ""
@@ -178,10 +175,10 @@ erDiagram
 | `organization_members` | `UNIQUE (org_id, user_id)` | Một người một vai trò trong một tổ chức |
 | `candidates` | `UNIQUE (organization_id, email)` | Một email là một ứng viên duy nhất trong tổ chức |
 
-**Bảng `refresh_tokens` không còn được sử dụng** — `AuthService` hiện lưu refresh token
-trong **Redis** qua `RefreshTokenStore` (khoá `refresh_token:{sha256(token)}`, TTL do Redis
-quản lý). Bảng vẫn tồn tại trong schema vì `01-schema.sql` không được sửa, nhưng không có
-đoạn mã nào đọc hoặc ghi nó nữa. Chi tiết ở [tài liệu 07, mục 7.3](./07-api-rest.md).
+**Không còn bảng `refresh_tokens`** — Bảng này đã bị xoá ở `11-drop-refresh-tokens.sql`
+và `01-schema.sql` không còn tạo nó. `AuthService` lưu refresh token trong **Redis** qua
+`RefreshTokenStore` (khoá `refresh_token:{sha256(token)}`, TTL do Redis quản lý). Chi tiết
+ở [tài liệu 07, mục 7.3](./07-api-rest.md).
 
 **Tài khoản mẫu** (`07-seed-accounts.sql`, idempotent, dùng `crypt(..., gen_salt('bf',10))`):
 
@@ -410,7 +407,7 @@ erDiagram
         UUID job_description_id FK "NOT NULL"
         UUID cv_document_id FK "NULL"
         VARCHAR2 language_preference "CHECK IN (en, vi), DEFAULT en"
-        VARCHAR50 status "DEFAULT created (9 giá trị, app enforced)"
+        VARCHAR50 status "DEFAULT created (app enforced; xem danh sách dưới)"
         TIMESTAMPTZ started_at "NULL"
         TIMESTAMPTZ completed_at "NULL"
         INTEGER duration_seconds "NULL"
@@ -425,6 +422,7 @@ erDiagram
         INTEGER media_manifest_revision "NOT NULL, DEFAULT 0 (migration 06)"
         TIMESTAMPTZ paused_at "NULL (migration 06)"
         TEXT last_interrupt_reason "NULL (migration 06)"
+        JSONB coverage_json "NULL (migration 15) — ma trận phủ Evidence Hunter"
         TIMESTAMPTZ created_at
     }
 
@@ -442,6 +440,7 @@ erDiagram
         VARCHAR30 expected_answer_fit "NULL (migration 03)"
         UUID video_segment_id FK "NULL, SET NULL (migration 03)"
         VARCHAR20 question_source "DEFAULT hr (migration 03)"
+        JSONB expected_concepts "NOT NULL, DEFAULT [] (migration 15)"
         TIMESTAMPTZ created_at
     }
 
@@ -462,13 +461,17 @@ erDiagram
     users ||--o{ consents : ""
 ```
 
-**Giá trị `interview_sessions.status`** — Không dùng enum SQL; `COMMENT ON COLUMN` trong
-migration `06` liệt kê chính xác 9 giá trị được ứng dụng thực thi:
+**Giá trị `interview_sessions.status`** — Không dùng enum SQL; giá trị do ứng dụng thực thi.
+`COMMENT ON COLUMN` trong migration `06` liệt kê 10 giá trị:
 
 ```
 created | interviewing | paused | awaiting_media | evaluating
-| completed | forfeited | media_failed | evaluation_failed
+| completed | forfeited | media_failed | evaluation_failed | system_failed
 ```
+
+Ngoài ra migration `17-interview-workflow-recovery.sql` bổ sung trạng thái trung gian
+`starting` (có partial index để đối soát/khởi động lại workflow Temporal); API Gateway
+đặt `starting` khi bắt đầu và chuyển sang `interviewing` sau khi Temporal xác nhận.
 
 **Ràng buộc quan trọng**
 
@@ -491,7 +494,7 @@ erDiagram
         UUID id PK
         UUID session_id FK "NOT NULL, CASCADE"
         INTEGER question_index "NOT NULL, DEFAULT 0"
-        VARCHAR20 media_type "CHECK IN (audio, video, screen)"
+        VARCHAR20 media_type "CHECK IN (audio, video, screen, tts) — tts thêm ở migration 12"
         VARCHAR500 minio_path "NOT NULL"
         INTEGER start_ms "NOT NULL, DEFAULT 0"
         INTEGER end_ms "NOT NULL, DEFAULT 0"
@@ -501,7 +504,7 @@ erDiagram
     media_upload_reservations {
         UUID id PK
         UUID session_id FK "NOT NULL, CASCADE"
-        VARCHAR20 media_type "CHECK IN (audio, video, screen)"
+        VARCHAR20 media_type "CHECK IN (audio, video, screen, tts) — tts thêm ở migration 12"
         INTEGER question_index "NOT NULL, DEFAULT 0"
         INTEGER chunk_index "NOT NULL, DEFAULT 0"
         VARCHAR500 minio_path "NOT NULL, server sinh"
@@ -703,14 +706,110 @@ erDiagram
 **Ghi chú về `audit_logs`** — Bảng cố ý **không có khoá ngoại** để bản ghi audit vẫn tồn
 tại sau khi thực thể gốc bị xoá.
 
-## 6.10. Trình tự migration
+## 6.10. Sơ đồ ERD — Skill graph, cấu hình vận hành và relay câu trả lời
+
+```mermaid
+erDiagram
+    skills {
+        TEXT id PK
+        TEXT name "NOT NULL"
+        TEXT domain "NOT NULL, DEFAULT '', idx"
+        TEXT category "NOT NULL, DEFAULT '', idx"
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+
+    skill_synonyms {
+        UUID id PK
+        TEXT skill_id FK "NOT NULL, CASCADE"
+        TEXT synonym "NOT NULL, idx LOWER(synonym)"
+    }
+
+    skill_relations {
+        UUID id PK
+        TEXT skill_id FK "NOT NULL, CASCADE"
+        TEXT related_skill_id FK "NOT NULL, CASCADE"
+        TEXT relation_type "CHECK IN (parent, child, related)"
+    }
+
+    platform_settings {
+        VARCHAR120 key PK
+        TEXT value "NOT NULL"
+        VARCHAR60 group_name "NOT NULL, DEFAULT general"
+        VARCHAR200 label "NOT NULL, DEFAULT ''"
+        TEXT description "NOT NULL, DEFAULT ''"
+        VARCHAR20 type "CHECK IN (string, number, boolean, select)"
+        JSONB options "NULL (cho type=select)"
+        NUMERIC min_value "NULL"
+        NUMERIC max_value "NULL"
+        NUMERIC step "NULL"
+        TIMESTAMPTZ updated_at "NOT NULL, NOW()"
+        UUID updated_by FK "NULL, SET NULL"
+    }
+
+    interview_answer_submissions {
+        UUID id PK
+        UUID session_id FK "NOT NULL, CASCADE"
+        UUID user_id FK "NOT NULL, CASCADE"
+        VARCHAR255 submission_id "NOT NULL"
+        CHAR64 payload_hash "NOT NULL"
+        VARCHAR500 question_id "NOT NULL"
+        INTEGER question_index "NOT NULL"
+        TEXT question_text "NOT NULL"
+        TEXT answer_text "NOT NULL"
+        VARCHAR500 answer_audio_path "NULL"
+        BIGINT answer_duration_ms "NOT NULL, DEFAULT 0"
+        UUID qa_id FK "NULL, SET NULL -> interview_qa"
+        VARCHAR20 status "CHECK: pending|delivering|retry_wait|signaled|processed|rejected"
+        VARCHAR20 workflow_status "NULL"
+        VARCHAR50 applied_action "NULL"
+        INTEGER signal_attempt_count "NOT NULL, DEFAULT 0"
+        TIMESTAMPTZ next_attempt_at "NOT NULL, NOW()"
+        TIMESTAMPTZ last_signal_at "NULL"
+        UUID lease_token "NULL (migration 20)"
+        TIMESTAMPTZ lease_expires_at "NULL (migration 20)"
+        TIMESTAMPTZ processed_at "NULL"
+        TEXT error_message "NULL"
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+
+    skills ||--o{ skill_synonyms : "có"
+    skills ||--o{ skill_relations : "skill_id"
+    skills ||--o{ skill_relations : "related_skill_id"
+    users |o--o{ platform_settings : "updated_by"
+    interview_sessions ||--o{ interview_answer_submissions : "relay"
+    users ||--o{ interview_answer_submissions : "nộp"
+    interview_qa |o--o| interview_answer_submissions : "qa_id"
+```
+
+**Ràng buộc UNIQUE và index đặc biệt**
+
+| Bảng | Ràng buộc / index | Ghi chú |
+|------|-------------------|---------|
+| `skills` | `id` PK dạng TEXT | Nguồn seed: `skill_graph/data/it_skills.json` (import bằng `import_skill_graph.py`) |
+| `skill_synonyms` | `UNIQUE (skill_id, synonym)` + `idx LOWER(synonym)` | Chuẩn hoá tên kỹ năng cho CV analysis |
+| `skill_relations` | `UNIQUE (skill_id, related_skill_id, relation_type)`, `CHECK (skill_id <> related_skill_id)` | Quan hệ parent/child/related |
+| `platform_settings` | `key` PK | Cấu hình TTS/STT admin chỉnh; AI Service làm mới mỗi 60s (migration 16/18) |
+| `interview_answer_submissions` | `UNIQUE (session_id, submission_id)` | Relay câu trả lời đúng-một-lần; index bộ phận `idx_answer_submissions_relay` cho các trạng thái đang xử lý (migration 19/20) |
+
+**Skill graph** — Ba bảng `skills`, `skill_synonyms`, `skill_relations` là ontology kỹ năng
+IT phục vụ `SkillNormalizer` trong phân tích CV. Bảng `job_roles` (migration 01) được
+cùng script `import_skill_graph.py` upsert.
+
+**Relay câu trả lời** — `interview_answer_submissions` là outbox bền vững cho đường ghi
+câu trả lời: một lần nộp (theo `submission_id`) được `AnswerSubmissionRelayWorker` đẩy
+sang Temporal đúng-một-lần; cột `lease_token`/`lease_expires_at` cho phép nhiều instance
+Gateway giao mà không trùng. Chi tiết luồng ở [tài liệu 05, F-F4](./05-dac-ta-chuc-nang.md).
+
+## 6.11. Trình tự migration
 
 | Tệp | Nội dung chính |
 |-----|----------------|
 | `00-temporal-db.sql` | Chuẩn bị database cho Temporal |
-| `01-schema.sql` | Tạo user `temporal`; 11 bảng nền tảng: `users`, `refresh_tokens`, `profiles`, `cv_documents`, `job_descriptions`, `interview_sessions`, `interview_qa`, `rate_limit_config`, `outbox_events`, `processed_events`, `cv_analysis_results`, `job_roles` |
+| `01-schema.sql` | Tạo user `temporal`; 11 bảng nền tảng: `users`, `profiles`, `cv_documents`, `job_descriptions`, `interview_sessions`, `interview_qa`, `rate_limit_config`, `outbox_events`, `processed_events`, `cv_analysis_results`, `job_roles` (refresh token nằm ở Redis, không tạo bảng) |
 | `02-jd-match-schema.sql` | `cv_structured_data`, `cv_jd_match_results` |
-| `03-hr-campaign-schema.sql` | **Bước chuyển hướng lớn nhất** — `DROP rate_limit_config`; tạo 12 bảng HR/campaign; `ALTER` thêm cột đa chủ thể (`organization_id`, `candidate_id`) vào `cv_documents`; thêm `campaign_id`, `candidate_id`, `invite_id` vào `interview_sessions`; thêm 5 cột HR vào `interview_qa`; tạo `audit_logs` |
+| `03-hr-campaign-schema.sql` | **Bước chuyển hướng lớn nhất** — **giữ** `rate_limit_config`; tạo 12 bảng HR/campaign; `ALTER` thêm cột đa chủ thể (`organization_id`, `candidate_id`) vào `cv_documents`; thêm `campaign_id`, `candidate_id`, `invite_id` vào `interview_sessions`; thêm 5 cột HR vào `interview_qa`; tạo `audit_logs` |
 | `04-hr-onboarding-bulk.sql` | `email_domain` cho tổ chức; kho câu hỏi phạm vi hệ thống (`scope`, `category`, `difficulty`, bỏ `NOT NULL` của `organization_id`); mở rộng `source` thêm `system`; unique index thứ tự câu hỏi; hai bảng nhập CV theo lô |
 | `05-cv-import-file-id.sql` | `cv_import_items.file_id` + index |
 | `06-interview-proctoring-evaluation.sql` | 6 cột vòng đời cho `interview_sessions`; unique index `interview_qa`; 7 bảng proctoring/chấm điểm |
@@ -718,6 +817,16 @@ tại sau khi thực thể gốc bị xoá.
 | `08-invite-question-snapshot.sql` | `invites.questions_snapshot` |
 | `09-integrity-reports.sql` | `integrity_reports` + index theo `integrity_tag` |
 | `10-hr-review-rich-media.sql` | `interview_sentence_chapters`, `interview_pip_media` |
+| `11-drop-refresh-tokens.sql` | `DROP TABLE IF EXISTS refresh_tokens` (chuyển sang Redis) |
+| `12-interview-media-tts.sql` | Thêm `tts` vào CHECK `media_type` của `interview_media` và `media_upload_reservations` |
+| `13-question-bank-recommend-indexes.sql` | Hoàn thiện cột/CHECK/index cho `question_bank_items`; **tạo lại** `rate_limit_config` nếu thiếu; index `invites(campaign_id, candidate_id)` |
+| `14-skill-graph.sql` | `skills`, `skill_synonyms`, `skill_relations` |
+| `15-coverage-eval.sql` | `interview_qa.expected_concepts`, `interview_sessions.coverage_json` |
+| `16-admin-settings.sql` | `platform_settings` + seed tham số TTS (VieNeu) và STT (Whisper/Silero) |
+| `17-interview-workflow-recovery.sql` | Partial index cho `interview_sessions` trạng thái `starting` (đối soát Temporal) |
+| `18-admin-runtime-settings.sql` | Seed thêm các tham số audio runtime vào `platform_settings` |
+| `19-answer-submission-outbox.sql` | `interview_answer_submissions` (relay câu trả lời bền vững) |
+| `20-answer-submission-relay-lease.sql` | Thêm cột lease + trạng thái `retry_wait`/`delivering` cho relay |
 
 **Đặc điểm migration** — Từ tệp `02` trở đi, mọi câu lệnh dùng `CREATE TABLE IF NOT EXISTS`,
 `ADD COLUMN IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, `DROP CONSTRAINT IF EXISTS` —
@@ -729,7 +838,7 @@ rỗng**, môi trường đã có volume trước khi thêm migration mới sẽ
 (`_ensure_integrity_schema`, `_ensure_schema`). Ngoài hai worker này, không có công cụ
 migration runtime nào khác trong repository.
 
-## 6.11. Lưu trữ đối tượng trên MinIO
+## 6.12. Lưu trữ đối tượng trên MinIO
 
 Bucket duy nhất: **`interview-platform`**, chế độ `anonymous set none` (bắt buộc presigned URL).
 
@@ -741,12 +850,13 @@ Bucket duy nhất: **`interview-platform`**, chế độ `anonymous set none` (b
 | Video PiP đã ghép | `sessions/{sessionId}/pip/interview-pip.mp4` | `rich-media-worker` | 900 giây (khi đọc) |
 | Báo cáo PDF | `interview-reports/{sessionId}/report.pdf` | Gateway `ReportService` | 900 giây |
 | Tệp CV | Do `FileService` / `CvService` sinh | Gateway | — |
+| Clip TTS (phục vụ ghép PiP offline) | Ghi bởi `audit/tts_persist.py` (kèm bản ghi `interview_media` với `media_type = 'tts'`) | AI Service `GenerateTTS` (best-effort, ngoài luồng gRPC) | — |
 
 Định dạng đường dẫn lưu trong DB là `s3://interview-platform/{objectKey}`. Mọi nơi đọc
 đều kiểm tra tiền tố này trước khi cắt lấy `objectKey` — ví dụ `MediaService.verifyChunk`
 trả `400` "Invalid minio path" nếu tiền tố không khớp.
 
-## 6.12. Lưu trữ trên Redis
+## 6.13. Lưu trữ trên Redis
 
 | Mục đích | Cơ chế | Nơi cài đặt |
 |----------|--------|-------------|

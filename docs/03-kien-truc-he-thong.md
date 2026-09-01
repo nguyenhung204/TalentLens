@@ -52,8 +52,8 @@ flowchart TB
     FE -->|"SSR fetch mẫu PDF<br/>API_INTERNAL_URL"| GW
     GW -->|"gRPC: StreamAudio, GenerateTTS"| AI
     GW -->|"gRPC: InitiateWorkflow, SubmitAnswer,<br/>NotifyCandidateEvent, GetAnalytics,<br/>GetWorkflowStatus"| WF
-    WF -->|"gRPC: GenerateQuestion, RouteNextTurn,<br/>EvaluateAnswer, GenerateSessionSummary"| AI
-    WF <-->|"workflow · signal · query"| TM
+    WF -->|"gRPC: GenerateQuestion, RouteNextTurn,<br/>EvaluateAnswer, GenerateSessionSummary,<br/>EvaluateSession"| AI
+    WF <-->|"workflow · signal · describe"| TM
     TM --- TUI
     TM --> PG
 
@@ -106,6 +106,8 @@ flowchart TB
         C14["AnalyticsController"]
         C15["ReportController"]
         C16["HealthController"]
+        C17["SettingsController<br/>(admin, /settings)"]
+        C18["InternalSettingsController<br/>(nội bộ, /internal/settings)"]
     end
 
     subgraph GUARD["Tầng bảo vệ"]
@@ -205,8 +207,8 @@ flowchart TB
     end
 
     subgraph KFK["internal/kafka"]
-        PRD["Producer<br/>4 topic phát"]
-        CNS["Consumer<br/>4 topic nhận"]
+        PRD["Producer<br/>5 topic phát"]
+        CNS["Consumer<br/>6 topic nhận"]
         IST["IdempotentStore (in-memory, TTL)"]
         RMD["ReadModel"]
     end
@@ -251,7 +253,7 @@ Hai task queue được khai báo trong `internal/worker/worker.go`:
 flowchart TB
     subgraph ENTRY["Điểm vào"]
         SRV["server.py<br/>gRPC server + health + reflection"]
-        SVC["ai_servicer.py<br/>AIServiceServicer (6 RPC)"]
+        SVC["ai_servicer.py<br/>AIServiceServicer (7 RPC)"]
         REG["infrastructure/service_registry.py<br/>Dependency injection"]
     end
 
@@ -274,7 +276,7 @@ flowchart TB
     subgraph INT["interview/"]
         LLMS["llm_service.py"]
         QG["question_gen.py<br/>prompt sinh câu hỏi"]
-        RTG["routing.py<br/>4 tool + prompt điều hướng"]
+        RTG["routing.py<br/>7 tool + prompt điều hướng"]
         EVO["evaluation_ops.py · eval_loop.py<br/>eval_models.py"]
         FM["flow_manager.py · flow_controller.py"]
         CBP["context_budget.py · canary.py"]
@@ -415,6 +417,7 @@ flowchart TB
         T15["workflow.step_failed"]
         T16["session.completed"]
         T17["user.profile.changed"]
+        T18["workflow.answer_processed"]
     end
 
     subgraph C["Nơi nhận"]
@@ -445,9 +448,12 @@ flowchart TB
     WFP --> T14
     WFP --> T15
     WFP --> T16
+    WFP --> T18
 
     T13 --> C1
     T14 --> C1
+    T15 --> C1
+    T18 --> C1
     T11 --> C2
     T16 --> C3
     T7 --> C4
@@ -508,6 +514,8 @@ Chi tiết payload từng topic nằm ở [tài liệu 08](./08-api-realtime-grp
 | Client không chốt manifest media | Timeout 15 phút, workflow chuyển sang chấm điểm |
 | Buổi phỏng vấn quá dài | `DefaultSessionTimeout` = 30 phút, kết thúc vòng hỏi |
 | Socket ngắt rồi kết nối lại | `lastQuestionBySession` phát lại câu hỏi/greeting đang treo khi client gửi `session:joined` |
+| Nộp câu trả lời khi mạng chập chờn / gửi trùng | Câu trả lời ghi bền vững vào `interview_answer_submissions`, worker relay đẩy signal `submit_answer` sang Temporal theo `submission_id`; workflow xử lý đúng-một-lần và phát `workflow.answer_processed` để Gateway đóng bản ghi relay |
+| Workflow bị kẹt ở trạng thái `starting` | Gateway đối soát (`workflow-start-reconciliation.service.ts`) tìm session `starting` và bảo đảm workflow `interview-{sessionId}` chạy |
 | Outbox publish Kafka lỗi | Tăng `retry_count`, backoff luỹ thừa trong câu truy vấn poll; sau `MAX_RETRY_COUNT` = 5 đánh dấu `failed` |
 | Message Kafka lỗi dữ liệu (không thể retry) | `AudioAssembledConsumer` phân loại lỗi tạm thời theo mã lỗi; lỗi dữ liệu bị bỏ để không làm nghẽn consumer group |
 | VieNeu TTS lỗi | Chuyển sang Piper cho cả tiếng Việt (`_flip_to_piper`) |
@@ -566,7 +574,7 @@ flowchart TB
 Ghi chú:
 
 - `docker/init-db` được mount vào `/docker-entrypoint-initdb.d` của PostgreSQL, nên
-  11 tệp SQL chỉ chạy **một lần khi volume còn rỗng**. Vì vậy `integrity-worker` và
+  21 tệp SQL chỉ chạy **một lần khi volume còn rỗng**. Vì vậy `integrity-worker` và
   `rich-media-worker` có hàm `_ensure_integrity_schema` / `_ensure_schema` tạo bảng
   theo kiểu idempotent cho các môi trường đã khởi tạo volume trước khi có migration mới.
 - Temporal dùng chung PostgreSQL với ứng dụng nhưng bằng user riêng `temporal`

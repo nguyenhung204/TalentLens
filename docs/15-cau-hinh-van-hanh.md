@@ -107,7 +107,7 @@ Chú thích khuyến nghị đặt `WHISPER_MODEL=base` nếu GPU có dưới 4 
 | `LLM_PROVIDER` | `groq` | Phân tích CV |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` (bị comment) | ai-service |
 | `INTERVIEW_GROQ_MODEL` | `openai/gpt-oss-120b` (bị comment) | ai-service |
-| `INTERVIEW_GROQ_FALLBACK_MODELS` | 4 model (chỉ trong compose) | ai-service |
+| `INTERVIEW_GROQ_FALLBACK_MODELS` | `openai/gpt-oss-20b,qwen/qwen3.6-27b` (compose) | ai-service |
 
 Cơ chế chọn nhà cung cấp: nếu `OPENAI_API_KEY` bắt đầu bằng `sk-` thì dùng OpenAI, ngược
 lại dùng Groq. Chi tiết ở [tài liệu 13, mục 13.4](./13-pipeline-ai.md).
@@ -208,6 +208,21 @@ Các biến này chỉ xuất hiện dưới dạng bị comment trong `.env.exa
 
 Xem bảng đầy đủ ở [tài liệu 13, mục 13.3](./13-pipeline-ai.md).
 
+### Cấu hình runtime qua Admin Settings (`platform_settings`)
+
+Phần lớn tham số **TTS và STT** không còn cấu hình bằng biến môi trường mà lưu ở bảng
+`platform_settings` (seed ở migration `16-admin-settings.sql` và `18-admin-runtime-settings.sql`).
+
+| Hạng mục | Chi tiết |
+|----------|----------|
+| Người chỉnh | Admin, qua UI `/admin/settings` → API `GET/PATCH /settings`, `POST /settings/bulk` |
+| AI Service nạp | Lúc khởi động đọc trực tiếp Postgres (`ConfigLoader.refresh_from_db_once`); sau đó làm mới mỗi **60 giây** qua `GET /internal/settings` |
+| Hiệu lực | Tham số TTS (VieNeu) có hiệu lực gần như tức thì (đọc live từ cache `cfg`); tham số STT nạp một lần lúc khởi động (`StreamConfig.from_db`), **không** đổi giữa luồng audio |
+| Vẫn ở env | Topology, credential, đường dẫn model, chọn GPU (`WHISPER_DEVICE`, `WHISPER_MODEL`, `TTS_PROVIDER`, `TTS_DISABLED`, thread ORT/OMP) |
+
+Biến môi trường `STT_*` / `VIENEU_*` vẫn tồn tại trong `docker-compose.yml` như override
+khẩn cấp; khi `platform_settings` có giá trị, giá trị DB được ưu tiên cho các tham số tương ứng.
+
 ### Rich media và PDF
 
 | Biến | Mặc định |
@@ -302,7 +317,7 @@ Kích hoạt: `pull_request` và `push` vào `main` / `master`.
 | Job | Runtime | Bước chính |
 |-----|---------|-----------|
 | `api-gateway` | Node 20, cache npm theo `api-gateway/package-lock.json` | `npm ci \|\| npm install`, rồi `npm test -- --passWithNoTests` |
-| `ai-service` | Python 3.11 | `pip install -e ".[dev]"` (dự phòng: cài lẻ pytest, pytest-asyncio, hypothesis, pydantic); chạy **5 tệp test cụ thể**; rồi cổng đánh giá `scripts/eval/eval_interview_scorer.py` |
+| `ai-service` | Python 3.11 | `pip install -e ".[dev]"` (dự phòng: cài lẻ pytest, pytest-asyncio, hypothesis, pydantic); chạy **5 tệp test cụ thể**; kiểm tra chỉ mục RAG đồng bộ với markdown (`scripts/check_rag_index.py`); rồi cổng đánh giá `scripts/eval/eval_interview_scorer.py` |
 | `ai-eval-gate` | Python 3.11 | Chỉ cài `pydantic`; chạy cổng đánh giá; chạy `--self-check-fail` để **chứng minh cổng có thể fail**; cảnh báo nếu output chứa "insufficient power" |
 | `workflow-service` | Go 1.22 | `go test ./internal/workflow/ -count=1` |
 
@@ -381,7 +396,7 @@ flowchart LR
 
 | Tình huống | Hệ quả |
 |------------|--------|
-| Môi trường mới (volume rỗng) | Toàn bộ 11 tệp SQL chạy tuần tự → schema đầy đủ |
+| Môi trường mới (volume rỗng) | Toàn bộ 21 tệp SQL (`00`–`20`) chạy tuần tự → schema đầy đủ |
 | Môi trường đã có volume, thêm migration mới | **Migration mới KHÔNG chạy** |
 
 Hệ thống có hai cơ chế bù trong mã nguồn:
@@ -522,7 +537,7 @@ mã nguồn và chú thích của chính repository.
 | MinIO API | `http://localhost:9000` |
 | MinIO Console | `http://localhost:9001` |
 | MinIO Admin Console | `http://localhost:9002` |
-| Kafka (từ host) | `localhost:29092` |
+| Kafka (từ host) | `localhost:39092` |
 | Kafka (trong mạng Docker) | `kafka:9092` |
 | PostgreSQL | `localhost:5432` |
 | Redis | `localhost:6379` |

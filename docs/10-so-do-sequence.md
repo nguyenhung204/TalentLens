@@ -436,14 +436,16 @@ sequenceDiagram
     GW->>GW: Khớp interview_qa theo thứ tự:<br/>1. UUID = interview_qa.id<br/>2. Số nguyên = question_index<br/>3. hr-q-{N} = question_index N<br/>4. Hàng đầu tiên có answer_audio_path IS NULL
     GW->>GW: UPDATE answer_audio_path<br/>+ ghi cadence vào feedback.proctor_signals.cadence
 
-    FE->>GW: POST /interviews/answers<br/>{ session_id, question_index, question_text,<br/>answer_text, answer_audio_path? }
-    GW->>GW: Chặn nếu status thuộc completed/forfeited/<br/>paused/awaiting_media/evaluating
-    GW->>GW: UPSERT interview_qa<br/>ON CONFLICT (session_id, question_index)
-    GW->>WF: gRPC SubmitAnswer<br/>{ sessionId, questionId, answerText, answerAudioPath }
-    WF->>TM: SignalWorkflow submit_answer
-    WF-->>GW: { acknowledged: true, nextAction: 'evaluation' }
+    FE->>GW: POST /interviews/answers<br/>{ session_id, question_index, question_id,<br/>submission_id, question_text, answer_text,<br/>answer_audio_path?, answer_duration_ms? }
+    GW->>GW: Chặn nếu status thuộc completed/forfeited/<br/>paused/awaiting_media/evaluating/system_failed
+    GW->>PG: BEGIN + khoá session<br/>createOrGet interview_answer_submissions (submission_id)<br/>UPSERT interview_qa ON CONFLICT (session_id, question_index)<br/>COMMIT (bền vững, đúng-một-lần)
+    GW->>GW: answerSubmissionRelay.wake()
     GW-->>FE: emit session:processing { sessionId }
     GW-->>FE: 201 bản ghi interview_qa
+    Note over GW,TM: AnswerSubmissionRelayWorker (poll + lease)
+    GW->>WF: gRPC SubmitAnswer { sessionId, questionId,<br/>submissionId, answerText, answerAudioPath, answerDurationMs }
+    WF->>TM: SignalWorkflow submit_answer
+    WF-->>GW: { acknowledged: true, nextAction: 'evaluation' }
 
     TM->>TM: Selector nhận signal submit_answer
     TM->>TM: Thêm vào ConversationHistory (role: candidate)
@@ -452,13 +454,13 @@ sequenceDiagram
     WF->>WF: Short-circuit: nếu ConsecutiveRedirects ≥ 1<br/>→ trả next + redirectBarrierSpoken (KHÔNG gọi LLM)
     WF->>WF: Short-circuit: nếu answerText rỗng và<br/>EncourageCount ≥ 1 → trả 'wait'
     WF->>WF: PrepareRouteContext: keyword hoá JD/CV<br/>(nếu context budget + canary khớp)
-    WF->>AI: gRPC RouteNextTurn<br/>{ answerText, conversationHistory,<br/>encourageCount, clarifyCount,<br/>consecutiveRedirectCount }
-    AI->>AI: execute_route_next_turn<br/>forced tool-calling 4 tool<br/>max_tokens=80, temperature=0.2
-    AI-->>WF: { action, spoken_text, reason }
-    WF->>WF: Validate action ∈ {encourage, clarify,<br/>redirect, next, wait}, ngược lại → next
+    WF->>AI: gRPC RouteNextTurn<br/>{ answerText, conversationHistory, expectedConcepts,<br/>previousTopics, followUpDepth, encourageCount,<br/>clarifyCount, consecutiveRedirectCount }
+    AI->>AI: execute_route_next_turn<br/>forced tool-calling 7 tool (encourage, clarify,<br/>redirect, move_next_question, follow_up, confirm, meta)
+    AI-->>WF: { action, spoken_text, reason,<br/>overlap_hits, follow_up, relevance, missing_concepts }
+    WF->>WF: Validate action; áp overlap_hits (AppendCrossAnswer)
     WF-->>TM: RouteNextTurnResult
 
-    TM->>TM: applyRouteCaps(action, encourageCount,<br/>clarifyCount, consecutiveRedirects)
+    TM->>TM: applyRouteCaps(...) + applyRouteRelevanceGuard<br/>(clarify/follow_up/confirm → next nếu relevance < 0.60<br/>và câu có rubric) + follow-up gate
 
     alt action = next và còn câu hỏi
         TM->>TM: Reset 3 bộ đếm soft-turn = 0
@@ -678,50 +680,49 @@ sequenceDiagram
     participant GW as api-gateway<br/>SessionCompletionService
 
     Note over TM: PhaseAwaitingMedia — chờ signal media_ready<br/>hoặc timeout 15 phút
+    TM->>WF: Activity CheckOfflineReady
+    Note over TM: awaitOfflineSTT — chờ signal stt_offline_ready<br/>hoặc timeout 2 phút
+    TM->>WF: Activity SyncPendingAnswers (nạp lại text từ interview_qa)
     TM->>TM: PhaseEvaluation
 
-    par Chạy song song cho mỗi PendingAnswer
-        TM->>WF: Activity EvaluateAnswer<br/>StartToClose 120s, retry 3 lần
-        WF->>PG: HydrateSessionContext (nếu JobDescriptionText rỗng)
-        PG-->>WF: description_text, competencies, expected_answer
-        WF->>WF: Nối ExpectedAnswer vào cuối JD text<br/>dưới tiêu đề "Expected answer / rubric:"
-        WF->>AI: gRPC EvaluateAnswer (deadline 90s)<br/>metadata x-language-preference
-        AI->>LLM: generate_json (temperature 0.2, max_tokens 4096)
-        LLM-->>AI: bản nháp đánh giá
-        AI->>AI: run_evaluation_loop:<br/>phê bình → chỉnh sửa
-        AI->>AI: normalize_expected_answer_fit<br/>parse_semantic_match<br/>ensure_non_empty_list
-        opt needs_human_review
-            AI->>AI: Nối [needs_human_review] vào answer_summary<br/>(KHÔNG đưa critic_notes — tránh lộ câu trả lời)
+    TM->>WF: Activity EvaluateSession (Evidence Hunter tổng thể)<br/>StartToClose 120s, deadline 90s
+    WF->>AI: gRPC EvaluateSession { turns[] kèm expected_concepts }
+    AI->>LLM: generate_json (một lượt trên toàn transcript)
+    LLM-->>AI: kết quả holistic
+    AI-->>WF: SessionEvaluationResponse<br/>{ overall_score, performance_rating, summary_text,<br/>strengths, areas_for_improvement, recommendations,<br/>coverage[] (covered|vague|missing), per_question[] }
+    WF-->>TM: SessionEvaluationResult
+
+    alt EvaluateSession lỗi (đường dự phòng)
+        par Chạy song song cho mỗi PendingAnswer
+            TM->>WF: Activity EvaluateAnswer (deadline 90s)
+            WF->>AI: gRPC EvaluateAnswer
+            AI->>LLM: generate_json + run_evaluation_loop (phê bình → chỉnh sửa)
+            LLM-->>AI: đánh giá
+            AI-->>WF: EvaluationResponse
+            WF-->>TM: EvaluationRecord
         end
-        AI-->>WF: EvaluationResponse<br/>{ score, strengths, weaknesses,<br/>improvement_suggestions, follow_up_suggestion,<br/>answer_summary, expected_answer_fit, semantic_match }
-        WF-->>TM: EvaluationRecord
+        alt Có activity lỗi
+            TM->>WF: Activity EmitWorkflowStepFailed
+            WF->>K: publish workflow.step_failed
+            TM-->>TM: WorkflowResult { FinalPhase: error }
+        else
+            TM->>WF: Activity GenerateSessionSummary
+            WF->>AI: gRPC GenerateSessionSummary
+            AI-->>WF: SessionSummaryResponse (suy ra performance_rating nếu cần)
+            WF-->>TM: SessionSummary
+        end
+    else EvaluateSession thành công
+        Note over TM: Tóm tắt + coverage + per-question<br/>đã có trong kết quả holistic
     end
 
-    TM->>TM: Thu kết quả tuần tự
-    alt Có activity lỗi
-        TM->>WF: Activity EmitWorkflowStepFailed
-        WF->>K: publish workflow.step_failed<br/>{ workflowId, step, error, currentSubPhase, languagePreference }
-        TM-->>TM: WorkflowResult { FinalPhase: error }
-    else Tất cả thành công
-        TM->>TM: PhaseSummary
-        TM->>WF: Activity GenerateSessionSummary (StartToClose 120s)
-        WF->>AI: gRPC GenerateSessionSummary<br/>{ questionsAndAnswers[] }
-        AI->>LLM: generate_json
-        LLM-->>AI: bản nháp tóm tắt
-        AI->>AI: run_summary_loop (phê bình → chỉnh sửa)
-        AI->>AI: Nếu performance_rating không hợp lệ<br/>→ suy ra từ overall_score
-        AI-->>WF: SessionSummaryResponse
-        WF-->>TM: SessionSummary
-
-        TM->>TM: PhaseCompleted<br/>Dựng ScoreEntry[] qua questionIndexForID<br/>(bỏ qua topic greeting/encourage/clarify/<br/>redirect/acknowledge)
-        TM->>WF: Activity EmitSessionCompleted
-        WF->>WF: overallScoreFromSummary(summary)
-        WF->>K: publish session.completed (bao DomainEvent)<br/>{ sessionId, summary, scores[], overall_score,<br/>duration_seconds, currentSubPhase, languagePreference }
-        opt Emit lỗi
-            WF-->>TM: lỗi (chỉ ghi log, workflow vẫn hoàn thành)
-        end
-        TM-->>TM: WorkflowResult { FinalPhase: completed }
+    TM->>TM: PhaseSummary → PhaseCompleted<br/>Dựng ScoreEntry[] qua questionIndexForID
+    TM->>WF: Activity EmitSessionCompleted
+    WF->>WF: overallScoreFromSummary(summary)
+    WF->>K: publish session.completed (bao DomainEvent)<br/>{ sessionId, summary, scores[], overall_score,<br/>duration_seconds, currentSubPhase, languagePreference }
+    opt Emit lỗi
+        WF-->>TM: lỗi (chỉ ghi log, workflow vẫn hoàn thành)
     end
+    TM-->>TM: WorkflowResult { FinalPhase: completed }
 
     K->>GW: session.completed (group api-gateway-session-completed)
     GW->>PG: BEGIN

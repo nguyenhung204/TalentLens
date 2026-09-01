@@ -167,6 +167,7 @@ classDiagram
         -proctoringService: InterviewProctoringService
         +createSession(user, dto) Promise~InterviewSession~
         +submitAnswer(user, dto) Promise~InterviewQA~
+        +getAnswerSubmission(user, sessionId, submissionId) Promise~AnswerSubmissionRecovery~
         +getCheckpoint(user, sessionId) Promise~SessionCheckpoint~
         +startInterview(user, sessionId) Promise~InterviewSession~
         +interruptSession(user, sessionId, dto) Promise~InterruptResult~
@@ -234,6 +235,20 @@ classDiagram
         -handleMessage(payload) Promise~void~
         -handleQuestionGenerated(event) Promise~void~
         -handleEvaluationCompleted(event) Promise~void~
+        -handleStepFailed(event) Promise~void~
+        -handleAnswerProcessed(event) Promise~void~
+    }
+
+    class AnswerSubmissionRelayWorker {
+        -db: DatabaseService
+        -submissions: AnswerSubmissionRepository
+        -grpc: GrpcClientService
+        +onModuleInit()
+        +onModuleDestroy()
+        +start()
+        +stop()
+        +wake()
+        -poll() Promise~void~
     }
 
     class AudioAssembledConsumer {
@@ -316,6 +331,8 @@ classDiagram
     InterviewProctoringService ..> InterruptResult
     SessionCompletedConsumer --> SessionCompletionService
     WorkflowEventsConsumer ..> SessionRealtimeNotifier
+    InterviewService --> AnswerSubmissionRelayWorker
+    AnswerSubmissionRelayWorker ..> GrpcClientService
 ```
 
 **Điểm thiết kế** — `SessionRealtimeNotifier` là interface trung gian (token
@@ -323,6 +340,12 @@ classDiagram
 `InterviewService` và `InterviewProctoringService` đẩy được thông báo realtime mà không
 phụ thuộc trực tiếp vào Socket.IO — tránh phụ thuộc vòng giữa module `interviews` và
 `realtime`.
+
+- Đường ghi câu trả lời **bền vững**: `InterviewService.submitAnswer` ghi
+  `interview_answer_submissions` + `interview_qa` trong cùng transaction (idempotent theo
+  `submission_id`), rồi `AnswerSubmissionRelayWorker` (poll + lease) gửi signal
+  `submit_answer` sang Temporal và đóng bản ghi khi nhận `workflow.answer_processed`. Repository
+  liên quan: `AnswerSubmissionRepository` (module `database`).
 
 ## 11.3. API Gateway — Miền Realtime
 
@@ -671,6 +694,13 @@ classDiagram
         +EncourageCount int
         +ClarifyCount int
         +ConsecutiveRedirects int
+        +MetaCount int
+        +FollowUpDepth int
+        +MaxFollowUpDepth int
+        +ExploredTopics []string
+        +ConceptsCovered []string
+        +PendingConfirmTopic string
+        +ProcessedSubmissionIDs map
     }
 
     class InterviewPhase {
@@ -729,6 +759,7 @@ classDiagram
         +Strengths []string
         +AreasForImprovement []string
         +Recommendations []string
+        +Coverage []CoverageItem
     }
 
     class WorkflowResult {
@@ -743,8 +774,14 @@ classDiagram
 
     class SubmitAnswerSignal {
         +QuestionID string
+        +SubmissionID string
         +AnswerText string
         +AnswerAudioPath string
+        +AnswerDurationMs int64
+    }
+
+    class OfflineReadySignal {
+        +SessionID string
     }
 
     class CommandSignal {
@@ -792,11 +829,16 @@ classDiagram
         +GenerateQuestion(ctx, input) *QuestionRecord
         +RouteNextTurn(ctx, input) *RouteNextTurnResult
         +EvaluateAnswer(ctx, input) *EvaluationRecord
+        +EvaluateSession(ctx, input) *SessionEvaluationResult
         +GenerateSessionSummary(ctx, input) *SessionSummary
+        +CheckOfflineReady(ctx, input) *OfflineReadyStatus
+        +SyncPendingAnswers(ctx, input) []PendingAnswer
+        +AppendCrossAnswer(ctx, input) error
         +EmitQuestionGenerated(ctx, input) error
         +EmitEvaluationCompleted(ctx, input) error
         +EmitWorkflowStepFailed(ctx, event) error
         +EmitSessionCompleted(ctx, input) error
+        +EmitAnswerProcessed(ctx, input) error
         +Close() error
     }
 
@@ -904,12 +946,19 @@ classDiagram
 
     class RoutePolicy {
         <<module>>
-        +applyRouteCaps(action, encourageCount, clarifyCount, consecutiveRedirects) string
+        +applyRouteCaps(action, encourageCount, clarifyCount, consecutiveRedirects, words, durationMs, lang, followUpDepth) string
+        +applyRouteRelevanceGuard(action, relevance, expected) string
+        +answerIsMeaty(words, durationMs, lang) bool
         +prependAcknowledge(spoken, questionText) string
         +routeFallbackSpoken(lang) string
         +clarifyFallbackSpoken(lang) string
         +redirectBarrierSpoken(lang) string
         +closingSpoken(lang) string
+    }
+
+    class FollowUpGate {
+        <<module>>
+        +applyFollowUpGate(input) FollowUpGateResult
     }
 
     class ContextBudget {
@@ -957,6 +1006,15 @@ classDiagram
 | `consumer.go` | `ConsumerGroupID` | `workflow-service-consumer` |
 | `context_budget.go` | `defaultRecentTurns` | 5 |
 | `context_budget.go` | Salt canary mặc định | `talentlens-canary-v1` |
+| `route_policy.go` | `minimumSoftTurnRelevance` | 0.60 |
+| `route_policy.go` | `meatyWordThresholdEN` / `meatyWordThresholdVI` | 30 / 45 từ |
+| `route_policy.go` | `meatyDurationThreshold` | 10000 ms |
+| `route_policy.go` | `maxMetaPerQuestion` | 3 |
+| `follow_up_gate.go` | `DefaultMaxFollowUpDepth` | 3 |
+| `follow_up_gate.go` | `FollowUpMinRemaining` | 90 giây |
+| `follow_up_gate.go` | `FollowUpConfidenceDirect` / `FollowUpConfidenceConfirm` | 0.85 / 0.60 |
+| `interview_types.go` | `DefaultMaxQuestions` | 5 |
+| `interview_evaluation.go` | `OfflineSTTTimeout` | 2 phút |
 
 ## 11.8. AI Service — Lớp chính
 
@@ -976,6 +1034,7 @@ classDiagram
         +StreamAudio(request_iterator, context) Iterator
         +GenerateTTS(request, context) Iterator
         +GenerateSessionSummary(request, context) SessionSummaryResponse
+        +EvaluateSession(request, context) SessionEvaluationResponse
         -_next_turn_id(session_id) str
         -_set_last_turn_scripted(session_id, is_scripted)
         -_consume_last_turn_scripted(session_id) bool
@@ -1007,6 +1066,7 @@ classDiagram
         +generate_question(request, language_preference, interview_phase, conversation_history) QuestionResponse
         +evaluate_answer(request, language_preference) EvaluationResponse
         +generate_session_summary(request, language_preference) SessionSummaryResponse
+        +evaluate_session(request, language_preference) SessionEvaluationResponse
         +route_next_turn(request, scripted_reading_nudge) RouteNextTurnResponse
         -_build_question_system_prompt(...) str
         -_build_evaluation_system_prompt(language) str
@@ -1171,6 +1231,11 @@ classDiagram
         +action Literal
         +spoken_text str
         +reason str
+        +overlap_hits list~OverlapHitModel~
+        +follow_up TopicCandidateModel
+        +concepts_covered_delta list~str~
+        +relevance float
+        +missing_concepts list~str~
         +strip_spoken(value)
         +normalize_action(value)
     }
@@ -1631,8 +1696,9 @@ classDiagram
 
 | Nhóm route | Đường dẫn |
 |------------|-----------|
+| `(marketing)` | `/` (trang chủ), `/features`, `/pricing`, `/faq`, `/for-recruiters`, `/for-candidates`, `/ai-interview`, `/ai-cv-screening` |
 | `(public)` | `/login`, `/register`, `/forgot-password` |
-| `(authenticated)` | `/campaigns`, `/campaigns/new`, `/campaigns/[id]`, `/campaigns/[id]/candidates/[candidateId]/review`, `/campaigns/[id]/imports/[itemId]`, `/candidates`, `/candidate`, `/cv/[id]/analysis`, `/organization`, `/question-bank`, `/admin/analytics` |
+| `(authenticated)` | `/campaigns`, `/campaigns/new`, `/campaigns/[id]`, `/campaigns/[id]/candidates/[candidateId]/review`, `/campaigns/[id]/imports/[itemId]`, `/candidates`, `/candidate`, `/cv/[id]/analysis`, `/organization`, `/question-bank`, `/admin/analytics`, `/admin/settings` |
 | Thư mời | `/i/[token]` |
 | Phòng phỏng vấn | `/interview/[sessionId]`, `/interview/[sessionId]/complete` |
 | Nội bộ (SSR cho PDF) | `/internal/pdf-template/[sessionId]` |

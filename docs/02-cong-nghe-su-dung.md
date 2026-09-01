@@ -112,7 +112,7 @@ Yêu cầu `requires-python >= 3.11`.
 | Messaging | `kafka-python` |
 | Storage / DB | `minio`, `psycopg2-binary` |
 | STT | `pywhispercpp` (whisper.cpp), `onnxruntime` (Silero VAD), `av` (PyAV giải mã WebM/Ogg) |
-| TTS | `vieneu` >=1.1.0 (tiếng Việt), `piper-tts` >=1.2.0 (tiếng Anh và phương án dự phòng) |
+| TTS | `vieneu` >=3.3.0 (phiên tiếng Việt; tự code-switch thuật ngữ tiếng Anh trong một lượt), `piper-tts` >=1.2.0 (phiên tiếng Anh + dự phòng khi VieNeu lỗi) |
 | RAG / Embedding | `tokenizers`, `onnxruntime` (MiniLM ONNX), `faiss-cpu`, `langchain-community`, `langchain-text-splitters` |
 | Trích xuất PDF | `pdfplumber`, `pymupdf`, `pytesseract`, `pdf2image`, `Pillow` |
 | Kiểu và cấu hình | `pydantic` >=2.5, `pydantic-settings` |
@@ -130,8 +130,8 @@ với `pywhispercpp` khi `sentence-transformers`/`torch` được nạp sau.
 | Mục đích | Nhà cung cấp | Model mặc định | Biến môi trường |
 |----------|--------------|----------------|-----------------|
 | Phỏng vấn trực tiếp (question, evaluate, summary, route) | OpenAI — được chọn khi `OPENAI_API_KEY` bắt đầu bằng `sk-` | `gpt-4o-mini` | `INTERVIEW_LLM_BASE_URL` (mặc định `https://api.openai.com/v1`), `INTERVIEW_LLM_MODEL`, `INTERVIEW_LLM_TIMEOUT` (mặc định 45s) |
-| Phỏng vấn trực tiếp (phương án còn lại) | Groq | `openai/gpt-oss-120b` | `INTERVIEW_GROQ_MODEL`, `INTERVIEW_GROQ_FALLBACK_MODELS` (mặc định: `openai/gpt-oss-20b,llama-3.1-8b-instant,llama-3.3-70b-versatile,qwen/qwen3-32b`) |
-| Phân tích CV | Groq (`LLM_PROVIDER=groq`) | `openai/gpt-oss-120b` (`GROQ_MODEL`) | `GROQ_API_KEY`, `GROQ_BASE_URL` |
+| Phỏng vấn trực tiếp (phương án còn lại) | Groq | `openai/gpt-oss-120b` | `INTERVIEW_GROQ_MODEL`, `INTERVIEW_GROQ_FALLBACK_MODELS` (mặc định trong `docker-compose.yml`: `openai/gpt-oss-20b,qwen/qwen3.6-27b`) |
+| Phân tích CV | Groq (`LLM_PROVIDER=groq`) | `openai/gpt-oss-120b` (`GROQ_MODEL`) | `GROQ_API_KEY`; khi Groq gặp giới hạn TPM/tần suất (413/429) sẽ dùng OpenAI (`OPENAI_API_KEY`, tuỳ chọn `CV_ANALYSIS_OPENAI_MODEL`) làm phương án dự phòng |
 | Phân tích CV (tuỳ chọn) | Máy chủ fine-tune cục bộ | `cv-evaluator-lora` | `LOCAL_FT_BASE_URL` (mặc định `http://host.docker.internal:8000/v1`), `LOCAL_FT_MODEL` |
 
 Logic lựa chọn nằm ở hàm khởi tạo `LLMService` (`ai-service/src/interview/llm_service.py`)
@@ -144,8 +144,8 @@ và `create_llm_client` (`ai-service/src/cv_analysis/llm_provider.py`).
 | whisper.cpp GGML, mặc định `large-v3-turbo-q5_0` | STT trực tuyến | `WHISPER_MODEL`, `WHISPER_MODEL_DIR=/opt/app-home/whisper-ggml`, mount `./data/whisper-ggml` |
 | whisper.cpp `base` | Chép lời hậu kỳ trong `rich-media-worker` | `RICH_MEDIA_WHISPER_MODEL=base`, `WHISPER_DEVICE=cpu`, `WHISPER_N_THREADS=1` |
 | Silero VAD (ONNX) | Phát hiện tiếng nói | Nằm cạnh trọng số GGML (`silero_vad.onnx`) |
-| VieNeu TTS (ONNX) | TTS tiếng Việt | `VIENEU_BACKEND=onnx`, `VIENEU_PRECISION=fp32`, giọng `VIENEU_VOICE_VI="Trúc Ly"`, `VIENEU_VOICE_EN="Minh Đức"` |
-| Piper (ONNX) | TTS tiếng Anh và dự phòng | `PIPER_VOICE_DIR=/app/data/piper_voices`, `PIPER_VOICE_VI=vi_VN-vais1000-medium`, `PIPER_VOICE_EN=en_US-lessac-medium` |
+| VieNeu TTS (ONNX) | TTS phiên tiếng Việt (code-switch thuật ngữ tiếng Anh trong cùng lượt) | `VIENEU_BACKEND=onnx`, `VIENEU_PRECISION` (compose mặc định `fp32`, giá trị admin trong `platform_settings` mặc định `int8`), giọng `tts.vieneu.voice_vi` (mặc định `Đoan Trang`), `tts.vieneu.style_vi=tu_nhien`. Không có giọng tiếng Anh riêng cho VieNeu |
+| Piper (ONNX) | TTS phiên tiếng Anh + dự phòng khi VieNeu lỗi | `PIPER_VOICE_DIR=/app/data/piper_voices`, `PIPER_VOICE_VI=vi_VN-vais1000-medium`, `PIPER_VOICE_EN=en_US-lessac-medium` |
 | MiniLM (ONNX) | Embedding cho RAG | `EMBEDDING_MODEL_DIR=/opt/app-home/minilm-onnx`, `BAKED_EMBEDDING_HOME=/opt/baked-minilm-onnx` |
 | ECAPA (ONNX) | Voiceprint trong `integrity-worker` | `ECAPA_MODEL_DIR=/opt/app-home/ecapa-onnx`, mount `./data/ecapa-onnx` |
 
@@ -158,7 +158,7 @@ vào volume bind-mount ở lần dùng đầu tiên.
 |---------|-------|------------------------|---------------------|
 | `postgres` | `postgres:16-alpine` | 5432 | 5432 |
 | `redis` | `redis:7-alpine` | 6379 | 6379 |
-| `kafka` | `apache/kafka:3.7.0` | 9092 (`PLAINTEXT`), 9093 (controller) | 29092 (`PLAINTEXT_HOST`) |
+| `kafka` | `apache/kafka:3.7.0` | 9092 (`PLAINTEXT`), 9093 (controller) | 39092 (`PLAINTEXT_HOST`) |
 | `minio` | `firstfinger/minio:latest-amd64` | 9000 | 9000 (API), 9001 (console), 9002 (admin console) |
 | `temporal` | `temporalio/auto-setup:1.24.2` | 7233 | 17233 |
 | `temporal-ui` | `temporalio/ui:latest` | 8080 | 8080 |
@@ -178,11 +178,11 @@ Cổng host của PostgreSQL và Temporal được chú thích trong `docker-com
 | Job | Nhiệm vụ |
 |-----|----------|
 | `minio-init` (`quay.io/minio/mc`) | Tạo bucket `interview-platform`, đặt `anonymous set none` (bắt buộc dùng presigned URL) |
-| `kafka-init` (`apache/kafka:3.7.0`) | Tạo 17 topic với 1 partition, replication factor 1 |
+| `kafka-init` (`apache/kafka:3.7.0`) | Tạo 18 topic với 1 partition, replication factor 1 |
 
 Kafka bật `KAFKA_AUTO_CREATE_TOPICS_ENABLE=true`, nên các topic không nằm trong
-`kafka-init` (ví dụ `cv.analyze.requested`, `audio_assembly_failed`) vẫn được tạo tự động
-khi có message đầu tiên.
+`kafka-init` (ví dụ `stt.offline.ready` mà Workflow Service đăng ký nhận) vẫn được tạo
+tự động khi có message đầu tiên.
 
 ## 2.9. Quan hệ phụ thuộc khi khởi động
 

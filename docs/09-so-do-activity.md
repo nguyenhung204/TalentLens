@@ -307,13 +307,15 @@ flowchart TD
     ANSWER -->|Có| POST["POST /interviews/answers"]
     ANSWER -->|"Không (im lặng)"| NOANS["emit session:no_answer<br/>{ questionId, questionIndex }"]
 
-    POST --> BLOCKED{"status thuộc completed/forfeited/<br/>paused/awaiting_media/evaluating?"}
+    POST --> BLOCKED{"status thuộc completed/forfeited/<br/>paused/awaiting_media/evaluating/system_failed?"}
     BLOCKED -->|Có| E400(["400 Cannot submit answers<br/>when session status is ..."])
-    BLOCKED -->|Không| UPSERT["UPSERT interview_qa<br/>ON CONFLICT (session_id, question_index)<br/>answer_audio_path dùng COALESCE"]
-    UPSERT --> SIG["gRPC SubmitAnswer<br/>→ signal submit_answer"]
-    SIG --> SIGOK{"Thành công?"}
-    SIGOK -->|Không| E503(["503 Could not reach<br/>the interview workflow"])
-    SIGOK -->|Có| HEART["emit session:processing<br/>(nhịp tim tích cực)"]
+    BLOCKED -->|Không| CLAIM{"createOrGet<br/>interview_answer_submissions<br/>(submission_id)"}
+    CLAIM -->|"Trùng submission_id, payload khác"| E409(["409 submission_id đã dùng<br/>với payload khác"])
+    CLAIM -->|"Trùng, cùng payload"| RETQA["Trả interview_qa đã có (idempotent)"]
+    CLAIM -->|Mới| UPSERT["Transaction: UPSERT interview_qa<br/>+ ghi hàng relay bền vững<br/>(answer_audio_path dùng COALESCE)"]
+    UPSERT --> WAKE["answerSubmissionRelay.wake()<br/>emit session:processing"]
+    WAKE --> RELAY2["AnswerSubmissionRelayWorker (poll + lease):<br/>gRPC SubmitAnswer → signal submit_answer<br/>(retry mãi, đóng khi nhận workflow.answer_processed)"]
+    RELAY2 --> HEART["Client có thể GET .../submissions/:submissionId<br/>để phục hồi trạng thái"]
 
     NOANS --> IDOR["sessionId lấy từ client.data<br/>(chống IDOR)"]
     IDOR --> DUPN{"questionIndex<br/>trùng lần trước?"}
@@ -441,27 +443,26 @@ flowchart TD
 flowchart TD
     START([Vòng hỏi kết thúc]) --> AWAIT["Workflow: PhaseAwaitingMedia"]
     AWAIT --> MSIG{"Nhận signal media_ready<br/>trong 15 phút?"}
-    MSIG -->|Có| EVAL
+    MSIG -->|Có| OFFLINE
     MSIG -->|Không, hết hạn| TIMEOUT["Ghi cảnh báo, tiếp tục<br/>Media ready timeout"]
-    TIMEOUT --> EVAL["PhaseEvaluation"]
+    TIMEOUT --> OFFLINE["awaitOfflineSTT:<br/>CheckOfflineReady + chờ signal<br/>stt_offline_ready hoặc timeout 2 phút<br/>→ SyncPendingAnswers (nạp lại text từ interview_qa)"]
+    OFFLINE --> EVAL["PhaseEvaluation"]
 
-    EVAL --> FANOUT["Với MỖI PendingAnswer:<br/>khởi chạy activity EvaluateAnswer SONG SONG<br/>StartToClose 120s, retry 3 lần"]
-    FANOUT --> HYD["Activity: nếu JobDescriptionText rỗng<br/>→ HydrateSessionContext từ Postgres<br/>Nối ExpectedAnswer vào cuối JD text<br/>dưới tiêu đề 'Expected answer / rubric:'"]
-    HYD --> LLMEVAL["gRPC EvaluateAnswer<br/>(deadline 90s mỗi lần gọi)"]
-    LLMEVAL --> CRITIC["AI Service: run_evaluation_loop<br/>nháp → phê bình → chỉnh sửa"]
-    CRITIC --> HR{"needs_human_review?"}
-    HR -->|Có| FLAG["Nối [needs_human_review]<br/>vào answer_summary<br/>KHÔNG đưa critic_notes<br/>(tránh lộ đoạn câu trả lời)"]
-    HR -->|Không| COLLECT
-    FLAG --> COLLECT["Thu kết quả tuần tự"]
+    EVAL --> HOLISTIC["activity EvaluateSession (ĐƯỜNG CHÍNH)<br/>một lượt 'Evidence Hunter' trên toàn transcript<br/>turns[] kèm expected_concepts<br/>StartToClose 120s, deadline 90s"]
+    HOLISTIC --> HOK{"EvaluateSession<br/>thành công?"}
+    HOK -->|Có| HRES["Kết quả holistic:<br/>overall_score, performance_rating, summary_text,<br/>strengths, areas_for_improvement, recommendations,<br/>coverage[] (covered|vague|missing),<br/>per_question[] → Evaluations"]
+    HRES --> BUILDSC
+
+    HOK -->|"Không (dự phòng)"| FANOUT["Với MỖI PendingAnswer:<br/>activity EvaluateAnswer SONG SONG"]
+    FANOUT --> LLMEVAL["gRPC EvaluateAnswer (deadline 90s)<br/>run_evaluation_loop: nháp → phê bình → chỉnh sửa"]
+    LLMEVAL --> COLLECT["Thu kết quả tuần tự"]
     COLLECT --> EVALERR{"Có activity<br/>nào lỗi?"}
     EVALERR -->|Có| PERR["PhaseError<br/>phát workflow.step_failed<br/>trả FinalPhase = error"]
-    EVALERR -->|Không| SUM["PhaseSummary"]
-
-    SUM --> GENSUM["activity GenerateSessionSummary<br/>với danh sách QuestionAndAnswer"]
+    EVALERR -->|Không| GENSUM["activity GenerateSessionSummary<br/>với danh sách QuestionAndAnswer"]
     GENSUM --> RATING{"performance_rating<br/>hợp lệ?"}
     RATING -->|Không| DERIVE["Suy ra từ overall_score:<br/>≥8.5 excellent · ≥7.0 good<br/>≥5.0 average · ≥3.0 needs improvement<br/>còn lại poor"]
     RATING -->|Có| BUILDSC
-    DERIVE --> BUILDSC["PhaseCompleted<br/>Dựng ScoreEntry[]:<br/>questionIndex qua questionIndexForID<br/>(bỏ qua lượt greeting/encourage/<br/>clarify/redirect/acknowledge)"]
+    DERIVE --> BUILDSC["PhaseSummary → PhaseCompleted<br/>Dựng ScoreEntry[]:<br/>questionIndex qua questionIndexForID<br/>(bỏ qua lượt greeting/encourage/<br/>clarify/redirect/acknowledge)"]
     BUILDSC --> EMITSC["activity EmitSessionCompleted<br/>→ Kafka session.completed"]
     EMITSC --> EMITERR{"Phát lỗi?"}
     EMITERR -->|Có| LOGONLY["Ghi log — workflow vẫn coi là hoàn thành"]

@@ -17,7 +17,7 @@ mặc định trong mã nguồn.
 | E | Thư mời | 4 |
 | F | Buổi phỏng vấn | 8 |
 | G | Chấm điểm và báo cáo | 7 |
-| H | Quản trị và vận hành | 4 |
+| H | Quản trị và vận hành | 5 |
 
 ---
 
@@ -125,8 +125,9 @@ vẫn thành công.
 | Không cần job dọn dẹp | Chú thích mã nguồn nêu rõ TTL Redis là nguồn chân lý duy nhất cho hạn dùng |
 | Giá trị không hợp lệ | Nếu `JWT_REFRESH_EXPIRY_DAYS` không phải số hữu hạn dương thì lùi về mặc định 7 ngày |
 
-**Ghi chú về schema** — Bảng `refresh_tokens` vẫn tồn tại trong `01-schema.sql` nhưng
-`AuthService` hiện tại **không còn đọc/ghi bảng này**.
+**Ghi chú về schema** — Bảng `refresh_tokens` **đã bị xoá** ở migration
+`11-drop-refresh-tokens.sql`, và `01-schema.sql` không còn tạo bảng này. Refresh token
+chỉ nằm ở Redis (`refresh_token:{sha256(token)}`).
 
 ---
 
@@ -812,30 +813,50 @@ chỉ ghi log mức debug.
 | Hạng mục | Nội dung |
 |----------|----------|
 | **Actor** | Candidate |
-| **Nơi cài đặt** | `InterviewService.submitAnswer`; `POST /interviews/answers` |
+| **Nơi cài đặt** | `InterviewService.submitAnswer`, `answer-submission-relay.worker.ts`; `POST /interviews/answers`, `GET /interviews/sessions/:sessionId/submissions/:submissionId` |
+
+Đường ghi câu trả lời được thiết kế **bền vững (durable) và đúng-một-lần** theo
+`submission_id` (client sinh), chống mất câu trả lời và chống gửi trùng khi mạng chập chờn.
 
 **Luồng chính**
 
 1. Xác thực session thuộc người gọi. Không thấy → `404`.
 2. Chặn theo trạng thái: nếu `status` thuộc
-   `['completed','forfeited','paused','awaiting_media','evaluating']` → `400`
+   `['completed','forfeited','paused','awaiting_media','evaluating','system_failed']` → `400`
    "Cannot submit answers when session status is {status}".
-3. UPSERT vào `interview_qa` theo khoá `(session_id, question_index)`:
-   - `answer_text`, `question_text` ghi đè bằng giá trị mới;
-   - `answer_audio_path` dùng `COALESCE(EXCLUDED.answer_audio_path, interview_qa.answer_audio_path)`
-     — **không xoá đường dẫn audio đã có** khi giá trị mới là `NULL`.
-4. Gọi gRPC `SubmitAnswer` (đã có retry backoff bên trong `GrpcClientService`).
-5. Thành công → emit `session:processing` qua notifier realtime.
-6. Thất bại → **ném `503 ServiceUnavailable`** "Could not reach the interview workflow.
-   Please try again."
+3. Tính `payloadHash` của DTO. Mở transaction, **khoá hàng session**
+   (`lockForAnswerSubmission`) rồi kiểm tra lại trạng thái để hoàn tất/tạm dừng không
+   race với một câu trả lời vừa commit.
+4. `AnswerSubmissionRepository.createOrGet` theo `(session_id, submission_id)`:
+   - Nếu **đã tồn tại** và `payload_hash` khác → `409 Conflict`
+     "submission_id was already used with a different answer payload".
+   - Nếu đã tồn tại và trùng hash → trả về bản ghi `interview_qa` đã có (idempotent, không tạo lại).
+5. Nếu là bản ghi mới: trong **cùng transaction**, UPSERT `interview_qa` theo
+   `(session_id, question_index)` (`answer_audio_path` dùng `COALESCE` để không xoá
+   đường dẫn audio đã có) **và** ghi hàng relay bền vững vào `interview_answer_submissions`,
+   rồi gắn `qa_id` vào bản ghi relay. Hai thao tác commit nguyên tử.
+6. Sau commit: gọi `answerSubmissionRelay.wake()` để giao ngay (best-effort) và emit
+   `session:processing`.
+7. `AnswerSubmissionRelayWorker` (poll định kỳ + `FOR UPDATE SKIP LOCKED`, có lease)
+   gửi gRPC `SubmitAnswer` (kèm `submission_id`) sang Workflow Service → Temporal signal
+   `submit_answer`. Relay **retry mãi với backoff có giới hạn**; cổng `submission_id` phía
+   Temporal bảo đảm gửi lại an toàn.
+8. Khi workflow xử lý xong, nó phát `workflow.answer_processed`; `WorkflowEventsConsumer`
+   ở Gateway đóng bản ghi relay và cập nhật trạng thái thực từ Temporal.
 
-**Quy tắc nghiệp vụ quan trọng** — Chú thích mã nguồn giải thích rõ lý do bước 6 phải
-ném lỗi thay vì im lặng: trước đây lỗi bị bỏ qua khiến client chờ mãi một câu hỏi
-không bao giờ đến (hiện tượng "AI freeze"). Câu trả lời đã được ghi DB ở bước 3, nên
-lỗi ở bước 4 chỉ ảnh hưởng tới việc tiến lượt, không mất dữ liệu.
+**Phục hồi phía client** — `GET /interviews/sessions/:sessionId/submissions/:submissionId`
+cho client tra lại kết quả một lần nộp (trạng thái workflow / hành động đã áp) mà không
+gửi trùng.
+
+**Quy tắc nghiệp vụ quan trọng** — Vì câu trả lời và hàng relay commit cùng transaction,
+một request lỗi giữa chừng vẫn phục hồi được **mà không cần trình duyệt gửi lại**; đây là
+điểm khác biệt so với luồng cũ (gọi gRPC đồng bộ rồi ném `503` khi lỗi). Mất câu trả lời
+bị coi là tệ hơn trễ một lượt, nên relay ưu tiên bền vững.
 
 **Ràng buộc DB** — `UNIQUE INDEX idx_interview_qa_session_question (session_id, question_index)`
-được thêm ở migration `06` để chống trùng câu trả lời cho cùng một câu hỏi.
+(migration `06`) chống trùng câu trả lời; `interview_answer_submissions`
+`UNIQUE (session_id, submission_id)` (migration `19`) + cột lease (`20`) bảo đảm relay
+đúng-một-lần khi có nhiều instance Gateway.
 
 ---
 
@@ -1053,18 +1074,28 @@ bị bỏ qua với log cảnh báo (không ném lỗi cho client).
 | Hạng mục | Nội dung |
 |----------|----------|
 | **Actor** | Hệ thống (Temporal workflow) |
-| **Nơi cài đặt** | Pha `PhaseEvaluation` trong `interview_workflow.go`; activity `EvaluateAnswer` |
+| **Nơi cài đặt** | `interview_evaluation.go` (`awaitOfflineSTT`, `evaluateAndComplete`); activity `EvaluateSession` (chính), `EvaluateAnswer` + `GenerateSessionSummary` (dự phòng) |
 
 **Luồng chính**
 
 1. Sau khi vòng hỏi kết thúc, workflow vào `PhaseAwaitingMedia`, chờ signal `media_ready`
-   hoặc timeout **15 phút**.
-2. Vào `PhaseEvaluation`: với **mỗi** `PendingAnswer`, khởi chạy activity `EvaluateAnswer`
-   **song song** (thu future vào danh sách `slots`), rồi thu kết quả tuần tự.
-3. Mỗi lỗi `EvaluateAnswer` → chuyển `PhaseError`, phát `workflow.step_failed`, trả
-   `WorkflowResult` với `FinalPhase = error`.
+   hoặc timeout **15 phút** (`awaitMediaManifest`).
+2. `awaitOfflineSTT`: gọi `CheckOfflineReady`; nếu chưa xong thì chờ signal
+   `stt_offline_ready` hoặc timeout `OfflineSTTTimeout` = **2 phút**, rồi `SyncPendingAnswers`
+   để nạp lại text câu trả lời từ `interview_qa` (bản chép offline).
+3. Vào `PhaseEvaluation`. **Đường chính — chấm tổng thể ("Evidence Hunter"):** dựng danh
+   sách `SessionEvaluationTurn` (mỗi câu kèm `expected_concepts`) rồi gọi **một** activity
+   `EvaluateSession` cho toàn bộ transcript. Kết quả gồm `OverallScore`,
+   `PerformanceRating`, `SummaryText`, `Strengths`, `AreasForImprovement`,
+   `Recommendations`, **`Coverage`** (ma trận phủ khái niệm `covered|vague|missing` +
+   trích dẫn) và **`PerQuestion`** (điểm + phản hồi từng câu).
+4. **Đường dự phòng — chỉ khi `EvaluateSession` lỗi:** chạy `EvaluateAnswer` **song song**
+   cho từng `PendingAnswer` (thu future vào `slots`, thu kết quả tuần tự), rồi
+   `GenerateSessionSummary`. Lỗi `EvaluateAnswer` → chuyển `PhaseError`, phát
+   `workflow.step_failed`.
+5. Chuyển `PhaseSummary` → `PhaseCompleted`.
 
-**Cấu hình activity chấm điểm**
+**Cấu hình activity chấm điểm** (`evalCtx`)
 
 | Tham số | Giá trị |
 |---------|---------|
@@ -1072,14 +1103,15 @@ bị bỏ qua với log cảnh báo (không ném lỗi cho client).
 | Retry policy | 3 lần, interval đầu 1 giây, hệ số 2.0, tối đa 30 giây |
 | gRPC deadline mỗi lần gọi | **90 giây** |
 
-**Ngữ cảnh chấm điểm** — Nếu `JobDescriptionText` rỗng, activity gọi `HydrateSessionContext`
-để nạp từ Postgres. Khi có `ExpectedAnswer` (từ bản chụp câu hỏi hoặc `campaign_questions`),
-nội dung đó được **nối vào cuối** `JobDescriptionText` dưới tiêu đề
-"Expected answer / rubric:" để LLM chấm theo ngữ nghĩa.
+**Ngữ cảnh chấm điểm** — Activity nạp JD/CV/rubric từ Postgres khi cần. `expected_concepts`
+của từng câu (trích lúc sinh câu hỏi, lưu ở `interview_qa.expected_concepts`) được dùng làm
+mục tiêu đối chiếu phủ (coverage). Ma trận phủ cấp phiên được lưu ở
+`interview_sessions.coverage_json`.
 
-**Kết quả trả về (`EvaluationRecord`)** — `Score` (0–10), `Strengths`, `Weaknesses`,
-`ImprovementSuggestions`, `FollowUpSuggestion`, `AnswerSummary`, `ExpectedAnswerFit`,
-`SemanticMatch` (map gồm `matched_concepts`, `missing_concepts`, `hr_notes`).
+**Kết quả từng câu (đường dự phòng, `EvaluationRecord`)** — `Score` (0–10), `Strengths`,
+`Weaknesses`, `ImprovementSuggestions`, `FollowUpSuggestion`, `AnswerSummary`,
+`ExpectedAnswerFit`, `SemanticMatch` (map gồm `matched_concepts`, `missing_concepts`,
+`hr_notes`).
 
 **Vòng lặp phê bình (critic loop)** — Bên AI Service, `evaluate_answer` gọi
 `run_evaluation_loop`: sinh bản nháp → phê bình → chỉnh sửa, kết quả có cờ
@@ -1097,9 +1129,14 @@ chuẩn hoá về chữ thường và thay khoảng trắng/gạch nối bằng 
 
 | Hạng mục | Nội dung |
 |----------|----------|
-| **Nơi cài đặt** | Pha `PhaseSummary`; activity `GenerateSessionSummary` |
+| **Nơi cài đặt** | Pha `PhaseSummary`; `EvaluateSession` (đường chính cung cấp tóm tắt) hoặc activity `GenerateSessionSummary` (đường dự phòng) |
 
-**Luồng chính**
+**Ghi chú** — Khi `EvaluateSession` (F-G1 đường chính) thành công, tóm tắt (`OverallScore`,
+`PerformanceRating`, `SummaryText`, `Strengths`, `AreasForImprovement`, `Recommendations`)
+đã nằm trong kết quả holistic, nên workflow **không** gọi thêm `GenerateSessionSummary`.
+Luồng dưới đây chỉ chạy ở **đường dự phòng** khi chấm tổng thể lỗi.
+
+**Luồng chính (đường dự phòng)**
 
 1. Dựng danh sách `QuestionAndAnswer` từ `Evaluations` (mỗi phần tử có `questionId`,
    `questionText`, `answerText`, `score`).
@@ -1449,3 +1486,36 @@ Index hỗ trợ: `idx_outbox_events_status_created (status, created_at) WHERE s
 MinIO (audio câu trả lời tại `users/{userId}/audio/...`, video PiP, báo cáo PDF) **không**
 nằm trong phạm vi job này. Bảng `consents.retention_days` tồn tại nhưng không được job
 này tham chiếu — job dùng biến môi trường toàn cục.
+
+---
+
+### F-H5. Cấu hình vận hành nền tảng (Admin Settings)
+
+| Hạng mục | Nội dung |
+|----------|----------|
+| **Actor** | Admin (`@Roles(Role.Admin)`); AI Service (đọc nội bộ) |
+| **Nơi cài đặt** | `api-gateway/src/settings/settings.controller.ts`, `internal-settings.controller.ts`, `settings.service.ts`; `ai-service/src/config_loader.py` |
+
+Bảng `platform_settings` (khoá `key`, `value`, kèm `group_name`, `label`, `description`,
+`type` ∈ `string|number|boolean|select`, `options`, `min_value`, `max_value`, `step`,
+`updated_by`) lưu các tham số TTS/STT có thể chỉnh khi đang chạy. Danh mục được seed ở
+migration `16-admin-settings.sql` và `18-admin-runtime-settings.sql`.
+
+| Endpoint | Vai trò | Mục đích |
+|----------|---------|----------|
+| `GET /settings` | `admin` | Liệt kê toàn bộ setting (kèm metadata để dựng UI) |
+| `PATCH /settings/:key` | `admin` | Cập nhật một setting (có validate qua `UpdateSettingDto`) |
+| `POST /settings/bulk` | `admin` | Lưu nhiều setting trong một transaction (`204 No Content`) |
+| `GET /internal/settings` | `@Public` (nội bộ) | Trả map phẳng `key → value`; **không** nằm trong CORS công khai |
+
+**Quy tắc nghiệp vụ**
+
+- AI Service (`ConfigLoader`) nạp cấu hình lúc khởi động (đọc trực tiếp Postgres
+  `platform_settings` vì API Gateway phụ thuộc AI Service) và làm mới định kỳ **60 giây**
+  qua `GET /internal/settings`.
+- Tham số **TTS** (VieNeu) đọc giá trị "nóng" từ cache cfg nên thay đổi có hiệu lực gần
+  như tức thì; tham số **STT** nạp một lần lúc khởi động (`StreamConfig.from_db`) và
+  **không** đổi giữa một luồng audio đang chạy.
+- Các giá trị hạ tầng (topology, credential, đường dẫn model, chọn GPU) vẫn ở biến môi
+  trường, không nằm trong `platform_settings`.
+- Trang quản trị: `frontend/app/(authenticated)/admin/settings`.

@@ -94,6 +94,7 @@ flowchart LR
             H1(["UC-H1 Quản lý kho câu hỏi"])
             H2(["UC-H2 Xem analytics"])
             H3(["UC-H3 Xoá media hết hạn"])
+            H4(["UC-H4 Cấu hình TTS/STT<br/>(Admin Settings)"])
         end
     end
 
@@ -141,6 +142,7 @@ flowchart LR
 
     ADMIN --- H1
     ADMIN --- H2
+    ADMIN --- H4
     ADMIN --- G5
     ADMIN --- G6
 
@@ -336,6 +338,7 @@ flowchart LR
         W6(["Xem analytics tổng hợp theo khoảng thời gian"])
         W7(["Xem media buổi phỏng vấn"])
         W8(["Xuất báo cáo PDF"])
+        W9(["Chỉnh tham số TTS/STT (Admin Settings)"])
     end
 
     ADMIN --- W1
@@ -346,6 +349,7 @@ flowchart LR
     ADMIN --- W6
     ADMIN --- W7
     ADMIN --- W8
+    ADMIN --- W9
 ```
 
 Toàn bộ `QuestionBankController` được bảo vệ bởi `@Roles(Role.Admin)` ở cấp class,
@@ -418,13 +422,13 @@ flowchart LR
 | UC-F1 | Đồng ý thu thập dữ liệu | `POST /consents`, `GET /consents/sessions/:sessionId` |
 | UC-F2 | Bắt đầu buổi phỏng vấn | `POST /interviews/sessions/:sessionId/start` |
 | UC-F3 | Phỏng vấn thoại | WebSocket `/interview`: `session:join`, `session:joined`, `session:ready`, `audio:chunk` |
-| UC-F4 | Nộp câu trả lời | `POST /interviews/answers` hoặc WS `session:no_answer` |
+| UC-F4 | Nộp câu trả lời | `POST /interviews/answers` (ghi bền vững + relay theo `submission_id`), `GET /interviews/sessions/:sessionId/submissions/:submissionId` (phục hồi), hoặc WS `session:no_answer` |
 | UC-F5 | Tải media | `/media/sessions/:sessionId/*` |
 | UC-F6 | Giám sát vi phạm | `POST /interviews/sessions/:sessionId/interrupt` |
 | UC-F7 | Tiếp tục | `POST /interviews/sessions/:sessionId/resume` |
 | UC-F8 | Kết thúc | `POST /interviews/sessions/:sessionId/end`, `POST /interviews/sessions/:sessionId/awaiting-media` |
-| UC-G1 | Chấm điểm theo lô | Pha `PhaseEvaluation` của `InterviewWorkflow` |
-| UC-G2 | Tạo tóm tắt | Pha `PhaseSummary` → `session.completed` |
+| UC-G1 | Chấm điểm theo lô | Pha `PhaseEvaluation`: activity `EvaluateSession` (chấm tổng thể "Evidence Hunter") — dự phòng `EvaluateAnswer` từng câu |
+| UC-G2 | Tạo tóm tắt | Đường chính: nằm trong kết quả `EvaluateSession`; dự phòng: pha `PhaseSummary` → activity `GenerateSessionSummary`; kết thúc phát `session.completed` |
 | UC-G3 | Kiểm tra liêm chính | `integrity-worker` tiêu thụ `session.completed` |
 | UC-G4 | Chương chép lời + PiP | `rich-media-worker` tiêu thụ `session.completed` / `session.media_ready` |
 | UC-G5 | Xem lại buổi phỏng vấn | `GET /media/sessions/:sessionId`, `GET /history/:sessionId`, `GET /reports/:sessionId/audit` |
@@ -433,3 +437,4 @@ flowchart LR
 | UC-H1 | Quản lý kho câu hỏi | Nhóm endpoint `/question-bank` |
 | UC-H2 | Xem analytics | `GET /analytics` |
 | UC-H3 | Xoá media hết hạn | `RetentionService.purgeExpiredMedia` (chu kỳ 24h) |
+| UC-H4 | Cấu hình vận hành nền tảng (TTS/STT) | `GET /settings`, `PATCH /settings/:key`, `POST /settings/bulk` (admin); `GET /internal/settings` (AI Service đọc nội bộ, làm mới 60s) |
