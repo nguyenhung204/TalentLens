@@ -1,6 +1,6 @@
 # GPU override for the ai-service (whisper.cpp / pywhispercpp, GGML_CUDA).
 #
-# The GPU image is built with INCLUDE_CUDA=1 (default) against nvidia/cuda
+# The GPU image is built with INCLUDE_CUDA=1 against nvidia/cuda
 # devel→runtime. This overlay exposes the host GPU and pins a quantized
 # large-v3-turbo model for realtime VI/EN accuracy.
 #
@@ -16,6 +16,9 @@
 
 services:
   ai-service:
+    build:
+      args:
+        INCLUDE_CUDA: "1"
     environment:
       WHISPER_DEVICE: cuda
       # Quantization is in the GGML filename — leave compute_type empty.

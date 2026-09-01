@@ -687,7 +687,6 @@ Biến môi trường liên quan: `EMBEDDING_MODEL_DIR=/opt/app-home/minilm-onnx
 |--------|---------|
 | `skill_graph/normalizer.py` | Chuẩn hoá tên kỹ năng về dạng canonical |
 | `skill_graph/models.py` | Mô hình dữ liệu đồ thị kỹ năng |
-| `job_context.py` | Ngữ cảnh vai trò công việc |
 | `job_match.py` | Logic đối sánh |
 | `hr_briefing.py` | Sinh bản tóm tắt cho HR |
 | `rule_based.py` | Quy tắc không dùng LLM |

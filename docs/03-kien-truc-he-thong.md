@@ -288,7 +288,7 @@ flowchart TB
         PRE["preprocessing/<br/>section_splitter · skill_cleaner<br/>date_normalizer · quantifiable_detector"]
         RAG["rag/<br/>knowledge_store · onnx_embeddings · build_index"]
         SG["skill_graph/"]
-        HB["hr_briefing.py · job_match.py · job_context.py"]
+        HB["hr_briefing.py · job_match.py"]
         REPO["repository.py"]
     end
 

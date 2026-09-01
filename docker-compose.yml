@@ -113,7 +113,9 @@ services:
       # In-compose clients still use temporal:7233.
       - "17233:7233"
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 0.0.0.0 7233 || nc -z `hostname -I | cut -d' ' -f1` 7233 || exit 1"]
+      # temporalio/auto-setup uses BusyBox, whose hostname command supports
+      # `-i` but not GNU's `-I`. Temporal listens on the container address.
+      test: ["CMD-SHELL", "nc -z `hostname -i` 7233 || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 20
@@ -177,6 +179,7 @@ services:
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic session.completed --partitions 1 --replication-factor 1 &&
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic workflow.question_generated --partitions 1 --replication-factor 1 &&
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic workflow.evaluation_completed --partitions 1 --replication-factor 1 &&
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic workflow.answer_processed --partitions 1 --replication-factor 1 &&
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic workflow.step_failed --partitions 1 --replication-factor 1 &&
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic user.profile.changed --partitions 1 --replication-factor 1 &&
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic audio.assembled --partitions 1 --replication-factor 1 &&
@@ -191,6 +194,8 @@ services:
     build:
       context: .
       dockerfile: ai-service/Dockerfile
+      args:
+        INCLUDE_CUDA: ${INCLUDE_CUDA:-0}
     container_name: interview-ai-service
     environment:
       GRPC_PORT: "50051"
@@ -214,6 +219,7 @@ services:
       DB_NAME: interview_platform
       DB_USER: interview
       DB_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
+      ANALYSIS_REPOSITORY_PERSIST: "true"
       TTS_DISABLED: ${TTS_DISABLED:-false}
       # Hybrid: VI→VieNeu true-stream, EN→Piper. VieNeu fail → Piper for VI too.
       TTS_PROVIDER: ${TTS_PROVIDER:-vieneu}
@@ -227,8 +233,12 @@ services:
       VIENEU_EDGE_FADE_MS: ${VIENEU_EDGE_FADE_MS:-4}
       VIENEU_SHORT_UTTERANCE_CHARS: ${VIENEU_SHORT_UTTERANCE_CHARS:-800}
       VIENEU_TARGET_PEAK: ${VIENEU_TARGET_PEAK:-0.88}
-      VIENEU_VOICE_VI: ${VIENEU_VOICE_VI:-Ngọc Lan}
+      VIENEU_VOICE_VI: ${VIENEU_VOICE_VI:-Đoan Trang}
       VIENEU_STYLE_VI: ${VIENEU_STYLE_VI:-tu_nhien}
+      # VIENEU_SILENCE_P and VIENEU_TEMPERATURE are managed via Admin → Settings (DB).
+      # Kept here as emergency override only — leave empty to use DB values.
+      # VIENEU_SILENCE_P: 0.35
+      # VIENEU_TEMPERATURE: 0.75
       # ORT/OMP: intra_op ≤ container CPUs; PASSIVE avoids spin-wait heat.
       ORT_INTRA_OP_NUM_THREADS: ${ORT_INTRA_OP_NUM_THREADS:-2}
       ORT_INTER_OP_NUM_THREADS: ${ORT_INTER_OP_NUM_THREADS:-1}
@@ -241,7 +251,7 @@ services:
       WHISPER_MODEL: ${WHISPER_MODEL:-large-v3-turbo-q5_0}
       # "auto" degrades to CPU when no GPU is exposed. Enable the GPU by
       # layering docker-compose.gpu.yml (pins cuda + wider beam).
-      WHISPER_DEVICE: ${WHISPER_DEVICE:-cuda}
+      WHISPER_DEVICE: ${WHISPER_DEVICE:-auto}
       WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-}
       WHISPER_MODEL_DIR: /opt/app-home/whisper-ggml
       # Torch-free MiniLM ONNX for RAG (seeded from image bake).
@@ -336,6 +346,7 @@ services:
       DB_USER: interview
       DB_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
       ECAPA_MODEL_DIR: /opt/app-home/ecapa-onnx
+      ECAPA_ONNX_PATH: /opt/app-home/ecapa-onnx/ecapa-tdnn.onnx
       VOICE_SIMILARITY_THRESHOLD: ${VOICE_SIMILARITY_THRESHOLD:-0.72}
       ORT_INTRA_OP_NUM_THREADS: "1"
       ORT_INTER_OP_NUM_THREADS: "1"

@@ -1439,7 +1439,7 @@ classDiagram
     }
 
     class ContextMatcher {
-        +match(cv_data, job_context)
+        +match(cv_data)
     }
 
     class TechnicalReviewer {
