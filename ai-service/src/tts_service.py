@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Iterator
 
 import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
+from config_loader import cfg
 
 if TYPE_CHECKING:
     from piper_tts import PiperTTSEngine
@@ -55,12 +56,27 @@ class TTSConfig:
 
 
 def _env_tts_disabled() -> bool:
+    # The cache exposes defaults before its first DB/API refresh.  Those
+    # defaults must not mask an explicit container bootstrap override.
+    db_val = (
+        cfg.get("tts.disabled", "").strip().lower()
+        if cfg.has_persisted_settings
+        else ""
+    )
+    if db_val in ("true", "false"):
+        return db_val == "true"
     return os.getenv("TTS_DISABLED", "false").lower() in ("1", "true", "yes")
 
 
 def _env_tts_provider() -> str:
-    raw = os.getenv("TTS_PROVIDER", "vieneu").strip().lower() or "vieneu"
-    # Legacy cloud provider removed — map to hybrid/vieneu mode.
+    # See _env_tts_disabled: only a successfully loaded persisted value has
+    # priority over the deployment environment during service construction.
+    db_val = (
+        cfg.get("tts.provider", "").strip().lower()
+        if cfg.has_persisted_settings
+        else ""
+    )
+    raw = db_val or os.getenv("TTS_PROVIDER", "vieneu").strip().lower() or "vieneu"
     if raw in ("edge", "edge-tts", "kokoro", "hybrid"):
         if raw != "hybrid":
             logger.warning("TTS_PROVIDER=%s is retired; using vieneu (hybrid)", raw)

@@ -27,33 +27,28 @@ from typing import Any, Generator
 import numpy as np
 
 from piper_tts import split_sentences
-
 from tts_text_normalize import normalize_mixed_language_text
+from config_loader import cfg
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_SAMPLE_RATE = 48_000
-# Ngọc Lan: v3 default — soft, natural, strong En–Vi code-switching.
-# VieNeu v3.3.0 handles both Vi and En natively; this voice is used for all languages.
-DEFAULT_VOICE_VI = "Ngọc Lan"
-# Conversational interview tone — tin_tuc (news anchor) sounds stiff/robotic.
+# Đoan Trang: Nữ · Bắc · Phong cách tự nhiên — warm, conversational, strong En–Vi code-switching.
+DEFAULT_VOICE_VI = "Đoan Trang"
 DEFAULT_STYLE_VI = "tu_nhien"
-FALLBACK_VOICE = "Ngọc Lan"
-# Interview turns are short; one infer pass avoids sentence restart gaps.
-_SHORT_UTTERANCE_CHARS = int(os.environ.get("VIENEU_SHORT_UTTERANCE_CHARS", "800"))
-# Boost quiet ONNX output without clipping normal speech.
-_TARGET_PEAK = float(os.environ.get("VIENEU_TARGET_PEAK", "0.88"))
+FALLBACK_VOICE = "Đoan Trang"
 
-# True-stream pack targets (seconds of PCM @ native SR).
-# Slightly larger chunks → fewer mini-WAV seams (less stutter on playback).
-FIRST_CHUNK_SECONDS = float(os.environ.get("VIENEU_FIRST_CHUNK_SECONDS", "0.50"))
-STREAM_CHUNK_SECONDS = float(os.environ.get("VIENEU_STREAM_CHUNK_SECONDS", "1.50"))
-# Zero-crossing search window around the target cut (default ±50ms).
-ZERO_CROSS_WINDOW_SECONDS = float(
-    os.environ.get("VIENEU_ZERO_CROSS_WINDOW_SECONDS", "0.050")
-)
-# Linear edge fade (ms). Keep short so VI stop consonants (c/ch/p/t) stay crisp.
-EDGE_FADE_MS = float(os.environ.get("VIENEU_EDGE_FADE_MS", "4"))
+# Constants sourced from platform_settings at runtime via cfg.
+# These module-level names are read once at class-instantiation; VieNeuTTSEngine
+# reads live values from cfg directly in _infer_kwargs so hot-reloads take effect.
+_SHORT_UTTERANCE_CHARS = 800
+_TARGET_PEAK = 0.88
+
+# True-stream pack targets — not exposed in admin UI (infrastructure tuning).
+FIRST_CHUNK_SECONDS = 0.50
+STREAM_CHUNK_SECONDS = 1.50
+ZERO_CROSS_WINDOW_SECONDS = 0.050
+EDGE_FADE_MS = 4.0
 
 
 class VieNeuTTSError(Exception):
@@ -80,7 +75,7 @@ def _rss_mb() -> float | None:
 def apply_edge_fade(
     samples: np.ndarray,
     sample_rate: int,
-    fade_ms: float = EDGE_FADE_MS,
+    fade_ms: float | None = None,
     *,
     lead: bool = True,
     trail: bool = True,
@@ -91,6 +86,8 @@ def apply_edge_fade(
     continuous; only utterance lead/trail edges are ducked to avoid clicks.
     """
     audio = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if fade_ms is None:
+        fade_ms = cfg.getfloat("tts.vieneu.edge_fade_ms", EDGE_FADE_MS)
     if not lead and not trail:
         return audio
     n = int(sample_rate * max(fade_ms, 0.0) / 1000.0)
@@ -105,9 +102,11 @@ def apply_edge_fade(
     return out
 
 
-def normalize_peak(audio: np.ndarray, target_peak: float = _TARGET_PEAK) -> np.ndarray:
+def normalize_peak(audio: np.ndarray, target_peak: float | None = None) -> np.ndarray:
     """Gently raise quiet synthesis without reducing already-loud audio."""
     samples = np.asarray(audio, dtype=np.float32).reshape(-1)
+    if target_peak is None:
+        target_peak = cfg.getfloat("tts.vieneu.target_peak", _TARGET_PEAK)
     if samples.size == 0:
         return samples
     peak = float(np.max(np.abs(samples)))
@@ -195,18 +194,22 @@ class VieNeuTTSEngine:
         engine: Any | None = None,
     ) -> None:
         self._backend = (backend or _env("VIENEU_BACKEND", "onnx")).lower()
-        self._voice_vi = voice_vi or _env("VIENEU_VOICE_VI", DEFAULT_VOICE_VI)
+        # Voice/style resolved live from cfg on each call; store override only.
+        self._voice_vi_override = voice_vi
+        self._style_vi_override = style_vi or style
+        # Expose properties that warm-up code reads once at boot.
+        self._voice_vi = voice_vi or cfg.get("tts.vieneu.voice_vi", DEFAULT_VOICE_VI)
         legacy_style = style or _env("VIENEU_STYLE", "")
         self._style_vi = (
             style_vi
             or _env("VIENEU_STYLE_VI", "")
             or legacy_style
-            or DEFAULT_STYLE_VI
+            or cfg.get("tts.vieneu.style_vi", DEFAULT_STYLE_VI)
         )
         self._sample_rate = sample_rate or int(
             _env("VIENEU_SAMPLE_RATE", str(DEFAULT_SAMPLE_RATE))
         )
-        self._precision = _env("VIENEU_PRECISION", "int8")
+        self._precision = cfg.get("tts.vieneu.precision", "int8")
         self._infer_lock = threading.Lock()
         self._engine = engine
         self._warmed = False
@@ -215,41 +218,42 @@ class VieNeuTTSEngine:
     def warmed(self) -> bool:
         return self._warmed
 
-    def resolve_voice(self, voice_hint: str) -> str:
-        """Map any voice hint to a VieNeu preset name.
-
-        VieNeu v3.3.0 handles En–Vi bilingual natively, so both "en" and "vi"
-        hints resolve to the configured Vietnamese preset voice — the engine
-        will code-switch to English pronunciation automatically via sea-g2p.
-        """
+    def resolve_voice(self, voice_hint: str, live_voice_vi: str | None = None) -> str:
+        """Map any voice hint to a VieNeu preset name."""
+        configured = (
+            live_voice_vi
+            or self._voice_vi_override
+            or cfg.get("tts.vieneu.voice_vi", DEFAULT_VOICE_VI)
+        )
         hint = (voice_hint or "").strip().lower()
         if hint in (
-            "vi",
-            "vi-vn",
-            "vietnamese",
-            "en",
-            "en-us",
-            "en-gb",
-            "english",
-            "default",
-            "",
+            "vi", "vi-vn", "vietnamese", "en", "en-us", "en-gb", "english", "default", "",
         ):
-            return self._voice_vi
-        return voice_hint.strip() or self._voice_vi
+            return configured
+        return voice_hint.strip() or configured
 
     def resolve_style(self, voice_hint: str) -> str:
-        return self._style_vi
+        return self._style_vi_override or cfg.get(
+            "tts.vieneu.style_vi", DEFAULT_STYLE_VI
+        )
 
     def _preset_voice_names(self, engine: Any) -> list[str]:
+        """Return the canonical short voice names the engine actually accepts.
+
+        VieNeu v3.3.0's list_preset_voices() yields (long_label, short_name)
+        tuples.  Only the short_name (index 1) is accepted by infer/infer_stream.
+        """
         names: list[str] = []
         list_fn = getattr(engine, "list_preset_voices", None)
         if callable(list_fn):
             try:
                 for item in list_fn() or []:
                     if isinstance(item, (tuple, list)) and len(item) >= 2:
-                        for part in item[:2]:
-                            if isinstance(part, str) and part.strip():
-                                names.append(part.strip())
+                        # Prefer the short name (index 1) — the long label at
+                        # index 0 is display-only and rejected by infer().
+                        short = str(item[1]).strip()
+                        if short:
+                            names.append(short)
                     elif isinstance(item, str) and item.strip():
                         names.append(item.strip())
             except Exception as exc:  # noqa: BLE001
@@ -366,7 +370,14 @@ class VieNeuTTSEngine:
             )
 
     def _infer_kwargs(self, voice: str, style: str) -> dict[str, Any]:
-        kwargs: dict[str, Any] = {"voice": voice}
+        # Read live from cfg so hot-reloads take effect on next utterance.
+        silence_p = cfg.getfloat("tts.vieneu.silence_p", 0.35)
+        temperature = cfg.getfloat("tts.vieneu.temperature", 0.75)
+        kwargs: dict[str, Any] = {
+            "voice": voice,
+            "temperature": temperature,
+            "silence_p": silence_p,
+        }
         if style:
             kwargs["style"] = style
         return kwargs
@@ -388,9 +399,30 @@ class VieNeuTTSEngine:
     ) -> Generator[bytes, None, None]:
         """Yield mini-WAVs (~300ms) cut at zero-crossings for low TTFB."""
         sample_rate = self._resolve_sample_rate(engine)
-        first_samples = max(1, int(FIRST_CHUNK_SECONDS * sample_rate))
-        chunk_samples = max(first_samples, int(STREAM_CHUNK_SECONDS * sample_rate))
-        window = max(1, int(ZERO_CROSS_WINDOW_SECONDS * sample_rate))
+        first_samples = max(
+            1,
+            int(
+                cfg.getfloat("tts.vieneu.first_chunk_seconds", FIRST_CHUNK_SECONDS)
+                * sample_rate
+            ),
+        )
+        chunk_samples = max(
+            first_samples,
+            int(
+                cfg.getfloat("tts.vieneu.stream_chunk_seconds", STREAM_CHUNK_SECONDS)
+                * sample_rate
+            ),
+        )
+        window = max(
+            1,
+            int(
+                cfg.getfloat(
+                    "tts.vieneu.zero_cross_window_seconds",
+                    ZERO_CROSS_WINDOW_SECONDS,
+                )
+                * sample_rate
+            ),
+        )
         kwargs = self._infer_kwargs(voice, style)
         started = time.perf_counter()
         first_yield = True
@@ -525,15 +557,20 @@ class VieNeuTTSEngine:
         if not clean_all:
             return
         # Short bridging lines: synthesize as one unit (no sentence restart seams).
-        if len(clean_all) <= _SHORT_UTTERANCE_CHARS:
+        if len(clean_all) <= cfg.getint(
+            "tts.vieneu.short_utterance_chars", _SHORT_UTTERANCE_CHARS
+        ):
             sentences = [clean_all]
         else:
             sentences = split_sentences(clean_all, min_words=6)
         if not sentences:
             return
         engine = self._ensure_engine()
-        voice = self._ensure_known_voice(engine, self.resolve_voice(voice_hint))
-        style = self.resolve_style(voice_hint)
+        # Read voice/style live from cfg (hot-reloadable).
+        live_voice_vi = self._voice_vi_override or cfg.get("tts.vieneu.voice_vi", DEFAULT_VOICE_VI)
+        live_style_vi = self._style_vi_override or cfg.get("tts.vieneu.style_vi", DEFAULT_STYLE_VI)
+        voice = self._ensure_known_voice(engine, self.resolve_voice(voice_hint, live_voice_vi))
+        style = live_style_vi
         logger.info(
             "[VieNeu-TTS] synthesize hint=%s voice=%s style=%s sentences=%d chars=%d",
             voice_hint,

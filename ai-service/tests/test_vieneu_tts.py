@@ -70,9 +70,11 @@ def test_find_zero_crossing_cut_prefers_sign_change():
 
 
 def test_resolve_voice_and_style_vi_only(monkeypatch):
-    monkeypatch.setenv("VIENEU_VOICE_VI", "Ngọc Lan")
-    monkeypatch.setenv("VIENEU_STYLE_VI", "tu_nhien")
-    engine = VieNeuTTSEngine(engine=MagicMock())
+    engine = VieNeuTTSEngine(
+        engine=MagicMock(),
+        voice_vi="Ngọc Lan",
+        style_vi="tu_nhien",
+    )
     assert engine.resolve_voice("vi") == "Ngọc Lan"
     # EN is routed to Piper in hybrid mode; VieNeu always uses the VI voice.
     assert engine.resolve_voice("en") == "Ngọc Lan"
@@ -88,8 +90,8 @@ def test_ensure_known_voice_falls_back_on_unknown():
 
     engine = VieNeuTTSEngine(engine=_Engine())
     assert engine._ensure_known_voice(_Engine(), "Trúc Ly") == "Trúc Ly"
-    # Unknown voice → Ngọc Lan not in list → first preset label.
-    assert engine._ensure_known_voice(_Engine(), "Đức Trí") == "Youthful"
+    # Unknown voice → configured fallback is absent → first accepted preset.
+    assert engine._ensure_known_voice(_Engine(), "Đức Trí") == "Trúc Ly"
 
 
 def test_synthesize_stream_yields_one_wav_per_sentence_blocking():

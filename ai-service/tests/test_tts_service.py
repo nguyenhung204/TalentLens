@@ -15,6 +15,7 @@ from tts_service import (
     DEFAULT_CHUNK_SIZE,
     DEFAULT_SAMPLE_RATE,
 )
+from config_loader import cfg
 
 sys.path.insert(
     0, str(Path(__file__).resolve().parent.parent.parent / "generated" / "python")
@@ -29,6 +30,44 @@ def make_tts_request(
 
 
 class TestTTSServiceInit:
+    def test_environment_overrides_apply_before_persisted_settings_load(self, monkeypatch):
+        monkeypatch.setattr(cfg, "_loaded_from_db", False)
+        monkeypatch.setenv("TTS_DISABLED", "true")
+        monkeypatch.setenv("TTS_PROVIDER", "piper")
+
+        service = TTSService()
+
+        assert service.provider == "disabled"
+        assert service._provider == "piper"
+
+    def test_persisted_settings_override_bootstrap_environment(self, monkeypatch):
+        monkeypatch.setattr(cfg, "_loaded_from_db", True)
+        monkeypatch.setattr(
+            cfg,
+            "get",
+            lambda key, default="": {
+                "tts.disabled": "false",
+                "tts.provider": "vieneu",
+            }.get(key, default),
+        )
+        monkeypatch.setenv("TTS_DISABLED", "true")
+        monkeypatch.setenv("TTS_PROVIDER", "piper")
+
+        fake = MagicMock()
+        fake.warmed = False
+
+        def _lazy(self):
+            self._vieneu = fake
+
+        with (
+            patch.object(TTSService, "_try_init_vieneu_lazy", _lazy),
+            patch.object(TTSService, "_try_init_piper", return_value=None),
+        ):
+            service = TTSService()
+
+        assert service._provider == "vieneu"
+        assert service.provider == "vieneu"
+
     def test_default_init(self, monkeypatch):
         monkeypatch.delenv("TTS_DISABLED", raising=False)
         service = TTSService()
