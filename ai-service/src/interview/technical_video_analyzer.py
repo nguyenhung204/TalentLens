@@ -37,10 +37,7 @@ class TechnicalReport:
     fullscreen_exit_count: int = 0
     screen_share_stop_count: int = 0
     observations: list[dict[str, Any]] = field(default_factory=list)
-    disclaimer: str = (
-        "Technical observations only — not a judgment of personality, "
-        "honesty, or confidence."
-    )
+    disclaimer: str = "Technical observations only; no behavioral or character assessment."
 
     def to_dict(self) -> dict[str, Any]:
         return {

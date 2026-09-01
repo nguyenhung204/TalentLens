@@ -21,6 +21,13 @@ _model_lock = threading.Lock()
 _cached_backend: Any | None = None
 _cached_model_name: str | None = None
 
+# Dedicated inference lock for the offline CPU pass. Kept SEPARATE from the
+# realtime whisper.cpp _INFER_LOCK so a long offline re-transcription (tens of
+# seconds on CPU for a full answer WAV) can never serialize behind / in front of
+# the live GPU partials of the next question. Without this, finalize-time
+# offline STT blocked realtime partials for ~30s (observed lock wait 29s).
+_OFFLINE_INFER_LOCK = threading.Lock()
+
 
 def get_offline_whisper_backend() -> Any | None:
     """Process-wide cached WhisperCppBackend (CPU-only) for offline chapter STT.
@@ -57,7 +64,11 @@ def get_offline_whisper_backend() -> Any | None:
 
         # Hard-pin CPU — CUDA-linked wheels need libcuda even for "cpu" decode.
         os.environ["WHISPER_DEVICE"] = "cpu"
-        loader = WhisperModelLoader(model_name, "cpu", "int8")
+        # Pass a dedicated lock so this CPU backend never contends with the
+        # realtime GPU stream engines on the shared module-wide _INFER_LOCK.
+        loader = WhisperModelLoader(
+            model_name, "cpu", "int8", infer_lock=_OFFLINE_INFER_LOCK
+        )
         loader.load()
         if loader.model is None:
             path = resolve_ggml_path(model_name)

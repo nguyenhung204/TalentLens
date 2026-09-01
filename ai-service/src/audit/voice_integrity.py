@@ -1,6 +1,12 @@
 """Async voiceprint integrity audit (ECAPA-TDNN ONNX or spectral fallback).
 
 Runs only after session.completed — never on the live STT/TTS critical path.
+
+Supports two ONNX model flavours:
+  - WeSpeaker ECAPA (feats [B,T,80] log-mel → embs [B,192])
+  - Legacy raw-PCM models (audio_signal [1,T] → embedding [1,D])
+
+The flavour is auto-detected from the first input's shape/name.
 """
 
 from __future__ import annotations
@@ -27,6 +33,83 @@ def _env_float(name: str, default: float) -> float:
         return float(raw)
     except ValueError:
         return default
+
+
+# ---------------------------------------------------------------------------
+# Log-mel filterbank (80-dim, 25ms frame, 10ms shift) — no dependencies beyond
+# numpy.  Matches the WeSpeaker ECAPA training config exactly.
+# ---------------------------------------------------------------------------
+
+def _log_mel_fbank(
+    audio_pcm_16k: np.ndarray,
+    *,
+    num_mel_bins: int = 80,
+    frame_length_ms: float = 25.0,
+    frame_shift_ms: float = 10.0,
+    sample_rate: int = 16_000,
+    dither: float = 0.0,  # disabled for inference
+) -> np.ndarray:
+    """Return float32 [T, num_mel_bins] log-mel filterbank.
+
+    Pure-numpy implementation compatible with WeSpeaker / Kaldi convention.
+    """
+    audio = np.asarray(audio_pcm_16k, dtype=np.float64)
+    if audio.size == 0:
+        return np.zeros((0, num_mel_bins), dtype=np.float32)
+
+    # Pre-emphasis
+    pre = np.append(audio[0], audio[1:] - 0.97 * audio[:-1])
+
+    frame_len = int(sample_rate * frame_length_ms / 1000.0)
+    frame_shift = int(sample_rate * frame_shift_ms / 1000.0)
+    # Pad so last frame is complete
+    num_frames = 1 + max(0, (len(pre) - frame_len) // frame_shift)
+    padded_len = frame_len + (num_frames - 1) * frame_shift
+    pre = np.pad(pre, (0, max(0, padded_len - len(pre))))
+
+    # Frame + window
+    idx = (
+        np.arange(frame_len)[None, :]
+        + np.arange(num_frames)[:, None] * frame_shift
+    )
+    frames = pre[idx] * np.hamming(frame_len)[None, :]
+
+    # Power spectrum (one-sided)
+    n_fft = 1
+    while n_fft < frame_len:
+        n_fft <<= 1
+    mag = np.abs(np.fft.rfft(frames, n=n_fft)) ** 2  # [T, n_fft//2+1]
+
+    # Mel filterbank
+    fmin, fmax = 20.0, sample_rate / 2.0
+
+    def _hz_to_mel(hz: float) -> float:
+        return 1127.0 * np.log1p(hz / 700.0)
+
+    def _mel_to_hz(mel: float) -> float:
+        return 700.0 * (np.exp(mel / 1127.0) - 1.0)
+
+    mel_min = _hz_to_mel(fmin)
+    mel_max = _hz_to_mel(fmax)
+    mel_pts = np.linspace(mel_min, mel_max, num_mel_bins + 2)
+    hz_pts = np.array([_mel_to_hz(m) for m in mel_pts])
+    bin_pts = np.floor((n_fft + 1) * hz_pts / sample_rate).astype(int)
+
+    n_spec = n_fft // 2 + 1
+    fbank = np.zeros((num_mel_bins, n_spec), dtype=np.float64)
+    for m in range(1, num_mel_bins + 1):
+        lo, cen, hi = bin_pts[m - 1], bin_pts[m], bin_pts[m + 1]
+        for k in range(lo, cen):
+            if 0 <= k < n_spec:
+                fbank[m - 1, k] = (k - lo) / max(cen - lo, 1)
+        for k in range(cen, hi):
+            if 0 <= k < n_spec:
+                fbank[m - 1, k] = (hi - k) / max(hi - cen, 1)
+
+    features = mag @ fbank.T  # [T, num_mel_bins]
+    features = np.where(features < 1e-10, 1e-10, features)
+    features = np.log(features).astype(np.float32)
+    return features
 
 
 def default_ecapa_model_path() -> Path:
@@ -152,6 +235,7 @@ class VoiceprintAuditor:
         path = Path(ecapa_model_path) if ecapa_model_path else default_ecapa_model_path()
         self._session = None
         self._input_name = "audio_signal"
+        self._use_fbank = False   # True → WeSpeaker fbank input; False → raw PCM
         self.embedder = "spectral_fallback"
         self.has_onnx_model = False
 
@@ -170,10 +254,24 @@ class VoiceprintAuditor:
                 )
                 inputs = self._session.get_inputs()
                 if inputs:
-                    self._input_name = inputs[0].name
+                    inp = inputs[0]
+                    self._input_name = inp.name
+                    # WeSpeaker models: input name "feats", shape [B, T, 80]
+                    shape = inp.shape or []
+                    is_fbank = (
+                        inp.name == "feats"
+                        or (len(shape) == 3 and shape[-1] == 80)
+                    )
+                    self._use_fbank = bool(is_fbank)
                 self.embedder = "ecapa_onnx"
                 self.has_onnx_model = True
-                logger.info("VoiceprintAuditor loaded ECAPA ONNX from %s", path)
+                logger.info(
+                    "VoiceprintAuditor loaded ECAPA ONNX from %s "
+                    "(input=%s use_fbank=%s)",
+                    path,
+                    self._input_name,
+                    self._use_fbank,
+                )
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "Failed to load ECAPA ONNX (%s); using spectral fallback: %s",
@@ -215,9 +313,20 @@ class VoiceprintAuditor:
         if self._session is None:
             return spectral_embedding(audio_pcm_16k)
 
-        input_tensor = audio_pcm_16k[np.newaxis, :].astype(np.float32)
-        outputs = self._session.run(None, {self._input_name: input_tensor})
-        embedding = np.asarray(outputs[0][0], dtype=np.float32).reshape(-1)
+        if self._use_fbank:
+            # WeSpeaker ECAPA: input feats [B, T, 80]
+            feats = _log_mel_fbank(audio_pcm_16k)   # [T, 80]
+            if feats.shape[0] == 0:
+                return np.zeros(192, dtype=np.float32)
+            input_tensor = feats[np.newaxis, :, :]   # [1, T, 80]
+            outputs = self._session.run(None, {self._input_name: input_tensor})
+            embedding = np.asarray(outputs[0][0], dtype=np.float32).reshape(-1)
+        else:
+            # Legacy raw-PCM models: input audio_signal [1, T]
+            input_tensor = audio_pcm_16k[np.newaxis, :].astype(np.float32)
+            outputs = self._session.run(None, {self._input_name: input_tensor})
+            embedding = np.asarray(outputs[0][0], dtype=np.float32).reshape(-1)
+
         norm = float(np.linalg.norm(embedding)) or 1.0
         return embedding / norm
 
