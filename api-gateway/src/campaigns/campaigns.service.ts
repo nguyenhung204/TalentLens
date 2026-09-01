@@ -1,14 +1,6 @@
-import {
-  BadRequestException,
-  ForbiddenException,
-  Inject,
-  Injectable,
-  Logger,
-  NotFoundException,
-} from '@nestjs/common';
-import { Pool } from 'pg';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { JDService } from '../job-descriptions/jd.service';
-import { PG_POOL } from '../interviews/pg.provider';
+import { CampaignRepository } from '../database';
 import { CvImportService } from './cv-import.service';
 import { CampaignQuestionsService } from './campaign-questions.service';
 import { CampaignCandidatesService } from './campaign-candidates.service';
@@ -31,7 +23,7 @@ export class CampaignsService {
   private readonly logger = new Logger(CampaignsService.name);
 
   constructor(
-    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly campaignRepo: CampaignRepository,
     private readonly cvImport: CvImportService,
     private readonly questions: CampaignQuestionsService,
     private readonly candidates: CampaignCandidatesService,
@@ -39,23 +31,11 @@ export class CampaignsService {
   ) {}
 
   private async assertMember(userId: string, orgId: string) {
-    const member = await this.pool.query(
-      `SELECT 1 FROM organization_members WHERE org_id = $1 AND user_id = $2`,
-      [orgId, userId],
-    );
-    if (!member.rows[0])
-      throw new ForbiddenException('Organization access denied');
+    await this.campaignRepo.assertOrgMember(userId, orgId);
   }
 
   private async getScoped(userId: string, campaignId: string) {
-    const result = await this.pool.query(
-      `SELECT c.* FROM campaigns c
-       JOIN organization_members om ON om.org_id = c.organization_id
-       WHERE c.id = $1 AND om.user_id = $2`,
-      [campaignId, userId],
-    );
-    if (!result.rows[0]) throw new NotFoundException('Campaign not found');
-    return result.rows[0];
+    return this.campaignRepo.findScopedOrFail(userId, campaignId);
   }
 
   async createWithJd(userId: string, dto: CreateCampaignWithJdDto) {
@@ -71,22 +51,15 @@ export class CampaignsService {
 
   async create(userId: string, dto: CreateCampaignDto) {
     await this.assertMember(userId, dto.organization_id);
-    const result = await this.pool.query(
-      `INSERT INTO campaigns
-       (organization_id, title, job_description_id,
-        language_preference, expires_at, screen_record_optional, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-      [
-        dto.organization_id,
-        dto.title,
-        dto.job_description_id ?? null,
-        dto.language_preference,
-        dto.expires_at ?? null,
-        dto.screen_record_optional ?? true,
-        userId,
-      ],
-    );
-    return result.rows[0];
+    return this.campaignRepo.create({
+      organizationId: dto.organization_id,
+      title: dto.title,
+      jobDescriptionId: dto.job_description_id,
+      languagePreference: dto.language_preference,
+      expiresAt: dto.expires_at,
+      screenRecordOptional: dto.screen_record_optional,
+      createdBy: userId,
+    });
   }
 
   listQuestions(userId: string, campaignId: string) {
@@ -107,11 +80,7 @@ export class CampaignsService {
 
   async list(userId: string, orgId: string) {
     await this.assertMember(userId, orgId);
-    const result = await this.pool.query(
-      `SELECT * FROM campaigns WHERE organization_id = $1 ORDER BY created_at DESC`,
-      [orgId],
-    );
-    return result.rows;
+    return this.campaignRepo.findByOrg(orgId);
   }
 
   get(userId: string, campaignId: string) {
@@ -123,40 +92,23 @@ export class CampaignsService {
     if (campaign.status !== 'draft') {
       throw new BadRequestException('Only draft campaigns can be edited');
     }
-    const result = await this.pool.query(
-      `UPDATE campaigns SET
-       title = COALESCE($1, title),
-       job_description_id = COALESCE($2, job_description_id),
-       language_preference = COALESCE($3, language_preference),
-       expires_at = COALESCE($4, expires_at),
-       screen_record_optional = COALESCE($5, screen_record_optional)
-       WHERE id = $6 RETURNING *`,
-      [
-        dto.title ?? null,
-        dto.job_description_id ?? null,
-        dto.language_preference ?? null,
-        dto.expires_at ?? null,
-        dto.screen_record_optional ?? null,
-        campaignId,
-      ],
-    );
-    return result.rows[0];
+    return this.campaignRepo.update(campaignId, {
+      title: dto.title ?? undefined,
+      job_description_id: dto.job_description_id ?? undefined,
+      language_preference: dto.language_preference ?? undefined,
+      expires_at: dto.expires_at ? new Date(dto.expires_at) : undefined,
+      screen_record_optional: dto.screen_record_optional ?? undefined,
+    });
   }
 
   async remove(userId: string, campaignId: string) {
     await this.getScoped(userId, campaignId);
-    const active = await this.pool.query(
-      `SELECT 1 FROM invites
-       WHERE campaign_id = $1 AND status = 'IN_PROGRESS'
-       LIMIT 1`,
-      [campaignId],
-    );
-    if (active.rows[0]) {
+    if (await this.campaignRepo.hasActiveInvites(campaignId)) {
       throw new BadRequestException(
         'Cannot delete a campaign with an interview in progress',
       );
     }
-    await this.pool.query('DELETE FROM campaigns WHERE id = $1', [campaignId]);
+    await this.campaignRepo.delete(campaignId);
     return { deleted: true };
   }
 
@@ -170,11 +122,7 @@ export class CampaignsService {
       throw new BadRequestException('Campaign is not a draft');
     }
 
-    const questions = await this.pool.query(
-      `SELECT 1 FROM campaign_questions WHERE campaign_id = $1 LIMIT 1`,
-      [campaignId],
-    );
-    if (!questions.rows[0]) {
+    if (!(await this.campaignRepo.hasQuestions(campaignId))) {
       throw new BadRequestException(
         'Add at least one interview question before publishing',
       );
@@ -186,12 +134,9 @@ export class CampaignsService {
       );
     }
 
-    const result = await this.pool.query(
-      `UPDATE campaigns SET status = 'published' WHERE id = $1 RETURNING *`,
-      [campaignId],
-    );
+    const result = await this.campaignRepo.publish(campaignId);
     this.logger.log(`Campaign ${campaignId} published by ${userId}`);
-    return result.rows[0];
+    return result;
   }
 
   addCandidate(

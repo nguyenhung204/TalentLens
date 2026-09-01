@@ -1,4 +1,11 @@
-import { IsIn, IsInt, IsObject, IsOptional, IsString, Min } from 'class-validator';
+import {
+  IsIn,
+  IsInt,
+  IsObject,
+  IsOptional,
+  IsString,
+  Min,
+} from 'class-validator';
 
 export class RequestMediaUploadDto {
   @IsIn(['video', 'screen', 'audio'])

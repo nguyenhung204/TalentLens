@@ -68,7 +68,10 @@ interface DomainEventMessage {
 const uuidArb = fc.uuid();
 
 const isoTimestampArb = fc
-  .integer({ min: new Date('2020-01-01').getTime(), max: new Date('2030-12-31').getTime() })
+  .integer({
+    min: new Date('2020-01-01').getTime(),
+    max: new Date('2030-12-31').getTime(),
+  })
   .map((ms) => new Date(ms).toISOString());
 
 const minioPathArb = fc
@@ -80,7 +83,13 @@ const minioPathArb = fc
 
 // Arbitrary for session.created payload
 const sessionCreatedPayloadArb: fc.Arbitrary<SessionCreatedPayload> = fc
-  .tuple(uuidArb, uuidArb, uuidArb, fc.option(uuidArb, { nil: null }), isoTimestampArb)
+  .tuple(
+    uuidArb,
+    uuidArb,
+    uuidArb,
+    fc.option(uuidArb, { nil: null }),
+    isoTimestampArb,
+  )
   .map(([sessionId, userId, jdId, cvId, timestamp]) => ({
     sessionId,
     userId,
@@ -91,7 +100,12 @@ const sessionCreatedPayloadArb: fc.Arbitrary<SessionCreatedPayload> = fc
 
 // Arbitrary for cv.uploaded payload
 const cvUploadedPayloadArb: fc.Arbitrary<CvUploadedPayload> = fc
-  .tuple(uuidArb, uuidArb, minioPathArb, fc.integer({ min: 1, max: 10_000_000 }))
+  .tuple(
+    uuidArb,
+    uuidArb,
+    minioPathArb,
+    fc.integer({ min: 1, max: 10_000_000 }),
+  )
   .map(([userId, fileId, minioPath, size]) => ({
     userId,
     fileId,
@@ -100,21 +114,22 @@ const cvUploadedPayloadArb: fc.Arbitrary<CvUploadedPayload> = fc
   }));
 
 // Arbitrary for job_description.created payload
-const jobDescriptionCreatedPayloadArb: fc.Arbitrary<JobDescriptionCreatedPayload> = fc
-  .tuple(
-    uuidArb,
-    fc.string({ minLength: 10, maxLength: 500 }),
-    fc.string({ minLength: 1, maxLength: 100 }),
-    uuidArb,
-    isoTimestampArb,
-  )
-  .map(([jdId, text, title, userId, timestamp]) => ({
-    jdId,
-    text,
-    title,
-    userId,
-    timestamp,
-  }));
+const jobDescriptionCreatedPayloadArb: fc.Arbitrary<JobDescriptionCreatedPayload> =
+  fc
+    .tuple(
+      uuidArb,
+      fc.string({ minLength: 10, maxLength: 500 }),
+      fc.string({ minLength: 1, maxLength: 100 }),
+      uuidArb,
+      isoTimestampArb,
+    )
+    .map(([jdId, text, title, userId, timestamp]) => ({
+      jdId,
+      text,
+      title,
+      userId,
+      timestamp,
+    }));
 
 // Arbitrary for user.profile.changed payload
 const userProfileChangedPayloadArb: fc.Arbitrary<UserProfileChangedPayload> = fc
@@ -124,10 +139,22 @@ const userProfileChangedPayloadArb: fc.Arbitrary<UserProfileChangedPayload> = fc
     fc.constantFrom('created' as const, 'updated' as const),
     fc.record({
       full_name: fc.string({ minLength: 1, maxLength: 50 }),
-      phone: fc.option(fc.string({ minLength: 5, maxLength: 15 }), { nil: null }),
-      bio: fc.option(fc.string({ minLength: 0, maxLength: 200 }), { nil: null }),
-      skills: fc.option(fc.array(fc.string({ minLength: 1, maxLength: 30 }), { minLength: 0, maxLength: 5 }), { nil: null }),
-      experience_years: fc.option(fc.integer({ min: 0, max: 40 }), { nil: null }),
+      phone: fc.option(fc.string({ minLength: 5, maxLength: 15 }), {
+        nil: null,
+      }),
+      bio: fc.option(fc.string({ minLength: 0, maxLength: 200 }), {
+        nil: null,
+      }),
+      skills: fc.option(
+        fc.array(fc.string({ minLength: 1, maxLength: 30 }), {
+          minLength: 0,
+          maxLength: 5,
+        }),
+        { nil: null },
+      ),
+      experience_years: fc.option(fc.integer({ min: 0, max: 40 }), {
+        nil: null,
+      }),
     }),
     isoTimestampArb,
   )
@@ -301,9 +328,7 @@ function validatePayloadSchema(
       }
       // cvId can be null
       if (payload.cvId !== null && typeof payload.cvId !== 'string') {
-        errors.push(
-          'session.created payload: cvId must be a string or null',
-        );
+        errors.push('session.created payload: cvId must be a string or null');
       }
       if (!payload.timestamp || typeof payload.timestamp !== 'string') {
         errors.push('session.created payload: timestamp is required (string)');
@@ -321,9 +346,7 @@ function validatePayloadSchema(
         errors.push('cv.uploaded payload: minioPath is required (string)');
       }
       if (typeof payload.size !== 'number' || payload.size <= 0) {
-        errors.push(
-          'cv.uploaded payload: size is required (positive number)',
-        );
+        errors.push('cv.uploaded payload: size is required (positive number)');
       }
       break;
     }
@@ -441,7 +464,10 @@ describe('Property 12: Domain Event Structure Validity', () => {
 
     it('should always produce events with a valid ISO timestamp', () => {
       const validDateArb = fc
-        .integer({ min: new Date('2020-01-01').getTime(), max: new Date('2030-12-31').getTime() })
+        .integer({
+          min: new Date('2020-01-01').getTime(),
+          max: new Date('2030-12-31').getTime(),
+        })
         .map((ms) => new Date(ms));
 
       fc.assert(

@@ -2,7 +2,11 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { NotFoundException } from '@nestjs/common';
 import { JDService } from './jd.service';
 import { OutboxService } from '../outbox/outbox.service';
-import { JD_PG_POOL } from './pg.provider';
+import {
+  DatabaseService,
+  JobDescriptionRepository,
+  TransactionManager,
+} from '../database';
 
 describe('JDService', () => {
   let service: JDService;
@@ -14,6 +18,7 @@ describe('JDService', () => {
 
   const mockPool = {
     connect: jest.fn().mockResolvedValue(mockClient),
+    getClient: jest.fn().mockResolvedValue(mockClient),
     query: jest.fn(),
   };
 
@@ -25,7 +30,9 @@ describe('JDService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         JDService,
-        { provide: JD_PG_POOL, useValue: mockPool },
+        { provide: DatabaseService, useValue: mockPool },
+        JobDescriptionRepository,
+        TransactionManager,
         { provide: OutboxService, useValue: mockOutboxService },
       ],
     }).compile();
@@ -33,6 +40,8 @@ describe('JDService', () => {
     service = module.get<JDService>(JDService);
     jest.clearAllMocks();
     mockPool.connect.mockResolvedValue(mockClient);
+    mockPool.getClient.mockResolvedValue(mockClient);
+    mockClient.query.mockResolvedValue(undefined);
   });
 
   describe('createJobDescription', () => {
@@ -84,9 +93,9 @@ describe('JDService', () => {
         .mockResolvedValueOnce(undefined) // BEGIN
         .mockRejectedValueOnce(new Error('DB error')); // INSERT fails
 
-      await expect(
-        service.createJobDescription(userId, dto),
-      ).rejects.toThrow('DB error');
+      await expect(service.createJobDescription(userId, dto)).rejects.toThrow(
+        'DB error',
+      );
 
       expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
       expect(mockClient.release).toHaveBeenCalled();
@@ -114,9 +123,9 @@ describe('JDService', () => {
     it('should throw NotFoundException when not found', async () => {
       mockPool.query.mockResolvedValue({ rows: [] });
 
-      await expect(
-        service.getJobDescription('non-existent'),
-      ).rejects.toThrow(NotFoundException);
+      await expect(service.getJobDescription('non-existent')).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 

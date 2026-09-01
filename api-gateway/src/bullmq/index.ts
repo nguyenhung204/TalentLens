@@ -8,8 +8,4 @@ export type {
   BullMQModuleConfig,
   JobHandler,
 } from './interfaces';
-export {
-  BULLMQ_QUEUE,
-  BULLMQ_DLQ,
-  BULLMQ_CONFIG,
-} from './bullmq.constants';
+export { BULLMQ_QUEUE, BULLMQ_DLQ, BULLMQ_CONFIG } from './bullmq.constants';

@@ -55,9 +55,13 @@ describe('BullMQProducerService', () => {
   });
 
   it('should enqueue a job with HIGH priority', async () => {
-    const jobId = await service.enqueue('urgent-job', { urgent: true }, {
-      priority: JobPriority.HIGH,
-    });
+    const jobId = await service.enqueue(
+      'urgent-job',
+      { urgent: true },
+      {
+        priority: JobPriority.HIGH,
+      },
+    );
 
     expect(jobId).toBe('job-123');
     expect(mockQueue.add).toHaveBeenCalledWith(
@@ -70,9 +74,13 @@ describe('BullMQProducerService', () => {
   });
 
   it('should enqueue a job with LOW priority', async () => {
-    await service.enqueue('low-priority-job', { data: 'low' }, {
-      priority: JobPriority.LOW,
-    });
+    await service.enqueue(
+      'low-priority-job',
+      { data: 'low' },
+      {
+        priority: JobPriority.LOW,
+      },
+    );
 
     expect(mockQueue.add).toHaveBeenCalledWith(
       'low-priority-job',
@@ -84,9 +92,13 @@ describe('BullMQProducerService', () => {
   });
 
   it('should enqueue a job with custom delay', async () => {
-    await service.enqueue('delayed-job', { data: 'delayed' }, {
-      delay: 5000,
-    });
+    await service.enqueue(
+      'delayed-job',
+      { data: 'delayed' },
+      {
+        delay: 5000,
+      },
+    );
 
     expect(mockQueue.add).toHaveBeenCalledWith(
       'delayed-job',
@@ -98,9 +110,13 @@ describe('BullMQProducerService', () => {
   });
 
   it('should enqueue a job with custom jobId', async () => {
-    await service.enqueue('unique-job', { data: 'unique' }, {
-      jobId: 'custom-id-456',
-    });
+    await service.enqueue(
+      'unique-job',
+      { data: 'unique' },
+      {
+        jobId: 'custom-id-456',
+      },
+    );
 
     expect(mockQueue.add).toHaveBeenCalledWith(
       'unique-job',

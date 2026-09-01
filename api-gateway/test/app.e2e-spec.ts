@@ -1,29 +1,22 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
-import { App } from 'supertest/types';
-import { AppModule } from './../src/app.module';
 
-describe('AppController (e2e)', () => {
-  let app: INestApplication<App>;
+const gatewayBaseUrl =
+  process.env.API_E2E_BASE_URL?.replace(/\/$/, '') ?? 'http://127.0.0.1:3001';
 
-  beforeEach(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
-
-    app = moduleFixture.createNestApplication();
-    await app.init();
+/**
+ * Black-box Gateway smoke test.
+ *
+ * The Compose stack owns Kafka, Redis, Temporal and the other asynchronous
+ * dependencies. Starting a second AppModule in Jest creates duplicate
+ * consumers and does not exercise the deployed Gateway. This test therefore
+ * targets the running API process; set API_E2E_BASE_URL for non-local stacks.
+ */
+describe('API Gateway runtime (e2e)', () => {
+  it('serves a healthy API with its backing dependencies ready', async () => {
+    await request(gatewayBaseUrl).get('/health').expect(200);
   });
 
-  it('/ (GET)', () => {
-    return request(app.getHttpServer())
-      .get('/')
-      .expect(200)
-      .expect('Hello World!');
-  });
-
-  afterEach(async () => {
-    await app.close();
+  it('protects the root route from anonymous callers', async () => {
+    await request(gatewayBaseUrl).get('/').expect(401);
   });
 });

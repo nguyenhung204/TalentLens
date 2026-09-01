@@ -1,4 +1,9 @@
-import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleInit,
+  OnModuleDestroy,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Client, Connection, WorkflowStartOptions } from '@temporalio/client';
 import {
@@ -211,7 +216,11 @@ export class TemporalClientService implements OnModuleInit, OnModuleDestroy {
 
     for (const task of tasksToProcess) {
       try {
-        await this.startWorkflow(task.workflowName, task.workflowId, task.payload);
+        await this.startWorkflow(
+          task.workflowName,
+          task.workflowId,
+          task.payload,
+        );
         this.logger.log(
           `Successfully retried queued workflow "${task.workflowName}" (id: ${task.workflowId})`,
         );
@@ -230,7 +239,9 @@ export class TemporalClientService implements OnModuleInit, OnModuleDestroy {
         // Mark connection as unavailable on error
         this.connected = false;
         // Put remaining unprocessed tasks back into queue
-        const remaining = tasksToProcess.slice(tasksToProcess.indexOf(task) + 1);
+        const remaining = tasksToProcess.slice(
+          tasksToProcess.indexOf(task) + 1,
+        );
         this.localQueue.push(...remaining);
         break;
       }

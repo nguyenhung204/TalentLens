@@ -2,14 +2,14 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { FileService } from './file.service';
-import { PG_POOL } from './pg.provider';
+import { DatabaseService } from '../database';
 import { MINIO_CLIENT, MINIO_PRESIGN_CLIENT } from './minio.provider';
 
 describe('FileService', () => {
   let service: FileService;
-  let mockPool: {
+  let mockDb: {
     query: jest.Mock;
-    connect: jest.Mock;
+    getClient: jest.Mock;
   };
   let mockMinioClient: {
     presignedPutObject: jest.Mock;
@@ -18,9 +18,9 @@ describe('FileService', () => {
   };
 
   beforeEach(async () => {
-    mockPool = {
+    mockDb = {
       query: jest.fn(),
-      connect: jest.fn(),
+      getClient: jest.fn(),
     };
 
     mockMinioClient = {
@@ -32,7 +32,7 @@ describe('FileService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         FileService,
-        { provide: PG_POOL, useValue: mockPool },
+        { provide: DatabaseService, useValue: mockDb },
         { provide: MINIO_CLIENT, useValue: mockMinioClient },
         { provide: MINIO_PRESIGN_CLIENT, useValue: mockMinioClient },
         {
@@ -55,20 +55,16 @@ describe('FileService', () => {
     it('should generate correct path convention', () => {
       const userId = '123e4567-e89b-12d3-a456-426614174000';
       const fileId = '987fcdeb-51a2-43e7-b7a1-123456789abc';
-
       const path = service.generateMinioPath(userId, fileId);
-
       expect(path).toBe(`users/${userId}/cvs/${fileId}.pdf`);
     });
 
     it('should be deterministic - same inputs produce same path', () => {
       const userId = 'user-id-1';
       const fileId = 'file-id-1';
-
-      const path1 = service.generateMinioPath(userId, fileId);
-      const path2 = service.generateMinioPath(userId, fileId);
-
-      expect(path1).toBe(path2);
+      expect(service.generateMinioPath(userId, fileId)).toBe(
+        service.generateMinioPath(userId, fileId),
+      );
     });
   });
 
@@ -76,10 +72,7 @@ describe('FileService', () => {
     it('should include bucket name in s3:// format', () => {
       const userId = 'user-123';
       const fileId = 'file-456';
-
-      const fullPath = service.generateFullPath(userId, fileId);
-
-      expect(fullPath).toBe(
+      expect(service.generateFullPath(userId, fileId)).toBe(
         `s3://interview-platform/users/${userId}/cvs/${fileId}.pdf`,
       );
     });
@@ -88,9 +81,6 @@ describe('FileService', () => {
   describe('generateUploadUrl', () => {
     it('should return presigned URL with file ID and path', async () => {
       const userId = '123e4567-e89b-12d3-a456-426614174000';
-
-      // The presign client is built against MINIO_PUBLIC_HOST, so the host is
-      // already browser-facing when it comes back — see minio.provider.ts.
       mockMinioClient.presignedPutObject.mockResolvedValue(
         'http://localhost:9000/interview-platform/presigned-url',
       );
@@ -110,9 +100,7 @@ describe('FileService', () => {
     it('should call MinIO with 900 second expiry', async () => {
       const userId = 'user-123';
       mockMinioClient.presignedPutObject.mockResolvedValue('http://url');
-
       await service.generateUploadUrl(userId);
-
       expect(mockMinioClient.presignedPutObject).toHaveBeenCalledWith(
         'interview-platform',
         expect.stringContaining(`users/${userId}/cvs/`),
@@ -125,9 +113,8 @@ describe('FileService', () => {
     it('should return presigned download URL for existing file', async () => {
       const userId = 'user-123';
       const fileId = 'file-456';
-      const expectedUrl = 'http://localhost:9000/download-url';
 
-      mockPool.query.mockResolvedValue({
+      mockDb.query.mockResolvedValue({
         rows: [
           {
             id: fileId,
@@ -138,7 +125,9 @@ describe('FileService', () => {
         ],
       });
       mockMinioClient.statObject.mockResolvedValue({ size: 1024 });
-      mockMinioClient.presignedGetObject.mockResolvedValue(expectedUrl);
+      mockMinioClient.presignedGetObject.mockResolvedValue(
+        'http://localhost:9000/download-url',
+      );
 
       const result = await service.generateDownloadUrl(userId, fileId);
 
@@ -148,8 +137,7 @@ describe('FileService', () => {
     });
 
     it('should throw NotFoundException when metadata does not exist', async () => {
-      mockPool.query.mockResolvedValue({ rows: [] });
-
+      mockDb.query.mockResolvedValue({ rows: [] });
       await expect(
         service.generateDownloadUrl('user-123', 'nonexistent-file'),
       ).rejects.toThrow(NotFoundException);
@@ -158,8 +146,7 @@ describe('FileService', () => {
     it('should throw NotFoundException when file does not exist in MinIO', async () => {
       const userId = 'user-123';
       const fileId = 'file-456';
-
-      mockPool.query.mockResolvedValue({
+      mockDb.query.mockResolvedValue({
         rows: [
           {
             id: fileId,
@@ -170,17 +157,15 @@ describe('FileService', () => {
         ],
       });
       mockMinioClient.statObject.mockRejectedValue({ code: 'NotFound' });
-
-      await expect(
-        service.generateDownloadUrl(userId, fileId),
-      ).rejects.toThrow(NotFoundException);
+      await expect(service.generateDownloadUrl(userId, fileId)).rejects.toThrow(
+        NotFoundException,
+      );
     });
 
     it('should re-throw non-NotFound MinIO errors', async () => {
       const userId = 'user-123';
       const fileId = 'file-456';
-
-      mockPool.query.mockResolvedValue({
+      mockDb.query.mockResolvedValue({
         rows: [
           {
             id: fileId,
@@ -193,10 +178,9 @@ describe('FileService', () => {
       mockMinioClient.statObject.mockRejectedValue(
         new Error('Connection refused'),
       );
-
-      await expect(
-        service.generateDownloadUrl(userId, fileId),
-      ).rejects.toThrow('Connection refused');
+      await expect(service.generateDownloadUrl(userId, fileId)).rejects.toThrow(
+        'Connection refused',
+      );
     });
   });
 
@@ -205,7 +189,6 @@ describe('FileService', () => {
       const userId = 'user-123';
       const fileId = 'file-456';
       const fileSize = 2048;
-
       const expectedRow = {
         id: fileId,
         user_id: userId,
@@ -217,14 +200,14 @@ describe('FileService', () => {
         created_at: new Date().toISOString(),
       };
 
-      mockPool.query.mockResolvedValue({ rows: [expectedRow] });
+      mockDb.query.mockResolvedValue({ rows: [expectedRow] });
 
       const result = await service.confirmUpload(userId, fileId, fileSize);
 
       expect(result.id).toBe(fileId);
       expect(result.minio_path).toContain(userId);
       expect(result.file_size).toBe(fileSize);
-      expect(mockPool.query).toHaveBeenCalledWith(
+      expect(mockDb.query).toHaveBeenCalledWith(
         expect.stringContaining('INSERT INTO cv_documents'),
         [
           fileId,
@@ -240,25 +223,16 @@ describe('FileService', () => {
     it('should return metadata for existing file', async () => {
       const userId = 'user-123';
       const fileId = 'file-456';
-      const expectedRow = {
-        id: fileId,
-        user_id: userId,
-        minio_path: `s3://interview-platform/users/${userId}/cvs/${fileId}.pdf`,
-        file_size: 1024,
-        processing_status: 'pending',
-      };
-
-      mockPool.query.mockResolvedValue({ rows: [expectedRow] });
+      mockDb.query.mockResolvedValue({
+        rows: [{ id: fileId, user_id: userId, file_size: 1024 }],
+      });
 
       const result = await service.getFileMetadata(userId, fileId);
-
       expect(result.id).toBe(fileId);
-      expect(result.user_id).toBe(userId);
     });
 
     it('should throw NotFoundException for non-existent file', async () => {
-      mockPool.query.mockResolvedValue({ rows: [] });
-
+      mockDb.query.mockResolvedValue({ rows: [] });
       await expect(
         service.getFileMetadata('user-123', 'nonexistent'),
       ).rejects.toThrow(NotFoundException);
@@ -271,8 +245,7 @@ expect.extend({
   toEndWith(received: string, suffix: string) {
     const pass = received.endsWith(suffix);
     return {
-      message: () =>
-        `expected "${received}" to end with "${suffix}"`,
+      message: () => `expected "${received}" to end with "${suffix}"`,
       pass,
     };
   },

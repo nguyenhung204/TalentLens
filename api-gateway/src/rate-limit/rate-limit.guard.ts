@@ -7,6 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
+import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface.js';
 import { RateLimitService } from './rate-limit.service.js';
 
 /**
@@ -31,7 +32,7 @@ export class RateLimitGuard implements CanActivate {
     const response = context.switchToHttp().getResponse<Response>();
 
     // Extract userId from JWT-authenticated request
-    const user = request.user as { sub?: string } | undefined;
+    const user = request.user as JwtPayload | undefined;
     const userId = user?.sub;
 
     if (!userId) {
@@ -59,7 +60,10 @@ export class RateLimitGuard implements CanActivate {
 
     // Set rate limit headers for transparency
     response.setHeader('X-RateLimit-Limit', result.maxRequests);
-    response.setHeader('X-RateLimit-Remaining', Math.max(0, result.maxRequests - result.currentCount));
+    response.setHeader(
+      'X-RateLimit-Remaining',
+      Math.max(0, result.maxRequests - result.currentCount),
+    );
 
     if (!result.allowed) {
       response.setHeader('Retry-After', result.retryAfterSeconds!.toString());

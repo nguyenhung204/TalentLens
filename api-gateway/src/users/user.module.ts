@@ -2,12 +2,12 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { UserController } from './user.controller';
 import { UserService } from './user.service';
-import { pgPoolProvider } from './pg.provider';
+import { OutboxModule } from '../outbox/outbox.module';
 
 @Module({
-  imports: [ConfigModule],
+  imports: [ConfigModule, OutboxModule],
   controllers: [UserController],
-  providers: [pgPoolProvider, UserService],
+  providers: [UserService],
   exports: [UserService],
 })
 export class UserModule {}

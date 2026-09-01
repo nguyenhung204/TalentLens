@@ -2,7 +2,7 @@ import * as fc from 'fast-check';
 import { Test, TestingModule } from '@nestjs/testing';
 import { RateLimitService, RateLimitResult } from '../rate-limit.service';
 import { REDIS_CLIENT } from '../../common/redis/redis.provider';
-import { PG_POOL } from '../pg.provider';
+import { DatabaseService } from '../../database';
 import { RateLimitConfig } from '../interfaces';
 
 /**
@@ -47,6 +47,11 @@ describe('Property 15: Sliding Window Rate Limiting', () => {
   const userIdArb = fc.uuid();
 
   beforeEach(async () => {
+    // A fixed clock keeps Redis score calculations and test expectations on the
+    // same millisecond boundary. The rate-limit contract is time-relative, so
+    // real wall-clock progression must not make this property flaky.
+    jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+
     mockRedis = {
       pipeline: jest.fn(),
     };
@@ -59,11 +64,15 @@ describe('Property 15: Sliding Window Rate Limiting', () => {
       providers: [
         RateLimitService,
         { provide: REDIS_CLIENT, useValue: mockRedis },
-        { provide: PG_POOL, useValue: mockPool },
+        { provide: DatabaseService, useValue: mockPool },
       ],
     }).compile();
 
     service = module.get<RateLimitService>(RateLimitService);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
   describe('Requests within limit SHALL be allowed', () => {
@@ -180,7 +189,7 @@ describe('Property 15: Sliding Window Rate Limiting', () => {
           async (config, userId, excess) => {
             const now = Date.now();
             const currentCount = config.max_requests + excess;
-            const oldestTimestamp = now - (config.window_seconds * 500); // midway through window
+            const oldestTimestamp = now - config.window_seconds * 500; // midway through window
 
             const pipelineExec = jest.fn().mockResolvedValue([
               [null, 0],
@@ -225,7 +234,7 @@ describe('Property 15: Sliding Window Rate Limiting', () => {
             const inWindowCount = totalRequests % (config.max_requests + 5); // vary between 0 and max+4
 
             const now = Date.now();
-            const oldestTimestamp = now - (config.window_seconds * 500);
+            const oldestTimestamp = now - config.window_seconds * 500;
 
             if (inWindowCount < config.max_requests) {
               // Should be ALLOWED
@@ -439,7 +448,7 @@ describe('Property 15: Sliding Window Rate Limiting', () => {
           userIdArb,
           async (config, userId) => {
             const now = Date.now();
-            const oldestTimestamp = now - (config.window_seconds * 500);
+            const oldestTimestamp = now - config.window_seconds * 500;
 
             // Exactly at the limit (count === max_requests)
             const pipelineExec = jest.fn().mockResolvedValue([

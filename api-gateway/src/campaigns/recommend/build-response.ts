@@ -17,14 +17,7 @@ export function buildRecommendResponse(input: {
   facetMix: Record<string, number>;
   limit: number;
 }): RecommendResponse {
-  const {
-    selected,
-    candidatePool,
-    profile,
-    jdGroups,
-    facetMix,
-    limit,
-  } = input;
+  const { selected, candidatePool, profile, jdGroups, facetMix, limit } = input;
 
   const coverage = buildDualCoverage(
     profile.competencies,

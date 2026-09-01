@@ -6,11 +6,11 @@ import {
   OnModuleDestroy,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Pool, PoolClient } from 'pg';
+import { PoolClient } from 'pg';
 import * as kafkajs from 'kafkajs';
-import { PG_POOL } from './pg.provider';
 import { KAFKA_PRODUCER } from './kafka.provider';
 import type { OutboxEvent } from './interfaces';
+import { DatabaseService } from '../database';
 
 const MAX_RETRY_COUNT = 5;
 
@@ -21,7 +21,8 @@ const MAX_RETRY_COUNT = 5;
  *
  * After publishing, marks rows as 'processed' within the same transaction.
  * On failure, increments retry_count with exponential backoff. After MAX_RETRY_COUNT
- * failures, marks the event as 'failed'.
+ * failures, ordinary events are marked as 'failed'. session.created is retained
+ * indefinitely because it is the durable recovery path for workflow startup.
  */
 @Injectable()
 export class OutboxRelayWorker implements OnModuleInit, OnModuleDestroy {
@@ -32,7 +33,7 @@ export class OutboxRelayWorker implements OnModuleInit, OnModuleDestroy {
   private readonly batchSize: number;
 
   constructor(
-    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly db: DatabaseService,
     @Inject(KAFKA_PRODUCER) private readonly kafkaProducer: kafkajs.Producer,
     private readonly configService: ConfigService,
   ) {
@@ -76,7 +77,7 @@ export class OutboxRelayWorker implements OnModuleInit, OnModuleDestroy {
     this.isPolling = true;
 
     try {
-      const client = await this.pool.connect();
+      const client = await this.db.getClient();
       try {
         await client.query('BEGIN');
 
@@ -121,7 +122,10 @@ export class OutboxRelayWorker implements OnModuleInit, OnModuleDestroy {
         client.release();
       }
     } catch (error) {
-      this.logger.error('Failed to acquire DB connection for outbox relay', error);
+      this.logger.error(
+        'Failed to acquire DB connection for outbox relay',
+        error,
+      );
     } finally {
       this.isPolling = false;
     }
@@ -164,6 +168,23 @@ export class OutboxRelayWorker implements OnModuleInit, OnModuleDestroy {
     errorMessage: string,
   ): Promise<void> {
     const newRetryCount = event.retry_count + 1;
+
+    if (event.event_type === 'session.created' && newRetryCount >= MAX_RETRY_COUNT) {
+      // Never discard the event that can repair a committed session whose direct
+      // gRPC workflow start failed. Keep the retry count capped so the existing
+      // poll query continues to retry at a bounded backoff interval.
+      const cappedRetryCount = MAX_RETRY_COUNT - 1;
+      await client.query(
+        `UPDATE outbox_events
+         SET retry_count = $1, error_message = $2
+         WHERE id = $3`,
+        [cappedRetryCount, errorMessage, event.id],
+      );
+      this.logger.error(
+        `Workflow-start outbox event ${event.id} is still failing; retaining it for retry: ${errorMessage}`,
+      );
+      return;
+    }
 
     if (newRetryCount >= MAX_RETRY_COUNT) {
       // Mark as permanently failed after max retries

@@ -1,8 +1,4 @@
-import type {
-  DifficultyLevel,
-  FacetMixConfig,
-  InterviewFacet,
-} from './types';
+import type { DifficultyLevel, FacetMixConfig, InterviewFacet } from './types';
 import { INTERVIEW_FACETS } from './facet';
 
 /** Display order for sections — FE sorts by `order` only. */
@@ -78,7 +74,7 @@ export function resolveFacetMix(
   const delta = limit - allocated;
   if (delta !== 0) {
     const adjustFacet: InterviewFacet =
-      scaled.technical > 0 ? 'technical' : entries[0]?.[0] ?? 'technical';
+      scaled.technical > 0 ? 'technical' : (entries[0]?.[0] ?? 'technical');
     scaled[adjustFacet] = Math.max(0, scaled[adjustFacet] + delta);
   }
 
@@ -97,7 +93,10 @@ export function resolveRequiredFloors(
     const req = cfg.required[facet] ?? 0;
     if (req <= 0) continue;
     // Cap by scaled mix so we never ask for more than mix allows.
-    floors[facet] = Math.min(mix[facet], Math.max(1, Math.round((req / 20) * limit)));
+    floors[facet] = Math.min(
+      mix[facet],
+      Math.max(1, Math.round((req / 20) * limit)),
+    );
   }
   return floors;
 }

@@ -64,10 +64,7 @@ describe('Property 19: BullMQ Retry Policy', () => {
       close: jest.fn(),
     };
 
-    const producer = new BullMQProducerService(
-      mockQueue as any,
-      config,
-    );
+    const producer = new BullMQProducerService(mockQueue as any, config);
 
     fc.assert(
       fc.asyncProperty(jobNameArb, jobPayloadArb, async (jobName, payload) => {
@@ -97,10 +94,7 @@ describe('Property 19: BullMQ Retry Policy', () => {
       close: jest.fn(),
     };
 
-    const producer = new BullMQProducerService(
-      mockQueue as any,
-      config,
-    );
+    const producer = new BullMQProducerService(mockQueue as any, config);
 
     fc.assert(
       fc.asyncProperty(jobNameArb, jobPayloadArb, async (jobName, payload) => {
@@ -144,8 +138,7 @@ describe('Property 19: BullMQ Retry Policy', () => {
         (attempt) => {
           const currentDelay =
             DEFAULT_BASE_BACKOFF_DELAY * Math.pow(2, attempt - 1);
-          const nextDelay =
-            DEFAULT_BASE_BACKOFF_DELAY * Math.pow(2, attempt);
+          const nextDelay = DEFAULT_BASE_BACKOFF_DELAY * Math.pow(2, attempt);
 
           expect(nextDelay).toBeGreaterThan(currentDelay);
           expect(nextDelay).toBe(currentDelay * 2);
@@ -267,26 +260,22 @@ describe('Property 19: BullMQ Retry Policy', () => {
     );
 
     fc.assert(
-      fc.asyncProperty(
-        jobNameArb,
-        jobPayloadArb,
-        async (jobName, payload) => {
-          mockDlqQueue.add.mockClear();
+      fc.asyncProperty(jobNameArb, jobPayloadArb, async (jobName, payload) => {
+        mockDlqQueue.add.mockClear();
 
-          const mockJob = {
-            name: jobName,
-            id: `job-${jobName}`,
-            data: payload,
-            attemptsMade: DEFAULT_MAX_RETRIES,
-          };
-          const error = new Error('Permanent failure');
+        const mockJob = {
+          name: jobName,
+          id: `job-${jobName}`,
+          data: payload,
+          attemptsMade: DEFAULT_MAX_RETRIES,
+        };
+        const error = new Error('Permanent failure');
 
-          await workerService['moveToDLQ'](mockJob as any, error);
+        await workerService['moveToDLQ'](mockJob as any, error);
 
-          const dlqOptions = mockDlqQueue.add.mock.calls[0][2];
-          expect(dlqOptions.attempts).toBe(0);
-        },
-      ),
+        const dlqOptions = mockDlqQueue.add.mock.calls[0][2];
+        expect(dlqOptions.attempts).toBe(0);
+      }),
       { numRuns: 200 },
     );
   });
@@ -350,10 +339,7 @@ describe('Property 19: BullMQ Retry Policy', () => {
       close: jest.fn(),
     };
 
-    const producer = new BullMQProducerService(
-      mockQueue as any,
-      config,
-    );
+    const producer = new BullMQProducerService(mockQueue as any, config);
 
     const priorityArb = fc.constantFrom(
       JobPriority.HIGH,

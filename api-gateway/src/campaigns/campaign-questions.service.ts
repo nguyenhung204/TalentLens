@@ -1,13 +1,14 @@
 import {
   BadRequestException,
-  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Pool } from 'pg';
-import { PG_POOL } from '../interviews/pg.provider';
+import { DatabaseService } from '../database';
 import { ReplaceCampaignQuestionsDto } from './dto';
-import { answerForLanguage, isUsableExpectedAnswer } from './expected-answer.util';
+import {
+  answerForLanguage,
+  isUsableExpectedAnswer,
+} from './expected-answer.util';
 import {
   buildPrefilterTags,
   buildPrimaryPrefilterTags,
@@ -18,6 +19,7 @@ import {
   runRecommendPipeline,
   type RecommendResponse,
 } from './recommend';
+import type { QuestionBankRow } from './recommend/types';
 
 /** SQL predicate: campaign expected_answer is empty or crawler junk ($81, $7a, …). */
 const EMPTY_OR_JUNK_ANSWER_SQL = `(
@@ -29,10 +31,10 @@ const EMPTY_OR_JUNK_ANSWER_SQL = `(
 
 @Injectable()
 export class CampaignQuestionsService {
-  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+  constructor(private readonly db: DatabaseService) {}
 
   private async getScoped(userId: string, campaignId: string) {
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `SELECT c.* FROM campaigns c
        JOIN organization_members om ON om.org_id = c.organization_id
        WHERE c.id = $1 AND om.user_id = $2`,
@@ -44,7 +46,7 @@ export class CampaignQuestionsService {
 
   /** Fill empty/junk campaign answers from linked bank items (language-aware). */
   private async hydrateEmptyAnswersFromBank(campaignId: string) {
-    await this.pool.query(
+    await this.db.query(
       `UPDATE campaign_questions cq
        SET expected_answer = COALESCE(
          CASE
@@ -72,7 +74,7 @@ export class CampaignQuestionsService {
   async listQuestions(userId: string, campaignId: string) {
     await this.getScoped(userId, campaignId);
     await this.hydrateEmptyAnswersFromBank(campaignId);
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `SELECT * FROM campaign_questions
        WHERE campaign_id = $1 ORDER BY sort_order ASC, created_at ASC`,
       [campaignId],
@@ -119,7 +121,7 @@ export class CampaignQuestionsService {
       }
     >();
     if (bankIds.length > 0) {
-      const bankRows = await this.pool.query(
+      const bankRows = await this.db.query(
         `SELECT id, question_text_en, question_text_vi,
                 expected_answer_en, expected_answer_vi
          FROM question_bank_items WHERE id = ANY($1::uuid[])`,
@@ -135,7 +137,7 @@ export class CampaignQuestionsService {
       }
     }
 
-    const client = await this.pool.connect();
+    const client = await this.db.getClient();
     try {
       await client.query('BEGIN');
       await client.query(
@@ -201,7 +203,7 @@ export class CampaignQuestionsService {
       return emptyRecommendResponse(safeLimit);
     }
 
-    const jd = await this.pool.query(
+    const jd = await this.db.query(
       `SELECT title, description_text, competencies
        FROM job_descriptions WHERE id = $1`,
       [campaign.job_description_id],
@@ -233,7 +235,7 @@ export class CampaignQuestionsService {
 
     // Prefer primary role groups (e.g. backend/frontend) over supporting devops
     // so a dense git bank cannot fill the entire LIMIT via created_at order.
-    const candidates = await this.pool.query(
+    const candidates = await this.db.query(
       `SELECT id, question_text_en, question_text_vi,
               expected_answer_en, expected_answer_vi,
               tags, category, difficulty, scope, created_at
@@ -248,9 +250,9 @@ export class CampaignQuestionsService {
     );
 
     // If tag prefilter returns nothing (untagged bank), fall back to capped system sample.
-    let rows = candidates.rows;
+    let rows = candidates.rows as QuestionBankRow[];
     if (!rows.length) {
-      const fallback = await this.pool.query(
+      const fallback = await this.db.query(
         `SELECT id, question_text_en, question_text_vi,
                 expected_answer_en, expected_answer_vi,
                 tags, category, difficulty, scope, created_at
@@ -260,7 +262,7 @@ export class CampaignQuestionsService {
          LIMIT $1`,
         [prefilterLimit],
       );
-      rows = fallback.rows;
+      rows = fallback.rows as QuestionBankRow[];
     }
 
     return runRecommendPipeline({

@@ -84,7 +84,9 @@ function facetFromCareerHrGroup(tags: string[]): FacetAssignment | null {
   return null;
 }
 
-function facetFromCategory(category: string | null | undefined): FacetAssignment | null {
+function facetFromCategory(
+  category: string | null | undefined,
+): FacetAssignment | null {
   if (!category?.trim()) return null;
   const key = category.trim().toLowerCase().replace(/\s+/g, '-');
   const facet = CATEGORY_TO_FACET[key];
@@ -125,8 +127,8 @@ export function assignFacet(row: QuestionBankRow): FacetAssignment {
     facetFromCareerHrGroup(tags) ??
     facetFromCategory(row.category) ??
     facetFromKeywords(row, tags) ?? {
-      facet: 'technical' as InterviewFacet,
-      confidence: 'default' as FacetConfidence,
+      facet: 'technical',
+      confidence: 'default',
     }
   );
 }

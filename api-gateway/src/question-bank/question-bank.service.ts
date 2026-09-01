@@ -1,16 +1,11 @@
 import {
   BadRequestException,
   ForbiddenException,
-  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Pool } from 'pg';
-import { PG_POOL } from '../interviews/pg.provider';
-import {
-  CreateQuestionBankItemDto,
-  UpdateQuestionBankItemDto,
-} from './dto';
+import { DatabaseService } from '../database';
+import { CreateQuestionBankItemDto, UpdateQuestionBankItemDto } from './dto';
 
 interface ListQuestionBankOptions {
   scope?: 'system' | 'organization';
@@ -32,10 +27,10 @@ interface FacetsOptions {
 
 @Injectable()
 export class QuestionBankService {
-  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+  constructor(private readonly db: DatabaseService) {}
 
   private async assertMember(userId: string, orgId: string) {
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `SELECT 1 FROM organization_members WHERE org_id = $1 AND user_id = $2`,
       [orgId, userId],
     );
@@ -45,7 +40,7 @@ export class QuestionBankService {
   }
 
   private async getScoped(userId: string, itemId: string) {
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `SELECT q.* FROM question_bank_items q
        WHERE q.id = $1
          AND (
@@ -139,13 +134,13 @@ export class QuestionBankService {
       await this.assertMember(userId, dto.organization_id);
     }
 
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `INSERT INTO question_bank_items
        (organization_id, scope, question_text_en, question_text_vi,
         expected_answer_en, expected_answer_vi, tags, category, difficulty)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
       [
-        scope === 'system' ? null : dto.organization_id ?? null,
+        scope === 'system' ? null : (dto.organization_id ?? null),
         scope,
         dto.question_text_en,
         dto.question_text_vi ?? null,
@@ -164,7 +159,7 @@ export class QuestionBankService {
     this.applyFilters(clauses, params, options);
 
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-    const countResult = await this.pool.query(
+    const countResult = await this.db.query(
       `SELECT COUNT(*)::int AS total FROM question_bank_items ${where}`,
       params,
     );
@@ -175,7 +170,7 @@ export class QuestionBankService {
     const offset = (page - 1) * pageSize;
 
     const listParams = [...params, pageSize, offset];
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `SELECT * FROM question_bank_items
        ${where}
        ORDER BY category ASC NULLS LAST, question_text_en ASC, created_at DESC
@@ -204,21 +199,21 @@ export class QuestionBankService {
     const andWhere = where ? `${where} AND` : 'WHERE';
 
     const [categories, difficulties, hrGroups] = await Promise.all([
-      this.pool.query(
+      this.db.query(
         `SELECT DISTINCT category AS value
          FROM question_bank_items
          ${andWhere} category IS NOT NULL AND category <> ''
          ORDER BY value ASC`,
         params,
       ),
-      this.pool.query(
+      this.db.query(
         `SELECT DISTINCT difficulty AS value
          FROM question_bank_items
          ${andWhere} difficulty IS NOT NULL AND difficulty <> ''
          ORDER BY value ASC`,
         params,
       ),
-      this.pool.query(
+      this.db.query(
         `SELECT DISTINCT substring(tag FROM 10) AS value
          FROM question_bank_items, unnest(tags) AS tag
          ${andWhere} tag LIKE 'hr-group:%'
@@ -240,7 +235,7 @@ export class QuestionBankService {
 
   async update(userId: string, itemId: string, dto: UpdateQuestionBankItemDto) {
     await this.getScoped(userId, itemId);
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `UPDATE question_bank_items SET
        question_text_en = COALESCE($1, question_text_en),
        question_text_vi = COALESCE($2, question_text_vi),
@@ -266,7 +261,7 @@ export class QuestionBankService {
 
   async remove(userId: string, itemId: string) {
     await this.getScoped(userId, itemId);
-    await this.pool.query('DELETE FROM question_bank_items WHERE id = $1', [
+    await this.db.query('DELETE FROM question_bank_items WHERE id = $1', [
       itemId,
     ]);
     return { deleted: true };

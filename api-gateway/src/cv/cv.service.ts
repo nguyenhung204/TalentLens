@@ -5,15 +5,14 @@ import {
   NotFoundException,
   Logger,
 } from '@nestjs/common';
-import { Pool } from 'pg';
 import { FileService } from '../files/file.service';
 import { OutboxService } from '../outbox/outbox.service';
-import { PG_POOL } from './pg.provider';
 import { CvDocument, CvUploadResponse, CvProcessedEvent } from './interfaces';
 import {
   extractContactFromStructured,
   extractSkillsFromStructured,
 } from './cv-contact.util';
+import { DatabaseService, CvRepository } from '../database';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
 const ALLOWED_EXTENSION = '.pdf';
@@ -23,7 +22,8 @@ export class CvService {
   private readonly logger = new Logger(CvService.name);
 
   constructor(
-    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly db: DatabaseService,
+    private readonly cvRepo: CvRepository,
     private readonly fileService: FileService,
     private readonly outboxService: OutboxService,
   ) {}
@@ -95,7 +95,7 @@ export class CvService {
     }
 
     const minioPath = this.fileService.generateFullPath(userId, fileId);
-    const client = await this.pool.connect();
+    const client = await this.db.getClient();
 
     try {
       await client.query('BEGIN');
@@ -143,7 +143,7 @@ export class CvService {
    * Get a CV document by its ID for a specific user.
    */
   async getCvDocument(userId: string, fileId: string): Promise<CvDocument> {
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `SELECT cv.* FROM cv_documents cv
        WHERE cv.id = $1
          AND (
@@ -167,7 +167,7 @@ export class CvService {
    * List all CV documents for a user.
    */
   async listCvDocuments(userId: string): Promise<CvDocument[]> {
-    const result = await this.pool.query(
+    const result = await this.db.query(
       'SELECT * FROM cv_documents WHERE user_id = $1 ORDER BY created_at DESC',
       [userId],
     );
@@ -182,20 +182,11 @@ export class CvService {
   async handleCvProcessedEvent(event: CvProcessedEvent): Promise<void> {
     const { fileId, structuredData } = event;
 
-    const result = await this.pool.query(
-      `UPDATE cv_documents
-       SET processing_status = 'processed',
-           structured_data = $1
-       WHERE id = $2`,
-      [JSON.stringify(structuredData), fileId],
+    await this.cvRepo.updateProcessingStatus(
+      fileId,
+      'processed',
+      structuredData,
     );
-
-    if (result.rowCount === 0) {
-      this.logger.warn(
-        `Received cv.processed event for unknown fileId: ${fileId}`,
-      );
-      return;
-    }
 
     this.logger.log(`CV processed event handled for fileId: ${fileId}`);
 
@@ -206,7 +197,7 @@ export class CvService {
     fileId: string,
     structuredData: Record<string, unknown>,
   ): Promise<void> {
-    const itemRes = await this.pool.query(
+    const itemRes = await this.db.query(
       `SELECT * FROM cv_import_items WHERE cv_document_id = $1`,
       [fileId],
     );
@@ -216,10 +207,11 @@ export class CvService {
     const extracted = extractContactFromStructured(structuredData);
     const skills = extractSkillsFromStructured(structuredData);
 
-    let status = extracted.email && extracted.fullName ? 'ready' : 'needs_review';
+    let status =
+      extracted.email && extracted.fullName ? 'ready' : 'needs_review';
 
     if (extracted.email) {
-      const dup = await this.pool.query(
+      const dup = await this.db.query(
         `SELECT 1 FROM candidates c
          JOIN campaign_candidates cc ON cc.candidate_id = c.id
          WHERE cc.campaign_id = $1 AND lower(c.email) = lower($2)`,
@@ -228,7 +220,7 @@ export class CvService {
       if (dup.rows[0]) status = 'duplicate';
     }
 
-    await this.pool.query(
+    await this.db.query(
       `UPDATE cv_import_items SET
          status = $1,
          extracted_email = $2,

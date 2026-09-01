@@ -177,8 +177,14 @@ describe('RateLimitGuard', () => {
 
     await guard.canActivate(context);
 
-    expect(mockResponse.setHeader).toHaveBeenCalledWith('X-RateLimit-Limit', 10);
-    expect(mockResponse.setHeader).toHaveBeenCalledWith('X-RateLimit-Remaining', 7);
+    expect(mockResponse.setHeader).toHaveBeenCalledWith(
+      'X-RateLimit-Limit',
+      10,
+    );
+    expect(mockResponse.setHeader).toHaveBeenCalledWith(
+      'X-RateLimit-Remaining',
+      7,
+    );
   });
 
   it('should extract userId from request.user.sub', async () => {
@@ -196,7 +202,10 @@ describe('RateLimitGuard', () => {
       maxRequests: 10,
     });
 
-    const context = createMockContext({ sub: 'user-uuid-123' }, '/api/users/456');
+    const context = createMockContext(
+      { sub: 'user-uuid-123' },
+      '/api/users/456',
+    );
     await guard.canActivate(context);
 
     expect(rateLimitService.checkRateLimit).toHaveBeenCalledWith(

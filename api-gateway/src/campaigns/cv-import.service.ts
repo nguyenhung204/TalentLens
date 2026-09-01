@@ -1,14 +1,12 @@
 import {
   BadRequestException,
-  Inject,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Pool } from 'pg';
 import { FileService } from '../files/file.service';
 import { OutboxService } from '../outbox/outbox.service';
-import { PG_POOL } from '../interviews/pg.provider';
+import { DatabaseService, CampaignRepository, CvRepository } from '../database';
 import {
   ConfirmImportCvUploadDto,
   ConfirmImportDraftDto,
@@ -22,22 +20,15 @@ export class CvImportService {
   private readonly logger = new Logger(CvImportService.name);
 
   constructor(
-    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly db: DatabaseService,
+    private readonly campaignRepo: CampaignRepository,
+    private readonly cvRepo: CvRepository,
     private readonly files: FileService,
     private readonly outbox: OutboxService,
   ) {}
 
   private async assertCampaignAccess(userId: string, campaignId: string) {
-    const result = await this.pool.query(
-      `SELECT c.* FROM campaigns c
-       JOIN organization_members om ON om.org_id = c.organization_id
-       WHERE c.id = $1 AND om.user_id = $2`,
-      [campaignId, userId],
-    );
-    if (!result.rows[0]) {
-      throw new NotFoundException('Campaign not found');
-    }
-    return result.rows[0];
+    return this.campaignRepo.findScopedOrFail(userId, campaignId);
   }
 
   async createBatch(userId: string, campaignId: string) {
@@ -47,7 +38,7 @@ export class CvImportService {
         'CV import is only allowed for draft or published campaigns',
       );
     }
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `INSERT INTO cv_import_batches (campaign_id, organization_id, created_by)
        VALUES ($1, $2, $3) RETURNING *`,
       [campaignId, campaign.organization_id, userId],
@@ -57,13 +48,13 @@ export class CvImportService {
 
   async getBatch(userId: string, campaignId: string, batchId: string) {
     await this.assertCampaignAccess(userId, campaignId);
-    const batch = await this.pool.query(
+    const batch = await this.db.query(
       `SELECT * FROM cv_import_batches WHERE id = $1 AND campaign_id = $2`,
       [batchId, campaignId],
     );
     if (!batch.rows[0]) throw new NotFoundException('Import batch not found');
 
-    const items = await this.pool.query(
+    const items = await this.db.query(
       `SELECT * FROM cv_import_items WHERE batch_id = $1 ORDER BY created_at ASC`,
       [batchId],
     );
@@ -72,7 +63,7 @@ export class CvImportService {
 
   async removeItem(userId: string, campaignId: string, itemId: string) {
     const campaign = await this.assertCampaignAccess(userId, campaignId);
-    const item = await this.pool.query(
+    const item = await this.db.query(
       `SELECT i.*, cv.minio_path
        FROM cv_import_items i
        LEFT JOIN cv_documents cv ON cv.id = i.cv_document_id
@@ -87,25 +78,16 @@ export class CvImportService {
       );
     }
 
-    const client = await this.pool.connect();
+    const client = await this.db.getClient();
     let deleteObject = true;
     try {
       await client.query('BEGIN');
       await client.query('DELETE FROM cv_import_items WHERE id = $1', [itemId]);
       if (row.cv_document_id) {
-        const deleted = await client.query(
-          `DELETE FROM cv_documents
-           WHERE id = $1
-             AND NOT EXISTS (
-               SELECT 1 FROM campaign_candidates WHERE cv_document_id = $1
-             )
-             AND NOT EXISTS (
-               SELECT 1 FROM interview_sessions WHERE cv_document_id = $1
-             )
-           RETURNING id`,
-          [row.cv_document_id],
+        deleteObject = await this.cvRepo.deleteIfOrphaned(
+          row.cv_document_id,
+          client,
         );
-        deleteObject = Boolean(deleted.rows[0]);
       }
       await client.query('COMMIT');
     } catch (error) {
@@ -138,7 +120,7 @@ export class CvImportService {
     dto: RequestImportCvUploadDto,
   ) {
     const campaign = await this.assertCampaignAccess(userId, campaignId);
-    const batch = await this.pool.query(
+    const batch = await this.db.query(
       `SELECT id FROM cv_import_batches
        WHERE id = $1 AND campaign_id = $2 AND status = 'open'`,
       [batchId, campaignId],
@@ -155,7 +137,7 @@ export class CvImportService {
       batchId,
     );
 
-    const item = await this.pool.query(
+    const item = await this.db.query(
       `INSERT INTO cv_import_items
        (batch_id, campaign_id, file_id, original_filename, status)
        VALUES ($1, $2, $3, $4, 'pending_upload')
@@ -176,7 +158,7 @@ export class CvImportService {
     dto: ConfirmImportCvUploadDto,
   ) {
     const campaign = await this.assertCampaignAccess(userId, campaignId);
-    const item = await this.pool.query(
+    const item = await this.db.query(
       `SELECT * FROM cv_import_items
        WHERE id = $1 AND batch_id = $2 AND campaign_id = $3`,
       [dto.import_item_id, batchId, campaignId],
@@ -194,7 +176,7 @@ export class CvImportService {
       dto.file_id,
     );
 
-    const client = await this.pool.connect();
+    const client = await this.db.getClient();
     try {
       await client.query('BEGIN');
 
@@ -251,7 +233,7 @@ export class CvImportService {
 
   async listItems(userId: string, campaignId: string) {
     await this.assertCampaignAccess(userId, campaignId);
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `SELECT * FROM cv_import_items
        WHERE campaign_id = $1
        ORDER BY created_at DESC`,
@@ -267,7 +249,7 @@ export class CvImportService {
     dto: ConfirmImportDraftDto,
   ) {
     await this.assertCampaignAccess(userId, campaignId);
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `UPDATE cv_import_items
        SET extracted_email = lower($1),
            extracted_full_name = $2,
@@ -276,13 +258,7 @@ export class CvImportService {
        WHERE id = $4 AND campaign_id = $5
          AND status IN ('needs_review', 'ready', 'duplicate')
        RETURNING *`,
-      [
-        dto.email,
-        dto.full_name,
-        dto.phone ?? null,
-        itemId,
-        campaignId,
-      ],
+      [dto.email, dto.full_name, dto.phone ?? null, itemId, campaignId],
     );
     if (!result.rows[0]) {
       throw new NotFoundException('Import item not found or not editable');
@@ -297,7 +273,7 @@ export class CvImportService {
     dto: ConfirmImportDraftDto,
   ) {
     const campaign = await this.assertCampaignAccess(userId, campaignId);
-    const itemRes = await this.pool.query(
+    const itemRes = await this.db.query(
       `SELECT * FROM cv_import_items
        WHERE id = $1 AND campaign_id = $2`,
       [itemId, campaignId],
@@ -312,7 +288,7 @@ export class CvImportService {
     const fullName = dto.full_name.trim();
     const phone = dto.phone?.trim() ?? null;
 
-    const client = await this.pool.connect();
+    const client = await this.db.getClient();
     try {
       await client.query('BEGIN');
 
@@ -387,7 +363,7 @@ export class CvImportService {
   }
 
   async hasPendingImports(campaignId: string): Promise<boolean> {
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `SELECT 1 FROM cv_import_items
        WHERE campaign_id = $1
          AND status IN ('pending_upload', 'uploaded', 'extracting', 'needs_review', 'duplicate')
@@ -402,7 +378,7 @@ export class CvImportService {
     fileId: string,
     structuredData: Record<string, unknown>,
   ): Promise<void> {
-    const itemRes = await this.pool.query(
+    const itemRes = await this.db.query(
       `SELECT * FROM cv_import_items WHERE cv_document_id = $1`,
       [fileId],
     );
@@ -420,7 +396,7 @@ export class CvImportService {
     }
 
     const dup = extracted.email
-      ? await this.pool.query(
+      ? await this.db.query(
           `SELECT 1 FROM candidates c
            JOIN campaign_candidates cc ON cc.candidate_id = c.id
            WHERE cc.campaign_id = $1 AND lower(c.email) = lower($2)`,
@@ -431,7 +407,7 @@ export class CvImportService {
       status = 'duplicate';
     }
 
-    await this.pool.query(
+    await this.db.query(
       `UPDATE cv_import_items SET
          status = $1,
          extracted_email = $2,

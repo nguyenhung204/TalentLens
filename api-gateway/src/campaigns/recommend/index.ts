@@ -2,12 +2,20 @@ import { extractJobProfile } from './extract-job-profile';
 import { mapHrGroups, buildPrefilterTags } from './map-hr-groups';
 import { scoreQuestions } from './score';
 import { diversifyQuestions } from './diversify';
-import { buildRecommendResponse, emptyRecommendResponse } from './build-response';
+import {
+  buildRecommendResponse,
+  emptyRecommendResponse,
+} from './build-response';
 import type { QuestionBankRow, RecommendResponse } from './types';
 
 export { flattenCompetencies } from './flatten-competencies';
 export { extractJobProfile } from './extract-job-profile';
-export { mapHrGroups, buildPrefilterTags, buildPrimaryPrefilterTags, hrGroupTag } from './map-hr-groups';
+export {
+  mapHrGroups,
+  buildPrefilterTags,
+  buildPrimaryPrefilterTags,
+  hrGroupTag,
+} from './map-hr-groups';
 export { assignFacet } from './facet';
 export { FACET_MIX, SECTION_DISPLAY_ORDER, resolveFacetMix } from './facet-mix';
 export { scoreQuestions } from './score';
@@ -17,7 +25,10 @@ export {
   buildCoverageBucket,
   coveragePercent,
 } from './coverage';
-export { buildRecommendResponse, emptyRecommendResponse } from './build-response';
+export {
+  buildRecommendResponse,
+  emptyRecommendResponse,
+} from './build-response';
 export type {
   InterviewFacet,
   FacetConfidence,

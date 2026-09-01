@@ -5,20 +5,20 @@ import {
   NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
-import { Pool } from 'pg';
 import { Client as MinioClient } from 'minio';
 import { randomUUID } from 'crypto';
-import { PG_POOL } from '../interviews/pg.provider';
-import {
-  MINIO_CLIENT,
-  MINIO_PRESIGN_CLIENT,
-} from '../files/minio.provider';
+import { DatabaseService } from '../database';
+import { MINIO_CLIENT, MINIO_PRESIGN_CLIENT } from '../files/minio.provider';
 import {
   CreateSegmentDto,
   CreateSignalDto,
   RequestMediaUploadDto,
 } from './dto';
-import { ReserveChunkDto, VerifyChunkDto, FinalizeManifestDto } from '../interviews/dto';
+import {
+  ReserveChunkDto,
+  VerifyChunkDto,
+  FinalizeManifestDto,
+} from '../interviews/dto';
 
 const BUCKET = 'interview-platform';
 const EXPIRY = 900;
@@ -36,26 +36,28 @@ const BLOCKED_SIGNAL_TYPES = new Set([
 @Injectable()
 export class MediaService {
   constructor(
-    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly db: DatabaseService,
     @Inject(MINIO_CLIENT) private readonly minio: MinioClient,
     @Inject(MINIO_PRESIGN_CLIENT)
     private readonly presignClient: MinioClient,
   ) {}
 
   private async assertSessionWriteAccess(userId: string, sessionId: string) {
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `SELECT s.id, s.user_id FROM interview_sessions s WHERE s.id = $1`,
       [sessionId],
     );
     if (!result.rows[0]) throw new NotFoundException('Session not found');
     if (result.rows[0].user_id !== userId) {
-      throw new ForbiddenException('Only the candidate can upload session media');
+      throw new ForbiddenException(
+        'Only the candidate can upload session media',
+      );
     }
     return result.rows[0];
   }
 
   private async assertSessionAccess(userId: string, sessionId: string) {
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `SELECT s.id, s.user_id, s.campaign_id
        FROM interview_sessions s WHERE s.id = $1`,
       [sessionId],
@@ -66,7 +68,7 @@ export class MediaService {
 
     // HR member of campaign org
     if (session.campaign_id) {
-      const hr = await this.pool.query(
+      const hr = await this.db.query(
         `SELECT 1 FROM campaigns c
          JOIN organization_members om ON om.org_id = c.organization_id
          WHERE c.id = $1 AND om.user_id = $2`,
@@ -98,17 +100,13 @@ export class MediaService {
   }
 
   /** Reserve a chunk upload slot — server assigns minio_path, client must verify after PUT. */
-  async reserveChunk(
-    userId: string,
-    sessionId: string,
-    dto: ReserveChunkDto,
-  ) {
+  async reserveChunk(userId: string, sessionId: string, dto: ReserveChunkDto) {
     await this.assertSessionWriteAccess(userId, sessionId);
     const reservationId = randomUUID();
     const objectName = `sessions/${sessionId}/${dto.media_type}/q${dto.question_index}/chunk-${dto.chunk_index}-${reservationId}.webm`;
     const minioPath = `s3://${BUCKET}/${objectName}`;
 
-    await this.pool.query(
+    await this.db.query(
       `INSERT INTO media_upload_reservations
        (id, session_id, media_type, question_index, chunk_index, minio_path, status)
        VALUES ($1,$2,$3,$4,$5,$6,'pending')`,
@@ -137,14 +135,10 @@ export class MediaService {
   }
 
   /** Verify chunk exists in MinIO and mark reservation uploaded. */
-  async verifyChunk(
-    userId: string,
-    sessionId: string,
-    dto: VerifyChunkDto,
-  ) {
+  async verifyChunk(userId: string, sessionId: string, dto: VerifyChunkDto) {
     await this.assertSessionWriteAccess(userId, sessionId);
 
-    const res = await this.pool.query(
+    const res = await this.db.query(
       `SELECT * FROM media_upload_reservations
        WHERE id = $1 AND session_id = $2`,
       [dto.reservation_id, sessionId],
@@ -160,7 +154,7 @@ export class MediaService {
 
     try {
       const stat = await this.minio.statObject(BUCKET, objectName);
-      await this.pool.query(
+      await this.db.query(
         `UPDATE media_upload_reservations
          SET status = 'verified', byte_size = $1, verified_at = NOW()
          WHERE id = $2`,
@@ -168,7 +162,7 @@ export class MediaService {
       );
       return { verified: true, byte_size: stat.size ?? dto.byte_size };
     } catch {
-      await this.pool.query(
+      await this.db.query(
         `UPDATE media_upload_reservations SET status = 'failed' WHERE id = $1`,
         [dto.reservation_id],
       );
@@ -184,14 +178,14 @@ export class MediaService {
   ) {
     await this.assertSessionWriteAccess(userId, sessionId);
 
-    const verified = await this.pool.query(
+    const verified = await this.db.query(
       `SELECT * FROM media_upload_reservations
        WHERE session_id = $1 AND status = 'verified'
        ORDER BY media_type, question_index, chunk_index`,
       [sessionId],
     );
 
-    const sessionRes = await this.pool.query(
+    const sessionRes = await this.db.query(
       `SELECT media_manifest_revision FROM interview_sessions WHERE id = $1`,
       [sessionId],
     );
@@ -211,7 +205,7 @@ export class MediaService {
       finalized_at: new Date().toISOString(),
     };
 
-    const client = await this.pool.connect();
+    const client = await this.db.getClient();
     try {
       await client.query('BEGIN');
 
@@ -263,12 +257,16 @@ export class MediaService {
     }
 
     // Emit media_ready outbox event for workflow
-    await this.pool.query(
+    await this.db.query(
       `INSERT INTO outbox_events (aggregate_type, aggregate_id, event_type, topic, payload)
        VALUES ('session', $1, 'session.media_ready', 'session.media_ready', $2)`,
       [
         sessionId,
-        JSON.stringify({ sessionId, revision, timestamp: new Date().toISOString() }),
+        JSON.stringify({
+          sessionId,
+          revision,
+          timestamp: new Date().toISOString(),
+        }),
       ],
     );
 
@@ -281,7 +279,7 @@ export class MediaService {
     dto: CreateSegmentDto,
   ) {
     await this.assertSessionWriteAccess(userId, sessionId);
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `INSERT INTO interview_media
        (session_id, question_index, media_type, minio_path, start_ms, end_ms)
        VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
@@ -306,7 +304,7 @@ export class MediaService {
     }
 
     // Rate sanity: drop telemetry spam (>3 inserts / 10s for this session).
-    const recent = await this.pool.query(
+    const recent = await this.db.query(
       `SELECT COUNT(*)::int AS n FROM observable_signals
        WHERE session_id = $1 AND created_at > NOW() - INTERVAL '10 seconds'`,
       [sessionId],
@@ -316,7 +314,7 @@ export class MediaService {
       throw new BadRequestException('Telemetry rate limit exceeded');
     }
 
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `INSERT INTO observable_signals
        (session_id, question_index, signal_type, value_json)
        VALUES ($1,$2,$3,$4) RETURNING *`,
@@ -332,35 +330,36 @@ export class MediaService {
 
   async listForSession(userId: string, sessionId: string) {
     await this.assertSessionAccess(userId, sessionId);
-    const media = await this.pool.query(
+    const media = await this.db.query(
       `SELECT * FROM interview_media WHERE session_id = $1 ORDER BY question_index, start_ms`,
       [sessionId],
     );
-    const signals = await this.pool.query(
+    const signals = await this.db.query(
       `SELECT * FROM observable_signals WHERE session_id = $1 ORDER BY question_index, created_at`,
       [sessionId],
     );
-    const interrupts = await this.pool.query(
+    const interrupts = await this.db.query(
       `SELECT * FROM session_interrupt_events WHERE session_id = $1 ORDER BY created_at`,
       [sessionId],
     );
-    const technicalEvents = await this.pool.query(
+    const technicalEvents = await this.db.query(
       `SELECT * FROM technical_media_events WHERE session_id = $1 ORDER BY created_at`,
       [sessionId],
     );
-    const technicalReport = await this.pool.query(
+    const technicalReport = await this.db.query(
       `SELECT * FROM technical_reports WHERE session_id = $1`,
       [sessionId],
     );
-    const integrityReport = await this.pool.query(
-      `SELECT * FROM integrity_reports WHERE session_id = $1`,
-      [sessionId],
-    ).catch(() => ({ rows: [] as unknown[] }));
-    const manifest = await this.pool.query(
+    const integrityReport = await this.db
+      .query(`SELECT * FROM integrity_reports WHERE session_id = $1`, [
+        sessionId,
+      ])
+      .catch(() => ({ rows: [] as unknown[] }));
+    const manifest = await this.db.query(
       `SELECT * FROM session_media_manifests WHERE session_id = $1 ORDER BY revision DESC LIMIT 1`,
       [sessionId],
     );
-    const chapters = await this.pool
+    const chapters = await this.db
       .query(
         `SELECT id, question_index, sentence_index, start_ms, end_ms, sentence_text
          FROM interview_sentence_chapters
@@ -369,7 +368,7 @@ export class MediaService {
         [sessionId],
       )
       .catch(() => ({ rows: [] as unknown[] }));
-    const pipRow = await this.pool
+    const pipRow = await this.db
       .query(
         `SELECT id, minio_path, duration_ms, status, error_message, created_at, updated_at
          FROM interview_pip_media WHERE session_id = $1`,
@@ -432,9 +431,7 @@ export class MediaService {
       technical_report: technicalReport.rows[0] ?? null,
       integrity_report: integrityReport.rows[0] ?? null,
       manifest: manifest.rows[0] ?? null,
-      pip_media: pip
-        ? { ...pip, playback_url: pip_playback_url }
-        : null,
+      pip_media: pip ? { ...pip, playback_url: pip_playback_url } : null,
       pip_playback_url,
       chapters: chapterRows,
       sentence_transcript: chapterRows.map((c) => ({

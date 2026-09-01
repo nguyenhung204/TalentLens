@@ -14,9 +14,7 @@ describe('expected-answer util', () => {
   });
 
   it('accepts real answers', () => {
-    expect(isUsableExpectedAnswer('Use consistent error envelopes')).toBe(
-      true,
-    );
+    expect(isUsableExpectedAnswer('Use consistent error envelopes')).toBe(true);
   });
 
   it('picks first usable candidate', () => {

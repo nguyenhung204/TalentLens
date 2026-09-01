@@ -5,10 +5,19 @@ import { OutboxService } from '../outbox/outbox.service';
 
 describe('CvService', () => {
   let service: CvService;
-  let mockPool: { query: jest.Mock; connect: jest.Mock };
-  let mockFileService: { generateUploadUrl: jest.Mock; generateFullPath: jest.Mock; generateMinioPath: jest.Mock };
+  let mockPool: { query: jest.Mock; getClient: jest.Mock };
+  let mockFileService: {
+    generateUploadUrl: jest.Mock;
+    generateFullPath: jest.Mock;
+    generateMinioPath: jest.Mock;
+  };
   let mockOutboxService: { publishEvent: jest.Mock };
   let mockClient: { query: jest.Mock; release: jest.Mock };
+  let mockCvRepo: {
+    updateProcessingStatus: jest.Mock;
+    findById: jest.Mock;
+    getOwner: jest.Mock;
+  };
 
   beforeEach(() => {
     mockClient = {
@@ -18,7 +27,7 @@ describe('CvService', () => {
 
     mockPool = {
       query: jest.fn(),
-      connect: jest.fn().mockResolvedValue(mockClient),
+      getClient: jest.fn().mockResolvedValue(mockClient),
     };
 
     mockFileService = {
@@ -31,10 +40,17 @@ describe('CvService', () => {
       publishEvent: jest.fn(),
     };
 
+    mockCvRepo = {
+      updateProcessingStatus: jest.fn(),
+      findById: jest.fn(),
+      getOwner: jest.fn(),
+    };
+
     service = new CvService(
       mockPool as any,
+      mockCvRepo as any,
       mockFileService as unknown as FileService,
-      mockOutboxService as unknown as OutboxService,
+      mockOutboxService,
     );
   });
 
@@ -52,27 +68,27 @@ describe('CvService', () => {
     });
 
     it('should reject non-PDF files', () => {
-      expect(() =>
-        service.validateUploadRequest('resume.docx', 1024),
-      ).toThrow(BadRequestException);
+      expect(() => service.validateUploadRequest('resume.docx', 1024)).toThrow(
+        BadRequestException,
+      );
     });
 
     it('should reject files with no extension', () => {
-      expect(() =>
-        service.validateUploadRequest('resume', 1024),
-      ).toThrow(BadRequestException);
+      expect(() => service.validateUploadRequest('resume', 1024)).toThrow(
+        BadRequestException,
+      );
     });
 
     it('should reject zero-size files', () => {
-      expect(() =>
-        service.validateUploadRequest('resume.pdf', 0),
-      ).toThrow(BadRequestException);
+      expect(() => service.validateUploadRequest('resume.pdf', 0)).toThrow(
+        BadRequestException,
+      );
     });
 
     it('should reject negative-size files', () => {
-      expect(() =>
-        service.validateUploadRequest('resume.pdf', -1),
-      ).toThrow(BadRequestException);
+      expect(() => service.validateUploadRequest('resume.pdf', -1)).toThrow(
+        BadRequestException,
+      );
     });
 
     it('should reject files exceeding 10MB', () => {
@@ -99,11 +115,7 @@ describe('CvService', () => {
         expires_in_seconds: 900,
       });
 
-      const result = await service.requestUpload(
-        'user-1',
-        'resume.pdf',
-        5000,
-      );
+      const result = await service.requestUpload('user-1', 'resume.pdf', 5000);
 
       expect(result.upload_url).toBe('https://minio/upload');
       expect(result.file_id).toBe('file-123');
@@ -169,7 +181,8 @@ describe('CvService', () => {
           payload: {
             userId,
             fileId,
-            minioPath: 's3://interview-platform/users/user-123/cvs/file-456.pdf',
+            minioPath:
+              's3://interview-platform/users/user-123/cvs/file-456.pdf',
             size: fileSize,
           },
         }),
@@ -191,9 +204,9 @@ describe('CvService', () => {
     });
 
     it('should reject zero-size uploads', async () => {
-      await expect(
-        service.confirmUpload(userId, fileId, 0),
-      ).rejects.toThrow(BadRequestException);
+      await expect(service.confirmUpload(userId, fileId, 0)).rejects.toThrow(
+        BadRequestException,
+      );
     });
 
     it('should reject oversized uploads', async () => {
@@ -224,17 +237,16 @@ describe('CvService', () => {
     it('should throw NotFoundException when not found', async () => {
       mockPool.query.mockResolvedValue({ rows: [] } as any);
 
-      await expect(
-        service.getCvDocument('user-1', 'unknown'),
-      ).rejects.toThrow(NotFoundException);
+      await expect(service.getCvDocument('user-1', 'unknown')).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 
   describe('handleCvProcessedEvent', () => {
     it('should update processing_status and structured_data', async () => {
-      // pg always returns a `rows` array. Empty rows makes the follow-up
-      // cv_import_items lookup miss, which is the path for a non-imported CV.
-      mockPool.query.mockResolvedValue({ rowCount: 1, rows: [] } as any);
+      // cv_import_items lookup misses — the path for a non-imported CV.
+      mockPool.query.mockResolvedValue({ rowCount: 0, rows: [] } as any);
 
       await service.handleCvProcessedEvent({
         userId: 'user-1',
@@ -242,16 +254,18 @@ describe('CvService', () => {
         structuredData: { skills: ['TypeScript'], experience: '5 years' },
       });
 
-      expect(mockPool.query).toHaveBeenCalledWith(
-        expect.stringContaining('UPDATE cv_documents'),
-        expect.arrayContaining(['file-1']),
+      expect(mockCvRepo.updateProcessingStatus).toHaveBeenCalledWith(
+        'file-1',
+        'processed',
+        { skills: ['TypeScript'], experience: '5 years' },
       );
     });
 
     it('should handle unknown fileId gracefully', async () => {
-      mockPool.query.mockResolvedValue({ rowCount: 0 } as any);
+      // cv_import_items lookup misses
+      mockPool.query.mockResolvedValue({ rowCount: 0, rows: [] } as any);
 
-      // Should not throw, just log a warning
+      // Should not throw
       await expect(
         service.handleCvProcessedEvent({
           userId: 'user-1',

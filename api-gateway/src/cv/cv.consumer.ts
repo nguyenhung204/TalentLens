@@ -87,10 +87,11 @@ export class CvConsumer implements OnModuleInit, OnModuleDestroy {
 
       // Idempotent processing: skip if already handled
       const eventId = event.event_id ?? message.key?.toString() ?? '';
-      if (eventId && (await this.idempotentService.isAlreadyProcessed(eventId))) {
-        this.logger.debug(
-          `Skipping duplicate cv.processed event: ${eventId}`,
-        );
+      if (
+        eventId &&
+        (await this.idempotentService.isAlreadyProcessed(eventId))
+      ) {
+        this.logger.debug(`Skipping duplicate cv.processed event: ${eventId}`);
         return;
       }
 

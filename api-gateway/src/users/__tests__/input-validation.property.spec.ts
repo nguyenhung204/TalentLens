@@ -24,8 +24,21 @@ describe('Property 5: Input Validation Consistency', () => {
       fc.constantFrom('', '+'),
       fc.array(
         fc.constantFrom(
-          '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
-          ' ', '-', '(', ')', '.',
+          '0',
+          '1',
+          '2',
+          '3',
+          '4',
+          '5',
+          '6',
+          '7',
+          '8',
+          '9',
+          ' ',
+          '-',
+          '(',
+          ')',
+          '.',
         ),
         { minLength: 7, maxLength: 50 },
       ),
@@ -42,14 +55,30 @@ describe('Property 5: Input Validation Consistency', () => {
   const invalidPhoneArb = fc
     .oneof(
       // Too short (less than 7 chars after optional +)
-      fc.string({ minLength: 1, maxLength: 5, unit: fc.constantFrom(...'0123456789'.split('')) }),
+      fc.string({
+        minLength: 1,
+        maxLength: 5,
+        unit: fc.constantFrom(...'0123456789'.split('')),
+      }),
       // Contains invalid characters
-      fc.tuple(
-        fc.string({ minLength: 7, maxLength: 20, unit: fc.constantFrom(...'0123456789'.split('')) }),
-        fc.constantFrom('@', '#', '!', '&', '*', 'a', 'Z'),
-      ).map(([digits, invalid]) => digits.slice(0, 5) + invalid + digits.slice(5)),
+      fc
+        .tuple(
+          fc.string({
+            minLength: 7,
+            maxLength: 20,
+            unit: fc.constantFrom(...'0123456789'.split('')),
+          }),
+          fc.constantFrom('@', '#', '!', '&', '*', 'a', 'Z'),
+        )
+        .map(
+          ([digits, invalid]) => digits.slice(0, 5) + invalid + digits.slice(5),
+        ),
       // Too long (over 50 chars)
-      fc.string({ minLength: 51, maxLength: 60, unit: fc.constantFrom(...'0123456789'.split('')) }),
+      fc.string({
+        minLength: 51,
+        maxLength: 60,
+        unit: fc.constantFrom(...'0123456789'.split('')),
+      }),
     )
     .filter((phone) => !/^\+?[0-9\s\-().]{7,50}$/.test(phone));
 
@@ -57,10 +86,10 @@ describe('Property 5: Input Validation Consistency', () => {
   const validFullNameArb = fc.string({ minLength: 1, maxLength: 255 });
 
   // Valid skills array: array of strings
-  const validSkillsArb = fc.array(
-    fc.string({ minLength: 1, maxLength: 50 }),
-    { minLength: 0, maxLength: 10 },
-  );
+  const validSkillsArb = fc.array(fc.string({ minLength: 1, maxLength: 50 }), {
+    minLength: 0,
+    maxLength: 10,
+  });
 
   // Valid experience_years: integer 0-100
   const validExperienceArb = fc.integer({ min: 0, max: 100 });
@@ -113,7 +142,9 @@ describe('Property 5: Input Validation Consistency', () => {
             const dto = plainToInstance(CreateProfileDto, payload);
             const errors = await validate(dto);
             expect(errors.length).toBeGreaterThan(0);
-            const fullNameError = errors.find((e) => e.property === 'full_name');
+            const fullNameError = errors.find(
+              (e) => e.property === 'full_name',
+            );
             expect(fullNameError).toBeDefined();
           },
         ),
@@ -135,7 +166,9 @@ describe('Property 5: Input Validation Consistency', () => {
             const dto = plainToInstance(CreateProfileDto, payload);
             const errors = await validate(dto);
             expect(errors.length).toBeGreaterThan(0);
-            const fullNameError = errors.find((e) => e.property === 'full_name');
+            const fullNameError = errors.find(
+              (e) => e.property === 'full_name',
+            );
             expect(fullNameError).toBeDefined();
           },
         ),
@@ -157,7 +190,9 @@ describe('Property 5: Input Validation Consistency', () => {
             const dto = plainToInstance(CreateProfileDto, payload);
             const errors = await validate(dto);
             expect(errors.length).toBeGreaterThan(0);
-            const fullNameError = errors.find((e) => e.property === 'full_name');
+            const fullNameError = errors.find(
+              (e) => e.property === 'full_name',
+            );
             expect(fullNameError).toBeDefined();
           },
         ),
@@ -206,7 +241,9 @@ describe('Property 5: Input Validation Consistency', () => {
             const dto = plainToInstance(CreateProfileDto, payload);
             const errors = await validate(dto);
             expect(errors.length).toBeGreaterThan(0);
-            const expError = errors.find((e) => e.property === 'experience_years');
+            const expError = errors.find(
+              (e) => e.property === 'experience_years',
+            );
             expect(expError).toBeDefined();
           },
         ),
@@ -232,7 +269,9 @@ describe('Property 5: Input Validation Consistency', () => {
             const dto = plainToInstance(CreateProfileDto, payload);
             const errors = await validate(dto);
             expect(errors.length).toBeGreaterThan(0);
-            const expError = errors.find((e) => e.property === 'experience_years');
+            const expError = errors.find(
+              (e) => e.property === 'experience_years',
+            );
             expect(expError).toBeDefined();
           },
         ),
@@ -242,11 +281,7 @@ describe('Property 5: Input Validation Consistency', () => {
 
     it('should reject payloads with non-string items in skills array', async () => {
       const invalidSkillsArb = fc.array(
-        fc.oneof(
-          fc.integer(),
-          fc.boolean(),
-          fc.constant(null),
-        ) as fc.Arbitrary<unknown>,
+        fc.oneof(fc.integer(), fc.boolean(), fc.constant(null)),
         { minLength: 1, maxLength: 5 },
       );
 
@@ -333,7 +368,9 @@ describe('Property 5: Input Validation Consistency', () => {
             const dto = plainToInstance(UpdateProfileDto, payload);
             const errors = await validate(dto);
             expect(errors.length).toBeGreaterThan(0);
-            const expError = errors.find((e) => e.property === 'experience_years');
+            const expError = errors.find(
+              (e) => e.property === 'experience_years',
+            );
             expect(expError).toBeDefined();
           },
         ),

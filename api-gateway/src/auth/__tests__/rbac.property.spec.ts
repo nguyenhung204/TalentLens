@@ -85,29 +85,35 @@ describe('Property 3: RBAC Access Control Enforcement', () => {
 
   it('should grant access iff user effective roles intersect required roles', () => {
     fc.assert(
-      fc.property(userRolesArb, requiredRolesArb, (userRoles, requiredRoles) => {
-        // Setup reflector to return the required roles
-        jest
-          .spyOn(reflector, 'getAllAndOverride')
-          .mockReturnValue(requiredRoles);
+      fc.property(
+        userRolesArb,
+        requiredRolesArb,
+        (userRoles, requiredRoles) => {
+          // Setup reflector to return the required roles
+          jest
+            .spyOn(reflector, 'getAllAndOverride')
+            .mockReturnValue(requiredRoles);
 
-        const context = createMockContext({
-          sub: 'user-123',
-          email: 'test@example.com',
-          roles: userRoles,
-        });
+          const context = createMockContext({
+            sub: 'user-123',
+            email: 'test@example.com',
+            roles: userRoles,
+          });
 
-        const expectedAccess = shouldHaveAccess(userRoles, requiredRoles);
+          const expectedAccess = shouldHaveAccess(userRoles, requiredRoles);
 
-        if (expectedAccess) {
-          // Should not throw, should return true
-          const result = guard.canActivate(context);
-          expect(result).toBe(true);
-        } else {
-          // Should throw ForbiddenException (403)
-          expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
-        }
-      }),
+          if (expectedAccess) {
+            // Should not throw, should return true
+            const result = guard.canActivate(context);
+            expect(result).toBe(true);
+          } else {
+            // Should throw ForbiddenException (403)
+            expect(() => guard.canActivate(context)).toThrow(
+              ForbiddenException,
+            );
+          }
+        },
+      ),
       { numRuns: 200 },
     );
   });

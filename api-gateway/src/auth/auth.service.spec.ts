@@ -33,24 +33,22 @@ describe('AuthService', () => {
   let refreshTokenStore: RefreshTokenStore;
   let redis: FakeRedis;
   let mockQuery: jest.Mock;
+  let userLookupQueue: Array<Record<string, unknown> | null>;
 
-  /** Queues the users-table row returned by the login lookup. */
+  /** Queues the users-table row returned by the login/refresh lookup. */
   function mockUserRow(overrides: Record<string, unknown> = {}) {
-    mockQuery.mockResolvedValueOnce({
-      rows: [
-        {
-          id: USER_ID,
-          email: 'test@example.com',
-          roles: ['candidate'],
-          ...overrides,
-        },
-      ],
+    userLookupQueue.push({
+      id: USER_ID,
+      email: 'test@example.com',
+      roles: ['candidate'],
+      ...overrides,
     });
   }
 
   beforeEach(() => {
     mockQuery = pgMock.__mockQuery;
     mockQuery.mockReset();
+    userLookupQueue = [];
 
     configService = new ConfigService({
       DB_HOST: 'localhost',
@@ -64,7 +62,23 @@ describe('AuthService', () => {
     redis = new FakeRedis();
     jwtService = new JwtService(configService);
     refreshTokenStore = new RefreshTokenStore(redis.asRedis(), configService);
-    authService = new AuthService(configService, jwtService, refreshTokenStore);
+
+    const shiftUser = () => userLookupQueue.shift() ?? null;
+
+    authService = new AuthService(
+      configService,
+      jwtService,
+      refreshTokenStore,
+      { query: mockQuery, getClient: jest.fn() } as any,
+      {
+        emailExists: jest.fn().mockImplementation(async () => false),
+        findByEmail: jest.fn().mockImplementation(async () => shiftUser()),
+        findById: jest.fn().mockImplementation(async () => shiftUser()),
+        createUser: jest.fn(),
+        createProfile: jest.fn(),
+        addRole: jest.fn(),
+      } as any,
+    );
   });
 
   describe('login', () => {
@@ -103,16 +117,12 @@ describe('AuthService', () => {
 
       expect(redis.size).toBe(1);
       expect(redis.keys()[0]).toMatch(/^refresh_token:[0-9a-f]{64}$/);
-      // One SELECT for the user, and nothing else — no token INSERT.
-      expect(mockQuery).toHaveBeenCalledTimes(1);
-      const statements = (mockQuery.mock.calls as [string][])
-        .map(([sql]) => sql)
-        .join(' ');
-      expect(statements).not.toMatch(/refresh_tokens/i);
+      // Login now uses UserRepository, so no raw db queries for auth lookup.
+      expect(mockQuery).not.toHaveBeenCalled();
     });
 
     it('throws UnauthorizedException for a non-existent user', async () => {
-      mockQuery.mockResolvedValueOnce({ rows: [] });
+      // userLookupQueue is empty, so findByEmail returns null
 
       await expect(
         authService.login('nonexistent@example.com', 'password123'),
@@ -120,7 +130,7 @@ describe('AuthService', () => {
     });
 
     it('issues no refresh token when credentials are rejected', async () => {
-      mockQuery.mockResolvedValueOnce({ rows: [] });
+      // userLookupQueue is empty, so findByEmail returns null
 
       await expect(
         authService.login('nonexistent@example.com', 'password123'),

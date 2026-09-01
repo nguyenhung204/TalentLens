@@ -1,0 +1,165 @@
+import { Injectable } from '@nestjs/common';
+import { PoolClient } from 'pg';
+import { BaseRepository } from '../base.repository';
+
+export interface CvDocumentRow {
+  id: string;
+  user_id: string;
+  organization_id?: string | null;
+  minio_path: string;
+  original_filename: string | null;
+  file_size: number;
+  upload_timestamp: Date;
+  processing_status: string;
+  structured_data: Record<string, unknown> | null;
+  created_at: Date;
+  candidate_id?: string | null;
+}
+
+export interface CvAnalysisRow {
+  file_id: string;
+  user_id: string;
+  language: string;
+  analysis_data: Record<string, unknown>;
+}
+
+/**
+ * CvRepository — cv_documents, cv_analysis_results, cv_jd_match_results.
+ */
+@Injectable()
+export class CvRepository extends BaseRepository {
+  async createDocument(
+    input: {
+      id: string;
+      userId: string;
+      minioPath: string;
+      fileSize: number;
+      organizationId?: string | null;
+      originalFilename?: string | null;
+    },
+    client?: PoolClient,
+  ): Promise<CvDocumentRow> {
+    const sql = `
+      INSERT INTO cv_documents (id, user_id, organization_id, minio_path, original_filename, file_size, upload_timestamp, processing_status)
+      VALUES ($1, $2, $3, $4, $5, $6, NOW(), 'pending')
+      ON CONFLICT (id) DO NOTHING
+      RETURNING *`;
+    const values = [
+      input.id,
+      input.userId,
+      input.organizationId ?? null,
+      input.minioPath,
+      input.originalFilename ?? null,
+      input.fileSize,
+    ];
+    const result = client
+      ? await this.queryWith<CvDocumentRow>(client, sql, values)
+      : await this.query<CvDocumentRow>(sql, values);
+    return result.rows[0];
+  }
+
+  async findByIdAndUser(
+    fileId: string,
+    userId: string,
+  ): Promise<CvDocumentRow | null> {
+    return this.queryOne<CvDocumentRow>(
+      'SELECT * FROM cv_documents WHERE id = $1 AND user_id = $2',
+      [fileId, userId],
+    );
+  }
+
+  async findById(fileId: string): Promise<CvDocumentRow | null> {
+    return this.queryOne<CvDocumentRow>(
+      'SELECT * FROM cv_documents WHERE id = $1',
+      [fileId],
+    );
+  }
+
+  async exists(fileId: string, client?: PoolClient): Promise<boolean> {
+    const sql = 'SELECT 1 AS present FROM cv_documents WHERE id = $1';
+    const result = client
+      ? await this.queryWith<{ present: number }>(client, sql, [fileId])
+      : await this.query<{ present: number }>(sql, [fileId]);
+    return result.rows.length > 0;
+  }
+
+  async getOwner(fileId: string): Promise<string | null> {
+    const row = await this.queryOne<{ user_id: string }>(
+      'SELECT user_id FROM cv_documents WHERE id = $1',
+      [fileId],
+    );
+    return row?.user_id ?? null;
+  }
+
+  async getStructuredData(fileId: string): Promise<Record<string, unknown> | null> {
+    const row = await this.queryOne<{
+      structured_data: Record<string, unknown> | null;
+    }>('SELECT structured_data FROM cv_documents WHERE id = $1', [fileId]);
+    return row?.structured_data ?? null;
+  }
+
+  async updateProcessingStatus(
+    fileId: string,
+    status: string,
+    structuredData?: Record<string, unknown> | null,
+    client?: PoolClient,
+  ): Promise<void> {
+    const sql = structuredData
+      ? 'UPDATE cv_documents SET processing_status = $2, structured_data = $3 WHERE id = $1'
+      : 'UPDATE cv_documents SET processing_status = $2 WHERE id = $1';
+    const values = structuredData
+      ? [fileId, status, JSON.stringify(structuredData)]
+      : [fileId, status];
+    if (client) {
+      await this.queryWith(client, sql, values);
+    } else {
+      await this.query(sql, values);
+    }
+  }
+
+  async findAnalysis(
+    fileId: string,
+    userId: string,
+    language: string,
+  ): Promise<CvAnalysisRow | null> {
+    return this.queryOne<CvAnalysisRow>(
+      `SELECT analysis_data, language FROM cv_analysis_results
+       WHERE file_id = $1 AND user_id = $2 AND language = $3`,
+      [fileId, userId, language],
+    );
+  }
+
+  async findJdMatchResult(
+    fileId: string,
+    userId: string,
+  ): Promise<Record<string, unknown> | null> {
+    const row = await this.queryOne<{
+      match_result: Record<string, unknown>;
+      language: string;
+    }>(
+      `SELECT match_result, language FROM cv_jd_match_results
+       WHERE file_id = $1 AND user_id = $2
+       ORDER BY created_at DESC LIMIT 1`,
+      [fileId, userId],
+    );
+    if (!row) return null;
+    return { ...(row.match_result ?? {}), language: row.language ?? 'en' };
+  }
+
+  /** Delete a cv_document if no references exist. Returns true if deleted. */
+  async deleteIfOrphaned(
+    fileId: string,
+    client?: PoolClient,
+  ): Promise<boolean> {
+    const sql = `
+      DELETE FROM cv_documents
+      WHERE id = $1
+        AND NOT EXISTS (SELECT 1 FROM campaign_candidates WHERE cv_document_id = $1)
+        AND NOT EXISTS (SELECT 1 FROM interview_sessions WHERE cv_document_id = $1)
+      RETURNING id`;
+    const result = client
+      ? await this.queryWith(client, sql, [fileId])
+      : await this.query(sql, [fileId]);
+    return result.rows.length > 0;
+  }
+}

@@ -45,11 +45,7 @@ export class FileController {
     @CurrentUser() user: JwtPayload,
     @Body() dto: ConfirmUploadDto,
   ): Promise<FileMetadata> {
-    return this.fileService.confirmUpload(
-      user.sub,
-      dto.file_id,
-      dto.file_size,
-    );
+    return this.fileService.confirmUpload(user.sub, dto.file_id, dto.file_size);
   }
 
   /**

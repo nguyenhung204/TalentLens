@@ -1,39 +1,34 @@
 import {
   ConflictException,
   ForbiddenException,
-  Inject,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Pool } from 'pg';
 import { extractEmailDomain } from '../auth/corporate-email';
-import { PG_POOL } from '../interviews/pg.provider';
+import { DatabaseService, UserRepository } from '../database';
 import { CreateOrganizationDto, InviteOrganizationMemberDto } from './dto';
 
 @Injectable()
 export class OrganizationsService {
   private readonly logger = new Logger(OrganizationsService.name);
 
-  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly userRepo: UserRepository,
+  ) {}
 
   /** Legacy workspace creation — only for users who already have recruiter role. */
   async create(userId: string, dto: CreateOrganizationDto) {
-    const roles = await this.pool.query(
-      `SELECT roles FROM users WHERE id = $1`,
-      [userId],
-    );
-    const userRoles: string[] = roles.rows[0]?.roles ?? [];
-    if (
-      !userRoles.includes('recruiter') &&
-      !userRoles.includes('admin')
-    ) {
+    const user = await this.userRepo.findById(userId);
+    const userRoles: string[] = user?.roles ?? [];
+    if (!userRoles.includes('recruiter') && !userRoles.includes('admin')) {
       throw new ForbiddenException(
         'Only HR accounts can create organizations. Register as HR to get started.',
       );
     }
 
-    const client = await this.pool.connect();
+    const client = await this.db.getClient();
     try {
       await client.query('BEGIN');
       const created = await client.query(
@@ -62,7 +57,7 @@ export class OrganizationsService {
   }
 
   async listMine(userId: string) {
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `SELECT o.*, om.role
        FROM organizations o
        JOIN organization_members om ON om.org_id = o.id
@@ -73,7 +68,7 @@ export class OrganizationsService {
   }
 
   async get(userId: string, orgId: string) {
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `SELECT o.*, om.role
        FROM organizations o
        JOIN organization_members om ON om.org_id = o.id
@@ -89,7 +84,7 @@ export class OrganizationsService {
     orgId: string,
     dto: InviteOrganizationMemberDto,
   ) {
-    const owner = await this.pool.query(
+    const owner = await this.db.query(
       `SELECT 1 FROM organization_members
        WHERE org_id = $1 AND user_id = $2 AND role = 'owner'`,
       [orgId, userId],
@@ -98,7 +93,7 @@ export class OrganizationsService {
       throw new ForbiddenException('Only organization owners can add members');
     }
 
-    const org = await this.pool.query(
+    const org = await this.db.query(
       `SELECT email_domain FROM organizations WHERE id = $1`,
       [orgId],
     );
@@ -115,7 +110,7 @@ export class OrganizationsService {
       }
     }
 
-    const member = await this.pool.query(
+    const member = await this.db.query(
       `SELECT id, email FROM users WHERE lower(email) = lower($1)`,
       [dto.email],
     );
@@ -123,19 +118,13 @@ export class OrganizationsService {
       throw new NotFoundException('User must register before being added');
     }
 
-    await this.pool.query(
+    await this.db.query(
       `INSERT INTO organization_members (org_id, user_id, role)
        VALUES ($1, $2, 'hr')
        ON CONFLICT (org_id, user_id) DO UPDATE SET role = 'hr'`,
       [orgId, member.rows[0].id],
     );
-    await this.pool.query(
-      `UPDATE users SET roles =
-         CASE WHEN roles @> ARRAY['recruiter']::text[] THEN roles
-              ELSE array_append(roles, 'recruiter') END
-       WHERE id = $1`,
-      [member.rows[0].id],
-    );
+    await this.userRepo.addRole(member.rows[0].id, 'recruiter');
     return { org_id: orgId, user_id: member.rows[0].id, role: 'hr' };
   }
 }

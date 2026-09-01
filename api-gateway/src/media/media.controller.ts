@@ -1,11 +1,4 @@
-import {
-  Body,
-  Controller,
-  Get,
-  Param,
-  Post,
-  UseGuards,
-} from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { Role } from '../auth/roles/role.enum';
@@ -84,10 +77,7 @@ export class MediaController {
   @Get('sessions/:sessionId')
   @UseGuards(RolesGuard)
   @Roles(Role.Recruiter, Role.Admin)
-  list(
-    @CurrentUser() user: JwtPayload,
-    @Param('sessionId') sessionId: string,
-  ) {
+  list(@CurrentUser() user: JwtPayload, @Param('sessionId') sessionId: string) {
     return this.media.listForSession(user.sub, sessionId);
   }
 }

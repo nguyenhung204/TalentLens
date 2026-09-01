@@ -11,7 +11,7 @@ export function sendInviteEmailStub(payload: {
   expiresAt: string;
 }): void {
   // STUB — do not treat as delivered
-  // eslint-disable-next-line no-console
+
   console.log(
     `[STUB EmailInvite/TalentLens] to=${payload.to} campaign="${payload.campaignTitle}" url=${payload.inviteUrl} expires=${payload.expiresAt}`,
   );

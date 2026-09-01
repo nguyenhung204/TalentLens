@@ -237,11 +237,7 @@ export class CampaignsController {
     @Param('campaignId') campaignId: string,
     @Param('candidateId') candidateId: string,
   ) {
-    return this.campaigns.removeCandidateCv(
-      user.sub,
-      campaignId,
-      candidateId,
-    );
+    return this.campaigns.removeCandidateCv(user.sub, campaignId, candidateId);
   }
 
   @Post(':campaignId/candidates/:candidateId/cv/upload-url')

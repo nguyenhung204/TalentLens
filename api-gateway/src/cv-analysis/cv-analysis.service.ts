@@ -1,13 +1,13 @@
 import {
   Injectable,
-  Inject,
   NotFoundException,
   ForbiddenException,
   Logger,
 } from '@nestjs/common';
-import { Pool } from 'pg';
+
+import { DatabaseService, CvRepository } from '../database';
 import { OutboxService } from '../outbox/outbox.service';
-import { PG_POOL_CV_ANALYSIS } from './pg.provider';
+
 import { CvAnalysisResult } from './interfaces';
 
 export interface AnalysisResponse {
@@ -21,7 +21,8 @@ export class CvAnalysisService {
   private readonly logger = new Logger(CvAnalysisService.name);
 
   constructor(
-    @Inject(PG_POOL_CV_ANALYSIS) private readonly pool: Pool,
+    private readonly db: DatabaseService,
+    private readonly cvRepo: CvRepository,
     private readonly outboxService: OutboxService,
   ) {}
 
@@ -39,15 +40,15 @@ export class CvAnalysisService {
     await this.verifyCvOwnership(userId, fileId);
 
     // Query for stored analysis result in requested language
-    const result = await this.pool.query(
-      `SELECT analysis_data, language FROM cv_analysis_results
-       WHERE file_id = $1 AND user_id = $2 AND language = $3`,
-      [fileId, userId, language],
+    const analysisRow = await this.cvRepo.findAnalysis(
+      fileId,
+      userId,
+      language,
     );
 
-    if (result.rows.length > 0) {
+    if (analysisRow) {
       return {
-        data: result.rows[0].analysis_data as CvAnalysisResult,
+        data: analysisRow.analysis_data as unknown as CvAnalysisResult,
         actualLanguage: language,
         isFallback: false,
       };
@@ -55,15 +56,15 @@ export class CvAnalysisService {
 
     // If preferred language not available, try the other language (legacy data)
     const fallbackLang = language === 'en' ? 'vi' : 'en';
-    const fallbackResult = await this.pool.query(
-      `SELECT analysis_data, language FROM cv_analysis_results
-       WHERE file_id = $1 AND user_id = $2 AND language = $3`,
-      [fileId, userId, fallbackLang],
+    const fallbackRow = await this.cvRepo.findAnalysis(
+      fileId,
+      userId,
+      fallbackLang,
     );
 
-    if (fallbackResult.rows.length > 0) {
+    if (fallbackRow) {
       return {
-        data: fallbackResult.rows[0].analysis_data as CvAnalysisResult,
+        data: fallbackRow.analysis_data as unknown as CvAnalysisResult,
         actualLanguage: fallbackLang,
         isFallback: true,
       };
@@ -85,7 +86,7 @@ export class CvAnalysisService {
     // Verify CV exists and belongs to user
     await this.verifyCvOwnership(userId, fileId);
 
-    const client = await this.pool.connect();
+    const client = await this.db.getClient();
 
     try {
       await client.query('BEGIN');
@@ -123,16 +124,13 @@ export class CvAnalysisService {
     userId: string,
     fileId: string,
   ): Promise<void> {
-    const result = await this.pool.query(
-      'SELECT user_id FROM cv_documents WHERE id = $1',
-      [fileId],
-    );
+    const owner = await this.cvRepo.getOwner(fileId);
 
-    if (result.rows.length === 0) {
+    if (owner === null) {
       throw new NotFoundException('CV document not found.');
     }
 
-    if (result.rows[0].user_id !== userId) {
+    if (owner !== userId) {
       throw new ForbiddenException(
         'You do not have permission to access this CV document.',
       );
@@ -142,9 +140,11 @@ export class CvAnalysisService {
   /**
    * Get the structured_data for a CV document from the cv_processed results.
    */
-  private async getCvStructuredData(fileId: string): Promise<Record<string, string[]>> {
+  private async getCvStructuredData(
+    fileId: string,
+  ): Promise<Record<string, string[]>> {
     // Try to get from cv_structured_data table
-    const result = await this.pool.query(
+    const result = await this.db.query(
       'SELECT structured_data FROM cv_structured_data WHERE file_id = $1',
       [fileId],
     );
@@ -154,7 +154,7 @@ export class CvAnalysisService {
     }
 
     // Fallback: try to reconstruct from analysis_data if available
-    const analysisResult = await this.pool.query(
+    const analysisResult = await this.db.query(
       'SELECT analysis_data FROM cv_analysis_results WHERE file_id = $1 LIMIT 1',
       [fileId],
     );
@@ -183,7 +183,7 @@ export class CvAnalysisService {
   ): Promise<Record<string, unknown>> {
     await this.verifyCvOwnership(userId, fileId);
 
-    const client = await this.pool.connect();
+    const client = await this.db.getClient();
     try {
       await client.query('BEGIN');
 
@@ -205,7 +205,7 @@ export class CvAnalysisService {
 
       this.logger.log(
         `JD match (by_jd_text) triggered: user=${userId}, file=${fileId}, ` +
-        `jd_length=${jdText.length}`,
+          `jd_length=${jdText.length}`,
       );
 
       return {
@@ -231,28 +231,7 @@ export class CvAnalysisService {
   ): Promise<Record<string, unknown> | null> {
     await this.verifyCvOwnership(userId, fileId);
 
-    const result = await this.pool.query(
-      `SELECT match_result, mode, language, created_at
-       FROM cv_jd_match_results
-       WHERE file_id = $1 AND user_id = $2
-       ORDER BY created_at DESC
-       LIMIT 1`,
-      [fileId, userId],
-    );
-
-    if (result.rows.length === 0) {
-      return null;
-    }
-
-    const row = result.rows[0];
-    const matchResult =
-      row.match_result && typeof row.match_result === 'object'
-        ? (row.match_result as Record<string, unknown>)
-        : {};
-    return {
-      ...matchResult,
-      language: row.language ?? matchResult.language ?? 'en',
-    };
+    return this.cvRepo.findJdMatchResult(fileId, userId);
   }
 
   /**
@@ -271,7 +250,7 @@ export class CvAnalysisService {
   }> {
     await this.verifyCvOwnership(userId, fileId);
 
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `SELECT c.id AS campaign_id, c.title AS campaign_title,
               c.job_description_id AS jd_id,
               jd.description_text AS jd_text

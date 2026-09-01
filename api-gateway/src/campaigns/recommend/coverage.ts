@@ -1,4 +1,8 @@
-import type { CoverageBucket, QuestionBankRow, RecommendCoverage } from './types';
+import type {
+  CoverageBucket,
+  QuestionBankRow,
+  RecommendCoverage,
+} from './types';
 
 function itemBlob(item: QuestionBankRow): string {
   const tags = Array.isArray(item.tags) ? item.tags.join(' ') : '';

@@ -3,7 +3,7 @@ import { ReplaceCampaignQuestionsDto } from './dto';
 
 describe('CampaignQuestionsService.replaceQuestions', () => {
   let service: CampaignQuestionsService;
-  let mockPool: { query: jest.Mock; connect: jest.Mock };
+  let mockPool: { query: jest.Mock; getClient: jest.Mock };
   let mockClient: { query: jest.Mock; release: jest.Mock };
   let sqlLog: string[];
 
@@ -50,7 +50,7 @@ describe('CampaignQuestionsService.replaceQuestions', () => {
         }
         return { rows: [] };
       }),
-      connect: jest.fn(async () => mockClient),
+      getClient: jest.fn(async () => mockClient),
     };
     service = new CampaignQuestionsService(mockPool as any);
   });

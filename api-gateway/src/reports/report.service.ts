@@ -1,19 +1,10 @@
-import {
-  Injectable,
-  Logger,
-  NotFoundException,
-  Inject,
-} from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, Inject } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Pool } from 'pg';
 import { Client as MinioClient } from 'minio';
 import puppeteer, { Browser, Page } from 'puppeteer';
 import pLimit from 'p-limit';
-import { PG_POOL } from '../interviews/pg.provider';
-import {
-  MINIO_CLIENT,
-  MINIO_PRESIGN_CLIENT,
-} from '../files/minio.provider';
+import { DatabaseService } from '../database';
+import { MINIO_CLIENT, MINIO_PRESIGN_CLIENT } from '../files/minio.provider';
 import { runWithPdfQueueTimeout } from './pdf-queue';
 
 const BUCKET = 'interview-platform';
@@ -39,7 +30,7 @@ export class ReportService {
   private readonly idleRecycleMs = 60 * 60 * 1000;
 
   constructor(
-    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly db: DatabaseService,
     @Inject(MINIO_CLIENT) private readonly minio: MinioClient,
     @Inject(MINIO_PRESIGN_CLIENT) private readonly presign: MinioClient,
     private readonly config: ConfigService,
@@ -61,33 +52,33 @@ export class ReportService {
     return runWithPdfQueueTimeout(
       queueWaitMs,
       async () => {
-      const frontendBase =
-        this.config.get<string>('PDF_FRONTEND_URL') ||
-        this.config.get<string>('FRONTEND_INTERNAL_URL') ||
-        'http://frontend:3000';
-      const printUrl = `${frontendBase.replace(/\/$/, '')}/internal/pdf-template/${sessionId}`;
+        const frontendBase =
+          this.config.get<string>('PDF_FRONTEND_URL') ||
+          this.config.get<string>('FRONTEND_INTERNAL_URL') ||
+          'http://frontend:3000';
+        const printUrl = `${frontendBase.replace(/\/$/, '')}/internal/pdf-template/${sessionId}`;
 
-      const pdfBuffer = await this.renderPdf(printUrl, accessToken);
+        const pdfBuffer = await this.renderPdf(printUrl, accessToken);
 
-      const objectKey = `interview-reports/${sessionId}/report.pdf`;
-      await this.minio.putObject(
-        BUCKET,
-        objectKey,
-        pdfBuffer,
-        pdfBuffer.length,
-        { 'Content-Type': 'application/pdf' },
-      );
+        const objectKey = `interview-reports/${sessionId}/report.pdf`;
+        await this.minio.putObject(
+          BUCKET,
+          objectKey,
+          pdfBuffer,
+          pdfBuffer.length,
+          { 'Content-Type': 'application/pdf' },
+        );
 
-      const minioPath = `s3://${BUCKET}/${objectKey}`;
-      const download_url = await this.presign.presignedGetObject(
-        BUCKET,
-        objectKey,
-        900,
-      );
+        const minioPath = `s3://${BUCKET}/${objectKey}`;
+        const download_url = await this.presign.presignedGetObject(
+          BUCKET,
+          objectKey,
+          900,
+        );
 
-      this.logger.log(`PDF exported session=${sessionId} path=${minioPath}`);
-      return { download_url, minio_path: minioPath };
-    },
+        this.logger.log(`PDF exported session=${sessionId} path=${minioPath}`);
+        return { download_url, minio_path: minioPath };
+      },
       pdfLimit,
     );
   }
@@ -177,7 +168,7 @@ export class ReportService {
     const organizationId = await this.assertHrAccess(userId, sessionId);
     await this.recordReportViewed(organizationId, userId, sessionId);
 
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `SELECT a.action, a.entity_type, a.created_at, a.payload,
               COALESCE(u.email, 'system') AS actor
        FROM audit_logs a
@@ -200,7 +191,7 @@ export class ReportService {
     sessionId: string,
   ): Promise<void> {
     try {
-      await this.pool.query(
+      await this.db.query(
         `INSERT INTO audit_logs
            (organization_id, actor_user_id, action, entity_type, entity_id, payload)
          SELECT $1, $2, 'report_viewed', 'interview_session', $3, '{}'::jsonb
@@ -232,7 +223,7 @@ export class ReportService {
     userId: string,
     sessionId: string,
   ): Promise<string | null> {
-    const result = await this.pool.query<{
+    const result = await this.db.query<{
       id: string;
       organization_id: string | null;
     }>(

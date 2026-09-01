@@ -125,7 +125,8 @@ function groupScore(
   for (const g of jdGroups) {
     if (!tags.includes(`${HR_GROUP_TAG_PREFIX}${g}`.toLowerCase())) continue;
     // Primary role groups weigh more than supporting devops/messaging.
-    hits += primaryGroups.includes(g) || !SUPPORTING_HR_GROUPS.has(g) ? 1 : 0.35;
+    hits +=
+      primaryGroups.includes(g) || !SUPPORTING_HR_GROUPS.has(g) ? 1 : 0.35;
   }
   if (tags.includes(`${HR_GROUP_TAG_PREFIX}career`)) hits += 0.5;
   return Math.min(1, hits / Math.max(1, Math.min(jdGroups.length, 4)));

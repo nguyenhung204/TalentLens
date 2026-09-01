@@ -177,11 +177,7 @@ export function mapHrGroups(input: {
   const fromBody = matchGroupsInText(input.descriptionText);
 
   if (primary.length) {
-    return dedupePreserveOrder([
-      ...primary,
-      ...fromCompetencies,
-      ...fromBody,
-    ]);
+    return dedupePreserveOrder([...primary, ...fromCompetencies, ...fromBody]);
   }
 
   if (fromCompetencies.length) {

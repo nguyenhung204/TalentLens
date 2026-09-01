@@ -9,7 +9,8 @@ export class CreateJobDescriptionDto {
   @IsString()
   @IsNotEmpty({ message: 'description_text is required' })
   @MaxLength(35000, {
-    message: 'description_text must not exceed approximately 5000 words (35000 characters)',
+    message:
+      'description_text must not exceed approximately 5000 words (35000 characters)',
   })
   description_text!: string;
 }

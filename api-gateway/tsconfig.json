@@ -22,7 +22,13 @@
     "strictBindCallApply": true,
     "noFallthroughCasesInSwitch": true,
     "paths": {
-      "@generated/*": ["../generated/ts/*"]
+      "@generated/*": ["../generated/ts/*"],
+      "@bufbuild/protobuf/wire": [
+        "node_modules/@bufbuild/protobuf/dist/cjs/wire/index.d.ts"
+      ],
+      "@grpc/grpc-js": ["node_modules/@grpc/grpc-js/build/src/index.d.ts"],
+      "@nestjs/microservices": ["node_modules/@nestjs/microservices/index.d.ts"],
+      "rxjs": ["node_modules/rxjs/dist/types/index.d.ts"]
     }
   }
 }

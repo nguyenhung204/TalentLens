@@ -40,7 +40,5 @@ export function assertTrustedCookieOrigin(req: Request): void {
     }
   }
 
-  throw new ForbiddenException(
-    'Missing Origin for cross-site cookie auth',
-  );
+  throw new ForbiddenException('Missing Origin for cross-site cookie auth');
 }

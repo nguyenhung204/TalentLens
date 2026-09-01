@@ -1,9 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
-import {
-  IdempotentConsumerService,
-  KAFKA_PG_POOL,
-} from './idempotent-consumer.service';
+import { IdempotentConsumerService } from './idempotent-consumer.service';
+import { DatabaseService } from '../database';
 
 describe('IdempotentConsumerService', () => {
   let service: IdempotentConsumerService;
@@ -17,7 +15,7 @@ describe('IdempotentConsumerService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         IdempotentConsumerService,
-        { provide: KAFKA_PG_POOL, useValue: mockPool },
+        { provide: DatabaseService, useValue: mockPool },
         {
           provide: ConfigService,
           useValue: {

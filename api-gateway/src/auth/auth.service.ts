@@ -6,7 +6,6 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
-import { Pool } from 'pg';
 import { assertCorporateEmail, slugifyOrganization } from './corporate-email';
 import { RegisterDto } from './dto/register.dto';
 import {
@@ -17,51 +16,33 @@ import {
 } from './interfaces/index';
 import { JwtService } from './jwt.service';
 import { RefreshTokenStore } from './refresh-token.store';
+import { DatabaseService, UserRepository } from '../database';
 
-/** Shape of the `users` columns selected by this service. */
-interface UserRow {
-  id: string;
-  email: string;
-  roles: string[];
-}
-
-type CredentialsRow = UserRow & { password_hash: string };
-
+/** Shape for org insert results */
 interface IdRow {
   id: string;
 }
 
 @Injectable()
 export class AuthService {
-  private readonly pool: Pool;
-
   constructor(
     private readonly configService: ConfigService,
     private readonly jwtService: JwtService,
     private readonly refreshTokenStore: RefreshTokenStore,
-  ) {
-    this.pool = new Pool({
-      host: this.configService.get<string>('DB_HOST', 'localhost'),
-      port: this.configService.get<number>('DB_PORT', 5432),
-      database: this.configService.get<string>('DB_NAME', 'interview_platform'),
-      user: this.configService.get<string>('DB_USER', 'postgres'),
-      password: this.configService.get<string>('DB_PASSWORD', 'postgres'),
-    });
-  }
+    private readonly db: DatabaseService,
+    private readonly userRepo: UserRepository,
+  ) {}
 
   async register(dto: RegisterDto): Promise<AuthResult> {
     const email = dto.email.trim().toLowerCase();
 
-    const existingUser = await this.pool.query<IdRow>(
-      'SELECT id FROM users WHERE email = $1',
-      [email],
-    );
-    if (existingUser.rows.length > 0) {
+    const exists = await this.userRepo.emailExists(email);
+    if (exists) {
       throw new ConflictException('Email already registered');
     }
 
     const passwordHash = await bcrypt.hash(dto.password, 10);
-    const client = await this.pool.connect();
+    const client = await this.db.getClient();
 
     try {
       await client.query('BEGIN');
@@ -80,17 +61,14 @@ export class AuthService {
               : 'Invalid corporate email address',
           );
         }
-        const userResult = await client.query<UserRow>(
-          `INSERT INTO users (email, password_hash, roles)
-           VALUES ($1, $2, $3)
-           RETURNING id, email, roles`,
-          [email, passwordHash, ['candidate', 'recruiter']],
+        const user = await this.userRepo.createUser(
+          { email, passwordHash, roles: ['candidate', 'recruiter'] },
+          client,
         );
-        const user = userResult.rows[0];
 
-        await client.query(
-          `INSERT INTO profiles (user_id, full_name) VALUES ($1, $2)`,
-          [user.id, dto.full_name.trim()],
+        await this.userRepo.createProfile(
+          { userId: user.id, fullName: dto.full_name.trim() },
+          client,
         );
 
         const orgResult = await client.query<IdRow>(
@@ -114,17 +92,14 @@ export class AuthService {
         return this.issueSession(user);
       }
 
-      const userResult = await client.query<UserRow>(
-        `INSERT INTO users (email, password_hash, roles)
-         VALUES ($1, $2, $3)
-         RETURNING id, email, roles`,
-        [email, passwordHash, ['candidate']],
+      const user = await this.userRepo.createUser(
+        { email, passwordHash, roles: ['candidate'] },
+        client,
       );
-      const user = userResult.rows[0];
 
-      await client.query(
-        `INSERT INTO profiles (user_id, full_name) VALUES ($1, $2)`,
-        [user.id, dto.full_name.trim()],
+      await this.userRepo.createProfile(
+        { userId: user.id, fullName: dto.full_name.trim() },
+        client,
       );
 
       await client.query('COMMIT');
@@ -143,16 +118,12 @@ export class AuthService {
   }
 
   async login(email: string, password: string): Promise<AuthResult> {
-    const result = await this.pool.query<CredentialsRow>(
-      'SELECT id, email, password_hash, roles FROM users WHERE email = $1',
-      [email.toLowerCase()],
-    );
+    const user = await this.userRepo.findByEmail(email.toLowerCase());
 
-    if (result.rows.length === 0) {
+    if (!user) {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    const user = result.rows[0];
     const isPasswordValid = await bcrypt.compare(password, user.password_hash);
 
     if (!isPasswordValid) {
@@ -173,16 +144,13 @@ export class AuthService {
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
 
-    const userResult = await this.pool.query<UserRow>(
-      'SELECT id, email, roles FROM users WHERE id = $1',
-      [userId],
-    );
+    const user = await this.userRepo.findById(userId);
 
-    if (userResult.rows.length === 0) {
+    if (!user) {
       throw new UnauthorizedException('User not found');
     }
 
-    return this.issueSession(userResult.rows[0]);
+    return this.issueSession(user);
   }
 
   /** Revokes the presented refresh token. Idempotent by design. */
@@ -215,9 +183,5 @@ export class AuthService {
       tokens,
       user: { id: user.id, email: user.email, roles: user.roles },
     };
-  }
-
-  async onModuleDestroy() {
-    await this.pool.end();
   }
 }

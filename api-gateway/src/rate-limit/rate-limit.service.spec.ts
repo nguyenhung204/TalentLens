@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { RateLimitService, RateLimitResult } from './rate-limit.service';
 import { REDIS_CLIENT } from '../common/redis/redis.provider';
-import { PG_POOL } from './pg.provider';
+import { DatabaseService } from '../database';
 import { RateLimitConfig } from './interfaces';
 
 describe('RateLimitService', () => {
@@ -31,7 +31,7 @@ describe('RateLimitService', () => {
       providers: [
         RateLimitService,
         { provide: REDIS_CLIENT, useValue: mockRedis },
-        { provide: PG_POOL, useValue: mockPool },
+        { provide: DatabaseService, useValue: mockPool },
       ],
     }).compile();
 
@@ -73,7 +73,12 @@ describe('RateLimitService', () => {
     it('should match exact patterns', async () => {
       mockPool.query.mockResolvedValue({
         rows: [
-          { id: '2', endpoint_pattern: '/api/login', max_requests: 10, window_seconds: 30 },
+          {
+            id: '2',
+            endpoint_pattern: '/api/login',
+            max_requests: 10,
+            window_seconds: 30,
+          },
         ],
       });
       await service.loadConfigs();
@@ -90,20 +95,29 @@ describe('RateLimitService', () => {
         [null, 3], // zcard result (3 < 5 max)
         [null, []], // zrange result
       ]);
-      const addExec = jest.fn().mockResolvedValue([[null, 1], [null, 1]]);
+      const addExec = jest.fn().mockResolvedValue([
+        [null, 1],
+        [null, 1],
+      ]);
 
-      mockRedis.pipeline.mockReturnValueOnce({
-        zremrangebyscore: jest.fn().mockReturnThis(),
-        zcard: jest.fn().mockReturnThis(),
-        zrange: jest.fn().mockReturnThis(),
-        exec: pipelineExec,
-      }).mockReturnValueOnce({
-        zadd: jest.fn().mockReturnThis(),
-        expire: jest.fn().mockReturnThis(),
-        exec: addExec,
-      });
+      mockRedis.pipeline
+        .mockReturnValueOnce({
+          zremrangebyscore: jest.fn().mockReturnThis(),
+          zcard: jest.fn().mockReturnThis(),
+          zrange: jest.fn().mockReturnThis(),
+          exec: pipelineExec,
+        })
+        .mockReturnValueOnce({
+          zadd: jest.fn().mockReturnThis(),
+          expire: jest.fn().mockReturnThis(),
+          exec: addExec,
+        });
 
-      const result = await service.checkRateLimit('user1', '/api/users/123', testConfig);
+      const result = await service.checkRateLimit(
+        'user1',
+        '/api/users/123',
+        testConfig,
+      );
 
       expect(result.allowed).toBe(true);
       expect(result.retryAfterSeconds).toBeNull();
@@ -127,11 +141,17 @@ describe('RateLimitService', () => {
         exec: pipelineExec,
       });
 
-      const result = await service.checkRateLimit('user1', '/api/users/123', testConfig);
+      const result = await service.checkRateLimit(
+        'user1',
+        '/api/users/123',
+        testConfig,
+      );
 
       expect(result.allowed).toBe(false);
       expect(result.retryAfterSeconds).toBeGreaterThan(0);
-      expect(result.retryAfterSeconds).toBeLessThanOrEqual(testConfig.window_seconds);
+      expect(result.retryAfterSeconds).toBeLessThanOrEqual(
+        testConfig.window_seconds,
+      );
       expect(result.currentCount).toBe(5);
     });
 
@@ -143,7 +163,11 @@ describe('RateLimitService', () => {
         exec: jest.fn().mockResolvedValue(null),
       });
 
-      const result = await service.checkRateLimit('user1', '/api/users/123', testConfig);
+      const result = await service.checkRateLimit(
+        'user1',
+        '/api/users/123',
+        testConfig,
+      );
 
       expect(result.allowed).toBe(true);
       expect(result.retryAfterSeconds).toBeNull();
@@ -163,10 +187,15 @@ describe('RateLimitService', () => {
       const addMock = {
         zadd: jest.fn().mockReturnThis(),
         expire: jest.fn().mockReturnThis(),
-        exec: jest.fn().mockResolvedValue([[null, 1], [null, 1]]),
+        exec: jest.fn().mockResolvedValue([
+          [null, 1],
+          [null, 1],
+        ]),
       };
 
-      mockRedis.pipeline.mockReturnValueOnce(pipelineMock).mockReturnValueOnce(addMock);
+      mockRedis.pipeline
+        .mockReturnValueOnce(pipelineMock)
+        .mockReturnValueOnce(addMock);
 
       await service.checkRateLimit('user1', '/api/users/123', testConfig);
 

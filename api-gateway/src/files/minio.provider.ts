@@ -8,8 +8,7 @@ export const MINIO_PRESIGN_CLIENT = 'MINIO_PRESIGN_CLIENT';
 export const minioClientProvider: Provider = {
   provide: MINIO_CLIENT,
   useFactory: (configService: ConfigService): MinioClient => {
-    const endPoint =
-      configService.get<string>('MINIO_ENDPOINT') ?? 'minio';
+    const endPoint = configService.get<string>('MINIO_ENDPOINT') ?? 'minio';
     const port = parseInt(
       configService.get<string>('MINIO_PORT') ?? '9000',
       10,

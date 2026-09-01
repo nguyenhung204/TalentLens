@@ -1,4 +1,11 @@
-import { IsNotEmpty, IsString, Matches, IsNumber, Max, Min } from 'class-validator';
+import {
+  IsNotEmpty,
+  IsString,
+  Matches,
+  IsNumber,
+  Max,
+  Min,
+} from 'class-validator';
 
 /**
  * DTO for requesting a presigned upload URL.

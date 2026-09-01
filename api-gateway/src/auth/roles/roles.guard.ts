@@ -39,17 +39,13 @@ export class RolesGuard implements CanActivate {
     const user: JwtPayload | undefined = request.user;
 
     if (!user || !user.roles || user.roles.length === 0) {
-      throw new ForbiddenException(
-        'Access denied: insufficient permissions',
-      );
+      throw new ForbiddenException('Access denied: insufficient permissions');
     }
 
     const hasRole = this.userHasRequiredRole(user.roles, requiredRoles);
 
     if (!hasRole) {
-      throw new ForbiddenException(
-        'Access denied: insufficient permissions',
-      );
+      throw new ForbiddenException('Access denied: insufficient permissions');
     }
 
     return true;

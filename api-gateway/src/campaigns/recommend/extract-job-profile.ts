@@ -1,4 +1,7 @@
-import { flattenCompetencies, dedupePreserveOrder } from './flatten-competencies';
+import {
+  flattenCompetencies,
+  dedupePreserveOrder,
+} from './flatten-competencies';
 import type { DifficultyLevel, JobProfile } from './types';
 
 /** Whitelist used to pull tech tokens from free-text JD / title. */

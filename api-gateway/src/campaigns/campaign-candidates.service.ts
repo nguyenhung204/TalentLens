@@ -1,14 +1,12 @@
 import {
   BadRequestException,
-  Inject,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Pool } from 'pg';
 import { FileService } from '../files/file.service';
 import { OutboxService } from '../outbox/outbox.service';
-import { PG_POOL } from '../interviews/pg.provider';
+import { DatabaseService, CampaignRepository } from '../database';
 import {
   AddCampaignCandidateDto,
   AttachCampaignCvDto,
@@ -21,27 +19,21 @@ export class CampaignCandidatesService {
   private readonly logger = new Logger(CampaignCandidatesService.name);
 
   constructor(
-    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly db: DatabaseService,
+    private readonly campaignRepo: CampaignRepository,
     private readonly files: FileService,
     private readonly outbox: OutboxService,
   ) {}
 
   private async getScoped(userId: string, campaignId: string) {
-    const result = await this.pool.query(
-      `SELECT c.* FROM campaigns c
-       JOIN organization_members om ON om.org_id = c.organization_id
-       WHERE c.id = $1 AND om.user_id = $2`,
-      [campaignId, userId],
-    );
-    if (!result.rows[0]) throw new NotFoundException('Campaign not found');
-    return result.rows[0];
+    return this.campaignRepo.findScopedOrFail(userId, campaignId);
   }
 
   private async assertCampaignCandidate(
     campaignId: string,
     candidateId: string,
   ) {
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `SELECT 1 FROM campaign_candidates WHERE campaign_id = $1 AND candidate_id = $2`,
       [campaignId, candidateId],
     );
@@ -56,7 +48,7 @@ export class CampaignCandidatesService {
     dto: AddCampaignCandidateDto,
   ) {
     const campaign = await this.getScoped(userId, campaignId);
-    const client = await this.pool.connect();
+    const client = await this.db.getClient();
     try {
       await client.query('BEGIN');
       const candidate = await client.query(
@@ -86,7 +78,7 @@ export class CampaignCandidatesService {
 
   async listCandidates(userId: string, campaignId: string) {
     await this.getScoped(userId, campaignId);
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `SELECT cc.*, c.email, c.full_name, c.phone, c.user_id,
               cv.original_filename AS cv_filename,
               i.token AS invite_token, i.status AS invite_status,
@@ -111,7 +103,7 @@ export class CampaignCandidatesService {
     candidateId: string,
   ) {
     await this.getScoped(userId, campaignId);
-    const client = await this.pool.connect();
+    const client = await this.db.getClient();
     try {
       await client.query('BEGIN');
       const membership = await client.query(
@@ -162,7 +154,7 @@ export class CampaignCandidatesService {
     dto: AttachCampaignCvDto,
   ) {
     const campaign = await this.getScoped(userId, campaignId);
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `UPDATE campaign_candidates cc
        SET cv_document_id = $1
        FROM candidates c, cv_documents cv
@@ -177,7 +169,7 @@ export class CampaignCandidatesService {
     if (!result.rows[0]) {
       throw new NotFoundException('Campaign candidate or CV not found');
     }
-    await this.pool.query(
+    await this.db.query(
       `UPDATE cv_documents SET organization_id = $1, candidate_id = $2 WHERE id = $3`,
       [campaign.organization_id, candidateId, dto.cv_document_id],
     );
@@ -190,7 +182,7 @@ export class CampaignCandidatesService {
     candidateId: string,
   ) {
     await this.getScoped(userId, campaignId);
-    const client = await this.pool.connect();
+    const client = await this.db.getClient();
     let minioPath: string | null = null;
     let documentDeleted = false;
     try {
@@ -284,7 +276,7 @@ export class CampaignCandidatesService {
       dto.file_id,
     );
 
-    const client = await this.pool.connect();
+    const client = await this.db.getClient();
     try {
       await client.query('BEGIN');
 

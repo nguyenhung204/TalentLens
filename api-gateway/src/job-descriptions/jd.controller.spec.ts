@@ -12,7 +12,11 @@ describe('JDController', () => {
     listJobDescriptions: jest.fn(),
   };
 
-  const mockUser = { sub: 'user-uuid-1', email: 'test@test.com', roles: ['candidate'] };
+  const mockUser = {
+    sub: 'user-uuid-1',
+    email: 'test@test.com',
+    roles: ['candidate'],
+  };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -42,7 +46,7 @@ describe('JDController', () => {
 
       mockJDService.createJobDescription.mockResolvedValue(expected);
 
-      const result = await controller.create(mockUser as any, dto);
+      const result = await controller.create(mockUser, dto);
 
       expect(result).toEqual(expected);
       expect(mockJDService.createJobDescription).toHaveBeenCalledWith(
@@ -68,7 +72,7 @@ describe('JDController', () => {
 
       mockJDService.listJobDescriptions.mockResolvedValue(jds);
 
-      const result = await controller.list(mockUser as any);
+      const result = await controller.list(mockUser);
 
       expect(result).toEqual(jds);
       expect(mockJDService.listJobDescriptions).toHaveBeenCalledWith(

@@ -29,7 +29,13 @@ describe('Property 1: JWT Issuance Produces Valid Tokens', () => {
   // Custom Arbitrary for email strings
   const emailArb = fc
     .tuple(
-      fc.string({ minLength: 1, maxLength: 20, unit: fc.constantFrom(...'abcdefghijklmnopqrstuvwxyz0123456789'.split('')) }),
+      fc.string({
+        minLength: 1,
+        maxLength: 20,
+        unit: fc.constantFrom(
+          ...'abcdefghijklmnopqrstuvwxyz0123456789'.split(''),
+        ),
+      }),
       fc.constantFrom('example.com', 'test.org', 'company.io', 'mail.dev'),
     )
     .map(([local, domain]) => `${local}@${domain}`);

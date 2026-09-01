@@ -43,7 +43,10 @@ import {
   type WorkflowStatusRequest,
   type WorkflowStatusResponse,
 } from '../../../generated/ts/workflow_service';
-import { createAIServiceClient, createWorkflowServiceClient } from './proto-client';
+import {
+  createAIServiceClient,
+  createWorkflowServiceClient,
+} from './proto-client';
 import { injectTraceContextToGrpcMetadata } from '../tracing-utils';
 import { CircuitBreaker, CircuitState } from './circuit-breaker';
 import {
@@ -91,8 +94,8 @@ export class GrpcClientService implements OnModuleDestroy {
   }
 
   onModuleDestroy(): void {
-    (this.aiClient as any)?.close?.();
-    (this.workflowClient as any)?.close?.();
+    this.aiClient?.close?.();
+    this.workflowClient?.close?.();
   }
 
   // ==================== AI Service Methods ====================
@@ -104,12 +107,7 @@ export class GrpcClientService implements OnModuleDestroy {
     request: QuestionRequest,
     options?: GrpcCallOptions,
   ): Promise<QuestionResponse> {
-    return this.unaryCallWithRetry(
-      'ai',
-      'generateQuestion',
-      request,
-      options,
-    );
+    return this.unaryCallWithRetry('ai', 'generateQuestion', request, options);
   }
 
   /**
@@ -119,12 +117,7 @@ export class GrpcClientService implements OnModuleDestroy {
     request: EvaluationRequest,
     options?: GrpcCallOptions,
   ): Promise<EvaluationResponse> {
-    return this.unaryCallWithRetry(
-      'ai',
-      'evaluateAnswer',
-      request,
-      options,
-    );
+    return this.unaryCallWithRetry('ai', 'evaluateAnswer', request, options);
   }
 
   /**
@@ -280,8 +273,10 @@ export class GrpcClientService implements OnModuleDestroy {
 
   private getAIClient(): any {
     if (!this.aiClient) {
-      this.logger.log(`Creating gRPC channel to AI Service at ${this.aiServiceUrl}`);
-      this.aiClient = createAIServiceClient(this.aiServiceUrl) as any;
+      this.logger.log(
+        `Creating gRPC channel to AI Service at ${this.aiServiceUrl}`,
+      );
+      this.aiClient = createAIServiceClient(this.aiServiceUrl);
     }
     return this.aiClient;
   }
@@ -291,7 +286,9 @@ export class GrpcClientService implements OnModuleDestroy {
       this.logger.log(
         `Creating gRPC channel to Workflow Service at ${this.workflowServiceUrl}`,
       );
-      this.workflowClient = createWorkflowServiceClient(this.workflowServiceUrl);
+      this.workflowClient = createWorkflowServiceClient(
+        this.workflowServiceUrl,
+      );
     }
     return this.workflowClient;
   }
@@ -365,10 +362,7 @@ export class GrpcClientService implements OnModuleDestroy {
         lastError = error as Error;
         const grpcError = error as ServiceError;
 
-        if (
-          grpcError.code !== undefined &&
-          isTransientError(grpcError.code)
-        ) {
+        if (grpcError.code !== undefined && isTransientError(grpcError.code)) {
           this.getCircuitBreaker(service).recordFailure();
           this.logger.warn(
             `Transient gRPC error on ${service}.${method} (code=${grpcError.code}): ${grpcError.message}`,
@@ -382,7 +376,9 @@ export class GrpcClientService implements OnModuleDestroy {
     }
 
     // All retries exhausted
-    throw lastError ?? new Error(`All retries exhausted for ${service}.${method}`);
+    throw (
+      lastError ?? new Error(`All retries exhausted for ${service}.${method}`)
+    );
   }
 
   /**
@@ -406,7 +402,7 @@ export class GrpcClientService implements OnModuleDestroy {
         return;
       }
 
-      (callFn as Function).call(
+      callFn.call(
         client,
         request,
         metadata,

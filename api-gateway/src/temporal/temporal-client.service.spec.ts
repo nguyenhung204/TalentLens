@@ -4,7 +4,9 @@ import { TemporalClientService } from './temporal-client.service';
 
 // Mock @temporalio/client
 jest.mock('@temporalio/client', () => {
-  const mockWorkflowStart = jest.fn().mockResolvedValue({ workflowId: 'test-id' });
+  const mockWorkflowStart = jest
+    .fn()
+    .mockResolvedValue({ workflowId: 'test-id' });
   const mockConnectionClose = jest.fn().mockResolvedValue(undefined);
   return {
     Connection: {
@@ -166,7 +168,9 @@ describe('TemporalClientService', () => {
       const { __mockWorkflowStart } = jest.requireMock('@temporalio/client');
       await service.onModuleInit();
 
-      __mockWorkflowStart.mockRejectedValueOnce(new Error('Server unavailable'));
+      __mockWorkflowStart.mockRejectedValueOnce(
+        new Error('Server unavailable'),
+      );
 
       const id = await service.triggerBackgroundTask('FailWorkflow', {
         data: 'x',

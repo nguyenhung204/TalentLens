@@ -6,13 +6,13 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
-import { Pool } from 'pg';
 import { JwtService } from '../auth/jwt.service';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { GrpcClientService } from '../grpc-client';
-import { PG_POOL } from '../interviews/pg.provider';
+import { DatabaseService } from '../database';
 import { OutboxService } from '../outbox';
 import { GenerateInviteDto } from './dto';
 
@@ -23,7 +23,7 @@ export class InvitesService {
   private readonly logger = new Logger(InvitesService.name);
 
   constructor(
-    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly db: DatabaseService,
     private readonly jwtService: JwtService,
     private readonly outbox: OutboxService,
     private readonly grpcClientService: GrpcClientService,
@@ -35,7 +35,7 @@ export class InvitesService {
       new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
     const token = crypto.randomBytes(32).toString('base64url');
 
-    const questions = await this.pool.query(
+    const questions = await this.db.query(
       `SELECT question_text, expected_answer, language, source, sort_order,
               question_bank_item_id
        FROM campaign_questions
@@ -57,7 +57,7 @@ export class InvitesService {
       question_bank_item_id: q.question_bank_item_id,
     }));
 
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `INSERT INTO invites (campaign_id, candidate_id, token, expires_at, questions_snapshot)
        SELECT cc.campaign_id, cc.candidate_id, $3, $4, $6::jsonb
        FROM campaign_candidates cc
@@ -80,18 +80,18 @@ export class InvitesService {
         'Published campaign candidate not found or access denied',
       );
     }
-    await this.pool.query(
+    await this.db.query(
       `UPDATE campaign_candidates SET status = 'PENDING'
        WHERE campaign_id = $1 AND candidate_id = $2`,
       [dto.campaign_id, dto.candidate_id],
     );
     const inviteUrl = `/i/${result.rows[0].token}`;
     // STUB email delivery — logs only until SES/SMTP is wired
-    const cand = await this.pool.query(
+    const cand = await this.db.query(
       `SELECT email, full_name FROM candidates WHERE id = $1`,
       [dto.candidate_id],
     );
-    const campaign = await this.pool.query(
+    const campaign = await this.db.query(
       `SELECT title FROM campaigns WHERE id = $1`,
       [dto.campaign_id],
     );
@@ -113,7 +113,7 @@ export class InvitesService {
 
   async verify(token: string) {
     await this.expireIfNeeded(token);
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `SELECT i.status, i.expires_at, c.title, c.screen_record_optional,
               c.language_preference,
               o.name AS organization_name, candidate.email
@@ -140,7 +140,7 @@ export class InvitesService {
   }
 
   async claim(token: string, user: JwtPayload) {
-    const client = await this.pool.connect();
+    const client = await this.db.getClient();
     try {
       await client.query('BEGIN');
       const result = await client.query(
@@ -265,8 +265,9 @@ export class InvitesService {
       );
       await client.query('COMMIT');
 
-      // Start Temporal workflow only when a brand-new session was created
-      if (createdNewSession && sessionId) {
+      // Ensure the workflow for new and resumed claims. A retry of this
+      // endpoint repairs a post-commit start failure from an earlier claim.
+      if (sessionId) {
         try {
           await this.grpcClientService.callInitiateWorkflow({
             sessionId,
@@ -277,10 +278,17 @@ export class InvitesService {
             hasCv: !!invite.cv_document_id,
           });
         } catch (error) {
+          const message =
+            error instanceof Error ? error.message : String(error);
           this.logger.error(
-            `Failed to initiate workflow for invite session ${sessionId}: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
+            `Failed to ensure workflow for invite session ${sessionId}: ${message}`,
+          );
+          // The database commit cannot be rolled back here. The durable
+          // session.created outbox event will retry asynchronously; return a
+          // retryable HTTP error so the candidate is never told the room works
+          // while its workflow engine is unavailable.
+          throw new ServiceUnavailableException(
+            'Interview engine is temporarily unavailable. Please try again shortly.',
           );
         }
       }
@@ -318,7 +326,7 @@ export class InvitesService {
   }
 
   async revoke(userId: string, token: string) {
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `UPDATE invites i SET status = 'REVOKED'
        FROM campaigns c, organization_members om
        WHERE i.token = $1 AND c.id = i.campaign_id
@@ -330,7 +338,7 @@ export class InvitesService {
     if (!result.rows[0]) {
       throw new NotFoundException('Active invite not found or access denied');
     }
-    await this.pool.query(
+    await this.db.query(
       `UPDATE campaign_candidates SET status = 'REVOKED'
        WHERE campaign_id = $1 AND candidate_id = $2`,
       [result.rows[0].campaign_id, result.rows[0].candidate_id],
@@ -339,7 +347,7 @@ export class InvitesService {
   }
 
   private async expireIfNeeded(token: string) {
-    await this.pool.query(
+    await this.db.query(
       `UPDATE invites SET status = 'EXPIRED'
        WHERE token = $1 AND expires_at <= NOW()
          AND status IN ('PENDING', 'IN_PROGRESS')`,

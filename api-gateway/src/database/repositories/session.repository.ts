@@ -1,0 +1,344 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { PoolClient } from 'pg';
+import { BaseRepository } from '../base.repository';
+
+export interface SessionRow {
+  id: string;
+  user_id: string;
+  job_description_id: string;
+  cv_document_id: string | null;
+  language_preference: string;
+  status: string;
+  started_at: Date | null;
+  completed_at: Date | null;
+  duration_seconds: number | null;
+  overall_score: number | null;
+  summary: Record<string, unknown> | null;
+  created_at: Date;
+  campaign_id: string | null;
+  candidate_id: string | null;
+  attempt_count: number | null;
+  max_attempts: number | null;
+  paused_at: Date | null;
+  last_interrupt_reason: string | null;
+  coverage_json: unknown | null;
+  current_question_index?: number;
+}
+
+export interface CreateSessionInput {
+  userId: string;
+  jobDescriptionId: string;
+  cvDocumentId?: string | null;
+  languagePreference: string;
+}
+
+/**
+ * SessionRepository — single source of truth for interview_sessions table.
+ */
+@Injectable()
+export class SessionRepository extends BaseRepository {
+  async create(
+    input: CreateSessionInput,
+    client?: PoolClient,
+  ): Promise<SessionRow> {
+    const sql = `
+      INSERT INTO interview_sessions (user_id, job_description_id, cv_document_id, language_preference, status)
+      VALUES ($1, $2, $3, $4, 'created')
+      RETURNING *`;
+    const values = [
+      input.userId,
+      input.jobDescriptionId,
+      input.cvDocumentId ?? null,
+      input.languagePreference,
+    ];
+    const result = client
+      ? await this.queryWith<SessionRow>(client, sql, values)
+      : await this.query<SessionRow>(sql, values);
+    return result.rows[0];
+  }
+
+  async findById(sessionId: string): Promise<SessionRow | null> {
+    return this.queryOne<SessionRow>(
+      'SELECT * FROM interview_sessions WHERE id = $1',
+      [sessionId],
+    );
+  }
+
+  async findByIdOrFail(sessionId: string): Promise<SessionRow> {
+    const row = await this.findById(sessionId);
+    if (!row) throw new NotFoundException('Interview session not found');
+    return row;
+  }
+
+  async findByIdAndUser(
+    sessionId: string,
+    userId: string,
+  ): Promise<SessionRow | null> {
+    return this.queryOne<SessionRow>(
+      'SELECT * FROM interview_sessions WHERE id = $1 AND user_id = $2',
+      [sessionId, userId],
+    );
+  }
+
+  async findByIdAndUserOrFail(
+    sessionId: string,
+    userId: string,
+  ): Promise<SessionRow> {
+    const row = await this.findByIdAndUser(sessionId, userId);
+    if (!row) throw new NotFoundException('Interview session not found');
+    return row;
+  }
+
+  /** Locks a session while an answer submission is committed with its relay row. */
+  async lockForAnswerSubmission(
+    client: PoolClient,
+    sessionId: string,
+    userId: string,
+  ): Promise<SessionRow | null> {
+    return this.queryOneWith<SessionRow>(
+      client,
+      `SELECT * FROM interview_sessions
+       WHERE id = $1 AND user_id = $2
+       FOR UPDATE`,
+      [sessionId, userId],
+    );
+  }
+
+  async updateStatus(
+    sessionId: string,
+    status: string,
+    extra?: Record<string, unknown>,
+  ): Promise<SessionRow> {
+    const sets = ['status = $2'];
+    const values: unknown[] = [sessionId, status];
+    let idx = 3;
+    if (extra) {
+      for (const [col, val] of Object.entries(extra)) {
+        sets.push(`${col} = $${idx}`);
+        values.push(val);
+        idx++;
+      }
+    }
+    const result = await this.query<SessionRow>(
+      `UPDATE interview_sessions SET ${sets.join(', ')} WHERE id = $1 RETURNING *`,
+      values,
+    );
+    return result.rows[0];
+  }
+
+  /** Atomically reserve the workflow-start transition. */
+  async beginInterviewStart(
+    sessionId: string,
+    userId: string,
+  ): Promise<SessionRow | null> {
+    const result = await this.query<SessionRow>(
+      `UPDATE interview_sessions
+       SET status = 'starting'
+       WHERE id = $1
+         AND user_id = $2
+         AND status IN ('created', 'system_failed')
+       RETURNING *`,
+      [sessionId, userId],
+    );
+    return result.rows[0] ?? null;
+  }
+
+  /**
+   * Mark the interview live only after Temporal has acknowledged a workflow.
+   * A repeated confirmer is harmless and never moves another state backwards.
+   */
+  async confirmInterviewStarted(
+    sessionId: string,
+    userId: string,
+  ): Promise<SessionRow | null> {
+    const result = await this.query<SessionRow>(
+      `UPDATE interview_sessions
+       SET status = 'interviewing',
+           started_at = COALESCE(started_at, NOW()),
+           completed_at = NULL,
+           last_interrupt_reason = NULL
+       WHERE id = $1
+         AND user_id = $2
+         AND status = 'starting'
+       RETURNING *`,
+      [sessionId, userId],
+    );
+    return result.rows[0] ?? null;
+  }
+
+  async findStartingForWorkflowRecovery(limit: number): Promise<SessionRow[]> {
+    const result = await this.query<SessionRow>(
+      `SELECT * FROM interview_sessions
+       WHERE status = 'starting'
+       ORDER BY created_at ASC
+       LIMIT $1`,
+      [limit],
+    );
+    return result.rows;
+  }
+
+  async markAwaitingMedia(sessionId: string): Promise<void> {
+    await this.query(
+      `UPDATE interview_sessions
+       SET status = 'awaiting_media'
+       WHERE id = $1
+         AND status NOT IN ('system_failed','forfeited','completed','evaluating','evaluation_failed','media_failed')`,
+      [sessionId],
+    );
+  }
+
+  async complete(
+    sessionId: string,
+    durationSeconds: number,
+    summary: unknown,
+    coverageJson?: unknown,
+    client?: PoolClient,
+  ): Promise<void> {
+    const sql = `
+      UPDATE interview_sessions SET
+        status = 'completed',
+        completed_at = NOW(),
+        duration_seconds = $2,
+        summary = $3,
+        coverage_json = COALESCE($5::jsonb, coverage_json)
+      WHERE id = $4`;
+    const values = [
+      sessionId,
+      durationSeconds,
+      JSON.stringify(summary),
+      sessionId,
+      coverageJson ? JSON.stringify(coverageJson) : null,
+    ];
+    // Fix: positional params
+    const fixedSql = `
+      UPDATE interview_sessions SET
+        status = 'completed',
+        completed_at = NOW(),
+        duration_seconds = $2,
+        summary = $3,
+        coverage_json = COALESCE($4::jsonb, coverage_json)
+      WHERE id = $1`;
+    const fixedValues = [
+      sessionId,
+      durationSeconds,
+      JSON.stringify(summary),
+      coverageJson ? JSON.stringify(coverageJson) : null,
+    ];
+    if (client) {
+      await this.queryWith(client, fixedSql, fixedValues);
+    } else {
+      await this.query(fixedSql, fixedValues);
+    }
+  }
+
+  async completeWithEvaluation(
+    client: PoolClient,
+    input: {
+      sessionId: string;
+      overallScore: number;
+      durationSeconds: number;
+      summary: unknown;
+      coverageJson: string | null;
+    },
+  ): Promise<void> {
+    await this.queryWith(
+      client,
+      `UPDATE interview_sessions
+       SET status = 'completed', completed_at = NOW(), overall_score = $1,
+           duration_seconds = $2, summary = $3,
+           coverage_json = COALESCE($5::jsonb, coverage_json)
+       WHERE id = $4`,
+      [
+        input.overallScore,
+        input.durationSeconds,
+        JSON.stringify(input.summary),
+        input.sessionId,
+        input.coverageJson,
+      ],
+    );
+  }
+
+  async markSystemFailed(
+    sessionId: string,
+    reason: string | null,
+  ): Promise<{ userId: string; updated: boolean } | null> {
+    const updated = await this.query<{ user_id: string }>(
+      `UPDATE interview_sessions
+       SET status = 'system_failed',
+           completed_at = COALESCE(completed_at, NOW()),
+           last_interrupt_reason = COALESCE($2, last_interrupt_reason)
+       WHERE id = $1
+         AND status NOT IN (
+           'completed', 'forfeited', 'system_failed',
+           'awaiting_media', 'evaluating', 'evaluation_failed'
+         )
+       RETURNING user_id`,
+      [sessionId, reason],
+    );
+    if (updated.rowCount) return { userId: updated.rows[0].user_id, updated: true };
+
+    const existing = await this.queryOne<{ user_id: string; status: string }>(
+      'SELECT user_id, status FROM interview_sessions WHERE id = $1',
+      [sessionId],
+    );
+    if (!existing) return null;
+    return { userId: existing.user_id, updated: existing.status === 'system_failed' };
+  }
+
+  /** Count sessions for a user (for pagination). */
+  async countByUser(userId: string): Promise<number> {
+    const row = await this.queryOne<{ total: string }>(
+      'SELECT COUNT(*) AS total FROM interview_sessions WHERE user_id = $1',
+      [userId],
+    );
+    return parseInt(row?.total ?? '0', 10);
+  }
+
+  /** Paginated session list for a user. */
+  async findByUser(
+    userId: string,
+    limit: number,
+    offset: number,
+  ): Promise<SessionRow[]> {
+    const result = await this.query<SessionRow>(
+      `SELECT id, job_description_id, cv_document_id, status,
+              started_at, completed_at, duration_seconds, overall_score, created_at
+       FROM interview_sessions
+       WHERE user_id = $1
+       ORDER BY created_at DESC
+       LIMIT $2 OFFSET $3`,
+      [userId, limit, offset],
+    );
+    return result.rows;
+  }
+
+  /** Detailed session (with access check: owner OR org member via campaign). */
+  async findDetailWithAccess(
+    sessionId: string,
+    userId: string,
+  ): Promise<SessionRow | null> {
+    return this.queryOne<SessionRow>(
+      `SELECT s.*
+       FROM interview_sessions s
+       WHERE s.id = $1
+         AND (
+           s.user_id = $2
+           OR EXISTS (
+             SELECT 1 FROM campaigns c
+             JOIN organization_members om ON om.org_id = c.organization_id
+             WHERE c.id = s.campaign_id AND om.user_id = $2
+           )
+         )`,
+      [sessionId, userId],
+    );
+  }
+
+  /** Check if a session exists (any user). */
+  async exists(sessionId: string): Promise<boolean> {
+    const row = await this.queryOne<{ n: string }>(
+      'SELECT 1 AS n FROM interview_sessions WHERE id = $1',
+      [sessionId],
+    );
+    return !!row;
+  }
+}

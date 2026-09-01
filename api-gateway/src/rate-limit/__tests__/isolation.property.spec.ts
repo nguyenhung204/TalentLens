@@ -2,7 +2,7 @@ import * as fc from 'fast-check';
 import { Test, TestingModule } from '@nestjs/testing';
 import { RateLimitService } from '../rate-limit.service';
 import { REDIS_CLIENT } from '../../common/redis/redis.provider';
-import { PG_POOL } from '../pg.provider';
+import { DatabaseService } from '../../database';
 import { RateLimitConfig } from '../interfaces';
 
 /**
@@ -94,7 +94,7 @@ describe('Property 16: Rate Limit Isolation', () => {
                   if (entries.length > 0) {
                     results.push([
                       null,
-                      [entries[0]![0], String(entries[0]![1])],
+                      [entries[0][0], String(entries[0][1])],
                     ]);
                   } else {
                     results.push([null, []]);
@@ -185,7 +185,7 @@ describe('Property 16: Rate Limit Isolation', () => {
       providers: [
         RateLimitService,
         { provide: REDIS_CLIENT, useValue: mockRedis },
-        { provide: PG_POOL, useValue: mockPool },
+        { provide: DatabaseService, useValue: mockPool },
       ],
     }).compile();
 
@@ -412,8 +412,8 @@ describe('Property 16: Rate Limit Isolation', () => {
           // For any two different user+endpoint pairs, their keys should differ
           for (let i = 0; i < keys.length; i++) {
             for (let j = i + 1; j < keys.length; j++) {
-              const [userI, endpointI] = userEndpointPairs[i]!;
-              const [userJ, endpointJ] = userEndpointPairs[j]!;
+              const [userI, endpointI] = userEndpointPairs[i];
+              const [userJ, endpointJ] = userEndpointPairs[j];
 
               // If user or endpoint differs, keys must differ
               if (userI !== userJ || endpointI !== endpointJ) {

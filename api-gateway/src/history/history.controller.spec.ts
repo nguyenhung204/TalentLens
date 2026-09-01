@@ -9,7 +9,11 @@ describe('HistoryController', () => {
     getSessionDetail: jest.Mock;
   };
 
-  const mockUser = { sub: 'user-123', email: 'test@test.com', roles: ['candidate'] };
+  const mockUser = {
+    sub: 'user-123',
+    email: 'test@test.com',
+    roles: ['candidate'],
+  };
 
   beforeEach(() => {
     mockHistoryService = {
@@ -31,7 +35,7 @@ describe('HistoryController', () => {
 
       mockHistoryService.getHistory.mockResolvedValue(paginatedResult);
 
-      const result = await controller.getHistory(mockUser as any, {
+      const result = await controller.getHistory(mockUser, {
         page: 1,
         pageSize: 10,
       });
@@ -55,7 +59,7 @@ describe('HistoryController', () => {
 
       mockHistoryService.getHistory.mockResolvedValue(paginatedResult);
 
-      await controller.getHistory(mockUser as any, { page: 1, pageSize: 10 });
+      await controller.getHistory(mockUser, { page: 1, pageSize: 10 });
 
       expect(mockHistoryService.getHistory).toHaveBeenCalledWith(
         'user-123',
@@ -73,7 +77,7 @@ describe('HistoryController', () => {
         totalPages: 0,
       });
 
-      await controller.getHistory(mockUser as any, { page: 3, pageSize: 25 });
+      await controller.getHistory(mockUser, { page: 3, pageSize: 25 });
 
       expect(mockHistoryService.getHistory).toHaveBeenCalledWith(
         'user-123',
@@ -89,17 +93,12 @@ describe('HistoryController', () => {
         id: 'session-1',
         user_id: 'user-123',
         status: 'completed',
-        questions: [
-          { id: 'qa-1', question_text: 'Question 1', score: 8.0 },
-        ],
+        questions: [{ id: 'qa-1', question_text: 'Question 1', score: 8.0 }],
       };
 
       mockHistoryService.getSessionDetail.mockResolvedValue(sessionDetail);
 
-      const result = await controller.getSessionDetail(
-        mockUser as any,
-        'session-1',
-      );
+      const result = await controller.getSessionDetail(mockUser, 'session-1');
 
       expect(result).toEqual(sessionDetail);
       expect(mockHistoryService.getSessionDetail).toHaveBeenCalledWith(

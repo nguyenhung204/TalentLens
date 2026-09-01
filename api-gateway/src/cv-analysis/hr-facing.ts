@@ -8,7 +8,9 @@ import type {
 
 /** Ensure hr_briefing exists, then return the HR-facing client payload. */
 export function toHrFacingAnalysis(data: CvAnalysisResult): CvAnalysisResult {
-  const hr_briefing = normalizeBriefing(data.hr_briefing ?? deriveHrBriefing(data));
+  const hr_briefing = normalizeBriefing(
+    data.hr_briefing ?? deriveHrBriefing(data),
+  );
   return {
     user_id: data.user_id,
     file_id: data.file_id,
@@ -51,8 +53,7 @@ function deriveHrBriefing(data: CvAnalysisResult): HrBriefing {
   const jd_gaps: HrJdGap[] = [
     ...(data.job_match_report?.missing_requirements ?? []).map((r) => ({
       requirement: r.requirement,
-      importance:
-        r.requirement_type === 'skill' ? 'critical' : 'recommended',
+      importance: r.requirement_type === 'skill' ? 'critical' : 'recommended',
       evidence_sought: r.evidence_sought,
     })),
     ...(data.missing_skills_analysis?.missing_skills ?? []).map((s) => ({
@@ -76,7 +77,9 @@ function deriveHrBriefing(data: CvAnalysisResult): HrBriefing {
   }));
 
   const fit_score = data.job_match_report?.overall_job_match_score ?? null;
-  const criticalGaps = jd_gaps.filter((g) => g.importance === 'critical').length;
+  const criticalGaps = jd_gaps.filter(
+    (g) => g.importance === 'critical',
+  ).length;
 
   let hire_recommendation = 'interview';
   let recommendation_rationale =

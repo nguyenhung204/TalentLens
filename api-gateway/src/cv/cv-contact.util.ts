@@ -41,7 +41,9 @@ export function extractContactFromStructured(data: Record<string, unknown>) {
   return { email, phone, fullName };
 }
 
-export function extractSkillsFromStructured(data: Record<string, unknown>): string[] {
+export function extractSkillsFromStructured(
+  data: Record<string, unknown>,
+): string[] {
   const skills = data.skills;
   if (Array.isArray(skills)) {
     return skills.map((s) => String(s)).slice(0, 20);

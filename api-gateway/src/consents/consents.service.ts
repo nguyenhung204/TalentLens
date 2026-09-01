@@ -1,11 +1,9 @@
 import {
-  Inject,
   Injectable,
   NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
-import { Pool } from 'pg';
-import { PG_POOL } from '../interviews/pg.provider';
+import { DatabaseService } from '../database';
 import { CreateConsentDto } from './dto';
 
 /**
@@ -25,7 +23,7 @@ export interface SessionConsentRow {
 
 @Injectable()
 export class ConsentsService {
-  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+  constructor(private readonly db: DatabaseService) {}
 
   async create(
     userId: string,
@@ -36,9 +34,8 @@ export class ConsentsService {
         'Mic, camera, screen recording, and AI processing consent are all required',
       );
     }
-    const result = await this.pool.query<SessionConsentRow>(
-      `INSERT INTO consents
-       (session_id, user_id, mic, camera, screen, llm_processing, retention_days)
+    const result = await this.db.query<SessionConsentRow>(
+      `INSERT INTO consents (session_id, user_id, mic, camera, screen, llm_processing, retention_days)
        SELECT s.id, $1, $3, $4, $5, $6, $7
        FROM interview_sessions s WHERE s.id = $2 AND s.user_id = $1
        ON CONFLICT (session_id, user_id) DO UPDATE SET
@@ -73,7 +70,7 @@ export class ConsentsService {
     userId: string,
     sessionId: string,
   ): Promise<SessionConsentRow | null> {
-    const result = await this.pool.query<SessionConsentRow>(
+    const result = await this.db.query<SessionConsentRow>(
       `SELECT c.session_id, c.user_id, c.mic, c.camera, c.screen,
               c.llm_processing, c.retention_days, c.accepted_at
        FROM interview_sessions s

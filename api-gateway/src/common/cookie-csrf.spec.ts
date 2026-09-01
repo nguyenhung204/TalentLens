@@ -34,9 +34,7 @@ describe('assertTrustedCookieOrigin', () => {
     process.env.COOKIE_SAMESITE = 'none';
     process.env.CORS_ORIGINS = 'https://app.example';
     expect(() =>
-      assertTrustedCookieOrigin(
-        makeReq({ origin: 'https://app.example' }),
-      ),
+      assertTrustedCookieOrigin(makeReq({ origin: 'https://app.example' })),
     ).not.toThrow();
   });
 
@@ -44,9 +42,7 @@ describe('assertTrustedCookieOrigin', () => {
     process.env.COOKIE_SAMESITE = 'none';
     process.env.CORS_ORIGINS = 'https://app.example';
     expect(() =>
-      assertTrustedCookieOrigin(
-        makeReq({ origin: 'https://evil.example' }),
-      ),
+      assertTrustedCookieOrigin(makeReq({ origin: 'https://evil.example' })),
     ).toThrow(ForbiddenException);
   });
 

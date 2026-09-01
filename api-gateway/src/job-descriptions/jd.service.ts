@@ -1,14 +1,17 @@
-import { Injectable, Inject, NotFoundException } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { OutboxService } from '../outbox/outbox.service';
 import { CreateJobDescriptionDto } from './dto/create-jd.dto';
 import { JobDescription } from './interfaces/job-description.interface';
-import { JD_PG_POOL } from './pg.provider';
+import {
+  JobDescriptionRepository,
+  TransactionManager,
+} from '../database';
 
 @Injectable()
 export class JDService {
   constructor(
-    @Inject(JD_PG_POOL) private readonly pool: Pool,
+    private readonly jobDescriptions: JobDescriptionRepository,
+    private readonly tx: TransactionManager,
     private readonly outboxService: OutboxService,
   ) {}
 
@@ -20,18 +23,15 @@ export class JDService {
     userId: string,
     dto: CreateJobDescriptionDto,
   ): Promise<JobDescription> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-
-      const result = await client.query(
-        `INSERT INTO job_descriptions (user_id, title, description_text)
-         VALUES ($1, $2, $3)
-         RETURNING *`,
-        [userId, dto.title, dto.description_text],
+    return this.tx.execute(async (client) => {
+      const jd = await this.jobDescriptions.create(
+        {
+          userId,
+          title: dto.title,
+          descriptionText: dto.description_text,
+        },
+        client,
       );
-
-      const jd = result.rows[0] as JobDescription;
 
       // Write domain event to outbox in the same transaction
       await this.outboxService.publishEvent(client, {
@@ -48,42 +48,26 @@ export class JDService {
         },
       });
 
-      await client.query('COMMIT');
-      return jd;
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+      return jd as JobDescription;
+    });
   }
 
   /**
    * Retrieve a job description by ID.
    */
   async getJobDescription(id: string): Promise<JobDescription> {
-    const result = await this.pool.query(
-      'SELECT * FROM job_descriptions WHERE id = $1',
-      [id],
-    );
-
-    if (result.rows.length === 0) {
+    const jd = await this.jobDescriptions.findById(id);
+    if (!jd) {
       throw new NotFoundException('Job description not found');
     }
-
-    return result.rows[0] as JobDescription;
+    return jd as JobDescription;
   }
 
   /**
    * List all job descriptions for a user.
    */
   async listJobDescriptions(userId: string): Promise<JobDescription[]> {
-    const result = await this.pool.query(
-      'SELECT * FROM job_descriptions WHERE user_id = $1 ORDER BY created_at DESC',
-      [userId],
-    );
-
-    return result.rows as JobDescription[];
+    return (await this.jobDescriptions.findByUser(userId)) as JobDescription[];
   }
 
   /**
@@ -94,11 +78,6 @@ export class JDService {
     jdId: string,
     competencies: Record<string, unknown>,
   ): Promise<void> {
-    await this.pool.query(
-      `UPDATE job_descriptions
-       SET competencies = $1, analysis_status = 'completed'
-       WHERE id = $2`,
-      [JSON.stringify(competencies), jdId],
-    );
+    await this.jobDescriptions.markAnalyzed(jdId, competencies);
   }
 }

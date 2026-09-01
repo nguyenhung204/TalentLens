@@ -14,8 +14,8 @@ export function flattenCompetencies(competencies: unknown): string[] {
 
   const pushObject = (obj: Record<string, unknown>) => {
     for (const key of ['name', 'skill', 'title', 'label']) {
-      if (typeof obj[key] === 'string' && (obj[key] as string).trim()) {
-        out.push((obj[key] as string).trim());
+      if (typeof obj[key] === 'string' && obj[key].trim()) {
+        out.push(obj[key].trim());
         return;
       }
     }

@@ -44,7 +44,12 @@ export class CvController {
     @CurrentUser() user: JwtPayload,
     @Body() dto: ConfirmCvUploadDto,
   ): Promise<CvDocument> {
-    return this.cvService.confirmUpload(user.sub, dto.file_id, dto.file_size, dto.original_filename);
+    return this.cvService.confirmUpload(
+      user.sub,
+      dto.file_id,
+      dto.file_size,
+      dto.original_filename,
+    );
   }
 
   /**

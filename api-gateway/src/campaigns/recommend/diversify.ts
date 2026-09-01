@@ -4,11 +4,7 @@ import {
   resolveRequiredFloors,
 } from './facet-mix';
 import { HR_GROUP_TAG_PREFIX, isDevopsHeavyRole } from './map-hr-groups';
-import type {
-  DifficultyLevel,
-  InterviewFacet,
-  ScoredQuestion,
-} from './types';
+import type { DifficultyLevel, InterviewFacet, ScoredQuestion } from './types';
 
 const MAX_PER_TECH_TAG = 3;
 const MAX_PER_CATEGORY = 2;
@@ -18,6 +14,11 @@ const HARD_MAX_PER_CATEGORY = 4;
 const GIT_HARD_CAP_NON_DEVOPS = 3;
 /** Soft cap for devops hr-group share when role is not DevOps-primary. */
 const DEVOPS_SHARE_NON_PRIMARY = 0.2;
+
+interface SelectionState {
+  selectedIds: Set<string>;
+  devopsCount: number;
+}
 
 function primaryTechTag(q: ScoredQuestion): string | null {
   const tags = Array.isArray(q.tags) ? q.tags : [];
@@ -58,13 +59,13 @@ function hasDevopsGroup(q: ScoredQuestion): boolean {
 
 function canTake(
   q: ScoredQuestion,
-  selected: ScoredQuestion[],
+  selection: SelectionState,
   tagCounts: Map<string, number>,
   catCounts: Map<string, number>,
   relaxCategory: boolean,
   opts: { devopsPrimary: boolean; limit: number },
 ): boolean {
-  if (selected.some((s) => s.id === q.id)) return false;
+  if (selection.selectedIds.has(q.id)) return false;
 
   const tag = primaryTechTag(q);
   if (tag && (tagCounts.get(tag) ?? 0) >= MAX_PER_TECH_TAG) return false;
@@ -75,15 +76,18 @@ function canTake(
     const softMax = relaxCategory ? HARD_MAX_PER_CATEGORY : MAX_PER_CATEGORY;
     if (count >= softMax) return false;
 
-    if (!opts.devopsPrimary && isGitCategory(cat) && count >= GIT_HARD_CAP_NON_DEVOPS) {
+    if (
+      !opts.devopsPrimary &&
+      isGitCategory(cat) &&
+      count >= GIT_HARD_CAP_NON_DEVOPS
+    ) {
       return false;
     }
   }
 
   if (!opts.devopsPrimary && hasDevopsGroup(q)) {
-    const devopsCount = selected.filter(hasDevopsGroup).length;
     const cap = Math.max(2, Math.ceil(opts.limit * DEVOPS_SHARE_NON_PRIMARY));
-    if (devopsCount >= cap) return false;
+    if (selection.devopsCount >= cap) return false;
   }
 
   return true;
@@ -92,10 +96,15 @@ function canTake(
 function take(
   q: ScoredQuestion,
   selected: ScoredQuestion[],
+  selection: SelectionState,
   tagCounts: Map<string, number>,
   catCounts: Map<string, number>,
 ): void {
   selected.push(q);
+  selection.selectedIds.add(q.id);
+  if (hasDevopsGroup(q)) {
+    selection.devopsCount += 1;
+  }
   const tag = primaryTechTag(q);
   if (tag) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
   const cat = categoryKey(q);
@@ -124,6 +133,10 @@ export function diversifyQuestions(
 
   const pool = [...scored].sort(byScoreDesc);
   const selected: ScoredQuestion[] = [];
+  const selection: SelectionState = {
+    selectedIds: new Set<string>(),
+    devopsCount: 0,
+  };
   const tagCounts = new Map<string, number>();
   const catCounts = new Map<string, number>();
   const facetCounts: Partial<Record<InterviewFacet, number>> = {};
@@ -139,10 +152,12 @@ export function diversifyQuestions(
     for (const q of pool) {
       if (selected.length >= limit) break;
       if (q.interview_facet !== facet) continue;
-      if (!canTake(q, selected, tagCounts, catCounts, relaxCategory, takeOpts)) {
+      if (
+        !canTake(q, selection, tagCounts, catCounts, relaxCategory, takeOpts)
+      ) {
         continue;
       }
-      take(q, selected, tagCounts, catCounts);
+      take(q, selected, selection, tagCounts, catCounts);
       facetCounts[facet] = countFacet(facet) + 1;
       if (countFacet(facet) >= need) break;
     }
@@ -165,7 +180,9 @@ export function diversifyQuestions(
   const fillRest = (relaxCategory: boolean) => {
     for (const q of pool) {
       if (selected.length >= limit) break;
-      if (!canTake(q, selected, tagCounts, catCounts, relaxCategory, takeOpts)) {
+      if (
+        !canTake(q, selection, tagCounts, catCounts, relaxCategory, takeOpts)
+      ) {
         continue;
       }
       const softCap = facetMix[q.interview_facet] ?? limit;
@@ -175,7 +192,7 @@ export function diversifyQuestions(
       ) {
         continue;
       }
-      take(q, selected, tagCounts, catCounts);
+      take(q, selected, selection, tagCounts, catCounts);
       facetCounts[q.interview_facet] = countFacet(q.interview_facet) + 1;
     }
   };

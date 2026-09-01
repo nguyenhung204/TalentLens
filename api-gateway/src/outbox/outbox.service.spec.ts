@@ -74,7 +74,9 @@ describe('OutboxService', () => {
     });
 
     it('should propagate database errors', async () => {
-      (mockClient.query as jest.Mock).mockRejectedValue(new Error('connection lost'));
+      (mockClient.query as jest.Mock).mockRejectedValue(
+        new Error('connection lost'),
+      );
 
       await expect(
         service.publishEvent(mockClient, {

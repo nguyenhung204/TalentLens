@@ -12,8 +12,14 @@ export class JwtService {
   private readonly algorithm = 'RS256';
 
   constructor(private readonly configService: ConfigService) {
-    const privateKeyPath = this.configService.get<string>('JWT_PRIVATE_KEY_PATH', '');
-    const publicKeyPath = this.configService.get<string>('JWT_PUBLIC_KEY_PATH', '');
+    const privateKeyPath = this.configService.get<string>(
+      'JWT_PRIVATE_KEY_PATH',
+      '',
+    );
+    const publicKeyPath = this.configService.get<string>(
+      'JWT_PUBLIC_KEY_PATH',
+      '',
+    );
     const privateKeyEnv = this.configService.get<string>('JWT_PRIVATE_KEY', '');
     const publicKeyEnv = this.configService.get<string>('JWT_PUBLIC_KEY', '');
 

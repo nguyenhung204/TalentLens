@@ -5,7 +5,6 @@ import {
   minioClientProvider,
   minioPresignClientProvider,
 } from '../files/minio.provider';
-import { pgPoolProvider } from '../interviews/pg.provider';
 import { ReportController } from './report.controller';
 import { ReportService } from './report.service';
 
@@ -13,7 +12,6 @@ import { ReportService } from './report.service';
   imports: [ConfigModule],
   controllers: [ReportController],
   providers: [
-    pgPoolProvider,
     minioClientProvider,
     minioPresignClientProvider,
     ReportService,

@@ -1,18 +1,13 @@
-import {
-  Injectable,
-  NotFoundException,
-  Inject,
-} from '@nestjs/common';
-import { Pool } from 'pg';
+import { Injectable, NotFoundException, Inject } from '@nestjs/common';
 import { Client as MinioClient } from 'minio';
 import { randomUUID } from 'crypto';
-import { PG_POOL } from './pg.provider';
 import { MINIO_CLIENT, MINIO_PRESIGN_CLIENT } from './minio.provider';
 import {
   FileMetadata,
   PresignedUrlResponse,
   DownloadUrlResponse,
 } from './interfaces';
+import { DatabaseService } from '../database';
 
 const BUCKET_NAME = 'interview-platform';
 const PRESIGNED_URL_EXPIRY_SECONDS = 900; // 15 minutes
@@ -20,7 +15,7 @@ const PRESIGNED_URL_EXPIRY_SECONDS = 900; // 15 minutes
 @Injectable()
 export class FileService {
   constructor(
-    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly db: DatabaseService,
     @Inject(MINIO_CLIENT) private readonly minioClient: MinioClient,
     @Inject(MINIO_PRESIGN_CLIENT)
     private readonly presignClient: MinioClient,
@@ -164,7 +159,7 @@ export class FileService {
     userId: string,
     fileId: string,
   ): Promise<DownloadUrlResponse> {
-    const result = await this.pool.query(
+    const result = await this.db.query(
       'SELECT * FROM cv_documents WHERE id = $1 AND user_id = $2',
       [fileId, userId],
     );
@@ -234,7 +229,7 @@ export class FileService {
   ): Promise<FileMetadata> {
     const minioPath = this.generateFullPath(userId, fileId);
 
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `INSERT INTO cv_documents (id, user_id, minio_path, file_size, upload_timestamp)
        VALUES ($1, $2, $3, $4, NOW())
        RETURNING *`,
@@ -262,7 +257,7 @@ export class FileService {
     );
     const minioPath = `s3://${BUCKET_NAME}/${objectName}`;
 
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `INSERT INTO cv_documents (
          id, user_id, organization_id, candidate_id, minio_path,
          original_filename, file_size, upload_timestamp
@@ -304,11 +299,8 @@ export class FileService {
   /**
    * Retrieve file metadata by file ID and user ID.
    */
-  async getFileMetadata(
-    userId: string,
-    fileId: string,
-  ): Promise<FileMetadata> {
-    const result = await this.pool.query(
+  async getFileMetadata(userId: string, fileId: string): Promise<FileMetadata> {
+    const result = await this.db.query(
       'SELECT * FROM cv_documents WHERE id = $1 AND user_id = $2',
       [fileId, userId],
     );

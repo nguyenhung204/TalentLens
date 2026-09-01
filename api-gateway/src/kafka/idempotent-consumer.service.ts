@@ -1,8 +1,8 @@
-import { Injectable, Inject, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Pool } from 'pg';
+import { DatabaseService } from '../database';
 
-export const KAFKA_PG_POOL = 'PG_POOL_KAFKA';
+export const KAFKA_PG_POOL = 'PG_POOL_KAFKA'; // token kept for backward compat in specs
 
 /**
  * Service providing idempotent message processing for Kafka consumers.
@@ -20,7 +20,7 @@ export class IdempotentConsumerService implements OnModuleDestroy {
   private readonly ttlHours: number;
 
   constructor(
-    @Inject(KAFKA_PG_POOL) private readonly pool: Pool,
+    private readonly db: DatabaseService,
     private readonly configService: ConfigService,
   ) {
     this.ttlHours = parseInt(
@@ -52,7 +52,7 @@ export class IdempotentConsumerService implements OnModuleDestroy {
       return false; // No event_id means we can't deduplicate, proceed with processing
     }
 
-    const result = await this.pool.query(
+    const result = await this.db.query(
       'SELECT 1 FROM processed_events WHERE event_id = $1',
       [eventId],
     );
@@ -69,7 +69,7 @@ export class IdempotentConsumerService implements OnModuleDestroy {
       return;
     }
 
-    await this.pool.query(
+    await this.db.query(
       `INSERT INTO processed_events (event_id, topic, processed_at)
        VALUES ($1, $2, NOW())
        ON CONFLICT (event_id) DO NOTHING`,
@@ -82,16 +82,14 @@ export class IdempotentConsumerService implements OnModuleDestroy {
    */
   private async cleanupOldEvents(): Promise<void> {
     try {
-      const result = await this.pool.query(
+      const result = await this.db.query(
         `DELETE FROM processed_events
          WHERE processed_at < NOW() - INTERVAL '1 hour' * $1`,
         [this.ttlHours],
       );
 
       if (result.rowCount && result.rowCount > 0) {
-        this.logger.debug(
-          `Cleaned up ${result.rowCount} old processed events`,
-        );
+        this.logger.debug(`Cleaned up ${result.rowCount} old processed events`);
       }
     } catch (error) {
       this.logger.error(

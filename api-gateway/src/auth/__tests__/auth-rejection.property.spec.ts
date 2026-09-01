@@ -53,10 +53,17 @@ describe('Property 2: Invalid Authentication Always Produces Rejection', () => {
     // 1 part
     base64UrlStringArb,
     // 2 parts
-    fc.tuple(base64UrlStringArb, base64UrlStringArb).map(([a, b]) => `${a}.${b}`),
+    fc
+      .tuple(base64UrlStringArb, base64UrlStringArb)
+      .map(([a, b]) => `${a}.${b}`),
     // 4 parts
     fc
-      .tuple(base64UrlStringArb, base64UrlStringArb, base64UrlStringArb, base64UrlStringArb)
+      .tuple(
+        base64UrlStringArb,
+        base64UrlStringArb,
+        base64UrlStringArb,
+        base64UrlStringArb,
+      )
       .map(([a, b, c, d]) => `${a}.${b}.${c}.${d}`),
     // 5+ parts
     fc

@@ -5,7 +5,6 @@ import {
   minioClientProvider,
   minioPresignClientProvider,
 } from '../files/minio.provider';
-import { pgPoolProvider } from '../interviews/pg.provider';
 import { MediaController } from './media.controller';
 import { MediaService } from './media.service';
 
@@ -13,7 +12,6 @@ import { MediaService } from './media.service';
   imports: [ConfigModule],
   controllers: [MediaController],
   providers: [
-    pgPoolProvider,
     minioClientProvider,
     minioPresignClientProvider,
     MediaService,

@@ -1,9 +1,8 @@
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Client as MinioClient } from 'minio';
-import { Pool } from 'pg';
+import { DatabaseService } from '../database';
 import { MINIO_CLIENT } from '../files/minio.provider';
-import { PG_POOL } from '../interviews/pg.provider';
 
 const BUCKET = 'interview-platform';
 
@@ -17,7 +16,7 @@ export class RetentionService implements OnModuleInit {
   private timer?: NodeJS.Timeout;
 
   constructor(
-    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly db: DatabaseService,
     @Inject(MINIO_CLIENT) private readonly minio: MinioClient,
     private readonly config: ConfigService,
   ) {}
@@ -42,7 +41,7 @@ export class RetentionService implements OnModuleInit {
       this.config.get<string>('MEDIA_RETENTION_DAYS') ?? '90',
       10,
     );
-    const result = await this.pool.query(
+    const result = await this.db.query(
       `DELETE FROM interview_media
        WHERE created_at < NOW() - ($1 || ' days')::interval
        RETURNING minio_path`,

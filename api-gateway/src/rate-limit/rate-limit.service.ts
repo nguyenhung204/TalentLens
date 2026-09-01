@@ -1,9 +1,8 @@
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import Redis from 'ioredis';
-import { Pool } from 'pg';
 import { RateLimitConfig } from './interfaces/index.js';
 import { REDIS_CLIENT } from '../common/redis/redis.provider.js';
-import { PG_POOL } from './pg.provider.js';
+import { DatabaseService } from '../database';
 
 export interface RateLimitResult {
   allowed: boolean;
@@ -19,7 +18,7 @@ export class RateLimitService implements OnModuleInit {
 
   constructor(
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
-    @Inject(PG_POOL) private readonly pgPool: Pool,
+    private readonly db: DatabaseService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -32,7 +31,7 @@ export class RateLimitService implements OnModuleInit {
    */
   async loadConfigs(): Promise<void> {
     try {
-      const result = await this.pgPool.query<RateLimitConfig>(
+      const result = await this.db.query<RateLimitConfig>(
         'SELECT id, endpoint_pattern, max_requests, window_seconds FROM rate_limit_config',
       );
       this.configs = result.rows;
@@ -106,16 +105,16 @@ export class RateLimitService implements OnModuleInit {
       };
     }
 
-    const currentCount = results[1]![1] as number;
+    const currentCount = results[1][1] as number;
 
     if (currentCount >= config.max_requests) {
       // Rate limit exceeded - calculate Retry-After
-      const oldestEntries = results[2]![1] as string[];
+      const oldestEntries = results[2][1] as string[];
       let retryAfterSeconds = config.window_seconds;
 
       if (oldestEntries && oldestEntries.length >= 2) {
         // oldestEntries format with WITHSCORES: [member, score, member, score, ...]
-        const oldestTimestamp = parseFloat(oldestEntries[1]!);
+        const oldestTimestamp = parseFloat(oldestEntries[1]);
         const expiresAt = oldestTimestamp + config.window_seconds * 1000;
         retryAfterSeconds = Math.ceil((expiresAt - now) / 1000);
         if (retryAfterSeconds <= 0) {

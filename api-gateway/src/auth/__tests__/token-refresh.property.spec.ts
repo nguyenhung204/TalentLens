@@ -299,7 +299,23 @@ describe('Property 4: Token Refresh Validity', () => {
       mockQuery.mockReset();
 
       jwtService = new JwtService(configService);
-      authService = new AuthService(configService, jwtService, store);
+      authService = new AuthService(
+        configService,
+        jwtService,
+        store,
+        { query: mockQuery, getClient: jest.fn() } as any,
+        {
+          emailExists: jest.fn().mockResolvedValue(false),
+          findByEmail: jest.fn().mockResolvedValue(null),
+          findById: jest.fn().mockImplementation(async () => {
+            const result = await mockQuery();
+            return result?.rows?.[0] ?? null;
+          }),
+          createUser: jest.fn(),
+          createProfile: jest.fn(),
+          addRole: jest.fn(),
+        } as any,
+      );
     });
 
     it('valid, unredeemed refresh tokens produce usable access tokens', () => {

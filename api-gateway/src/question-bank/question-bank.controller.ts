@@ -14,10 +14,7 @@ import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { Role } from '../auth/roles/role.enum';
 import { Roles } from '../auth/roles/roles.decorator';
 import { RolesGuard } from '../auth/roles/roles.guard';
-import {
-  CreateQuestionBankItemDto,
-  UpdateQuestionBankItemDto,
-} from './dto';
+import { CreateQuestionBankItemDto, UpdateQuestionBankItemDto } from './dto';
 import { QuestionBankService } from './question-bank.service';
 
 @Controller('question-bank')

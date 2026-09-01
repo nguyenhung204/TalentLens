@@ -1,12 +1,13 @@
 import { ConfigService } from '@nestjs/config';
 import { OutboxRelayWorker } from './outbox-relay.worker';
-import { Pool, PoolClient } from 'pg';
+import { PoolClient } from 'pg';
 import { Producer } from 'kafkajs';
 import { OutboxEvent } from './interfaces';
+import { DatabaseService } from '../database';
 
 describe('OutboxRelayWorker', () => {
   let worker: OutboxRelayWorker;
-  let mockPool: jest.Mocked<Pool>;
+  let mockDb: jest.Mocked<Pick<DatabaseService, 'getClient'>>;
   let mockClient: jest.Mocked<PoolClient>;
   let mockProducer: jest.Mocked<Producer>;
   let mockConfigService: jest.Mocked<ConfigService>;
@@ -17,9 +18,9 @@ describe('OutboxRelayWorker', () => {
       release: jest.fn(),
     } as unknown as jest.Mocked<PoolClient>;
 
-    mockPool = {
-      connect: jest.fn().mockResolvedValue(mockClient),
-    } as unknown as jest.Mocked<Pool>;
+    mockDb = {
+      getClient: jest.fn().mockResolvedValue(mockClient),
+    };
 
     mockProducer = {
       send: jest.fn().mockResolvedValue(undefined),
@@ -33,7 +34,11 @@ describe('OutboxRelayWorker', () => {
       }),
     } as unknown as jest.Mocked<ConfigService>;
 
-    worker = new OutboxRelayWorker(mockPool, mockProducer, mockConfigService);
+    worker = new OutboxRelayWorker(
+      mockDb as unknown as DatabaseService,
+      mockProducer,
+      mockConfigService,
+    );
   });
 
   afterEach(() => {
@@ -166,6 +171,40 @@ describe('OutboxRelayWorker', () => {
       );
     });
 
+    it('should retain session.created after max retries for workflow recovery', async () => {
+      const event: OutboxEvent = {
+        id: 'event-session-created',
+        aggregate_type: 'session',
+        aggregate_id: 'sess-1',
+        event_type: 'session.created',
+        topic: 'session.created',
+        payload: { sessionId: 'sess-1' },
+        status: 'pending',
+        created_at: new Date('2024-01-01T00:00:00Z'),
+        processed_at: null,
+        retry_count: 4,
+        error_message: 'previous error',
+      };
+
+      mockProducer.send.mockRejectedValueOnce(new Error('Kafka still unavailable'));
+      mockClient.query
+        .mockResolvedValueOnce(undefined as never) // BEGIN
+        .mockResolvedValueOnce({ rows: [event] } as never) // SELECT
+        .mockResolvedValueOnce(undefined as never) // UPDATE retry count
+        .mockResolvedValueOnce(undefined as never); // COMMIT
+
+      await worker.poll();
+
+      expect(mockClient.query).toHaveBeenCalledWith(
+        expect.stringContaining('SET retry_count = $1, error_message = $2'),
+        [4, 'Kafka still unavailable', 'event-session-created'],
+      );
+      expect(mockClient.query).not.toHaveBeenCalledWith(
+        expect.stringContaining("SET status = 'failed'"),
+        expect.anything(),
+      );
+    });
+
     it('should process multiple events in a single batch', async () => {
       const events: OutboxEvent[] = [
         {
@@ -235,8 +274,8 @@ describe('OutboxRelayWorker', () => {
       // Second poll should exit immediately since first is in progress
       await worker.poll();
 
-      // Only one pool.connect should have happened
-      expect(mockPool.connect).toHaveBeenCalledTimes(1);
+      // Only one database-client acquisition should have happened.
+      expect(mockDb.getClient).toHaveBeenCalledTimes(1);
 
       // Finish the first poll
       resolveQuery!();

@@ -14,7 +14,17 @@ import {
   ValidationPipe,
   MessageEvent,
 } from '@nestjs/common';
-import { Observable, interval, switchMap, takeWhile, map, startWith, of, concat, EMPTY } from 'rxjs';
+import {
+  Observable,
+  interval,
+  switchMap,
+  takeWhile,
+  map,
+  startWith,
+  of,
+  concat,
+  EMPTY,
+} from 'rxjs';
 import { CvAnalysisService } from './cv-analysis.service';
 import { TriggerAnalysisDto, TriggerJdTextMatchDto } from './dto';
 import { CvAnalysisResult } from './interfaces';
@@ -101,7 +111,11 @@ export class CvAnalysisController {
         attempts++;
 
         try {
-          const { data: raw } = await this.cvAnalysisService.getAnalysis(userId, fileId, language);
+          const { data: raw } = await this.cvAnalysisService.getAnalysis(
+            userId,
+            fileId,
+            language,
+          );
           const data = toHrFacingAnalysis(raw);
 
           // Analysis is ready — stream sections progressively
@@ -109,7 +123,11 @@ export class CvAnalysisController {
 
           // Emit progress: analysis ready
           subscriber.next({
-            data: JSON.stringify({ status: 'analyzing', progress: 100, message: 'Analysis complete, streaming results...' }),
+            data: JSON.stringify({
+              status: 'analyzing',
+              progress: 100,
+              message: 'Analysis complete, streaming results...',
+            }),
             type: 'progress',
           });
 
@@ -128,7 +146,9 @@ export class CvAnalysisController {
             }
 
             const key = sectionOrder[sectionIndex];
-            const sectionData = (data as unknown as Record<string, unknown>)[key];
+            const sectionData = (data as unknown as Record<string, unknown>)[
+              key
+            ];
 
             if (sectionData !== null && sectionData !== undefined) {
               subscriber.next({
@@ -139,12 +159,13 @@ export class CvAnalysisController {
 
             sectionIndex++;
           }, 150); // 150ms between sections for smooth streaming effect
-
         } catch (error) {
           if (attempts >= maxAttempts) {
             clearInterval(poll);
             subscriber.next({
-              data: JSON.stringify({ error: 'Analysis timed out. Please try again.' }),
+              data: JSON.stringify({
+                error: 'Analysis timed out. Please try again.',
+              }),
               type: 'error',
             });
             subscriber.complete();
@@ -161,10 +182,17 @@ export class CvAnalysisController {
             'Scoring role fit...',
             'Finalizing recruiter briefing...',
           ];
-          const msgIndex = Math.min(Math.floor(attempts / 3), messages.length - 1);
+          const msgIndex = Math.min(
+            Math.floor(attempts / 3),
+            messages.length - 1,
+          );
 
           subscriber.next({
-            data: JSON.stringify({ status: 'analyzing', progress: progressPct, message: messages[msgIndex] }),
+            data: JSON.stringify({
+              status: 'analyzing',
+              progress: progressPct,
+              message: messages[msgIndex],
+            }),
             type: 'progress',
           });
         }
@@ -172,7 +200,11 @@ export class CvAnalysisController {
 
       // Emit initial progress
       subscriber.next({
-        data: JSON.stringify({ status: 'started', progress: 0, message: 'Starting analysis...' }),
+        data: JSON.stringify({
+          status: 'started',
+          progress: 0,
+          message: 'Starting analysis...',
+        }),
         type: 'progress',
       });
 
@@ -267,7 +299,10 @@ export class CvAnalysisController {
     @CurrentUser() user: JwtPayload,
     @Param('fileId') fileId: string,
   ): Promise<Record<string, unknown>> {
-    const result = await this.cvAnalysisService.getJdMatchResult(user.sub, fileId);
+    const result = await this.cvAnalysisService.getJdMatchResult(
+      user.sub,
+      fileId,
+    );
     if (!result) {
       return { message: 'No JD match result available yet.' };
     }

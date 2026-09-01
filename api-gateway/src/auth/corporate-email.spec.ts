@@ -16,7 +16,9 @@ describe('corporate-email', () => {
   });
 
   it('assertCorporateEmail rejects gmail', () => {
-    expect(() => assertCorporateEmail('hr@gmail.com')).toThrow(/company email/i);
+    expect(() => assertCorporateEmail('hr@gmail.com')).toThrow(
+      /company email/i,
+    );
   });
 
   it('slugifyOrganization produces safe slugs', () => {
