@@ -29,9 +29,9 @@ describe('Property 10: Audio Buffer Overflow Management', () => {
    * This produces minimal failing examples efficiently for large binary payloads
    * by reducing chunk count first, then chunk sizes.
    */
-  const audioChunkArb = fc.integer({ min: 1024, max: 1024 * 1024 }).map(
-    (size) => Buffer.alloc(size, 0xab),
-  );
+  const audioChunkArb = fc
+    .integer({ min: 1024, max: 1024 * 1024 })
+    .map((size) => Buffer.alloc(size, 0xab));
 
   /**
    * Custom Arbitrary for a sequence of audio chunks that are likely to trigger overflow.
@@ -48,22 +48,29 @@ describe('Property 10: Audio Buffer Overflow Management', () => {
    */
   const boundaryChunkArb = fc.oneof(
     // Small chunks (1KB - 10KB)
-    fc.integer({ min: 1024, max: 10 * 1024 }).map((size) => Buffer.alloc(size, 0xaa)),
+    fc
+      .integer({ min: 1024, max: 10 * 1024 })
+      .map((size) => Buffer.alloc(size, 0xaa)),
     // Medium chunks (100KB - 500KB)
-    fc.integer({ min: 100 * 1024, max: 500 * 1024 }).map((size) => Buffer.alloc(size, 0xbb)),
+    fc
+      .integer({ min: 100 * 1024, max: 500 * 1024 })
+      .map((size) => Buffer.alloc(size, 0xbb)),
     // Large chunks near 1MB
-    fc.integer({ min: 512 * 1024, max: 1024 * 1024 }).map((size) => Buffer.alloc(size, 0xcc)),
+    fc
+      .integer({ min: 512 * 1024, max: 1024 * 1024 })
+      .map((size) => Buffer.alloc(size, 0xcc)),
   );
 
   /**
    * Custom Arbitrary for chunk sequences that are guaranteed to exceed the buffer limit.
    * Generates enough chunks to ensure total exceeds 10MB.
    */
-  const overflowChunkSequenceArb = fc
-    .array(
-      fc.integer({ min: 512 * 1024, max: 1024 * 1024 }).map((size) => Buffer.alloc(size, 0xdd)),
-      { minLength: 11, maxLength: 30 },
-    );
+  const overflowChunkSequenceArb = fc.array(
+    fc
+      .integer({ min: 512 * 1024, max: 1024 * 1024 })
+      .map((size) => Buffer.alloc(size, 0xdd)),
+    { minLength: 11, maxLength: 30 },
+  );
 
   function createController(): {
     controller: AudioFlowController;
@@ -83,7 +90,12 @@ describe('Property 10: Audio Buffer Overflow Management', () => {
 
     const controller = new AudioFlowController('test-session', callbacks);
 
-    return { controller, forwardedChunks, dataLossNotifications, inactivityNotifications };
+    return {
+      controller,
+      forwardedChunks,
+      dataLossNotifications,
+      inactivityNotifications,
+    };
   }
 
   afterEach(() => {
@@ -123,7 +135,9 @@ describe('Property 10: Audio Buffer Overflow Management', () => {
             controller.handleChunk(chunk);
           }
 
-          expect(controller.getBufferSize()).toBeLessThanOrEqual(MAX_BUFFER_SIZE);
+          expect(controller.getBufferSize()).toBeLessThanOrEqual(
+            MAX_BUFFER_SIZE,
+          );
         },
       ),
       { numRuns: 200 },
@@ -148,7 +162,10 @@ describe('Property 10: Audio Buffer Overflow Management', () => {
           expect(dataLossNotifications.length).toBeGreaterThan(0);
 
           // Total dropped bytes + current buffer size should equal total bytes added
-          const totalDropped = dataLossNotifications.reduce((sum, n) => sum + n, 0);
+          const totalDropped = dataLossNotifications.reduce(
+            (sum, n) => sum + n,
+            0,
+          );
           expect(totalDropped + controller.getBufferSize()).toBe(totalAdded);
 
           // Each individual notification must report > 0 dropped bytes
@@ -165,7 +182,9 @@ describe('Property 10: Audio Buffer Overflow Management', () => {
     fc.assert(
       fc.property(
         fc.array(
-          fc.integer({ min: 1024, max: 512 * 1024 }).map((size) => Buffer.alloc(size, 0xee)),
+          fc
+            .integer({ min: 1024, max: 512 * 1024 })
+            .map((size) => Buffer.alloc(size, 0xee)),
           { minLength: 5, maxLength: 30 },
         ),
         (chunks) => {
@@ -196,7 +215,9 @@ describe('Property 10: Audio Buffer Overflow Management', () => {
           }
 
           // The buffer should contain the most recent chunks that fit
-          expect(controller.getBufferedChunkCount()).toBeLessThanOrEqual(chunks.length);
+          expect(controller.getBufferedChunkCount()).toBeLessThanOrEqual(
+            chunks.length,
+          );
           expect(finalBufferSize).toBeLessThanOrEqual(MAX_BUFFER_SIZE);
         },
       ),
@@ -209,7 +230,9 @@ describe('Property 10: Audio Buffer Overflow Management', () => {
       fc.property(
         // Generate chunks whose total is guaranteed to be under 10MB
         fc.array(
-          fc.integer({ min: 1024, max: 50 * 1024 }).map((size) => Buffer.alloc(size, 0xff)),
+          fc
+            .integer({ min: 1024, max: 50 * 1024 })
+            .map((size) => Buffer.alloc(size, 0xff)),
           { minLength: 1, maxLength: 20 },
         ),
         (chunks) => {
@@ -245,7 +268,9 @@ describe('Property 10: Audio Buffer Overflow Management', () => {
         for (const chunk of chunks) {
           controller.handleChunk(chunk);
           // After every single addChunk call, buffer must be within bounds
-          expect(controller.getBufferSize()).toBeLessThanOrEqual(MAX_BUFFER_SIZE);
+          expect(controller.getBufferSize()).toBeLessThanOrEqual(
+            MAX_BUFFER_SIZE,
+          );
         }
       }),
       { numRuns: 200 },
@@ -256,7 +281,9 @@ describe('Property 10: Audio Buffer Overflow Management', () => {
     fc.assert(
       fc.property(
         fc.array(
-          fc.integer({ min: 100 * 1024, max: 1024 * 1024 }).map((size) => Buffer.alloc(size, 0xab)),
+          fc
+            .integer({ min: 100 * 1024, max: 1024 * 1024 })
+            .map((size) => Buffer.alloc(size, 0xab)),
           { minLength: 5, maxLength: 40 },
         ),
         (chunks) => {
@@ -291,7 +318,10 @@ describe('Property 10: Audio Buffer Overflow Management', () => {
           totalInput += chunk.length;
         }
 
-        const totalDropped = dataLossNotifications.reduce((sum, n) => sum + n, 0);
+        const totalDropped = dataLossNotifications.reduce(
+          (sum, n) => sum + n,
+          0,
+        );
         const finalBufferSize = controller.getBufferSize();
 
         // Conservation: every byte is either in the buffer or was dropped

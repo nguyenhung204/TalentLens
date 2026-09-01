@@ -114,24 +114,28 @@ describe('Property 8: Audio Stream Interruption Detection', () => {
   describe('Gap computation correctness', () => {
     it('should correctly compute the gap between timestamps for any valid pair', () => {
       fc.assert(
-        fc.property(lastChunkTimestampArb, timeGapArb, (lastChunkTimestamp, gap) => {
-          const currentTimestamp = lastChunkTimestamp + gap;
+        fc.property(
+          lastChunkTimestampArb,
+          timeGapArb,
+          (lastChunkTimestamp, gap) => {
+            const currentTimestamp = lastChunkTimestamp + gap;
 
-          const result = checkAudioStreamInactivity(
-            lastChunkTimestamp,
-            currentTimestamp,
-          );
+            const result = checkAudioStreamInactivity(
+              lastChunkTimestamp,
+              currentTimestamp,
+            );
 
-          // PROPERTY: gapMs SHALL always equal currentTimestamp - lastChunkTimestamp
-          expect(result.gapMs).toBe(gap);
+            // PROPERTY: gapMs SHALL always equal currentTimestamp - lastChunkTimestamp
+            expect(result.gapMs).toBe(gap);
 
-          // PROPERTY: shouldNotify is exclusively determined by gap > 5000ms
-          if (gap > INACTIVITY_THRESHOLD_MS) {
-            expect(result.shouldNotify).toBe(true);
-          } else {
-            expect(result.shouldNotify).toBe(false);
-          }
-        }),
+            // PROPERTY: shouldNotify is exclusively determined by gap > 5000ms
+            if (gap > INACTIVITY_THRESHOLD_MS) {
+              expect(result.shouldNotify).toBe(true);
+            } else {
+              expect(result.shouldNotify).toBe(false);
+            }
+          },
+        ),
         { numRuns: 1000 },
       );
     });
@@ -140,22 +144,26 @@ describe('Property 8: Audio Stream Interruption Detection', () => {
   describe('Determinism', () => {
     it('should return the same result for the same inputs', () => {
       fc.assert(
-        fc.property(lastChunkTimestampArb, timeGapArb, (lastChunkTimestamp, gap) => {
-          const currentTimestamp = lastChunkTimestamp + gap;
+        fc.property(
+          lastChunkTimestampArb,
+          timeGapArb,
+          (lastChunkTimestamp, gap) => {
+            const currentTimestamp = lastChunkTimestamp + gap;
 
-          const result1 = checkAudioStreamInactivity(
-            lastChunkTimestamp,
-            currentTimestamp,
-          );
-          const result2 = checkAudioStreamInactivity(
-            lastChunkTimestamp,
-            currentTimestamp,
-          );
+            const result1 = checkAudioStreamInactivity(
+              lastChunkTimestamp,
+              currentTimestamp,
+            );
+            const result2 = checkAudioStreamInactivity(
+              lastChunkTimestamp,
+              currentTimestamp,
+            );
 
-          // PROPERTY: function SHALL be deterministic (same inputs → same output)
-          expect(result1.shouldNotify).toBe(result2.shouldNotify);
-          expect(result1.gapMs).toBe(result2.gapMs);
-        }),
+            // PROPERTY: function SHALL be deterministic (same inputs → same output)
+            expect(result1.shouldNotify).toBe(result2.shouldNotify);
+            expect(result1.gapMs).toBe(result2.gapMs);
+          },
+        ),
         { numRuns: 200 },
       );
     });

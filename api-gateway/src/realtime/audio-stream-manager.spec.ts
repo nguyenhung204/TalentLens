@@ -1,5 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { AudioStreamManager, AudioStreamCallbacks } from './audio-stream-manager';
+import {
+  AudioStreamManager,
+  AudioStreamCallbacks,
+} from './audio-stream-manager';
 import { GrpcClientService } from '../grpc-client/grpc-client.service';
 import { FlowState } from './audio-flow-controller';
 import { FlowSignalType } from '../../../generated/ts/ai_service';
@@ -86,7 +89,10 @@ describe('AudioStreamManager', () => {
 
   describe('getOrCreateStream', () => {
     it('should create a new gRPC stream for a session', () => {
-      const sessionStream = manager.getOrCreateStream('session-1', mockCallbacks);
+      const sessionStream = manager.getOrCreateStream(
+        'session-1',
+        mockCallbacks,
+      );
 
       expect(grpcClientService.createAudioStream).toHaveBeenCalledTimes(1);
       expect(sessionStream.sessionId).toBe('session-1');
@@ -206,7 +212,9 @@ describe('AudioStreamManager', () => {
         transcription: { text: 'Hello wor', isFinal: false },
       });
 
-      expect(mockCallbacks.onTranscriptPartial).toHaveBeenCalledWith('Hello wor');
+      expect(mockCallbacks.onTranscriptPartial).toHaveBeenCalledWith(
+        'Hello wor',
+      );
       expect(mockCallbacks.onTranscriptFinal).not.toHaveBeenCalled();
     });
 
@@ -217,7 +225,9 @@ describe('AudioStreamManager', () => {
         transcription: { text: 'Hello world', isFinal: true },
       });
 
-      expect(mockCallbacks.onTranscriptFinal).toHaveBeenCalledWith('Hello world');
+      expect(mockCallbacks.onTranscriptFinal).toHaveBeenCalledWith(
+        'Hello world',
+      );
       expect(mockCallbacks.onTranscriptPartial).not.toHaveBeenCalled();
     });
 
@@ -313,7 +323,11 @@ describe('AudioStreamManager', () => {
 
   describe('generateTTS', () => {
     it('should call createTTSStream with the request', () => {
-      const request = { text: 'Hello', voiceId: 'default', sessionId: 'session-1' };
+      const request = {
+        text: 'Hello',
+        voiceId: 'default',
+        sessionId: 'session-1',
+      };
 
       manager.generateTTS(request, {
         onTTSAudio: jest.fn(),
@@ -326,7 +340,11 @@ describe('AudioStreamManager', () => {
 
     it('should forward TTS audio chunks to onTTSAudio callback', () => {
       const onTTSAudio = jest.fn();
-      const request = { text: 'Hello', voiceId: 'default', sessionId: 'session-1' };
+      const request = {
+        text: 'Hello',
+        voiceId: 'default',
+        sessionId: 'session-1',
+      };
 
       manager.generateTTS(request, {
         onTTSAudio,
@@ -347,7 +365,11 @@ describe('AudioStreamManager', () => {
 
     it('should call onError when TTS stream errors', () => {
       const onError = jest.fn();
-      const request = { text: 'Hello', voiceId: 'default', sessionId: 'session-1' };
+      const request = {
+        text: 'Hello',
+        voiceId: 'default',
+        sessionId: 'session-1',
+      };
 
       manager.generateTTS(request, {
         onTTSAudio: jest.fn(),
@@ -363,7 +385,11 @@ describe('AudioStreamManager', () => {
 
     it('should call onEnd when TTS stream completes', () => {
       const onEnd = jest.fn();
-      const request = { text: 'Hello', voiceId: 'default', sessionId: 'session-1' };
+      const request = {
+        text: 'Hello',
+        voiceId: 'default',
+        sessionId: 'session-1',
+      };
 
       manager.generateTTS(request, {
         onTTSAudio: jest.fn(),

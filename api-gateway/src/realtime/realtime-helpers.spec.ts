@@ -10,12 +10,10 @@ describe('evaluateTranscriptFinal', () => {
   it('suppresses STT noise and empty finals', () => {
     const coalesce = new Map<string, string>();
     expect(STT_NOISE_RE.test('yes')).toBe(true);
-    expect(
-      evaluateTranscriptFinal('s1', 'yes', coalesce).shouldSubmit,
-    ).toBe(false);
-    expect(
-      evaluateTranscriptFinal('s1', '  ', coalesce).reason,
-    ).toBe('empty');
+    expect(evaluateTranscriptFinal('s1', 'yes', coalesce).shouldSubmit).toBe(
+      false,
+    );
+    expect(evaluateTranscriptFinal('s1', '  ', coalesce).reason).toBe('empty');
   });
 
   it('coalesces short weak finals then submits merged text', () => {
@@ -61,9 +59,9 @@ describe('shouldEmitAudioAssembled', () => {
   it('dedupes within TTL and clears per session', () => {
     const cache = new Map<string, number>();
     const now = 1_000_000;
-    expect(
-      shouldEmitAudioAssembled(cache, 's1', 'q1', 'path-a', { now }),
-    ).toBe(true);
+    expect(shouldEmitAudioAssembled(cache, 's1', 'q1', 'path-a', { now })).toBe(
+      true,
+    );
     expect(
       shouldEmitAudioAssembled(cache, 's1', 'q1', 'path-a', {
         now: now + 100,
@@ -102,13 +100,7 @@ describe('SessionConcludingCoordinator', () => {
       message: 'Thanks',
       fallbackTtlMs: 5000,
     });
-    expect(requestTTS).toHaveBeenCalledWith(
-      'u1',
-      's1',
-      'Thanks',
-      'en',
-      '',
-    );
+    expect(requestTTS).toHaveBeenCalledWith('u1', 's1', 'Thanks', 'en', '');
 
     jest.advanceTimersByTime(5000);
     expect(onFinalize).toHaveBeenCalledWith('u1', 's1', 'timeout');

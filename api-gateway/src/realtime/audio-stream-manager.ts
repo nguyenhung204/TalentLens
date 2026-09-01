@@ -1,5 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { ClientDuplexStream, ClientReadableStream, Metadata } from '@grpc/grpc-js';
+import {
+  ClientDuplexStream,
+  ClientReadableStream,
+  Metadata,
+} from '@grpc/grpc-js';
 import { GrpcClientService } from '../grpc-client/grpc-client.service';
 import {
   AudioChunk,
@@ -20,7 +24,11 @@ export interface AudioStreamCallbacks {
   /** Called when a flow control signal (READY/WAIT) is received. */
   onFlowControl: (signal: FlowState) => void;
   /** Called when audio assembly completes with the MinIO path. */
-  onAudioAssembled: (sessionId: string, questionId: string, minioPath: string) => void;
+  onAudioAssembled: (
+    sessionId: string,
+    questionId: string,
+    minioPath: string,
+  ) => void;
   /** Called when a TTS audio chunk is received. */
   onTTSAudio: (audioData: Buffer) => void;
   /** Called when the gRPC stream encounters an error. */
@@ -262,7 +270,9 @@ export class AudioStreamManager {
     });
 
     ttsStream.on('end', () => {
-      this.logger.debug(`TTS stream completed for session ${request.sessionId}`);
+      this.logger.debug(
+        `TTS stream completed for session ${request.sessionId}`,
+      );
       if (this.activeTtsStreams.get(request.sessionId) === ttsStream) {
         this.activeTtsStreams.delete(request.sessionId);
       }
@@ -324,9 +334,7 @@ export class AudioStreamManager {
       const transcription = result.transcription;
       // Defensive: proto-loader camelCases is_final → isFinal, but tolerate
       // snake_case if a loader keepCase flip ever ships.
-      const isFinal = Boolean(
-        transcription.isFinal ?? transcription.is_final,
-      );
+      const isFinal = Boolean(transcription.isFinal ?? transcription.is_final);
       if (isFinal) {
         this.logger.debug(
           `transcript:final session=${sessionId} len=${String(transcription.text ?? '').length}`,

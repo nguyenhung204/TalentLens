@@ -1,21 +1,54 @@
-import { forwardRef, Module } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { RealtimeGateway } from './realtime.gateway';
 import { AuthModule } from '../auth/auth.module';
 import { GrpcClientModule } from '../grpc-client/grpc-client.module';
 import { AudioStreamManager } from './audio-stream-manager';
-import { InterviewModule } from '../interviews/interview.module';
-import { SESSION_REALTIME_NOTIFIER } from '../interviews/session-realtime.notifier';
+import { PendingQuestionStore } from './pending-question.store';
+import { RealtimeEventEmitter } from './realtime-event-emitter.service';
+import { RealtimeConnectionService } from './realtime-connection.service';
+import { TtsPlaybackService } from './tts-playback.service';
+import { InterviewRoomService } from './interview-room.service';
+import { AudioIngressService } from './audio-ingress.service';
+import { InterviewRealtimeLifecycleService } from './interview-realtime-lifecycle.service';
+import { InterviewReadModule } from '../interviews/interview-read.module';
+import {
+  SESSION_REALTIME_NOTIFIER,
+  WORKFLOW_REALTIME_NOTIFIER,
+} from '../interviews/session-realtime.notifier';
 
 @Module({
-  imports: [AuthModule, GrpcClientModule, forwardRef(() => InterviewModule)],
+  imports: [AuthModule, GrpcClientModule, InterviewReadModule],
   providers: [
     RealtimeGateway,
     AudioStreamManager,
+    PendingQuestionStore,
+    RealtimeEventEmitter,
+    RealtimeConnectionService,
+    TtsPlaybackService,
+    InterviewRoomService,
+    AudioIngressService,
+    InterviewRealtimeLifecycleService,
     {
       provide: SESSION_REALTIME_NOTIFIER,
       useExisting: RealtimeGateway,
     },
+    {
+      provide: WORKFLOW_REALTIME_NOTIFIER,
+      useExisting: RealtimeGateway,
+    },
   ],
-  exports: [RealtimeGateway, AudioStreamManager, SESSION_REALTIME_NOTIFIER],
+  exports: [
+    RealtimeGateway,
+    AudioStreamManager,
+    RealtimeEventEmitter,
+    RealtimeConnectionService,
+    TtsPlaybackService,
+    InterviewRoomService,
+    AudioIngressService,
+    InterviewRealtimeLifecycleService,
+    PendingQuestionStore,
+    SESSION_REALTIME_NOTIFIER,
+    WORKFLOW_REALTIME_NOTIFIER,
+  ],
 })
 export class RealtimeGatewayModule {}

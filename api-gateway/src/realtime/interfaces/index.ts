@@ -7,6 +7,7 @@ export type {
   SessionInterruptedPayload,
   SessionResumedPayload,
   SessionProcessingPayload,
+  SessionTurnProcessedPayload,
   SessionConcludingPayload,
   SessionTerminatedPayload,
   AuthenticatedSocket,

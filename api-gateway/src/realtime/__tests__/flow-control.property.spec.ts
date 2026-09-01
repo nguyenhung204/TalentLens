@@ -42,8 +42,20 @@ describe('Property 9: Audio Flow Control State Machine', () => {
 
   /** Arbitrary for a single flow action */
   const flowActionArb: fc.Arbitrary<FlowAction> = fc.oneof(
-    { weight: 3, arbitrary: audioChunkArb.map((data) => ({ type: 'chunk' as const, data })) },
-    { weight: 1, arbitrary: flowSignalArb.map((signal) => ({ type: 'signal' as const, signal })) },
+    {
+      weight: 3,
+      arbitrary: audioChunkArb.map((data) => ({
+        type: 'chunk' as const,
+        data,
+      })),
+    },
+    {
+      weight: 1,
+      arbitrary: flowSignalArb.map((signal) => ({
+        type: 'signal' as const,
+        signal,
+      })),
+    },
   );
 
   /**
@@ -52,17 +64,22 @@ describe('Property 9: Audio Flow Control State Machine', () => {
    * - Chunks are more frequent than signals (3:1 ratio)
    * - Sequence length bounded for test speed
    */
-  const flowActionSequenceArb = fc.array(flowActionArb, { minLength: 1, maxLength: 50 });
+  const flowActionSequenceArb = fc.array(flowActionArb, {
+    minLength: 1,
+    maxLength: 50,
+  });
 
   /**
    * Generates sequences that always start with a specific signal, useful
    * for testing known initial conditions.
    */
   const sequenceStartingWith = (initialSignal: FlowState) =>
-    fc.tuple(
-      fc.constant({ type: 'signal' as const, signal: initialSignal }),
-      flowActionSequenceArb,
-    ).map(([first, rest]) => [first, ...rest]);
+    fc
+      .tuple(
+        fc.constant({ type: 'signal' as const, signal: initialSignal }),
+        flowActionSequenceArb,
+      )
+      .map(([first, rest]) => [first, ...rest]);
 
   // --- Test helpers ---
 
@@ -79,7 +96,9 @@ describe('Property 9: Audio Flow Control State Machine', () => {
     const callbacks: AudioFlowCallbacks = {
       onForward: (chunk) => forwarded.push(chunk),
       onDataLoss: (droppedBytes) => dataLossEvents.push(droppedBytes),
-      onInactivityDisconnect: () => { disconnects++; },
+      onInactivityDisconnect: () => {
+        disconnects++;
+      },
     };
 
     const controller = new AudioFlowController('test-session', callbacks);
@@ -168,7 +187,10 @@ describe('Property 9: Audio Flow Control State Machine', () => {
             expect(forwarded.length).toBe(0);
 
             // PROPERTY: All chunks are buffered
-            const expectedBufferSize = chunks.reduce((sum, c) => sum + c.length, 0);
+            const expectedBufferSize = chunks.reduce(
+              (sum, c) => sum + c.length,
+              0,
+            );
             expect(controller.getBufferedChunkCount()).toBe(chunks.length);
             expect(controller.getBufferSize()).toBe(expectedBufferSize);
 
@@ -241,7 +263,9 @@ describe('Property 9: Audio Flow Control State Machine', () => {
             }
 
             // PROPERTY: new chunks after READY are forwarded immediately
-            expect(forwarded.length).toBe(bufferedChunks.length + newChunks.length);
+            expect(forwarded.length).toBe(
+              bufferedChunks.length + newChunks.length,
+            );
 
             // PROPERTY: order preserved - buffered first, then new
             for (let i = 0; i < bufferedChunks.length; i++) {
@@ -262,121 +286,118 @@ describe('Property 9: Audio Flow Control State Machine', () => {
   describe('Arbitrary signal sequences SHALL maintain correct state machine behavior', () => {
     it('should correctly forward/buffer based on current state for any interleaved sequence', () => {
       fc.assert(
-        fc.property(
-          flowActionSequenceArb,
-          (actions) => {
-            const { controller, forwarded } = createController();
+        fc.property(flowActionSequenceArb, (actions) => {
+          const { controller, forwarded } = createController();
 
-            let expectedForwardedCount = 0;
-            let currentState = FlowState.READY; // initial state
-            let bufferedChunks: Buffer[] = [];
+          let expectedForwardedCount = 0;
+          let currentState = FlowState.READY; // initial state
+          let bufferedChunks: Buffer[] = [];
 
-            for (const action of actions) {
-              if (action.type === 'signal') {
-                const previousState = currentState;
-                currentState = action.signal;
-                controller.handleFlowSignal(action.signal);
+          for (const action of actions) {
+            if (action.type === 'signal') {
+              const previousState = currentState;
+              currentState = action.signal;
+              controller.handleFlowSignal(action.signal);
 
-                // When transitioning WAIT → READY, all buffered chunks flush
-                if (previousState === FlowState.WAIT && action.signal === FlowState.READY) {
-                  expectedForwardedCount += bufferedChunks.length;
-                  bufferedChunks = [];
-                }
+              // When transitioning WAIT → READY, all buffered chunks flush
+              if (
+                previousState === FlowState.WAIT &&
+                action.signal === FlowState.READY
+              ) {
+                expectedForwardedCount += bufferedChunks.length;
+                bufferedChunks = [];
+              }
+            } else {
+              controller.handleChunk(action.data);
+
+              if (currentState === FlowState.READY) {
+                expectedForwardedCount++;
               } else {
-                controller.handleChunk(action.data);
-
-                if (currentState === FlowState.READY) {
-                  expectedForwardedCount++;
-                } else {
-                  // Only track non-overflow buffered chunks
-                  bufferedChunks.push(action.data);
-                }
+                // Only track non-overflow buffered chunks
+                bufferedChunks.push(action.data);
               }
             }
+          }
 
-            // PROPERTY: forwarded count matches expected based on state machine transitions
-            // (Note: buffer overflow may cause discrepancies for very large sequences,
-            //  but with our bounded chunk sizes and sequence length, overflow shouldn't occur)
-            expect(forwarded.length).toBe(expectedForwardedCount);
+          // PROPERTY: forwarded count matches expected based on state machine transitions
+          // (Note: buffer overflow may cause discrepancies for very large sequences,
+          //  but with our bounded chunk sizes and sequence length, overflow shouldn't occur)
+          expect(forwarded.length).toBe(expectedForwardedCount);
 
-            // PROPERTY: final state matches the last signal received
-            expect(controller.getState()).toBe(currentState);
+          // PROPERTY: final state matches the last signal received
+          expect(controller.getState()).toBe(currentState);
 
-            controller.dispose();
-          },
-        ),
+          controller.dispose();
+        }),
         { numRuns: 200 },
       );
     });
 
     it('should never forward chunks while in WAIT state', () => {
       fc.assert(
-        fc.property(
-          sequenceStartingWith(FlowState.WAIT),
-          (actions) => {
-            const { controller, forwarded } = createController();
+        fc.property(sequenceStartingWith(FlowState.WAIT), (actions) => {
+          const { controller, forwarded } = createController();
 
-            let currentState = FlowState.READY; // default start
-            let forwardedBeforeAction = 0;
+          let currentState = FlowState.READY; // default start
+          let forwardedBeforeAction = 0;
 
-            for (const action of actions) {
-              if (action.type === 'signal') {
-                const prevState = currentState;
-                currentState = action.signal;
-                controller.handleFlowSignal(action.signal);
+          for (const action of actions) {
+            if (action.type === 'signal') {
+              const prevState = currentState;
+              currentState = action.signal;
+              controller.handleFlowSignal(action.signal);
 
-                // Flush happens on WAIT→READY transition, update the count
-                if (prevState === FlowState.WAIT && action.signal === FlowState.READY) {
-                  forwardedBeforeAction = forwarded.length;
-                }
-              } else {
-                const countBefore = forwarded.length;
-                controller.handleChunk(action.data);
-                const countAfter = forwarded.length;
+              // Flush happens on WAIT→READY transition, update the count
+              if (
+                prevState === FlowState.WAIT &&
+                action.signal === FlowState.READY
+              ) {
+                forwardedBeforeAction = forwarded.length;
+              }
+            } else {
+              const countBefore = forwarded.length;
+              controller.handleChunk(action.data);
+              const countAfter = forwarded.length;
 
-                // PROPERTY: If we're in WAIT state, no new chunk should be forwarded
-                if (currentState === FlowState.WAIT) {
-                  expect(countAfter).toBe(countBefore);
-                }
+              // PROPERTY: If we're in WAIT state, no new chunk should be forwarded
+              if (currentState === FlowState.WAIT) {
+                expect(countAfter).toBe(countBefore);
               }
             }
+          }
 
-            controller.dispose();
-          },
-        ),
+          controller.dispose();
+        }),
         { numRuns: 100 },
       );
     });
 
     it('should always forward chunks while in READY state', () => {
       fc.assert(
-        fc.property(
-          flowActionSequenceArb,
-          (actions) => {
-            const { controller, forwarded } = createController();
+        fc.property(flowActionSequenceArb, (actions) => {
+          const { controller, forwarded } = createController();
 
-            let currentState = FlowState.READY;
+          let currentState = FlowState.READY;
 
-            for (const action of actions) {
-              if (action.type === 'signal') {
-                const prevState = currentState;
-                currentState = action.signal;
-                controller.handleFlowSignal(action.signal);
-              } else {
-                const countBefore = forwarded.length;
-                controller.handleChunk(action.data);
-                const countAfter = forwarded.length;
+          for (const action of actions) {
+            if (action.type === 'signal') {
+              const prevState = currentState;
+              currentState = action.signal;
+              controller.handleFlowSignal(action.signal);
+            } else {
+              const countBefore = forwarded.length;
+              controller.handleChunk(action.data);
+              const countAfter = forwarded.length;
 
-                // PROPERTY: If we're in READY state, chunk must be forwarded (count increases)
-                if (currentState === FlowState.READY) {
-                  expect(countAfter).toBe(countBefore + 1);
-                }
+              // PROPERTY: If we're in READY state, chunk must be forwarded (count increases)
+              if (currentState === FlowState.READY) {
+                expect(countAfter).toBe(countBefore + 1);
               }
             }
+          }
 
-            controller.dispose();
-          },
-        ),
+          controller.dispose();
+        }),
         { numRuns: 100 },
       );
     });
@@ -500,39 +521,36 @@ describe('Property 9: Audio Flow Control State Machine', () => {
   describe('State transitions SHALL be deterministic', () => {
     it('should produce the same result for the same input sequence', () => {
       fc.assert(
-        fc.property(
-          flowActionSequenceArb,
-          (actions) => {
-            // Run the sequence twice on two independent controllers
-            const run = () => {
-              const { controller, forwarded } = createController();
-              for (const action of actions) {
-                if (action.type === 'signal') {
-                  controller.handleFlowSignal(action.signal);
-                } else {
-                  controller.handleChunk(action.data);
-                }
+        fc.property(flowActionSequenceArb, (actions) => {
+          // Run the sequence twice on two independent controllers
+          const run = () => {
+            const { controller, forwarded } = createController();
+            for (const action of actions) {
+              if (action.type === 'signal') {
+                controller.handleFlowSignal(action.signal);
+              } else {
+                controller.handleChunk(action.data);
               }
-              const result = {
-                forwardedCount: forwarded.length,
-                state: controller.getState(),
-                bufferSize: controller.getBufferSize(),
-                bufferedCount: controller.getBufferedChunkCount(),
-              };
-              controller.dispose();
-              return result;
+            }
+            const result = {
+              forwardedCount: forwarded.length,
+              state: controller.getState(),
+              bufferSize: controller.getBufferSize(),
+              bufferedCount: controller.getBufferedChunkCount(),
             };
+            controller.dispose();
+            return result;
+          };
 
-            const result1 = run();
-            const result2 = run();
+          const result1 = run();
+          const result2 = run();
 
-            // PROPERTY: deterministic behavior - same inputs yield same outputs
-            expect(result1.forwardedCount).toBe(result2.forwardedCount);
-            expect(result1.state).toBe(result2.state);
-            expect(result1.bufferSize).toBe(result2.bufferSize);
-            expect(result1.bufferedCount).toBe(result2.bufferedCount);
-          },
-        ),
+          // PROPERTY: deterministic behavior - same inputs yield same outputs
+          expect(result1.forwardedCount).toBe(result2.forwardedCount);
+          expect(result1.state).toBe(result2.state);
+          expect(result1.bufferSize).toBe(result2.bufferSize);
+          expect(result1.bufferedCount).toBe(result2.bufferedCount);
+        }),
         { numRuns: 100 },
       );
     });

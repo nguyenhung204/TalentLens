@@ -2,7 +2,8 @@
  * Soft-turn IDs are `{mainId}-encourage|clarify|redirect|followup|confirm-{n}`.
  * Mic assembly and interview_qa attach must use the main question id.
  */
-const SOFT_TURN_SUFFIX_RE = /-(?:encourage|clarify|redirect|followup|confirm)-\d+$/i;
+const SOFT_TURN_SUFFIX_RE =
+  /-(?:encourage|clarify|redirect|followup|confirm)-\d+$/i;
 
 export function toMainListeningQuestionId(questionId: string): string {
   return (questionId || '').trim().replace(SOFT_TURN_SUFFIX_RE, '');

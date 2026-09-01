@@ -5,8 +5,16 @@ import { SessionQueryService } from '../interviews/session-query.service';
 import { SttHotwordsService } from '../interviews/stt-hotwords.service';
 import { GrpcClientService } from '../grpc-client/grpc-client.service';
 import { AudioStreamManager } from './audio-stream-manager';
+import { PendingQuestionStore } from './pending-question.store';
+import { RealtimeEventEmitter } from './realtime-event-emitter.service';
+import { RealtimeConnectionService } from './realtime-connection.service';
+import { TtsPlaybackService } from './tts-playback.service';
+import { InterviewRoomService } from './interview-room.service';
+import { AudioIngressService } from './audio-ingress.service';
+import { InterviewRealtimeLifecycleService } from './interview-realtime-lifecycle.service';
 import { FlowState } from './audio-flow-controller';
 import { Server, Socket } from 'socket.io';
+import { REDIS_CLIENT } from '../common/redis';
 
 // Mock the generated modules that pull in @grpc/grpc-js
 jest.mock('../../../generated/ts/ai_service', () => ({
@@ -30,6 +38,7 @@ describe('RealtimeGateway', () => {
   let gateway: RealtimeGateway;
   let jwtService: JwtService;
   let audioStreamManager: jest.Mocked<AudioStreamManager>;
+  let grpcClient: { callNotifyCandidateEvent: jest.Mock };
 
   const mockJwtService = {
     verify: jest.fn(),
@@ -56,6 +65,13 @@ describe('RealtimeGateway', () => {
 
   const mockSttHotwordsService = {
     getSttHotwordsForSession: jest.fn().mockResolvedValue([]),
+  };
+
+  const mockRedis = {
+    set: jest.fn().mockResolvedValue('OK'),
+    get: jest.fn().mockResolvedValue(null),
+    del: jest.fn().mockResolvedValue(1),
+    eval: jest.fn().mockResolvedValue('created'),
   };
 
   const createMockSocket = (overrides: Partial<Socket> = {}): Socket => {
@@ -92,13 +108,25 @@ describe('RealtimeGateway', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         RealtimeGateway,
+        RealtimeEventEmitter,
+        RealtimeConnectionService,
+        TtsPlaybackService,
+        InterviewRoomService,
+        AudioIngressService,
+        InterviewRealtimeLifecycleService,
+        PendingQuestionStore,
         { provide: JwtService, useValue: mockJwtService },
         { provide: AudioStreamManager, useValue: mockAudioStreamManager },
         { provide: SessionQueryService, useValue: mockSessionQuery },
         { provide: SttHotwordsService, useValue: mockSttHotwordsService },
+        { provide: REDIS_CLIENT, useValue: mockRedis },
         {
           provide: GrpcClientService,
-          useValue: { callNotifyCandidateEvent: jest.fn().mockResolvedValue({ acknowledged: true }) },
+          useValue: {
+            callNotifyCandidateEvent: jest
+              .fn()
+              .mockResolvedValue({ acknowledged: true }),
+          },
         },
       ],
     }).compile();
@@ -106,9 +134,11 @@ describe('RealtimeGateway', () => {
     gateway = module.get<RealtimeGateway>(RealtimeGateway);
     jwtService = module.get<JwtService>(JwtService);
     audioStreamManager = module.get(AudioStreamManager);
+    grpcClient = module.get(GrpcClientService);
 
     // Assign mock server
     gateway.server = createMockServer();
+    gateway.afterInit();
   });
 
   afterEach(() => {
@@ -323,7 +353,8 @@ describe('RealtimeGateway', () => {
       const client = createMockSocket();
       client.data = { userId: 'user-123', sessionId: 'session-1' };
       gateway.handleAudioChunk(client, Buffer.from([0x01]));
-      const callbacks = mockAudioStreamManager.sendAudioChunk.mock.calls[0][2] as {
+      const callbacks = mockAudioStreamManager.sendAudioChunk.mock
+        .calls[0][2] as {
         onTranscriptFinal: (text: string) => void;
       };
 
@@ -346,8 +377,13 @@ describe('RealtimeGateway', () => {
       const client = createMockSocket();
       client.data = { userId: 'user-123', sessionId: 'session-1' };
       gateway.handleAudioChunk(client, Buffer.from([0x01]));
-      const callbacks = mockAudioStreamManager.sendAudioChunk.mock.calls[0][2] as {
-        onAudioAssembled: (sessionId: string, questionId: string, minioPath: string) => void;
+      const callbacks = mockAudioStreamManager.sendAudioChunk.mock
+        .calls[0][2] as {
+        onAudioAssembled: (
+          sessionId: string,
+          questionId: string,
+          minioPath: string,
+        ) => void;
       };
 
       callbacks.onAudioAssembled('session-1', '1', 's3://bucket/a.wav');
@@ -482,18 +518,14 @@ describe('RealtimeGateway', () => {
 
       await gateway.handleSessionJoin(client, { sessionId: 'session-abc' });
 
-      expect(mockSessionQuery.getSession).toHaveBeenCalledWith(
-        'session-abc',
-      );
+      expect(mockSessionQuery.getSession).toHaveBeenCalledWith('session-abc');
       expect(client.data.languagePreference).toBe('vi');
     });
 
     it('should reject when session lookup fails', async () => {
       const client = createMockSocket();
       client.data = { userId: 'user-123' };
-      mockSessionQuery.getSession.mockRejectedValueOnce(
-        new Error('not found'),
-      );
+      mockSessionQuery.getSession.mockRejectedValueOnce(new Error('not found'));
 
       await expect(
         gateway.handleSessionJoin(client, { sessionId: 'session-abc' }),
@@ -551,17 +583,85 @@ describe('RealtimeGateway', () => {
       mockSessionQuery.getSession.mockResolvedValueOnce({
         user_id: 'user-123',
       });
-      const grpc = {
-        callNotifyCandidateEvent: jest.fn().mockResolvedValue(undefined),
-      };
-      (gateway as any).grpcClientService = grpc;
+      grpcClient.callNotifyCandidateEvent.mockResolvedValueOnce(undefined);
 
       await gateway.handleSessionReady(client, {});
 
-      expect(grpc.callNotifyCandidateEvent).toHaveBeenCalledWith({
+      expect(grpcClient.callNotifyCandidateEvent).toHaveBeenCalledWith({
         sessionId: 'session-abc',
         eventType: 'ready',
       });
+    });
+  });
+
+  describe('handleSessionJoined', () => {
+    it('terminates the client instead of silently accepting an unavailable workflow', async () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123', sessionId: 'session-abc' };
+      mockSessionQuery.getSession.mockResolvedValueOnce({
+        user_id: 'user-123',
+        status: 'interviewing',
+      });
+      grpcClient.callNotifyCandidateEvent.mockRejectedValueOnce(
+        new Error('14 UNAVAILABLE'),
+      );
+
+      await expect(
+        gateway.handleSessionJoined(client, { sessionId: 'session-abc' }),
+      ).resolves.toEqual({
+        acknowledged: false,
+        error: 'workflow_unavailable',
+      });
+      expect(client.emit).toHaveBeenCalledWith('session:terminated', {
+        sessionId: 'session-abc',
+        reason: 'system',
+      });
+    });
+  });
+
+  describe('question delivery acknowledgement', () => {
+    it('persists a question before it can be emitted and rejects a Redis failure', async () => {
+      mockRedis.eval.mockRejectedValueOnce(new Error('redis unavailable'));
+
+      await expect(
+        gateway.cacheSessionQuestion('session-abc', {
+          questionText: 'Tell me about a project.',
+          questionId: 'q-1',
+          voiceId: 'en',
+        }),
+      ).rejects.toThrow('redis unavailable');
+    });
+
+    it('does not overwrite a different unacknowledged question', async () => {
+      mockRedis.eval.mockResolvedValueOnce('conflict');
+
+      await expect(
+        gateway.cacheSessionQuestion('session-abc', {
+          questionText: 'A later question',
+          questionId: 'q-2',
+          voiceId: 'en',
+        }),
+      ).rejects.toThrow('Cannot replace unacknowledged question');
+    });
+
+    it('acknowledges the matching pending question idempotently', async () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123', sessionId: 'session-abc' };
+      mockSessionQuery.getSession.mockResolvedValueOnce({
+        user_id: 'user-123',
+      });
+
+      await expect(
+        gateway.handleQuestionAcknowledged(client, { questionId: 'q-1' }),
+      ).resolves.toEqual({ acknowledged: true });
+      expect(mockRedis.eval).toHaveBeenCalledWith(
+        expect.stringContaining("pending.questionId ~= ARGV[1]"),
+        2,
+        'interview:pending-question:session-abc',
+        'interview:question-delivered:session-abc:q-1',
+        'q-1',
+        '86400',
+      );
     });
   });
 
@@ -581,7 +681,9 @@ describe('RealtimeGateway', () => {
 
       gateway.handleDisconnect(client);
 
-      expect(mockAudioStreamManager.endStream).toHaveBeenCalledWith('session-1');
+      expect(mockAudioStreamManager.endStream).toHaveBeenCalledWith(
+        'session-1',
+      );
     });
 
     it('should not call endStream when client has no session', () => {
@@ -596,7 +698,12 @@ describe('RealtimeGateway', () => {
 
   describe('requestTTS', () => {
     it('should call generateTTS on AudioStreamManager with correct params', () => {
-      gateway.requestTTS('user-123', 'session-1', 'Tell me about yourself', 'en-female');
+      gateway.requestTTS(
+        'user-123',
+        'session-1',
+        'Tell me about yourself',
+        'en-female',
+      );
 
       expect(mockAudioStreamManager.generateTTS).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -653,7 +760,8 @@ describe('RealtimeGateway', () => {
       ttsCallbacks.onTTSAudio(audioData);
 
       expect(gateway.server.to).toHaveBeenCalledWith('user:user-123');
-      const emitFn = (gateway.server.to as jest.Mock).mock.results[0].value.emit;
+      const emitFn = (gateway.server.to as jest.Mock).mock.results[0].value
+        .emit;
       expect(emitFn).toHaveBeenCalledWith('audio:response', audioData);
     });
   });
@@ -666,8 +774,8 @@ describe('RealtimeGateway', () => {
       );
     };
 
-    it('re-runs the concluding handshake for a cached closing turn instead of re-asking', () => {
-      gateway.cacheSessionQuestion('session-1', {
+    it('re-runs the concluding handshake for a cached closing turn instead of re-asking', async () => {
+      await gateway.cacheSessionQuestion('session-1', {
         questionText: 'Thank you for your time. Goodbye!',
         questionId: 'hr-q-1-closing',
         topic: 'closing',
@@ -688,8 +796,8 @@ describe('RealtimeGateway', () => {
       gateway.sendSessionComplete('user-123', 'session-1');
     });
 
-    it('detects a closing turn from the questionId suffix even without a topic', () => {
-      gateway.cacheSessionQuestion('session-1', {
+    it('detects a closing turn from the questionId suffix even without a topic', async () => {
+      await gateway.cacheSessionQuestion('session-1', {
         questionText: 'That is all for today.',
         questionId: 'hr-q-3-closing',
         voiceId: 'en',
@@ -704,8 +812,8 @@ describe('RealtimeGateway', () => {
       gateway.sendSessionComplete('user-123', 'session-1');
     });
 
-    it('replays a normal pending question as an answerable turn', () => {
-      gateway.cacheSessionQuestion('session-1', {
+    it('replays a normal pending question as an answerable turn', async () => {
+      await gateway.cacheSessionQuestion('session-1', {
         questionText: 'Tell me about a hard bug you fixed.',
         questionId: 'hr-q-2',
         topic: 'technical',
@@ -764,7 +872,9 @@ describe('RealtimeGateway', () => {
         questionId: 'session-1-closing',
       });
 
-      expect(mockAudioStreamManager.rotateListeningStream).not.toHaveBeenCalled();
+      expect(
+        mockAudioStreamManager.rotateListeningStream,
+      ).not.toHaveBeenCalled();
     });
   });
 
