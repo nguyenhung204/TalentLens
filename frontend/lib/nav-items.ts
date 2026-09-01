@@ -8,6 +8,7 @@ import {
   Question,
   UsersThree,
   ChartBar,
+  SlidersHorizontal,
 } from '@phosphor-icons/react';
 import { useAuthStore } from '@/stores/auth-store';
 
@@ -33,6 +34,7 @@ export const NAV_ITEMS: NavItem[] = [
   { href: '/organization', labelKey: 'nav.organization', icon: Buildings, hrOnly: true },
   { href: '/candidate', labelKey: 'nav.home', icon: House, candidateOnly: true },
   { href: '/admin/analytics', labelKey: 'nav.analytics', icon: ChartBar, adminOnly: true },
+  { href: '/admin/settings', labelKey: 'nav.settings', icon: SlidersHorizontal, adminOnly: true },
 ];
 
 /** Resolves NAV_ITEMS against the current user's role, identically for Sidebar and MobileDrawer. */
