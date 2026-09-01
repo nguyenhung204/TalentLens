@@ -1,4 +1,5 @@
 import {
+  Inject,
   Injectable,
   Logger,
   OnModuleInit,
@@ -6,12 +7,20 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Kafka, Consumer, EachMessagePayload } from 'kafkajs';
-import { RealtimeGateway } from '../realtime';
 import { SessionCompletionService } from './session-completion.service';
+import {
+  AnswerSubmissionRepository,
+  type WorkflowSubmissionStatus,
+} from '../database';
+import {
+  WORKFLOW_REALTIME_NOTIFIER,
+  type WorkflowRealtimeNotifier,
+} from './session-realtime.notifier';
 
 const TOPIC_QUESTION_GENERATED = 'workflow.question_generated';
 const TOPIC_EVALUATION_COMPLETED = 'workflow.evaluation_completed';
 const TOPIC_STEP_FAILED = 'workflow.step_failed';
+const TOPIC_ANSWER_PROCESSED = 'workflow.answer_processed';
 const GROUP_ID = 'api-gateway-workflow-events';
 
 /**
@@ -55,6 +64,15 @@ export interface WorkflowStepFailedEvent {
   languagePreference?: string;
 }
 
+export interface AnswerProcessedEvent {
+  sessionId: string;
+  userId?: string;
+  submissionId: string;
+  questionId?: string;
+  status: WorkflowSubmissionStatus;
+  appliedAction?: string;
+}
+
 /**
  * Kafka consumer that listens for workflow question generation and evaluation
  * events from the Workflow Service. On receipt, forwards the data to the
@@ -70,9 +88,11 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
   private isRunning = false;
 
   constructor(
-    private readonly realtimeGateway: RealtimeGateway,
+    @Inject(WORKFLOW_REALTIME_NOTIFIER)
+    private readonly realtimeGateway: WorkflowRealtimeNotifier,
     private readonly configService: ConfigService,
     private readonly sessionCompletion: SessionCompletionService,
+    private readonly submissions: AnswerSubmissionRepository,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -106,6 +126,7 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
         TOPIC_QUESTION_GENERATED,
         TOPIC_EVALUATION_COMPLETED,
         TOPIC_STEP_FAILED,
+        TOPIC_ANSWER_PROCESSED,
       ],
       fromBeginning: false,
     });
@@ -146,13 +167,20 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
 
       switch (topic) {
         case TOPIC_QUESTION_GENERATED:
-          await this.handleQuestionGenerated(eventPayload as QuestionGeneratedEvent);
+          await this.handleQuestionGenerated(
+            eventPayload as QuestionGeneratedEvent,
+          );
           break;
         case TOPIC_EVALUATION_COMPLETED:
-          await this.handleEvaluationCompleted(eventPayload as EvaluationCompletedEvent);
+          await this.handleEvaluationCompleted(
+            eventPayload as EvaluationCompletedEvent,
+          );
           break;
         case TOPIC_STEP_FAILED:
           await this.handleStepFailed(eventPayload as WorkflowStepFailedEvent);
+          break;
+        case TOPIC_ANSWER_PROCESSED:
+          await this.handleAnswerProcessed(eventPayload as AnswerProcessedEvent);
           break;
         default:
           this.logger.warn(`Unexpected topic: ${topic}`);
@@ -188,12 +216,23 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
         : 'default';
 
     // Cache so late joiners (reconnect / joined-gate timeout) get a replay.
-    this.realtimeGateway.cacheSessionQuestion(event.sessionId, {
+    const cacheResult = await this.realtimeGateway.cacheSessionQuestion(event.sessionId, {
       questionText: event.questionText,
       questionId: event.questionId,
       topic: event.topic,
       voiceId,
     });
+    if (cacheResult === 'delivered') {
+      this.logger.debug(
+        `Ignoring already delivered question ${event.questionId} for session ${event.sessionId}`,
+      );
+      return;
+    }
+    if (cacheResult === 'pending_same') {
+      this.logger.debug(
+        `Replaying unacknowledged question ${event.questionId} after Kafka redelivery`,
+      );
+    }
 
     // Proctor pause: keep the turn cached but do not push question/TTS to the
     // client (resume will replay). Prevents silent question advance while paused.
@@ -263,6 +302,37 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
     );
   }
 
+  private async handleAnswerProcessed(event: AnswerProcessedEvent): Promise<void> {
+    if (!event.sessionId || !event.submissionId) {
+      this.logger.warn('Received answer_processed event without sessionId/submissionId');
+      return;
+    }
+    if (!['accepted', 'duplicate', 'stale', 'failed'].includes(event.status)) {
+      this.logger.warn(`Received answer_processed event with invalid status ${String(event.status)}`);
+      return;
+    }
+    const row = await this.submissions.recordWorkflowReceipt({
+      sessionId: event.sessionId,
+      submissionId: event.submissionId,
+      workflowStatus: event.status,
+      appliedAction: event.appliedAction,
+    });
+    if (!row) {
+      // Terminal receipt replays are harmless; missing rows can occur during
+      // a rolling deployment before the Gateway starts writing durable rows.
+      this.logger.debug(
+        `Ignoring unmatched/terminal answer_processed receipt session=${event.sessionId} submission=${event.submissionId}`,
+      );
+      return;
+    }
+    this.realtimeGateway.sendTurnProcessed(row.user_id, {
+      sessionId: row.session_id,
+      submissionId: row.submission_id,
+      status: event.status,
+      appliedAction: event.appliedAction,
+    });
+  }
+
   private resolveSessionId(event: WorkflowStepFailedEvent): string | null {
     if (event.sessionId) {
       return event.sessionId;
@@ -273,7 +343,9 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
     return match?.[1] ?? null;
   }
 
-  private async handleStepFailed(event: WorkflowStepFailedEvent): Promise<void> {
+  private async handleStepFailed(
+    event: WorkflowStepFailedEvent,
+  ): Promise<void> {
     const sessionId = this.resolveSessionId(event);
     if (!sessionId) {
       this.logger.warn(

@@ -19,6 +19,16 @@ export class SubmitAnswerDto {
   @Type(() => Number)
   question_index!: number;
 
+  /** Stable ID of the main workflow question the candidate answered. */
+  @IsString()
+  @IsNotEmpty({ message: 'question_id is required' })
+  question_id!: string;
+
+  /** Opaque, client-generated ID kept unchanged when the HTTP request retries. */
+  @IsString()
+  @IsNotEmpty({ message: 'submission_id is required' })
+  submission_id!: string;
+
   @IsString()
   @IsNotEmpty({ message: 'question_text is required' })
   question_text!: string;

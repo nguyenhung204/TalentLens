@@ -4,4 +4,5 @@ export type {
   SessionCompletedEvent,
   SessionCheckpoint,
   InterruptResult,
+  AnswerSubmissionRecovery,
 } from './interview-session.interface';

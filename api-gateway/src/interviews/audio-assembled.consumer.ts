@@ -9,8 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Kafka, Consumer, EachMessagePayload } from 'kafkajs';
 import type { Producer } from 'kafkajs';
-import { Pool } from 'pg';
-import { PG_POOL } from './pg.provider';
+import { InterviewQARepository } from '../database';
 import { IdempotentConsumerService } from '../kafka';
 import { KAFKA_PRODUCER } from '../outbox';
 import {
@@ -35,9 +34,13 @@ function isTransientError(error: unknown): boolean {
   const code = (error as { code?: unknown })?.code;
   if (typeof code !== 'string') return false;
   return (
-    ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN'].includes(
-      code,
-    ) ||
+    [
+      'ECONNREFUSED',
+      'ECONNRESET',
+      'ETIMEDOUT',
+      'ENOTFOUND',
+      'EAI_AGAIN',
+    ].includes(code) ||
     code.startsWith('08') || // PG class 08: connection exceptions
     code.startsWith('53') || // PG class 53: insufficient resources
     code.startsWith('57') // PG class 57: operator intervention (shutdown, etc.)
@@ -64,7 +67,6 @@ export function shouldPreferOffline(live: string, offline: string): boolean {
   if (ot >= lt) return true;
   return ot >= Math.max(3, Math.floor(lt * 0.6));
 }
-
 
 /**
  * Payload shape for audio.assembled events from the AI Service.
@@ -96,8 +98,9 @@ function normalizeAudioAssembledEvent(
       cadenceRaw && typeof cadenceRaw === 'object' && !Array.isArray(cadenceRaw)
         ? (cadenceRaw as Record<string, unknown>)
         : undefined,
-    offlineTranscript: (raw.offlineTranscript ??
-      raw.offline_transcript) as string | undefined,
+    offlineTranscript: (raw.offlineTranscript ?? raw.offline_transcript) as
+      | string
+      | undefined,
   };
 }
 
@@ -114,10 +117,12 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
   private isRunning = false;
 
   constructor(
-    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly qa: InterviewQARepository,
     private readonly configService: ConfigService,
     private readonly idempotentService: IdempotentConsumerService,
-    @Optional() @Inject(KAFKA_PRODUCER) private readonly kafkaProducer?: Producer,
+    @Optional()
+    @Inject(KAFKA_PRODUCER)
+    private readonly kafkaProducer?: Producer,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -217,29 +222,23 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
 
       if (UUID_REGEX.test(questionId)) {
         // questionId is a UUID: match against the interview_qa row id
-        const result = await this.pool.query(
-          `UPDATE interview_qa
-           SET answer_audio_path = $1
-           WHERE session_id = $2 AND id = $3
-           RETURNING id`,
-          [event.minioPath, event.sessionId, questionId],
+        matchedRowId = await this.qa.attachAudioByQaId(
+          event.sessionId,
+          questionId,
+          event.minioPath,
         );
-        matched = (result.rowCount ?? 0) > 0;
-        matchedRowId = matched ? (result.rows[0]?.id as string) : null;
+        matched = !!matchedRowId;
       }
 
       // If questionId is a pure integer string, match by question_index.
       if (!matched && /^\d+$/.test(questionId)) {
         const questionIndex = parseInt(questionId, 10);
-        const result = await this.pool.query(
-          `UPDATE interview_qa
-           SET answer_audio_path = $1
-           WHERE session_id = $2 AND question_index = $3
-           RETURNING id`,
-          [event.minioPath, event.sessionId, questionIndex],
+        matchedRowId = await this.qa.attachAudioByQuestionIndex(
+          event.sessionId,
+          questionIndex,
+          event.minioPath,
         );
-        matched = (result.rowCount ?? 0) > 0;
-        matchedRowId = matched ? (result.rows[0]?.id as string) : null;
+        matched = !!matchedRowId;
       }
 
       // Campaign bank ids: workflow emits hr-q-{QuestionIndex} where index 0
@@ -248,15 +247,12 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
         const hrMatch = /^hr-q-(\d+)$/i.exec(questionId);
         if (hrMatch) {
           const questionIndex = parseInt(hrMatch[1], 10);
-          const result = await this.pool.query(
-            `UPDATE interview_qa
-             SET answer_audio_path = $1
-             WHERE session_id = $2 AND question_index = $3
-             RETURNING id`,
-            [event.minioPath, event.sessionId, questionIndex],
+          matchedRowId = await this.qa.attachAudioByQuestionIndex(
+            event.sessionId,
+            questionIndex,
+            event.minioPath,
           );
-          matched = (result.rowCount ?? 0) > 0;
-          matchedRowId = matched ? (result.rows[0]?.id as string) : null;
+          matched = !!matchedRowId;
         }
       }
 
@@ -265,46 +261,25 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
       // of warning on a benign race. Skip when the id still looks like a
       // soft-turn that failed to strip (avoid stealing another question's slot).
       const looksLikeSoftTurn =
-        /-(?:encourage|clarify|redirect|followup|confirm)-\d+$/i.test(event.questionId) &&
-        questionId === event.questionId;
+        /-(?:encourage|clarify|redirect|followup|confirm)-\d+$/i.test(
+          event.questionId,
+        ) && questionId === event.questionId;
       if (!matched && !looksLikeSoftTurn) {
-        const result = await this.pool.query(
-          `UPDATE interview_qa
-           SET answer_audio_path = $1
-           WHERE id = (
-             SELECT id FROM interview_qa
-             WHERE session_id = $2 AND answer_audio_path IS NULL
-             ORDER BY question_index ASC
-             LIMIT 1
-           )
-           RETURNING id`,
-          [event.minioPath, event.sessionId],
+        matchedRowId = await this.qa.attachAudioToFirstUnassigned(
+          event.sessionId,
+          event.minioPath,
         );
-        matched = (result.rowCount ?? 0) > 0;
-        matchedRowId = matched ? (result.rows[0]?.id as string) : null;
+        matched = !!matchedRowId;
       }
 
       if (matched && matchedRowId && event.cadence) {
         // Store under proctor_signals (HR-only namespace). Candidate history
         // responses scrub this key — never expose anti-cheat metrics live.
-        await this.pool.query(
-          `UPDATE interview_qa
-           SET feedback = COALESCE(feedback, '{}'::jsonb)
-             || jsonb_build_object(
-                  'proctor_signals',
-                  COALESCE(feedback->'proctor_signals', '{}'::jsonb)
-                    || jsonb_build_object('cadence', $1::jsonb)
-                )
-           WHERE id = $2`,
-          [JSON.stringify(event.cadence), matchedRowId],
-        );
+        await this.qa.addCadenceSignal(matchedRowId, event.cadence);
       }
 
       if (matched && matchedRowId) {
-        await this.applyOfflineWriteBack(
-          matchedRowId,
-          event.offlineTranscript,
-        );
+        await this.applyOfflineWriteBack(matchedRowId, event.offlineTranscript);
         await this.maybeEmitOfflineReady(event.sessionId);
       }
 
@@ -347,66 +322,24 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
   ): Promise<void> {
     const offline = (offlineTranscript || '').trim();
     if (!offline) {
-      await this.pool.query(
-        `UPDATE interview_qa
-         SET feedback = COALESCE(feedback, '{}'::jsonb)
-           || jsonb_build_object('transcript_source', 'offline_failed')
-         WHERE id = $1
-           AND COALESCE(feedback->>'transcript_source', '') = ''`,
-        [rowId],
-      );
+      await this.qa.markOfflineTranscriptFailed(rowId);
       return;
     }
 
-    const current = await this.pool.query(
-      `SELECT answer_text FROM interview_qa WHERE id = $1`,
-      [rowId],
-    );
-    const live = String(current.rows[0]?.answer_text ?? '');
+    const current = await this.qa.findById(rowId);
+    const live = String(current?.answer_text ?? '');
     if (!shouldPreferOffline(live, offline)) {
-      await this.pool.query(
-        `UPDATE interview_qa
-         SET feedback = COALESCE(feedback, '{}'::jsonb)
-           || jsonb_build_object(
-                'transcript_source', 'live_kept',
-                'answer_text_offline', $1::text
-              )
-         WHERE id = $2`,
-        [offline, rowId],
-      );
+      await this.qa.recordOfflineTranscriptKept(rowId, offline);
       return;
     }
 
-    await this.pool.query(
-      `UPDATE interview_qa
-       SET answer_text = $1,
-           feedback = COALESCE(feedback, '{}'::jsonb)
-             || jsonb_build_object(
-                  'transcript_source', 'offline',
-                  'answer_text_live', $2::text
-                )
-       WHERE id = $3`,
-      [offline, live, rowId],
-    );
+    await this.qa.replaceWithOfflineTranscript(rowId, offline, live);
     this.logger.debug(`Offline write-back applied for interview_qa ${rowId}`);
   }
 
   private async maybeEmitOfflineReady(sessionId: string): Promise<void> {
-    const result = await this.pool.query(
-      `SELECT
-         COUNT(*) FILTER (
-           WHERE NULLIF(BTRIM(answer_audio_path), '') IS NOT NULL
-         )::int AS with_audio,
-         COUNT(*) FILTER (
-           WHERE NULLIF(BTRIM(answer_audio_path), '') IS NOT NULL
-             AND COALESCE(feedback->>'transcript_source', '') <> ''
-         )::int AS decided
-       FROM interview_qa
-       WHERE session_id = $1`,
-      [sessionId],
-    );
-    const withAudio = Number(result.rows[0]?.with_audio ?? 0);
-    const decided = Number(result.rows[0]?.decided ?? 0);
+    const { withAudio, decided } =
+      await this.qa.getOfflineTranscriptProgress(sessionId);
     if (withAudio === 0 || decided < withAudio) {
       return;
     }
@@ -430,7 +363,9 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
           },
         ],
       });
-      this.logger.log(`Published ${OFFLINE_READY_TOPIC} for session ${sessionId}`);
+      this.logger.log(
+        `Published ${OFFLINE_READY_TOPIC} for session ${sessionId}`,
+      );
     } catch (err) {
       this.logger.warn(
         `Failed to publish ${OFFLINE_READY_TOPIC}: ${(err as Error).message}`,

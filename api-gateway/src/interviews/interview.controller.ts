@@ -19,6 +19,7 @@ import {
   InterviewQA,
   SessionCheckpoint,
   InterruptResult,
+  AnswerSubmissionRecovery,
 } from './interfaces';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
@@ -42,12 +43,27 @@ export class InterviewController {
 
   @Post('answers')
   @HttpCode(HttpStatus.CREATED)
-  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
+  @UsePipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  )
   async submitAnswer(
     @CurrentUser() user: JwtPayload,
     @Body() dto: SubmitAnswerDto,
   ): Promise<InterviewQA> {
     return this.interviewService.submitAnswer(user.sub, dto);
+  }
+
+  @Get('sessions/:sessionId/submissions/:submissionId')
+  async getAnswerSubmission(
+    @CurrentUser() user: JwtPayload,
+    @Param('sessionId') sessionId: string,
+    @Param('submissionId') submissionId: string,
+  ): Promise<AnswerSubmissionRecovery> {
+    return this.interviewService.getAnswerSubmission(user.sub, sessionId, submissionId);
   }
 
   @Get('sessions/:sessionId/checkpoint')

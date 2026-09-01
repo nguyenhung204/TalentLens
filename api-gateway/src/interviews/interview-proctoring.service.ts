@@ -6,8 +6,10 @@ import {
   ForbiddenException,
   Inject,
 } from '@nestjs/common';
-import { Pool } from 'pg';
-import { PG_POOL } from './pg.provider';
+import {
+  InterviewLifecycleRepository,
+  TransactionManager,
+} from '../database';
 import { InterruptSessionDto } from './dto/interrupt-session.dto';
 import {
   InterviewSession,
@@ -20,48 +22,38 @@ import {
   type SessionRealtimeNotifier,
 } from './session-realtime.notifier';
 
-/**
- * Proctoring interrupt / resume flows with realtime side-effects.
- */
+/** Proctoring interrupt / resume flows with realtime side-effects. */
 @Injectable()
 export class InterviewProctoringService {
   private readonly logger = new Logger(InterviewProctoringService.name);
 
   constructor(
-    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly tx: TransactionManager,
+    private readonly lifecycle: InterviewLifecycleRepository,
     private readonly interviewService: InterviewService,
     @Inject(SESSION_REALTIME_NOTIFIER)
     private readonly realtimeNotifier: SessionRealtimeNotifier,
   ) {}
 
   /**
-   * Idempotent interrupt handler with row-level lock.
-   * attempt_count increases once per interviewing→paused transition.
+   * Idempotent interrupt handler. The session is row-locked and all lifecycle
+   * writes share one transaction; socket side-effects happen only after commit.
    */
   async interruptSession(
     userId: string,
     sessionId: string,
     dto: InterruptSessionDto,
   ): Promise<InterruptResult> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-
-      const lockResult = await client.query(
-        `SELECT * FROM interview_sessions
-         WHERE id = $1 AND user_id = $2
-         FOR UPDATE`,
-        [sessionId, userId],
+    const outcome = await this.tx.execute(async (client) => {
+      const session = await this.lifecycle.lockSessionForUser(
+        client,
+        sessionId,
+        userId,
       );
-      if (!lockResult.rows[0]) {
-        throw new NotFoundException('Interview session not found');
-      }
+      if (!session) throw new NotFoundException('Interview session not found');
 
-      const session = lockResult.rows[0] as InterviewSession;
       const maxAttempts = session.max_attempts ?? 3;
       let attemptCount = session.attempt_count ?? 0;
-      let status = session.status;
-      let forfeited = false;
 
       if (
         [
@@ -70,136 +62,98 @@ export class InterviewProctoringService {
           'awaiting_media',
           'evaluating',
           'system_failed',
-        ].includes(status)
+        ].includes(session.status)
       ) {
-        await client.query('COMMIT');
-        return this.buildInterruptResult(session);
+        return { session: session as InterviewSession, notify: false };
       }
 
-      if (status === 'paused') {
-        // Already paused — log additional reasons without incrementing attempt.
-        // Re-assert TTS suspend in case a late workflow soft-turn started audio.
-        this.realtimeNotifier.ensureTtsSuspended(sessionId);
-        await client.query(
-          `INSERT INTO session_interrupt_events
-           (session_id, attempt_number, question_index, reasons, client_metadata)
-           VALUES ($1, $2, $3, $4, $5)`,
-          [
-            sessionId,
-            attemptCount,
-            dto.question_index,
-            dto.reasons,
-            JSON.stringify(dto.client_metadata ?? {}),
-          ],
-        );
-        await client.query('COMMIT');
-        return this.buildInterruptResult(session);
+      if (session.status === 'paused') {
+        // Record the extra reason but do not spend another attempt.
+        await this.lifecycle.recordInterrupt(client, {
+          sessionId,
+          attemptNumber: attemptCount,
+          questionIndex: dto.question_index,
+          reasons: dto.reasons,
+          clientMetadata: dto.client_metadata,
+        });
+        return {
+          session: session as InterviewSession,
+          notify: false,
+          ensureTtsSuspended: true,
+        };
       }
 
-      // interviewing → paused (or created → paused)
+      // interviewing -> paused (or created -> paused)
       attemptCount += 1;
       const reasonText = dto.reasons.join(', ');
-      forfeited = attemptCount >= maxAttempts;
-      status = forfeited ? 'forfeited' : 'paused';
-
-      await client.query(
-        `UPDATE interview_sessions
-         SET status = $1,
-             attempt_count = $2,
-             current_question_index = $3,
-             paused_at = NOW(),
-             last_interrupt_reason = $4
-         WHERE id = $5`,
-        [status, attemptCount, dto.question_index, reasonText, sessionId],
-      );
-
-      await client.query(
-        `INSERT INTO session_interrupt_events
-         (session_id, attempt_number, question_index, reasons, client_metadata)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [
-          sessionId,
-          attemptCount,
-          dto.question_index,
-          dto.reasons,
-          JSON.stringify(dto.client_metadata ?? {}),
-        ],
-      );
-
-      // Log each reason as technical event for HR timeline
-      for (const reason of dto.reasons) {
-        await client.query(
-          `INSERT INTO technical_media_events
-           (session_id, question_index, event_type, value_json)
-           VALUES ($1, $2, $3, $4)`,
-          [
-            sessionId,
-            dto.question_index,
-            reason,
-            JSON.stringify({ attempt: attemptCount }),
-          ],
-        );
-      }
-
-      await client.query('COMMIT');
-
-      const updated = {
-        ...session,
-        status,
-        attempt_count: attemptCount,
-        current_question_index: dto.question_index,
-        last_interrupt_reason: reasonText,
-      };
-
-      // Notify client via WebSocket (also cancelTTS + latch TTS suspend)
-      this.logger.log(
-        `Interrupting session ${sessionId}: status=${status}, attempt=${attemptCount}/${maxAttempts}, reasons=${reasonText}`,
-      );
-      this.realtimeNotifier.sendSessionInterrupted(userId, {
+      const forfeited = attemptCount >= maxAttempts;
+      const status = forfeited ? 'forfeited' : 'paused';
+      const updated = await this.lifecycle.pauseForInterrupt(client, {
         sessionId,
         status,
         attemptCount,
-        maxAttempts,
-        attemptsRemaining: Math.max(0, maxAttempts - attemptCount),
-        forfeited,
-        reasons: dto.reasons,
         questionIndex: dto.question_index,
+        reasonText,
       });
+      await this.lifecycle.recordInterrupt(client, {
+        sessionId,
+        attemptNumber: attemptCount,
+        questionIndex: dto.question_index,
+        reasons: dto.reasons,
+        clientMetadata: dto.client_metadata,
+      });
+      await this.lifecycle.recordTechnicalReasons(client, {
+        sessionId,
+        questionIndex: dto.question_index,
+        reasons: dto.reasons,
+        attemptCount,
+      });
+      return {
+        session: updated as InterviewSession,
+        notify: true,
+        forfeited,
+      };
+    });
 
-      return this.buildInterruptResult(updated, forfeited);
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
+    if (outcome.ensureTtsSuspended) {
+      // A failed audit transaction must never change the client state.
+      this.realtimeNotifier.ensureTtsSuspended(sessionId);
     }
+    if (!outcome.notify) return this.buildInterruptResult(outcome.session);
+
+    const maxAttempts = outcome.session.max_attempts ?? 3;
+    const attemptCount = outcome.session.attempt_count ?? 0;
+    this.logger.log(
+      `Interrupting session ${sessionId}: status=${outcome.session.status}, attempt=${attemptCount}/${maxAttempts}, reasons=${dto.reasons.join(', ')}`,
+    );
+    this.realtimeNotifier.sendSessionInterrupted(userId, {
+      sessionId,
+      status: outcome.session.status,
+      attemptCount,
+      maxAttempts,
+      attemptsRemaining: Math.max(0, maxAttempts - attemptCount),
+      forfeited: outcome.forfeited ?? false,
+      reasons: dto.reasons,
+      questionIndex: dto.question_index,
+    });
+    return this.buildInterruptResult(outcome.session, outcome.forfeited);
   }
 
-  /**
-   * Resume from checkpoint after violation (if attempts remain).
-   */
+  /** Resume from checkpoint after a violation, if attempts remain. */
   async resumeSession(
     userId: string,
     sessionId: string,
   ): Promise<SessionCheckpoint> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-
-      const lockResult = await client.query(
-        `SELECT * FROM interview_sessions
-         WHERE id = $1 AND user_id = $2
-         FOR UPDATE`,
-        [sessionId, userId],
+    await this.tx.execute(async (client) => {
+      const session = await this.lifecycle.lockSessionForUser(
+        client,
+        sessionId,
+        userId,
       );
-      if (!lockResult.rows[0]) {
-        throw new NotFoundException('Interview session not found');
-      }
+      if (!session) throw new NotFoundException('Interview session not found');
 
-      const session = lockResult.rows[0] as InterviewSession;
       const maxAttempts = session.max_attempts ?? 3;
       const attemptCount = session.attempt_count ?? 0;
-
       if (session.status === 'forfeited') {
         throw new ForbiddenException(
           'Maximum violation attempts reached. Session forfeited.',
@@ -210,30 +164,15 @@ export class InterviewProctoringService {
           'No attempts remaining. Session cannot be resumed.',
         );
       }
-      // Idempotent: client may have paused locally (optimistic fullscreen-exit)
-      // without a successful server interrupt. Allow resume from interviewing so
-      // TTS unsuspend + UI recovery still work instead of permanent 400.
-      if (session.status === 'interviewing') {
-        await client.query('COMMIT');
-      } else if (session.status === 'paused') {
-        await client.query(
-          `UPDATE interview_sessions
-           SET status = 'interviewing', paused_at = NULL
-           WHERE id = $1`,
-          [sessionId],
-        );
-        await client.query('COMMIT');
-      } else {
+      // Idempotently accept an optimistic client-side pause from interviewing.
+      if (session.status === 'paused') {
+        await this.lifecycle.resumeIfPaused(client, sessionId);
+      } else if (session.status !== 'interviewing') {
         throw new BadRequestException(
           `Cannot resume session with status ${session.status}`,
         );
       }
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+    });
 
     const checkpoint = await this.interviewService.getCheckpoint(
       userId,

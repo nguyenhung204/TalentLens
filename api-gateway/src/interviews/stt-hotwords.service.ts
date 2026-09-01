@@ -1,8 +1,10 @@
-import { Injectable, Logger, Inject } from '@nestjs/common';
-import { Pool } from 'pg';
-import { PG_POOL } from './pg.provider';
+import { Injectable, Logger } from '@nestjs/common';
+import { CvRepository, JobDescriptionRepository } from '../database';
 import { SessionQueryService } from './session-query.service';
-import { extractSkillsFromStructured, extractEntityHotwordsFromStructured } from '../cv/cv-contact.util';
+import {
+  extractSkillsFromStructured,
+  extractEntityHotwordsFromStructured,
+} from '../cv/cv-contact.util';
 
 const STT_HOTWORD_CAP = 12;
 const STT_HOTWORD_MAX_LEN = 40;
@@ -18,8 +20,9 @@ export class SttHotwordsService {
   private readonly logger = new Logger(SttHotwordsService.name);
 
   constructor(
-    @Inject(PG_POOL) private readonly pool: Pool,
     private readonly sessionQuery: SessionQueryService,
+    private readonly jobDescriptions: JobDescriptionRepository,
+    private readonly cvs: CvRepository,
   ) {}
 
   /**
@@ -36,32 +39,20 @@ export class SttHotwordsService {
     try {
       let jdHotwords: string[] = [];
       if (session.job_description_id) {
-        const jdResult = await this.pool.query(
-          `SELECT competencies
-           FROM job_descriptions
-           WHERE id = $1`,
-          [session.job_description_id],
+        jdHotwords = this.extractJdHotwords(
+          await this.jobDescriptions.getCompetencies(
+            session.job_description_id,
+          ),
         );
-        if (jdResult.rows.length > 0) {
-          const jdRow = jdResult.rows[0] as { competencies: unknown };
-          jdHotwords = this.extractJdHotwords(jdRow.competencies);
-        }
       }
 
       let cvSkillHotwords: string[] = [];
       let cvEntityHotwords: string[] = [];
       if (session.cv_document_id) {
-        const cvResult = await this.pool.query(
-          `SELECT structured_data
-           FROM cv_documents
-           WHERE id = $1`,
-          [session.cv_document_id],
+        const structured = await this.cvs.getStructuredData(
+          session.cv_document_id,
         );
-        if (cvResult.rows.length > 0) {
-          const structured = cvResult.rows[0].structured_data as
-            | Record<string, unknown>
-            | null
-            | undefined;
+        if (structured) {
           const data = structured ?? {};
           cvEntityHotwords = this.normalizeHotwordList(
             extractEntityHotwordsFromStructured(data),
@@ -129,8 +120,8 @@ export class SttHotwordsService {
           } else if (c && typeof c === 'object') {
             const obj = c as Record<string, unknown>;
             for (const key of ['name', 'skill', 'title', 'label']) {
-              if (typeof obj[key] === 'string' && (obj[key] as string).trim()) {
-                direct.push((obj[key] as string).trim());
+              if (typeof obj[key] === 'string' && obj[key].trim()) {
+                direct.push(obj[key].trim());
               }
             }
           }
@@ -151,11 +142,8 @@ export class SttHotwordsService {
               } else if (item && typeof item === 'object') {
                 const nested = item as Record<string, unknown>;
                 for (const nk of ['name', 'skill', 'title', 'label']) {
-                  if (
-                    typeof nested[nk] === 'string' &&
-                    (nested[nk] as string).trim()
-                  ) {
-                    direct.push((nested[nk] as string).trim());
+                  if (typeof nested[nk] === 'string' && nested[nk].trim()) {
+                    direct.push(nested[nk].trim());
                   }
                 }
               }

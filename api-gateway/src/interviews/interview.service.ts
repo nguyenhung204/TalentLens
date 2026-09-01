@@ -3,11 +3,21 @@ import {
   Logger,
   NotFoundException,
   BadRequestException,
+  ConflictException,
+  InternalServerErrorException,
   ServiceUnavailableException,
   Inject,
 } from '@nestjs/common';
-import { Pool } from 'pg';
-import { PG_POOL } from './pg.provider';
+import { createHash } from 'crypto';
+import {
+  SessionRepository,
+  InterviewQARepository,
+  InterviewLifecycleRepository,
+  JobDescriptionRepository,
+  CvRepository,
+  TransactionManager,
+  AnswerSubmissionRepository,
+} from '../database';
 import { OutboxService } from '../outbox';
 import { GrpcClientService } from '../grpc-client';
 import { CreateSessionDto } from './dto/create-session.dto';
@@ -16,22 +26,31 @@ import {
   InterviewSession,
   InterviewQA,
   SessionCheckpoint,
+  AnswerSubmissionRecovery,
 } from './interfaces';
 import { SessionQueryService } from './session-query.service';
 import {
   SESSION_REALTIME_NOTIFIER,
   type SessionRealtimeNotifier,
 } from './session-realtime.notifier';
+import { AnswerSubmissionRelayWorker } from './answer-submission-relay.worker';
 
 @Injectable()
 export class InterviewService {
   private readonly logger = new Logger(InterviewService.name);
 
   constructor(
-    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly sessions: SessionRepository,
+    private readonly qaRepo: InterviewQARepository,
+    private readonly submissions: AnswerSubmissionRepository,
+    private readonly lifecycle: InterviewLifecycleRepository,
+    private readonly jobDescriptions: JobDescriptionRepository,
+    private readonly cvs: CvRepository,
+    private readonly tx: TransactionManager,
     private readonly outboxService: OutboxService,
     private readonly grpcClientService: GrpcClientService,
     private readonly sessionQuery: SessionQueryService,
+    private readonly answerSubmissionRelay: AnswerSubmissionRelayWorker,
     @Inject(SESSION_REALTIME_NOTIFIER)
     private readonly realtimeNotifier: SessionRealtimeNotifier,
   ) {}
@@ -46,57 +65,37 @@ export class InterviewService {
     userId: string,
     dto: CreateSessionDto,
   ): Promise<InterviewSession> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-
-      // Validate job_description_id exists
-      const jdResult = await client.query(
-        'SELECT id FROM job_descriptions WHERE id = $1',
-        [dto.job_description_id],
-      );
-      if (jdResult.rows.length === 0) {
+    const session = await this.tx.execute(async (client) => {
+      if (!(await this.jobDescriptions.exists(dto.job_description_id, client))) {
         throw new NotFoundException(
           `Job description with id ${dto.job_description_id} not found`,
         );
       }
 
-      // Validate cv_document_id exists if provided
-      if (dto.cv_document_id) {
-        const cvResult = await client.query(
-          'SELECT id FROM cv_documents WHERE id = $1',
-          [dto.cv_document_id],
+      if (dto.cv_document_id && !(await this.cvs.exists(dto.cv_document_id, client))) {
+        throw new NotFoundException(
+          `CV document with id ${dto.cv_document_id} not found`,
         );
-        if (cvResult.rows.length === 0) {
-          throw new NotFoundException(
-            `CV document with id ${dto.cv_document_id} not found`,
-          );
-        }
       }
 
-      // Create interview session record
-      const result = await client.query(
-        `INSERT INTO interview_sessions (user_id, job_description_id, cv_document_id, language_preference, status)
-         VALUES ($1, $2, $3, $4, 'created')
-         RETURNING *`,
-        [
+      const created = await this.sessions.create(
+        {
           userId,
-          dto.job_description_id,
-          dto.cv_document_id ?? null,
-          dto.language_preference,
-        ],
+          jobDescriptionId: dto.job_description_id,
+          cvDocumentId: dto.cv_document_id ?? null,
+          languagePreference: dto.language_preference,
+        },
+        client,
       );
-
-      const session = result.rows[0] as InterviewSession;
 
       // Write session.created event to outbox
       await this.outboxService.publishEvent(client, {
         aggregateType: 'session',
-        aggregateId: session.id,
+        aggregateId: created.id,
         eventType: 'session.created',
         topic: 'session.created',
         payload: {
-          sessionId: session.id,
+          sessionId: created.id,
           userId,
           jdId: dto.job_description_id,
           cvId: dto.cv_document_id ?? null,
@@ -105,7 +104,8 @@ export class InterviewService {
         },
       });
 
-      await client.query('COMMIT');
+      return created as InterviewSession;
+    });
 
       // Initiate workflow in Workflow Service via gRPC
       try {
@@ -125,13 +125,7 @@ export class InterviewService {
         );
       }
 
-      return session;
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+    return session;
   }
 
   /**
@@ -143,18 +137,10 @@ export class InterviewService {
     dto: SubmitAnswerDto,
   ): Promise<InterviewQA> {
     // Verify session belongs to user and is active
-    const sessionResult = await this.pool.query(
-      'SELECT * FROM interview_sessions WHERE id = $1 AND user_id = $2',
-      [dto.session_id, userId],
-    );
-
-    if (sessionResult.rows.length === 0) {
-      throw new NotFoundException(
-        `Interview session with id ${dto.session_id} not found`,
-      );
-    }
-
-    const session = sessionResult.rows[0] as InterviewSession;
+    const session = (await this.sessions.findByIdAndUserOrFail(
+      dto.session_id,
+      userId,
+    )) as InterviewSession;
     const blockedStatuses = [
       'completed',
       'forfeited',
@@ -169,67 +155,93 @@ export class InterviewService {
       );
     }
 
-    // Persist the answer to interview_qa (UPSERT). Soft-turn follow-ups on the
-    // same question_index append so the HR report sees the full answer.
-    const result = await this.pool.query(
-      `INSERT INTO interview_qa (session_id, question_index, question_text, answer_text, answer_audio_path)
-       VALUES ($1, $2, $3, $4, $5)
-       ON CONFLICT (session_id, question_index)
-       DO UPDATE SET
-         answer_text = CASE
-           WHEN NULLIF(BTRIM(interview_qa.answer_text), '') IS NULL
-             THEN EXCLUDED.answer_text
-           WHEN NULLIF(BTRIM(EXCLUDED.answer_text), '') IS NULL
-             THEN interview_qa.answer_text
-           WHEN interview_qa.answer_text = EXCLUDED.answer_text
-             OR RIGHT(interview_qa.answer_text, LENGTH(EXCLUDED.answer_text) + 1)
-                = E'\\n' || EXCLUDED.answer_text
-             THEN interview_qa.answer_text
-           ELSE interview_qa.answer_text || E'\\n' || EXCLUDED.answer_text
-         END,
-         question_text = EXCLUDED.question_text,
-         answer_audio_path = COALESCE(EXCLUDED.answer_audio_path, interview_qa.answer_audio_path)
-       RETURNING *`,
-      [
+    const payloadHash = this.hashAnswerSubmission(dto);
+    const persisted = await this.tx.execute(async (client) => {
+      // Re-check under row lock so completion/pause cannot race a committed
+      // answer submission into the durable relay after the outer read.
+      const lockedSession = await this.sessions.lockForAnswerSubmission(
+        client,
         dto.session_id,
-        dto.question_index,
-        dto.question_text,
-        dto.answer_text,
-        dto.answer_audio_path ?? null,
-      ],
-    );
-
-    const qa = result.rows[0] as InterviewQA;
-
-    // Forward to Workflow Service via gRPC for evaluation orchestration.
-    // callSubmitAnswer already retries transient gRPC errors with backoff.
-    // The answer is persisted above, so if the workflow signal ultimately
-    // fails we MUST surface it: previously the error was swallowed and the
-    // client waited forever for a next question that never came ("AI freeze").
-    try {
-      const ack = await this.grpcClientService.callSubmitAnswer({
+        userId,
+      );
+      if (!lockedSession) throw new NotFoundException('Interview session not found');
+      if (blockedStatuses.includes(lockedSession.status)) {
+        throw new BadRequestException(
+          `Cannot submit answers when session status is ${lockedSession.status}`,
+        );
+      }
+      const claim = await this.submissions.createOrGet(client, {
         sessionId: dto.session_id,
-        questionId: qa.id,
+        userId,
+        submissionId: dto.submission_id,
+        payloadHash,
+        questionId: dto.question_id,
+        questionIndex: dto.question_index,
+        questionText: dto.question_text,
         answerText: dto.answer_text,
-        answerAudioPath: dto.answer_audio_path ?? '',
+        answerAudioPath: dto.answer_audio_path ?? null,
         answerDurationMs: dto.answer_duration_ms ?? 0,
       });
-      this.logger.debug(
-        `Answer submitted to Workflow Service for session ${dto.session_id}: acknowledged=${ack.acknowledged}, nextAction=${ack.nextAction}`,
+
+      if (!claim.created) {
+        if (claim.row.payload_hash !== payloadHash) {
+          throw new ConflictException(
+            'submission_id was already used with a different answer payload',
+          );
+        }
+        return { created: false, qaId: claim.row.qa_id, qa: null as InterviewQA | null };
+      }
+
+      // This UPSERT and the durable relay row commit atomically. A failed
+      // request can therefore be recovered without requiring the browser to retry.
+      const qa = (await this.qaRepo.upsertAnswer(
+        {
+          sessionId: dto.session_id,
+          questionIndex: dto.question_index,
+          questionText: dto.question_text,
+          answerText: dto.answer_text,
+          answerAudioPath: dto.answer_audio_path ?? null,
+        },
+        client,
+      )) as InterviewQA;
+      await this.submissions.attachQAForSession(
+        client,
+        dto.session_id,
+        dto.submission_id,
+        qa.id,
       );
-      // Positive heartbeat: the answer reached the workflow and the next turn
-      // is being generated. Lets the client distinguish "thinking" from "dead".
-      this.realtimeNotifier.sendSessionProcessing(userId, dto.session_id);
-    } catch (error) {
-      this.logger.error(
-        `Failed to forward answer to Workflow Service for session ${dto.session_id}: ${error instanceof Error ? error.message : String(error)}`,
-      );
-      throw new ServiceUnavailableException(
-        'Could not reach the interview workflow. Please try again.',
+      return { created: true, qaId: qa.id, qa };
+    });
+
+    const qa = persisted.qa ?? (persisted.qaId
+      ? await this.qaRepo.findById(persisted.qaId)
+      : null);
+    if (!qa) {
+      throw new InternalServerErrorException(
+        'Answer submission exists without its interview_qa record',
       );
     }
 
-    return qa;
+    if (persisted.created) {
+      // Start best-effort delivery immediately; the polling relay remains the
+      // recovery path if this process dies before it can signal Temporal.
+      this.answerSubmissionRelay.wake();
+      this.realtimeNotifier.sendSessionProcessing(userId, dto.session_id);
+    }
+    return qa as InterviewQA;
+  }
+
+  private hashAnswerSubmission(dto: SubmitAnswerDto): string {
+    return createHash('sha256')
+      .update(JSON.stringify({
+        questionId: dto.question_id,
+        questionIndex: dto.question_index,
+        questionText: dto.question_text,
+        answerText: dto.answer_text,
+        answerAudioPath: dto.answer_audio_path ?? '',
+        answerDurationMs: dto.answer_duration_ms ?? 0,
+      }))
+      .digest('hex');
   }
 
   /**
@@ -239,18 +251,43 @@ export class InterviewService {
     return this.sessionQuery.getSession(sessionId);
   }
 
+  /**
+   * WebSocket receipts are a low-latency notification only.  This endpoint is
+   * the durable source of truth used after reload/reconnect, scoped to the
+   * submission owner so a candidate cannot inspect another session's turn.
+   */
+  async getAnswerSubmission(
+    userId: string,
+    sessionId: string,
+    submissionId: string,
+  ): Promise<AnswerSubmissionRecovery> {
+    const row = await this.submissions.findBySessionAndSubmissionForUser(
+      sessionId,
+      submissionId,
+      userId,
+    );
+    if (!row) throw new NotFoundException('Answer submission not found');
+    return {
+      submission_id: row.submission_id,
+      question_id: row.question_id,
+      question_index: row.question_index,
+      qa_id: row.qa_id,
+      status: row.status,
+      workflow_status: row.workflow_status,
+      applied_action: row.applied_action,
+      error_message: row.error_message,
+      updated_at: row.updated_at,
+    };
+  }
+
   private async assertSessionOwner(
     userId: string,
     sessionId: string,
   ): Promise<InterviewSession> {
-    const result = await this.pool.query(
-      'SELECT * FROM interview_sessions WHERE id = $1 AND user_id = $2',
-      [sessionId, userId],
-    );
-    if (!result.rows[0]) {
-      throw new NotFoundException('Interview session not found');
-    }
-    return result.rows[0] as InterviewSession;
+    return this.sessions.findByIdAndUserOrFail(
+      sessionId,
+      userId,
+    ) as Promise<InterviewSession>;
   }
 
   /**
@@ -262,27 +299,38 @@ export class InterviewService {
   ): Promise<InterviewSession> {
     const session = await this.assertSessionOwner(userId, sessionId);
     // system_failed is retryable once AI/infra recovers — not a permanent end.
-    if (['forfeited', 'completed'].includes(session.status)) {
-      throw new BadRequestException(`Session is ${session.status}`);
+    let pendingStart: InterviewSession;
+    if (session.status === 'interviewing') {
+      // This state is written only after Temporal accepted the deterministic
+      // workflow ID, so an idempotent retry can safely return immediately.
+      return session;
     }
 
-    const result = await this.pool.query(
-      `UPDATE interview_sessions
-       SET status = 'interviewing',
-           started_at = COALESCE(started_at, NOW()),
-           completed_at = CASE
-             WHEN status = 'system_failed' THEN NULL
-             ELSE completed_at
-           END,
-           last_interrupt_reason = CASE
-             WHEN status = 'system_failed' THEN NULL
-             ELSE last_interrupt_reason
-           END
-       WHERE id = $1 AND user_id = $2
-       RETURNING *`,
-      [sessionId, userId],
-    );
-    const updated = result.rows[0] as InterviewSession;
+    if (session.status === 'starting') {
+      // A competing /start already committed the request. Do not report it as
+      // ready yet; independently ensure the same deterministic workflow and
+      // confirm the shared state below.
+      pendingStart = session;
+    } else {
+      if (!['created', 'system_failed'].includes(session.status)) {
+        throw new BadRequestException(`Cannot start session in ${session.status}`);
+      }
+
+      const result = await this.sessions.beginInterviewStart(sessionId, userId);
+      if (result) {
+        pendingStart = result as InterviewSession;
+      } else {
+        // A concurrent request may have won the guarded transition. It is not
+        // workflow-ready merely because it is now starting.
+        const latest = await this.assertSessionOwner(userId, sessionId);
+        if (latest.status !== 'starting') {
+          throw new BadRequestException(
+            `Cannot start session in ${latest.status}`,
+          );
+        }
+        pendingStart = latest;
+      }
+    }
 
     // Ensure the Temporal workflow exists before the client signals joined/ready.
     // Workflow init at session creation is best-effort and can be missed (gRPC
@@ -292,10 +340,10 @@ export class InterviewService {
       await this.grpcClientService.callInitiateWorkflow({
         sessionId,
         userId,
-        jdId: updated.job_description_id,
-        cvId: updated.cv_document_id ?? '',
-        languagePreference: updated.language_preference ?? 'en',
-        hasCv: !!updated.cv_document_id,
+        jdId: pendingStart.job_description_id,
+        cvId: pendingStart.cv_document_id ?? '',
+        languagePreference: pendingStart.language_preference ?? 'en',
+        hasCv: !!pendingStart.cv_document_id,
       });
       this.logger.log(`Workflow ensured for session ${sessionId}`);
     } catch (error) {
@@ -314,7 +362,21 @@ export class InterviewService {
       }
     }
 
-    return updated;
+    const confirmed = await this.sessions.confirmInterviewStarted(
+      sessionId,
+      userId,
+    );
+    if (confirmed) {
+      return confirmed as InterviewSession;
+    }
+
+    // Another idempotent request confirmed first. Only `interviewing` is a
+    // success; terminal transitions are never overwritten.
+    const latest = await this.assertSessionOwner(userId, sessionId);
+    if (latest.status !== 'interviewing') {
+      throw new BadRequestException(`Cannot start session in ${latest.status}`);
+    }
+    return latest;
   }
 
   /**
@@ -326,31 +388,25 @@ export class InterviewService {
   ): Promise<SessionCheckpoint> {
     const session = await this.assertSessionOwner(userId, sessionId);
 
-    const qaResult = await this.pool.query(
-      `SELECT * FROM interview_qa
-       WHERE session_id = $1 AND answer_text IS NOT NULL
-       ORDER BY question_index ASC`,
-      [sessionId],
-    );
+    const completedQa = await this.qaRepo.findAnsweredBySession(sessionId);
 
-    const eventsResult = await this.pool.query(
-      `SELECT id, attempt_number, question_index, reasons, created_at
-       FROM session_interrupt_events
-       WHERE session_id = $1
-       ORDER BY created_at DESC
-       LIMIT 20`,
-      [sessionId],
-    );
+    const interruptEvents = await this.lifecycle.findRecentInterrupts(sessionId);
 
     const maxAttempts = session.max_attempts ?? 3;
     const attemptCount = session.attempt_count ?? 0;
 
     return {
       session,
-      completed_qa: qaResult.rows as InterviewQA[],
+      completed_qa: completedQa,
       current_question_index: session.current_question_index ?? 0,
       attempts_remaining: Math.max(0, maxAttempts - attemptCount),
-      interrupt_events: eventsResult.rows,
+      interrupt_events: interruptEvents as {
+        id: string;
+        attempt_number: number;
+        question_index: number;
+        reasons: string[];
+        created_at: Date;
+      }[],
     };
   }
 
@@ -359,16 +415,7 @@ export class InterviewService {
    */
   async markAwaitingMedia(userId: string, sessionId: string): Promise<void> {
     await this.assertSessionOwner(userId, sessionId);
-    await this.pool.query(
-      `UPDATE interview_sessions
-       SET status = 'awaiting_media'
-       WHERE id = $1
-         AND status NOT IN (
-           'system_failed', 'forfeited', 'completed',
-           'evaluating', 'evaluation_failed', 'media_failed'
-         )`,
-      [sessionId],
-    );
+    await this.sessions.markAwaitingMedia(sessionId);
   }
 
   async endSession(userId: string, sessionId: string): Promise<void> {

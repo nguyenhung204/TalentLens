@@ -26,6 +26,7 @@ describe('InterviewController', () => {
   let mockService: {
     createSession: jest.Mock;
     submitAnswer: jest.Mock;
+    getAnswerSubmission: jest.Mock;
   };
 
   const mockUser: JwtPayload = {
@@ -38,6 +39,7 @@ describe('InterviewController', () => {
     mockService = {
       createSession: jest.fn(),
       submitAnswer: jest.fn(),
+      getAnswerSubmission: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -59,7 +61,11 @@ describe('InterviewController', () => {
 
   describe('createSession', () => {
     it('should delegate session creation to service', async () => {
-      const dto = { job_description_id: 'jd-456', cv_document_id: 'cv-789', language_preference: 'en' as const };
+      const dto = {
+        job_description_id: 'jd-456',
+        cv_document_id: 'cv-789',
+        language_preference: 'en' as const,
+      };
       const mockSession = {
         id: 'session-001',
         user_id: mockUser.sub,
@@ -107,6 +113,32 @@ describe('InterviewController', () => {
     });
   });
 
+  describe('getAnswerSubmission', () => {
+    it('delegates durable receipt recovery only for the authenticated user', async () => {
+      const recovered = {
+        submission_id: 'submission-1',
+        question_id: 'question-1',
+        question_index: 0,
+        qa_id: 'qa-1',
+        status: 'signaled',
+        workflow_status: null,
+        applied_action: null,
+        error_message: null,
+        updated_at: new Date(),
+      };
+      mockService.getAnswerSubmission.mockResolvedValue(recovered);
+
+      await expect(
+        controller.getAnswerSubmission(mockUser, 'session-1', 'submission-1'),
+      ).resolves.toEqual(recovered);
+      expect(mockService.getAnswerSubmission).toHaveBeenCalledWith(
+        mockUser.sub,
+        'session-1',
+        'submission-1',
+      );
+    });
+  });
+
   describe('createSession - language_preference validation', () => {
     it('should fail validation when language_preference is missing', async () => {
       const dto = plainToInstance(CreateSessionDto, {
@@ -114,7 +146,9 @@ describe('InterviewController', () => {
       });
 
       const errors = await validate(dto);
-      const langError = errors.find(e => e.property === 'language_preference');
+      const langError = errors.find(
+        (e) => e.property === 'language_preference',
+      );
 
       expect(langError).toBeDefined();
     });
@@ -126,7 +160,9 @@ describe('InterviewController', () => {
       });
 
       const errors = await validate(dto);
-      const langError = errors.find(e => e.property === 'language_preference');
+      const langError = errors.find(
+        (e) => e.property === 'language_preference',
+      );
 
       expect(langError).toBeDefined();
       expect(langError!.constraints).toHaveProperty('isIn');
@@ -139,7 +175,9 @@ describe('InterviewController', () => {
       });
 
       const errors = await validate(dto);
-      const langError = errors.find(e => e.property === 'language_preference');
+      const langError = errors.find(
+        (e) => e.property === 'language_preference',
+      );
       expect(langError).toBeUndefined();
 
       // Verify it passes through to the service
@@ -169,7 +207,9 @@ describe('InterviewController', () => {
       });
 
       const errors = await validate(dto);
-      const langError = errors.find(e => e.property === 'language_preference');
+      const langError = errors.find(
+        (e) => e.property === 'language_preference',
+      );
       expect(langError).toBeUndefined();
 
       // Verify it passes through to the service

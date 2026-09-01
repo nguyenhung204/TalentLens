@@ -57,6 +57,19 @@ export interface InterviewQA {
   created_at: Date;
 }
 
+/** Durable recovery view for a client-owned answer submission. */
+export interface AnswerSubmissionRecovery {
+  submission_id: string;
+  question_id: string;
+  question_index: number;
+  qa_id: string | null;
+  status: 'pending' | 'delivering' | 'retry_wait' | 'signaled' | 'processed' | 'rejected';
+  workflow_status: 'accepted' | 'duplicate' | 'stale' | 'failed' | null;
+  applied_action: string | null;
+  error_message: string | null;
+  updated_at: Date;
+}
+
 export interface SessionCompletedEvent {
   sessionId: string;
   summary: Record<string, unknown>;
