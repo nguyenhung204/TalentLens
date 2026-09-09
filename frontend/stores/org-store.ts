@@ -1,13 +1,11 @@
 import { create } from 'zustand';
-import { apiFetch } from '@/lib/api-client';
+import {
+  createOrganization,
+  listOrganizations,
+} from '@/features/organizations/api';
+import type { Organization } from '@/features/organizations/types';
 
-export interface Organization {
-  id: string;
-  name: string;
-  slug: string;
-  role?: string;
-  created_at?: string;
-}
+export type { Organization } from '@/features/organizations/types';
 
 interface OrgStore {
   orgs: Organization[];
@@ -38,9 +36,7 @@ export const useOrgStore = create<OrgStore>((set, get) => ({
   fetchOrgs: async () => {
     set({ isLoading: true, error: null });
     try {
-      const res = await apiFetch('/organizations');
-      if (!res.ok) throw new Error('Failed to load organizations');
-      const orgs = (await res.json()) as Organization[];
+      const orgs = await listOrganizations();
       const current = get().currentOrgId;
       set({
         orgs,
@@ -61,16 +57,7 @@ export const useOrgStore = create<OrgStore>((set, get) => ({
   },
 
   createOrg: async (name: string, slug: string) => {
-    const res = await apiFetch('/organizations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, slug }),
-    });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error(body.message || 'Failed to create organization');
-    }
-    const org = (await res.json()) as Organization;
+    const org = await createOrganization({ name, slug });
     await get().fetchOrgs();
     get().setCurrentOrgId(org.id);
     return org;

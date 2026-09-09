@@ -187,6 +187,10 @@ export function ReportPipPlayer({
 
   const progressPct =
     durationMs > 0 ? Math.min(100, (progressMs / durationMs) * 100) : 0;
+  const activeTick =
+    activeChapter == null
+      ? null
+      : ticks.find((tick) => tick.globalIdx === activeChapter) ?? null;
 
   return (
     <div className="space-y-3">
@@ -198,6 +202,16 @@ export function ReportPipPlayer({
           className="aspect-video w-full object-contain"
           onClick={togglePlay}
         />
+        {activeTick && (
+          <div
+            className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/60 to-transparent px-4 pb-5 pt-12 text-center"
+            aria-live="polite"
+          >
+            <p className="mx-auto max-w-4xl text-sm font-medium leading-relaxed text-white drop-shadow-sm sm:text-base">
+              {activeTick.text}
+            </p>
+          </div>
+        )}
       </div>
 
       <div className="flex items-center gap-3">

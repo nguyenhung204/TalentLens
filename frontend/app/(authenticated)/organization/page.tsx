@@ -3,24 +3,20 @@
 import { useEffect, useState } from 'react';
 import { useI18n } from '@/lib/i18n';
 import { useOrgStore } from '@/stores/org-store';
-import { apiFetch } from '@/lib/api-client';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
-
-interface OrgDetail {
-  id: string;
-  name: string;
-  slug: string;
-  role: string;
-  created_at: string;
-}
+import {
+  getOrganization,
+  inviteOrganizationMember,
+} from '@/features/organizations/api';
+import type { OrganizationDetail } from '@/features/organizations/types';
 
 export default function OrganizationPage() {
   const { t } = useI18n();
   const { orgs, currentOrgId, fetchOrgs, setCurrentOrgId } = useOrgStore();
 
-  const [detail, setDetail] = useState<OrgDetail | null>(null);
+  const [detail, setDetail] = useState<OrganizationDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -34,18 +30,31 @@ export default function OrganizationPage() {
 
   useEffect(() => {
     if (!currentOrgId) {
+      setDetail(null);
+      setError(null);
       setLoading(false);
       return;
     }
+    let active = true;
     setLoading(true);
-    apiFetch(`/organizations/${currentOrgId}`)
-      .then(async (res) => {
-        if (!res.ok) throw new Error('Failed to load organization');
-        setDetail(await res.json());
+    void getOrganization(currentOrgId)
+      .then((organization) => {
+        if (!active) return;
+        setDetail(organization);
         setError(null);
       })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
+      .catch((reason: unknown) => {
+        if (!active) return;
+        setError(
+          reason instanceof Error ? reason.message : 'Failed to load organization',
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [currentOrgId]);
 
   async function handleInvite(e: React.FormEvent) {
@@ -55,15 +64,7 @@ export default function OrganizationPage() {
     setError(null);
     setInviteResult(null);
     try {
-      const res = await apiFetch(`/organizations/${currentOrgId}/members`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: memberEmail }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || 'Failed to invite member');
-      }
+      await inviteOrganizationMember(currentOrgId, { email: memberEmail });
       setInviteResult(`${memberEmail} added as HR member.`);
       setMemberEmail('');
     } catch (err) {

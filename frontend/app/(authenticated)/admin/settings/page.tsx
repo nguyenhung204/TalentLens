@@ -6,58 +6,19 @@ import { useI18n } from '@/lib/i18n';
 import { useAuthStore } from '@/stores/auth-store';
 import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import {
+  listPlatformSettings,
+  updatePlatformSettings,
+} from '@/features/settings/api';
+import {
+  PLATFORM_SETTING_GROUP_ORDER,
+  type PlatformSetting,
+} from '@/features/settings/types';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-interface SelectOption {
-  value: string;
-  label: string;
-}
-
-interface PlatformSetting {
-  key: string;
-  value: string;
-  group_name: string;
-  label: string;
-  description: string;
-  type: 'string' | 'number' | 'boolean' | 'select';
-  options?: SelectOption[] | null;
-  min_value?: number | null;
-  max_value?: number | null;
-  step?: number | null;
-  updated_at: string;
-}
-
-const GROUP_ORDER = [
-  'tts_general',
-  'tts_vieneu',
-  'stt_endpointing',
-  'stt_sensitivity',
-  'stt_quality',
-];
 
 // ── API helpers ───────────────────────────────────────────────────────────────
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
-
-async function fetchSettings(): Promise<PlatformSetting[]> {
-  const res = await fetch(`${API_BASE}/settings`, { credentials: 'include' });
-  if (!res.ok) throw new Error('fetch failed');
-  return res.json();
-}
-
-async function bulkSave(entries: { key: string; value: string }[]): Promise<void> {
-  const res = await fetch(`${API_BASE}/settings/bulk`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ settings: entries }),
-  });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error((body as { message?: string }).message ?? 'save failed');
-  }
-}
 
 // ── Individual setting control ────────────────────────────────────────────────
 
@@ -280,7 +241,7 @@ export default function AdminSettingsPage() {
     setIsLoading(true);
     setError(null);
     try {
-      const data = await fetchSettings();
+      const data = await listPlatformSettings();
       setSettings(data);
       setDrafts(Object.fromEntries(data.map((s) => [s.key, s.value])));
     } catch {
@@ -312,9 +273,9 @@ export default function AdminSettingsPage() {
     saveErrorRef.current = null;
     setError(null);
     try {
-      await bulkSave(dirtyEntries);
+      await updatePlatformSettings(dirtyEntries);
       // Refresh to get server-side updated_at timestamps.
-      const fresh = await fetchSettings();
+      const fresh = await listPlatformSettings();
       setSettings(fresh);
       setDrafts(Object.fromEntries(fresh.map((s) => [s.key, s.value])));
       setSavedAt(new Date());
@@ -332,8 +293,12 @@ export default function AdminSettingsPage() {
     (byGroup[s.group_name] ??= []).push(s);
   }
   const orderedGroups = [
-    ...GROUP_ORDER.filter((g) => byGroup[g]),
-    ...Object.keys(byGroup).filter((g) => !GROUP_ORDER.includes(g)),
+    ...PLATFORM_SETTING_GROUP_ORDER.filter((g) => byGroup[g]),
+    ...Object.keys(byGroup).filter(
+      (g) => !PLATFORM_SETTING_GROUP_ORDER.includes(
+        g as (typeof PLATFORM_SETTING_GROUP_ORDER)[number],
+      ),
+    ),
   ];
 
   if (!accessChecked) return null;

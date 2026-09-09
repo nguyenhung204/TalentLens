@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { AdminGuard } from '@/components/admin-guard';
 import { QuestionBankBrowser } from '@/components/question-bank-browser';
 import { useI18n } from '@/lib/i18n';
-import { apiFetch } from '@/lib/api-client';
+import { createQuestionBankItem } from '@/features/question-bank/api';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 
@@ -28,27 +28,19 @@ export default function QuestionBankPage() {
     setSaving(true);
     setError(null);
     try {
-      const res = await apiFetch('/question-bank', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          scope: 'system',
-          question_text_en: questionEn,
-          question_text_vi: questionVi || undefined,
-          expected_answer_en: answerEn || undefined,
-          expected_answer_vi: answerVi || undefined,
-          tags: tags
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean),
-          category: formCategory || undefined,
-          difficulty: formDifficulty || undefined,
-        }),
+      await createQuestionBankItem({
+        scope: 'system',
+        question_text_en: questionEn,
+        question_text_vi: questionVi || undefined,
+        expected_answer_en: answerEn || undefined,
+        expected_answer_vi: answerVi || undefined,
+        tags: tags
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        category: formCategory || undefined,
+        difficulty: formDifficulty || undefined,
       });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || 'Failed to create question');
-      }
       setQuestionEn('');
       setQuestionVi('');
       setAnswerEn('');

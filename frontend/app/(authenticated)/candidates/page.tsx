@@ -24,8 +24,8 @@ import {
   useGenerateInviteMutation,
   useRemoveCandidateMutation,
   useUploadCandidateCvMutation,
-  type AggregatedCandidate,
 } from '@/hooks/queries/use-candidates';
+import type { AggregatedCandidate } from '@/features/candidates/types';
 
 function statusBadgeVariant(status: string): BadgeVariant {
   switch (status) {
@@ -44,6 +44,10 @@ function statusBadgeVariant(status: string): BadgeVariant {
 function inviteUrlFor(origin: string, token: string | null | undefined): string | null {
   if (!token || !origin) return null;
   return `${origin}/i/${token}`;
+}
+
+function campaignHasExpired(expiresAt: string | null | undefined): boolean {
+  return Boolean(expiresAt && new Date(expiresAt).getTime() <= Date.now());
 }
 
 export default function CandidatesPage() {
@@ -95,6 +99,10 @@ function CandidatesPageInner() {
   }, [allRows, campaignFilter]);
 
   const filterCampaign = campaigns.find((c) => c.id === campaignFilter);
+  const selectedAddCampaign = campaigns.find((c) => c.id === addCampaignId);
+  const selectedAddCampaignExpired = campaignHasExpired(
+    selectedAddCampaign?.expires_at,
+  );
 
   async function handleRemove(row: AggregatedCandidate) {
     if (!window.confirm(t('campaigns.removeCandidateConfirm'))) return;
@@ -108,6 +116,10 @@ function CandidatesPageInner() {
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
     if (!addCampaignId) { showToast(t('candidates.pickCampaign'), 'warning'); return; }
+    if (selectedAddCampaignExpired) {
+      showToast(t('candidates.campaignExpired'), 'warning');
+      return;
+    }
     try {
       await addCandidate.mutateAsync({ campaignId: addCampaignId, email, full_name: fullName, phone: phone || undefined });
       setEmail('');
@@ -241,6 +253,9 @@ function CandidatesPageInner() {
           const c = row.original;
           const url = inviteUrlFor(origin, c.invite_token);
           if (url) return <InviteLinkCell url={url} copyKey={c.key} />;
+          if (campaignHasExpired(c.campaign_expires_at)) {
+            return <span className="text-[12px] text-destructive">{t('candidates.campaignExpired')}</span>;
+          }
           if (c.campaign_status === 'published') {
             const busy = generateInvite.isPending && generateInvite.variables?.candidateId === c.candidate_id;
             return (
@@ -371,7 +386,13 @@ function CandidatesPageInner() {
                   >
                     <option value="">{t('candidates.pickCampaign')}</option>
                     {campaigns.map((c) => (
-                      <option key={c.id} value={c.id}>{c.title}</option>
+                      <option
+                        key={c.id}
+                        value={c.id}
+                        disabled={campaignHasExpired(c.expires_at)}
+                      >
+                        {c.title}{campaignHasExpired(c.expires_at) ? ` (${t('candidates.expired')})` : ''}
+                      </option>
                     ))}
                   </select>
                   <input
@@ -403,12 +424,17 @@ function CandidatesPageInner() {
                 </div>
                 <Button
                   type="submit"
-                  disabled={addCandidate.isPending}
+                  disabled={addCandidate.isPending || selectedAddCampaignExpired}
                   loading={addCandidate.isPending}
                   className="mt-3"
                 >
                   {t('campaigns.addCandidate')}
                 </Button>
+                {selectedAddCampaignExpired && (
+                  <p className="mt-2 text-[12px] text-destructive">
+                    {t('candidates.campaignExpired')}
+                  </p>
+                )}
               </form>
             </motion.div>
           )}

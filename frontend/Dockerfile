@@ -9,6 +9,11 @@ RUN --mount=type=cache,target=/root/.npm npm ci
 
 COPY . .
 
+# Keep MediaPipe fully local at runtime. The worker tries this directory before
+# its CDN fallback, so air-gapped interview clients retain face detection.
+RUN mkdir -p public/models/wasm \
+    && cp node_modules/@mediapipe/tasks-vision/wasm/vision_wasm* public/models/wasm/
+
 ENV NEXT_PUBLIC_API_URL=http://localhost:3001 \
     NEXT_TELEMETRY_DISABLED=1
 

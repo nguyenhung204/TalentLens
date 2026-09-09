@@ -34,15 +34,17 @@ export const LIMITER_RELEASE_S = 0.25;
  * clipped. The limiter cannot undo clipping already baked into the mic input,
  * so we surface a warning telling the candidate to lower the mic gain.
  */
-export const CLIP_BYTE_MARGIN = 2;
+export const CLIP_BYTE_MARGIN = 0;
 /** Fraction of clipped samples in a frame that counts as "this frame clipped". */
-export const CLIP_FRAME_FRACTION = 0.02;
+export const CLIP_FRAME_FRACTION = 0.05;
 /** Smoothed clip score above this (0–1 EMA) flips the clipping flag on. */
-export const CLIP_SCORE_ON = 0.15;
+export const CLIP_SCORE_ON = 0.3;
 /** Hysteresis: score must fall below this to clear the flag. */
-export const CLIP_SCORE_OFF = 0.05;
+export const CLIP_SCORE_OFF = 0.1;
 /** EMA smoothing factor per frame for the clip score. */
 export const CLIP_EMA_ALPHA = 0.1;
+/** A short transient must not trigger an alarming hardware-clipping warning. */
+export const CLIP_MIN_PERSIST_MS = 1500;
 
 /** Fraction of samples in a byte time-domain frame pinned near a rail. */
 export function computeClipFraction(
@@ -159,6 +161,7 @@ export async function createNoiseGatedStream(
   let lastLevel = 0;
   let clipScore = 0;
   let clipping = false;
+  let clipCandidateStartedAt: number | null = null;
   let rafId = 0;
   let disposed = false;
   let lastFrameMs = performance.now();
@@ -190,8 +193,21 @@ export async function createNoiseGatedStream(
     // still transcribes fine must not nag; the server-side guards handle the rest.
     const frameClipped = computeClipFraction(timeData) >= CLIP_FRAME_FRACTION;
     clipScore += CLIP_EMA_ALPHA * ((frameClipped ? 1 : 0) - clipScore);
-    if (!clipping && clipScore >= CLIP_SCORE_ON) clipping = true;
-    else if (clipping && clipScore <= CLIP_SCORE_OFF) clipping = false;
+    if (frameClipped) {
+      clipCandidateStartedAt ??= nowMs;
+    } else {
+      clipCandidateStartedAt = null;
+    }
+    if (
+      !clipping &&
+      clipScore >= CLIP_SCORE_ON &&
+      clipCandidateStartedAt != null &&
+      nowMs - clipCandidateStartedAt >= CLIP_MIN_PERSIST_MS
+    ) {
+      clipping = true;
+    } else if (clipping && clipScore <= CLIP_SCORE_OFF) {
+      clipping = false;
+    }
 
     const previouslyOpen = open;
     // Drive hold with real frame delta instead of a fixed 16ms assumption.

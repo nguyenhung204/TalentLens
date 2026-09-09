@@ -2,17 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CaretLeft, CaretRight } from '@phosphor-icons/react';
-import { apiFetch } from '@/lib/api-client';
 import { useI18n } from '@/lib/i18n';
+import { extractHrGroup } from '@/lib/question-bank';
+import { getQuestionBankFacets, listQuestionBank } from '@/features/question-bank/api';
 import {
   DIFFICULTIES,
   HR_GROUPS,
-  buildQuestionBankQuery,
-  extractHrGroup,
   type QuestionBankFacets,
   type QuestionBankItem,
-  type QuestionBankListResponse,
-} from '@/lib/question-bank';
+} from '@/features/question-bank/types';
 
 const PAGE_SIZE = 40;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -88,11 +86,11 @@ export function QuestionBankBrowser({
   }, [searchInput]);
 
   const loadFacets = useCallback(async () => {
-    const qs = new URLSearchParams({ scope: 'system' });
-    if (hrGroup) qs.set('hr_group', hrGroup);
-    const res = await apiFetch(`/question-bank/facets?${qs.toString()}`);
-    if (!res.ok) return;
-    setFacets((await res.json()) as QuestionBankFacets);
+    try {
+      setFacets(await getQuestionBankFacets({ scope: 'system', hrGroup }));
+    } catch {
+      // Keep the last successful filter values; question loading reports errors.
+    }
   }, [hrGroup]);
 
   useEffect(() => {
@@ -109,7 +107,7 @@ export function QuestionBankBrowser({
   const loadItems = useCallback(async () => {
     setLoading(true);
     try {
-      const query = buildQuestionBankQuery({
+      const data = await listQuestionBank({
         scope: 'system',
         search,
         category,
@@ -118,9 +116,6 @@ export function QuestionBankBrowser({
         page,
         pageSize,
       });
-      const res = await apiFetch(`/question-bank?${query}`);
-      if (!res.ok) throw new Error('Failed to load question bank');
-      const data = (await res.json()) as QuestionBankListResponse;
       setItems(data.items ?? []);
       setTotal(data.total ?? 0);
       setTotalPages(data.totalPages ?? 1);

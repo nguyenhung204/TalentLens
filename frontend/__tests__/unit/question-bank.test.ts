@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildQuestionBankQuery,
   extractHrGroup,
   hrGroupTag,
   isHrGroup,
 } from '@/lib/question-bank';
+import { buildQuestionBankQuery } from '@/features/question-bank/api';
 
 describe('question-bank taxonomy helpers', () => {
   it('builds hr-group tags', () => {

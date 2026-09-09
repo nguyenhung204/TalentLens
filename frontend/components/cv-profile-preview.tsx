@@ -3,15 +3,7 @@
 import Link from 'next/link';
 import { useI18n } from '@/lib/i18n';
 import { splitHighlightSegments } from '@/lib/cv-highlight';
-
-export interface CvStructuredPreview {
-  summary?: string[];
-  skills?: string[];
-  experience?: string[];
-  education?: string[];
-  projects?: string[];
-  contact_info?: string[];
-}
+import type { CvStructuredPreview } from '@/types/cv';
 
 function hasPreviewContent(preview: CvStructuredPreview | null | undefined): boolean {
   if (!preview) return false;

@@ -1,3 +1,5 @@
+import type { CampaignCandidate as CandidateRecord } from '@/features/candidates/types';
+
 /**
  * Contracts for the HR candidate report.
  *
@@ -7,15 +9,17 @@
  * Keep them snake_case so there is no silent drift between DB, gateway and UI.
  */
 
-export interface CampaignCandidate {
-  candidate_id: string;
-  full_name: string;
-  email: string;
-  status: string;
-  cv_document_id: string | null;
-  cv_filename: string | null;
-  session_id: string | null;
-}
+/** Candidate fields rendered by the interview report. */
+export type CampaignCandidate = Pick<
+  CandidateRecord,
+  | 'candidate_id'
+  | 'full_name'
+  | 'email'
+  | 'status'
+  | 'cv_document_id'
+  | 'cv_filename'
+  | 'session_id'
+>;
 
 /** `question_index` 0 is the greeting turn; real questions are 1-based. */
 export interface QAEntry {

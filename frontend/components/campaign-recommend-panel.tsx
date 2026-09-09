@@ -6,14 +6,14 @@ import { answerForLanguage } from '@/lib/expected-answer';
 import {
   humanDifficultyKey,
 } from '@/lib/question-display';
-import {
-  facetI18nKey,
-  type RecommendCoverage,
-  type RecommendMeta,
-  type RecommendReason,
-  type RecommendSection,
-  type RecommendedQuestion,
-} from '@/lib/recommend';
+import { facetI18nKey } from '@/lib/recommend';
+import type {
+  RecommendCoverage,
+  RecommendMeta,
+  RecommendReason,
+  RecommendSection,
+  RecommendedQuestion,
+} from '@/features/campaigns/recommendation-types';
 import { ExpectedAnswerField } from '@/components/expected-answer-field';
 
 function Chip({ children }: { children: ReactNode }) {

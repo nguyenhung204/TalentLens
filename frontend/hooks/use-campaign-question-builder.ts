@@ -1,21 +1,25 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { apiFetch } from '@/lib/api-client';
 import { useI18n } from '@/lib/i18n';
 import { showToast } from '@/components/toast-stack';
 import { answerForLanguage } from '@/lib/expected-answer';
-import type { QuestionBankItem } from '@/lib/question-bank';
+import type { QuestionBankItem } from '@/features/question-bank/types';
 import {
-  parseRecommendResponse,
-  type RecommendCoverage,
-  type RecommendMeta,
-  type RecommendReason,
-  type RecommendSection,
-  type RecommendedQuestion,
-} from '@/lib/recommend';
+  createCampaignImportBatch,
+  getCampaignQuestionRecommendations,
+  replaceCampaignQuestions,
+} from '@/features/campaigns/api';
+import { parseRecommendResponse } from '@/lib/recommend';
+import type {
+  RecommendCoverage,
+  RecommendMeta,
+  RecommendReason,
+  RecommendSection,
+  RecommendedQuestion,
+} from '@/features/campaigns/recommendation-types';
 
-export type { RecommendedQuestion };
+export type { RecommendedQuestion } from '@/features/campaigns/recommendation-types';
 
 export interface SelectedQuestion {
   question_bank_item_id?: string;
@@ -76,16 +80,21 @@ export function useCampaignQuestionBuilder({
   }, [reason]);
 
   const loadRecommendations = useCallback(async (id: string) => {
-    const res = await apiFetch(
-      `/campaigns/${id}/questions/recommendations?limit=30`,
-    );
-    if (!res.ok) return;
-    const parsed = parseRecommendResponse(await res.json());
-    setRecommended(parsed.recommended);
-    setSections(parsed.sections);
-    setReason(parsed.reason);
-    setCoverage(parsed.coverage);
-    setMeta(parsed.meta);
+    try {
+      const parsed = parseRecommendResponse(
+        await getCampaignQuestionRecommendations(id),
+      );
+      setRecommended(parsed.recommended);
+      setSections(parsed.sections);
+      setReason(parsed.reason);
+      setCoverage(parsed.coverage);
+      setMeta(parsed.meta);
+    } catch {
+      // Recommendations improve authoring but do not block a recruiter from
+      // selecting questions manually.
+      setRecommended([]);
+      setSections([]);
+    }
   }, []);
 
   useEffect(() => {
@@ -213,24 +222,8 @@ export function useCampaignQuestionBuilder({
     }
     setSaving(true);
     try {
-      const res = await apiFetch(`/campaigns/${campaignId}/questions`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ questions: selected }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || 'Failed to save questions');
-      }
-      const batchRes = await apiFetch(
-        `/campaigns/${campaignId}/cv-import/batches`,
-        { method: 'POST' },
-      );
-      if (!batchRes.ok) {
-        const body = await batchRes.json().catch(() => ({}));
-        throw new Error(body.message || 'Failed to create CV import batch');
-      }
-      const batch = await batchRes.json();
+      await replaceCampaignQuestions(campaignId, selected);
+      const batch = await createCampaignImportBatch(campaignId);
       onQuestionsSaved(batch.id);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Error', 'error');

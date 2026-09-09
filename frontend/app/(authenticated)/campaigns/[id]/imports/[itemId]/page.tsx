@@ -4,49 +4,32 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useI18n } from '@/lib/i18n';
-import { apiFetch } from '@/lib/api-client';
-import {
-  CvProfileDetail,
-  type CvStructuredPreview,
-} from '@/components/cv-profile-preview';
+import { CvProfileDetail } from '@/components/cv-profile-preview';
 import { ImportStatusBadge } from '@/components/import-status-badge';
 import { Button } from '@/components/ui/button';
-
-interface ImportItem {
-  id: string;
-  original_filename: string | null;
-  status: string;
-  extracted_email: string | null;
-  extracted_full_name: string | null;
-  extracted_phone: string | null;
-  extracted_skills: string[];
-  structured_preview: CvStructuredPreview | null;
-  cv_document_id: string | null;
-}
-
-interface Campaign {
-  id: string;
-  title: string;
-}
+import {
+  getCampaign,
+  listCampaignImportItems,
+} from '@/features/campaigns/api';
+import type {
+  CampaignDetail,
+  CampaignImportItem,
+} from '@/features/campaigns/types';
 
 export default function ImportCvProfilePage() {
   const { id, itemId } = useParams<{ id: string; itemId: string }>();
   const { t } = useI18n();
-  const [campaign, setCampaign] = useState<Campaign | null>(null);
-  const [item, setItem] = useState<ImportItem | null>(null);
+  const [campaign, setCampaign] = useState<CampaignDetail | null>(null);
+  const [item, setItem] = useState<CampaignImportItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [campaignRes, itemsRes] = await Promise.all([
-        apiFetch(`/campaigns/${id}`),
-        apiFetch(`/campaigns/${id}/cv-import/items`),
+      const [campaignData, items] = await Promise.all([
+        getCampaign(id),
+        listCampaignImportItems(id),
       ]);
-      if (!campaignRes.ok) throw new Error('Failed to load campaign');
-      if (!itemsRes.ok) throw new Error('Failed to load CV profile');
-      const campaignData = await campaignRes.json();
-      const items: ImportItem[] = await itemsRes.json();
       const found = items.find((row) => row.id === itemId) ?? null;
       setCampaign(campaignData);
       setItem(found);

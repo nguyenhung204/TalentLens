@@ -3,21 +3,16 @@ import {
   apiFetch,
   endSession,
   fetchSession,
-  type SessionUser,
 } from '@/lib/api-client';
+import type {
+  AuthUser,
+  RegisterInput,
+  SessionUser,
+} from '@/features/auth/types';
 
-export interface AuthUser {
-  email: string;
-  roles: string[];
-}
-
-export interface RegisterPayload {
-  email: string;
-  password: string;
-  account_type: 'candidate' | 'hr';
-  full_name: string;
-  company_name?: string;
-}
+export type { AuthUser } from '@/features/auth/types';
+/** Compatibility alias for existing callers; new code should use RegisterInput. */
+export type RegisterPayload = RegisterInput;
 
 export interface AuthStore {
   isAuthenticated: boolean;
@@ -25,11 +20,19 @@ export interface AuthStore {
   user: AuthUser | null;
 
   login: (email: string, password: string) => Promise<void>;
-  register: (payload: RegisterPayload) => Promise<void>;
+  register: (payload: RegisterInput) => Promise<void>;
   forgotPassword: (email: string) => Promise<void>;
   logout: () => Promise<void>;
   restoreSession: () => Promise<boolean>;
 }
+
+/**
+ * A single application mount can render more than one guard at once (for
+ * example, the authenticated shell and an admin-only page). Keep the session
+ * probe outside the store so all callers await the same request instead of
+ * issuing competing `/auth/me` and refresh requests.
+ */
+let restoreSessionInFlight: Promise<boolean> | null = null;
 
 function toAuthUser(user: SessionUser): AuthUser {
   return { email: user.email, roles: user.roles };
@@ -77,7 +80,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
     }
   },
 
-  register: async (payload: RegisterPayload) => {
+  register: async (payload: RegisterInput) => {
     set({ isLoading: true });
     try {
       const response = await apiFetch('/auth/register', {
@@ -129,13 +132,28 @@ export const useAuthStore = create<AuthStore>((set) => ({
 
   /** Asks the API who we are, since the cookie itself is unreadable here. */
   restoreSession: async () => {
-    set({ isLoading: true });
-    const user = await fetchSession();
-    set({
-      isAuthenticated: user !== null,
-      user: user ? toAuthUser(user) : null,
-      isLoading: false,
-    });
-    return user !== null;
+    restoreSessionInFlight ??= (async () => {
+      set({ isLoading: true });
+      try {
+        const user = await fetchSession();
+        const isAuthenticated = user !== null;
+        set({
+          isAuthenticated,
+          user: user ? toAuthUser(user) : null,
+          isLoading: false,
+        });
+        return isAuthenticated;
+      } catch {
+        // A failed session probe is indistinguishable from an unavailable
+        // session to a route guard. Clear loading deterministically so the UI
+        // can redirect instead of being left on a permanent spinner.
+        set({ isAuthenticated: false, user: null, isLoading: false });
+        return false;
+      } finally {
+        restoreSessionInFlight = null;
+      }
+    })();
+
+    return restoreSessionInFlight;
   },
 }));

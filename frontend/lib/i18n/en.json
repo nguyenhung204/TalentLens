@@ -669,6 +669,7 @@
 
   "connection.connected": "Connected",
   "connection.buffering": "Buffering",
+  "connection.checkingMicrophone": "Checking microphone…",
   "connection.disconnected": "Disconnected",
   "connection.reconnecting": "Reconnecting…",
   "connection.connecting": "Connecting…",
@@ -678,6 +679,7 @@
   "toast.reconnecting": "Reconnecting to the interviewer…",
   "toast.shareEntireScreen": "Please share your entire screen, not a tab or window.",
   "toast.couldNotStartRecording": "Could not start interview recording.",
+  "toast.mediaSyncRetry": "Your recording is syncing safely. Please keep this tab open while we retry.",
   "toast.couldNotResume": "Could not resume interview.",
   "toast.leavingInterview": "Leaving interview…",
   "toast.couldNotLeave": "Could not leave interview.",
@@ -722,6 +724,8 @@
   "candidates.publishFirst": "Publish campaign first",
   "candidates.filteredBy": "Showing candidates for",
   "candidates.clearFilter": "Show all",
+  "candidates.expired": "expired",
+  "candidates.campaignExpired": "This campaign has expired. Candidates and invite links can no longer be added.",
 
   "campaigns.candidatesSummary": "{count} candidate(s) in this campaign.",
   "campaigns.candidatesManageHint": "Add people, generate invite links, and review interviews on the Candidates screen.",

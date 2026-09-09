@@ -1,14 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useRef } from 'react';
-import { apiFetch } from '@/lib/api-client';
+import { interruptInterview } from '@/features/interviews/api';
+import type { InterruptReason } from '@/features/interviews/types';
 
-export type InterruptReason =
-  | 'tab_hidden'
-  | 'fullscreen_exit'
-  | 'screen_share_stopped'
-  | 'camera_stopped'
-  | 'page_hide';
+export type { InterruptReason } from '@/features/interviews/types';
 
 interface UseProctorGuardOptions {
   sessionId: string;
@@ -58,28 +54,17 @@ export function useProctorGuard({
     onStopMedia();
 
     try {
-      const res = await apiFetch(`/interviews/sessions/${sessionId}/interrupt`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          reasons,
-          question_index: questionIndex,
-          client_metadata: { ts: Date.now() },
-        }),
+      const result = await interruptInterview({
+        sessionId,
+        reasons,
+        questionIndex,
+        clientTimestamp: Date.now(),
       });
-      if (res.ok) {
-        const data = await res.json();
-        onInterrupt({
-          forfeited: data.forfeited,
-          attemptsRemaining: data.attempts_remaining,
-          reasons,
-        });
-      } else {
-        // The violation still happened even if the API rejected the call —
-        // pause the room locally so the candidate is never left unaware.
-        // attemptsRemaining -1 signals "server count unknown".
-        onInterrupt({ forfeited: false, attemptsRemaining: -1, reasons });
-      }
+      onInterrupt({
+        forfeited: result.forfeited,
+        attemptsRemaining: result.attempts_remaining,
+        reasons,
+      });
     } catch {
       onInterrupt({ forfeited: false, attemptsRemaining: -1, reasons });
     } finally {

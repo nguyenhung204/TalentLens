@@ -11,7 +11,10 @@ import {
 import { useI18n } from '@/lib/i18n';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { apiFetch } from '@/lib/api-client';
+import {
+  loadCandidateReview,
+  requestCandidateReportPdf,
+} from '@/features/reports/api';
 import { resolveHrBriefing } from '@/lib/hr-briefing';
 import {
   deriveSystemStatus,
@@ -39,11 +42,7 @@ import type {
   TechnicalEvent,
   TechnicalReport,
 } from '@/types/report';
-
-interface CampaignHeader {
-  id: string;
-  title: string;
-}
+import type { CampaignSummary } from '@/features/campaigns/types';
 
 const TAB_IDS: ReportTabId[] = [
   'overview',
@@ -63,7 +62,7 @@ const TAB_LABEL_KEY: Record<ReportTabId, string> = {
 
 interface ReportState {
   candidate: CampaignCandidate | null;
-  campaign: CampaignHeader | null;
+  campaign: CampaignSummary | null;
   session: SessionDetail | null;
   chapters: Chapter[];
   interruptEvents: InterruptEvent[];
@@ -97,24 +96,6 @@ const EMPTY_STATE: ReportState = {
   auditUnavailable: false,
 };
 
-interface FetchResult<T> {
-  ok: boolean;
-  data: T | null;
-}
-
-const SKIPPED: FetchResult<never> = { ok: true, data: null };
-
-async function readJson<T>(path: string): Promise<FetchResult<T>> {
-  try {
-    const res = await apiFetch(path);
-    if (!res.ok) return { ok: false, data: null };
-    const text = await res.text();
-    return { ok: true, data: text ? (JSON.parse(text) as T) : null };
-  } catch {
-    return { ok: false, data: null };
-  }
-}
-
 export default function CandidateReviewPage() {
   const { id: campaignId, candidateId } = useParams<{
     id: string;
@@ -133,55 +114,32 @@ export default function CandidateReviewPage() {
 
     (async () => {
       try {
-        const [campaign, candidates] = await Promise.all([
-          readJson<CampaignHeader>(`/campaigns/${campaignId}`),
-          readJson<CampaignCandidate[]>(`/campaigns/${campaignId}/candidates`),
-        ]);
+        const resources = await loadCandidateReview(campaignId, candidateId);
         if (cancelled) return;
 
-        if (!candidates.ok || !candidates.data) {
+        if (!resources.candidate) {
           setError(t('review.loadFailed'));
-          setLoading(false);
           return;
         }
 
-        const candidate =
-          candidates.data.find((row) => row.candidate_id === candidateId) ?? null;
-        const sessionId = candidate?.session_id ?? null;
-
-        const [session, media, consent, audit] = await Promise.all([
-          sessionId ? readJson<SessionDetail>(`/history/${sessionId}`) : SKIPPED,
-          sessionId ? readJson<Record<string, unknown>>(`/media/sessions/${sessionId}`) : SKIPPED,
-          sessionId ? readJson<SessionConsent>(`/consents/sessions/${sessionId}`) : SKIPPED,
-          sessionId ? readJson<{ entries: AuditEntry[] }>(`/reports/${sessionId}/audit`) : SKIPPED,
-        ]);
-        if (cancelled) return;
-
-        let cvAnalysis: CvAnalysisResult | null = null;
-        if (candidate?.cv_document_id) {
-          cvAnalysis = (
-            await readJson<CvAnalysisResult>(`/cv/${candidate.cv_document_id}/analysis`)
-          ).data;
-        }
-        if (cancelled) return;
-
-        const bundle = media.data ?? {};
+        const bundle = resources.media ?? {};
+        const cvAnalysis = resources.cvAnalysis;
         setState({
-          candidate,
-          campaign: campaign.data,
-          session: session.data,
+          candidate: resources.candidate,
+          campaign: resources.campaign,
+          session: resources.session,
           chapters: normalizeChapters(bundle.chapters),
-          interruptEvents: (bundle.interrupt_events as InterruptEvent[]) ?? [],
-          technicalEvents: (bundle.technical_events as TechnicalEvent[]) ?? [],
-          technicalReport: (bundle.technical_report as TechnicalReport) ?? null,
-          integrityReport: (bundle.integrity_report as IntegrityReport) ?? null,
-          pipPlaybackUrl: (bundle.pip_playback_url as string) ?? null,
+          interruptEvents: bundle.interrupt_events ?? [],
+          technicalEvents: bundle.technical_events ?? [],
+          technicalReport: bundle.technical_report ?? null,
+          integrityReport: bundle.integrity_report ?? null,
+          pipPlaybackUrl: bundle.pip_playback_url ?? null,
           cvAnalysis,
           briefing: cvAnalysis ? resolveHrBriefing(cvAnalysis) : null,
-          consent: consent.data,
-          consentUnavailable: !consent.ok,
-          auditEntries: audit.data?.entries ?? [],
-          auditUnavailable: !audit.ok,
+          consent: resources.consent.data,
+          consentUnavailable: resources.consent.unavailable,
+          auditEntries: resources.audit.data?.entries ?? [],
+          auditUnavailable: resources.audit.unavailable,
         });
         setError(null);
       } catch (e) {
@@ -260,11 +218,9 @@ export default function CandidateReviewPage() {
     if (!sessionId || exportingPdf) return;
     setExportingPdf(true);
     try {
-      const res = await apiFetch(`/reports/export/${sessionId}/pdf`);
-      if (!res.ok) throw new Error(t('review.exportFailed'));
-      const body = (await res.json()) as { download_url?: string };
-      if (body.download_url) {
-        window.open(body.download_url, '_blank', 'noopener,noreferrer');
+      const result = await requestCandidateReportPdf(sessionId);
+      if (result.download_url) {
+        window.open(result.download_url, '_blank', 'noopener,noreferrer');
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : t('review.exportFailed'));

@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { FileText, FilePdf, Spinner } from '@phosphor-icons/react';
 import { apiFetch } from '@/lib/api-client';
-import { CvProfileDetail, type CvStructuredPreview } from '@/components/cv-profile-preview';
+import { CvProfileDetail } from '@/components/cv-profile-preview';
+import type { CvStructuredPreview } from '@/types/cv';
 import { useI18n } from '@/lib/i18n';
 
 type PreviewTab = 'parsed' | 'pdf';

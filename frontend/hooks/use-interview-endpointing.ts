@@ -13,7 +13,7 @@ import {
   isSubstantiveAnswer,
   buildCommitText,
 } from '@/lib/interview/transcript';
-import type { EndpointingPath } from './use-interview-answer-submit';
+import type { EndpointingPath } from '@/features/interviews/types';
 
 const SUBMIT_ABORT_WINDOW_MS = 250;
 
@@ -92,7 +92,7 @@ export function useInterviewEndpointing({
     if (isProcessingRef.current) return;
     const latest = useInterviewSessionStore.getState();
     if (latest.isTTSPlaying || latest.isProcessing) return;
-    if (latest.currentQuestion?.questionId !== listeningQuestionIdRef.current) {
+    if (latest.currentQuestion?.turnId !== listeningQuestionIdRef.current) {
       return;
     }
     const commitText = buildCommitText(
@@ -100,7 +100,7 @@ export function useInterviewEndpointing({
       latestPartialRef.current || latest.partialTranscript,
     );
     if (isSubstantiveAnswer(commitText)) {
-      const turnId = latest.currentQuestion?.questionId;
+      const turnId = latest.currentQuestion?.turnId;
       if (!turnId) return;
       clearPendingCommit();
       const id = ++pendingCommitSeqRef.current;
@@ -139,7 +139,7 @@ export function useInterviewEndpointing({
     const question = state.currentQuestion;
     if (!question || question.topic === 'greeting') return;
     if (state.isTTSPlaying || state.isProcessing) return;
-    const turnId = question.questionId;
+    const turnId = question.turnId;
     if (noAnswerSentForTurnRef.current === turnId) return;
     if (submittedTurnIdsRef.current.has(turnId)) return;
     listeningQuestionIdRef.current = turnId;
@@ -191,7 +191,7 @@ export function useInterviewEndpointing({
     const question = state.currentQuestion;
     if (!question || question.topic === 'greeting') return;
     if (state.isTTSPlaying || state.isProcessing) return;
-    const turnId = question.questionId;
+    const turnId = question.turnId;
     if (noAnswerSentForTurnRef.current === turnId) return;
     if (submittedTurnIdsRef.current.has(turnId)) return;
     listeningQuestionIdRef.current = turnId;
@@ -222,7 +222,7 @@ export function useInterviewEndpointing({
     const question = state.currentQuestion;
     if (!question || question.topic === 'greeting') return;
     if (state.isTTSPlaying || state.isProcessing) return;
-    const turnId = question.questionId;
+    const turnId = question.turnId;
     if (noAnswerSentForTurnRef.current === turnId) return;
     if (submittedTurnIdsRef.current.has(turnId)) return;
     listeningQuestionIdRef.current = turnId;

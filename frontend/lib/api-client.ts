@@ -1,3 +1,5 @@
+import type { SessionUser } from '@/features/auth/types';
+
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
 /**
@@ -17,10 +19,15 @@ const NO_RETRY_PATHS = new Set([
   '/auth/me',
 ]);
 
-export interface SessionUser {
-  id: string;
-  email: string;
-  roles: string[];
+/** A transport-level error with the HTTP status retained for callers that need it. */
+export class ApiRequestError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+  ) {
+    super(message);
+    this.name = 'ApiRequestError';
+  }
 }
 
 /** In-flight refresh, shared so parallel 401s trigger only one rotation. */
@@ -110,4 +117,47 @@ export async function apiFetch(
   }
 
   return request(path, options);
+}
+
+function messageFromErrorPayload(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object' || !('message' in payload)) {
+    return null;
+  }
+  const message = (payload as { message?: unknown }).message;
+  if (Array.isArray(message)) {
+    return message.filter((item): item is string => typeof item === 'string').join(', ') || null;
+  }
+  return typeof message === 'string' && message.trim() ? message : null;
+}
+
+/**
+ * Execute an authenticated request and turn non-2xx responses into one typed
+ * error. Feature API modules should use this boundary instead of repeating
+ * response parsing and error handling in pages and hooks.
+ */
+export async function apiRequest(
+  path: string,
+  options?: RequestInit,
+  fallbackMessage = 'Request failed',
+): Promise<Response> {
+  const response = await apiFetch(path, options);
+  if (response.ok) return response;
+
+  const payload = await response.json().catch(() => null);
+  const message = messageFromErrorPayload(payload);
+  throw new ApiRequestError(
+    message ?? `${fallbackMessage} (${response.status})`,
+    response.status,
+  );
+}
+
+/** Execute an authenticated JSON request. Use apiRequest for empty responses. */
+export async function apiJson<T>(
+  path: string,
+  options?: RequestInit,
+  fallbackMessage?: string,
+): Promise<T> {
+  const response = await apiRequest(path, options, fallbackMessage);
+  if (response.status === 204) return undefined as T;
+  return response.json() as Promise<T>;
 }

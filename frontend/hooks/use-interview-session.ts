@@ -8,7 +8,7 @@ import { useFlowControl } from './use-flow-control';
 import { useInterviewAnswerSubmit } from './use-interview-answer-submit';
 import { useInterviewEndpointing } from './use-interview-endpointing';
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
-import { apiFetch } from '@/lib/api-client';
+import { getAnswerSubmissionRecovery } from '@/features/interviews/api';
 import { emitInterviewSlo } from '@/lib/interview-slo';
 import { showToast } from '@/components/toast-stack';
 import { useI18n } from '@/lib/i18n';
@@ -16,6 +16,8 @@ import type { AudioInputDevice } from '@/lib/audio-devices';
 import type {
   SessionQuestionPayload,
   SessionTurnProcessedPayload,
+  StreamStatusPayload,
+  TtsStreamPayload,
 } from '@/types/ws-events';
 import type { SessionQuestion } from '@/types/session';
 import {
@@ -104,25 +106,11 @@ function readPersistedQuestion(sessionId: string): SessionQuestion | null {
     const raw = window.sessionStorage.getItem(persistedQuestionKey(sessionId));
     if (!raw) return null;
     const question = JSON.parse(raw) as SessionQuestion;
-    if (!question.questionId || !question.questionText) return null;
+    if (!question.questionId || !question.turnId || !question.questionText) return null;
     return question;
   } catch {
     return null;
   }
-}
-
-type DurableSubmissionStatus =
-  | 'pending'
-  | 'delivering'
-  | 'retry_wait'
-  | 'signaled'
-  | 'processed'
-  | 'rejected';
-
-interface AnswerSubmissionRecoveryResponse {
-  submission_id: string;
-  status: DurableSubmissionStatus;
-  workflow_status: 'accepted' | 'duplicate' | 'stale' | 'failed' | null;
 }
 
 interface UseInterviewSessionOptions {
@@ -186,7 +174,7 @@ export function useInterviewSession({
     const persisted = readPersistedQuestion(sessionId);
     if (!persisted) return;
     const state = useInterviewSessionStore.getState();
-    if (!state.questions.some((question) => question.questionId === persisted.questionId)) {
+    if (!state.questions.some((question) => question.turnId === persisted.turnId)) {
       addQuestion(persisted);
     }
   }, [addQuestion, sessionId]);
@@ -253,8 +241,16 @@ export function useInterviewSession({
     [socketEmit, sessionId],
   );
 
-  const { enqueueChunk, isPlaying, unlockAudio, stopPlayback, suspendPlayback, resumePlayback } =
-    useTTSPlayer({ onFirstAudible: reportTtsPlayhead });
+  const {
+    enqueueChunk,
+    beginStream,
+    markStreamEnded,
+    isPlaying,
+    unlockAudio,
+    stopPlayback,
+    suspendPlayback,
+    resumePlayback,
+  } = useTTSPlayer({ onFirstAudible: reportTtsPlayhead });
   const isTTSPlaying = useInterviewSessionStore((s) => s.isTTSPlaying);
   const isProcessing = useInterviewSessionStore((s) => s.isProcessing);
 
@@ -285,6 +281,8 @@ export function useInterviewSession({
   const proctorPausedRef = useRef(false);
   const isConcludingRef = useRef(false);
   const wasTtsPlayingRef = useRef(false);
+  /** Only the matching explicit gateway end can complete this TTS turn. */
+  const activeTtsStreamIdRef = useRef<number | null>(null);
   /** Ignore STT until this timestamp (post-TTS echo guard). */
   const echoGuardUntilRef = useRef(0);
   /** Speech-clock start for answer_duration_ms. */
@@ -356,22 +354,17 @@ export function useInterviewSession({
     };
 
     try {
-      const response = await apiFetch(
-        `/interviews/sessions/${encodeURIComponent(sessionId)}/submissions/${encodeURIComponent(snapshot.submissionId)}`,
+      const recovered = await getAnswerSubmissionRecovery(
+        sessionId,
+        snapshot.submissionId,
       );
-      if (response.status === 404) {
+      if (!recovered) {
         // A stale browser entry (for example after a local reset) must not
         // block a new interview turn forever.
         clearPersistedSubmission();
         clearLastAnswerSubmission();
         return;
       }
-      if (!response.ok) {
-        retainProcessing();
-        return;
-      }
-
-      const recovered = await response.json() as AnswerSubmissionRecoveryResponse;
       if (recovered.submission_id !== snapshot.submissionId) return;
       if (recovered.status === 'rejected') {
         clearPersistedSubmission();
@@ -411,13 +404,13 @@ export function useInterviewSession({
   useEffect(() => {
     if (wasTtsPlayingRef.current && !isTTSPlaying) {
       echoGuardUntilRef.current = Date.now() + 1000;
+      const current = useInterviewSessionStore.getState().currentQuestion;
       const mainId = answerRefs.mainQuestionRef.current?.questionId;
-      const currentId =
-        useInterviewSessionStore.getState().currentQuestion?.questionId ?? '';
-      const qid = mainId || currentId;
+      const qid = mainId || current?.questionId || '';
       socketEmit('tts:playback_finished', {
         sessionId,
         questionId: qid || undefined,
+        turnId: current?.turnId,
       });
     }
     wasTtsPlayingRef.current = isTTSPlaying;
@@ -536,13 +529,14 @@ export function useInterviewSession({
       const data = payload as SessionQuestionPayload;
       const alreadyReceived = useInterviewSessionStore
         .getState()
-        .questions.some((question) => question.questionId === data.questionId);
+        .questions.some((question) => question.turnId === data.turnId);
       if (alreadyReceived) {
-        socketEmit('session:question_ack', { questionId: data.questionId });
+        socketEmit('session:question_ack', { turnId: data.turnId });
         return;
       }
       const next: SessionQuestion = {
         questionId: data.questionId,
+        turnId: data.turnId,
         questionText: data.questionText,
         receivedAt: Date.now(),
         topic: data.topic,
@@ -552,7 +546,7 @@ export function useInterviewSession({
       // questionId durably enough to survive a page reload in this tab.
       // Repeated WebSocket replays send the same ACK safely.
       if (persistQuestion(sessionId, next)) {
-        socketEmit('session:question_ack', { questionId: next.questionId });
+        socketEmit('session:question_ack', { turnId: next.turnId });
       }
 
       // A closing turn is a goodbye, not a question. Never open a listening
@@ -599,7 +593,7 @@ export function useInterviewSession({
         });
       }
       noAnswerSentForTurnRef.current = null;
-      submittedTurnIdsRef.current.delete(next.questionId);
+      submittedTurnIdsRef.current.delete(next.turnId);
       lastFinalAtRef.current = null;
       lastAnswerSubmissionRef.current = null;
       clearPersistedSubmission();
@@ -651,7 +645,7 @@ export function useInterviewSession({
       resumePlayback();
     };
 
-    const handleSessionConcluding = (_payload: unknown) => {
+    const handleSessionConcluding = () => {
       isConcludingRef.current = true;
       setConcluding(true);
       proctorPausedRef.current = true;
@@ -685,7 +679,43 @@ export function useInterviewSession({
       failSession('system');
     };
 
+    const handleStreamStatus = (payload: unknown) => {
+      const status = (payload as StreamStatusPayload | null)?.status;
+      if (status === 'checking_microphone') {
+        // Audio packet silence is ambiguous: the candidate may be thinking or
+        // the browser recorder may need attention. Do not turn it into another
+        // `session:no_answer` and accidentally close a still-recoverable turn.
+        clearListenTimers();
+        clearPendingCommit();
+        return;
+      }
+      if (
+        status === 'connected' &&
+        !proctorPausedRef.current &&
+        !isConcludingRef.current &&
+        !isProcessingRef.current &&
+        !useInterviewSessionStore.getState().isTTSPlaying
+      ) {
+        armListenTimers();
+      }
+    };
+
+    const isCurrentTranscriptTurn = (payload: unknown): boolean => {
+      const eventTurnId = String(
+        (payload as { turnId?: unknown })?.turnId ?? '',
+      ).trim();
+      if (!eventTurnId) return false; // turnId is required after migration
+      const currentTurnId = useInterviewSessionStore.getState().currentQuestion?.turnId;
+      return eventTurnId === currentTurnId;
+    };
+
     const handlePartialTranscript = (payload: unknown) => {
+      if (!isCurrentTranscriptTurn(payload)) {
+        console.info('[interview] transcript:partial ignored (stale turn)', {
+          eventTurnId: (payload as { turnId?: string })?.turnId,
+        });
+        return;
+      }
       if (isProcessingRef.current) return;
       const state = useInterviewSessionStore.getState();
       if (state.isTTSPlaying || state.isProcessing) return;
@@ -720,6 +750,12 @@ export function useInterviewSession({
     };
 
     const handleFinalTranscript = (payload: unknown) => {
+      if (!isCurrentTranscriptTurn(payload)) {
+        console.info('[interview] transcript:final ignored (stale turn)', {
+          eventTurnId: (payload as { turnId?: string })?.turnId,
+        });
+        return;
+      }
       if (isProcessingRef.current) {
         console.info('[interview] transcript:final ignored (processing)', {
           length: String((payload as { text?: string })?.text ?? '').length,
@@ -794,6 +830,28 @@ export function useInterviewSession({
       enqueueChunk(payload as ArrayBuffer);
     };
 
+    const handleTtsStream = (payload: unknown) => {
+      const data = payload as Partial<TtsStreamPayload>;
+      const streamId = data.streamId;
+      if (
+        data.sessionId !== sessionId ||
+        typeof streamId !== 'number' ||
+        !Number.isSafeInteger(streamId)
+      ) return;
+      if (data.status === 'started') {
+        activeTtsStreamIdRef.current = streamId;
+        beginStream();
+        return;
+      }
+      if (
+        data.status === 'ended' &&
+        activeTtsStreamIdRef.current === streamId
+      ) {
+        activeTtsStreamIdRef.current = null;
+        markStreamEnded();
+      }
+    };
+
     const handleSessionComplete = () => {
       clearListenTimers();
       endProcessing();
@@ -819,7 +877,7 @@ export function useInterviewSession({
         if (isProcessingRef.current) armProcessingSafetyRef.current();
         return;
       }
-      if (data.status === 'stale' || data.status === 'failed') {
+      if (data.status === 'STALE_TURN' || data.status === 'failed') {
         clearPersistedSubmission();
         lastAnswerSubmissionRef.current = null;
         failProcessing();
@@ -833,9 +891,11 @@ export function useInterviewSession({
     socketOn('session:terminated', handleSessionTerminated);
     socketOn('session:processing', handleSessionProcessing);
     socketOn('session:turn_processed', handleTurnProcessed);
+    socketOn('stream:status', handleStreamStatus);
     socketOn('transcript:partial', handlePartialTranscript);
     socketOn('transcript:final', handleFinalTranscript);
     socketOn('audio:response', handleAudioResponse);
+    socketOn('tts:stream', handleTtsStream);
     socketOn('session:complete', handleSessionComplete);
 
     return () => {
@@ -846,9 +906,11 @@ export function useInterviewSession({
       socketOff('session:terminated', handleSessionTerminated);
       socketOff('session:processing', handleSessionProcessing);
       socketOff('session:turn_processed', handleTurnProcessed);
+      socketOff('stream:status', handleStreamStatus);
       socketOff('transcript:partial', handlePartialTranscript);
       socketOff('transcript:final', handleFinalTranscript);
       socketOff('audio:response', handleAudioResponse);
+      socketOff('tts:stream', handleTtsStream);
       socketOff('session:complete', handleSessionComplete);
       // Do NOT clearListenTimers here — this effect rebinds when handler
       // identities change; wiping Dual-Timer mid-grace caused the AI freeze
@@ -859,10 +921,13 @@ export function useInterviewSession({
   }, [
     socketOn,
     socketOff,
+    socketEmit,
     sessionId,
     addQuestion,
     setPartialTranscript,
     enqueueChunk,
+    beginStream,
+    markStreamEnded,
     stopPlayback,
     suspendPlayback,
     resumePlayback,

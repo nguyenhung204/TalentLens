@@ -669,6 +669,7 @@
 
   "connection.connected": "Đã kết nối",
   "connection.buffering": "Đang đệm",
+  "connection.checkingMicrophone": "Đang kiểm tra micro…",
   "connection.disconnected": "Mất kết nối",
   "connection.reconnecting": "Đang kết nối lại…",
   "connection.connecting": "Đang kết nối…",
@@ -678,6 +679,7 @@
   "toast.reconnecting": "Đang kết nối lại với người phỏng vấn…",
   "toast.shareEntireScreen": "Vui lòng chia sẻ toàn bộ màn hình, không phải một tab hay cửa sổ.",
   "toast.couldNotStartRecording": "Không thể bắt đầu ghi hình phỏng vấn.",
+  "toast.mediaSyncRetry": "Bản ghi đang được đồng bộ an toàn. Vui lòng giữ mở tab này trong khi hệ thống thử lại.",
   "toast.couldNotResume": "Không thể tiếp tục phỏng vấn.",
   "toast.leavingInterview": "Đang rời buổi phỏng vấn…",
   "toast.couldNotLeave": "Không thể rời buổi phỏng vấn.",
@@ -722,6 +724,8 @@
   "candidates.publishFirst": "Publish chiến dịch trước",
   "candidates.filteredBy": "Đang xem ứng viên của",
   "candidates.clearFilter": "Xem tất cả",
+  "candidates.expired": "đã hết hạn",
+  "candidates.campaignExpired": "Chiến dịch này đã hết hạn. Không thể thêm ứng viên hoặc tạo link mời mới.",
 
   "campaigns.candidatesSummary": "{count} ứng viên trong chiến dịch này.",
   "campaigns.candidatesManageHint": "Thêm người, tạo link mời và xem kết quả phỏng vấn ở màn Ứng viên.",

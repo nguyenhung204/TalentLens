@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CaretDown, VideoCamera } from '@phosphor-icons/react';
 import type { TFunction } from '@/lib/i18n';
 import {
@@ -60,9 +60,23 @@ export function TabTranscript({
   const [open, setOpen] = useState<Set<number>>(new Set());
   const [activeChapter, setActiveChapter] = useState<number | null>(null);
   const seekRef = useRef<((globalIdx: number, startMs: number) => void) | null>(null);
+  const initializedSessionRef = useRef<string | null>(null);
 
   const coverageItems = useMemo(() => readCoverageItems(session), [session]);
   const chapterMap = useMemo(() => chaptersByQuestion(chapters), [chapters]);
+  const transcriptChapters = useMemo(
+    () =>
+      chapters
+        .map((chapter, globalIdx) => ({ chapter, globalIdx }))
+        .filter(({ chapter }) => Boolean(chapter.sentence_text?.trim()))
+        .sort(
+          (a, b) =>
+            a.chapter.start_ms - b.chapter.start_ms ||
+            a.chapter.question_index - b.chapter.question_index ||
+            a.chapter.sentence_index - b.chapter.sentence_index,
+        ),
+    [chapters],
+  );
   const interruptsByQuestion = useMemo(() => {
     const map = new Map<number, InterruptEvent[]>();
     interruptEvents.forEach((event) => {
@@ -77,6 +91,27 @@ export function TabTranscript({
   const visible = questions.filter((qa) =>
     filter === 'review' ? qaNeedsReview(qa) : true,
   );
+
+  // A transcript hidden behind closed accordions reads as "missing" to a
+  // reviewer. Open answered turns on first load; reviewers can still collapse
+  // individual entries while comparing chapters and the recording.
+  useEffect(() => {
+    if (!session || initializedSessionRef.current === session.id) return;
+    initializedSessionRef.current = session.id;
+    setOpen(
+      new Set(
+        session.questions
+          .filter(
+            (qa) =>
+              Boolean(qa.answer_text?.trim()) ||
+              transcriptChapters.some(
+                ({ chapter }) => chapter.question_index === qa.question_index,
+              ),
+          )
+          .map((qa) => qa.question_index),
+      ),
+    );
+  }, [session, transcriptChapters]);
 
   const toggle = (index: number) =>
     setOpen((prev) => {
@@ -113,6 +148,43 @@ export function TabTranscript({
             onSeekReady={onSeekReady}
           />
         </div>
+      </section>
+
+      {/* Never hide a recovered transcript behind a per-question accordion. */}
+      <section className="border-t border-border pt-8">
+        <SectionTitle>{t('review.tabTranscript')}</SectionTitle>
+        {transcriptChapters.length === 0 ? (
+          <div className="mt-3">
+            <EmptyNote>{t('review.chaptersPending')}</EmptyNote>
+          </div>
+        ) : (
+          <ol className="mt-3 space-y-1.5">
+            {transcriptChapters.map(({ chapter, globalIdx }) => (
+              <li key={`${chapter.question_index}-${chapter.sentence_index}-${globalIdx}`}>
+                <button
+                  type="button"
+                  onClick={() => seek(globalIdx, chapter.start_ms)}
+                  disabled={!pipPlaybackUrl}
+                  className={`w-full rounded-md border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                    activeChapter === globalIdx
+                      ? 'border-l-2 border-accent bg-surface-raised text-foreground'
+                      : 'border-border bg-surface hover:bg-surface-raised'
+                  }`}
+                >
+                  <span className="font-report-mono text-[11px] tabular-nums text-muted">
+                    {formatMs(chapter.start_ms)}
+                  </span>
+                  <span className="ml-2 text-[11px] text-muted">
+                    {questionLabel(chapter.question_index)}
+                  </span>
+                  <span className="mt-1 block text-[13px] leading-relaxed text-foreground">
+                    {chapter.sentence_text}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        )}
       </section>
 
       {/* Transcript list */}

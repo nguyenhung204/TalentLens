@@ -4,31 +4,40 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useI18n } from '@/lib/i18n';
-import { apiFetch } from '@/lib/api-client';
-import { CvProfilePreview, type CvStructuredPreview } from '@/components/cv-profile-preview';
+import { CvProfilePreview } from '@/components/cv-profile-preview';
 import { RowActionsMenu } from '@/components/row-actions-menu';
 import { ImportStatusBadge } from '@/components/import-status-badge';
 import { showToast } from '@/components/toast-stack';
 import { QuestionBankBrowser } from '@/components/question-bank-browser';
 import { ExpectedAnswerField } from '@/components/expected-answer-field';
-import type { QuestionBankItem } from '@/lib/question-bank';
+import type { QuestionBankItem } from '@/features/question-bank/types';
 import { answerForLanguage } from '@/lib/expected-answer';
 import { MAX_BULK_CV_FILES } from '@/lib/cv-import';
 import { Button } from '@/components/ui/button';
 import { Badge, type BadgeVariant } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import {
+  confirmCampaignImportItem,
+  createCampaignImportBatch,
+  deleteCampaign,
+  deleteCampaignImportItem,
+  getCampaign,
+  listCampaignImportItems,
+  listCampaignQuestions,
+  publishCampaign,
+  replaceCampaignQuestions,
+  updateCampaignImportItem,
+  uploadCampaignImportFile,
+} from '@/features/campaigns/api';
+import { listCampaignCandidates } from '@/features/candidates/api';
+import type {
+  CampaignDetail,
+  CampaignImportItem,
+  CampaignQuestionDraft,
+  CampaignQuestionInput,
+} from '@/features/campaigns/types';
 
-interface CampaignQuestion {
-  id?: string;
-  question_bank_item_id?: string | null;
-  question_text: string;
-  expected_answer: string;
-  language: 'en' | 'vi';
-  source: 'hr' | 'system' | 'cv_verify';
-  sort_order: number;
-}
-
-function questionsFingerprint(rows: CampaignQuestion[]): string {
+function questionsFingerprint(rows: CampaignQuestionDraft[]): string {
   return JSON.stringify(
     rows.map((q, index) => ({
       question_bank_item_id: q.question_bank_item_id ?? null,
@@ -39,26 +48,6 @@ function questionsFingerprint(rows: CampaignQuestion[]): string {
       sort_order: index,
     })),
   );
-}
-
-interface Campaign {
-  id: string;
-  title: string;
-  status: string;
-  language_preference: string;
-  expires_at: string | null;
-  screen_record_optional: boolean;
-}
-
-interface ImportItem {
-  id: string;
-  original_filename: string | null;
-  status: string;
-  extracted_email: string | null;
-  extracted_full_name: string | null;
-  extracted_phone: string | null;
-  extracted_skills: string[];
-  structured_preview: CvStructuredPreview | null;
 }
 
 function statusBadgeVariant(status: string): BadgeVariant {
@@ -80,12 +69,12 @@ export default function CampaignDetailPage() {
   const router = useRouter();
   const { t } = useI18n();
 
-  const [campaign, setCampaign] = useState<Campaign | null>(null);
+  const [campaign, setCampaign] = useState<CampaignDetail | null>(null);
   const [candidateCount, setCandidateCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [importItems, setImportItems] = useState<ImportItem[]>([]);
+  const [importItems, setImportItems] = useState<CampaignImportItem[]>([]);
   const [batchId, setBatchId] = useState<string | null>(null);
   const [bulkUploading, setBulkUploading] = useState(false);
   const [editImportId, setEditImportId] = useState<string | null>(null);
@@ -95,13 +84,14 @@ export default function CampaignDetailPage() {
   const [editPhone, setEditPhone] = useState('');
   const [savingImportId, setSavingImportId] = useState<string | null>(null);
   const [deletingCampaign, setDeletingCampaign] = useState(false);
-  const [questions, setQuestions] = useState<CampaignQuestion[]>([]);
+  const [questions, setQuestions] = useState<CampaignQuestionDraft[]>([]);
   const [questionsBaseline, setQuestionsBaseline] = useState('');
   const [savingQuestions, setSavingQuestions] = useState(false);
   const [newQuestionText, setNewQuestionText] = useState('');
   const [newExpectedAnswer, setNewExpectedAnswer] = useState('');
   const [sentInviteCount, setSentInviteCount] = useState(0);
   const [showQuestionEditor, setShowQuestionEditor] = useState(false);
+  const [renderedAt] = useState(() => Date.now());
 
   const questionsDirty = useMemo(
     () =>
@@ -116,27 +106,23 @@ export default function CampaignDetailPage() {
 
   const loadAll = useCallback(async (opts?: { forceQuestions?: boolean }) => {
     try {
-      const [campaignRes, candidatesRes, importRes, questionsRes] =
+      const [campaignData, candidateRows, imported, savedQuestions] =
         await Promise.all([
-          apiFetch(`/campaigns/${id}`),
-          apiFetch(`/campaigns/${id}/candidates`),
-          apiFetch(`/campaigns/${id}/cv-import/items`),
-          apiFetch(`/campaigns/${id}/questions`),
+          getCampaign(id),
+          listCampaignCandidates(id),
+          // Import and question sections are independently recoverable. Keep
+          // the workspace usable when one auxiliary endpoint is unavailable.
+          listCampaignImportItems(id).catch(() => null),
+          listCampaignQuestions(id).catch(() => null),
         ]);
-      if (!campaignRes.ok) throw new Error('Failed to load campaign');
-      if (!candidatesRes.ok) throw new Error('Failed to load candidates');
-      const campaignData = await campaignRes.json();
       setCampaign(campaignData);
-      const candidateRows: { invite_token: string | null }[] =
-        await candidatesRes.json();
       setCandidateCount(candidateRows.length);
       setSentInviteCount(
         candidateRows.filter((c) => Boolean(c.invite_token)).length,
       );
-      if (importRes.ok) setImportItems(await importRes.json());
-      if (questionsRes.ok) {
-        const rows = await questionsRes.json();
-        const mapped = (rows as CampaignQuestion[]).map((q, index) => ({
+      if (imported) setImportItems(imported);
+      if (savedQuestions) {
+        const mapped: CampaignQuestionDraft[] = savedQuestions.map((q, index) => ({
           id: q.id,
           question_bank_item_id: q.question_bank_item_id ?? null,
           question_text: q.question_text,
@@ -182,16 +168,9 @@ export default function CampaignDetailPage() {
 
   async function ensureBatch(): Promise<string> {
     if (batchId) return batchId;
-    const res = await apiFetch(`/campaigns/${id}/cv-import/batches`, {
-      method: 'POST',
-    });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error(body.message || 'Failed to create import batch');
-    }
-    const batch = await res.json();
+    const batch = await createCampaignImportBatch(id);
     setBatchId(batch.id);
-    return batch.id as string;
+    return batch.id;
   }
 
   async function handleBulkUpload(files: FileList | File[]) {
@@ -210,40 +189,15 @@ export default function CampaignDetailPage() {
       const currentBatchId = await ensureBatch();
       const failures: string[] = [];
       for (const file of pdfs) {
-        const urlRes = await apiFetch(
-          `/campaigns/${id}/cv-import/batches/${currentBatchId}/upload-url`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ filename: file.name, file_size: file.size }),
-          },
-        );
-        if (!urlRes.ok) {
-          const body = await urlRes.json().catch(() => ({}));
-          failures.push(`${file.name}: ${body.message || `upload-url failed (${urlRes.status})`}`);
-          continue;
-        }
-        const { upload_url, file_id, import_item_id } = await urlRes.json();
-        const putRes = await fetch(upload_url, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/pdf' },
-          body: file,
-        });
-        if (!putRes.ok) {
-          failures.push(`${file.name}: MinIO upload failed (${putRes.status})`);
-          continue;
-        }
-        const confirmRes = await apiFetch(
-          `/campaigns/${id}/cv-import/batches/${currentBatchId}/confirm`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ import_item_id, file_id, file_size: file.size, original_filename: file.name }),
-          },
-        );
-        if (!confirmRes.ok) {
-          const body = await confirmRes.json().catch(() => ({}));
-          failures.push(`${file.name}: ${body.message || `confirm failed (${confirmRes.status})`}`);
+        try {
+          await uploadCampaignImportFile({
+            campaignId: id,
+            batchId: currentBatchId,
+            file,
+          });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Upload failed';
+          failures.push(`${file.name}: ${message}`);
         }
       }
       await loadAll();
@@ -255,25 +209,21 @@ export default function CampaignDetailPage() {
     }
   }
 
-  function startEdit(item: ImportItem) {
+  function startEdit(item: CampaignImportItem) {
     setEditImportId(item.id);
     setEditEmail(item.extracted_email ?? '');
     setEditName(item.extracted_full_name ?? '');
     setEditPhone(item.extracted_phone ?? '');
   }
 
-  async function saveImportDraft(item: ImportItem) {
+  async function saveImportDraft(item: CampaignImportItem) {
     setSavingImportId(item.id);
     try {
-      const res = await apiFetch(`/campaigns/${id}/cv-import/items/${item.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: editEmail, full_name: editName, phone: editPhone || undefined }),
+      await updateCampaignImportItem(id, item.id, {
+        email: editEmail,
+        full_name: editName,
+        phone: editPhone || undefined,
       });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || 'Failed to save changes');
-      }
       setEditImportId(null);
       showToast(t('common.saved'), 'success');
       await loadAll();
@@ -284,35 +234,27 @@ export default function CampaignDetailPage() {
     }
   }
 
-  async function confirmImportItem(item: ImportItem) {
+  async function confirmImportItem(item: CampaignImportItem) {
     if (!item.extracted_email?.trim() || !item.extracted_full_name?.trim()) {
       startEdit(item);
       showToast(t('campaigns.importMissingContact'), 'warning');
       return;
     }
-    const res = await apiFetch(`/campaigns/${id}/cv-import/items/${item.id}/confirm`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: item.extracted_email, full_name: item.extracted_full_name, phone: item.extracted_phone || undefined }),
-    });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      showToast(body.message || 'Failed to confirm import', 'error');
+    try {
+      await confirmCampaignImportItem(id, item);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Failed to confirm import', 'error');
       return;
     }
     showToast(t('campaigns.importConfirmed'), 'success');
     await loadAll();
   }
 
-  async function removeImportItem(item: ImportItem) {
+  async function removeImportItem(item: CampaignImportItem) {
     if (!window.confirm(`Delete ${item.original_filename ?? 'this CV'}?`)) return;
     setDeletingImportId(item.id);
     try {
-      const res = await apiFetch(`/campaigns/${id}/cv-import/items/${item.id}`, { method: 'DELETE' });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || 'Failed to delete CV');
-      }
+      await deleteCampaignImportItem(id, item.id);
       if (editImportId === item.id) setEditImportId(null);
       await loadAll();
     } catch (err) {
@@ -334,10 +276,10 @@ export default function CampaignDetailPage() {
   }
 
   async function handlePublish() {
-    const res = await apiFetch(`/campaigns/${id}/publish`, { method: 'POST' });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      showToast(body.message || 'Failed to publish', 'error');
+    try {
+      await publishCampaign(id);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Failed to publish', 'error');
       return;
     }
     showToast('Campaign published. You can now generate invite links.', 'success');
@@ -351,7 +293,7 @@ export default function CampaignDetailPage() {
     }
     setSavingQuestions(true);
     try {
-      const payload = questions.map((q, index) => ({
+      const payload: CampaignQuestionInput[] = questions.map((q, index) => ({
         question_bank_item_id: q.question_bank_item_id || undefined,
         question_text: q.question_text,
         expected_answer: q.expected_answer,
@@ -359,15 +301,7 @@ export default function CampaignDetailPage() {
         source: q.source,
         sort_order: index,
       }));
-      const res = await apiFetch(`/campaigns/${id}/questions`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ questions: payload }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || 'Failed to save questions');
-      }
+      await replaceCampaignQuestions(id, payload);
       showToast(t('campaigns.questionsSaved'), 'success');
       await loadAll({ forceQuestions: true });
     } catch (err) {
@@ -447,12 +381,7 @@ export default function CampaignDetailPage() {
     if (!window.confirm(t('campaigns.deleteConfirm'))) return;
     setDeletingCampaign(true);
     try {
-      const res = await apiFetch(`/campaigns/${id}`, { method: 'DELETE' });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        const message = Array.isArray(body.message) ? body.message.join(', ') : body.message;
-        throw new Error(message || 'Failed to delete campaign');
-      }
+      await deleteCampaign(id);
       router.push('/campaigns');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to delete campaign', 'error');
@@ -480,9 +409,15 @@ export default function CampaignDetailPage() {
     );
   }
 
-  const isEditable = (['draft', 'published'] as const).includes(
-    campaign.status as 'draft' | 'published',
+  const campaignExpired = Boolean(
+    campaign.expires_at &&
+      new Date(campaign.expires_at).getTime() <= renderedAt,
   );
+  const isEditable =
+    !campaignExpired &&
+    (['draft', 'published'] as const).includes(
+      campaign.status as 'draft' | 'published',
+    );
 
   return (
     <div className="space-y-0">
@@ -525,7 +460,7 @@ export default function CampaignDetailPage() {
               },
             ]}
           />
-          {campaign.status === 'draft' && (
+          {campaign.status === 'draft' && !campaignExpired && (
             <Button onClick={handlePublish}>{t('campaigns.publish')}</Button>
           )}
         </div>

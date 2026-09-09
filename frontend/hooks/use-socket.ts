@@ -60,11 +60,18 @@ export function useSocket({ sessionId }: UseSocketOptions): UseSocketReturn {
 
     socketRef.current = socket;
 
+    const rejoinSession = () => {
+      const state = useInterviewSessionStore.getState();
+      const recoverTurnId = state.isProcessing
+        ? undefined
+        : state.currentQuestion?.turnId;
+      socket.emit('session:join', { sessionId, recoverTurnId });
+    };
+
     // Connection established
     socket.on('connect', () => {
       setConnectionStatus('connected');
-      // Emit session:join on initial connect and reconnections
-      socket.emit('session:join', { sessionId });
+      rejoinSession();
     });
 
     // Disconnected
@@ -75,12 +82,6 @@ export function useSocket({ sessionId }: UseSocketOptions): UseSocketReturn {
     // Reconnect attempt in progress
     socket.io.on('reconnect_attempt', () => {
       setConnectionStatus('reconnecting');
-    });
-
-    // Reconnect success — re-emit session:join to restore context
-    socket.io.on('reconnect', () => {
-      setConnectionStatus('connected');
-      socket.emit('session:join', { sessionId });
     });
 
     // Handle stream:status events from the server

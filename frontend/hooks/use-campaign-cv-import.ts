@@ -1,22 +1,19 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { apiFetch } from '@/lib/api-client';
 import { useI18n } from '@/lib/i18n';
-import type { CvStructuredPreview } from '@/components/cv-profile-preview';
 import { showToast } from '@/components/toast-stack';
 import { MAX_BULK_CV_FILES } from '@/lib/cv-import';
+import {
+  confirmCampaignImportItem,
+  deleteCampaignImportItem,
+  listCampaignImportItems,
+  updateCampaignImportItem,
+  uploadCampaignImportFile,
+} from '@/features/campaigns/api';
+import type { CampaignImportItem } from '@/features/campaigns/types';
 
-export interface CampaignImportItem {
-  id: string;
-  original_filename: string | null;
-  status: string;
-  extracted_email: string | null;
-  extracted_full_name: string | null;
-  extracted_phone: string | null;
-  extracted_skills: string[];
-  structured_preview: CvStructuredPreview | null;
-}
+export type { CampaignImportItem } from '@/features/campaigns/types';
 
 interface UseCampaignCvImportOptions {
   campaignId: string | null;
@@ -41,8 +38,12 @@ export function useCampaignCvImport({
   const [editPhone, setEditPhone] = useState('');
 
   const loadImportItems = useCallback(async (id: string) => {
-    const res = await apiFetch(`/campaigns/${id}/cv-import/items`);
-    if (res.ok) setImportItems(await res.json());
+    try {
+      setImportItems(await listCampaignImportItems(id));
+    } catch {
+      // Polling is best-effort. Preserve the last successful list rather than
+      // clearing the recruiter's in-progress review on a transient failure.
+    }
   }, []);
 
   useEffect(() => {
@@ -78,49 +79,11 @@ export function useCampaignCvImport({
       }
       const failures: string[] = [];
       for (const file of pdfs) {
-        const urlRes = await apiFetch(
-          `/campaigns/${campaignId}/cv-import/batches/${batchId}/upload-url`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ filename: file.name, file_size: file.size }),
-          },
-        );
-        if (!urlRes.ok) {
-          const body = await urlRes.json().catch(() => ({}));
-          failures.push(
-            `${file.name}: ${body.message || `upload-url failed (${urlRes.status})`}`,
-          );
-          continue;
-        }
-        const { upload_url, file_id, import_item_id } = await urlRes.json();
-        const putRes = await fetch(upload_url, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/pdf' },
-          body: file,
-        });
-        if (!putRes.ok) {
-          failures.push(`${file.name}: MinIO upload failed (${putRes.status})`);
-          continue;
-        }
-        const confirmRes = await apiFetch(
-          `/campaigns/${campaignId}/cv-import/batches/${batchId}/confirm`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              import_item_id,
-              file_id,
-              file_size: file.size,
-              original_filename: file.name,
-            }),
-          },
-        );
-        if (!confirmRes.ok) {
-          const body = await confirmRes.json().catch(() => ({}));
-          failures.push(
-            `${file.name}: ${body.message || `confirm failed (${confirmRes.status})`}`,
-          );
+        try {
+          await uploadCampaignImportFile({ campaignId, batchId, file });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Upload failed';
+          failures.push(`${file.name}: ${message}`);
         }
       }
       await loadImportItems(campaignId);
@@ -149,22 +112,11 @@ export function useCampaignCvImport({
     if (!campaignId) return;
     setSavingItemId(item.id);
     try {
-      const res = await apiFetch(
-        `/campaigns/${campaignId}/cv-import/items/${item.id}`,
-        {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email: editEmail,
-            full_name: editName,
-            phone: editPhone || undefined,
-          }),
-        },
-      );
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || 'Failed to save changes');
-      }
+      await updateCampaignImportItem(campaignId, item.id, {
+        email: editEmail,
+        full_name: editName,
+        phone: editPhone || undefined,
+      });
       setEditItem(null);
       showToast(t('common.saved'), 'success');
       await loadImportItems(campaignId);
@@ -182,21 +134,10 @@ export function useCampaignCvImport({
       showToast(t('campaigns.importMissingContact'), 'warning');
       return;
     }
-    const res = await apiFetch(
-      `/campaigns/${campaignId}/cv-import/items/${item.id}/confirm`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: item.extracted_email,
-          full_name: item.extracted_full_name,
-          phone: item.extracted_phone || undefined,
-        }),
-      },
-    );
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      showToast(body.message || 'Failed to confirm', 'error');
+    try {
+      await confirmCampaignImportItem(campaignId, item);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Failed to confirm', 'error');
       return;
     }
     showToast(t('campaigns.importConfirmed'), 'success');
@@ -208,14 +149,7 @@ export function useCampaignCvImport({
     if (!window.confirm(`${t('common.delete')} ${item.original_filename ?? 'CV'}?`)) return;
     setDeletingItemId(item.id);
     try {
-      const res = await apiFetch(
-        `/campaigns/${campaignId}/cv-import/items/${item.id}`,
-        { method: 'DELETE' },
-      );
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || 'Failed to delete CV');
-      }
+      await deleteCampaignImportItem(campaignId, item.id);
       if (editItem?.id === item.id) setEditItem(null);
       await loadImportItems(campaignId);
     } catch (err) {
