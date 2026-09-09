@@ -15,11 +15,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: npm
           cache-dependency-path: api-gateway/package-lock.json
       - run: npm ci || npm install
-      - run: npm test -- --passWithNoTests
+      - run: npm run lint
+      - run: npx tsc --noEmit -p tsconfig.json
+      - run: npm test -- --runInBand
 
   ai-service:
     runs-on: ubuntu-latest
@@ -32,7 +34,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install -e ".[dev]" || pip install pytest pytest-asyncio hypothesis pydantic
-      - run: pytest tests/test_tts_service.py tests/test_vieneu_tts.py tests/test_flow_controller.py tests/test_context_budget.py tests/test_eval_loop.py -q --tb=short
+      - run: pytest -q --tb=short
       - name: RAG FAISS index in sync with markdown
         run: PYTHONPATH=scripts python scripts/check_rag_index.py
       - name: Interview eval harness gate
@@ -61,6 +63,19 @@ jobs:
             echo "::warning::Golden eval gate has insufficient statistical power — CODEOWNERS/backup_approvers must review override."
           fi
 
+  worker-images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and smoke-test integrity worker
+        run: |
+          docker build --target integrity-worker -f ai-service/Dockerfile.workers -t ai-interview-integrity-worker .
+          docker run --rm --entrypoint python ai-interview-integrity-worker -c "import audit.worker_health, audit.integrity.worker"
+      - name: Build and smoke-test rich-media worker
+        run: |
+          docker build --target rich-media-worker -f ai-service/Dockerfile.workers -t ai-interview-rich-media-worker .
+          docker run --rm --entrypoint python ai-interview-rich-media-worker -c "import audit.worker_health, audit.rich_media.worker"
+
   workflow-service:
     runs-on: ubuntu-latest
     defaults:
@@ -71,4 +86,19 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.22'
-      - run: go test ./internal/workflow/ -count=1
+      - run: go test ./... -count=1
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci || npm install
+      - run: npm test -- --run
