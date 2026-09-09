@@ -5,6 +5,8 @@
 package analytics
 
 import (
+	"context"
+	"database/sql"
 	"sync"
 	"time"
 )
@@ -46,6 +48,7 @@ type AnalyticsResult = AnalyticsAggregate
 type Aggregator struct {
 	mu     sync.RWMutex
 	events []SessionEvent
+	db     *sql.DB
 }
 
 // NewAggregator creates a new Aggregator instance.
@@ -53,6 +56,10 @@ func NewAggregator() *Aggregator {
 	return &Aggregator{
 		events: make([]SessionEvent, 0),
 	}
+}
+
+func NewPostgresAggregator(db *sql.DB) *Aggregator {
+	return &Aggregator{events: make([]SessionEvent, 0), db: db}
 }
 
 // RecordEvent adds a session lifecycle event to the aggregator's store.
@@ -93,6 +100,11 @@ func (a *Aggregator) RecordSessionCompleted(sessionID string, completedAt time.T
 // Computation completes in O(n) time where n is the total number of stored events,
 // well within the 10-second requirement for any reasonable event volume.
 func (a *Aggregator) Query(periodStart, periodEnd time.Time, granularity string) *AnalyticsAggregate {
+	if a.db != nil {
+		if result, err := a.queryPostgres(periodStart, periodEnd); err == nil {
+			return result
+		}
+	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
@@ -133,4 +145,22 @@ func (a *Aggregator) Query(periodStart, periodEnd time.Time, granularity string)
 		PeriodStart:       periodStart,
 		PeriodEnd:         periodEnd,
 	}
+}
+
+func (a *Aggregator) queryPostgres(periodStart, periodEnd time.Time) (*AnalyticsAggregate, error) {
+	var result AnalyticsAggregate
+	err := a.db.QueryRowContext(context.Background(), `
+		SELECT COUNT(*),
+		       COUNT(*) FILTER (WHERE status = 'completed'),
+		       COALESCE(AVG(duration_seconds) FILTER (WHERE status = 'completed'), 0),
+		       COALESCE(AVG(overall_score) FILTER (WHERE status = 'completed'), 0)
+		FROM interview_sessions
+		WHERE created_at >= $1 AND created_at <= $2`, periodStart, periodEnd).
+		Scan(&result.TotalSessions, &result.CompletedSessions, &result.AverageDuration, &result.AverageScore)
+	if err != nil {
+		return nil, err
+	}
+	result.PeriodStart = periodStart
+	result.PeriodEnd = periodEnd
+	return &result, nil
 }

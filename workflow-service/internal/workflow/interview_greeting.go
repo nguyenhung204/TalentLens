@@ -52,6 +52,12 @@ func (r *interviewRun) runGreeting() (*WorkflowResult, error) {
 		return handleActivityFailure(r.ctx, r.actCtx, r.state, "questioning", "GenerateQuestion", err)
 	}
 
+	// The ready gate ends the welcome, not the conversation. Join Q1 to a
+	// brief spoken transition so it does not sound like an unrelated prompt.
+	firstQuestion.QuestionText = prependAcknowledge(
+		openingBridge(r.state.LanguagePreference),
+		firstQuestion.QuestionText,
+	)
 	firstQuestion.QuestionIndex = 1
 	r.state.Questions = append(r.state.Questions, firstQuestion)
 	r.state.QuestionIndex = 1

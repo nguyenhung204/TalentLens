@@ -18,6 +18,7 @@ func (r *interviewRun) handleAnswer(signal SubmitAnswerSignal) {
 	r.logger.Info("Answer received",
 		"sessionId", r.state.SessionID,
 		"questionId", signal.QuestionID,
+		"turnId", signal.TurnID,
 		"questionIndex", r.state.QuestionIndex,
 		"answerLen", len(signal.AnswerText),
 	)
@@ -40,10 +41,16 @@ func (r *interviewRun) handleAnswer(signal SubmitAnswerSignal) {
 		answerDurationMs = 0
 	}
 
-	r.state.ConversationHistory = append(r.state.ConversationHistory, ConversationEntry{
-		Role: "candidate",
-		Text: signal.AnswerText,
-	})
+	// Only a quality-accepted answer becomes durable conversation history.
+	// ConversationalContext is intentionally scoped to this RouteNextTurn call.
+	if strings.TrimSpace(signal.AnswerText) != "" {
+		r.state.ConversationHistory = append(r.state.ConversationHistory, ConversationEntry{
+			Role:       "candidate",
+			Text:       signal.AnswerText,
+			Source:     "official_answer",
+			Confidence: 1,
+		})
+	}
 
 	action, spoken, gate := r.routeLiveTurn(signal, currentQuestionText, expectedConcepts, answerWordCount, answerDurationMs)
 
@@ -81,6 +88,7 @@ func (r *interviewRun) emitAnswerProcessed(signal SubmitAnswerSignal, status, ac
 		UserID:        r.state.UserID,
 		SubmissionID:  signal.SubmissionID,
 		QuestionID:    signal.QuestionID,
+		TurnID:        signal.TurnID,
 		Status:        status,
 		AppliedAction: action,
 	}).Get(r.ctx, nil)
@@ -99,31 +107,35 @@ func (r *interviewRun) routeLiveTurn(
 ) (action, spoken string, gate FollowUpGateResult) {
 	var route RouteNextTurnResult
 	routeErr := workflow.ExecuteActivity(r.actCtx, RouteNextTurnActivityName, RouteNextTurnInput{
-		SessionID:            r.state.SessionID,
-		LanguagePreference:   r.state.LanguagePreference,
-		CurrentQuestionText:  currentQuestionText,
-		AnswerText:           signal.AnswerText,
-		ConversationHistory:  r.state.ConversationHistory,
-		EncourageCount:       r.state.EncourageCount,
-		ClarifyCount:         r.state.ClarifyCount,
-		ConsecutiveRedirects: r.state.ConsecutiveRedirects,
-		JDID:                 r.state.JDID,
-		CVID:                 r.state.CVID,
-		ExpectedConcepts:     expectedConcepts,
-		PreviousTopics:       buildPreviousTopics(r.state, r.state.QuestionIndex),
-		FollowUpDepth:        r.state.FollowUpDepth,
-		MaxFollowUpDepth:     r.state.MaxFollowUpDepth,
-		ExploredTopics:       append([]string(nil), r.state.ExploredTopics...),
-		ConceptsCovered:      append([]string(nil), r.state.ConceptsCovered...),
-		PendingConfirmTopic:  r.state.PendingConfirmTopic,
+		SessionID:             r.state.SessionID,
+		LanguagePreference:    r.state.LanguagePreference,
+		CurrentQuestionText:   currentQuestionText,
+		AnswerText:            signal.AnswerText,
+		ConversationalContext: signal.ConversationalContext,
+		ContextSource:         signal.ContextSource,
+		ContextConfidence:     signal.ContextConfidence,
+		ConversationHistory:   r.state.ConversationHistory,
+		EncourageCount:        r.state.EncourageCount,
+		ClarifyCount:          r.state.ClarifyCount,
+		ConsecutiveRedirects:  r.state.ConsecutiveRedirects,
+		JDID:                  r.state.JDID,
+		CVID:                  r.state.CVID,
+		ExpectedConcepts:      expectedConcepts,
+		PreviousTopics:        buildPreviousTopics(r.state, r.state.QuestionIndex),
+		FollowUpDepth:         r.state.FollowUpDepth,
+		MaxFollowUpDepth:      r.state.MaxFollowUpDepth,
+		ExploredTopics:        append([]string(nil), r.state.ExploredTopics...),
+		ConceptsCovered:       append([]string(nil), r.state.ConceptsCovered...),
+		PendingConfirmTopic:   r.state.PendingConfirmTopic,
 	}).Get(r.ctx, &route)
 	if routeErr != nil {
-		r.logger.Warn("RouteNextTurn activity failed; forcing next", "error", routeErr)
-		route = RouteNextTurnResult{
-			Action:     "next",
-			SpokenText: routeFallbackSpoken(r.state.LanguagePreference),
-			Reason:     "workflow_activity_error",
-		}
+		r.logger.Error("RouteNextTurn activity failed; stopping interview turn", "error", routeErr)
+		r.emitAnswerProcessed(signal, "failed", "")
+		result, _ := handleActivityFailure(r.ctx, r.actCtx, r.state, "questioning", "RouteNextTurn", routeErr)
+		r.state.CurrentPhase = PhaseError
+		r.state.ErrorMessage = result.ErrorMessage
+		r.questioningDone = true
+		return
 	}
 
 	// The LLM may propose coverage, but Temporal only accepts concepts that are

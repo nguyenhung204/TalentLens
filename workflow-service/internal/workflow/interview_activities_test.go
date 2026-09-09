@@ -435,6 +435,9 @@ func TestRouteNextTurn_Success(t *testing.T) {
 			if in.GetEncourageCount() != 0 {
 				t.Errorf("activity must receive read-only counts, got encourage=%d", in.GetEncourageCount())
 			}
+			if in.GetAnswerText() != "" || in.GetConversationalContext() != "candidate mentioned React" || in.GetContextSource() != "partial_fallback" {
+				t.Errorf("partial fallback must remain separate from official answer: answer=%q context=%q source=%q", in.GetAnswerText(), in.GetConversationalContext(), in.GetContextSource())
+			}
 			return &pb.RouteNextTurnResponse{
 				Action:     "clarify",
 				SpokenText: "Bạn có thể nêu ví dụ cụ thể hơn không?",
@@ -445,12 +448,15 @@ func TestRouteNextTurn_Success(t *testing.T) {
 	activities := NewInterviewActivitiesWithClient(mock, nil)
 
 	result, err := activities.RouteNextTurn(context.Background(), RouteNextTurnInput{
-		SessionID:           "session-1",
-		LanguagePreference:  "vi",
-		CurrentQuestionText: "Kể về dự án gần đây.",
-		AnswerText:          "Làm backend.",
-		EncourageCount:      0,
-		ClarifyCount:        0,
+		SessionID:             "session-1",
+		LanguagePreference:    "vi",
+		CurrentQuestionText:   "Kể về dự án gần đây.",
+		AnswerText:            "",
+		ConversationalContext: "candidate mentioned React",
+		ContextSource:         "partial_fallback",
+		ContextConfidence:     0.62,
+		EncourageCount:        0,
+		ClarifyCount:          0,
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -463,7 +469,7 @@ func TestRouteNextTurn_Success(t *testing.T) {
 	}
 }
 
-func TestRouteNextTurn_InvalidActionNormalized(t *testing.T) {
+func TestRouteNextTurn_InvalidActionFails(t *testing.T) {
 	mock := &mockAIServiceClient{
 		routeNextTurnFunc: func(ctx context.Context, in *pb.RouteNextTurnRequest, opts ...grpc.CallOption) (*pb.RouteNextTurnResponse, error) {
 			return &pb.RouteNextTurnResponse{
@@ -474,15 +480,12 @@ func TestRouteNextTurn_InvalidActionNormalized(t *testing.T) {
 	}
 	activities := NewInterviewActivitiesWithClient(mock, nil)
 
-	result, err := activities.RouteNextTurn(context.Background(), RouteNextTurnInput{
+	_, err := activities.RouteNextTurn(context.Background(), RouteNextTurnInput{
 		SessionID:          "session-1",
 		LanguagePreference: "en",
 	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.Action != "next" {
-		t.Fatalf("invalid action should normalize to next, got %s", result.Action)
+	if err == nil {
+		t.Fatal("invalid action should fail the activity")
 	}
 }
 

@@ -69,19 +69,29 @@ func conceptsForQuestion(state *WorkflowState, questionID string, index int) []s
 // before the caller received its acknowledgement.  It must not route twice.
 // It also rejects an answer for an older question once the workflow moved on.
 func (r *interviewRun) claimAnswerSubmission(signal SubmitAnswerSignal) (bool, string) {
+	// This is deliberately the first business gate. A late answer for a prior
+	// follow-up of the same main question is stale too; questionId alone cannot
+	// express that distinction.
+	turnID := strings.TrimSpace(signal.TurnID)
+	if turnID == "" || turnID != r.state.ActiveTurnID {
+		if r.logger != nil {
+			r.logger.Warn("Ignoring stale answer turn", "turnId", signal.TurnID, "activeTurnId", r.state.ActiveTurnID)
+		}
+		return false, "STALE_TURN"
+	}
 	questionID := stripSoftTurnSuffix(strings.TrimSpace(signal.QuestionID))
 	if questionID == "" || len(r.state.Questions) == 0 {
 		if r.logger != nil {
 			r.logger.Warn("Ignoring answer without an active question", "questionId", signal.QuestionID)
 		}
-		return false, "stale"
+		return false, "STALE_TURN"
 	}
 	activeQuestionID := r.state.Questions[len(r.state.Questions)-1].QuestionID
 	if questionID != activeQuestionID {
 		if r.logger != nil {
 			r.logger.Warn("Ignoring stale answer", "questionId", signal.QuestionID, "activeQuestionId", activeQuestionID)
 		}
-		return false, "stale"
+		return false, "STALE_TURN"
 	}
 
 	submissionID := strings.TrimSpace(signal.SubmissionID)

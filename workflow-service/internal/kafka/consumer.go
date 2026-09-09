@@ -69,7 +69,6 @@ func DefaultConsumerConfig() ConsumerConfig {
 		// session.created is intentionally omitted — workflows start only via
 		// gRPC InitiateWorkflow from the API Gateway (avoids dual start).
 		Topics: []string{
-			TopicSessionCreated,
 			TopicCVProcessed,
 			TopicJDAnalyzed,
 			TopicUserProfileChanged,
@@ -82,8 +81,8 @@ func DefaultConsumerConfig() ConsumerConfig {
 }
 
 // Consumer is the Kafka consumer for the Workflow Service.
-// It subscribes to session lifecycle and domain events, triggers Temporal workflows
-// for session.created events, and updates the read model for other events.
+// It subscribes to domain events and updates the read model for them. Workflow
+// startup is owned by the API Gateway's gRPC/outbox reconciliation path.
 type Consumer struct {
 	cfg             ConsumerConfig
 	temporalClient  client.Client

@@ -30,7 +30,7 @@ func TestLanguagePreferencePropagation_Property(t *testing.T) {
 			CVID:               "cv-012",
 			LanguagePreference: lang,
 			HasCV:              rapid.Bool().Draw(t, "hasCV"),
-			MaxQuestions:        5,
+			MaxQuestions:       5,
 		}
 
 		// Apply the same defaulting logic used by InterviewWorkflow
@@ -47,7 +47,7 @@ func TestLanguagePreferencePropagation_Property(t *testing.T) {
 			CVID:               input.CVID,
 			LanguagePreference: languagePreference,
 			HasCV:              input.HasCV,
-			MaxQuestions:        input.MaxQuestions,
+			MaxQuestions:       input.MaxQuestions,
 		}
 
 		// Construct GenerateQuestionInput as the workflow does
@@ -122,7 +122,7 @@ func TestLanguagePreferenceDefaultFallback_Property(t *testing.T) {
 			CVID:               rapid.SampledFrom([]string{"", "cv-123"}).Draw(t, "cvId"),
 			LanguagePreference: "", // empty — should default to "en"
 			HasCV:              rapid.Bool().Draw(t, "hasCV"),
-			MaxQuestions:        rapid.IntRange(1, 10).Draw(t, "maxQuestions"),
+			MaxQuestions:       rapid.IntRange(1, 10).Draw(t, "maxQuestions"),
 		}
 
 		// Apply the same defaulting logic used by InterviewWorkflow
@@ -139,7 +139,7 @@ func TestLanguagePreferenceDefaultFallback_Property(t *testing.T) {
 			CVID:               input.CVID,
 			LanguagePreference: languagePreference,
 			HasCV:              input.HasCV,
-			MaxQuestions:        input.MaxQuestions,
+			MaxQuestions:       input.MaxQuestions,
 		}
 
 		// Property: state LanguagePreference must be "en" (the default)

@@ -80,6 +80,7 @@ func TestWorkflowReplayDeterminism(t *testing.T) {
 		env.RegisterDelayedCallback(func() {
 			env.SignalWorkflow(SubmitAnswerSignalName, SubmitAnswerSignal{
 				QuestionID: "q-replay-0",
+				TurnID:     "session-replay-test:T2",
 				AnswerText: "I have 3 years of Go experience building microservices.",
 			})
 		}, time.Millisecond*100)
@@ -98,10 +99,7 @@ func TestWorkflowReplayDeterminism(t *testing.T) {
 
 		assert.True(t, env.IsWorkflowCompleted())
 		err := env.GetWorkflowError()
-		if err != nil {
-			// Pre-existing signal-blocking issue in test env — skip signal-based test
-			t.Skipf("Skipping: pre-existing Temporal test env signal issue: %v", err)
-		}
+		assert.NoError(t, err)
 		assert.NoError(t, env.GetWorkflowResult(&results[i]))
 	}
 
@@ -266,6 +264,9 @@ func TestCheckpointPreservesPhaseTransitions(t *testing.T) {
 			}, nil
 		},
 	)
+	env.OnActivity(EvaluateSessionActivityName, mock.Anything, mock.Anything).Return(
+		nil, assert.AnError,
+	)
 
 	env.OnActivity(EmitSessionCompletedActivityName, mock.Anything, mock.Anything).Return(
 		func(ctx context.Context, input EmitSessionCompletedInput) error {
@@ -284,6 +285,7 @@ func TestCheckpointPreservesPhaseTransitions(t *testing.T) {
 	env.RegisterDelayedCallback(func() {
 		env.SignalWorkflow(SubmitAnswerSignalName, SubmitAnswerSignal{
 			QuestionID: "q-phase-0",
+			TurnID:     "session-phases:T2",
 			AnswerText: "I use property-based testing with rapid for Go.",
 		})
 	}, time.Millisecond*100)
@@ -302,9 +304,7 @@ func TestCheckpointPreservesPhaseTransitions(t *testing.T) {
 
 	assert.True(t, env.IsWorkflowCompleted())
 	err := env.GetWorkflowError()
-	if err != nil {
-		t.Skipf("Skipping: pre-existing Temporal test env signal issue: %v", err)
-	}
+	assert.NoError(t, err)
 
 	var result WorkflowResult
 	assert.NoError(t, env.GetWorkflowResult(&result))
@@ -329,11 +329,13 @@ func TestCheckpointPreservesPhaseTransitions(t *testing.T) {
 func registerRecoveryTestActivities(env *testsuite.TestWorkflowEnvironment) {
 	env.RegisterActivityWithOptions(stubGenerateQuestion, activity.RegisterOptions{Name: GenerateQuestionActivityName})
 	env.RegisterActivityWithOptions(stubEvaluateAnswer, activity.RegisterOptions{Name: EvaluateAnswerActivityName})
+	env.RegisterActivityWithOptions(stubEvaluateSession, activity.RegisterOptions{Name: EvaluateSessionActivityName})
 	env.RegisterActivityWithOptions(stubGenerateSessionSummary, activity.RegisterOptions{Name: GenerateSessionSummaryActivityName})
 	env.RegisterActivityWithOptions(stubEmitSessionCompleted, activity.RegisterOptions{Name: EmitSessionCompletedActivityName})
 	env.RegisterActivityWithOptions(stubEmitWorkflowStepFailed, activity.RegisterOptions{Name: EmitWorkflowStepFailedActivityName})
 	env.RegisterActivityWithOptions(stubEmitQuestionGenerated, activity.RegisterOptions{Name: EmitQuestionGeneratedActivityName})
 	env.RegisterActivityWithOptions(stubEmitAnswerProcessed, activity.RegisterOptions{Name: EmitAnswerProcessedActivityName})
+	env.RegisterActivityWithOptions(stubEmitEvaluationCompleted, activity.RegisterOptions{Name: EmitEvaluationCompletedActivityName})
 	env.RegisterActivityWithOptions(stubRouteNextTurn, activity.RegisterOptions{Name: RouteNextTurnActivityName})
 	env.RegisterActivityWithOptions(stubCheckOfflineReady, activity.RegisterOptions{Name: CheckOfflineReadyActivityName})
 	env.RegisterActivityWithOptions(stubSyncPendingAnswers, activity.RegisterOptions{Name: SyncPendingAnswersActivityName})

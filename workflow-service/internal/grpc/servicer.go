@@ -116,7 +116,7 @@ func (s *WorkflowServicer) SubmitAnswer(ctx context.Context, req *pb.AnswerSubmi
 	ctx, span := tracing.StartSpanWithSessionID(ctx, "WorkflowService.SubmitAnswer", req.GetSessionId())
 	defer span.End()
 
-	span.SetAttributes(attribute.String("workflow.question_id", req.GetQuestionId()))
+	span.SetAttributes(attribute.String("workflow.question_id", req.GetQuestionId()), attribute.String("workflow.turn_id", req.GetTurnId()))
 
 	if s.temporalClient == nil {
 		return nil, fmt.Errorf("Temporal unavailable: cannot submit answer for session %s", req.GetSessionId())
@@ -127,11 +127,15 @@ func (s *WorkflowServicer) SubmitAnswer(ctx context.Context, req *pb.AnswerSubmi
 	err := s.temporalClient.SignalWorkflow(ctx, workflowID, "",
 		bgworkflow.SubmitAnswerSignalName,
 		bgworkflow.SubmitAnswerSignal{
-			QuestionID:       req.GetQuestionId(),
-			SubmissionID:     req.GetSubmissionId(),
-			AnswerText:       req.GetAnswerText(),
-			AnswerAudioPath:  req.GetAnswerAudioPath(),
-			AnswerDurationMs: req.GetAnswerDurationMs(),
+			QuestionID:            req.GetQuestionId(),
+			TurnID:                req.GetTurnId(),
+			SubmissionID:          req.GetSubmissionId(),
+			AnswerText:            req.GetAnswerText(),
+			AnswerAudioPath:       req.GetAnswerAudioPath(),
+			AnswerDurationMs:      req.GetAnswerDurationMs(),
+			ConversationalContext: req.GetConversationalContext(),
+			ContextSource:         req.GetContextSource(),
+			ContextConfidence:     req.GetContextConfidence(),
 		},
 	)
 	if err != nil {
@@ -139,7 +143,7 @@ func (s *WorkflowServicer) SubmitAnswer(ctx context.Context, req *pb.AnswerSubmi
 		return nil, fmt.Errorf("signal workflow: %w", err)
 	}
 
-	log.Printf("SubmitAnswer signal sent: workflowId=%s questionId=%s", workflowID, req.GetQuestionId())
+	log.Printf("SubmitAnswer signal sent: workflowId=%s questionId=%s turnId=%s", workflowID, req.GetQuestionId(), req.GetTurnId())
 
 	return &pb.AnswerAcknowledgement{
 		Acknowledged: true,

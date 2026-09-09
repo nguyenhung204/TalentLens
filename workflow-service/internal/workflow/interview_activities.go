@@ -292,8 +292,10 @@ func (a *InterviewActivities) RouteNextTurn(ctx context.Context, input RouteNext
 			role = "assistant"
 		}
 		history = append(history, &pb.ConversationTurn{
-			Role: role,
-			Text: entry.Text,
+			Role:       role,
+			Text:       entry.Text,
+			Source:     entry.Source,
+			Confidence: entry.Confidence,
 		})
 	}
 
@@ -312,6 +314,9 @@ func (a *InterviewActivities) RouteNextTurn(ctx context.Context, input RouteNext
 		LanguagePreference:       input.LanguagePreference,
 		CurrentQuestionText:      input.CurrentQuestionText,
 		AnswerText:               input.AnswerText,
+		ConversationalContext:    input.ConversationalContext,
+		ContextSource:            input.ContextSource,
+		ContextConfidence:        input.ContextConfidence,
 		ConversationHistory:      history,
 		JobDescriptionText:       jdText,
 		CvSummary:                cvSummary,
@@ -345,7 +350,7 @@ func (a *InterviewActivities) RouteNextTurn(ctx context.Context, input RouteNext
 	// Tiered silence escalation (no LLM call): first silence defers to the LLM
 	// for a natural nudge; the second silence emits a softer "want me to repeat?"
 	// nudge; further silence auto-advances so the interview never deadlocks.
-	if strings.TrimSpace(input.AnswerText) == "" {
+	if strings.TrimSpace(input.AnswerText) == "" && strings.TrimSpace(input.ConversationalContext) == "" {
 		if act, spoken := resolveSilenceEscalation(
 			input.EncourageCount, input.LanguagePreference,
 		); act != "" {
@@ -369,19 +374,13 @@ func (a *InterviewActivities) RouteNextTurn(ctx context.Context, input RouteNext
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "RouteNextTurn failed after retries")
-		// Safe fallback so the workflow can still advance
-		fallback := routeFallbackSpoken(input.LanguagePreference)
-		return &RouteNextTurnResult{
-			Action:     "next",
-			SpokenText: fallback,
-			Reason:     "activity_grpc_fallback",
-		}, nil
+		return nil, fmt.Errorf("RouteNextTurn failed after retries: %w", err)
 	}
 
 	action := strings.ToLower(strings.TrimSpace(resp.GetAction()))
 	spoken := strings.TrimSpace(resp.GetSpokenText())
 	if !isLiveRouteAction(action) {
-		action = "next"
+		return nil, fmt.Errorf("RouteNextTurn returned invalid action %q", resp.GetAction())
 	}
 	if spoken == "" {
 		if action == "confirm" {
@@ -391,8 +390,7 @@ func (a *InterviewActivities) RouteNextTurn(ctx context.Context, input RouteNext
 			}
 			spoken = confirmFallbackSpoken(input.LanguagePreference, topic)
 		} else {
-			spoken = routeFallbackSpoken(input.LanguagePreference)
-			action = "next"
+			return nil, fmt.Errorf("RouteNextTurn returned empty spoken text for action %q", action)
 		}
 	}
 

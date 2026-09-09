@@ -47,8 +47,10 @@ type WorkflowInput struct {
 
 // ConversationEntry represents a single turn in the interview conversation history.
 type ConversationEntry struct {
-	Role string `json:"role"` // "interviewer" or "candidate"
-	Text string `json:"text"`
+	Role       string  `json:"role"` // "interviewer" or "candidate"
+	Text       string  `json:"text"`
+	Source     string  `json:"source,omitempty"`
+	Confidence float32 `json:"confidence,omitempty"`
 }
 
 // WorkflowState holds the mutable state of an interview workflow execution.
@@ -60,6 +62,10 @@ type WorkflowState struct {
 	CVID          string             `json:"cvId"`
 	CurrentPhase  InterviewPhase     `json:"currentPhase"`
 	QuestionIndex int                `json:"questionIndex"`
+	// TurnSequence and ActiveTurnID are Temporal-owned. A response can mutate
+	// this workflow only when its turnId matches ActiveTurnID.
+	TurnSequence  int                `json:"turnSequence"`
+	ActiveTurnID  string             `json:"activeTurnId"`
 	Questions     []QuestionRecord   `json:"questions"`
 	Evaluations   []EvaluationRecord `json:"evaluations"`
 	StartedAt     time.Time          `json:"startedAt"`
@@ -129,11 +135,15 @@ type EvaluationRecord struct {
 
 // SubmitAnswerSignal represents a candidate's answer submission signal.
 type SubmitAnswerSignal struct {
-	QuestionID       string `json:"questionId"`
-	SubmissionID     string `json:"submissionId,omitempty"`
-	AnswerText       string `json:"answerText"`
-	AnswerAudioPath  string `json:"answerAudioPath,omitempty"`
-	AnswerDurationMs int64  `json:"answerDurationMs,omitempty"`
+	QuestionID            string  `json:"questionId"`
+	TurnID                string  `json:"turnId"`
+	SubmissionID          string  `json:"submissionId,omitempty"`
+	AnswerText            string  `json:"answerText"`
+	AnswerAudioPath       string  `json:"answerAudioPath,omitempty"`
+	AnswerDurationMs      int64   `json:"answerDurationMs,omitempty"`
+	ConversationalContext string  `json:"conversationalContext,omitempty"`
+	ContextSource         string  `json:"contextSource,omitempty"`
+	ContextConfidence     float32 `json:"contextConfidence,omitempty"`
 }
 
 // CommandSignal represents a workflow command signal (skip, end).

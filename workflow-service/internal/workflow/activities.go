@@ -75,6 +75,9 @@ type RouteNextTurnInput struct {
 	LanguagePreference   string              `json:"languagePreference"`
 	CurrentQuestionText  string              `json:"currentQuestionText"`
 	AnswerText           string              `json:"answerText"`
+	ConversationalContext string              `json:"conversationalContext,omitempty"`
+	ContextSource         string              `json:"contextSource,omitempty"`
+	ContextConfidence     float32             `json:"contextConfidence,omitempty"`
 	ConversationHistory  []ConversationEntry `json:"conversationHistory,omitempty"`
 	JobDescriptionText   string              `json:"jobDescriptionText,omitempty"`
 	CvSummary            string              `json:"cvSummary,omitempty"`

@@ -48,6 +48,10 @@ func (r *interviewRun) handleCommand(signal CommandSignal) {
 
 	switch signal.Command {
 	case "end":
+		// Temporal preserves signal order in workflow history. Drain answers that
+		// were already queued before the end signal so a concurrent end request
+		// cannot discard a candidate answer accepted by the workflow.
+		r.drainQueuedAnswers()
 		r.questioningDone = true
 	case "skip":
 		if r.state.QuestionIndex >= r.state.MaxQuestions {
@@ -60,6 +64,19 @@ func (r *interviewRun) handleCommand(signal CommandSignal) {
 			r.state.CurrentPhase = PhaseError
 			r.state.ErrorMessage = result.ErrorMessage
 			r.questioningDone = true
+		}
+	}
+}
+
+func (r *interviewRun) drainQueuedAnswers() {
+	for {
+		var signal SubmitAnswerSignal
+		if !r.answerCh.ReceiveAsync(&signal) {
+			return
+		}
+		r.handleAnswer(signal)
+		if r.questioningDone {
+			return
 		}
 	}
 }

@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"fmt"
 	"time"
 
 	"go.temporal.io/sdk/log"
@@ -123,10 +124,16 @@ func newInterviewRun(ctx workflow.Context, input WorkflowInput) *interviewRun {
 }
 
 func (r *interviewRun) emitGeneratedQuestion(questionID, text, topic string) error {
+	// Advance state before the side-effecting publish. Because this code runs in
+	// the workflow, replay regenerates the exact same session:Tn identity.
+	r.state.TurnSequence++
+	turnID := fmt.Sprintf("%s:T%d", r.state.SessionID, r.state.TurnSequence)
+	r.state.ActiveTurnID = turnID
 	return workflow.ExecuteActivity(r.emitQCtx, EmitQuestionGeneratedActivityName, EmitQuestionGeneratedInput{
 		SessionID:          r.state.SessionID,
 		UserID:             r.state.UserID,
 		QuestionID:         questionID,
+		TurnID:             turnID,
 		QuestionText:       text,
 		Topic:              topic,
 		CurrentSubPhase:    r.state.CurrentSubPhase,
@@ -136,8 +143,10 @@ func (r *interviewRun) emitGeneratedQuestion(questionID, text, topic string) err
 
 func (r *interviewRun) appendInterviewer(text string) {
 	r.state.ConversationHistory = append(r.state.ConversationHistory, ConversationEntry{
-		Role: "interviewer",
-		Text: text,
+		Role:       "interviewer",
+		Text:       text,
+		Source:     "interviewer",
+		Confidence: 1,
 	})
 }
 

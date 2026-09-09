@@ -2,14 +2,16 @@ package main
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 	"log"
 	"net"
 	"os"
 	"os/signal"
 	"syscall"
 
+	_ "github.com/lib/pq"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
-	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
@@ -42,15 +44,27 @@ func main() {
 	// Initialize Temporal worker pool
 	workerCfg := worker.DefaultPoolConfig()
 	workerPool, err := worker.NewPool(ctx, workerCfg)
+	workerReady := false
 	if err != nil {
 		log.Printf("WARNING: failed to initialize Temporal worker pool: %v (service will run without workflow execution)", err)
 		// Don't fatal - the gRPC server can still serve health checks and
 		// be ready for when Temporal becomes available.
 	} else {
+		var interviewActivities *bgworkflow.InterviewActivities
+		defer func() {
+			if interviewActivities != nil {
+				if closeErr := interviewActivities.Close(); closeErr != nil {
+					log.Printf("error closing interview activities: %v", closeErr)
+				}
+			}
+			workerPool.Stop()
+		}()
+
 		// Register interview workflows and activities on the interview-workflows queue.
 		workerPool.RegisterInterviewWorkflows(bgworkflow.InterviewWorkflow)
 
-		interviewActivities, iaErr := bgworkflow.NewInterviewActivities()
+		var iaErr error
+		interviewActivities, iaErr = bgworkflow.NewInterviewActivities()
 		if iaErr != nil {
 			log.Printf("WARNING: failed to create interview activities: %v (workflow will not have AI Service access)", iaErr)
 		} else {
@@ -68,8 +82,10 @@ func main() {
 
 		if err := workerPool.Start(); err != nil {
 			log.Printf("WARNING: failed to start Temporal workers: %v", err)
+		} else if iaErr == nil {
+			workerReady = true
 		} else {
-			defer workerPool.Stop()
+			log.Printf("WARNING: interview worker is not ready because activities were not initialized")
 		}
 	}
 
@@ -78,41 +94,9 @@ func main() {
 	readModel := kafkaconsumer.NewReadModel()
 
 	var kafkaConsumer *kafkaconsumer.Consumer
-	if workerPool != nil {
-		// Resolve MaxQuestions from invite/campaign bank so Kafka-started
-		// workflows do not ignore HR-selected question counts (default 5).
-		starter := func(ctx context.Context, tc client.Client, payload kafkaconsumer.SessionCreatedPayload) error {
-			maxQuestions := 0
-			if n, err := bgworkflow.CountPrescribedQuestions(ctx, payload.SessionID); err == nil && n > 0 {
-				maxQuestions = n
-			}
-			_, err := tc.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
-				ID:                    "interview-" + payload.SessionID,
-				TaskQueue:             worker.InterviewTaskQueue,
-				WorkflowIDReusePolicy: enumspb.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE,
-			}, "InterviewWorkflow", bgworkflow.WorkflowInput{
-				SessionID:          payload.SessionID,
-				UserID:             payload.UserID,
-				JDID:               payload.JDID,
-				CVID:               payload.CVID,
-				LanguagePreference: payload.LanguagePreference,
-				HasCV:              payload.CVID != "",
-				MaxQuestions:       maxQuestions,
-			})
-			return err
-		}
-		kafkaConsumer = kafkaconsumer.NewConsumer(kafkaCfg, workerPool.Client(), readModel, starter)
+	if workerReady {
+		kafkaConsumer = kafkaconsumer.NewConsumer(kafkaCfg, workerPool.Client(), readModel, nil)
 	} else {
-		// Do not consume session.created without Temporal. Leaving that topic out
-		// preserves its offset for a healthy Workflow Service instance to perform
-		// the durable workflow start later.
-		filteredTopics := make([]string, 0, len(kafkaCfg.Topics)-1)
-		for _, topic := range kafkaCfg.Topics {
-			if topic != kafkaconsumer.TopicSessionCreated {
-				filteredTopics = append(filteredTopics, topic)
-			}
-		}
-		kafkaCfg.Topics = filteredTopics
 		kafkaConsumer = kafkaconsumer.NewConsumer(kafkaCfg, nil, readModel, nil)
 	}
 	kafkaConsumer.Start(ctx)
@@ -138,8 +122,22 @@ func main() {
 	// Register WorkflowService gRPC servicer
 	// Pass the Temporal client if available so RPCs can delegate to real workflows.
 	analyticsAgg := analytics.NewAggregator()
+	databaseURL := os.Getenv("DATABASE_URL")
+	if databaseURL == "" {
+		databaseURL = fmt.Sprintf(
+			"postgres://%s:%s@%s:%s/%s?sslmode=disable",
+			os.Getenv("DB_USER"), os.Getenv("DB_PASSWORD"), os.Getenv("DB_HOST"),
+			os.Getenv("DB_PORT"), os.Getenv("DB_NAME"),
+		)
+	}
+	if db, dbErr := sql.Open("postgres", databaseURL); dbErr == nil {
+		analyticsAgg = analytics.NewPostgresAggregator(db)
+		defer db.Close()
+	} else {
+		log.Printf("WARNING: analytics database unavailable; using in-memory fallback: %v", dbErr)
+	}
 	var temporalClientForServicer client.Client
-	if workerPool != nil {
+	if workerReady {
 		temporalClientForServicer = workerPool.Client()
 	}
 	servicer := grpcserver.NewWorkflowServicer(analyticsAgg, temporalClientForServicer)
@@ -148,17 +146,22 @@ func main() {
 	// Register health check service
 	healthServer := health.NewServer()
 	healthpb.RegisterHealthServer(server, healthServer)
-	healthServer.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
-	healthServer.SetServingStatus("workflow_service", healthpb.HealthCheckResponse_SERVING)
+	workflowHealth := healthpb.HealthCheckResponse_NOT_SERVING
+	if workerReady {
+		workflowHealth = healthpb.HealthCheckResponse_SERVING
+	}
+	healthServer.SetServingStatus("", workflowHealth)
+	healthServer.SetServingStatus("workflow_service", workflowHealth)
 
-	// Register reflection for debugging
-	reflection.Register(server)
+	if env := os.Getenv("APP_ENV"); env == "development" || env == "dev" || env == "test" {
+		reflection.Register(server)
+	}
 
 	// Start recovery monitor to detect Temporal server unavailability (Requirement 10.9).
 	// When the Temporal server becomes unreachable, workflows cannot persist checkpoints
 	// (event history writes fail). The monitor logs CRITICAL errors and updates health status.
 	var recoveryMonitor *worker.RecoveryMonitor
-	if workerPool != nil {
+	if workerReady {
 		recoveryMonitorCfg := worker.DefaultRecoveryMonitorConfig()
 		recoveryMonitorCfg.OnStatusChange = func(oldStatus, newStatus worker.RecoveryStatus) {
 			log.Printf("Temporal recovery status changed: %s → %s", oldStatus, newStatus)

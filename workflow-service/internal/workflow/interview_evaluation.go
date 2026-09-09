@@ -11,7 +11,9 @@ import (
 // runCloseout waits for media + offline STT, then evaluates and emits session.completed.
 func (r *interviewRun) runCloseout() (*WorkflowResult, error) {
 	r.awaitMediaManifest()
-	r.awaitOfflineSTT()
+	if !r.awaitOfflineSTT() {
+		return r.errorResult()
+	}
 	return r.evaluateAndComplete()
 }
 
@@ -40,7 +42,7 @@ func (r *interviewRun) awaitMediaManifest() {
 	}
 }
 
-func (r *interviewRun) awaitOfflineSTT() {
+func (r *interviewRun) awaitOfflineSTT() bool {
 	r.logger.Info("Awaiting offline STT write-back", "sessionId", r.state.SessionID)
 	offlineDone := false
 	checkCtx := workflow.WithActivityOptions(r.ctx, workflow.ActivityOptions{
@@ -95,11 +97,16 @@ func (r *interviewRun) awaitOfflineSTT() {
 		SessionID: r.state.SessionID,
 		Pending:   r.state.PendingAnswers,
 	}).Get(r.ctx, &synced); syncErr != nil {
-		r.logger.Warn("SyncPendingAnswers failed — using in-memory live text", "error", syncErr)
+		r.logger.Error("SyncPendingAnswers failed; refusing to evaluate stale workflow state", "error", syncErr)
+		result, _ := handleActivityFailure(r.ctx, checkCtx, r.state, "evaluation", "SyncPendingAnswers", syncErr)
+		r.state.CurrentPhase = PhaseError
+		r.state.ErrorMessage = result.ErrorMessage
+		return false
 	} else if len(synced) > 0 {
 		r.state.PendingAnswers = synced
 		r.logger.Info("Synced pending answers from DB", "count", len(synced))
 	}
+	return true
 }
 
 func (r *interviewRun) evaluateAndComplete() (*WorkflowResult, error) {
@@ -253,6 +260,21 @@ func (r *interviewRun) evaluateAndComplete() (*WorkflowResult, error) {
 				"semantic_match":         eval.SemanticMatch,
 			},
 		})
+
+		evaluationErr := workflow.ExecuteActivity(emitCtx, EmitEvaluationCompletedActivityName, EmitEvaluationCompletedInput{
+			SessionID:              r.state.SessionID,
+			QuestionID:             eval.QuestionID,
+			QuestionIndex:          qIndex,
+			Score:                  eval.Score,
+			Strengths:              eval.Strengths,
+			Weaknesses:             eval.Weaknesses,
+			ImprovementSuggestions: eval.ImprovementSuggestions,
+			FollowUpSuggestion:     eval.FollowUpSuggestion,
+			LanguagePreference:     r.state.LanguagePreference,
+		}).Get(r.ctx, nil)
+		if evaluationErr != nil {
+			r.logger.Error("Failed to emit evaluation.completed event", "error", evaluationErr, "questionId", eval.QuestionID)
+		}
 	}
 
 	emitErr := workflow.ExecuteActivity(emitCtx, EmitSessionCompletedActivityName, EmitSessionCompletedInput{

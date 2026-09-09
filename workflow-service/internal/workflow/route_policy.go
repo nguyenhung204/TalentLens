@@ -209,6 +209,13 @@ func routeFallbackSpoken(lang string) string {
 	return "Thank you. Let's move on to the next question."
 }
 
+func openingBridge(lang string) string {
+	if lang == "vi" {
+		return "Cảm ơn bạn. Bây giờ chúng ta bắt đầu nhé"
+	}
+	return "Great. Let's begin"
+}
+
 func clarifyFallbackSpoken(lang string) string {
 	if lang == "vi" {
 		return "Bạn có thể chia sẻ thêm một ví dụ cụ thể được không?"

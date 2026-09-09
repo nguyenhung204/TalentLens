@@ -16,6 +16,7 @@ type EmitQuestionGeneratedInput struct {
 	SessionID          string `json:"sessionId"`
 	UserID             string `json:"userId"`
 	QuestionID         string `json:"questionId"`
+	TurnID             string `json:"turnId"`
 	QuestionText       string `json:"questionText"`
 	Topic              string `json:"topic"`
 	CurrentSubPhase    string `json:"currentSubPhase,omitempty"`    // "cv_discovery", "warm_up", "structured"
@@ -28,6 +29,7 @@ type EmitAnswerProcessedInput struct {
 	UserID        string `json:"userId"`
 	SubmissionID  string `json:"submissionId"`
 	QuestionID    string `json:"questionId"`
+	TurnID        string `json:"turnId"`
 	Status        string `json:"status"`
 	AppliedAction string `json:"appliedAction,omitempty"`
 }
@@ -46,6 +48,7 @@ func (a *InterviewActivities) EmitAnswerProcessed(ctx context.Context, input Emi
 		UserID:        input.UserID,
 		SubmissionID:  input.SubmissionID,
 		QuestionID:    input.QuestionID,
+		TurnID:        input.TurnID,
 		Status:        input.Status,
 		AppliedAction: input.AppliedAction,
 	}); err != nil {
@@ -70,7 +73,7 @@ func (a *InterviewActivities) EmitQuestionGenerated(ctx context.Context, input E
 		return err
 	}
 
-	if err := a.kafkaProducer.PublishQuestionGenerated(ctx, input.SessionID, input.UserID, input.QuestionID, input.QuestionText, input.Topic, input.CurrentSubPhase, input.LanguagePreference); err != nil {
+	if err := a.kafkaProducer.PublishQuestionGenerated(ctx, input.SessionID, input.UserID, input.QuestionID, input.TurnID, input.QuestionText, input.Topic, input.CurrentSubPhase, input.LanguagePreference); err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "failed to publish question_generated event")
 		return fmt.Errorf("emit question_generated: %w", err)

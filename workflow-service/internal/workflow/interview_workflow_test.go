@@ -20,6 +20,9 @@ func stubGenerateQuestion(ctx context.Context, input GenerateQuestionInput) (*Qu
 func stubEvaluateAnswer(ctx context.Context, input EvaluateAnswerInput) (*EvaluationRecord, error) {
 	return &EvaluationRecord{}, nil
 }
+func stubEvaluateSession(ctx context.Context, input EvaluateSessionInput) (*SessionEvaluationResult, error) {
+	return nil, assert.AnError
+}
 func stubGenerateSessionSummary(ctx context.Context, input GenerateSessionSummaryInput) (*SessionSummary, error) {
 	return &SessionSummary{}, nil
 }
@@ -33,6 +36,9 @@ func stubEmitQuestionGenerated(ctx context.Context, input EmitQuestionGeneratedI
 	return nil
 }
 func stubEmitAnswerProcessed(ctx context.Context, input EmitAnswerProcessedInput) error {
+	return nil
+}
+func stubEmitEvaluationCompleted(ctx context.Context, input EmitEvaluationCompletedInput) error {
 	return nil
 }
 func stubRouteNextTurn(ctx context.Context, input RouteNextTurnInput) (*RouteNextTurnResult, error) {
@@ -54,11 +60,13 @@ func stubSyncPendingAnswers(ctx context.Context, input SyncPendingAnswersInput) 
 func registerTestActivities(env *testsuite.TestWorkflowEnvironment) {
 	env.RegisterActivityWithOptions(stubGenerateQuestion, activity.RegisterOptions{Name: GenerateQuestionActivityName})
 	env.RegisterActivityWithOptions(stubEvaluateAnswer, activity.RegisterOptions{Name: EvaluateAnswerActivityName})
+	env.RegisterActivityWithOptions(stubEvaluateSession, activity.RegisterOptions{Name: EvaluateSessionActivityName})
 	env.RegisterActivityWithOptions(stubGenerateSessionSummary, activity.RegisterOptions{Name: GenerateSessionSummaryActivityName})
 	env.RegisterActivityWithOptions(stubEmitSessionCompleted, activity.RegisterOptions{Name: EmitSessionCompletedActivityName})
 	env.RegisterActivityWithOptions(stubEmitWorkflowStepFailed, activity.RegisterOptions{Name: EmitWorkflowStepFailedActivityName})
 	env.RegisterActivityWithOptions(stubEmitQuestionGenerated, activity.RegisterOptions{Name: EmitQuestionGeneratedActivityName})
 	env.RegisterActivityWithOptions(stubEmitAnswerProcessed, activity.RegisterOptions{Name: EmitAnswerProcessedActivityName})
+	env.RegisterActivityWithOptions(stubEmitEvaluationCompleted, activity.RegisterOptions{Name: EmitEvaluationCompletedActivityName})
 	env.RegisterActivityWithOptions(stubRouteNextTurn, activity.RegisterOptions{Name: RouteNextTurnActivityName})
 	env.RegisterActivityWithOptions(stubCheckOfflineReady, activity.RegisterOptions{Name: CheckOfflineReadyActivityName})
 	env.RegisterActivityWithOptions(stubSyncPendingAnswers, activity.RegisterOptions{Name: SyncPendingAnswersActivityName})
@@ -125,6 +133,7 @@ func TestInterviewWorkflow_HappyPath(t *testing.T) {
 	env.RegisterDelayedCallback(func() {
 		env.SignalWorkflow(SubmitAnswerSignalName, SubmitAnswerSignal{
 			QuestionID: "q-0",
+			TurnID:     "session-123:T2",
 			AnswerText: "I have 5 years of experience in backend development.",
 		})
 	}, time.Millisecond*100)
@@ -272,6 +281,7 @@ func TestInterviewWorkflow_NextQuestionFailureAfterAnswer(t *testing.T) {
 	env.RegisterDelayedCallback(func() {
 		env.SignalWorkflow(SubmitAnswerSignalName, SubmitAnswerSignal{
 			QuestionID: "q-0",
+			TurnID:     "session-next-fail:T2",
 			AnswerText: "I am skilled in Go and Python.",
 		})
 	}, time.Millisecond*100)
@@ -406,6 +416,7 @@ func TestInterviewWorkflow_MaxQuestionsReached(t *testing.T) {
 		env.SignalWorkflow(SubmitAnswerSignalName, SubmitAnswerSignal{
 			// q-0 is the greeting; the first main question is q-1.
 			QuestionID:   "q-1",
+			TurnID:       "session-max:T2",
 			SubmissionID: "submission-q-1",
 			AnswerText:   "Answer 1",
 		})
@@ -414,6 +425,7 @@ func TestInterviewWorkflow_MaxQuestionsReached(t *testing.T) {
 	env.RegisterDelayedCallback(func() {
 		env.SignalWorkflow(SubmitAnswerSignalName, SubmitAnswerSignal{
 			QuestionID:   "q-2",
+			TurnID:       "session-max:T3",
 			SubmissionID: "submission-q-2",
 			AnswerText:   "Answer 2",
 		})
@@ -485,6 +497,7 @@ func TestInterviewWorkflow_WaitAfterEncourageDoesNotEmit(t *testing.T) {
 	env.RegisterDelayedCallback(func() {
 		env.SignalWorkflow(SubmitAnswerSignalName, SubmitAnswerSignal{
 			QuestionID: "hr-q-1",
+			TurnID:     "session-wait:T2",
 			AnswerText: "",
 		})
 	}, time.Millisecond*100)
@@ -494,6 +507,7 @@ func TestInterviewWorkflow_WaitAfterEncourageDoesNotEmit(t *testing.T) {
 		afterEncourage = emitCount
 		env.SignalWorkflow(SubmitAnswerSignalName, SubmitAnswerSignal{
 			QuestionID: "hr-q-1",
+			TurnID:     "session-wait:T3",
 			AnswerText: "",
 		})
 	}, time.Millisecond*200)
