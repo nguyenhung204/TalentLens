@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  GoneException,
   Injectable,
   Logger,
   NotFoundException,
@@ -13,6 +14,7 @@ import {
   ConfirmCandidateCvUploadDto,
   RequestCandidateCvUploadDto,
 } from './dto';
+import { assertCampaignNotExpired } from './campaign-expiration';
 
 @Injectable()
 export class CampaignCandidatesService {
@@ -48,6 +50,7 @@ export class CampaignCandidatesService {
     dto: AddCampaignCandidateDto,
   ) {
     const campaign = await this.getScoped(userId, campaignId);
+    assertCampaignNotExpired(campaign.expires_at);
     const client = await this.db.getClient();
     try {
       await client.query('BEGIN');
@@ -61,11 +64,19 @@ export class CampaignCandidatesService {
       );
       const attached = await client.query(
         `INSERT INTO campaign_candidates (campaign_id, candidate_id)
-         VALUES ($1, $2)
+         SELECT $1, $2
+         WHERE EXISTS (
+           SELECT 1 FROM campaigns
+           WHERE id = $1
+             AND (expires_at IS NULL OR expires_at > clock_timestamp())
+         )
          ON CONFLICT (campaign_id, candidate_id) DO UPDATE SET campaign_id = EXCLUDED.campaign_id
          RETURNING *`,
         [campaignId, candidate.rows[0].id],
       );
+      if (!attached.rows[0]) {
+        throw new GoneException('Campaign has expired');
+      }
       await client.query('COMMIT');
       return { ...attached.rows[0], candidate: candidate.rows[0] };
     } catch (error) {

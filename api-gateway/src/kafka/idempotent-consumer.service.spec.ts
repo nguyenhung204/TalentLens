@@ -86,4 +86,30 @@ describe('IdempotentConsumerService', () => {
       );
     });
   });
+
+  describe('moveToDeadLetter', () => {
+    it('persists a poison message idempotently', async () => {
+      mockPool.query.mockResolvedValueOnce({ rowCount: 1 });
+
+      await service.moveToDeadLetter({
+        eventId: 'event-poison',
+        topic: 'cv.processed',
+        payload: { fileId: 'file-1' },
+        errorMessage: 'invalid payload',
+        retryCount: 3,
+      });
+
+      expect(mockPool.query).toHaveBeenCalledWith(
+        expect.stringContaining('INSERT INTO event_dead_letters'),
+        [
+          'api-gateway.kafka-consumer',
+          'event-poison',
+          'cv.processed',
+          '{"fileId":"file-1"}',
+          'invalid payload',
+          3,
+        ],
+      );
+    });
+  });
 });

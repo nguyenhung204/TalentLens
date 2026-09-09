@@ -77,6 +77,32 @@ export class IdempotentConsumerService implements OnModuleDestroy {
     );
   }
 
+  async moveToDeadLetter(input: {
+    eventId: string;
+    topic: string;
+    payload: unknown;
+    errorMessage: string;
+    retryCount?: number;
+  }): Promise<void> {
+    await this.db.query(
+      `INSERT INTO event_dead_letters
+         (source, event_id, topic, payload, error_message, retry_count)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $6)
+       ON CONFLICT (source, event_id) DO UPDATE SET
+         error_message = EXCLUDED.error_message,
+         retry_count = EXCLUDED.retry_count,
+         failed_at = NOW()`,
+      [
+        'api-gateway.kafka-consumer',
+        input.eventId,
+        input.topic,
+        JSON.stringify(input.payload ?? null),
+        input.errorMessage,
+        input.retryCount ?? 1,
+      ],
+    );
+  }
+
   /**
    * Cleanup events older than the configured TTL.
    */

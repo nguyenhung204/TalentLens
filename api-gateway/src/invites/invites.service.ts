@@ -15,6 +15,7 @@ import { GrpcClientService } from '../grpc-client';
 import { DatabaseService } from '../database';
 import { OutboxService } from '../outbox';
 import { GenerateInviteDto } from './dto';
+import { assertCampaignNotExpired } from '../campaigns/campaign-expiration';
 
 export const SCOPED_SESSION_TTL_SECONDS = 2 * 60 * 60; // 2 hours
 
@@ -30,9 +31,35 @@ export class InvitesService {
   ) {}
 
   async generate(userId: string, dto: GenerateInviteDto) {
-    const expiresAt =
-      dto.expires_at ??
-      new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const campaignResult = await this.db.query(
+      `SELECT c.status, c.expires_at
+       FROM campaigns c
+       JOIN organization_members om ON om.org_id = c.organization_id
+       WHERE c.id = $1 AND om.user_id = $2`,
+      [dto.campaign_id, userId],
+    );
+    const campaign = campaignResult.rows[0];
+    if (!campaign) {
+      throw new NotFoundException('Campaign not found or access denied');
+    }
+    if (campaign.status !== 'published') {
+      throw new BadRequestException(
+        'Campaign must be published before generating invites',
+      );
+    }
+    assertCampaignNotExpired(campaign.expires_at);
+
+    const requestedExpiry = dto.expires_at
+      ? new Date(dto.expires_at)
+      : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const campaignExpiry = campaign.expires_at
+      ? new Date(campaign.expires_at)
+      : null;
+    const expiresAt = new Date(
+      campaignExpiry && campaignExpiry.getTime() < requestedExpiry.getTime()
+        ? campaignExpiry.getTime()
+        : requestedExpiry.getTime(),
+    ).toISOString();
     const token = crypto.randomBytes(32).toString('base64url');
 
     const questions = await this.db.query(
@@ -65,6 +92,7 @@ export class InvitesService {
        JOIN organization_members om ON om.org_id = c.organization_id
        WHERE cc.campaign_id = $1 AND cc.candidate_id = $2
          AND om.user_id = $5 AND c.status = 'published'
+         AND (c.expires_at IS NULL OR c.expires_at > NOW())
        RETURNING *`,
       [
         dto.campaign_id,
@@ -91,16 +119,16 @@ export class InvitesService {
       `SELECT email, full_name FROM candidates WHERE id = $1`,
       [dto.candidate_id],
     );
-    const campaign = await this.db.query(
+    const campaignTitle = await this.db.query(
       `SELECT title FROM campaigns WHERE id = $1`,
       [dto.campaign_id],
     );
-    if (cand.rows[0] && campaign.rows[0]) {
+    if (cand.rows[0] && campaignTitle.rows[0]) {
       const { sendInviteEmailStub } = await import('./email-invite.stub.js');
       sendInviteEmailStub({
         to: cand.rows[0].email,
         candidateName: cand.rows[0].full_name,
-        campaignTitle: campaign.rows[0].title,
+        campaignTitle: campaignTitle.rows[0].title,
         inviteUrl,
         expiresAt: String(result.rows[0].expires_at),
       });

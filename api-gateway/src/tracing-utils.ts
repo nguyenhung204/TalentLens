@@ -15,6 +15,17 @@ import {
   SpanStatusCode,
 } from '@opentelemetry/api';
 import type { Metadata } from '@grpc/grpc-js';
+import { AsyncLocalStorage } from 'node:async_hooks';
+
+const correlationStorage = new AsyncLocalStorage<string>();
+
+export function runWithCorrelationId<T>(correlationId: string, fn: () => T): T {
+  return correlationStorage.run(correlationId, fn);
+}
+
+export function getCorrelationId(): string | undefined {
+  return correlationStorage.getStore();
+}
 
 /**
  * Injects the current W3C Trace Context (traceparent header) into gRPC metadata.
@@ -30,6 +41,8 @@ export function injectTraceContextToGrpcMetadata(metadata: Metadata): Metadata {
   for (const [key, value] of Object.entries(carrier)) {
     metadata.set(key, value);
   }
+  const correlationId = getCorrelationId();
+  if (correlationId) metadata.set('x-request-id', correlationId);
 
   return metadata;
 }
@@ -50,6 +63,8 @@ export function injectTraceContextToKafkaHeaders(
   for (const [key, value] of Object.entries(carrier)) {
     headers[key] = value;
   }
+  const correlationId = getCorrelationId();
+  if (correlationId) headers['x-request-id'] = correlationId;
 
   return headers;
 }

@@ -7,8 +7,9 @@ import { MINIO_CLIENT } from '../files/minio.provider';
 const BUCKET = 'interview-platform';
 
 /**
- * Soft retention job: removes interview_media older than MEDIA_RETENTION_DAYS
- * from Postgres + MinIO. Runs on an interval (default 24h).
+ * Retention job for interview media. Object deletion is deliberately performed
+ * before deleting its database row: a transient MinIO error leaves the row
+ * eligible for the next run instead of creating an untraceable orphan object.
  */
 @Injectable()
 export class RetentionService implements OnModuleInit {
@@ -37,24 +38,45 @@ export class RetentionService implements OnModuleInit {
   }
 
   async purgeExpiredMedia(): Promise<number> {
-    const days = parseInt(
+    const defaultDays = parseInt(
       this.config.get<string>('MEDIA_RETENTION_DAYS') ?? '90',
       10,
     );
-    const result = await this.db.query(
-      `DELETE FROM interview_media
-       WHERE created_at < NOW() - ($1 || ' days')::interval
-       RETURNING minio_path`,
-      [days],
+    const batchSize = Math.max(
+      1,
+      Math.min(500, Number(this.config.get<string>('RETENTION_BATCH_SIZE')) || 100),
     );
+    const result = await this.db.query<{ id: string; minio_path: string }>(
+      `SELECT media.id, media.minio_path
+       FROM interview_media AS media
+       LEFT JOIN LATERAL (
+         SELECT MIN(retention_days) AS retention_days
+         FROM consents
+         WHERE session_id = media.session_id
+       ) AS consent ON TRUE
+       WHERE media.created_at < NOW() - (
+         GREATEST(1, COALESCE(consent.retention_days, $1)) || ' days'
+       )::interval
+       ORDER BY media.created_at ASC
+       LIMIT $2`,
+      [defaultDays, batchSize],
+    );
+
     let removed = 0;
     for (const row of result.rows) {
       const path = String(row.minio_path ?? '');
-      if (!path.startsWith(`s3://${BUCKET}/`)) continue;
+      if (!path.startsWith(`s3://${BUCKET}/`)) {
+        this.logger.warn(`Skipping media ${row.id}: unsupported object path`);
+        continue;
+      }
       const objectName = path.slice(`s3://${BUCKET}/`.length);
       try {
         await this.minio.removeObject(BUCKET, objectName);
-        removed += 1;
+        const deletion = await this.db.query(
+          'DELETE FROM interview_media WHERE id = $1 AND minio_path = $2',
+          [row.id, path],
+        );
+        removed += deletion.rowCount ?? 0;
       } catch (error) {
         this.logger.warn(
           `Failed to remove ${objectName}: ${
@@ -64,7 +86,7 @@ export class RetentionService implements OnModuleInit {
       }
     }
     this.logger.log(
-      `Retention purge: ${result.rowCount ?? 0} DB rows, ${removed} MinIO objects (>${days}d)`,
+      `Retention purge: ${removed}/${result.rowCount ?? 0} media records removed`,
     );
     return removed;
   }

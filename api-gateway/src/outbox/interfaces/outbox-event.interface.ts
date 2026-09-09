@@ -10,6 +10,7 @@ export interface OutboxEvent {
   processed_at: Date | null;
   retry_count: number;
   error_message: string | null;
+  next_attempt_at: Date;
 }
 
 export interface PublishEventParams {

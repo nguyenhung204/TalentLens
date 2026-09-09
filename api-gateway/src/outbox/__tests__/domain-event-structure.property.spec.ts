@@ -301,7 +301,7 @@ function validateDomainEventStructure(message: DomainEventMessage): {
   if (message.payload && typeof message.payload === 'object') {
     const payloadErrors = validatePayloadSchema(
       message.eventType,
-      message.payload,
+      message.payload as unknown as Record<string, unknown>,
     );
     errors.push(...payloadErrors);
   }

@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  GoneException,
   Injectable,
   Logger,
   NotFoundException,
@@ -12,6 +13,7 @@ import {
   ConfirmImportDraftDto,
   RequestImportCvUploadDto,
 } from './dto';
+import { assertCampaignNotExpired } from './campaign-expiration';
 
 const MAX_CV_SIZE_BYTES = 10 * 1024 * 1024;
 
@@ -33,6 +35,7 @@ export class CvImportService {
 
   async createBatch(userId: string, campaignId: string) {
     const campaign = await this.assertCampaignAccess(userId, campaignId);
+    assertCampaignNotExpired(campaign.expires_at);
     if (campaign.status !== 'draft' && campaign.status !== 'published') {
       throw new BadRequestException(
         'CV import is only allowed for draft or published campaigns',
@@ -40,9 +43,16 @@ export class CvImportService {
     }
     const result = await this.db.query(
       `INSERT INTO cv_import_batches (campaign_id, organization_id, created_by)
-       VALUES ($1, $2, $3) RETURNING *`,
+       SELECT $1, $2, $3
+       WHERE EXISTS (
+         SELECT 1 FROM campaigns
+         WHERE id = $1
+           AND (expires_at IS NULL OR expires_at > clock_timestamp())
+       )
+       RETURNING *`,
       [campaignId, campaign.organization_id, userId],
     );
+    if (!result.rows[0]) throw new GoneException('Campaign has expired');
     return result.rows[0];
   }
 
@@ -120,6 +130,7 @@ export class CvImportService {
     dto: RequestImportCvUploadDto,
   ) {
     const campaign = await this.assertCampaignAccess(userId, campaignId);
+    assertCampaignNotExpired(campaign.expires_at);
     const batch = await this.db.query(
       `SELECT id FROM cv_import_batches
        WHERE id = $1 AND campaign_id = $2 AND status = 'open'`,
@@ -140,10 +151,16 @@ export class CvImportService {
     const item = await this.db.query(
       `INSERT INTO cv_import_items
        (batch_id, campaign_id, file_id, original_filename, status)
-       VALUES ($1, $2, $3, $4, 'pending_upload')
+       SELECT $1, $2, $3, $4, 'pending_upload'
+       WHERE EXISTS (
+         SELECT 1 FROM campaigns
+         WHERE id = $2
+           AND (expires_at IS NULL OR expires_at > clock_timestamp())
+       )
        RETURNING *`,
       [batchId, campaignId, presigned.file_id, dto.filename],
     );
+    if (!item.rows[0]) throw new GoneException('Campaign has expired');
 
     return {
       ...presigned,
@@ -158,6 +175,7 @@ export class CvImportService {
     dto: ConfirmImportCvUploadDto,
   ) {
     const campaign = await this.assertCampaignAccess(userId, campaignId);
+    assertCampaignNotExpired(campaign.expires_at);
     const item = await this.db.query(
       `SELECT * FROM cv_import_items
        WHERE id = $1 AND batch_id = $2 AND campaign_id = $3`,
@@ -273,6 +291,7 @@ export class CvImportService {
     dto: ConfirmImportDraftDto,
   ) {
     const campaign = await this.assertCampaignAccess(userId, campaignId);
+    assertCampaignNotExpired(campaign.expires_at);
     const itemRes = await this.db.query(
       `SELECT * FROM cv_import_items
        WHERE id = $1 AND campaign_id = $2`,
@@ -321,14 +340,23 @@ export class CvImportService {
         [campaign.organization_id, email, fullName, phone],
       );
 
-      await client.query(
+      const attached = await client.query(
         `INSERT INTO campaign_candidates (campaign_id, candidate_id, cv_document_id, status)
-         VALUES ($1, $2, $3, 'PENDING')
+         SELECT $1, $2, $3, 'PENDING'
+         WHERE EXISTS (
+           SELECT 1 FROM campaigns
+           WHERE id = $1
+             AND (expires_at IS NULL OR expires_at > clock_timestamp())
+         )
          ON CONFLICT (campaign_id, candidate_id) DO UPDATE
          SET cv_document_id = COALESCE(EXCLUDED.cv_document_id, campaign_candidates.cv_document_id),
-             status = 'PENDING'`,
+             status = 'PENDING'
+         RETURNING campaign_id`,
         [campaignId, candidate.rows[0].id, item.cv_document_id],
       );
+      if (!attached.rows[0]) {
+        throw new GoneException('Campaign has expired');
+      }
 
       if (item.cv_document_id) {
         await client.query(

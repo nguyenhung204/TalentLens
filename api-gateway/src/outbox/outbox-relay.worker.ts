@@ -11,8 +11,10 @@ import * as kafkajs from 'kafkajs';
 import { KAFKA_PRODUCER } from './kafka.provider';
 import type { OutboxEvent } from './interfaces';
 import { DatabaseService } from '../database';
+import { injectTraceContextToKafkaHeaders } from '../tracing-utils';
 
 const MAX_RETRY_COUNT = 5;
+const MAX_RETRY_DELAY_MS = 5 * 60 * 1000;
 
 /**
  * OutboxRelayWorker polls the outbox_events table for pending events and publishes
@@ -20,7 +22,7 @@ const MAX_RETRY_COUNT = 5;
  * NestJS instances from processing the same event (critical for horizontal scaling).
  *
  * After publishing, marks rows as 'processed' within the same transaction.
- * On failure, increments retry_count with exponential backoff. After MAX_RETRY_COUNT
+ * On failure, increments retry_count and records the next eligible attempt. After MAX_RETRY_COUNT
  * failures, ordinary events are marked as 'failed'. session.created is retained
  * indefinitely because it is the durable recovery path for workflow startup.
  */
@@ -84,11 +86,11 @@ export class OutboxRelayWorker implements OnModuleInit, OnModuleDestroy {
         // SELECT pending events, locking them so other pods skip them
         const result = await client.query<OutboxEvent>(
           `SELECT id, aggregate_type, aggregate_id, event_type, topic, payload, status,
-                  created_at, processed_at, retry_count, error_message
+                  created_at, processed_at, retry_count, error_message, next_attempt_at
            FROM outbox_events
            WHERE status = 'pending'
-             AND (retry_count = 0 OR created_at <= NOW() - INTERVAL '1 second' * POWER(2, retry_count))
-           ORDER BY created_at ASC
+             AND next_attempt_at <= NOW()
+           ORDER BY next_attempt_at ASC, created_at ASC
            LIMIT $1
            FOR UPDATE SKIP LOCKED`,
           [this.batchSize],
@@ -138,13 +140,13 @@ export class OutboxRelayWorker implements OnModuleInit, OnModuleDestroy {
         {
           key: event.aggregate_id,
           value: JSON.stringify(event.payload),
-          headers: {
+          headers: injectTraceContextToKafkaHeaders({
             event_id: event.id,
             event_type: event.event_type,
             aggregate_type: event.aggregate_type,
             aggregate_id: event.aggregate_id,
             created_at: event.created_at.toISOString(),
-          },
+          }),
         },
       ],
     });
@@ -169,16 +171,20 @@ export class OutboxRelayWorker implements OnModuleInit, OnModuleDestroy {
   ): Promise<void> {
     const newRetryCount = event.retry_count + 1;
 
-    if (event.event_type === 'session.created' && newRetryCount >= MAX_RETRY_COUNT) {
+    if (
+      event.event_type === 'session.created' &&
+      newRetryCount >= MAX_RETRY_COUNT
+    ) {
       // Never discard the event that can repair a committed session whose direct
-      // gRPC workflow start failed. Keep the retry count capped so the existing
-      // poll query continues to retry at a bounded backoff interval.
+      // gRPC workflow start failed. Keep its retry count capped and retry at the
+      // maximum bounded delay.
       const cappedRetryCount = MAX_RETRY_COUNT - 1;
       await client.query(
         `UPDATE outbox_events
-         SET retry_count = $1, error_message = $2
-         WHERE id = $3`,
-        [cappedRetryCount, errorMessage, event.id],
+         SET retry_count = $1, error_message = $2,
+             next_attempt_at = NOW() + ($3 * INTERVAL '1 millisecond')
+         WHERE id = $4`,
+        [cappedRetryCount, errorMessage, MAX_RETRY_DELAY_MS, event.id],
       );
       this.logger.error(
         `Workflow-start outbox event ${event.id} is still failing; retaining it for retry: ${errorMessage}`,
@@ -187,7 +193,27 @@ export class OutboxRelayWorker implements OnModuleInit, OnModuleDestroy {
     }
 
     if (newRetryCount >= MAX_RETRY_COUNT) {
-      // Mark as permanently failed after max retries
+      await client.query(
+        `INSERT INTO event_dead_letters (
+           source, event_id, topic, aggregate_type, aggregate_id, event_type,
+           payload, error_message, retry_count
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9)
+         ON CONFLICT (source, event_id) DO UPDATE SET
+           error_message = EXCLUDED.error_message,
+           retry_count = EXCLUDED.retry_count,
+           failed_at = NOW()`,
+        [
+          'api-gateway.outbox',
+          event.id,
+          event.topic,
+          event.aggregate_type,
+          event.aggregate_id,
+          event.event_type,
+          JSON.stringify(event.payload),
+          errorMessage,
+          newRetryCount,
+        ],
+      );
       await client.query(
         `UPDATE outbox_events
          SET status = 'failed', retry_count = $1, error_message = $2
@@ -198,12 +224,16 @@ export class OutboxRelayWorker implements OnModuleInit, OnModuleDestroy {
         `Outbox event ${event.id} permanently failed after ${MAX_RETRY_COUNT} retries: ${errorMessage}`,
       );
     } else {
-      // Increment retry count; exponential backoff is enforced by the poll query
+      const delayMs = Math.min(
+        MAX_RETRY_DELAY_MS,
+        2 ** newRetryCount * 1000,
+      );
       await client.query(
         `UPDATE outbox_events
-         SET retry_count = $1, error_message = $2
-         WHERE id = $3`,
-        [newRetryCount, errorMessage, event.id],
+         SET retry_count = $1, error_message = $2,
+             next_attempt_at = NOW() + ($3 * INTERVAL '1 millisecond')
+         WHERE id = $4`,
+        [newRetryCount, errorMessage, delayMs, event.id],
       );
       this.logger.warn(
         `Outbox event ${event.id} failed (retry ${newRetryCount}/${MAX_RETRY_COUNT}): ${errorMessage}`,

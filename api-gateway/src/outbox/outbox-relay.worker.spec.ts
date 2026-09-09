@@ -133,7 +133,7 @@ describe('OutboxRelayWorker', () => {
       // Should update retry_count, not mark as processed
       expect(mockClient.query).toHaveBeenCalledWith(
         expect.stringContaining('SET retry_count = $1, error_message = $2'),
-        [1, 'Kafka unavailable', 'event-2'],
+        [1, 'Kafka unavailable', 2000, 'event-2'],
       );
     });
 
@@ -197,7 +197,7 @@ describe('OutboxRelayWorker', () => {
 
       expect(mockClient.query).toHaveBeenCalledWith(
         expect.stringContaining('SET retry_count = $1, error_message = $2'),
-        [4, 'Kafka still unavailable', 'event-session-created'],
+        [4, 'Kafka still unavailable', 300000, 'event-session-created'],
       );
       expect(mockClient.query).not.toHaveBeenCalledWith(
         expect.stringContaining("SET status = 'failed'"),

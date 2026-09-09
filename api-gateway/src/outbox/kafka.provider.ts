@@ -16,7 +16,10 @@ export const kafkaProducerProvider: Provider = {
       brokers,
       retry: {
         initialRetryTime: 300,
-        retries: 5,
+        // KafkaJS requires an unbounded retry policy for an idempotent
+        // producer to preserve exactly-once guarantees. The durable outbox
+        // retains the event while the broker is unavailable.
+        retries: Number.MAX_SAFE_INTEGER,
       },
     });
 

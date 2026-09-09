@@ -291,7 +291,7 @@ describe('Property 5: Input Validation Consistency', () => {
             full_name: validFullNameArb,
             phone: fc.option(validPhoneArb, { nil: undefined }),
             bio: fc.option(validBioArb, { nil: undefined }),
-            skills: invalidSkillsArb as fc.Arbitrary<string[]>,
+            skills: invalidSkillsArb as unknown as fc.Arbitrary<string[]>,
             experience_years: fc.option(validExperienceArb, { nil: undefined }),
           }),
           async (payload) => {
