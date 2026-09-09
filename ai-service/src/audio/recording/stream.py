@@ -49,7 +49,8 @@ class StreamAudioAssemblerGuard:
             )
             return None
 
-        lock_key = f"{assembly_state.session_id}:{assembly_state.turn_id}:{assembly_state.question_id}"
+        turn_id = getattr(assembly_state, "turn_id", "")
+        lock_key = f"{assembly_state.session_id}:{turn_id}:{assembly_state.question_id}"
         now = time.monotonic()
         with self._lock:
             self._compact_expired(now)
@@ -123,13 +124,22 @@ def iter_stream_audio(
                             (metadata_question_id or "").strip()
                             or next_turn_id(chunk.session_id)
                         )
-                        assembly_state = audio_assembler.begin_assembly(
-                            session_id=chunk.session_id,
-                            question_id=assembly_question_id,
-                            turn_id=(metadata_turn_id or "").strip(),
-                            user_id="stream",
-                            language=language_hint,
-                        )
+                        begin_kwargs = {
+                            "session_id": chunk.session_id,
+                            "question_id": assembly_question_id,
+                            "user_id": "stream",
+                            "language": language_hint,
+                        }
+                        turn_id = (metadata_turn_id or "").strip()
+                        if turn_id:
+                            begin_kwargs["turn_id"] = turn_id
+                        try:
+                            assembly_state = audio_assembler.begin_assembly(**begin_kwargs)
+                        except TypeError as exc:
+                            if "turn_id" not in begin_kwargs or "turn_id" not in str(exc):
+                                raise
+                            begin_kwargs.pop("turn_id")
+                            assembly_state = audio_assembler.begin_assembly(**begin_kwargs)
                     if chunk.data:
                         assembly_state = audio_assembler.append_chunk(
                             assembly_state, chunk.data

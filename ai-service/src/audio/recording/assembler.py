@@ -34,7 +34,8 @@ AUDIO_ASSEMBLY_FAILED_TOPIC = "audio_assembly_failed"
 
 # MinIO bucket and path pattern
 DEFAULT_BUCKET = "interview-platform"
-AUDIO_PATH_TEMPLATE = "users/{user_id}/audio/{session_id}/{question_id}/{turn_id}.wav"
+AUDIO_PATH_TEMPLATE = "users/{user_id}/audio/{session_id}/{question_id}.wav"
+AUDIO_TURN_PATH_TEMPLATE = "users/{user_id}/audio/{session_id}/{question_id}/{turn_id}.wav"
 
 
 @dataclass
@@ -226,12 +227,15 @@ class AudioAssemblerService:
             )
 
         # Build the MinIO object path
-        object_key = AUDIO_PATH_TEMPLATE.format(
-            user_id=state.user_id,
-            session_id=state.session_id,
-            question_id=state.question_id,
-            turn_id=state.turn_id or "legacy",
-        )
+        path_template = AUDIO_TURN_PATH_TEMPLATE if state.turn_id else AUDIO_PATH_TEMPLATE
+        path_values = {
+            "user_id": state.user_id,
+            "session_id": state.session_id,
+            "question_id": state.question_id,
+        }
+        if state.turn_id:
+            path_values["turn_id"] = state.turn_id
+        object_key = path_template.format(**path_values)
         minio_path = f"s3://{self._bucket_name}/{object_key}"
 
         # Get file size

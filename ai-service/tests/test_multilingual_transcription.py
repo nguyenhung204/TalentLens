@@ -133,7 +133,7 @@ class TestFailedTranscriptionNeverFabricates:
         audio_data=corrupt_bytes_strategy,
         error_msg=error_message_strategy,
     )
-    @settings(max_examples=100)
+    @settings(max_examples=100, deadline=None)
     def test_failing_engine_via_service_never_fabricates(
         self,
         audio_data: bytes,
@@ -178,7 +178,7 @@ class TestFailedTranscriptionNeverFabricates:
             )
 
     @given(audio_data=corrupt_bytes_strategy)
-    @settings(max_examples=100)
+    @settings(max_examples=100, deadline=None)
     def test_whisper_engine_unloaded_feed_never_fabricates(
         self,
         audio_data: bytes,

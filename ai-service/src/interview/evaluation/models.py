@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import math
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -76,6 +77,8 @@ class EvaluationResultModel(BaseModel):
         try:
             score = float(v)
         except (TypeError, ValueError):
+            score = 5.0
+        if not math.isfinite(score):
             score = 5.0
         return max(0.0, min(10.0, score))
 
