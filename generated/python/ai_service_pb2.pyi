@@ -215,12 +215,16 @@ class SessionSummaryResponse(_message.Message):
     def __init__(self, session_id: _Optional[str] = ..., overall_score: _Optional[float] = ..., performance_rating: _Optional[str] = ..., summary_text: _Optional[str] = ..., strengths: _Optional[_Iterable[str]] = ..., areas_for_improvement: _Optional[_Iterable[str]] = ..., recommendations: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class ConversationTurn(_message.Message):
-    __slots__ = ("role", "text")
+    __slots__ = ("role", "text", "source", "confidence")
     ROLE_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    CONFIDENCE_FIELD_NUMBER: _ClassVar[int]
     role: str
     text: str
-    def __init__(self, role: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
+    source: str
+    confidence: float
+    def __init__(self, role: _Optional[str] = ..., text: _Optional[str] = ..., source: _Optional[str] = ..., confidence: _Optional[float] = ...) -> None: ...
 
 class PreviousTopic(_message.Message):
     __slots__ = ("question_index", "question_text", "expected_concepts", "answer_so_far")
@@ -265,7 +269,7 @@ class TopicCandidate(_message.Message):
     def __init__(self, topic: _Optional[str] = ..., confidence: _Optional[float] = ..., evidence: _Optional[str] = ..., is_explicit: _Optional[bool] = ..., source: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
 
 class RouteNextTurnRequest(_message.Message):
-    __slots__ = ("session_id", "language_preference", "current_question_text", "answer_text", "conversation_history", "job_description_text", "cv_summary", "encourage_count", "clarify_count", "consecutive_redirect_count", "expected_concepts", "previous_topics", "follow_up_depth", "max_follow_up_depth", "explored_topics", "concepts_covered", "pending_confirm_topic")
+    __slots__ = ("session_id", "language_preference", "current_question_text", "answer_text", "conversation_history", "job_description_text", "cv_summary", "encourage_count", "clarify_count", "consecutive_redirect_count", "expected_concepts", "previous_topics", "follow_up_depth", "max_follow_up_depth", "explored_topics", "concepts_covered", "pending_confirm_topic", "conversational_context", "context_source", "context_confidence")
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     LANGUAGE_PREFERENCE_FIELD_NUMBER: _ClassVar[int]
     CURRENT_QUESTION_TEXT_FIELD_NUMBER: _ClassVar[int]
@@ -283,6 +287,9 @@ class RouteNextTurnRequest(_message.Message):
     EXPLORED_TOPICS_FIELD_NUMBER: _ClassVar[int]
     CONCEPTS_COVERED_FIELD_NUMBER: _ClassVar[int]
     PENDING_CONFIRM_TOPIC_FIELD_NUMBER: _ClassVar[int]
+    CONVERSATIONAL_CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    CONTEXT_SOURCE_FIELD_NUMBER: _ClassVar[int]
+    CONTEXT_CONFIDENCE_FIELD_NUMBER: _ClassVar[int]
     session_id: str
     language_preference: str
     current_question_text: str
@@ -300,7 +307,10 @@ class RouteNextTurnRequest(_message.Message):
     explored_topics: _containers.RepeatedScalarFieldContainer[str]
     concepts_covered: _containers.RepeatedScalarFieldContainer[str]
     pending_confirm_topic: str
-    def __init__(self, session_id: _Optional[str] = ..., language_preference: _Optional[str] = ..., current_question_text: _Optional[str] = ..., answer_text: _Optional[str] = ..., conversation_history: _Optional[_Iterable[_Union[ConversationTurn, _Mapping]]] = ..., job_description_text: _Optional[str] = ..., cv_summary: _Optional[str] = ..., encourage_count: _Optional[int] = ..., clarify_count: _Optional[int] = ..., consecutive_redirect_count: _Optional[int] = ..., expected_concepts: _Optional[_Iterable[str]] = ..., previous_topics: _Optional[_Iterable[_Union[PreviousTopic, _Mapping]]] = ..., follow_up_depth: _Optional[int] = ..., max_follow_up_depth: _Optional[int] = ..., explored_topics: _Optional[_Iterable[str]] = ..., concepts_covered: _Optional[_Iterable[str]] = ..., pending_confirm_topic: _Optional[str] = ...) -> None: ...
+    conversational_context: str
+    context_source: str
+    context_confidence: float
+    def __init__(self, session_id: _Optional[str] = ..., language_preference: _Optional[str] = ..., current_question_text: _Optional[str] = ..., answer_text: _Optional[str] = ..., conversation_history: _Optional[_Iterable[_Union[ConversationTurn, _Mapping]]] = ..., job_description_text: _Optional[str] = ..., cv_summary: _Optional[str] = ..., encourage_count: _Optional[int] = ..., clarify_count: _Optional[int] = ..., consecutive_redirect_count: _Optional[int] = ..., expected_concepts: _Optional[_Iterable[str]] = ..., previous_topics: _Optional[_Iterable[_Union[PreviousTopic, _Mapping]]] = ..., follow_up_depth: _Optional[int] = ..., max_follow_up_depth: _Optional[int] = ..., explored_topics: _Optional[_Iterable[str]] = ..., concepts_covered: _Optional[_Iterable[str]] = ..., pending_confirm_topic: _Optional[str] = ..., conversational_context: _Optional[str] = ..., context_source: _Optional[str] = ..., context_confidence: _Optional[float] = ...) -> None: ...
 
 class RouteNextTurnResponse(_message.Message):
     __slots__ = ("action", "spoken_text", "reason", "overlap_hits", "follow_up", "concepts_covered_delta", "relevance", "missing_concepts")

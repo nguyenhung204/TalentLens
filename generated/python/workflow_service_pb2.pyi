@@ -49,20 +49,28 @@ class WorkflowInitResponse(_message.Message):
     def __init__(self, workflow_id: _Optional[str] = ..., status: _Optional[str] = ...) -> None: ...
 
 class AnswerSubmission(_message.Message):
-    __slots__ = ("session_id", "question_id", "answer_text", "answer_audio_path", "answer_duration_ms", "submission_id")
+    __slots__ = ("session_id", "question_id", "answer_text", "answer_audio_path", "answer_duration_ms", "submission_id", "conversational_context", "context_source", "context_confidence", "turn_id")
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     QUESTION_ID_FIELD_NUMBER: _ClassVar[int]
     ANSWER_TEXT_FIELD_NUMBER: _ClassVar[int]
     ANSWER_AUDIO_PATH_FIELD_NUMBER: _ClassVar[int]
     ANSWER_DURATION_MS_FIELD_NUMBER: _ClassVar[int]
     SUBMISSION_ID_FIELD_NUMBER: _ClassVar[int]
+    CONVERSATIONAL_CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    CONTEXT_SOURCE_FIELD_NUMBER: _ClassVar[int]
+    CONTEXT_CONFIDENCE_FIELD_NUMBER: _ClassVar[int]
+    TURN_ID_FIELD_NUMBER: _ClassVar[int]
     session_id: str
     question_id: str
     answer_text: str
     answer_audio_path: str
     answer_duration_ms: int
     submission_id: str
-    def __init__(self, session_id: _Optional[str] = ..., question_id: _Optional[str] = ..., answer_text: _Optional[str] = ..., answer_audio_path: _Optional[str] = ..., answer_duration_ms: _Optional[int] = ..., submission_id: _Optional[str] = ...) -> None: ...
+    conversational_context: str
+    context_source: str
+    context_confidence: float
+    turn_id: str
+    def __init__(self, session_id: _Optional[str] = ..., question_id: _Optional[str] = ..., answer_text: _Optional[str] = ..., answer_audio_path: _Optional[str] = ..., answer_duration_ms: _Optional[int] = ..., submission_id: _Optional[str] = ..., conversational_context: _Optional[str] = ..., context_source: _Optional[str] = ..., context_confidence: _Optional[float] = ..., turn_id: _Optional[str] = ...) -> None: ...
 
 class AnswerAcknowledgement(_message.Message):
     __slots__ = ("acknowledged", "next_action")

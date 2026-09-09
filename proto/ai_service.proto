@@ -181,6 +181,10 @@ message SessionSummaryResponse {
 message ConversationTurn {
   string role = 1;  // "assistant" | "candidate"
   string text = 2;
+  // Provenance is explicit so CV/JD/partial evidence cannot be mistaken for
+  // a candidate's verified statement.
+  string source = 3;       // "official_answer" | "interviewer"
+  float confidence = 4;    // 1.0 for durable official turns
 }
 
 // Prior bank question for overlap detection (exclude the current question).
@@ -233,6 +237,12 @@ message RouteNextTurnRequest {
   repeated string explored_topics = 15;
   repeated string concepts_covered = 16;
   string pending_confirm_topic = 17;
+  // This is intentionally separate from answer_text. It is a stable fragment
+  // of live STT that may guide a cautious acknowledgement, but must not be
+  // scored, persisted as an answer, or treated as a factual candidate claim.
+  string conversational_context = 18;
+  string context_source = 19;
+  float context_confidence = 20;
 }
 
 // Response from RouteNextTurn — structured action + spoken reply.

@@ -62,6 +62,21 @@ export interface AnswerSubmission {
    * retries. A retry of one spoken answer must reuse this value.
    */
   submissionId: string;
+  /**
+   * Unverified speech evidence used only for the live conversational reaction.
+   * It is never a submitted/scorable answer.
+   */
+  conversationalContext: string;
+  /** e.g. "partial_fallback" */
+  contextSource: string;
+  /** heuristic 0..1, always < 1 for partial STT */
+  contextConfidence: number;
+  /**
+   * Deterministic Temporal-owned identity of the conversational turn. It is
+   * distinct from question_id (the main interview question) and submission_id
+   * (one delivery attempt).
+   */
+  turnId: string;
 }
 
 /** Acknowledgement of answer submission. */
@@ -311,7 +326,18 @@ export const WorkflowInitResponse: MessageFns<WorkflowInitResponse> = {
 };
 
 function createBaseAnswerSubmission(): AnswerSubmission {
-  return { sessionId: "", questionId: "", answerText: "", answerAudioPath: "", answerDurationMs: 0, submissionId: "" };
+  return {
+    sessionId: "",
+    questionId: "",
+    answerText: "",
+    answerAudioPath: "",
+    answerDurationMs: 0,
+    submissionId: "",
+    conversationalContext: "",
+    contextSource: "",
+    contextConfidence: 0,
+    turnId: "",
+  };
 }
 
 export const AnswerSubmission: MessageFns<AnswerSubmission> = {
@@ -333,6 +359,18 @@ export const AnswerSubmission: MessageFns<AnswerSubmission> = {
     }
     if (message.submissionId !== "") {
       writer.uint32(50).string(message.submissionId);
+    }
+    if (message.conversationalContext !== "") {
+      writer.uint32(58).string(message.conversationalContext);
+    }
+    if (message.contextSource !== "") {
+      writer.uint32(66).string(message.contextSource);
+    }
+    if (message.contextConfidence !== 0) {
+      writer.uint32(77).float(message.contextConfidence);
+    }
+    if (message.turnId !== "") {
+      writer.uint32(82).string(message.turnId);
     }
     return writer;
   },
@@ -390,6 +428,38 @@ export const AnswerSubmission: MessageFns<AnswerSubmission> = {
           }
 
           message.submissionId = reader.string();
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.conversationalContext = reader.string();
+          continue;
+        }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.contextSource = reader.string();
+          continue;
+        }
+        case 9: {
+          if (tag !== 77) {
+            break;
+          }
+
+          message.contextConfidence = reader.float();
+          continue;
+        }
+        case 10: {
+          if (tag !== 82) {
+            break;
+          }
+
+          message.turnId = reader.string();
           continue;
         }
       }
@@ -801,23 +871,27 @@ export const WorkflowStatusResponse: MessageFns<WorkflowStatusResponse> = {
 export interface WorkflowServiceClient {
   /** Initiates a new interview workflow for a given session. */
 
-  initiateWorkflow(request: WorkflowInitRequest, metadata?: Metadata): Observable<WorkflowInitResponse>;
+  initiateWorkflow(request: WorkflowInitRequest, metadata: Metadata, ...rest: any): Observable<WorkflowInitResponse>;
 
   /** Submits a candidate's answer for evaluation within the active workflow. */
 
-  submitAnswer(request: AnswerSubmission, metadata?: Metadata): Observable<AnswerAcknowledgement>;
+  submitAnswer(request: AnswerSubmission, metadata: Metadata, ...rest: any): Observable<AnswerAcknowledgement>;
 
   /** Notifies the workflow of a candidate lifecycle event (joined room / ready to start). */
 
-  notifyCandidateEvent(request: CandidateEventRequest, metadata?: Metadata): Observable<CandidateEventAck>;
+  notifyCandidateEvent(request: CandidateEventRequest, metadata: Metadata, ...rest: any): Observable<CandidateEventAck>;
 
   /** Retrieves aggregated analytics data for a specified time range. */
 
-  getAnalytics(request: AnalyticsQuery, metadata?: Metadata): Observable<AnalyticsResponse>;
+  getAnalytics(request: AnalyticsQuery, metadata: Metadata, ...rest: any): Observable<AnalyticsResponse>;
 
   /** Gets the current status and phase of a workflow. */
 
-  getWorkflowStatus(request: WorkflowStatusRequest, metadata?: Metadata): Observable<WorkflowStatusResponse>;
+  getWorkflowStatus(
+    request: WorkflowStatusRequest,
+    metadata: Metadata,
+    ...rest: any
+  ): Observable<WorkflowStatusResponse>;
 }
 
 /**
@@ -830,35 +904,40 @@ export interface WorkflowServiceController {
 
   initiateWorkflow(
     request: WorkflowInitRequest,
-    metadata?: Metadata,
+    metadata: Metadata,
+    ...rest: any
   ): Promise<WorkflowInitResponse> | Observable<WorkflowInitResponse> | WorkflowInitResponse;
 
   /** Submits a candidate's answer for evaluation within the active workflow. */
 
   submitAnswer(
     request: AnswerSubmission,
-    metadata?: Metadata,
+    metadata: Metadata,
+    ...rest: any
   ): Promise<AnswerAcknowledgement> | Observable<AnswerAcknowledgement> | AnswerAcknowledgement;
 
   /** Notifies the workflow of a candidate lifecycle event (joined room / ready to start). */
 
   notifyCandidateEvent(
     request: CandidateEventRequest,
-    metadata?: Metadata,
+    metadata: Metadata,
+    ...rest: any
   ): Promise<CandidateEventAck> | Observable<CandidateEventAck> | CandidateEventAck;
 
   /** Retrieves aggregated analytics data for a specified time range. */
 
   getAnalytics(
     request: AnalyticsQuery,
-    metadata?: Metadata,
+    metadata: Metadata,
+    ...rest: any
   ): Promise<AnalyticsResponse> | Observable<AnalyticsResponse> | AnalyticsResponse;
 
   /** Gets the current status and phase of a workflow. */
 
   getWorkflowStatus(
     request: WorkflowStatusRequest,
-    metadata?: Metadata,
+    metadata: Metadata,
+    ...rest: any
   ): Promise<WorkflowStatusResponse> | Observable<WorkflowStatusResponse> | WorkflowStatusResponse;
 }
 

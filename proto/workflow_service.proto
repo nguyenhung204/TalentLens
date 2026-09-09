@@ -58,6 +58,15 @@ message AnswerSubmission {
   // Opaque client-generated ID for exactly-once handling across HTTP/gRPC
   // retries. A retry of one spoken answer must reuse this value.
   string submission_id = 6;
+  // Unverified speech evidence used only for the live conversational reaction.
+  // It is never a submitted/scorable answer.
+  string conversational_context = 7;
+  string context_source = 8;      // e.g. "partial_fallback"
+  float context_confidence = 9;   // heuristic 0..1, always < 1 for partial STT
+  // Deterministic Temporal-owned identity of the conversational turn. It is
+  // distinct from question_id (the main interview question) and submission_id
+  // (one delivery attempt).
+  string turn_id = 10;
 }
 
 // Acknowledgement of answer submission.

@@ -182,6 +182,13 @@ export interface ConversationTurn {
   /** "assistant" | "candidate" */
   role: string;
   text: string;
+  /**
+   * Provenance is explicit so CV/JD/partial evidence cannot be mistaken for
+   * a candidate's verified statement.
+   */
+  source: string;
+  /** 1.0 for durable official turns */
+  confidence: number;
 }
 
 /** Prior bank question for overlap detection (exclude the current question). */
@@ -243,6 +250,14 @@ export interface RouteNextTurnRequest {
   exploredTopics: string[];
   conceptsCovered: string[];
   pendingConfirmTopic: string;
+  /**
+   * This is intentionally separate from answer_text. It is a stable fragment
+   * of live STT that may guide a cautious acknowledgement, but must not be
+   * scored, persisted as an answer, or treated as a factual candidate claim.
+   */
+  conversationalContext: string;
+  contextSource: string;
+  contextConfidence: number;
 }
 
 /** Response from RouteNextTurn — structured action + spoken reply. */
@@ -1490,7 +1505,7 @@ export const SessionSummaryResponse: MessageFns<SessionSummaryResponse> = {
 };
 
 function createBaseConversationTurn(): ConversationTurn {
-  return { role: "", text: "" };
+  return { role: "", text: "", source: "", confidence: 0 };
 }
 
 export const ConversationTurn: MessageFns<ConversationTurn> = {
@@ -1500,6 +1515,12 @@ export const ConversationTurn: MessageFns<ConversationTurn> = {
     }
     if (message.text !== "") {
       writer.uint32(18).string(message.text);
+    }
+    if (message.source !== "") {
+      writer.uint32(26).string(message.source);
+    }
+    if (message.confidence !== 0) {
+      writer.uint32(37).float(message.confidence);
     }
     return writer;
   },
@@ -1525,6 +1546,22 @@ export const ConversationTurn: MessageFns<ConversationTurn> = {
           }
 
           message.text = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.source = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 37) {
+            break;
+          }
+
+          message.confidence = reader.float();
           continue;
         }
       }
@@ -1799,6 +1836,9 @@ function createBaseRouteNextTurnRequest(): RouteNextTurnRequest {
     exploredTopics: [],
     conceptsCovered: [],
     pendingConfirmTopic: "",
+    conversationalContext: "",
+    contextSource: "",
+    contextConfidence: 0,
   };
 }
 
@@ -1854,6 +1894,15 @@ export const RouteNextTurnRequest: MessageFns<RouteNextTurnRequest> = {
     }
     if (message.pendingConfirmTopic !== "") {
       writer.uint32(138).string(message.pendingConfirmTopic);
+    }
+    if (message.conversationalContext !== "") {
+      writer.uint32(146).string(message.conversationalContext);
+    }
+    if (message.contextSource !== "") {
+      writer.uint32(154).string(message.contextSource);
+    }
+    if (message.contextConfidence !== 0) {
+      writer.uint32(165).float(message.contextConfidence);
     }
     return writer;
   },
@@ -1999,6 +2048,30 @@ export const RouteNextTurnRequest: MessageFns<RouteNextTurnRequest> = {
           }
 
           message.pendingConfirmTopic = reader.string();
+          continue;
+        }
+        case 18: {
+          if (tag !== 146) {
+            break;
+          }
+
+          message.conversationalContext = reader.string();
+          continue;
+        }
+        case 19: {
+          if (tag !== 154) {
+            break;
+          }
+
+          message.contextSource = reader.string();
+          continue;
+        }
+        case 20: {
+          if (tag !== 165) {
+            break;
+          }
+
+          message.contextConfidence = reader.float();
           continue;
         }
       }
@@ -2681,40 +2754,48 @@ export const SessionEvaluationResponse: MessageFns<SessionEvaluationResponse> = 
 export interface AIServiceClient {
   /** Generates a contextually relevant interview question based on job description and CV data. */
 
-  generateQuestion(request: QuestionRequest, metadata?: Metadata): Observable<QuestionResponse>;
+  generateQuestion(request: QuestionRequest, metadata: Metadata, ...rest: any): Observable<QuestionResponse>;
 
   /** Evaluates a candidate's answer and returns structured feedback. */
 
-  evaluateAnswer(request: EvaluationRequest, metadata?: Metadata): Observable<EvaluationResponse>;
+  evaluateAnswer(request: EvaluationRequest, metadata: Metadata, ...rest: any): Observable<EvaluationResponse>;
 
   /**
    * Bidirectional streaming for real-time audio: accepts audio chunks, returns transcription results,
    * flow control signals, and audio assembly results.
    */
 
-  streamAudio(request: Observable<AudioChunk>, metadata?: Metadata): Observable<AudioResult>;
+  streamAudio(request: Observable<AudioChunk>, metadata: Metadata, ...rest: any): Observable<AudioResult>;
 
   /** Server-streaming TTS: accepts text and streams back audio chunks. */
 
-  generateTts(request: TTSRequest, metadata?: Metadata): Observable<AudioChunk>;
+  generateTts(request: TTSRequest, metadata: Metadata, ...rest: any): Observable<AudioChunk>;
 
   /** Generates a comprehensive session summary after all questions are answered. */
 
-  generateSessionSummary(request: SessionSummaryRequest, metadata?: Metadata): Observable<SessionSummaryResponse>;
+  generateSessionSummary(
+    request: SessionSummaryRequest,
+    metadata: Metadata,
+    ...rest: any
+  ): Observable<SessionSummaryResponse>;
 
   /**
    * Live interviewer router: decide encourage | clarify | next from answer context.
    * Does NOT score; returns a spoken reply in the campaign language.
    */
 
-  routeNextTurn(request: RouteNextTurnRequest, metadata?: Metadata): Observable<RouteNextTurnResponse>;
+  routeNextTurn(request: RouteNextTurnRequest, metadata: Metadata, ...rest: any): Observable<RouteNextTurnResponse>;
 
   /**
    * Holistic post-session evaluation: one Evidence Hunter pass over the full
    * transcript against the union of expected_concepts. Does not run live.
    */
 
-  evaluateSession(request: SessionEvaluationRequest, metadata?: Metadata): Observable<SessionEvaluationResponse>;
+  evaluateSession(
+    request: SessionEvaluationRequest,
+    metadata: Metadata,
+    ...rest: any
+  ): Observable<SessionEvaluationResponse>;
 }
 
 /**
@@ -2727,14 +2808,16 @@ export interface AIServiceController {
 
   generateQuestion(
     request: QuestionRequest,
-    metadata?: Metadata,
+    metadata: Metadata,
+    ...rest: any
   ): Promise<QuestionResponse> | Observable<QuestionResponse> | QuestionResponse;
 
   /** Evaluates a candidate's answer and returns structured feedback. */
 
   evaluateAnswer(
     request: EvaluationRequest,
-    metadata?: Metadata,
+    metadata: Metadata,
+    ...rest: any
   ): Promise<EvaluationResponse> | Observable<EvaluationResponse> | EvaluationResponse;
 
   /**
@@ -2742,17 +2825,18 @@ export interface AIServiceController {
    * flow control signals, and audio assembly results.
    */
 
-  streamAudio(request: Observable<AudioChunk>, metadata?: Metadata): Observable<AudioResult>;
+  streamAudio(request: Observable<AudioChunk>, metadata: Metadata, ...rest: any): Observable<AudioResult>;
 
   /** Server-streaming TTS: accepts text and streams back audio chunks. */
 
-  generateTts(request: TTSRequest, metadata?: Metadata): Observable<AudioChunk>;
+  generateTts(request: TTSRequest, metadata: Metadata, ...rest: any): Observable<AudioChunk>;
 
   /** Generates a comprehensive session summary after all questions are answered. */
 
   generateSessionSummary(
     request: SessionSummaryRequest,
-    metadata?: Metadata,
+    metadata: Metadata,
+    ...rest: any
   ): Promise<SessionSummaryResponse> | Observable<SessionSummaryResponse> | SessionSummaryResponse;
 
   /**
@@ -2762,7 +2846,8 @@ export interface AIServiceController {
 
   routeNextTurn(
     request: RouteNextTurnRequest,
-    metadata?: Metadata,
+    metadata: Metadata,
+    ...rest: any
   ): Promise<RouteNextTurnResponse> | Observable<RouteNextTurnResponse> | RouteNextTurnResponse;
 
   /**
@@ -2772,7 +2857,8 @@ export interface AIServiceController {
 
   evaluateSession(
     request: SessionEvaluationRequest,
-    metadata?: Metadata,
+    metadata: Metadata,
+    ...rest: any
   ): Promise<SessionEvaluationResponse> | Observable<SessionEvaluationResponse> | SessionEvaluationResponse;
 }
 
