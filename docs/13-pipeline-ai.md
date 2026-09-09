@@ -963,3 +963,174 @@ tính năng bật/tắt nhất quán xuyên hệ thống.
 | Canary | `CONTEXT_BUDGET_ENABLED` | bật (tắt khi `0`/`false`/`off`/`no`) |
 | Canary | `CONTEXT_BUDGET_CANARY_PERCENT` | `100` |
 | Tracing | `OTEL_EXPORTER_OTLP_ENDPOINT` | rỗng trong compose (tắt xuất trace) |
+
+
+---
+
+## 13.10. Thay đổi kiến trúc — Sửa lỗi khựng TTS / trễ STT (2026-Q3)
+
+### Bối cảnh vấn đề
+
+Người dùng phản ánh ba triệu chứng rõ ràng:
+
+1. **TTS bị khựng / ngắt quãng** — giọng VieNeu phát không mượt dù băng thông đủ.
+2. **STT trễ cao** — bản chép lời tạm xuất hiện chậm, luồng phỏng vấn không đạt
+   cảm giác thời gian thực.
+3. **Câu kết thúc buổi phỏng vấn bị cắt ngắn** — "Cảm ơn bạn..." chưa nói xong đã
+   chuyển trạng thái kết thúc.
+
+Điều tra xác nhận **5 nguyên nhân gốc rễ**:
+
+| # | Tầng | Nguyên nhân |
+|---|------|-------------|
+| 1 | `vieneu_tts.py` | **Chuẩn hoá đỉnh theo từng gói**: mỗi mini-WAV bị peak-normalize độc lập → gain khác nhau giữa hai gói liền kề → trình duyệt render thành bậc biên độ = tiếng "khựng" nghe thấy rõ dù không có click/pop. |
+| 2 | `vieneu_tts.py` | **Tổng hợp âm thanh chặn trên luồng gRPC**: `synthesize_stream` yield trực tiếp từ vòng lặp ONNX → mỗi lần ghi socket chặn inference → RTF hiệu dụng > 1.0 → buffer phía client cạn. |
+| 3 | `use-tts-player.ts` | **Jitter buffer tĩnh + re-anchor 30 ms**: khi underrun xảy ra, code lên lịch gói tiếp theo tại `now + 30ms` thay vì đợi đủ buffer — tạo ra chuỗi underrun liên tiếp (tiếng "khựng dây chuyền"). |
+| 4 | `session-concluding.coordinator.ts` | **Timer fallback bắt đầu từ lúc gọi `begin()`**: trong khi âm thanh chưa được gửi tới trình duyệt → timer hết trước khi trình duyệt phát xong câu kết → `session:terminated` cắt ngang giọng nói. |
+| 5 | `config.py` / `docker-compose.yml` | **Lệch cấu hình STT**: `from_env()` dùng `cfg.getfloat()` (đọc DB) thay vì `_env_float()` cho `partial_interval_seconds`, gán default `2.0` thay vì `0.9`; docker-compose đặt `STT_PARTIAL_INTERVAL:-2` và `STT_CPU_PARTIAL_INTERVAL:-0` → bản chép lời tạm chậm gấp đôi. |
+
+---
+
+### Bản sửa: `ai-service/src/vieneu_tts.py`
+
+**`_UtteranceGain` — gain đóng băng theo phát ngôn**
+
+```python
+class _UtteranceGain:
+    """Đo gain từ gói đầu tiên, dùng cùng gain cho mọi gói tiếp theo.
+    Loại bỏ bậc biên độ giữa các mini-WAV liền kề."""
+```
+
+- Lớp mới thay thế `normalize_peak()` trong vòng lặp streaming.
+- Gain được đo từ gói đầu tiên và đóng băng (`_gain: float | None`).
+- Hàm `float32_to_wav_pcm16` nhận tham số `gain: float | None`; khi có `gain`,
+  áp hệ số hằng thay vì chuẩn hoá trên từng gói.
+- Khoảng hợp lệ: `MIN_UTTERANCE_GAIN=1.0` ÷ `MAX_UTTERANCE_GAIN=4.0`.
+
+**`find_zero_crossing_cut` — vector hoá**
+
+Thay vòng `for i in range(lo, hi)` bằng phép toán NumPy trên mảng — tốc độ tăng ~10×
+trên cửa sổ 2400 mẫu (50 ms @ 48 kHz).
+
+**`_pump_packs` — tách synthesis ra luồng worker**
+
+```
+Luồng gRPC (consumer)          |  Luồng vieneu-synth (producer)
+-------------------------------|-------------------------------
+yield pack ← queue.get()       |  _infer_lock
+                               |  _stream_sentence_wavs(...)
+                               |  queue.put(wav)
+```
+
+- `synthesize_stream` không còn yield trực tiếp từ ONNX; thay vào đó khởi động
+  một `threading.Thread(target=produce, daemon=True)` và yield từ `Queue(maxsize=64)`.
+- Khi consumer biến mất (barge-in / RPC bị huỷ): `stop.set()`, drain queue để
+  `_infer_lock` được giải phóng, join worker tối đa `5.0s`.
+- Thêm telemetry `rtf=` (real-time factor) vào log `sentence done`:
+  `rtf < 1.0` = tổng hợp nhanh hơn phát, `rtf ≥ 1.0` = nguy cơ stutter.
+
+---
+
+### Bản sửa: `frontend/hooks/use-tts-player.ts`
+
+**Adaptive jitter buffer thay thế prefetch cứng**
+
+| Hằng số | Giá trị | Ý nghĩa |
+|---------|---------|---------|
+| `BASE_PREBUFFER_SEC` | `0.9` | Target đầu tiên |
+| `PREBUFFER_GROWTH_SEC` | `0.7` | Tăng thêm mỗi lần underrun |
+| `MAX_PREBUFFER_SEC` | `3.5` | Trần |
+| `PRIME_WAIT_FACTOR` | `1.6` | Deadline = target × factor |
+| `MIN_PRIME_WAIT_MS` | `600` | Deadline tối thiểu |
+| `SCHEDULE_LEAD_SEC` | `0.005` | Lead nhỏ để `source.start()` luôn ở tương lai |
+| `END_GRACE_MS` | `350` | Chờ sau `onended` trước khi đặt idle |
+
+Luồng quyết định `schedulePcmBuffer`:
+- Trả `'scheduled'` khi lên lịch thành công.
+- Trả `'rebuffer'` khi `nextPlayTime ≤ now` (playback bắt kịp → underrun thật sự).
+- Trả `'failed'` khi `AudioContext` không tạo được.
+
+`pumpPending` xử lý `'rebuffer'`:
+1. Tăng `prebufferTargetRef` thêm `PREBUFFER_GROWTH_SEC`.
+2. Đặt lại `primedRef = false` và `nextPlayTimeRef = 0`.
+3. Đặt `primeDeadlineRef` mới (target × factor).
+4. **Giữ nguyên** các gói đang chờ — không mất âm thanh.
+
+Kết quả: khi server tổng hợp ở RTF ≈ 1.0, buffer tự điều chỉnh đến mức đủ thay vì
+tạo chuỗi tiếng khựng ngắn liên tiếp.
+
+---
+
+### Bản sửa: `api-gateway/src/realtime/session-concluding.coordinator.ts`
+
+**Tách timer lỗi khỏi timer phát lại thực tế**
+
+Trước khi sửa:
+```
+begin()  →  setTimeout(fallbackTtl)   ← tính từ lúc TÊN GỌI, trước khi byte âm thanh đi
+```
+
+Sau khi sửa:
+```
+begin()  →  setTimeout(errorTtl = estimateTtl + 5000)  ← chỉ để phòng TTS lỗi
+            ↓
+TtsPlaybackService.onEnd()
+            ↓
+armFallbackTimer(audioMs)  →  clearTimeout(errorTimer)
+                           →  setTimeout(audioMs + 4500ms)  ← từ khi byte cuối gửi đi
+            ↓
+tts:playback_finished (frontend)  →  finalize('handshake')  ← lý tưởng
+```
+
+`audioMs` tính từ bytes đã gửi (`totalAudioBytes / 96_000 * 1000`, ứng với 48 kHz PCM16
+mono = 96 000 B/s). Nếu stream kết thúc không byte nào (lỗi TTS): dùng ước tính
+word-count `words × 420ms`.
+
+---
+
+### Bản sửa: `ai-service/src/audio/transcription/config.py`
+
+**`from_env()` — loại bỏ `cfg.getfloat()` trôi lẫn**
+
+`from_env()` là loader dùng trong test và fallback trước khi DB sẵn sàng. Trước khi sửa,
+ba dòng gọi `cfg.getfloat()` (đọc từ DB cache) với default sai:
+
+```python
+# TRƯỚC — sai
+partial_interval_seconds = cfg.getfloat("stt.partial_interval_seconds", 2.0)  # nên là 0.9
+cpu_partial_interval_seconds = cfg.getfloat("stt.cpu_partial_interval_seconds", 0.0)  # nên là 1.0
+min_transcribe_seconds = cfg.getfloat("stt.min_transcribe_seconds", 1.0)  # nên là 0.8
+silence_rms = cfg.getfloat("stt.silence_rms", 500.0)  # không đồng nhất
+```
+
+Sau khi sửa: `from_env()` dùng thuần `_env_float()` cho mọi trường, nhất quán với
+`from_db()`.
+
+---
+
+### Bản sửa: `docker-compose.yml`
+
+Ba default sai được sửa trong khối `environment` của service `ai-service`:
+
+| Biến | Trước | Sau |
+|------|-------|-----|
+| `STT_PARTIAL_INTERVAL` | `:-2` | `:-0.9` |
+| `STT_CPU_PARTIAL_INTERVAL` | `:-0` | `:-1.0` |
+| `STT_MIN_TRANSCRIBE_SECONDS` | `:-1.0` | `:-0.8` |
+
+---
+
+### Bản sửa: `ai-service/src/audio/transcription/whisper_engine.py`
+
+**Partial đầu tiên xuất hiện sớm hơn**
+
+`_last_transcribe_time` khởi tạo bằng `-1e9` thay vì `0.0`.
+
+Trước khi sửa: điều kiện `now - _last_transcribe_time >= partial_interval` bị phụ thuộc
+vào thời gian uptime của tiến trình, khiến partial đầu tiên của stream mới bị trễ thêm
+đúng bằng `partial_interval` giây từ lúc process start (không phải từ lúc stream mở).
+
+Sau khi sửa: sentinel `-1e9` bảo đảm điều kiện thời gian luôn thoả mãn ngay từ đầu;
+chỉ còn điều kiện `bytes >= min_transcribe_bytes` là rào cản trước partial đầu tiên.
+
+Áp dụng ở: `__init__`, `create_stream_engine`, `_reset_stream_state`, `_restart_container_segment`.
