@@ -5,6 +5,7 @@ dist/
 
 # Python
 __pycache__/
+.pytest_cache/
 *.py[cod]
 *$py.class
 *.egg-info/
@@ -15,6 +16,8 @@ venv/
 
 # Go
 /workflow-service/vendor/
+/workflow-service/workflow-service.exe
+/workflow-service/workflow-service.exe~
 
 # IDE
 .idea/
