@@ -65,6 +65,11 @@ export function useFlowControl({
         case 'disconnected':
           setFlowState('WAIT');
           break;
+        case 'checking_microphone':
+          // Keep forwarding enabled: a resumed recorder must be able to repair
+          // the stream immediately instead of being trapped behind WAIT.
+          setFlowState('READY');
+          break;
       }
       setConnectionStatus(payload.status);
     },

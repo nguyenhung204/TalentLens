@@ -32,6 +32,7 @@ describe('Property 7: Question history ordered accumulation', () => {
           for (const q of questions) {
             useInterviewSessionStore.getState().addQuestion({
               questionId: q.questionId,
+              turnId: q.questionId,
               questionText: q.questionText,
               receivedAt: Date.now(),
             });
@@ -61,6 +62,7 @@ describe('Property 7: Question history ordered accumulation', () => {
           for (const q of questions) {
             useInterviewSessionStore.getState().addQuestion({
               questionId: q.questionId,
+              turnId: q.questionId,
               questionText: q.questionText,
               receivedAt: Date.now(),
             });
@@ -93,6 +95,7 @@ describe('Property 7: Question history ordered accumulation', () => {
           for (const q of questions) {
             useInterviewSessionStore.getState().addQuestion({
               questionId: q.questionId,
+              turnId: q.questionId,
               questionText: q.questionText,
               receivedAt: Date.now(),
             });
@@ -125,6 +128,7 @@ describe('Property 7: Question history ordered accumulation', () => {
           for (const q of questions) {
             useInterviewSessionStore.getState().addQuestion({
               questionId: q.questionId,
+              turnId: q.questionId,
               questionText: q.questionText,
               receivedAt: Date.now(),
             });
@@ -154,6 +158,7 @@ describe('Property 7: Question history ordered accumulation', () => {
           for (const q of questions) {
             useInterviewSessionStore.getState().addQuestion({
               questionId: q.questionId,
+              turnId: q.questionId,
               questionText: q.questionText,
               receivedAt: Date.now(),
             });

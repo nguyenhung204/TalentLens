@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { SpinnerGap } from '@phosphor-icons/react';
 import { I18nProvider } from '@/lib/i18n';
 import type { Locale } from '@/types/i18n';
-import { apiFetch } from '@/lib/api-client';
+import { getInterviewSessionCheckpoint } from '@/features/interviews/api';
 
 const CACHE_PREFIX = 'talentlens:interview-locale:';
 
@@ -53,11 +53,7 @@ function useSessionLocale(sessionId: string): { locale: Locale | null } {
     let cancelled = false;
     (async () => {
       try {
-        const res = await apiFetch(
-          `/interviews/sessions/${sessionId}/checkpoint`,
-        );
-        if (!res.ok) throw new Error('checkpoint unavailable');
-        const data = await res.json();
+        const data = await getInterviewSessionCheckpoint(sessionId);
         const resolved = normalizeLocale(data?.session?.language_preference);
         if (!cancelled) {
           cacheSessionLocale(sessionId, resolved);

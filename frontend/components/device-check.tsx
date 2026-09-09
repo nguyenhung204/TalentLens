@@ -9,6 +9,8 @@ import { useI18n } from '@/lib/i18n';
 
 export type DeviceStatus = 'idle' | 'testing' | 'ok' | 'denied';
 
+const WAVEFORM_METER_UPDATE_INTERVAL_MS = 100;
+
 /**
  * Live microphone test with an animated waveform so the candidate can
  * see their voice being picked up before the interview starts.
@@ -28,6 +30,7 @@ export function MicWaveform({
   const [level, setLevel] = useState(0);
   const [switching, setSwitching] = useState(false);
   const startGenRef = useRef(0);
+  const lastLevelUpdateAtRef = useRef(0);
 
   const {
     devices,
@@ -46,6 +49,7 @@ export function MicWaveform({
     rawStreamRef.current?.getTracks().forEach((track) => track.stop());
     rawStreamRef.current = null;
     setActive(false);
+    lastLevelUpdateAtRef.current = 0;
     setLevel(0);
   }, []);
 
@@ -95,7 +99,7 @@ export function MicWaveform({
         setActive(true);
         onResult('ok');
 
-        const draw = () => {
+        const draw = (timestamp: number) => {
           const canvas = canvasRef.current;
           const node = analyserRef.current;
           if (!canvas || !node) {
@@ -114,7 +118,13 @@ export function MicWaveform({
             const centered = (v - 128) / 128;
             sum += centered * centered;
           }
-          setLevel(Math.min(1, Math.sqrt(sum / data.length) * 4));
+          if (
+            timestamp - lastLevelUpdateAtRef.current >=
+            WAVEFORM_METER_UPDATE_INTERVAL_MS
+          ) {
+            lastLevelUpdateAtRef.current = timestamp;
+            setLevel(Math.min(1, Math.sqrt(sum / data.length) * 4));
+          }
 
           const accent = getComputedStyle(canvas).color || '#0d9488';
           ctx.strokeStyle = accent;

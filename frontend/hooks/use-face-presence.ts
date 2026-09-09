@@ -7,9 +7,10 @@
 
 import { useEffect, useRef } from 'react';
 import { showToast } from '@/components/toast-stack';
-import { apiFetch } from '@/lib/api-client';
+import { recordInterviewSignal } from '@/features/interviews/api';
 
 const SAMPLE_INTERVAL_MS = 250; // ~4 FPS
+const DETECTION_MAX_WIDTH = 320;
 const DEBOUNCE_MS = 2500;
 const FLUSH_SIGNALS_MS = 30_000;
 
@@ -82,7 +83,8 @@ export function useFacePresence({
     let flushId: ReturnType<typeof setInterval> | null = null;
     let video: HTMLVideoElement | null = null;
     let ready = false;
-    let processingBitmap = false;
+    let inFlightRequestId: number | null = null;
+    let nextRequestId = 0;
 
     const copy = TOAST_COPY[locale] ?? TOAST_COPY.en;
 
@@ -118,13 +120,11 @@ export function useFacePresence({
         ];
       for (const body of payloads) {
         try {
-          await apiFetch(`/media/sessions/${sessionId}/signals`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              question_index: questionIndexRef.current,
-              ...body,
-            }),
+          await recordInterviewSignal({
+            sessionId,
+            questionIndex: questionIndexRef.current,
+            signalType: body.signal_type,
+            value: body.value_json,
           });
         } catch {
           // Soft telemetry — never disrupt the interview.
@@ -183,6 +183,12 @@ export function useFacePresence({
       return;
     }
 
+    const releaseDetectionSlot = (requestId: number): boolean => {
+      if (inFlightRequestId !== requestId) return false;
+      inFlightRequestId = null;
+      return true;
+    };
+
     worker.onmessage = (event: MessageEvent) => {
       const msg = event.data;
       if (!msg || typeof msg !== 'object') return;
@@ -199,15 +205,25 @@ export function useFacePresence({
         return;
       }
       if (msg.type === 'ERROR') {
+        if (typeof msg.requestId === 'number') {
+          releaseDetectionSlot(msg.requestId);
+          return;
+        }
         ready = false;
         return;
       }
       if (msg.type === 'RESULT' && msg.payload) {
+        if (!releaseDetectionSlot(Number(msg.payload.requestId))) return;
         onResult(
           Number(msg.payload.numFaces ?? 0),
           Boolean(msg.payload.isGazeDeviated),
         );
       }
+    };
+
+    worker.onerror = () => {
+      ready = false;
+      inFlightRequestId = null;
     };
 
     worker.postMessage({ type: 'INIT' });
@@ -221,30 +237,45 @@ export function useFacePresence({
     intervalId = setInterval(() => {
       if (cancelled || !ready || !worker || !video) return;
       if (video.readyState < 2) return;
-      // Backpressure: skip frames while a previous bitmap is still in flight.
-      if (processingBitmap) return;
+      // Single-flight backpressure: never queue a second frame while MediaPipe
+      // is still handling the previous one in the worker.
+      if (inFlightRequestId !== null) return;
       try {
-        processingBitmap = true;
-        const bitmapPromise = createImageBitmap(video);
+        const sourceWidth = video.videoWidth;
+        const sourceHeight = video.videoHeight;
+        if (sourceWidth <= 0 || sourceHeight <= 0) return;
+        const scale = Math.min(1, DETECTION_MAX_WIDTH / sourceWidth);
+        const resizeWidth = Math.max(1, Math.round(sourceWidth * scale));
+        const resizeHeight = Math.max(1, Math.round(sourceHeight * scale));
+        const requestId = ++nextRequestId;
+        inFlightRequestId = requestId;
+        const bitmapPromise = createImageBitmap(video, {
+          resizeWidth,
+          resizeHeight,
+          resizeQuality: 'low',
+        });
         void bitmapPromise
           .then((bitmap) => {
             if (cancelled || !worker) {
               bitmap.close();
-              processingBitmap = false;
+              releaseDetectionSlot(requestId);
               return;
             }
             worker.postMessage(
-              { type: 'DETECT', frame: bitmap, timestamp: Date.now() },
+              {
+                type: 'DETECT',
+                requestId,
+                frame: bitmap,
+                timestamp: Date.now(),
+              },
               [bitmap],
             );
-            // Release latch after transfer; worker owns the bitmap.
-            processingBitmap = false;
           })
           .catch(() => {
-            processingBitmap = false;
+            releaseDetectionSlot(requestId);
           });
       } catch {
-        processingBitmap = false;
+        inFlightRequestId = null;
       }
     }, SAMPLE_INTERVAL_MS);
 
@@ -254,6 +285,7 @@ export function useFacePresence({
 
     return () => {
       cancelled = true;
+      inFlightRequestId = null;
       if (intervalId) clearInterval(intervalId);
       if (flushId) clearInterval(flushId);
       void flushSignals();

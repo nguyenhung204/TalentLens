@@ -1,5 +1,6 @@
 export interface SessionQuestion {
   questionId: string;
+  turnId: string;
   questionText: string;
   receivedAt: number; // timestamp
   topic?: string;

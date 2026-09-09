@@ -1,0 +1,389 @@
+'use client';
+
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  type MutableRefObject,
+} from 'react';
+import type { PcmAudioChunk } from '@/lib/audio/tts-chunk';
+import { computeGaplessStart } from '@/lib/tts-gapless-schedule';
+
+const MAX_TTS_MS = 90_000;
+const SUSPEND_WATCHDOG_MS = 2_500;
+const BASE_PREBUFFER_SEC = 0.9;
+const PREBUFFER_GROWTH_SEC = 0.7;
+const MAX_PREBUFFER_SEC = 3.5;
+const PRIME_WAIT_FACTOR = 1.6;
+const MIN_PRIME_WAIT_MS = 600;
+const TTS_GAIN = 1.35;
+const SCHEDULE_LEAD_SEC = 0.005;
+const END_GRACE_MS = 350;
+
+type AudioContextCtor = typeof AudioContext;
+type ScheduleResult = 'scheduled' | 'rebuffer' | 'failed';
+
+interface UseWebAudioTtsOptions {
+  generationRef: MutableRefObject<number>;
+  playingRef: MutableRefObject<boolean>;
+  explicitStreamLifecycleRef: MutableRefObject<boolean>;
+  streamOpenRef: MutableRefObject<boolean>;
+  onFirstAudible: (delayMs: number) => void;
+  onPlayingChange: (playing: boolean) => void;
+}
+
+function getAudioContextCtor(): AudioContextCtor | null {
+  if (typeof window === 'undefined') return null;
+  const browserWindow = window as Window & {
+    AudioContext?: AudioContextCtor;
+    webkitAudioContext?: AudioContextCtor;
+  };
+  return browserWindow.AudioContext ?? browserWindow.webkitAudioContext ?? null;
+}
+
+/**
+ * Schedules PCM WAV packets through Web Audio with an adaptive jitter buffer.
+ * It deliberately owns browser-specific state; the public player only chooses
+ * this engine or the native HTMLAudio fallback.
+ */
+export function useWebAudioTts({
+  generationRef,
+  playingRef,
+  explicitStreamLifecycleRef,
+  streamOpenRef,
+  onFirstAudible,
+  onPlayingChange,
+}: UseWebAudioTtsOptions) {
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const gainNodeRef = useRef<GainNode | null>(null);
+  const nextPlayTimeRef = useRef(0);
+  const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const pendingPcmRef = useRef<PcmAudioChunk[]>([]);
+  const primedRef = useRef(false);
+  const prebufferTargetRef = useRef(BASE_PREBUFFER_SEC);
+  const primeDeadlineRef = useRef(0);
+  const primeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const endWatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suspendWatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const maxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearMaxTimer = useCallback(() => {
+    if (maxTimerRef.current) {
+      clearTimeout(maxTimerRef.current);
+      maxTimerRef.current = null;
+    }
+  }, []);
+
+  const clearEndWatch = useCallback(() => {
+    if (endWatchTimerRef.current) {
+      clearTimeout(endWatchTimerRef.current);
+      endWatchTimerRef.current = null;
+    }
+  }, []);
+
+  const clearSuspendWatch = useCallback(() => {
+    if (suspendWatchTimerRef.current) {
+      clearTimeout(suspendWatchTimerRef.current);
+      suspendWatchTimerRef.current = null;
+    }
+  }, []);
+
+  const clearPrimeTimer = useCallback(() => {
+    if (primeTimerRef.current) {
+      clearTimeout(primeTimerRef.current);
+      primeTimerRef.current = null;
+    }
+  }, []);
+
+  const setPlaying = useCallback(
+    (playing: boolean) => {
+      playingRef.current = playing;
+      onPlayingChange(playing);
+    },
+    [onPlayingChange, playingRef],
+  );
+
+  const stop = useCallback(() => {
+    clearMaxTimer();
+    clearEndWatch();
+    clearSuspendWatch();
+    clearPrimeTimer();
+    for (const source of activeSourcesRef.current) {
+      try {
+        source.onended = null;
+        source.stop();
+      } catch {
+        // A source may already have completed.
+      }
+    }
+    activeSourcesRef.current = [];
+    nextPlayTimeRef.current = 0;
+    pendingPcmRef.current = [];
+    primedRef.current = false;
+    prebufferTargetRef.current = BASE_PREBUFFER_SEC;
+    primeDeadlineRef.current = 0;
+    explicitStreamLifecycleRef.current = false;
+    streamOpenRef.current = false;
+  }, [
+    clearEndWatch,
+    clearMaxTimer,
+    clearPrimeTimer,
+    clearSuspendWatch,
+    explicitStreamLifecycleRef,
+    streamOpenRef,
+  ]);
+
+  const ensureAudioContext = useCallback((): AudioContext | null => {
+    const AudioContextConstructor = getAudioContextCtor();
+    if (!AudioContextConstructor) return null;
+
+    if (!audioContextRef.current) {
+      try {
+        const context = new AudioContextConstructor();
+        const gain = context.createGain();
+        gain.gain.value = TTS_GAIN;
+        gain.connect(context.destination);
+        audioContextRef.current = context;
+        gainNodeRef.current = gain;
+      } catch {
+        return null;
+      }
+    }
+    return audioContextRef.current;
+  }, []);
+
+  const armMaxTimer = useCallback(
+    (generation: number) => {
+      clearMaxTimer();
+      maxTimerRef.current = setTimeout(() => {
+        maxTimerRef.current = null;
+        if (generation !== generationRef.current) return;
+        console.warn('[TTS Web Audio] MAX_TTS_MS reached — forcing idle');
+        generationRef.current += 1;
+        stop();
+        setPlaying(false);
+      }, MAX_TTS_MS);
+    },
+    [clearMaxTimer, generationRef, setPlaying, stop],
+  );
+
+  const armSuspendWatch = useCallback(
+    (generation: number) => {
+      clearSuspendWatch();
+      const context = audioContextRef.current;
+      if (!context) return;
+      suspendWatchTimerRef.current = setTimeout(() => {
+        suspendWatchTimerRef.current = null;
+        if (generation !== generationRef.current || !playingRef.current) return;
+        if (context.state !== 'suspended') return;
+        console.warn('[TTS Web Audio] AudioContext suspended too long — forcing idle');
+        generationRef.current += 1;
+        stop();
+        setPlaying(false);
+      }, SUSPEND_WATCHDOG_MS);
+    },
+    [clearSuspendWatch, generationRef, playingRef, setPlaying, stop],
+  );
+
+  const schedulePcmBuffer = useCallback(
+    (generation: number, packet: PcmAudioChunk): ScheduleResult => {
+      const context = ensureAudioContext();
+      if (!context) return 'failed';
+
+      void context.resume().catch(() => undefined);
+      const now = context.currentTime;
+      if (nextPlayTimeRef.current > 0 && nextPlayTimeRef.current <= now) {
+        return 'rebuffer';
+      }
+
+      const buffer = context.createBuffer(1, packet.pcm.length, packet.sampleRate);
+      buffer.copyToChannel(new Float32Array(packet.pcm), 0);
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(gainNodeRef.current ?? context.destination);
+
+      const startAt =
+        nextPlayTimeRef.current > now
+          ? computeGaplessStart(now, nextPlayTimeRef.current)
+          : now + SCHEDULE_LEAD_SEC;
+      source.start(startAt);
+      nextPlayTimeRef.current = startAt + buffer.duration;
+      activeSourcesRef.current.push(source);
+      onFirstAudible(Math.max(0, (startAt - now) * 1000));
+
+      source.onended = () => {
+        activeSourcesRef.current = activeSourcesRef.current.filter(
+          (activeSource) => activeSource !== source,
+        );
+        if (generation !== generationRef.current) return;
+        if (activeSourcesRef.current.length > 0 || pendingPcmRef.current.length > 0) return;
+        if (explicitStreamLifecycleRef.current && streamOpenRef.current) return;
+
+        clearEndWatch();
+        endWatchTimerRef.current = setTimeout(() => {
+          endWatchTimerRef.current = null;
+          if (generation !== generationRef.current) return;
+          if (activeSourcesRef.current.length > 0 || pendingPcmRef.current.length > 0) return;
+          clearMaxTimer();
+          clearSuspendWatch();
+          setPlaying(false);
+        }, END_GRACE_MS);
+      };
+
+      setPlaying(true);
+      armMaxTimer(generation);
+      armSuspendWatch(generation);
+      return 'scheduled';
+    },
+    [
+      armMaxTimer,
+      armSuspendWatch,
+      clearEndWatch,
+      clearMaxTimer,
+      clearSuspendWatch,
+      ensureAudioContext,
+      explicitStreamLifecycleRef,
+      generationRef,
+      onFirstAudible,
+      setPlaying,
+      streamOpenRef,
+    ],
+  );
+
+  const pumpPending = useCallback(
+    (generation: number): boolean => {
+      if (generation !== generationRef.current) return true;
+      const pending = pendingPcmRef.current;
+      if (pending.length === 0) return true;
+
+      if (!primedRef.current) {
+        const bufferedSeconds = pending.reduce(
+          (total, packet) => total + packet.pcm.length / packet.sampleRate,
+          0,
+        );
+        if (
+          bufferedSeconds < prebufferTargetRef.current &&
+          streamOpenRef.current &&
+          Date.now() < primeDeadlineRef.current
+        ) {
+          // New packets and stream end pump immediately; the deadline timer
+          // flushes a sparse stream so it can never wait silently forever.
+          return true;
+        }
+        primedRef.current = true;
+        clearPrimeTimer();
+      }
+
+      while (pendingPcmRef.current.length > 0) {
+        const packet = pendingPcmRef.current[0]!;
+        const result = schedulePcmBuffer(generation, packet);
+        if (result === 'failed') return false;
+        if (result === 'rebuffer') {
+          prebufferTargetRef.current = Math.min(
+            MAX_PREBUFFER_SEC,
+            prebufferTargetRef.current + PREBUFFER_GROWTH_SEC,
+          );
+          console.warn(
+            `[TTS Web Audio] Underrun — rebuffering to ${prebufferTargetRef.current.toFixed(2)}s`,
+          );
+          primedRef.current = false;
+          nextPlayTimeRef.current = 0;
+          primeDeadlineRef.current =
+            Date.now() +
+            Math.max(
+              MIN_PRIME_WAIT_MS,
+              prebufferTargetRef.current * PRIME_WAIT_FACTOR * 1000,
+            );
+          clearPrimeTimer();
+          primeTimerRef.current = setTimeout(() => {
+            primeTimerRef.current = null;
+            void pumpPending(generation);
+          }, Math.max(0, primeDeadlineRef.current - Date.now()));
+          return true;
+        }
+        pendingPcmRef.current.shift();
+      }
+      return true;
+    },
+    [clearPrimeTimer, generationRef, schedulePcmBuffer, streamOpenRef],
+  );
+
+  const enqueue = useCallback(
+    (packet: PcmAudioChunk, generation: number): boolean => {
+      pendingPcmRef.current.push(packet);
+      if (primeDeadlineRef.current === 0) {
+        primeDeadlineRef.current =
+          Date.now() +
+          Math.max(
+            MIN_PRIME_WAIT_MS,
+            prebufferTargetRef.current * PRIME_WAIT_FACTOR * 1000,
+          );
+      }
+      if (!primeTimerRef.current) {
+        const waitMs = Math.max(0, primeDeadlineRef.current - Date.now());
+        primeTimerRef.current = setTimeout(() => {
+          primeTimerRef.current = null;
+          void pumpPending(generation);
+        }, waitMs);
+      }
+      return pumpPending(generation);
+    },
+    [pumpPending],
+  );
+
+  const markStreamEnded = useCallback(() => {
+    if (!explicitStreamLifecycleRef.current) return;
+    streamOpenRef.current = false;
+    const generation = generationRef.current;
+    if (pendingPcmRef.current.length > 0) {
+      void pumpPending(generation);
+      return;
+    }
+    if (activeSourcesRef.current.length === 0) {
+      stop();
+      setPlaying(false);
+    }
+  }, [
+    explicitStreamLifecycleRef,
+    generationRef,
+    pumpPending,
+    setPlaying,
+    stop,
+    streamOpenRef,
+  ]);
+
+  const resume = useCallback(() => {
+    const context = audioContextRef.current;
+    if (context?.state === 'suspended') {
+      void context.resume().catch(() => undefined);
+    }
+  }, []);
+
+  const unlock = useCallback(() => {
+    const context = ensureAudioContext();
+    if (context) {
+      void context.resume().catch(() => undefined);
+    }
+  }, [ensureAudioContext]);
+
+  useEffect(() => {
+    return () => {
+      stop();
+      const context = audioContextRef.current;
+      audioContextRef.current = null;
+      gainNodeRef.current = null;
+      if (context) {
+        void context.close().catch(() => undefined);
+      }
+    };
+  }, [stop]);
+
+  return {
+    enqueue,
+    markStreamEnded,
+    stop,
+    resume,
+    unlock,
+    hasActiveSources: () => activeSourcesRef.current.length > 0,
+  };
+}

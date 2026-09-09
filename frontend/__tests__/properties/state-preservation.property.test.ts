@@ -17,6 +17,7 @@ describe('Property 12: State preservation on disconnection', () => {
 
   const questionArb = fc.record({
     questionId: fc.uuid(),
+    turnId: fc.uuid(),
     questionText: fc.string({ minLength: 1 }),
     receivedAt: fc.nat(),
   });

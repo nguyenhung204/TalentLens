@@ -8,15 +8,21 @@ import { FilesetResolver, FaceLandmarker } from '@mediapipe/tasks-vision';
 
 type WorkerInMessage =
   | { type: 'INIT'; wasmBase?: string; modelPath?: string }
-  | { type: 'DETECT'; frame: ImageBitmap; timestamp?: number };
+  | {
+      type: 'DETECT';
+      requestId: number;
+      frame: ImageBitmap;
+      timestamp?: number;
+    };
 
 type WorkerOutMessage =
   | { type: 'READY' }
-  | { type: 'ERROR'; error: string }
+  | { type: 'ERROR'; error: string; requestId?: number }
   | { type: 'DISABLED_AIR_GAPPED'; error: string }
   | {
       type: 'RESULT';
       payload: {
+        requestId: number;
         numFaces: number;
         isGazeDeviated: boolean;
         timestamp: number;
@@ -120,6 +126,7 @@ self.onmessage = async (event: MessageEvent<WorkerInMessage>) => {
       const out: WorkerOutMessage = {
         type: 'RESULT',
         payload: {
+          requestId: data.requestId,
           numFaces,
           isGazeDeviated,
           timestamp: data.timestamp ?? Date.now(),
@@ -130,6 +137,7 @@ self.onmessage = async (event: MessageEvent<WorkerInMessage>) => {
       const err: WorkerOutMessage = {
         type: 'ERROR',
         error: error instanceof Error ? error.message : String(error),
+        requestId: data.requestId,
       };
       self.postMessage(err);
     } finally {

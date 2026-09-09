@@ -25,6 +25,9 @@ export function shouldForwardChunk(
   return flowState === 'READY';
 }
 
+/** Keep the meter responsive without scheduling a React render on every RAF. */
+const METER_UPDATE_INTERVAL_MS = 100;
+
 interface UseAudioRecorderOptions {
   onChunk: (chunk: Blob) => void;
   /** Fired when the active mic disappears and a fallback is applied. */
@@ -87,6 +90,7 @@ export function useAudioRecorder({
   const onDeviceLostRef = useRef(onDeviceLost);
   const mimeTypeRef = useRef('audio/webm;codecs=opus');
   const selectedDeviceIdRef = useRef(selectedDeviceId);
+  const lastMeterUpdateAtRef = useRef(0);
   const sendingPausedRef = useRef(false);
   const swapLockRef = useRef(false);
 
@@ -116,17 +120,21 @@ export function useAudioRecorder({
       cancelAnimationFrame(animationFrameRef.current);
       animationFrameRef.current = null;
     }
+    lastMeterUpdateAtRef.current = 0;
     setAudioLevel(0);
     setIsClipping(false);
   }, []);
 
   const startLevelLoop = useCallback(() => {
     stopLevelLoop();
-    const tick = () => {
+    const tick = (timestamp: number) => {
       const gate = gateRef.current;
       if (!gate) return;
-      setAudioLevel(gate.getLevel());
-      setIsClipping(gate.getClipping());
+      if (timestamp - lastMeterUpdateAtRef.current >= METER_UPDATE_INTERVAL_MS) {
+        lastMeterUpdateAtRef.current = timestamp;
+        setAudioLevel(gate.getLevel());
+        setIsClipping(gate.getClipping());
+      }
       animationFrameRef.current = requestAnimationFrame(tick);
     };
     animationFrameRef.current = requestAnimationFrame(tick);

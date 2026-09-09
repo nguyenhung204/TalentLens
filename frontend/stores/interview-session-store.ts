@@ -3,7 +3,7 @@ import type { SessionQuestion, SessionEvaluation, TranscriptEntry } from '@/type
 
 export interface InterviewSessionStore {
   // Connection
-  connectionStatus: 'idle' | 'connecting' | 'connected' | 'buffering' | 'disconnected' | 'reconnecting';
+  connectionStatus: 'idle' | 'connecting' | 'connected' | 'buffering' | 'checking_microphone' | 'disconnected' | 'reconnecting';
 
   // Session
   sessionId: string | null;

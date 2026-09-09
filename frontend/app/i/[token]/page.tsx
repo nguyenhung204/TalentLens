@@ -17,31 +17,12 @@ import {
   cacheSessionLocale,
   normalizeLocale,
 } from '@/components/interview-locale-provider';
-
-interface InviteInfo {
-  status: string;
-  campaign_title: string;
-  organization_name?: string;
-  screen_recording?: boolean;
-  candidate_email_hint: string;
-  expires_at: string;
-  /** HR-selected interview language from the campaign. */
-  language?: string;
-}
-
-/**
- * The session-scoped JWT is delivered as an httpOnly cookie, so it is
- * deliberately absent from this payload.
- */
-interface ClaimResult {
-  session_id: string;
-  resume: boolean;
-  language?: string;
-}
-
-type Step = 'verify' | 'login' | 'claim' | 'consent' | 'device' | 'ready';
-
-const FLOW_STEPS: Step[] = ['claim', 'consent', 'device', 'ready'];
+import {
+  INVITE_FLOW_STEPS,
+  type ClaimResult,
+  type InviteInfo,
+  type InviteStep,
+} from '@/features/invites/types';
 
 /**
  * Boots the invite page, then pins the prep + interview flow to the HR
@@ -54,7 +35,7 @@ export default function InviteLandingPage() {
   const [boot, setBoot] = useState<{
     locale: Locale;
     invite: InviteInfo;
-    step: Step;
+    step: InviteStep;
     error: string | null;
   } | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
@@ -73,7 +54,7 @@ export default function InviteLandingPage() {
         const signedIn = (await fetchSession()) !== null;
         if (cancelled) return;
         const interviewLocale = normalizeLocale(info.language);
-        let nextStep: Step = signedIn ? 'claim' : 'login';
+        let nextStep: InviteStep = signedIn ? 'claim' : 'login';
         let nextError: string | null = null;
         if (info.status === 'EXPIRED' || info.status === 'REVOKED') {
           nextError = translate(interviewLocale, 'invite.expired');
@@ -154,13 +135,13 @@ function InvitePrepFlow({
   token: string;
   interviewLocale: Locale;
   initialInvite: InviteInfo;
-  initialStep: Step;
+  initialStep: InviteStep;
   initialError: string | null;
 }) {
   const router = useRouter();
   const { t } = useI18n();
 
-  const [step, setStep] = useState<Step>(initialStep);
+  const [step, setStep] = useState<InviteStep>(initialStep);
   const [invite] = useState<InviteInfo>(initialInvite);
   const [claim, setClaim] = useState<ClaimResult | null>(null);
   const [error, setError] = useState<string | null>(initialError);
@@ -284,8 +265,8 @@ function InvitePrepFlow({
     router.push(`/interview/${claim?.session_id}`);
   }
 
-  const activeIndex = FLOW_STEPS.indexOf(step);
-  const stepMeta: { key: Step; label: string; hint: string }[] = [
+  const activeIndex = INVITE_FLOW_STEPS.indexOf(step);
+  const stepMeta: { key: InviteStep; label: string; hint: string }[] = [
     { key: 'claim', label: t('invite.landing'), hint: t('invite.stepInviteHint') },
     { key: 'consent', label: t('invite.consent'), hint: t('invite.stepConsentHint') },
     { key: 'device', label: t('invite.deviceCheck'), hint: t('invite.stepDeviceHint') },

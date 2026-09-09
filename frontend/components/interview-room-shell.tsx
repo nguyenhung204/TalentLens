@@ -7,7 +7,11 @@ import { useInterviewMedia } from '@/hooks/use-interview-media';
 import { useProctorGuard, enterFullscreen } from '@/hooks/use-proctor-guard';
 import { useFacePresence } from '@/hooks/use-face-presence';
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
-import { apiFetch } from '@/lib/api-client';
+import {
+  endInterviewSession,
+  resumeInterviewSession,
+  startInterviewSession,
+} from '@/features/interviews/api';
 import { useI18n } from '@/lib/i18n';
 import { deriveTurnPhase, orbStateForPhase } from '@/lib/interview/turn-state-machine';
 import { AiOrb } from './ai-orb';
@@ -50,8 +54,10 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const [readyEnabled, setReadyEnabled] = useState(false);
   const [readySent, setReadySent] = useState(false);
   const [endingBusy, setEndingBusy] = useState(false);
+  const [mediaFinalizeRetry, setMediaFinalizeRetry] = useState(0);
   const gateStartedRef = useRef(false);
   const joinedSentRef = useRef(false);
+  const mediaFinalizingRef = useRef(false);
 
   const lastFinal =
     transcriptHistory.length > 0
@@ -273,17 +279,12 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     unlockAudio();
     setRoomGate('starting');
     try {
-      const startRes = await apiFetch(`/interviews/sessions/${sessionId}/start`, {
-        method: 'POST',
-      });
-      if (!startRes.ok) {
-        const body = (await startRes.json().catch(() => null)) as {
-          message?: string;
-        } | null;
-        const msg = body?.message ?? '';
+      const startResult = await startInterviewSession(sessionId);
+      if (!startResult.ok) {
+        const msg = startResult.message ?? '';
         // Infra still down — show retry overlay (do not treat as completed).
         if (
-          startRes.status === 503 ||
+          startResult.status === 503 ||
           /unavailable|temporarily/i.test(msg)
         ) {
           setRoomGate('system_failed');
@@ -292,7 +293,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
           return;
         }
         if (
-          startRes.status === 400 &&
+          startResult.status === 400 &&
           /forfeited|completed/i.test(msg)
         ) {
           showToast(msg, 'error');
@@ -386,11 +387,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const handleResume = useCallback(async () => {
     setResumeBusy(true);
     try {
-      const res = await apiFetch(`/interviews/sessions/${sessionId}/resume`, {
-        method: 'POST',
-      });
-      if (!res.ok) throw new Error('Resume failed');
-      const checkpoint = await res.json();
+      const checkpoint = await resumeInterviewSession(sessionId);
       setAttemptsRemaining(checkpoint.attempts_remaining);
       resetGuard();
       gateStartedRef.current = false;
@@ -440,7 +437,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     if (!confirmed) return;
     setEndingBusy(true);
     try {
-      await apiFetch(`/interviews/sessions/${sessionId}/end`, { method: 'POST' });
+      await endInterviewSession(sessionId);
       showToast(t('toast.leavingInterview'), 'info');
     } catch {
       showToast(t('toast.couldNotLeave'), 'error');
@@ -449,16 +446,43 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   }, [sessionId, t]);
 
   useEffect(() => {
-    if (phase === 'completed' && roomGate === 'active') {
-      void (async () => {
+    if (
+      phase !== 'completed' ||
+      roomGate !== 'active' ||
+      mediaFinalizingRef.current
+    ) {
+      return;
+    }
+    mediaFinalizingRef.current = true;
+
+    void (async () => {
+      try {
         await stopMedia();
         await stopMic();
         await finalizeManifest();
         setRoomGate('completed');
         router.push(`/interview/${sessionId}/complete`);
-      })();
-    }
-  }, [phase, roomGate, stopMedia, stopMic, finalizeManifest, router, sessionId]);
+      } catch {
+        // Keep the room open and retry the original media blobs. Navigating
+        // away here used to turn a short network outage into a lost recording.
+        showToast(t('toast.mediaSyncRetry'), 'warning', 5000);
+        window.setTimeout(() => {
+          mediaFinalizingRef.current = false;
+          setMediaFinalizeRetry((value) => value + 1);
+        }, 3000);
+      }
+    })();
+  }, [
+    phase,
+    roomGate,
+    stopMedia,
+    stopMic,
+    finalizeManifest,
+    router,
+    sessionId,
+    t,
+    mediaFinalizeRetry,
+  ]);
 
   useEffect(() => {
     if (phase === 'failed') {

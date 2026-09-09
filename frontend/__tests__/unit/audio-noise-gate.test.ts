@@ -74,14 +74,14 @@ describe('clip detection', () => {
     expect(computeClipFraction(data)).toBeGreaterThanOrEqual(CLIP_FRAME_FRACTION);
   });
 
-  it('counts only samples within the rail margin', () => {
+  it('counts only samples pinned to the rails by default', () => {
     const data = new Uint8Array(100).fill(128);
-    // 3 samples pinned high, 1 pinned low → 4% clipped.
+    // Only the 0 and 255 rails count; near-rail samples remain valid audio.
     data[0] = 255;
     data[1] = 254; // within default margin (2)
     data[2] = 253; // 255 - 253 = 2, still within margin
     data[3] = 0;
-    expect(computeClipFraction(data)).toBeCloseTo(0.04, 5);
+    expect(computeClipFraction(data)).toBeCloseTo(0.02, 5);
   });
 
   it('does not flag a loud-but-unclipped (hot) frame as clipping', () => {

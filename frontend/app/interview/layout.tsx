@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { fetchSession } from '@/lib/api-client';
+import { useAuthStore } from '@/stores/auth-store';
 
 interface CompatibilityResult {
   webAudio: boolean;
@@ -35,6 +35,7 @@ function getMissingCapabilities(result: CompatibilityResult): string[] {
 export default function InterviewLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [authChecked, setAuthChecked] = useState(false);
+  const restoreSession = useAuthStore((s) => s.restoreSession);
 
   const { status, missingApis } = (() => {
     if (typeof window === 'undefined') {
@@ -51,9 +52,10 @@ export default function InterviewLayout({ children }: { children: React.ReactNod
   useEffect(() => {
     let active = true;
     // The session cookie is httpOnly, so the API is the only source of truth.
-    fetchSession().then((user) => {
+    // restoreSession is shared with every guard, preventing parallel probes.
+    restoreSession().then((hasSession) => {
       if (!active) return;
-      if (!user) {
+      if (!hasSession) {
         router.replace('/login');
         return;
       }
@@ -62,7 +64,7 @@ export default function InterviewLayout({ children }: { children: React.ReactNod
     return () => {
       active = false;
     };
-  }, [router]);
+  }, [restoreSession, router]);
 
   if (!authChecked) {
     return (

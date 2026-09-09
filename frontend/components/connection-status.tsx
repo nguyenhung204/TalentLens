@@ -3,7 +3,7 @@
 import { useI18n } from '@/lib/i18n';
 
 interface ConnectionStatusProps {
-  status: 'idle' | 'connecting' | 'connected' | 'buffering' | 'disconnected' | 'reconnecting';
+  status: 'idle' | 'connecting' | 'connected' | 'buffering' | 'checking_microphone' | 'disconnected' | 'reconnecting';
 }
 
 const STATUS_META: Record<
@@ -12,6 +12,7 @@ const STATUS_META: Record<
 > = {
   connected: { color: 'bg-success', labelKey: 'connection.connected', pulse: false },
   buffering: { color: 'bg-warning', labelKey: 'connection.buffering', pulse: true },
+  checking_microphone: { color: 'bg-warning', labelKey: 'connection.checkingMicrophone', pulse: true },
   disconnected: { color: 'bg-destructive', labelKey: 'connection.disconnected', pulse: false },
   reconnecting: { color: 'bg-warning', labelKey: 'connection.reconnecting', pulse: true },
   connecting: { color: 'bg-warning', labelKey: 'connection.connecting', pulse: true },
