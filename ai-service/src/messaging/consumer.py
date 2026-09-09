@@ -15,7 +15,6 @@ Event flow:
 
 from __future__ import annotations
 
-import json
 import logging
 import threading
 import time
@@ -31,7 +30,8 @@ from messaging.handlers import (
     handle_jd_match_requested,
     handle_job_description_created,
 )
-from tracing import extract_context_from_kafka_headers, start_span
+from infrastructure.observability import extract_context_from_kafka_headers, start_span
+from messaging.serialization import JsonValueDeserializer
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +130,7 @@ class AIKafkaConsumer:
             auto_offset_reset="earliest",
             # Manual commit after successful handling so failed infra retries redeliver.
             enable_auto_commit=False,
-            value_deserializer=lambda m: json.loads(m.decode("utf-8")),
+            value_deserializer=JsonValueDeserializer(),
             consumer_timeout_ms=1000,
         )
 

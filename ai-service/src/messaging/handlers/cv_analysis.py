@@ -21,7 +21,7 @@ def handle_cv_processed_for_analysis(
     Validates the payload and delegates to CVAnalysisService for
     the full analysis pipeline.
     """
-    from cv_analysis.service import CVAnalysisService
+    from cv_analysis.application import CVAnalysisService
 
     is_valid, error_msg = CVAnalysisService.validate_cv_processed_payload(payload)
     if not is_valid:
@@ -200,7 +200,7 @@ def _auto_match_campaign_jd(
     import os
 
     import psycopg2
-    from cv_analysis.service_v2 import CVAnalysisServiceV2
+    from cv_analysis.application import CVAnalysisServiceV2
 
     groq_client = getattr(cv_analysis_service, "_groq_client", None)
     if groq_client is None:
@@ -366,7 +366,7 @@ def handle_jd_match_requested(
 
         from dataclasses import asdict
 
-        from cv_analysis.service_v2 import CVAnalysisServiceV2
+        from cv_analysis.application import CVAnalysisServiceV2
 
         groq_client = cv_analysis_service._groq_client
         v2_service = CVAnalysisServiceV2(groq_client)

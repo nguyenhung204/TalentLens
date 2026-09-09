@@ -5,6 +5,23 @@ from __future__ import annotations
 import re
 import time
 
+from ..analyzers.models import SectionAnalysis, SkillsResult, SummaryResult, WeaknessItem
+from ..hr_briefing import build_hr_briefing
+from ..models import (
+    AnalysisResult,
+    CVCompletenessReport,
+    CompetencyProfile,
+    DomainProficiency,
+    EvidenceReference,
+    HrLayoutAssessment,
+    HrRiskFlag,
+    QuantifiableAchievementResult,
+    SkillAssessment,
+    SkillsAnalysisResult,
+)
+from ..preprocessing.models import PreprocessedCV
+from ..rule_based import RuleBasedAnalyzers
+
 
 _ENTRY_TO_SECTION_MAP = {
     "experience": "experience",
@@ -85,29 +102,6 @@ def _sanitize_hallucinated_metrics(text: str) -> str:
     text = re.sub(r'\s+\.', '.', text)
 
     return text
-
-
-from ..models import (
-    AnalysisResult,
-    CVCompletenessReport,
-    CompetencyProfile,
-    DomainProficiency,
-    EvidenceReference,
-    HrLayoutAssessment,
-    HrRiskFlag,
-    QuantifiableAchievementResult,
-    SkillAssessment,
-    SkillsAnalysisResult,
-)
-from ..hr_briefing import build_hr_briefing
-from ..rule_based import RuleBasedAnalyzers
-from ..analyzers.models import (
-    SectionAnalysis,
-    SkillsResult,
-    SummaryResult,
-    WeaknessItem,
-)
-from ..preprocessing.models import PreprocessedCV
 
 
 def assemble_final_result(

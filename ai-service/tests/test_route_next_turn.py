@@ -48,6 +48,32 @@ def test_route_next_turn_uses_tool_call() -> None:
     assert client.generate_json.call_count == 0
 
 
+def test_route_next_turn_labels_partial_context_as_unverified() -> None:
+    client = MagicMock()
+    client.generate_tool_call.return_value = {
+        "name": "clarify",
+        "arguments": {
+            "spoken_text": "I heard you mention React. Could you clarify your experience?",
+            "reason": "partial needs clarification",
+        },
+    }
+    service = LLMService(llm_client=client)
+
+    result = service.route_next_turn(
+        _request(
+            conversational_context="I worked with React for two years",
+            context_source="partial_fallback",
+            context_confidence=0.62,
+        )
+    )
+
+    assert result.action == "clarify"
+    prompt = client.generate_tool_call.call_args.kwargs["user_prompt"]
+    assert "Candidate answer (empty if silent): (silent)" in prompt
+    assert "Unverified conversational context: I worked with React for two years" in prompt
+    assert "Context provenance: partial_fallback; confidence: 0.62" in prompt
+
+
 def test_route_next_turn_redirect_tool() -> None:
     client = MagicMock()
     client.generate_tool_call.return_value = {

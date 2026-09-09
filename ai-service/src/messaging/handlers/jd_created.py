@@ -22,8 +22,6 @@ def handle_job_description_created(
     """Handle a job_description.created event."""
     jd_id = payload.get("jdId")
     text = payload.get("text")
-    user_id = payload.get("userId")
-
     if not all([jd_id, text]):
         logger.error(
             f"job_description.created event missing required fields: "

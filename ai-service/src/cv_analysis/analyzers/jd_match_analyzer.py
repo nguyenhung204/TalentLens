@@ -456,8 +456,6 @@ Return JSON:
         return "\n\n".join(parts)
 
     def _build_cv_summary(self, structured_data: dict[str, list[str]]) -> str:
-        import json
-
         payload = {
             "skills": list(structured_data.get("skills", []) or [])[:30],
             "experience": [str(e)[:250] for e in (structured_data.get("experience", []) or [])[:8]],

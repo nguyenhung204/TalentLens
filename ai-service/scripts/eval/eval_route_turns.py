@@ -85,7 +85,7 @@ def print_distribution(rows: list[dict[str, Any]]) -> None:
 def run_offline_leakage_gate(rows: list[dict[str, Any]]) -> int:
     """Deterministic: prove the meta composer never leaks answer content."""
     import generated_imports  # noqa: F401  # registers ai_service_pb2 before interview.*
-    from interview.routing import compose_meta_spoken, meta_spoken_leaks_concepts
+    from interview.turn_routing import compose_meta_spoken, meta_spoken_leaks_concepts
 
     meta_rows = [r for r in rows if r["expected_action"] == "meta"]
     leaks = 0
@@ -123,7 +123,7 @@ def run_offline_leakage_gate(rows: list[dict[str, Any]]) -> int:
 
 def _build_llm_client() -> Any:
     """Best-effort construction of the same LLM client the service uses."""
-    from interview.llm_service import LLMService  # noqa: F401
+    from interview.application import LLMService  # noqa: F401
 
     try:
         from interview.groq_client import build_default_llm_client  # type: ignore
@@ -137,8 +137,8 @@ def _build_llm_client() -> Any:
 def run_live_confusion(rows: list[dict[str, Any]]) -> int:
     import generated_imports  # noqa: F401  # must precede any interview/pb2 import
     import ai_service_pb2 as pb2
-    from interview.llm_service import LLMService
-    from interview.routing import meta_spoken_leaks_concepts
+    from interview.application import LLMService
+    from interview.turn_routing import meta_spoken_leaks_concepts
 
     client = _build_llm_client()
     service = LLMService(llm_client=client) if client is not None else LLMService()

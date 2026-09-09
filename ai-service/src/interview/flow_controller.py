@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import time
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2

@@ -288,7 +288,7 @@ def _looks_like_project_not_experience(entry: str) -> bool:
 
     # Strong experience indicators
     experience_signals = [
-        " at " in entry_lower and not "at http" in entry_lower,
+        " at " in entry_lower and "at http" not in entry_lower,
         "responsible for" in entry_lower,
         "reported to" in entry_lower,
         "managed a team" in entry_lower,
@@ -318,10 +318,7 @@ def _filter_phantom_experience(
     (e.g., "DevOps Engineer" title line, phone number) that the extraction layer
     mistakenly classified as experience.
     """
-    from .section_splitter import _parse_entry  # noqa: avoid circular, same package
-
-    # Build set of known contact strings to detect contamination
-    contact_text_lower = " ".join(contact_info).lower()
+    # Build patterns used to detect contact information contamination.
     _CONTACT_PATTERNS = re.compile(
         r'(\+?\d[\d\s\-.]{7,15})'   # phone numbers
         r'|([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})'  # emails
@@ -348,7 +345,7 @@ def _filter_phantom_experience(
 
         # Check 2: Substantial content (>80 chars) beyond the title line
         lines = raw.split('\n')
-        content_lines = [l.strip() for l in lines[1:] if l.strip()]  # skip title
+        content_lines = [line.strip() for line in lines[1:] if line.strip()]
         content_text = " ".join(content_lines)
 
         if len(content_text) < 80:

@@ -13,11 +13,9 @@ from __future__ import annotations
 import logging
 import os
 import signal
-import sys
 import threading
 from concurrent import futures
 
-import ai_service_pb2 as pb2
 import ai_service_pb2_grpc as pb2_grpc
 import grpc
 from grpc_health.v1 import health, health_pb2, health_pb2_grpc
@@ -27,7 +25,7 @@ import generated_imports  # noqa: F401
 from ai_servicer import AIServiceServicer
 from extraction.jd_analyzer import JDAnalyzerService
 from infrastructure.service_registry import ServiceRegistry
-from tracing import init_tracing
+from infrastructure.observability import init_tracing
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +37,12 @@ def create_registry() -> ServiceRegistry:
     """Create and configure the service registry with application settings."""
     from minio import Minio
 
+    from infrastructure.settings import cfg
     from extraction.cv_extractor import CVExtractorService
+
+    # Stream settings are DB-owned. Wait briefly for the gateway's Redis-backed
+    # snapshot before constructing engines that only read startup settings.
+    cfg.refresh_once()
 
     minio_endpoint = os.environ.get("MINIO_ENDPOINT", "minio:9000")
     minio_access_key = os.environ.get("MINIO_ACCESS_KEY", "minioadmin")
@@ -76,9 +79,9 @@ def create_registry() -> ServiceRegistry:
     # Initialize Flow Controller for backpressure signaling
     from interview.flow_controller import FlowController
 
-    max_buffer = int(os.environ.get("FLOW_CONTROL_MAX_BUFFER_BYTES", str(10 * 1024 * 1024)))
-    high_watermark = float(os.environ.get("FLOW_CONTROL_HIGH_WATERMARK", "0.80"))
-    low_watermark = float(os.environ.get("FLOW_CONTROL_LOW_WATERMARK", "0.50"))
+    max_buffer = cfg.getint("stream.flow.max_buffer_bytes", 10 * 1024 * 1024)
+    high_watermark = cfg.getfloat("stream.flow.high_watermark", 0.80)
+    low_watermark = cfg.getfloat("stream.flow.low_watermark", 0.50)
     flow_ctrl = FlowController(
         max_buffer_bytes=max_buffer,
         high_watermark=high_watermark,
@@ -87,7 +90,7 @@ def create_registry() -> ServiceRegistry:
     registry.register("flow_controller", flow_ctrl)
 
     # Initialize TTS Service (VieNeu default; warm-up failure → Piper)
-    from tts_service import TTSService
+    from audio.synthesis import TTSService
 
     tts_service = TTSService(skip_warmup=True)
     try:
@@ -103,7 +106,7 @@ def create_registry() -> ServiceRegistry:
     logger.info("TTS provider ready: %s", tts_service.provider)
 
     # Initialize LLM Service
-    from interview.llm_service import LLMService
+    from interview.application import LLMService
 
     # Interview generation uses Groq Cloud (GROQ_API_KEY) with the free-model
     # fallback chain in GroqLLMClient. No local Ollama dependency.
@@ -111,7 +114,7 @@ def create_registry() -> ServiceRegistry:
     registry.register("llm_service", llm_service)
 
     # Initialize Audio Assembler Service
-    from audio.assembler import AudioAssemblerService
+    from audio.recording import AudioAssemblerService
 
     audio_assembler = AudioAssemblerService(
         minio_client=minio_client,
@@ -127,13 +130,17 @@ def create_registry() -> ServiceRegistry:
         WhisperTranscriptionEngine,
     )
 
-    whisper_model = os.environ.get("WHISPER_MODEL", "base")
-    use_stub = os.environ.get("TRANSCRIPTION_STUB", "true").lower() == "true"
+    whisper_model = cfg.get("stt.model", "large-v3-turbo-q5_0")
+    use_stub = cfg.getbool("stt.stub", False)
 
     if use_stub:
         engine: StubTranscriptionEngine | WhisperTranscriptionEngine = StubTranscriptionEngine()
     else:
-        engine = WhisperTranscriptionEngine(model_name=whisper_model)
+        engine = WhisperTranscriptionEngine(
+            model_name=whisper_model,
+            device=cfg.get("stt.device", "auto"),
+            compute_type=cfg.get("stt.compute_type", ""),
+        )
         # Load Whisper after registration so gRPC health can pass while GGML load runs.
 
     transcription_service = TranscriptionService(engine=engine)
@@ -158,7 +165,7 @@ def create_registry() -> ServiceRegistry:
     from cv_analysis.config import CVAnalysisConfig
     from cv_analysis.llm_provider import create_llm_client
     from cv_analysis.repository import AnalysisRepository
-    from cv_analysis.service import CVAnalysisService
+    from cv_analysis.application import CVAnalysisService
 
     groq_api_key = os.environ.get("GROQ_API_KEY", "")
     cv_analysis_config = CVAnalysisConfig(
@@ -268,14 +275,15 @@ def create_server(
     # Set service statuses to SERVING
     health_servicer.set("", health_pb2.HealthCheckResponse.SERVING)
     health_servicer.set(SERVICE_NAME, health_pb2.HealthCheckResponse.SERVING)
+    server._ai_health_servicer = health_servicer  # type: ignore[attr-defined]
 
-    # Enable server reflection for debugging and service discovery
-    service_names = (
-        SERVICE_NAME,
-        reflection.SERVICE_NAME,
-        "grpc.health.v1.Health",
-    )
-    reflection.enable_server_reflection(service_names, server)
+    if os.environ.get("APP_ENV", "").lower() in {"development", "dev", "test"}:
+        service_names = (
+            SERVICE_NAME,
+            reflection.SERVICE_NAME,
+            "grpc.health.v1.Health",
+        )
+        reflection.enable_server_reflection(service_names, server)
 
     server.add_insecure_port(f"[::]:{port}")
 
@@ -347,28 +355,15 @@ def serve(port: int = 50051, max_workers: int = 10) -> None:
     # Initialize OpenTelemetry tracing
     init_tracing()
 
-    # The API gateway starts after ai-service, so load the persisted admin
-    # settings directly from PostgreSQL before constructing TTS/STT engines.
-    # The background API poller continues to provide hot updates afterwards.
-    from config_loader import cfg
-
-    cfg.refresh_from_db_once()
-
     # Create server with service registry
     server, registry = create_server(port=port, max_workers=max_workers)
+    health_servicer = server._ai_health_servicer  # type: ignore[attr-defined]
 
     # Start Kafka consumer infrastructure
     try:
         start_kafka_consumer(registry)
     except Exception as e:
         logger.warning(f"Failed to start Kafka consumer (will retry on reconnect): {e}")
-
-    # Get health servicer for shutdown updates
-    # Re-create it here for the shutdown handler (it's also registered in create_server)
-    health_servicer = health.HealthServicer()
-    health_pb2_grpc.add_HealthServicer_to_server(health_servicer, server)
-    health_servicer.set("", health_pb2.HealthCheckResponse.SERVING)
-    health_servicer.set(SERVICE_NAME, health_pb2.HealthCheckResponse.SERVING)
 
     # Set up graceful shutdown handlers
     shutdown_event = _setup_graceful_shutdown(
@@ -381,7 +376,7 @@ def serve(port: int = 50051, max_workers: int = 10) -> None:
     # Start the server
     server.start()
     logger.info(f"AI Service gRPC server started on port {port}")
-    logger.info(f"  - Reflection enabled")
+    logger.info("  - Reflection enabled")
     logger.info(f"  - Health check: {SERVICE_NAME}")
     logger.info(f"  - Max workers: {max_workers}")
 

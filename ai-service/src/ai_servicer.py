@@ -21,7 +21,7 @@ import ai_service_pb2 as pb2
 import ai_service_pb2_grpc as pb2_grpc
 
 from interview.flow_manager import ConversationEntry, InterviewFlowManager
-from stream_audio_handler import (
+from audio.recording import (
     StreamAudioAssemblerGuard,
     iter_stream_audio,
 )
@@ -38,6 +38,7 @@ METADATA_HAS_CV = "x-has-cv"
 METADATA_CONVERSATION_HISTORY = "x-conversation-history"
 METADATA_STT_HOTWORDS = "x-stt-hotwords"
 METADATA_QUESTION_ID = "x-question-id"
+METADATA_TURN_ID = "x-turn-id"
 
 # Default values when metadata is not provided
 DEFAULT_LANGUAGE_PREFERENCE = "en"
@@ -336,7 +337,7 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
             if request.language_preference in ("en", "vi")
             else "en"
         )
-        from interview.llm_service import ROUTE_FALLBACK_SPOKEN
+        from interview.turn_routing import ROUTE_FALLBACK_SPOKEN
 
         return pb2.RouteNextTurnResponse(
             action="next",
@@ -367,6 +368,7 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
             language_hint=language_hint,
             hotwords=hotwords,
             metadata_question_id=_extract_metadata_value(context, METADATA_QUESTION_ID),
+            metadata_turn_id=_extract_metadata_value(context, METADATA_TURN_ID),
             next_turn_id=self._next_turn_id,
             set_last_turn_scripted=self._set_last_turn_scripted,
             stub_stream=self._stream_audio_stub,
@@ -456,7 +458,7 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
         try:
             import os
 
-            from audit.tts_persist import (
+            from audit.rich_media.tts_clips import (
                 default_db_connect,
                 merge_wav_chunks,
                 persist_tts_clip,

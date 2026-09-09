@@ -29,7 +29,7 @@ from .models import (
     SkillsAnalysisResult,
 )
 from .config import CVAnalysisConfig
-from .service import CVAnalysisService
+from .application import CVAnalysisService
 from .repository import AnalysisRepository
 from .rule_based import RuleBasedAnalyzers
 from .groq_client import GroqLLMClient, GroqLLMClientError

@@ -48,7 +48,7 @@ def _concept_match(a: str, b: str) -> bool:
 def run(rows: list[dict[str, Any]]) -> int:
     import generated_imports  # noqa: F401  # register pb2 before interview.*
     import ai_service_pb2 as pb2
-    from interview.llm_service import LLMService
+    from interview.application import LLMService
 
     service = LLMService()
 

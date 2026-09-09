@@ -6,7 +6,6 @@ back to Kafka after the AI Service completes its processing.
 
 from __future__ import annotations
 
-import json
 import logging
 import time
 import uuid
@@ -14,6 +13,8 @@ from typing import Any, Optional
 
 from kafka import KafkaProducer as KafkaProducerClient
 from kafka.errors import KafkaError
+
+from messaging.serialization import JsonValueSerializer, Utf8KeySerializer
 
 logger = logging.getLogger(__name__)
 
@@ -47,8 +48,8 @@ class AIKafkaProducer:
         self._producer = KafkaProducerClient(
             bootstrap_servers=broker_list,
             client_id=self._client_id,
-            value_serializer=lambda v: json.dumps(v).encode("utf-8"),
-            key_serializer=lambda k: k.encode("utf-8") if k else None,
+            value_serializer=JsonValueSerializer(),
+            key_serializer=Utf8KeySerializer(),
             acks="all",
             retries=3,
             retry_backoff_ms=100,
