@@ -33,14 +33,15 @@ def test_short_acronym_spells_out():
     assert "A P I" in out
 
 
-def test_lexicon_override_from_env(monkeypatch):
-    monkeypatch.setenv("TTS_PRONUNCIATION_LEXICON", "FooBar=Foo Bar")
-    from tts_text_normalize import _load_lexicon
-
-    _load_lexicon.cache_clear()
+def test_lexicon_override_from_settings(monkeypatch):
+    monkeypatch.setattr(
+        "tts_text_normalize.cfg.get",
+        lambda key, default="": "FooBar=Foo Bar"
+        if key == "tts.pronunciation_lexicon"
+        else default,
+    )
     out = normalize_mixed_language_text("Sản phẩm FooBar rất hay.")
     assert "Foo Bar" in out
-    _load_lexicon.cache_clear()
 
 
 def test_empty_and_whitespace_passthrough():

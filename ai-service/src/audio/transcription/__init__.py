@@ -1,27 +1,13 @@
-"""Real-time audio transcription (whisper.cpp / pywhispercpp) — public facade.
+"""Public facade for the real-time transcription domain.
 
-Architecture:
-    TranscriptionService uses a TranscriptionEngine abstraction that allows
-    plugging in WhisperTranscriptionEngine or StubTranscriptionEngine.
-
-Requirements validated: 5.3, 5.4
+The facade is lazy so importing ``audio.transcription.assets`` does not load
+PyAV, ONNX Runtime, or Whisper before asset preflight has completed.
 """
 
 from __future__ import annotations
 
-from .config import SUPPORTED_LANGUAGES, StreamConfig
-from .decoder import IncrementalContainerDecoder
-from .device import cuda_is_available, resolve_device_and_compute_type
-from .format import detect_audio_format
-from .hypothesis import is_degenerate_hypothesis
-from .service import TranscriptionService
-from .stub_engine import StubTranscriptionEngine
-from .types import TranscriptionEngine, TranscriptionSegment
-from .whisper_engine import WhisperTranscriptionEngine
-
-# Backward-compatible private aliases used by existing unit-test patches.
-_cuda_is_available = cuda_is_available
-_IncrementalContainerDecoder = IncrementalContainerDecoder
+from importlib import import_module
+from typing import Any
 
 __all__ = [
     "SUPPORTED_LANGUAGES",
@@ -38,3 +24,30 @@ __all__ = [
     "_cuda_is_available",
     "_IncrementalContainerDecoder",
 ]
+
+_EXPORTS = {
+    "SUPPORTED_LANGUAGES": (".config", "SUPPORTED_LANGUAGES"),
+    "StreamConfig": (".config", "StreamConfig"),
+    "TranscriptionEngine": (".types", "TranscriptionEngine"),
+    "TranscriptionSegment": (".types", "TranscriptionSegment"),
+    "TranscriptionService": (".service", "TranscriptionService"),
+    "StubTranscriptionEngine": (".engines", "StubTranscriptionEngine"),
+    "WhisperTranscriptionEngine": (".engines", "WhisperTranscriptionEngine"),
+    "IncrementalContainerDecoder": (".decoder", "IncrementalContainerDecoder"),
+    "detect_audio_format": (".format", "detect_audio_format"),
+    "is_degenerate_hypothesis": (".hypothesis", "is_degenerate_hypothesis"),
+    "cuda_is_available": (".device", "cuda_is_available"),
+    "resolve_device_and_compute_type": (".device", "resolve_device_and_compute_type"),
+    "_cuda_is_available": (".device", "cuda_is_available"),
+    "_IncrementalContainerDecoder": (".decoder", "IncrementalContainerDecoder"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    target = _EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(name)
+    module_name, attribute_name = target
+    value = getattr(import_module(module_name, __name__), attribute_name)
+    globals()[name] = value
+    return value

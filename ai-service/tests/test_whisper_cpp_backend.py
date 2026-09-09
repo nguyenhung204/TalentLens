@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from audio.transcription.model_loader import resolve_ggml_path
+from audio.transcription.model_loader import resolve_available_ggml_path, resolve_ggml_path
 from audio.transcription.silero_vad_onnx import SileroVadOnnx, WINDOW_SAMPLES
 from audio.transcription.whisper_cpp_backend import (
     WhisperCppBackend,
@@ -29,6 +29,14 @@ def test_resolve_ggml_path_absolute_file(tmp_path):
     f = tmp_path / "custom.bin"
     f.write_bytes(b"x")
     assert resolve_ggml_path(str(f)) == f.resolve()
+
+
+def test_resolve_available_model_fails_closed_when_requested_model_is_missing(tmp_path, monkeypatch):
+    monkeypatch.setenv("WHISPER_MODEL_DIR", str(tmp_path))
+    (tmp_path / "ggml-base.bin").write_bytes(b"weights")
+
+    with pytest.raises(FileNotFoundError):
+        resolve_available_ggml_path("large-v3-turbo-q5_0")
 
 
 def test_prob_to_logprob():

@@ -12,9 +12,8 @@ import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
 
 from .config import normalize_hotwords
-from .stub_engine import StubTranscriptionEngine
+from .engines import StubTranscriptionEngine, WhisperTranscriptionEngine
 from .types import TranscriptionEngine, TranscriptionSegment
-from .whisper_engine import WhisperTranscriptionEngine
 
 logger = logging.getLogger(__name__)
 

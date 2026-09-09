@@ -41,7 +41,7 @@ def cuda_is_available() -> bool:
         except Exception:  # noqa: BLE001
             logger.debug("nvidia-smi probe failed", exc_info=True)
 
-    # Last resort: WHISPER_DEVICE forced to cuda by compose when gpus are attached.
+    # No runtime setting is inferred from env; a missing probe means no CUDA.
     return False
 
 
@@ -95,17 +95,17 @@ def resolve_device_and_compute_type(
     device: str | None = None,
     compute_type: str | None = None,
 ) -> tuple[str, str]:
-    """Resolve device and a legacy compute_type label (args > env > auto).
+    """Resolve device and a legacy compute_type label (settings arg > auto).
 
     ``compute_type`` is retained for env/API compatibility but quantization for
     whisper.cpp lives in the GGML filename (e.g. Q5_0), not CT2 compute types.
     """
-    device = device or os.environ.get("WHISPER_DEVICE", "auto")
+    device = device or "auto"
     device = device.strip().lower()
     if device not in ("cuda", "cpu"):
         device = "cuda" if cuda_is_available() else "cpu"
 
-    compute_type = compute_type or os.environ.get("WHISPER_COMPUTE_TYPE", "")
+    compute_type = compute_type or ""
     compute_type = compute_type.strip().lower()
     if not compute_type:
         # Legacy labels for compose/tests — real precision is in the GGML filename.

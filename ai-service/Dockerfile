@@ -81,20 +81,23 @@ ENV VIRTUAL_ENV=/opt/venv \
     PATH=/opt/venv/bin:$PATH \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     HOME=/opt/app-home \
-    BAKED_HF_HOME=/opt/baked-huggingface \
     BAKED_EMBEDDING_HOME=/opt/baked-minilm-onnx \
-    BAKED_WHISPER_HOME=/opt/baked-whisper-ggml \
-    HF_HOME=/opt/baked-huggingface
+    BAKED_WHISPER_HOME=/opt/baked-whisper-ggml
 
 RUN python -m venv "$VIRTUAL_ENV"
 
 COPY ai-service/pyproject.toml ./pyproject.toml
 
+# VieNeu declares Gradio for its optional demo UI. The gRPC service never
+# imports that UI, so install only the ONNX runtime dependency surface.
 RUN --mount=type=cache,target=/root/.cache/pip \
     python -c "import tomllib, subprocess; \
 deps = [d for d in tomllib.load(open('pyproject.toml', 'rb'))['project']['dependencies'] \
-        if not d.lower().startswith('pywhispercpp')]; \
-subprocess.check_call(['pip', 'install', *deps])" && \
+        if not d.lower().startswith(('pywhispercpp', 'vieneu'))]; \
+subprocess.check_call(['pip', 'install', *deps, \
+    'sea-g2p>=0.9.1', 'soundfile', 'soxr', 'kaldi-native-fbank>=1.20', \
+    'PyYAML', 'librosa>=0.11.0'])" && \
+    pip install --no-deps "vieneu>=3.3.0" && \
     find "$VIRTUAL_ENV" -type d -name __pycache__ -prune -exec rm -rf '{}' +
 
 # Merge pywhispercpp (and native libs) from the selected binding venv.
@@ -118,11 +121,11 @@ PY
 RUN rm -rf /tmp/whisper-site
 
 ARG WHISPER_PRELOAD_MODEL=base
-# Bake Whisper GGML + Silero VAD (no PyTorch).
-RUN mkdir -p "$BAKED_HF_HOME" "$BAKED_WHISPER_HOME" "$BAKED_EMBEDDING_HOME" && \
+# Bake the only live Whisper model (Turbo Q5) + Silero VAD (no PyTorch).
+RUN mkdir -p "$BAKED_WHISPER_HOME" "$BAKED_EMBEDDING_HOME" && \
     apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && \
-    curl -fsSL -o "$BAKED_WHISPER_HOME/ggml-base.bin" \
-      "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin" && \
+    curl -fsSL -o "$BAKED_WHISPER_HOME/ggml-large-v3-turbo-q5_0.bin" \
+      "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin" && \
     curl -fsSL -o "$BAKED_WHISPER_HOME/silero_vad.onnx" \
       "https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx" && \
     rm -rf /var/lib/apt/lists/*
@@ -143,13 +146,17 @@ print("Baked MiniLM ONNX:", sorted(p.name for p in root.iterdir()))
 PY
 
 # ── Runtime bases ─────────────────────────────────────────────────────────────
-FROM nvidia/cuda:${CUDA_VERSION}-runtime-ubuntu22.04 AS runtime-gpu
+FROM nvidia/cuda:${CUDA_VERSION}-base-ubuntu22.04 AS runtime-gpu
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-# CUDA runtime libs are already in the image; avoid flaky NVIDIA apt mirrors.
-RUN rm -f /etc/apt/sources.list.d/cuda*.list /etc/apt/sources.list.d/nvidia*.list \
-    && apt-get update && apt-get install -y --no-install-recommends \
+# Whisper's GGML CUDA backend links only against cudart, cuBLAS and NCCL.
+# Keep their versions aligned with the CUDA 12.4.1 build image; do not pull the
+# large NPP/cuSPARSE bundle included by NVIDIA's generic `runtime` tag.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        cuda-cudart-12-4=12.4.127-1 \
+        libcublas-12-4=12.4.5.8-1 \
+        libnccl2=2.21.5-1+cuda12.4 \
         python3.11 \
         curl ffmpeg \
         tesseract-ocr tesseract-ocr-eng tesseract-ocr-vie \
@@ -181,7 +188,6 @@ ENV VIRTUAL_ENV=/opt/venv \
     PYTHONUNBUFFERED=1 \
     HOME=/opt/app-home \
     HF_HOME=/opt/app-home/.cache/huggingface \
-    BAKED_HF_HOME=/opt/baked-huggingface \
     BAKED_EMBEDDING_HOME=/opt/baked-minilm-onnx \
     BAKED_WHISPER_HOME=/opt/baked-whisper-ggml \
     EMBEDDING_MODEL_DIR=/opt/app-home/minilm-onnx \
@@ -193,7 +199,6 @@ RUN groupadd --gid 10001 app && \
     mkdir -p "$WHISPER_MODEL_DIR" "$EMBEDDING_MODEL_DIR" && chown -R app:app "$HOME"
 
 COPY --from=dependencies /opt/venv /opt/venv
-COPY --from=dependencies --chown=app:app /opt/baked-huggingface /opt/baked-huggingface
 COPY --from=dependencies --chown=app:app /opt/baked-minilm-onnx /opt/baked-minilm-onnx
 COPY --from=dependencies --chown=app:app /opt/baked-whisper-ggml /opt/baked-whisper-ggml
 COPY --chown=app:app ai-service/src/ ./src/

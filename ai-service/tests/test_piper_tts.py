@@ -20,6 +20,7 @@ from piper_tts import (  # noqa: E402
     split_sentences,
 )
 from tts_service import TTSDisabledError, TTSError, TTSService  # noqa: E402
+from config_loader import cfg  # noqa: E402
 
 sys.path.insert(
     0, str(Path(__file__).resolve().parent.parent.parent / "generated" / "python")
@@ -228,8 +229,11 @@ class TestSynthesizeStream:
 
 class TestProviderRouting:
     def test_default_provider_is_vieneu_when_engine_constructs(self, monkeypatch):
-        monkeypatch.delenv("TTS_DISABLED", raising=False)
-        monkeypatch.delenv("TTS_PROVIDER", raising=False)
+        monkeypatch.setattr(
+            cfg,
+            "get",
+            lambda key, default="": {"tts.disabled": "false", "tts.provider": "vieneu"}.get(key, default),
+        )
 
         fake = MagicMock()
         fake.warmed = False
@@ -242,16 +246,22 @@ class TestProviderRouting:
             assert service.provider == "vieneu"
 
     def test_piper_provider_with_init_failure_is_unavailable(self, monkeypatch):
-        monkeypatch.delenv("TTS_DISABLED", raising=False)
-        monkeypatch.setenv("TTS_PROVIDER", "piper")
+        monkeypatch.setattr(
+            cfg,
+            "get",
+            lambda key, default="": {"tts.disabled": "false", "tts.provider": "piper"}.get(key, default),
+        )
         with patch.object(TTSService, "_try_init_piper", return_value=None):
             service = TTSService()
             assert service.provider == "unavailable"
             assert service.is_available is False
 
     def test_piper_synth_failure_raises(self, monkeypatch):
-        monkeypatch.delenv("TTS_DISABLED", raising=False)
-        monkeypatch.setenv("TTS_PROVIDER", "piper")
+        monkeypatch.setattr(
+            cfg,
+            "get",
+            lambda key, default="": {"tts.disabled": "false", "tts.provider": "piper"}.get(key, default),
+        )
 
         fake_piper = MagicMock()
         fake_piper.synthesize_stream.side_effect = PiperModelError("boom")
@@ -268,8 +278,11 @@ class TestProviderRouting:
                 )
 
     def test_disabled_still_raises(self, monkeypatch):
-        monkeypatch.setenv("TTS_DISABLED", "true")
-        monkeypatch.setenv("TTS_PROVIDER", "piper")
+        monkeypatch.setattr(
+            cfg,
+            "get",
+            lambda key, default="": {"tts.disabled": "true", "tts.provider": "piper"}.get(key, default),
+        )
         service = TTSService()
         with pytest.raises(TTSDisabledError):
             list(
@@ -279,8 +292,11 @@ class TestProviderRouting:
             )
 
     def test_piper_yields_one_chunk_per_sentence_wav(self, monkeypatch):
-        monkeypatch.delenv("TTS_DISABLED", raising=False)
-        monkeypatch.setenv("TTS_PROVIDER", "piper")
+        monkeypatch.setattr(
+            cfg,
+            "get",
+            lambda key, default="": {"tts.disabled": "false", "tts.provider": "piper"}.get(key, default),
+        )
 
         wav1 = _make_wav()
         wav2 = _make_wav(b"\x02\x00" * 50)

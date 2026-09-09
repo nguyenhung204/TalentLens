@@ -142,23 +142,20 @@ class TestDeviceComputeTypeSelection:
                 env.pop("WHISPER_COMPUTE_TYPE", None)
                 assert resolve_device_and_compute_type() == ("cpu", "int8")
 
-    def test_env_var_device_override(self):
-        """WHISPER_DEVICE env var should override auto-detection."""
-        with patch.dict(
-            "os.environ", {"WHISPER_DEVICE": "cpu", "WHISPER_COMPUTE_TYPE": ""}
-        ), patch("audio.transcription.device.cuda_is_available", return_value=True):
-            assert resolve_device_and_compute_type() == ("cpu", "int8")
+    def test_explicit_device_override(self):
+        """The DB-backed caller passes the device explicitly."""
+        with patch("audio.transcription.device.cuda_is_available", return_value=True):
+            assert resolve_device_and_compute_type("cpu", "") == ("cpu", "int8")
 
-    def test_env_var_compute_type_override(self):
-        """WHISPER_COMPUTE_TYPE env var should override the default."""
-        with patch.dict(
-            "os.environ",
-            {"WHISPER_DEVICE": "cuda", "WHISPER_COMPUTE_TYPE": "int8_float16"},
-        ):
-            assert resolve_device_and_compute_type() == ("cuda", "int8_float16")
+    def test_explicit_compute_type_from_settings(self):
+        """The DB-backed caller passes the selected compute label explicitly."""
+        assert resolve_device_and_compute_type("cuda", "int8_float16") == (
+            "cuda",
+            "int8_float16",
+        )
 
-    def test_explicit_args_take_precedence_over_env(self):
-        """Explicit device/compute_type args should win over env vars."""
+    def test_explicit_args_do_not_depend_on_env(self):
+        """Stream engine settings are independent from process environment."""
         with patch.dict(
             "os.environ", {"WHISPER_DEVICE": "cpu", "WHISPER_COMPUTE_TYPE": "int8"}
         ):

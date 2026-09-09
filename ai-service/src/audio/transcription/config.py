@@ -1,8 +1,7 @@
-"""Streaming STT configuration (env-backed, immutable)."""
+"""Streaming STT configuration sourced exclusively from platform settings."""
 
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass, field
 from typing import Any, Sequence
@@ -56,18 +55,6 @@ MAX_STT_HOTWORDS = 18
 # transcript quality is fixed by offline full-WAV re-transcribe, not hotwords.
 ROLE_ARCHITECTURE_HOTWORDS: tuple[str, ...] = ()
 ROLE_ARCHITECTURE_HOTWORDS_VI: tuple[str, ...] = ()
-
-def _env_bool(name: str, default: str = "false") -> bool:
-    return os.environ.get(name, default).strip().lower() in ("1", "true", "yes")
-
-
-def _env_float(name: str, default: str) -> float:
-    return float(os.environ.get(name, default))
-
-
-def _env_int(name: str, default: str) -> int:
-    return int(os.environ.get(name, default))
-
 
 def _clamp_vad_parameters(params: dict[str, Any]) -> dict[str, Any]:
     out = dict(params)
@@ -192,69 +179,28 @@ class StreamConfig:
         return self.sample_rate * self.bytes_per_sample
 
     @classmethod
-    def from_env(cls) -> StreamConfig:
-        vad_params = _clamp_vad_parameters(dict(_DEFAULT_VAD_PARAMETERS))
-        return cls(
-            vad_filter=_env_bool("STT_VAD_FILTER", "true"),
-            vad_parameters=vad_params,
-            cpu_partial_interval_seconds=cfg.getfloat(
-                "stt.cpu_partial_interval_seconds", 0.0
-            ),
-            partial_interval_seconds=cfg.getfloat("stt.partial_interval_seconds", 2.0),
-            partial_window_seconds=cfg.getfloat("stt.partial_window_seconds", 6.0),
-            max_utterance_seconds=_env_float("STT_MAX_UTTERANCE_SECONDS", "16"),
-            trailing_silence_seconds=_env_float("STT_TRAILING_SILENCE_SECONDS", "0.9"),
-            min_transcribe_seconds=cfg.getfloat("stt.min_transcribe_seconds", 1.0),
-            speech_rms=_env_float("STT_SPEECH_RMS", "350"),
-            silence_rms=cfg.getfloat("stt.silence_rms", 500.0),
-            infer_min_rms=_env_float("STT_INFER_MIN_RMS", "1000"),
-            infer_min_vad_prob=_env_float("STT_INFER_MIN_VAD_PROB", "0.75"),
-            weak_signal_rms_max=_env_float("STT_WEAK_SIGNAL_RMS_MAX", "1800"),
-            weak_signal_min_vad_prob=_env_float(
-                "STT_WEAK_SIGNAL_MIN_VAD_PROB", "0.90"
-            ),
-            noise_spike_rms=_env_float("STT_NOISE_SPIKE_RMS", "2000"),
-            noise_spike_max_sec=_env_float("STT_NOISE_SPIKE_MAX_SEC", "1.2"),
-            noise_spike_min_vad_prob=_env_float(
-                "STT_NOISE_SPIKE_MIN_VAD_PROB", "0.85"
-            ),
-            no_speech_threshold=_env_float("STT_NO_SPEECH_THRESHOLD", "0.72"),
-            entropy_threshold=_env_float("STT_ENTROPY_THRESHOLD", "2.2"),
-            compression_ratio_threshold=_env_float(
-                "STT_COMPRESSION_RATIO_THRESHOLD", "1.9"
-            ),
-            logprob_threshold=_env_float("STT_LOGPROB_THRESHOLD", "-1.0"),
-            segment_no_speech_reject=_env_float(
-                "STT_SEGMENT_NO_SPEECH_REJECT", "0.85"
-            ),
-            beam_size=_env_int("STT_BEAM_SIZE", "2"),
-            partial_beam_size=_env_int("STT_PARTIAL_BEAM_SIZE", "1"),
-            force_language=_env_bool("STT_FORCE_LANGUAGE", "true"),
-        )
-
-    @classmethod
     def from_db(cls) -> "StreamConfig":
         """Build StreamConfig from platform_settings (DB-backed cfg).
 
-        Reads from config_loader.cfg which is populated from api-gateway
-        /internal/settings. Falls back to from_env() if cfg is not yet loaded.
+        Reads from infrastructure.settings.cfg, populated from api-gateway
+        /internal/settings. Its local snapshot has the same defaults as DB.
         This is called once at service startup; STT config is NOT hot-reloaded
         mid-stream (would break active audio sessions).
         """
-        from config_loader import cfg  # local import to avoid circular at module load
+        from infrastructure.settings import cfg  # avoid circular import at module load
 
         vad_params = _clamp_vad_parameters(dict(_DEFAULT_VAD_PARAMETERS))
         return cls(
             vad_filter=True,  # VAD is always on
             vad_parameters=vad_params,
-            cpu_partial_interval_seconds=_env_float("STT_CPU_PARTIAL_INTERVAL", "1.0"),
-            partial_interval_seconds=_env_float("STT_PARTIAL_INTERVAL", "0.9"),
-            partial_window_seconds=_env_float("STT_PARTIAL_WINDOW_SECONDS", "6.0"),
+            cpu_partial_interval_seconds=cfg.getfloat("stt.cpu_partial_interval_seconds", 1.0),
+            partial_interval_seconds=cfg.getfloat("stt.partial_interval_seconds", 0.9),
+            partial_window_seconds=cfg.getfloat("stt.partial_window_seconds", 6.0),
             max_utterance_seconds=cfg.getfloat("stt.max_utterance_seconds", 16.0),
             trailing_silence_seconds=cfg.getfloat("stt.trailing_silence_seconds", 0.9),
-            min_transcribe_seconds=_env_float("STT_MIN_TRANSCRIBE_SECONDS", "0.8"),
+            min_transcribe_seconds=cfg.getfloat("stt.min_transcribe_seconds", 0.8),
             speech_rms=cfg.getfloat("stt.speech_rms", 350.0),
-            silence_rms=_env_float("STT_SILENCE_RMS", "500"),
+            silence_rms=cfg.getfloat("stt.silence_rms", 500.0),
             infer_min_rms=cfg.getfloat("stt.infer_min_rms", 1000.0),
             infer_min_vad_prob=cfg.getfloat("stt.infer_min_vad_prob", 0.75),
             weak_signal_rms_max=cfg.getfloat("stt.weak_signal_rms_max", 1800.0),
