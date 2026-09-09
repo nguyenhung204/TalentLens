@@ -47,4 +47,52 @@ describe('AudioIngressService', () => {
     );
     service.clearSession('session-1');
   });
+
+  it('keeps only a stable partial as non-scorable conversational context', () => {
+    const { service, streams } = setup();
+    service.rotateListening('session-1', 'user-1', 'question-1', 'vi', []);
+    const callbacks = streams.rotateListeningStream.mock.calls[0][2];
+
+    callbacks.onTranscriptPartial('Tôi chọn IT vì thích xây dựng sản phẩm');
+    callbacks.onTranscriptPartial('Tôi chọn IT vì thích xây dựng sản phẩm');
+
+    expect(service.getStableConversationalContext('session-1')).toEqual(
+      expect.objectContaining({
+        text: 'Tôi chọn IT vì thích xây dựng sản phẩm',
+        source: 'partial_fallback',
+      }),
+    );
+    service.clearSession('session-1');
+  });
+
+  it('reports microphone checking, not a dead connection, after audio inactivity', () => {
+    jest.useFakeTimers();
+    const { service, events } = setup();
+    service.handleChunk('session-1', 'user-1', Buffer.from('audio'), 'vi', []);
+
+    jest.advanceTimersByTime(45_000);
+
+    expect(events.streamStatus).toHaveBeenCalledWith(
+      'user-1',
+      'checking_microphone',
+    );
+    service.clearSession('session-1');
+    jest.useRealTimers();
+  });
+
+  it('releases local buffers after disconnect grace, but a reconnect cancels cleanup', () => {
+    jest.useFakeTimers();
+    const { service, streams } = setup();
+    service.rotateListening('session-1', 'user-1', 'question-1', 'vi', []);
+    service.deferSessionCleanup('session-1');
+    service.resumeSession('session-1');
+
+    jest.advanceTimersByTime(20_000);
+    expect(streams.endStream).not.toHaveBeenCalled();
+
+    service.deferSessionCleanup('session-1');
+    jest.advanceTimersByTime(20_000);
+    expect(streams.endStream).toHaveBeenCalledWith('session-1');
+    jest.useRealTimers();
+  });
 });

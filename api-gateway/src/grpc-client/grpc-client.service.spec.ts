@@ -96,6 +96,10 @@ describe('GrpcClientService', () => {
           jobDescriptionText: 'test',
           competencies: [],
           questionIndex: 0,
+          isGreeting: false,
+          prescribedQuestionText: '',
+          expectedAnswer: '',
+          questionSource: '',
         }),
       ).rejects.toThrow(GrpcCircuitOpenError);
     });
@@ -141,6 +145,10 @@ describe('GrpcClientService', () => {
           jobDescriptionText: 'test',
           competencies: [],
           questionIndex: 0,
+          isGreeting: false,
+          prescribedQuestionText: '',
+          expectedAnswer: '',
+          questionSource: '',
         }),
       ).rejects.toMatchObject({ code: GrpcStatus.UNAVAILABLE });
 
@@ -175,6 +183,10 @@ describe('GrpcClientService', () => {
           jobDescriptionText: 'test',
           competencies: [],
           questionIndex: 0,
+          isGreeting: false,
+          prescribedQuestionText: '',
+          expectedAnswer: '',
+          questionSource: '',
         }),
       ).rejects.toMatchObject({ code: GrpcStatus.INVALID_ARGUMENT });
 
@@ -220,6 +232,10 @@ describe('GrpcClientService', () => {
         jobDescriptionText: 'test',
         competencies: [],
         questionIndex: 0,
+        isGreeting: false,
+        prescribedQuestionText: '',
+        expectedAnswer: '',
+        questionSource: '',
       });
 
       expect(result).toEqual(successResponse);
@@ -253,6 +269,10 @@ describe('GrpcClientService', () => {
         jobDescriptionText: 'Engineer',
         competencies: ['coding'],
         questionIndex: 0,
+        isGreeting: false,
+        prescribedQuestionText: '',
+        expectedAnswer: '',
+        questionSource: '',
       });
 
       expect(result).toEqual(expected);
@@ -318,6 +338,8 @@ describe('GrpcClientService', () => {
           text: 'Hello',
           voiceId: 'default',
           sessionId: 's1',
+          questionId: 'q1',
+          ttsStartMs: 0,
         }),
       ).toThrow(GrpcCircuitOpenError);
     });

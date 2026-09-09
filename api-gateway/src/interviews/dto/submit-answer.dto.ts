@@ -24,6 +24,11 @@ export class SubmitAnswerDto {
   @IsNotEmpty({ message: 'question_id is required' })
   question_id!: string;
 
+  /** Temporal-owned conversational turn currently active for this response. */
+  @IsString()
+  @IsNotEmpty({ message: 'turn_id is required' })
+  turn_id!: string;
+
   /** Opaque, client-generated ID kept unchanged when the HTTP request retries. */
   @IsString()
   @IsNotEmpty({ message: 'submission_id is required' })

@@ -9,6 +9,7 @@ import {
   SessionTerminatedPayload,
   StreamDataLossPayload,
   StreamStatusPayload,
+  TtsStreamPayload,
   TranscriptPayload,
 } from './interfaces';
 
@@ -29,9 +30,21 @@ export class RealtimeEventEmitter {
     this.emitToUser(userId, 'audio:response', audio);
   }
 
-  transcript(userId: string, text: string, isFinal: boolean): void {
+  transcript(
+    userId: string,
+    text: string,
+    isFinal: boolean,
+    questionId?: string,
+    turnId?: string,
+  ): void {
     const payload: TranscriptPayload = { text, isFinal };
-    this.emitToUser(userId, isFinal ? 'transcript:final' : 'transcript:partial', payload);
+    if (questionId) payload.questionId = questionId;
+    if (turnId) payload.turnId = turnId;
+    this.emitToUser(
+      userId,
+      isFinal ? 'transcript:final' : 'transcript:partial',
+      payload,
+    );
   }
 
   question(userId: string, payload: SessionQuestionPayload): void {
@@ -45,6 +58,10 @@ export class RealtimeEventEmitter {
   streamStatus(userId: string, status: StreamStatusPayload['status']): void {
     const payload: StreamStatusPayload = { status };
     this.emitToUser(userId, 'stream:status', payload);
+  }
+
+  ttsStream(userId: string, payload: TtsStreamPayload): void {
+    this.emitToUser(userId, 'tts:stream', payload);
   }
 
   dataLoss(userId: string, droppedBytes: number): void {
@@ -69,7 +86,8 @@ export class RealtimeEventEmitter {
     payload: {
       sessionId: string;
       submissionId: string;
-      status: 'accepted' | 'duplicate' | 'stale' | 'failed';
+      turnId: string;
+      status: 'accepted' | 'duplicate' | 'STALE_TURN' | 'failed';
       appliedAction?: string;
     },
   ): void {

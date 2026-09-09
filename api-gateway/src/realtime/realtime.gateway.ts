@@ -69,8 +69,10 @@ export class RealtimeGateway
 
   handleDisconnect(client: Socket): void {
     const sessionId = client.data?.sessionId as string | undefined;
-    if (!sessionId || this.countSessionSockets(sessionId, client.id) > 0) return;
-    this.audioIngress.clearSession(sessionId);
+    if (!sessionId || this.countLocalSessionSockets(sessionId, client.id) > 0) return;
+    // A reconnect may land after the old socket closes. Keep local audio state
+    // briefly for a same-instance reconnect, but always release it afterwards.
+    this.audioIngress.deferSessionCleanup(sessionId);
     this.tts.clearSession(sessionId);
   }
 
@@ -108,8 +110,8 @@ export class RealtimeGateway
     this.events.transcript(userId, text, true);
   }
 
-  sendSessionQuestion(userId: string, questionText: string, questionId: string, topic?: string): void {
-    this.events.question(userId, { questionText, questionId, topic });
+  sendSessionQuestion(userId: string, questionText: string, questionId: string, turnId: string, topic?: string): void {
+    this.events.question(userId, { questionText, questionId, turnId, topic });
   }
 
   sendSessionEvaluation(userId: string, score: number, feedback: string): void {
@@ -121,14 +123,15 @@ export class RealtimeGateway
     payload: {
       sessionId: string;
       submissionId: string;
-      status: 'accepted' | 'duplicate' | 'stale' | 'failed';
+      turnId: string;
+      status: 'accepted' | 'duplicate' | 'STALE_TURN' | 'failed';
       appliedAction?: string;
     },
   ): void {
     this.events.turnProcessed(userId, payload);
   }
 
-  sendStreamStatus(userId: string, status: 'connected' | 'buffering' | 'disconnected'): void {
+  sendStreamStatus(userId: string, status: 'connected' | 'buffering' | 'checking_microphone' | 'disconnected'): void {
     this.events.streamStatus(userId, status);
   }
 
@@ -176,10 +179,21 @@ export class RealtimeGateway
   @SubscribeMessage('session:join')
   async handleSessionJoin(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { sessionId: string },
-  ): Promise<void> {
+    @MessageBody() data: { sessionId: string; recoverTurnId?: string },
+  ): Promise<{ acknowledged: boolean }> {
     const session = await this.rooms.join(client, data?.sessionId);
+    this.audioIngress.resumeSession(data.sessionId);
     this.tts.initializeSession(data.sessionId, session.started_at);
+    const userId = client.data?.userId as string | undefined;
+    const recoverTurnId = data?.recoverTurnId?.trim();
+    if (userId && recoverTurnId) {
+      await this.lifecycle.replayDelivered(
+        userId,
+        data.sessionId,
+        recoverTurnId,
+      );
+    }
+    return { acknowledged: true };
   }
 
   @SubscribeMessage('session:joined')
@@ -192,7 +206,7 @@ export class RealtimeGateway
 
   async cacheSessionQuestion(
     sessionId: string,
-    entry: { questionText: string; questionId: string; topic?: string; voiceId: string },
+    entry: { questionText: string; questionId: string; turnId: string; topic?: string; voiceId: string },
   ): Promise<'created' | 'pending_same' | 'delivered'> {
     return this.lifecycle.cacheQuestion(sessionId, entry);
   }
@@ -200,9 +214,9 @@ export class RealtimeGateway
   @SubscribeMessage('session:question_ack')
   handleQuestionAcknowledged(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { questionId?: string },
+    @MessageBody() data: { turnId?: string },
   ): Promise<{ acknowledged: boolean }> {
-    return this.lifecycle.acknowledgeQuestion(client, data?.questionId);
+    return this.lifecycle.acknowledgeQuestion(client, data?.turnId);
   }
 
   @SubscribeMessage('session:ready')
@@ -216,7 +230,7 @@ export class RealtimeGateway
   @SubscribeMessage('session:no_answer')
   handleSessionNoAnswer(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { questionId?: string; questionIndex?: number },
+    @MessageBody() data: { questionId?: string; turnId?: string; questionIndex?: number },
   ): Promise<void> {
     return this.lifecycle.handleNoAnswer(client, data);
   }
@@ -224,7 +238,7 @@ export class RealtimeGateway
   @SubscribeMessage('tts:playback_finished')
   handleTtsPlaybackFinished(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { sessionId?: string; questionId?: string },
+    @MessageBody() data: { sessionId?: string; questionId?: string; turnId?: string },
   ): Promise<void> {
     return this.lifecycle.handlePlaybackFinished(client, data);
   }
@@ -260,8 +274,8 @@ export class RealtimeGateway
     this.tts.applyPlayhead(sessionId, questionId, Math.max(0, Math.floor(Number(data?.elapsedMs) || 0)));
   }
 
-  requestTTS(userId: string, sessionId: string, text: string, voiceId = 'default', questionId = ''): void {
-    this.lifecycle.requestTts(userId, sessionId, text, voiceId, questionId);
+  requestTTS(userId: string, sessionId: string, text: string, voiceId = 'default', questionId = '', turnId = ''): void {
+    this.lifecycle.requestTts(userId, sessionId, text, voiceId, questionId, turnId);
   }
 
   beginSessionConcluding(
@@ -275,9 +289,12 @@ export class RealtimeGateway
     this.lifecycle.beginConcluding(userId, sessionId, message, fallbackTtlMs, voiceId, questionId);
   }
 
-  private countSessionSockets(sessionId: string, exceptId: string): number {
-    const sockets = this.server?.sockets?.adapter?.rooms?.get(`session:${sessionId}`);
-    if (!sockets) return 0;
-    return [...sockets].filter((socketId) => socketId !== exceptId).length;
+  private countLocalSessionSockets(sessionId: string, exceptId: string): number {
+    // Redis adapter rooms can include remote pods; cleanup decisions must only
+    // inspect streams owned by this gateway process.
+    return [...(this.server?.sockets?.sockets?.values?.() ?? [])].filter(
+      (socket: Socket) =>
+        socket.id !== exceptId && socket.data?.sessionId === sessionId,
+    ).length;
   }
 }

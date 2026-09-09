@@ -32,6 +32,7 @@ export const SESSION_REALTIME_NOTIFIER = Symbol('SESSION_REALTIME_NOTIFIER');
 export interface GeneratedQuestionDelivery {
   questionText: string;
   questionId: string;
+  turnId: string;
   topic?: string;
   voiceId: string;
 }
@@ -58,6 +59,7 @@ export interface WorkflowRealtimeNotifier {
     userId: string,
     questionText: string,
     questionId: string,
+    turnId: string,
     topic?: string,
   ): void;
   requestTTS(
@@ -66,6 +68,7 @@ export interface WorkflowRealtimeNotifier {
     text: string,
     voiceId?: string,
     questionId?: string,
+    turnId?: string,
   ): void;
   sendSessionEvaluation(userId: string, score: number, feedback: string): void;
   sendTurnProcessed(
@@ -73,7 +76,8 @@ export interface WorkflowRealtimeNotifier {
     payload: {
       sessionId: string;
       submissionId: string;
-      status: 'accepted' | 'duplicate' | 'stale' | 'failed';
+      turnId: string;
+      status: 'accepted' | 'duplicate' | 'STALE_TURN' | 'failed';
       appliedAction?: string;
     },
   ): void;

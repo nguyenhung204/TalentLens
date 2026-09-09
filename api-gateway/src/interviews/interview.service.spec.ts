@@ -25,8 +25,9 @@ describe('InterviewService', () => {
     await expect(
       service.submitAnswer('user-1', {
         session_id: 'session-1',
-        question_index: 0,
-        question_id: 'workflow-question-1',
+      question_index: 0,
+      question_id: 'workflow-question-1',
+      turn_id: 'session-1:T1',
         submission_id: 'submission-1',
         question_text: 'Question',
         answer_text: 'Answer',
@@ -34,18 +35,16 @@ describe('InterviewService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('writes QA and durable relay row atomically, then wakes delivery without direct gRPC', async () => {
+  it('writes only the durable relay row, leaving QA promotion to Temporal acceptance', async () => {
     const txClient = { id: 'tx' };
     const session = { status: 'interviewing' };
-    const qa = { id: 'qa-1', session_id: 'session-1' };
     const sessions = {
       findByIdAndUserOrFail: jest.fn().mockResolvedValue(session),
       lockForAnswerSubmission: jest.fn().mockResolvedValue(session),
     };
-    const qaRepo = { upsertAnswer: jest.fn().mockResolvedValue(qa) };
+    const qaRepo = { upsertAnswer: jest.fn() };
     const submissions = {
       createOrGet: jest.fn().mockResolvedValue({ created: true, row: { id: 'submission-row' } }),
-      attachQAForSession: jest.fn(),
     };
     const tx = { execute: jest.fn((work) => work(txClient)) };
     const grpc = { callSubmitAnswer: jest.fn(), callInitiateWorkflow: jest.fn() };
@@ -70,19 +69,17 @@ describe('InterviewService', () => {
       session_id: 'session-1',
       question_index: 1,
       question_id: 'question-1',
+      turn_id: 'session-1:T2',
       submission_id: 'submission-1',
       question_text: 'Tell me about caching.',
       answer_text: 'I used Redis.',
-    })).resolves.toEqual(qa);
+    })).resolves.toEqual({ submission_id: 'submission-1', status: 'pending' });
 
     expect(submissions.createOrGet).toHaveBeenCalledWith(
       txClient,
       expect.objectContaining({ submissionId: 'submission-1', questionId: 'question-1' }),
     );
-    expect(qaRepo.upsertAnswer).toHaveBeenCalledWith(expect.any(Object), txClient);
-    expect(submissions.attachQAForSession).toHaveBeenCalledWith(
-      txClient, 'session-1', 'submission-1', 'qa-1',
-    );
+    expect(qaRepo.upsertAnswer).not.toHaveBeenCalled();
     expect(relay.wake).toHaveBeenCalledTimes(1);
     expect(grpc.callSubmitAnswer).not.toHaveBeenCalled();
   });
@@ -107,6 +104,7 @@ describe('InterviewService', () => {
 
     await expect(service.submitAnswer('user-1', {
       session_id: 'session-1', question_index: 1, question_id: 'question-1',
+      turn_id: 'session-1:T2',
       submission_id: 'submission-1', question_text: 'Question', answer_text: 'Answer',
     })).rejects.toBeInstanceOf(ConflictException);
     expect(qaRepo.upsertAnswer).not.toHaveBeenCalled();
@@ -117,6 +115,7 @@ describe('InterviewService', () => {
       findBySessionAndSubmissionForUser: jest.fn().mockResolvedValue({
         submission_id: 'submission-1',
         question_id: 'question-1',
+        turn_id: 'session-1:T2',
         question_index: 1,
         qa_id: 'qa-1',
         status: 'retry_wait',

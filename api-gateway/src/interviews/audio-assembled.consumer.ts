@@ -9,7 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Kafka, Consumer, EachMessagePayload } from 'kafkajs';
 import type { Producer } from 'kafkajs';
-import { InterviewQARepository } from '../database';
+import { AnswerSubmissionRepository, InterviewQARepository } from '../database';
 import { IdempotentConsumerService } from '../kafka';
 import { KAFKA_PRODUCER } from '../outbox';
 import {
@@ -77,6 +77,7 @@ export interface AudioAssembledEvent {
   event_id?: string;
   sessionId: string;
   questionId: string;
+  turnId: string;
   minioPath: string;
   durationMs?: number;
   cadence?: Record<string, unknown>;
@@ -92,6 +93,7 @@ function normalizeAudioAssembledEvent(
     event_id: (raw.event_id ?? raw.eventId) as string | undefined,
     sessionId: (raw.sessionId ?? raw.session_id) as string,
     questionId: (raw.questionId ?? raw.question_id) as string,
+    turnId: (raw.turnId ?? raw.turn_id) as string,
     minioPath: (raw.minioPath ?? raw.minio_path) as string,
     durationMs: (raw.durationMs ?? raw.duration_ms) as number | undefined,
     cadence:
@@ -123,6 +125,7 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
     @Optional()
     @Inject(KAFKA_PRODUCER)
     private readonly kafkaProducer?: Producer,
+    private readonly submissions?: AnswerSubmissionRepository,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -197,9 +200,9 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
         return;
       }
 
-      if (!event.sessionId || !event.questionId || !event.minioPath) {
+      if (!event.sessionId || !event.questionId || !event.minioPath || (this.submissions && !event.turnId)) {
         this.logger.warn(
-          'Invalid audio.assembled event: missing sessionId, questionId, or minioPath',
+          'Invalid audio.assembled event: missing sessionId, questionId, turnId, or minioPath',
         );
         return;
       }
@@ -217,10 +220,30 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
         return;
       }
 
+      const submission = event.turnId && this.submissions
+        ? await this.submissions.recordAudioPathForTurn(
+          event.sessionId, event.turnId, event.minioPath,
+        )
+        : null;
+      if (this.submissions && !submission) {
+        this.logger.debug(
+          `Skipping audio.assembled without a live submission session=${event.sessionId} turn=${event.turnId}`,
+        );
+        if (eventId) await this.idempotentService.markAsProcessed(eventId, TOPIC);
+        return;
+      }
+
       let matched = false;
       let matchedRowId: string | null = null;
 
-      if (UUID_REGEX.test(questionId)) {
+      if (submission?.qa_id) {
+        matchedRowId = await this.qa.attachAudioByQaId(
+          event.sessionId, submission.qa_id, event.minioPath,
+        );
+        matched = !!matchedRowId;
+      }
+
+      if (!submission?.qa_id && UUID_REGEX.test(questionId)) {
         // questionId is a UUID: match against the interview_qa row id
         matchedRowId = await this.qa.attachAudioByQaId(
           event.sessionId,
@@ -231,7 +254,7 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
       }
 
       // If questionId is a pure integer string, match by question_index.
-      if (!matched && /^\d+$/.test(questionId)) {
+      if (!submission?.qa_id && !matched && /^\d+$/.test(questionId)) {
         const questionIndex = parseInt(questionId, 10);
         matchedRowId = await this.qa.attachAudioByQuestionIndex(
           event.sessionId,
@@ -243,7 +266,7 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
 
       // Campaign bank ids: workflow emits hr-q-{QuestionIndex} where index 0
       // is greeting and real questions start at 1 — match that index directly.
-      if (!matched) {
+      if (!submission?.qa_id && !matched) {
         const hrMatch = /^hr-q-(\d+)$/i.exec(questionId);
         if (hrMatch) {
           const questionIndex = parseInt(hrMatch[1], 10);
@@ -264,7 +287,7 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
         /-(?:encourage|clarify|redirect|followup|confirm)-\d+$/i.test(
           event.questionId,
         ) && questionId === event.questionId;
-      if (!matched && !looksLikeSoftTurn) {
+      if (!submission?.qa_id && !matched && !looksLikeSoftTurn) {
         matchedRowId = await this.qa.attachAudioToFirstUnassigned(
           event.sessionId,
           event.minioPath,

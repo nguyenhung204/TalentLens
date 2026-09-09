@@ -7,9 +7,10 @@ import {
 } from '../files/minio.provider';
 import { MediaController } from './media.controller';
 import { MediaService } from './media.service';
+import { OutboxModule } from '../outbox/outbox.module';
 
 @Module({
-  imports: [ConfigModule],
+  imports: [ConfigModule, OutboxModule],
   controllers: [MediaController],
   providers: [
     minioClientProvider,

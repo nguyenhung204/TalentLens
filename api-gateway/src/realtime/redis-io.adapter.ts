@@ -15,6 +15,9 @@ export class RedisIoAdapter extends IoAdapter {
   private adapterConstructor: ReturnType<typeof createAdapter> | null = null;
   private pubClient: Redis | null = null;
   private subClient: Redis | null = null;
+  private readonly requireDistributedAdapter =
+    process.env.REALTIME_REQUIRE_REDIS_ADAPTER === 'true' ||
+    process.env.NODE_ENV === 'production';
 
   constructor(
     app: INestApplication,
@@ -44,7 +47,14 @@ export class RedisIoAdapter extends IoAdapter {
       this.logger.error(
         `Failed to connect Redis adapter: ${error instanceof Error ? error.message : 'unknown'}`,
       );
-      // Fall back to in-memory adapter (single-pod mode)
+      if (this.requireDistributedAdapter) {
+        throw new Error(
+          'Redis Socket.IO adapter is required for multi-instance realtime delivery',
+          { cause: error },
+        );
+      }
+      // Explicit local-development fallback only. A multi-pod deployment must
+      // fail closed rather than silently split Socket.IO rooms by process.
       this.adapterConstructor = null;
     }
   }

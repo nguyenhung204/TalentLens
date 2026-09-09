@@ -8,6 +8,7 @@ import {
 import { Client as MinioClient } from 'minio';
 import { randomUUID } from 'crypto';
 import { DatabaseService } from '../database';
+import { OutboxService } from '../outbox/outbox.service';
 import { MINIO_CLIENT, MINIO_PRESIGN_CLIENT } from '../files/minio.provider';
 import {
   CreateSegmentDto,
@@ -37,6 +38,7 @@ const BLOCKED_SIGNAL_TYPES = new Set([
 export class MediaService {
   constructor(
     private readonly db: DatabaseService,
+    private readonly outbox: OutboxService,
     @Inject(MINIO_CLIENT) private readonly minio: MinioClient,
     @Inject(MINIO_PRESIGN_CLIENT)
     private readonly presignClient: MinioClient,
@@ -177,37 +179,59 @@ export class MediaService {
     dto: FinalizeManifestDto,
   ) {
     await this.assertSessionWriteAccess(userId, sessionId);
-
-    const verified = await this.db.query(
-      `SELECT * FROM media_upload_reservations
-       WHERE session_id = $1 AND status = 'verified'
-       ORDER BY media_type, question_index, chunk_index`,
-      [sessionId],
-    );
-
-    const sessionRes = await this.db.query(
-      `SELECT media_manifest_revision FROM interview_sessions WHERE id = $1`,
-      [sessionId],
-    );
-    const revision = (sessionRes.rows[0]?.media_manifest_revision ?? 0) + 1;
-
-    const manifest = {
-      revision,
-      chunks: verified.rows.map((r) => ({
-        reservation_id: r.id,
-        media_type: r.media_type,
-        question_index: r.question_index,
-        chunk_index: r.chunk_index,
-        minio_path: r.minio_path,
-        byte_size: r.byte_size,
-      })),
-      summary: dto.summary,
-      finalized_at: new Date().toISOString(),
-    };
-
     const client = await this.db.getClient();
     try {
       await client.query('BEGIN');
+
+      // Serialize finalization for this session. This makes a browser retry a
+      // new, explicit manifest revision rather than a racing duplicate write.
+      const sessionRes = await client.query(
+        `SELECT media_manifest_revision FROM interview_sessions
+         WHERE id = $1 FOR UPDATE`,
+        [sessionId],
+      );
+      if (!sessionRes.rows[0]) throw new NotFoundException('Session not found');
+      const revision = (sessionRes.rows[0].media_manifest_revision ?? 0) + 1;
+
+      const reservations = await client.query(
+        `SELECT * FROM media_upload_reservations
+         WHERE session_id = $1
+         ORDER BY media_type, question_index, chunk_index, created_at`,
+        [sessionId],
+      );
+      const verifiedRows = reservations.rows.filter(
+        (row) => row.status === 'verified',
+      );
+      const pendingRows = reservations.rows.filter(
+        (row) =>
+          row.status === 'pending' &&
+          (row.media_type === 'video' || row.media_type === 'screen'),
+      );
+      const hasCapture = verifiedRows.some(
+        (row) => row.media_type === 'video' || row.media_type === 'screen',
+      );
+      if (!hasCapture) {
+        throw new BadRequestException('No verified camera or screen media');
+      }
+      if (pendingRows.length > 0) {
+        throw new BadRequestException(
+          'Media uploads are still pending; retry finalization shortly',
+        );
+      }
+
+      const manifest = {
+        revision,
+        chunks: verifiedRows.map((row) => ({
+          reservation_id: row.id,
+          media_type: row.media_type,
+          question_index: row.question_index,
+          chunk_index: row.chunk_index,
+          minio_path: row.minio_path,
+          byte_size: row.byte_size,
+        })),
+        summary: dto.summary,
+        finalized_at: new Date().toISOString(),
+      };
 
       await client.query(
         `INSERT INTO session_media_manifests (session_id, revision, manifest, is_complete, finalized_at)
@@ -232,11 +256,16 @@ export class MediaService {
       // Ordering placeholders only: MediaRecorder timeslice is ~10s, but the
       // last chunk is usually shorter. rich-media-worker ffprobes each file
       // and rewrites start_ms/end_ms before chapter offsets / PiP seek map.
-      for (const chunk of verified.rows) {
+      for (const chunk of verifiedRows) {
         await client.query(
           `INSERT INTO interview_media
            (session_id, question_index, media_type, minio_path, start_ms, end_ms)
-           VALUES ($1,$2,$3,$4,$5,$6)`,
+           VALUES ($1,$2,$3,$4,$5,$6)
+           ON CONFLICT (session_id, minio_path) DO UPDATE SET
+             question_index = EXCLUDED.question_index,
+             media_type = EXCLUDED.media_type,
+             start_ms = EXCLUDED.start_ms,
+             end_ms = EXCLUDED.end_ms`,
           [
             sessionId,
             chunk.question_index,
@@ -248,29 +277,46 @@ export class MediaService {
         );
       }
 
+      // The job ledger and outbox event share this transaction with the
+      // manifest. Kafka can be unavailable or an event can be duplicated;
+      // neither can make the recording disappear from post-processing.
+      await client.query(
+        `INSERT INTO rich_media_jobs
+           (session_id, manifest_revision, status, attempt_count, next_attempt_at,
+            lease_token, lease_expires_at, last_error, updated_at)
+         VALUES ($1, $2, 'pending', 0, NOW(), NULL, NULL, NULL, NOW())
+         ON CONFLICT (session_id) DO UPDATE SET
+           manifest_revision = EXCLUDED.manifest_revision,
+           status = 'pending',
+           attempt_count = 0,
+           next_attempt_at = NOW(),
+           lease_token = NULL,
+           lease_expires_at = NULL,
+           last_error = NULL,
+           updated_at = NOW()`,
+        [sessionId, revision],
+      );
+
+      await this.outbox.publishEvent(client, {
+        aggregateType: 'session',
+        aggregateId: sessionId,
+        eventType: 'session.media_ready',
+        topic: 'session.media_ready',
+        payload: { sessionId, revision, timestamp: new Date().toISOString() },
+      });
+
       await client.query('COMMIT');
+      return {
+        revision,
+        chunk_count: verifiedRows.length,
+        is_complete: true,
+      };
     } catch (e) {
       await client.query('ROLLBACK');
       throw e;
     } finally {
       client.release();
     }
-
-    // Emit media_ready outbox event for workflow
-    await this.db.query(
-      `INSERT INTO outbox_events (aggregate_type, aggregate_id, event_type, topic, payload)
-       VALUES ('session', $1, 'session.media_ready', 'session.media_ready', $2)`,
-      [
-        sessionId,
-        JSON.stringify({
-          sessionId,
-          revision,
-          timestamp: new Date().toISOString(),
-        }),
-      ],
-    );
-
-    return { revision, chunk_count: verified.rows.length, is_complete: true };
   }
 
   async createSegment(

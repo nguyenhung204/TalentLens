@@ -116,10 +116,14 @@ export class AnswerSubmissionRelayWorker implements OnModuleInit, OnModuleDestro
       const ack = await this.grpc.callSubmitAnswer({
         sessionId: row.session_id,
         questionId: row.question_id,
+        turnId: row.turn_id,
         answerText: row.answer_text,
         answerAudioPath: row.answer_audio_path ?? '',
         answerDurationMs: row.answer_duration_ms,
         submissionId: row.submission_id,
+        conversationalContext: '',
+        contextSource: '',
+        contextConfidence: 0,
       });
       if (!ack.acknowledged) {
         throw new Error('Workflow Service did not acknowledge submit_answer signal');

@@ -46,6 +46,8 @@ interface SessionStream {
   sessionId: string;
   /** Workflow question id used for MinIO assembly labeling (x-question-id). */
   questionId?: string;
+  /** Conversational identity for callback ownership; never inferred from questionId. */
+  turnId?: string;
 }
 
 /**
@@ -78,12 +80,13 @@ export class AudioStreamManager {
     languagePreference?: string,
     sttHotwords?: string[],
     questionId?: string,
+    turnId?: string,
   ): SessionStream {
     const existing = this.activeStreams.get(sessionId);
     if (existing) {
       // Recreate when the listening question id changed so assembly maps
       // to the correct interview_qa row (avoid stale x-question-id).
-      if (questionId && existing.questionId !== questionId) {
+      if ((questionId && existing.questionId !== questionId) || (turnId && existing.turnId !== turnId)) {
         this.logger.log(
           `Recreating audio stream for session ${sessionId}: ` +
             `${existing.questionId ?? '(none)'} → ${questionId}`,
@@ -121,6 +124,9 @@ export class AudioStreamManager {
       if (questionId) {
         metadata.set('x-question-id', questionId);
       }
+      if (turnId) {
+        metadata.set('x-turn-id', turnId);
+      }
     }
 
     const stream = this.grpcClient.createAudioStream({ metadata });
@@ -129,6 +135,7 @@ export class AudioStreamManager {
       sequenceNumber: 0,
       sessionId,
       questionId,
+      turnId,
     };
 
     // Listen for responses from the AI Service
@@ -166,6 +173,7 @@ export class AudioStreamManager {
     languagePreference?: string,
     sttHotwords?: string[],
     questionId?: string,
+    turnId?: string,
   ): void {
     const sessionStream = this.getOrCreateStream(
       sessionId,
@@ -173,6 +181,7 @@ export class AudioStreamManager {
       languagePreference,
       sttHotwords,
       questionId,
+      turnId,
     );
     sessionStream.sequenceNumber += 1;
 
@@ -196,9 +205,10 @@ export class AudioStreamManager {
     callbacks: AudioStreamCallbacks,
     languagePreference?: string,
     sttHotwords?: string[],
+    turnId?: string,
   ): SessionStream {
     const existing = this.activeStreams.get(sessionId);
-    if (existing?.questionId === questionId) {
+    if (existing?.questionId === questionId && existing.turnId === turnId) {
       return existing;
     }
     if (existing) {
@@ -214,6 +224,7 @@ export class AudioStreamManager {
       languagePreference,
       sttHotwords,
       questionId,
+      turnId,
     );
   }
 

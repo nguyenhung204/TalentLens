@@ -10,6 +10,8 @@ import { Kafka, Consumer, EachMessagePayload } from 'kafkajs';
 import { SessionCompletionService } from './session-completion.service';
 import {
   AnswerSubmissionRepository,
+  InterviewQARepository,
+  TransactionManager,
   type WorkflowSubmissionStatus,
 } from '../database';
 import {
@@ -31,6 +33,7 @@ export interface QuestionGeneratedEvent {
   sessionId: string;
   userId: string;
   questionId: string;
+  turnId: string;
   questionText: string;
   topic?: string;
   difficultyLevel?: string;
@@ -69,6 +72,7 @@ export interface AnswerProcessedEvent {
   userId?: string;
   submissionId: string;
   questionId?: string;
+  turnId: string;
   status: WorkflowSubmissionStatus;
   appliedAction?: string;
 }
@@ -93,6 +97,8 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
     private readonly configService: ConfigService,
     private readonly sessionCompletion: SessionCompletionService,
     private readonly submissions: AnswerSubmissionRepository,
+    private readonly qa: InterviewQARepository,
+    private readonly tx: TransactionManager,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -197,7 +203,7 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
   private async handleQuestionGenerated(
     event: QuestionGeneratedEvent,
   ): Promise<void> {
-    if (!event.userId || !event.questionText || !event.questionId) {
+    if (!event.userId || !event.questionText || !event.questionId || !event.turnId) {
       this.logger.warn(
         'Received question_generated event with missing required fields',
       );
@@ -205,7 +211,7 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
     }
 
     this.logger.debug(
-      `Forwarding question to client: session=${event.sessionId}, questionId=${event.questionId}, topic=${event.topic ?? 'n/a'}`,
+      `Forwarding question to client: session=${event.sessionId}, questionId=${event.questionId}, turnId=${event.turnId}, topic=${event.topic ?? 'n/a'}`,
     );
 
     // Route by language: VI → VieNeu (bilingual code-switching for tech terms),
@@ -219,18 +225,19 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
     const cacheResult = await this.realtimeGateway.cacheSessionQuestion(event.sessionId, {
       questionText: event.questionText,
       questionId: event.questionId,
+      turnId: event.turnId,
       topic: event.topic,
       voiceId,
     });
     if (cacheResult === 'delivered') {
       this.logger.debug(
-        `Ignoring already delivered question ${event.questionId} for session ${event.sessionId}`,
+        `Ignoring already delivered turn ${event.turnId} for session ${event.sessionId}`,
       );
       return;
     }
     if (cacheResult === 'pending_same') {
       this.logger.debug(
-        `Replaying unacknowledged question ${event.questionId} after Kafka redelivery`,
+        `Replaying unacknowledged turn ${event.turnId} after Kafka redelivery`,
       );
     }
 
@@ -262,6 +269,7 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
       event.userId,
       event.questionText,
       event.questionId,
+      event.turnId,
       event.topic,
     );
     try {
@@ -271,6 +279,7 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
         event.questionText,
         voiceId,
         event.questionId,
+        event.turnId,
       );
     } catch (error) {
       this.logger.warn(
@@ -303,19 +312,39 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
   }
 
   private async handleAnswerProcessed(event: AnswerProcessedEvent): Promise<void> {
-    if (!event.sessionId || !event.submissionId) {
-      this.logger.warn('Received answer_processed event without sessionId/submissionId');
+    if (!event.sessionId || !event.submissionId || !event.turnId) {
+      this.logger.warn('Received answer_processed event without sessionId/submissionId/turnId');
       return;
     }
-    if (!['accepted', 'duplicate', 'stale', 'failed'].includes(event.status)) {
+    if (!['accepted', 'duplicate', 'STALE_TURN', 'failed'].includes(event.status)) {
       this.logger.warn(`Received answer_processed event with invalid status ${String(event.status)}`);
       return;
     }
-    const row = await this.submissions.recordWorkflowReceipt({
-      sessionId: event.sessionId,
-      submissionId: event.submissionId,
-      workflowStatus: event.status,
-      appliedAction: event.appliedAction,
+    const row = await this.tx.execute(async (client) => {
+      const receipt = await this.submissions.recordWorkflowReceipt({
+        sessionId: event.sessionId,
+        submissionId: event.submissionId,
+        workflowStatus: event.status,
+        appliedAction: event.appliedAction,
+      }, client);
+      if (!receipt || event.status !== 'accepted' || receipt.qa_id) return receipt;
+
+      // Temporal's receipt is the only promotion authority. A stale row never
+      // reaches interview_qa, and a mismatched receipt aborts atomically.
+      if (receipt.turn_id !== event.turnId) {
+        throw new Error(`answer_processed turn mismatch for submission ${event.submissionId}`);
+      }
+      const qa = await this.qa.upsertAnswer({
+        sessionId: receipt.session_id,
+        questionIndex: receipt.question_index,
+        questionText: receipt.question_text,
+        answerText: receipt.answer_text,
+        answerAudioPath: receipt.answer_audio_path,
+      }, client);
+      await this.submissions.attachQAForSession(
+        client, receipt.session_id, receipt.submission_id, qa.id,
+      );
+      return { ...receipt, qa_id: qa.id };
     });
     if (!row) {
       // Terminal receipt replays are harmless; missing rows can occur during
@@ -328,6 +357,7 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
     this.realtimeGateway.sendTurnProcessed(row.user_id, {
       sessionId: row.session_id,
       submissionId: row.submission_id,
+      turnId: row.turn_id,
       status: event.status,
       appliedAction: event.appliedAction,
     });

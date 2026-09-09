@@ -17,12 +17,132 @@ export type TranscriptFinalEvaluation = {
   reason?: string;
 };
 
+export type ProvisionalTranscriptEvidence = {
+  latestPartial: string;
+  stablePartial: string;
+  lastPartialChangedAt: number;
+  observations: number;
+  stableObservations: number;
+};
+
+export type ConversationalContext = {
+  text: string;
+  source: 'partial_fallback';
+  confidence: number;
+  ageMs: number;
+};
+
 /** Minimum words before a punctuated final may flush (unless acronym path). */
 const MEATY_WORD_MIN = 6;
 /** Character floor aligned with frontend `isSubstantiveAnswer`. */
 const MEATY_CHAR_MIN = 50;
 
 const ACRONYM_TOKEN_RE = /^[A-Za-z]{2,6}[+#]?$/;
+
+/** Limit provisional context so a stuck stream cannot leak old turns forward. */
+const PROVISIONAL_CONTEXT_MAX_CHARS = 500;
+
+function normalizeForOverlap(text: string): string {
+  return text
+    .toLocaleLowerCase()
+    .replace(/[^\p{L}\p{N}+#]+/gu, ' ')
+    .trim();
+}
+
+function normalizedTokens(text: string): string[] {
+  return normalizeForOverlap(text).split(/\s+/).filter(Boolean);
+}
+
+function suffixPrefixOverlap(previous: string, incoming: string): number {
+  const before = normalizedTokens(previous);
+  const next = normalizedTokens(incoming);
+  const max = Math.min(before.length, next.length);
+  for (let size = max; size > 0; size -= 1) {
+    if (before.slice(-size).join(' ') === next.slice(0, size).join(' ')) {
+      return size;
+    }
+  }
+  return 0;
+}
+
+/** Merge rolling Whisper windows without duplicating their shared text. */
+export function mergeTranscriptEvidence(previous: string, incoming: string): string {
+  const before = previous.trim();
+  const next = incoming.trim();
+  if (!before) return next;
+  if (!next) return before;
+  const normalizedBefore = normalizeForOverlap(before);
+  const normalizedNext = normalizeForOverlap(next);
+  if (normalizedNext.includes(normalizedBefore)) return next;
+  if (normalizedBefore.includes(normalizedNext)) return before;
+  const overlap = suffixPrefixOverlap(before, next);
+  if (!overlap) return `${before} ${next}`.trim();
+  const incomingWords = next.split(/\s+/).filter(Boolean);
+  return `${before} ${incomingWords.slice(overlap).join(' ')}`.trim();
+}
+
+/**
+ * Keep the most informative live partial as a fallback for `session:no_answer`.
+ * This is not a final transcript and is never emitted as one on its own; it
+ * merely prevents the turn router from treating audible speech as silence when
+ * the stricter final quality gate rejects the final window.
+ */
+export function rememberProvisionalTranscript(
+  sessionId: string,
+  transcript: string,
+  evidenceBySession: Map<string, ProvisionalTranscriptEvidence>,
+  now = Date.now(),
+): void {
+  const clean = (transcript || '').trim();
+  if (!clean || STT_NOISE_RE.test(clean) || clean.length < 3) return;
+  const previous = evidenceBySession.get(sessionId);
+  const previousLatest = previous?.latestPartial ?? '';
+  const merged = mergeTranscriptEvidence(previousLatest, clean).slice(
+    -PROVISIONAL_CONTEXT_MAX_CHARS,
+  );
+  const overlap = suffixPrefixOverlap(previousLatest, clean);
+  const unchanged = normalizeForOverlap(merged) === normalizeForOverlap(previousLatest);
+  // Require a second STT observation with meaningful shared tokens before a
+  // fragment can be used. This prevents an unfinished clause from masquerading
+  // as a candidate claim when the final result is rejected.
+  const hasStableEvidence = Boolean(previous) && (unchanged || overlap >= 3);
+  evidenceBySession.set(sessionId, {
+    latestPartial: merged,
+    stablePartial: hasStableEvidence
+      ? merged
+      : previous?.stablePartial ?? '',
+    lastPartialChangedAt: unchanged
+      ? previous?.lastPartialChangedAt ?? now
+      : now,
+    observations: (previous?.observations ?? 0) + 1,
+    stableObservations: hasStableEvidence
+      ? (previous?.stableObservations ?? 0) + 1
+      : previous?.stableObservations ?? 0,
+  });
+}
+
+/** Return cautious, non-scorable evidence for one conversational repair only. */
+export function getStableConversationalContext(
+  sessionId: string,
+  evidenceBySession: Map<string, ProvisionalTranscriptEvidence>,
+  clear = false,
+  now = Date.now(),
+): ConversationalContext | null {
+  const evidence = evidenceBySession.get(sessionId);
+  if (clear) evidenceBySession.delete(sessionId);
+  const text = evidence?.stablePartial.trim() ?? '';
+  if (!text || !evidence || evidence.stableObservations < 1) return null;
+  const ageMs = Math.max(0, now - evidence.lastPartialChangedAt);
+  const wordBonus = Math.min(0.2, normalizedTokens(text).length * 0.012);
+  const observationBonus = Math.min(0.08, evidence.stableObservations * 0.04);
+  const ageBonus = ageMs >= 650 ? 0.05 : 0;
+  return {
+    text,
+    source: 'partial_fallback',
+    confidence: Math.min(0.75, 0.42 + wordBonus + observationBonus + ageBonus),
+    ageMs,
+  };
+}
 
 function isAcronymOnly(words: string[]): boolean {
   return (
@@ -54,7 +174,7 @@ export function evaluateTranscriptFinal(
   }
   const words = clean.split(/\s+/).filter(Boolean);
   const currentBuffer = coalesceBySession.get(sessionId) ?? '';
-  const merged = `${currentBuffer} ${clean}`.trim();
+  const merged = mergeTranscriptEvidence(currentBuffer, clean);
   const mergedWords = merged.split(/\s+/).filter(Boolean);
 
   // Short tech acronyms / hotword-like tokens (EPR, ERP, SQL) should submit

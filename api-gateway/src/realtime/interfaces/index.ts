@@ -3,6 +3,7 @@ export type {
   SessionQuestionPayload,
   SessionEvaluationPayload,
   StreamStatusPayload,
+  TtsStreamPayload,
   StreamDataLossPayload,
   SessionInterruptedPayload,
   SessionResumedPayload,

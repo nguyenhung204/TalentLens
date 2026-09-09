@@ -16,7 +16,6 @@ import { SubmitAnswerDto } from './dto/submit-answer.dto';
 import { InterruptSessionDto } from './dto/interrupt-session.dto';
 import {
   InterviewSession,
-  InterviewQA,
   SessionCheckpoint,
   InterruptResult,
   AnswerSubmissionRecovery,
@@ -53,7 +52,7 @@ export class InterviewController {
   async submitAnswer(
     @CurrentUser() user: JwtPayload,
     @Body() dto: SubmitAnswerDto,
-  ): Promise<InterviewQA> {
+  ): Promise<{ submission_id: string; status: 'pending' | 'accepted' }> {
     return this.interviewService.submitAnswer(user.sub, dto);
   }
 

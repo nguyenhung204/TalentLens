@@ -15,6 +15,7 @@ describe('PendingQuestionStore', () => {
 
   const question = {
     questionId: 'question-a',
+    turnId: 'session-1:T1',
     questionText: 'Tell me about your experience.',
     voiceId: 'en',
   };
@@ -27,10 +28,10 @@ describe('PendingQuestionStore', () => {
       expect.stringContaining("redis.call('set', KEYS[1]"),
       2,
       'interview:pending-question:session-1',
-      'interview:question-delivered:session-1:question-a',
+      'interview:turn-delivered:session-1:session-1:T1',
       expect.stringContaining('"status":"published"'),
       expect.any(String),
-      'question-a',
+      'session-1:T1',
     );
   });
 
@@ -38,15 +39,15 @@ describe('PendingQuestionStore', () => {
     redis.eval.mockResolvedValue('conflict');
 
     await expect(
-      store.cache('session-1', { ...question, questionId: 'question-b' }),
-    ).rejects.toThrow('Cannot replace unacknowledged question');
+      store.cache('session-1', { ...question, questionId: 'question-b', turnId: 'session-1:T2' }),
+    ).rejects.toThrow('Cannot replace unacknowledged turn');
   });
 
   it('only clears the local pending item when Redis atomically acknowledges it', async () => {
     redis.eval.mockResolvedValueOnce('created').mockResolvedValueOnce(1);
     await store.cache('session-1', question);
 
-    await expect(store.acknowledge('session-1', 'question-a')).resolves.toBe(
+    await expect(store.acknowledge('session-1', 'session-1:T1')).resolves.toBe(
       true,
     );
     expect(store.peek('session-1')).toBeUndefined();

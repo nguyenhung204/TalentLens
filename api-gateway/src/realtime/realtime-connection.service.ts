@@ -22,7 +22,9 @@ export class RealtimeConnectionService {
       client.emit('stream:status', { status: 'connected' });
       this.logger.log(`Client ${client.id} connected (userId: ${payload.sub})`);
     } catch (error) {
-      this.logger.error(`Client ${client.id} connection error: ${error instanceof Error ? error.message : 'unknown'}`);
+      this.logger.error(
+        `Client ${client.id} connection error: ${error instanceof Error ? error.message : 'unknown'}`,
+      );
       this.reject(client, 'Connection failed');
     }
   }
@@ -34,12 +36,12 @@ export class RealtimeConnectionService {
   }
 
   private extractToken(client: Socket): string | null {
-    const cookieToken = parseCookieHeader(client.handshake.headers?.cookie)[ACCESS_TOKEN_COOKIE];
+    const cookieToken = parseCookieHeader(client.handshake.headers?.cookie)[
+      ACCESS_TOKEN_COOKIE
+    ];
     if (cookieToken) return cookieToken;
     const authToken = client.handshake.auth?.token;
     if (typeof authToken === 'string') return authToken;
-    const queryToken = client.handshake.query?.token;
-    if (typeof queryToken === 'string') return queryToken;
     const header = client.handshake.headers?.authorization;
     if (typeof header === 'string') {
       const [scheme, token] = header.split(' ');

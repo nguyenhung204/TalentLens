@@ -130,12 +130,13 @@ export class InterviewService {
 
   /**
    * Submit an answer for a question in an active interview session.
-   * Persists the answer to the interview_qa table and forwards to Workflow Service via gRPC.
+   * Persists a durable submission relay row. Temporal's accepted receipt is
+   * the only path that later promotes it into interview_qa.
    */
   async submitAnswer(
     userId: string,
     dto: SubmitAnswerDto,
-  ): Promise<InterviewQA> {
+  ): Promise<{ submission_id: string; status: 'pending' | 'accepted' }> {
     // Verify session belongs to user and is active
     const session = (await this.sessions.findByIdAndUserOrFail(
       dto.session_id,
@@ -176,6 +177,7 @@ export class InterviewService {
         submissionId: dto.submission_id,
         payloadHash,
         questionId: dto.question_id,
+        turnId: dto.turn_id,
         questionIndex: dto.question_index,
         questionText: dto.question_text,
         answerText: dto.answer_text,
@@ -192,35 +194,11 @@ export class InterviewService {
         return { created: false, qaId: claim.row.qa_id, qa: null as InterviewQA | null };
       }
 
-      // This UPSERT and the durable relay row commit atomically. A failed
-      // request can therefore be recovered without requiring the browser to retry.
-      const qa = (await this.qaRepo.upsertAnswer(
-        {
-          sessionId: dto.session_id,
-          questionIndex: dto.question_index,
-          questionText: dto.question_text,
-          answerText: dto.answer_text,
-          answerAudioPath: dto.answer_audio_path ?? null,
-        },
-        client,
-      )) as InterviewQA;
-      await this.submissions.attachQAForSession(
-        client,
-        dto.session_id,
-        dto.submission_id,
-        qa.id,
-      );
-      return { created: true, qaId: qa.id, qa };
+      // Do not mutate interview_qa here. Temporal is the authority for the
+      // active turn; a stale submission must remain only a rejected relay row.
+      // The Kafka receipt consumer promotes accepted rows atomically.
+      return { created: true, qaId: null, qa: null as InterviewQA | null };
     });
-
-    const qa = persisted.qa ?? (persisted.qaId
-      ? await this.qaRepo.findById(persisted.qaId)
-      : null);
-    if (!qa) {
-      throw new InternalServerErrorException(
-        'Answer submission exists without its interview_qa record',
-      );
-    }
 
     if (persisted.created) {
       // Start best-effort delivery immediately; the polling relay remains the
@@ -228,13 +206,17 @@ export class InterviewService {
       this.answerSubmissionRelay.wake();
       this.realtimeNotifier.sendSessionProcessing(userId, dto.session_id);
     }
-    return qa as InterviewQA;
+    return {
+      submission_id: dto.submission_id,
+      status: persisted.created ? 'pending' : 'accepted',
+    };
   }
 
   private hashAnswerSubmission(dto: SubmitAnswerDto): string {
     return createHash('sha256')
       .update(JSON.stringify({
         questionId: dto.question_id,
+        turnId: dto.turn_id,
         questionIndex: dto.question_index,
         questionText: dto.question_text,
         answerText: dto.answer_text,
@@ -270,6 +252,7 @@ export class InterviewService {
     return {
       submission_id: row.submission_id,
       question_id: row.question_id,
+      turn_id: row.turn_id,
       question_index: row.question_index,
       qa_id: row.qa_id,
       status: row.status,

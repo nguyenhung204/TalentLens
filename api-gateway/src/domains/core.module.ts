@@ -7,6 +7,7 @@ import { AuthModule } from '../auth/auth.module';
 import { UserModule } from '../users/user.module';
 import { HealthModule } from '../health/health.module';
 import { OutboxModule } from '../outbox/outbox.module';
+import { RateLimitModule } from '../rate-limit/rate-limit.module';
 
 /**
  * CoreModule — foundational infrastructure available to all domain modules.
@@ -25,6 +26,7 @@ import { OutboxModule } from '../outbox/outbox.module';
     UserModule,
     HealthModule,
     OutboxModule,
+    RateLimitModule,
   ],
   exports: [
     DatabaseModule,
@@ -34,6 +36,7 @@ import { OutboxModule } from '../outbox/outbox.module';
     UserModule,
     HealthModule,
     OutboxModule,
+    RateLimitModule,
   ],
 })
 export class CoreModule {}

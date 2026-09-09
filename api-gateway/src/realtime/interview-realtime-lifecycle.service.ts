@@ -3,20 +3,26 @@ import { WsException } from '@nestjs/websockets';
 import { Socket } from 'socket.io';
 import { GrpcClientService } from '../grpc-client/grpc-client.service';
 import { SessionQueryService } from '../interviews/session-query.service';
-import { PendingQuestionStore, PendingQuestion } from './pending-question.store';
+import {
+  PendingQuestionStore,
+  PendingQuestion,
+} from './pending-question.store';
 import { AudioIngressService } from './audio-ingress.service';
 import { AudioStreamManager } from './audio-stream-manager';
 import { SessionConcludingCoordinator } from './session-concluding.coordinator';
 import { TtsPlaybackService } from './tts-playback.service';
 import { RealtimeEventEmitter } from './realtime-event-emitter.service';
-import { isNonAnswerListeningId, toMainListeningQuestionId } from './listening-question';
+import {
+  isNonAnswerListeningId,
+  toMainListeningQuestionId,
+} from './listening-question';
 
 /** Interview room business lifecycle. Deliberately independent of Gateway decorators. */
 @Injectable()
 export class InterviewRealtimeLifecycleService {
   private readonly logger = new Logger(InterviewRealtimeLifecycleService.name);
   private readonly suspended = new Set<string>();
-  private readonly noAnswerIndex = new Map<string, number>();
+  private readonly noAnswerTurnIds = new Set<string>();
   private readonly concluding = new SessionConcludingCoordinator();
 
   constructor(
@@ -51,7 +57,10 @@ export class InterviewRealtimeLifecycleService {
     this.events.resumed(userId, payload);
   }
 
-  async handleJoined(client: Socket, data: { sessionId?: string }): Promise<{ acknowledged: boolean; error?: string }> {
+  async handleJoined(
+    client: Socket,
+    data: { sessionId?: string },
+  ): Promise<{ acknowledged: boolean; error?: string }> {
     const userId = client.data?.userId as string | undefined;
     const sessionId = data?.sessionId ?? client.data?.sessionId;
     if (!userId) throw new WsException('Not authenticated');
@@ -61,7 +70,9 @@ export class InterviewRealtimeLifecycleService {
       client.emit('session:terminated', { sessionId, reason: 'system' });
       return { acknowledged: false, error: 'system_failed' };
     }
-    if (['completed', 'awaiting_media', 'evaluating'].includes(session.status)) {
+    if (
+      ['completed', 'awaiting_media', 'evaluating'].includes(session.status)
+    ) {
       client.emit('session:complete', { sessionId });
       return { acknowledged: false, error: 'session_complete' };
     }
@@ -69,7 +80,10 @@ export class InterviewRealtimeLifecycleService {
       return { acknowledged: false, error: `session_${session.status}` };
     }
     try {
-      await this.grpc.callNotifyCandidateEvent({ sessionId, eventType: 'joined' });
+      await this.grpc.callNotifyCandidateEvent({
+        sessionId,
+        eventType: 'joined',
+      });
     } catch (error) {
       return this.joinFailure(client, sessionId, error);
     }
@@ -78,114 +92,246 @@ export class InterviewRealtimeLifecycleService {
     return { acknowledged: true };
   }
 
-  async handleReady(client: Socket, data: { sessionId?: string }): Promise<{ acknowledged: boolean; error?: string }> {
-    const sessionId = (client.data?.sessionId as string | undefined) ?? data?.sessionId;
+  async handleReady(
+    client: Socket,
+    data: { sessionId?: string },
+  ): Promise<{ acknowledged: boolean; error?: string }> {
+    const sessionId =
+      (client.data?.sessionId as string | undefined) ?? data?.sessionId;
     if (!sessionId) throw new WsException('Session ID required');
     await this.assertOwner(client, sessionId);
     this.streams.cancelTTS(sessionId);
     try {
-      await this.grpc.callNotifyCandidateEvent({ sessionId, eventType: 'ready' });
+      await this.grpc.callNotifyCandidateEvent({
+        sessionId,
+        eventType: 'ready',
+      });
       return { acknowledged: true };
     } catch (error) {
-      this.logger.error(`Failed to notify ready ${sessionId}: ${String(error)}`);
+      this.logger.error(
+        `Failed to notify ready ${sessionId}: ${String(error)}`,
+      );
       return { acknowledged: false, error: 'workflow_unavailable' };
     }
   }
 
-  async acknowledgeQuestion(client: Socket, questionId?: string): Promise<{ acknowledged: boolean }> {
+  async acknowledgeQuestion(
+    client: Socket,
+    turnId?: string,
+  ): Promise<{ acknowledged: boolean }> {
     const sessionId = client.data?.sessionId as string | undefined;
-    if (!sessionId || !questionId?.trim()) throw new WsException('Session ID and question ID required');
+    if (!sessionId || !turnId?.trim())
+      throw new WsException('Session ID and turn ID required');
     await this.assertOwner(client, sessionId);
-    await this.pending.acknowledge(sessionId, questionId.trim());
+    await this.pending.acknowledge(sessionId, turnId.trim());
     return { acknowledged: true };
   }
 
-  async handleNoAnswer(client: Socket, data: { questionId?: string; questionIndex?: number }): Promise<void> {
+  async handleNoAnswer(
+    client: Socket,
+    data: { questionId?: string; turnId?: string; questionIndex?: number },
+  ): Promise<void> {
     const userId = client.data?.userId as string | undefined;
     const sessionId = client.data?.sessionId as string | undefined;
     if (!userId) throw new WsException('Not authenticated');
-    if (!sessionId) throw new WsException('Must join a session before signaling no_answer');
-    if (!data?.questionId) throw new WsException('questionId required');
-    const index = Number.isFinite(data.questionIndex) ? Number(data.questionIndex) : null;
-    if (index != null && this.noAnswerIndex.get(sessionId) === index) return;
-    if (index != null) this.noAnswerIndex.set(sessionId, index);
+    if (!sessionId)
+      throw new WsException('Must join a session before signaling no_answer');
+    if (!data?.questionId || !data?.turnId)
+      throw new WsException('questionId and turnId required');
+    const turnId = data.turnId.trim();
+    const noAnswerKey = `${sessionId}:${turnId}`;
+    if (this.noAnswerTurnIds.has(noAnswerKey)) return;
+    this.noAnswerTurnIds.add(noAnswerKey);
     try {
       const session = await this.owned(sessionId, userId);
-      if (['paused', 'forfeited', 'completed', 'awaiting_media', 'evaluating', 'system_failed'].includes(session.status)) return;
-      const answerText = this.audioIngress.getCoalescedTranscript(sessionId, true);
+      if (
+        [
+          'paused',
+          'forfeited',
+          'completed',
+          'awaiting_media',
+          'evaluating',
+          'system_failed',
+        ].includes(session.status)
+      )
+        return;
+      const conversationalContext = this.audioIngress.getStableConversationalContext(
+        sessionId,
+        turnId,
+        true,
+      );
+      this.audioIngress.discardUnacceptedFinals(sessionId, turnId);
       const questionId = toMainListeningQuestionId(data.questionId);
       if (!questionId) throw new WsException('questionId required');
+      this.logger.log(
+        `[turn] no_answer session=${sessionId} turn=${turnId} mainQuestion=${questionId} fallback=${Boolean(conversationalContext)} source=${conversationalContext?.source ?? 'none'} confidence=${conversationalContext?.confidence ?? 0}`,
+      );
       await this.grpc.callSubmitAnswer({
         sessionId,
         questionId,
-        answerText,
+        turnId,
+        // A quality-rejected partial is deliberately not an answer. It gives
+        // RouteNextTurn enough provenance to react naturally, while scoring and
+        // durable answer persistence still receive an empty official answer.
+        answerText: '',
         answerAudioPath: '',
         answerDurationMs: 0,
+        conversationalContext: conversationalContext?.text ?? '',
+        contextSource: conversationalContext?.source ?? '',
+        contextConfidence: conversationalContext?.confidence ?? 0,
         // A no-answer is also retried at-least-once by transport layers. Keep
         // its identity stable so Temporal treats replay as a no-op.
-        submissionId: `no-answer:${questionId}:${index ?? ''}`,
+        submissionId: `no-answer:${turnId}`,
       });
-      if (answerText) this.events.transcript(userId, answerText, true);
     } catch (error) {
       if (error instanceof WsException) throw error;
-      this.logger.warn(`Failed no_answer session=${sessionId}: ${String(error)}`);
+      this.logger.warn(
+        `Failed no_answer session=${sessionId}: ${String(error)}`,
+      );
     }
   }
 
-  async handlePlaybackFinished(client: Socket, data: { sessionId?: string; questionId?: string }): Promise<void> {
+  async handlePlaybackFinished(
+    client: Socket,
+    data: { sessionId?: string; questionId?: string; turnId?: string },
+  ): Promise<void> {
     const userId = client.data?.userId as string | undefined;
-    const sessionId = (client.data?.sessionId as string | undefined) ?? data?.sessionId;
+    const sessionId =
+      (client.data?.sessionId as string | undefined) ?? data?.sessionId;
     if (!userId || !sessionId) return;
-    try { await this.assertOwner(client, sessionId); } catch { return; }
+    try {
+      await this.assertOwner(client, sessionId);
+    } catch {
+      return;
+    }
     this.concluding.finalize(sessionId, 'handshake', this.concludingHooks());
     const pending = this.pending.peek(sessionId);
-    const questionId = toMainListeningQuestionId(pending?.questionId || data?.questionId || '');
-    if (!questionId || isNonAnswerListeningId(questionId)) return;
+    const questionId = pending?.questionId || data?.questionId || '';
+    const turnId = pending?.turnId || data?.turnId || '';
+    if (!questionId || !turnId || isNonAnswerListeningId(questionId)) return;
     this.audioIngress.rotateListening(
-      sessionId, userId, questionId,
+      sessionId,
+      userId,
+      questionId,
       client.data?.languagePreference as string | undefined,
       client.data?.sttHotwords as string[] | undefined,
+      turnId,
     );
   }
 
-  async cacheQuestion(sessionId: string, entry: { questionText: string; questionId: string; topic?: string; voiceId: string }): Promise<'created' | 'pending_same' | 'delivered'> {
+  async cacheQuestion(
+    sessionId: string,
+    entry: {
+      questionText: string;
+      questionId: string;
+      turnId: string;
+      topic?: string;
+      voiceId: string;
+    },
+  ): Promise<'created' | 'pending_same' | 'delivered'> {
     const result = await this.pending.cache(sessionId, entry);
     if (result === 'created') {
-      const session = await this.sessions.getSession(sessionId).catch(() => null);
-      if (session?.user_id) this.audioIngress.flushCoalescedTranscript(sessionId, session.user_id);
+      const session = await this.sessions
+        .getSession(sessionId)
+        .catch(() => null);
+      if (session?.user_id)
+        this.audioIngress.flushCoalescedTranscript(sessionId, session.user_id);
     }
     return result;
   }
 
-  replayPending(userId: string, sessionId: string, supplied?: PendingQuestion): void {
+  replayPending(
+    userId: string,
+    sessionId: string,
+    supplied?: PendingQuestion,
+  ): void {
     if (this.suspended.has(sessionId)) return;
     const pending = supplied ?? this.pending.peek(sessionId);
     if (!pending?.questionText || !pending.questionId) return;
     if (this.isClosing(pending)) {
-      this.beginConcluding(userId, sessionId, pending.questionText, this.estimateTtl(pending.questionText), pending.voiceId, pending.questionId);
+      this.beginConcluding(
+        userId,
+        sessionId,
+        pending.questionText,
+        this.estimateTtl(pending.questionText),
+        pending.voiceId,
+        pending.questionId,
+      );
       return;
     }
-    this.events.question(userId, { questionText: pending.questionText, questionId: pending.questionId, topic: pending.topic });
-    this.requestTts(userId, sessionId, pending.questionText, pending.voiceId, pending.questionId);
+    this.events.question(userId, {
+      questionText: pending.questionText,
+      questionId: pending.questionId,
+      turnId: pending.turnId,
+      topic: pending.topic,
+    });
+    this.requestTts(
+      userId,
+      sessionId,
+      pending.questionText,
+      pending.voiceId,
+      pending.questionId,
+      pending.turnId,
+    );
   }
 
-  requestTts(userId: string, sessionId: string, text: string, voiceId = 'default', questionId = ''): void {
+  async replayDelivered(
+    userId: string,
+    sessionId: string,
+    turnId: string,
+  ): Promise<void> {
+    if (this.suspended.has(sessionId)) return;
+    const delivered = await this.pending.getDelivered(sessionId, turnId);
+    if (delivered) this.replayPending(userId, sessionId, delivered);
+  }
+
+  requestTts(
+    userId: string,
+    sessionId: string,
+    text: string,
+    voiceId = 'default',
+    questionId = '',
+    turnId = '',
+    extra?: { onStreamDelivered?: (audioMs: number) => void },
+  ): void {
     this.tts.request(userId, sessionId, text, voiceId, questionId, {
       isSuspended: () => this.suspended.has(sessionId),
       pauseAudioIngress: () => this.audioIngress.pauseInactivity(sessionId),
       resumeAudioIngress: () => this.audioIngress.resumeInactivity(sessionId),
       sendAudio: (audio) => this.events.audioResponse(userId, audio),
+      sendStreamState: (streamId, status) =>
+        this.events.ttsStream(userId, {
+          sessionId,
+          streamId,
+          status,
+        }),
       sendStreamConnected: () => this.events.streamStatus(userId, 'connected'),
+      onStreamDelivered: extra?.onStreamDelivered,
     });
   }
 
-  beginConcluding(userId: string, sessionId: string, message: string, fallbackTtlMs: number, voiceId = 'en', questionId = ''): void {
-    this.concluding.begin(userId, sessionId, message, fallbackTtlMs, voiceId, this.concludingHooks(), questionId);
+  beginConcluding(
+    userId: string,
+    sessionId: string,
+    message: string,
+    fallbackTtlMs: number,
+    voiceId = 'en',
+    questionId = '',
+  ): void {
+    this.concluding.begin(
+      userId,
+      sessionId,
+      message,
+      fallbackTtlMs,
+      voiceId,
+      this.concludingHooks(),
+      questionId,
+    );
   }
 
   complete(sessionId: string): void {
     this.suspended.delete(sessionId);
-    this.noAnswerIndex.delete(sessionId);
+    for (const key of this.noAnswerTurnIds) if (key.startsWith(`${sessionId}:`)) this.noAnswerTurnIds.delete(key);
     this.concluding.clear(sessionId);
     this.audioIngress.clearSession(sessionId);
     void this.pending.clear(sessionId);
@@ -193,7 +339,8 @@ export class InterviewRealtimeLifecycleService {
 
   private async owned(sessionId: string, userId: string): Promise<any> {
     const session = await this.sessions.getSession(sessionId);
-    if (!session || session.user_id !== userId) throw new WsException('Forbidden');
+    if (!session || session.user_id !== userId)
+      throw new WsException('Forbidden');
     return session;
   }
 
@@ -205,15 +352,24 @@ export class InterviewRealtimeLifecycleService {
     await this.owned(sessionId, userId);
   }
 
-  private async joinFailure(client: Socket, sessionId: string, error: unknown): Promise<{ acknowledged: boolean; error: string }> {
+  private async joinFailure(
+    client: Socket,
+    sessionId: string,
+    error: unknown,
+  ): Promise<{ acknowledged: boolean; error: string }> {
     const message = error instanceof Error ? error.message : String(error);
     if (/already completed|not found/i.test(message)) {
-      const latest = await this.sessions.getSession(sessionId).catch(() => null);
+      const latest = await this.sessions
+        .getSession(sessionId)
+        .catch(() => null);
       if (latest?.status === 'system_failed') {
         client.emit('session:terminated', { sessionId, reason: 'system' });
         return { acknowledged: false, error: 'system_failed' };
       }
-      if (latest && ['completed', 'awaiting_media', 'evaluating'].includes(latest.status)) {
+      if (
+        latest &&
+        ['completed', 'awaiting_media', 'evaluating'].includes(latest.status)
+      ) {
         client.emit('session:complete', { sessionId });
         return { acknowledged: false, error: 'session_complete' };
       }
@@ -225,19 +381,47 @@ export class InterviewRealtimeLifecycleService {
   }
 
   private isClosing(pending: PendingQuestion): boolean {
-    return (pending.topic ?? '').toLowerCase() === 'closing' || toMainListeningQuestionId(pending.questionId).toLowerCase().endsWith('-closing');
+    return (
+      (pending.topic ?? '').toLowerCase() === 'closing' ||
+      toMainListeningQuestionId(pending.questionId)
+        .toLowerCase()
+        .endsWith('-closing')
+    );
   }
 
   private estimateTtl(text: string): number {
-    return Math.max(2500, text.split(/\s+/).filter(Boolean).length * 420) + 3000;
+    return (
+      Math.max(2500, text.split(/\s+/).filter(Boolean).length * 420) + 3000
+    );
   }
 
   private concludingHooks() {
     return {
-      sendSessionConcluding: (userId: string, payload: any) => this.events.concluding(userId, payload),
-      requestTTS: (userId: string, sessionId: string, text: string, voiceId: string, questionId?: string) => this.requestTts(userId, sessionId, text, voiceId, questionId),
-      onFinalize: (userId: string, sessionId: string, reason: 'handshake' | 'timeout' | 'system') => {
-        this.noAnswerIndex.delete(sessionId);
+      sendSessionConcluding: (userId: string, payload: any) =>
+        this.events.concluding(userId, payload),
+      requestTTS: (
+        userId: string,
+        sessionId: string,
+        text: string,
+        voiceId: string,
+        questionId?: string,
+      ) => {
+        this.requestTts(userId, sessionId, text, voiceId, questionId, '', {
+          onStreamDelivered: (audioMs: number) => {
+            this.concluding.armFallbackTimer(
+              sessionId,
+              audioMs,
+              this.concludingHooks(),
+            );
+          },
+        });
+      },
+      onFinalize: (
+        userId: string,
+        sessionId: string,
+        reason: 'handshake' | 'timeout' | 'system',
+      ) => {
+        for (const key of this.noAnswerTurnIds) if (key.startsWith(`${sessionId}:`)) this.noAnswerTurnIds.delete(key);
         this.audioIngress.clearSession(sessionId);
         this.events.terminated(userId, { sessionId, reason });
       },

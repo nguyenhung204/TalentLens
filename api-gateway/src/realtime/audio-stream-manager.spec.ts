@@ -327,6 +327,8 @@ describe('AudioStreamManager', () => {
         text: 'Hello',
         voiceId: 'default',
         sessionId: 'session-1',
+        questionId: 'question-1',
+        ttsStartMs: 0,
       };
 
       manager.generateTTS(request, {
@@ -344,6 +346,8 @@ describe('AudioStreamManager', () => {
         text: 'Hello',
         voiceId: 'default',
         sessionId: 'session-1',
+        questionId: 'question-1',
+        ttsStartMs: 0,
       };
 
       manager.generateTTS(request, {
@@ -369,6 +373,8 @@ describe('AudioStreamManager', () => {
         text: 'Hello',
         voiceId: 'default',
         sessionId: 'session-1',
+        questionId: 'question-1',
+        ttsStartMs: 0,
       };
 
       manager.generateTTS(request, {
@@ -389,6 +395,8 @@ describe('AudioStreamManager', () => {
         text: 'Hello',
         voiceId: 'default',
         sessionId: 'session-1',
+        questionId: 'question-1',
+        ttsStartMs: 0,
       };
 
       manager.generateTTS(request, {

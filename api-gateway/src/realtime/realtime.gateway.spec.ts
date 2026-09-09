@@ -222,7 +222,7 @@ describe('RealtimeGateway', () => {
       });
     });
 
-    it('should authenticate client with token from query parameter', () => {
+    it('should reject token supplied only in a query parameter', () => {
       const client = createMockSocket({
         handshake: {
           auth: {},
@@ -231,16 +231,10 @@ describe('RealtimeGateway', () => {
         } as any,
       });
 
-      mockJwtService.verify.mockReturnValue({
-        sub: 'user-456',
-        email: 'test@example.com',
-        roles: ['candidate'],
-      });
-
       gateway.handleConnection(client);
 
-      expect(mockJwtService.verify).toHaveBeenCalledWith('query-token');
-      expect(client.data.userId).toBe('user-456');
+      expect(mockJwtService.verify).not.toHaveBeenCalled();
+      expect(client.disconnect).toHaveBeenCalledWith(true);
     });
 
     it('should authenticate client with token from Authorization header', () => {
@@ -627,6 +621,7 @@ describe('RealtimeGateway', () => {
         gateway.cacheSessionQuestion('session-abc', {
           questionText: 'Tell me about a project.',
           questionId: 'q-1',
+          turnId: 'session-abc:T1',
           voiceId: 'en',
         }),
       ).rejects.toThrow('redis unavailable');
@@ -639,9 +634,10 @@ describe('RealtimeGateway', () => {
         gateway.cacheSessionQuestion('session-abc', {
           questionText: 'A later question',
           questionId: 'q-2',
+          turnId: 'session-abc:T2',
           voiceId: 'en',
         }),
-      ).rejects.toThrow('Cannot replace unacknowledged question');
+      ).rejects.toThrow('Cannot replace unacknowledged turn');
     });
 
     it('acknowledges the matching pending question idempotently', async () => {
@@ -652,14 +648,14 @@ describe('RealtimeGateway', () => {
       });
 
       await expect(
-        gateway.handleQuestionAcknowledged(client, { questionId: 'q-1' }),
+        gateway.handleQuestionAcknowledged(client, { turnId: 'session-abc:T1' }),
       ).resolves.toEqual({ acknowledged: true });
       expect(mockRedis.eval).toHaveBeenCalledWith(
-        expect.stringContaining("pending.questionId ~= ARGV[1]"),
+        expect.stringContaining('pending.turnId ~= ARGV[1]'),
         2,
         'interview:pending-question:session-abc',
-        'interview:question-delivered:session-abc:q-1',
-        'q-1',
+        'interview:turn-delivered:session-abc:session-abc:T1',
+        'session-abc:T1',
         '86400',
       );
     });
@@ -675,18 +671,16 @@ describe('RealtimeGateway', () => {
       }).not.toThrow();
     });
 
-    it('should end gRPC stream when client with session disconnects', () => {
+    it('defers local audio cleanup when the final session socket disconnects', () => {
       const client = createMockSocket();
       client.data = { userId: 'user-123', sessionId: 'session-1' };
 
       gateway.handleDisconnect(client);
 
-      expect(mockAudioStreamManager.endStream).toHaveBeenCalledWith(
-        'session-1',
-      );
+      expect(mockAudioStreamManager.endStream).not.toHaveBeenCalled();
     });
 
-    it('should not call endStream when client has no session', () => {
+    it('should not schedule cleanup when client has no session', () => {
       const client = createMockSocket();
       client.data = { userId: 'user-123' };
 
@@ -778,6 +772,7 @@ describe('RealtimeGateway', () => {
       await gateway.cacheSessionQuestion('session-1', {
         questionText: 'Thank you for your time. Goodbye!',
         questionId: 'hr-q-1-closing',
+        turnId: 'session-1:T9',
         topic: 'closing',
         voiceId: 'en',
       });
@@ -800,6 +795,7 @@ describe('RealtimeGateway', () => {
       await gateway.cacheSessionQuestion('session-1', {
         questionText: 'That is all for today.',
         questionId: 'hr-q-3-closing',
+        turnId: 'session-1:T10',
         voiceId: 'en',
       });
 
@@ -816,6 +812,7 @@ describe('RealtimeGateway', () => {
       await gateway.cacheSessionQuestion('session-1', {
         questionText: 'Tell me about a hard bug you fixed.',
         questionId: 'hr-q-2',
+        turnId: 'session-1:T8',
         topic: 'technical',
         voiceId: 'en',
       });
@@ -844,6 +841,7 @@ describe('RealtimeGateway', () => {
       await gateway.handleTtsPlaybackFinished(client, {
         sessionId: 'session-1',
         questionId: 'hr-q-1',
+        turnId: 'session-1:T2',
       });
 
       expect(mockAudioStreamManager.rotateListeningStream).toHaveBeenCalledWith(
@@ -852,6 +850,7 @@ describe('RealtimeGateway', () => {
         expect.any(Object),
         'en',
         undefined,
+        'session-1:T2',
       );
     });
 

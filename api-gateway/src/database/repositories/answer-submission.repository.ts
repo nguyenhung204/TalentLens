@@ -9,7 +9,7 @@ export type AnswerSubmissionStatus =
   | 'signaled'
   | 'processed'
   | 'rejected';
-export type WorkflowSubmissionStatus = 'accepted' | 'duplicate' | 'stale' | 'failed';
+export type WorkflowSubmissionStatus = 'accepted' | 'duplicate' | 'STALE_TURN' | 'failed';
 
 export interface AnswerSubmissionRow {
   id: string;
@@ -18,6 +18,7 @@ export interface AnswerSubmissionRow {
   submission_id: string;
   payload_hash: string;
   question_id: string;
+  turn_id: string;
   question_index: number;
   question_text: string;
   answer_text: string;
@@ -44,6 +45,7 @@ export interface CreateAnswerSubmissionInput {
   submissionId: string;
   payloadHash: string;
   questionId: string;
+  turnId: string;
   questionIndex: number;
   questionText: string;
   answerText: string;
@@ -64,10 +66,10 @@ export class AnswerSubmissionRepository extends BaseRepository {
     const inserted = await this.queryWith<AnswerSubmissionRow>(
       client,
       `INSERT INTO interview_answer_submissions (
-         session_id, user_id, submission_id, payload_hash, question_id,
+         session_id, user_id, submission_id, payload_hash, question_id, turn_id,
          question_index, question_text, answer_text, answer_audio_path,
          answer_duration_ms
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
        ON CONFLICT (session_id, submission_id) DO NOTHING
        RETURNING *`,
       [
@@ -76,6 +78,7 @@ export class AnswerSubmissionRepository extends BaseRepository {
         input.submissionId,
         input.payloadHash,
         input.questionId,
+        input.turnId,
         input.questionIndex,
         input.questionText,
         input.answerText,
@@ -110,6 +113,21 @@ export class AnswerSubmissionRepository extends BaseRepository {
        SET qa_id = $3, updated_at = NOW()
        WHERE session_id = $1 AND submission_id = $2`,
       [sessionId, submissionId, qaId],
+    );
+  }
+
+  /** Stage an artifact under its exact conversational turn. */
+  async recordAudioPathForTurn(
+    sessionId: string,
+    turnId: string,
+    audioPath: string,
+  ): Promise<AnswerSubmissionRow | null> {
+    return this.queryOne<AnswerSubmissionRow>(
+      `UPDATE interview_answer_submissions
+       SET answer_audio_path = $3, updated_at = NOW()
+       WHERE session_id = $1 AND turn_id = $2 AND status <> 'rejected'
+       RETURNING *`,
+      [sessionId, turnId, audioPath],
     );
   }
 
@@ -223,12 +241,28 @@ export class AnswerSubmissionRepository extends BaseRepository {
     submissionId: string;
     workflowStatus: WorkflowSubmissionStatus;
     appliedAction?: string;
-  }): Promise<AnswerSubmissionRow | null> {
+  }, client?: PoolClient): Promise<AnswerSubmissionRow | null> {
     const terminalStatus: AnswerSubmissionStatus =
-      input.workflowStatus === 'stale' || input.workflowStatus === 'failed'
+      input.workflowStatus === 'STALE_TURN' || input.workflowStatus === 'failed'
         ? 'rejected'
         : 'processed';
-    const result = await this.query<AnswerSubmissionRow>(
+    const result = client
+      ? await this.queryWith<AnswerSubmissionRow>(client,
+      `UPDATE interview_answer_submissions
+       SET status = $3, workflow_status = $4, applied_action = $5,
+           processed_at = NOW(), updated_at = NOW(), error_message = NULL,
+           lease_token = NULL, lease_expires_at = NULL
+       WHERE session_id = $1 AND submission_id = $2
+         AND status NOT IN ('processed', 'rejected')
+       RETURNING *`,
+      [
+        input.sessionId,
+        input.submissionId,
+        terminalStatus,
+        input.workflowStatus,
+        input.appliedAction ?? null,
+      ])
+      : await this.query<AnswerSubmissionRow>(
       `UPDATE interview_answer_submissions
        SET status = $3, workflow_status = $4, applied_action = $5,
            processed_at = NOW(), updated_at = NOW(), error_message = NULL,

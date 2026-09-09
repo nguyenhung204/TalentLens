@@ -102,7 +102,9 @@ describe('SessionConcludingCoordinator', () => {
     });
     expect(requestTTS).toHaveBeenCalledWith('u1', 's1', 'Thanks', 'en', '');
 
-    jest.advanceTimersByTime(5000);
+    // The coordinator intentionally grants the error path a generous 10s
+    // budget so a slow VieNeu stream cannot truncate its closing sentence.
+    jest.advanceTimersByTime(10000);
     expect(onFinalize).toHaveBeenCalledWith('u1', 's1', 'timeout');
 
     coord.begin('u1', 's2', 'Bye', 2000, 'en', hooks);

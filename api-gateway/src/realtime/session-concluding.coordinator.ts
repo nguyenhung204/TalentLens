@@ -28,8 +28,32 @@ export type SessionConcludingHooks = {
 
 /**
  * Owns the per-session concluding timer map and coordinates the
- * concluding → terminate handshake (client playback finished or TTL).
+ * concluding → terminate handshake (client playback_finished or TTL).
+ *
+ * Timer discipline (fixes closing-phrase truncation):
+ *   begin()          — sends session:concluding + starts TTS synthesis.
+ *                      Does NOT start the TTL timer yet because the audio has
+ *                      not left the server.
+ *   armFallbackTimer — called by TtsPlaybackService.onEnd() once all audio
+ *                      bytes have been sent to the browser. The TTL starts from
+ *                      that point so it represents actual playback time, not
+ *                      the sum of synthesis + delivery + playback.
+ *
+ * If the client sends tts:playback_finished before the TTL fires,
+ * finalize() cancels the timer and terminates cleanly.
+ *
+ * If armFallbackTimer is never called (TTS errors out), the ErrorTtl fires
+ * instead (generous: text-speed estimate so UX degrades gracefully).
  */
+
+/** How long to wait after gRPC onEnd before forcing termination (covers client
+ *  jitter buffer + slow network last-mile). */
+const POST_STREAM_PLAYBACK_PAD_MS = 4_500;
+/** Minimum total TTL — covers scenarios where onEnd fires very quickly. */
+const MIN_FALLBACK_TTL_MS = 4_000;
+/** Error path: use this TTL if TTS never streamed anything. */
+const ERROR_TTL_MS = 8_000;
+
 export class SessionConcludingCoordinator {
   private readonly concludingSessions = new Map<
     string,
@@ -46,17 +70,44 @@ export class SessionConcludingCoordinator {
     questionId = '',
   ): void {
     this.clear(sessionId);
-    const boundedTtl = Math.max(4000, fallbackTtlMs);
+    // Send the event to the client immediately (displays the closing message in
+    // the UI) but do NOT start the TTL yet — audio has not been sent yet.
     hooks.sendSessionConcluding(userId, {
       sessionId,
       message,
-      fallbackTtlMs: boundedTtl,
+      fallbackTtlMs: Math.max(MIN_FALLBACK_TTL_MS, fallbackTtlMs),
     });
     hooks.requestTTS(userId, sessionId, message, voiceId, questionId);
-    const timer = setTimeout(() => {
+    // Arm an error-path timer: if TTS errors / onEnd never fires within a
+    // generous window the session is still terminated.
+    const errorTimer = setTimeout(() => {
       this.finalize(sessionId, 'timeout', hooks);
-    }, boundedTtl);
-    this.concludingSessions.set(sessionId, { userId, timer });
+    }, Math.max(ERROR_TTL_MS, fallbackTtlMs + 5_000));
+    this.concludingSessions.set(sessionId, { userId, timer: errorTimer });
+  }
+
+  /**
+   * Called by TtsPlaybackService when the gRPC stream finishes sending audio.
+   * Replaces the error-path timer with a tighter one that accounts for actual
+   * playback time (audio duration + client jitter buffer + network).
+   *
+   * @param audioMs  Estimated milliseconds of audio just sent (word × 420ms).
+   */
+  armFallbackTimer(
+    sessionId: string,
+    audioMs: number,
+    hooks: Pick<SessionConcludingHooks, 'onFinalize'>,
+  ): void {
+    const entry = this.concludingSessions.get(sessionId);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    const ttl = Math.max(
+      MIN_FALLBACK_TTL_MS,
+      audioMs + POST_STREAM_PLAYBACK_PAD_MS,
+    );
+    entry.timer = setTimeout(() => {
+      this.finalize(sessionId, 'timeout', hooks);
+    }, ttl);
   }
 
   finalize(

@@ -259,6 +259,23 @@ export class GrpcClientService implements OnModuleDestroy {
     return this.workflowCircuitBreaker.getState();
   }
 
+  async checkReady(
+    service: 'ai' | 'workflow',
+    timeoutMs = 1000,
+  ): Promise<void> {
+    const client =
+      service === 'ai' ? this.getAIClient() : this.getWorkflowClient();
+    await new Promise<void>((resolve, reject) => {
+      client.waitForReady(
+        new Date(Date.now() + timeoutMs),
+        (error: Error | null) => {
+          if (error) reject(error);
+          else resolve();
+        },
+      );
+    });
+  }
+
   /** Exposed for testing: record success on a circuit breaker */
   recordSuccess(service: 'ai' | 'workflow'): void {
     this.getCircuitBreaker(service).recordSuccess();

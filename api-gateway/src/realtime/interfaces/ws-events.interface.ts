@@ -5,11 +5,15 @@
 export interface TranscriptPayload {
   text: string;
   isFinal: boolean;
+  /** Main listening turn that produced this STT event. */
+  questionId?: string;
+  turnId?: string;
 }
 
 export interface SessionQuestionPayload {
   questionText: string;
   questionId: string;
+  turnId: string;
   topic?: string;
 }
 
@@ -19,7 +23,14 @@ export interface SessionEvaluationPayload {
 }
 
 export interface StreamStatusPayload {
-  status: 'connected' | 'buffering' | 'disconnected';
+  status: 'connected' | 'buffering' | 'checking_microphone' | 'disconnected';
+}
+
+/** Explicit lifecycle; packet gaps do not imply an utterance has ended. */
+export interface TtsStreamPayload {
+  sessionId: string;
+  streamId: number;
+  status: 'started' | 'ended';
 }
 
 export interface StreamDataLossPayload {
@@ -50,7 +61,8 @@ export interface SessionProcessingPayload {
 export interface SessionTurnProcessedPayload {
   sessionId: string;
   submissionId: string;
-  status: 'accepted' | 'duplicate' | 'stale' | 'failed';
+  turnId: string;
+  status: 'accepted' | 'duplicate' | 'STALE_TURN' | 'failed';
   appliedAction?: string;
 }
 

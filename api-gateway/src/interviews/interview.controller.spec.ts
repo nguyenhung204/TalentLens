@@ -91,6 +91,8 @@ describe('InterviewController', () => {
         question_index: 0,
         question_text: 'Tell me about yourself',
         answer_text: 'I am a developer...',
+        question_id: 'question-001',
+        submission_id: 'submission-001',
       };
       const mockQA = {
         id: 'qa-001',

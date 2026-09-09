@@ -8,7 +8,12 @@ export interface TtsPlaybackCallbacks {
   pauseAudioIngress(): void;
   resumeAudioIngress(): void;
   sendAudio(audio: Buffer): void;
+  sendStreamState(streamId: number, status: 'started' | 'ended'): void;
   sendStreamConnected(): void;
+  /** Optional: called when all audio bytes have been flushed to the client.
+   *  Used by SessionConcludingCoordinator to arm the fallback TTL from the
+   *  moment audio delivery is complete rather than from when synthesis starts. */
+  onStreamDelivered?(audioLengthMs: number): void;
 }
 
 /** TTS timing, playback persistence retries and gRPC streaming. */
@@ -16,8 +21,12 @@ export interface TtsPlaybackCallbacks {
 export class TtsPlaybackService {
   private readonly logger = new Logger(TtsPlaybackService.name);
   private readonly sessionStartedAt = new Map<string, number>();
-  private readonly recordingClock = new Map<string, { elapsedMs: number; wallMs: number }>();
+  private readonly recordingClock = new Map<
+    string,
+    { elapsedMs: number; wallMs: number }
+  >();
   private readonly playheadRetryTimers = new Map<string, NodeJS.Timeout>();
+  private readonly streamIds = new Map<string, number>();
 
   constructor(
     private readonly audioStreams: AudioStreamManager,
@@ -27,7 +36,10 @@ export class TtsPlaybackService {
   initializeSession(sessionId: string, startedAt?: Date | string | null): void {
     if (this.sessionStartedAt.has(sessionId)) return;
     const parsed = startedAt ? new Date(startedAt).getTime() : NaN;
-    this.sessionStartedAt.set(sessionId, Number.isFinite(parsed) ? parsed : Date.now());
+    this.sessionStartedAt.set(
+      sessionId,
+      Number.isFinite(parsed) ? parsed : Date.now(),
+    );
   }
 
   recordClock(sessionId: string, elapsedMs: number): void {
@@ -36,7 +48,11 @@ export class TtsPlaybackService {
     this.sessionStartedAt.set(sessionId, wallMs - elapsedMs);
   }
 
-  applyPlayhead(sessionId: string, questionId: string, elapsedMs: number): void {
+  applyPlayhead(
+    sessionId: string,
+    questionId: string,
+    elapsedMs: number,
+  ): void {
     this.recordClock(sessionId, elapsedMs);
     void this.applyPlayheadWithRetry(sessionId, questionId, elapsedMs);
   }
@@ -50,7 +66,9 @@ export class TtsPlaybackService {
     callbacks: TtsPlaybackCallbacks,
   ): void {
     if (callbacks.isSuspended()) {
-      this.logger.log(`Skipping TTS for paused/interrupted session ${sessionId}`);
+      this.logger.log(
+        `Skipping TTS for paused/interrupted session ${sessionId}`,
+      );
       return;
     }
     const clock = this.recordingClock.get(sessionId);
@@ -65,35 +83,83 @@ export class TtsPlaybackService {
       }
       ttsStartMs = Math.max(0, Date.now() - startedAt);
     }
-    const request: TTSRequest = { text, voiceId, sessionId, questionId, ttsStartMs };
+    const request: TTSRequest = {
+      text,
+      voiceId,
+      sessionId,
+      questionId,
+      ttsStartMs,
+    };
+    const streamId = (this.streamIds.get(sessionId) ?? 0) + 1;
+    this.streamIds.set(sessionId, streamId);
     callbacks.pauseAudioIngress();
+    callbacks.sendStreamState(streamId, 'started');
     const startedAt = Date.now();
     let firstChunkLogged = false;
-    this.audioStreams.generateTTS(request, {
-      onTTSAudio: (audio) => {
-        if (!firstChunkLogged) {
-          firstChunkLogged = true;
-          this.logger.log(`[slo] tts_first_byte session=${sessionId} ms=${Date.now() - startedAt} chars=${text.length}`);
-        }
-        callbacks.sendAudio(audio);
-      },
-      onError: (error) => {
-        if (!/CANCELLED/i.test(error.message || '')) {
-          this.logger.error(`TTS error for session ${sessionId}: ${error.message}`);
-        }
-        callbacks.resumeAudioIngress();
-        callbacks.sendStreamConnected();
-      },
-      onEnd: () => {
-        callbacks.resumeAudioIngress();
-        callbacks.sendStreamConnected();
-      },
-    });
+    let totalAudioBytes = 0;
+    let settled = false;
+    const isCurrent = () => this.streamIds.get(sessionId) === streamId;
+    const finish = () => {
+      if (settled || !isCurrent()) return;
+      settled = true;
+      callbacks.resumeAudioIngress();
+      callbacks.sendStreamConnected();
+      callbacks.sendStreamState(streamId, 'ended');
+    };
+    try {
+      this.audioStreams.generateTTS(request, {
+        onTTSAudio: (audio) => {
+          if (!isCurrent()) return;
+          if (!firstChunkLogged) {
+            firstChunkLogged = true;
+            this.logger.log(
+              `[slo] tts_first_byte session=${sessionId} ms=${Date.now() - startedAt} chars=${text.length}`,
+            );
+          }
+          totalAudioBytes += audio.byteLength;
+          callbacks.sendAudio(audio);
+        },
+        onError: (error) => {
+          if (!/CANCELLED/i.test(error.message || '')) {
+            this.logger.error(
+              `TTS error for session ${sessionId}: ${error.message}`,
+            );
+          }
+          finish();
+        },
+        onEnd: () => {
+          if (settled || !isCurrent()) return;
+          settled = true;
+          callbacks.resumeAudioIngress();
+          callbacks.sendStreamConnected();
+          callbacks.sendStreamState(streamId, 'ended');
+          if (callbacks.onStreamDelivered) {
+            // Estimate audio duration from bytes: 48kHz mono PCM16 = 96000 B/s.
+            // This is a lower-bound — better than the word-count guess used for
+            // the initial error-path TTL.
+            const audioMs =
+              totalAudioBytes > 0
+                ? Math.round((totalAudioBytes / 96_000) * 1000)
+                : Math.max(
+                    2500,
+                    text.split(/\s+/).filter(Boolean).length * 420,
+                  );
+            callbacks.onStreamDelivered(audioMs);
+          }
+        },
+      });
+    } catch (error) {
+      this.logger.error(
+        `Unable to create TTS stream for session ${sessionId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      finish();
+    }
   }
 
   clearSession(sessionId: string): void {
     this.sessionStartedAt.delete(sessionId);
     this.recordingClock.delete(sessionId);
+    this.streamIds.delete(sessionId);
     for (const [key, timer] of this.playheadRetryTimers) {
       if (key.startsWith(`${sessionId}:`)) {
         clearTimeout(timer);
@@ -102,25 +168,43 @@ export class TtsPlaybackService {
     }
   }
 
-  private async applyPlayheadWithRetry(sessionId: string, questionId: string, elapsedMs: number): Promise<void> {
+  private async applyPlayheadWithRetry(
+    sessionId: string,
+    questionId: string,
+    elapsedMs: number,
+  ): Promise<void> {
     const key = `${sessionId}:${questionId}`;
     const existing = this.playheadRetryTimers.get(key);
     if (existing) clearTimeout(existing);
     this.playheadRetryTimers.delete(key);
     const tryApply = async (attempt: number): Promise<void> => {
       try {
-        if ((await this.sessions.updateTtsPlayhead(sessionId, questionId, elapsedMs)) > 0) return;
+        if (
+          (await this.sessions.updateTtsPlayhead(
+            sessionId,
+            questionId,
+            elapsedMs,
+          )) > 0
+        )
+          return;
       } catch (error) {
-        this.logger.warn(`TTS playhead update failed session=${sessionId} q=${questionId}: ${error instanceof Error ? error.message : String(error)}`);
+        this.logger.warn(
+          `TTS playhead update failed session=${sessionId} q=${questionId}: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
       if (attempt >= 15) {
-        this.logger.warn(`TTS playhead gave up session=${sessionId} q=${questionId} start_ms=${elapsedMs}`);
+        this.logger.warn(
+          `TTS playhead gave up session=${sessionId} q=${questionId} start_ms=${elapsedMs}`,
+        );
         return;
       }
-      const timer = setTimeout(() => {
-        this.playheadRetryTimers.delete(key);
-        void tryApply(attempt + 1);
-      }, Math.min(2_000, 250 * attempt));
+      const timer = setTimeout(
+        () => {
+          this.playheadRetryTimers.delete(key);
+          void tryApply(attempt + 1);
+        },
+        Math.min(2_000, 250 * attempt),
+      );
       this.playheadRetryTimers.set(key, timer);
     };
     await tryApply(1);
