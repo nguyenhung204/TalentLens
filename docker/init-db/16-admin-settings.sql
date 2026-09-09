@@ -90,7 +90,7 @@ VALUES (
 INSERT INTO platform_settings (key, value, group_name, label, description, type, min_value, max_value, step)
 VALUES (
     'tts.vieneu.temperature',
-    '0.75',
+    '0.82',
     'tts_vieneu',
     'Voice expressiveness',
     'Controls how varied and natural the voice sounds. Lower (0.5–0.6) = calm, consistent. Higher (0.8–0.9) = more expressive, slight variation between utterances. Default 0.75.',

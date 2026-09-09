@@ -23,6 +23,30 @@ services:
     networks:
       - interview-net
 
+  # Forward-only migration runner for an existing postgres_data volume.
+  # init-db handles the first boot; this job records and applies migrations
+  # added after the legacy baseline (21) on every subsequent compose up.
+  db-migrations:
+    image: postgres:16-alpine
+    container_name: interview-db-migrations
+    restart: "no"
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: interview_platform
+      POSTGRES_USER: interview
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
+      MIGRATION_MIN_VERSION: "22"
+    volumes:
+      - ./docker/init-db:/migrations:ro
+      - ./docker/run-migrations.sh:/run-migrations.sh:ro
+    entrypoint: ["/bin/sh", "/run-migrations.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - interview-net
+
   redis:
     image: redis:7-alpine
     container_name: interview-redis
@@ -133,7 +157,7 @@ services:
       - TEMPORAL_ADDRESS=temporal:7233
       - TEMPORAL_CORS_ORIGINS=http://localhost:3000
     ports:
-      - "8080:8080"
+      - "8181:8080"
     networks:
       - interview-net
 
@@ -198,6 +222,7 @@ services:
         INCLUDE_CUDA: ${INCLUDE_CUDA:-0}
     container_name: interview-ai-service
     environment:
+      APP_ENV: ${APP_ENV:-development}
       GRPC_PORT: "50051"
       KAFKA_BROKERS: kafka:9092
       MINIO_ENDPOINT: minio:9000
@@ -220,25 +245,8 @@ services:
       DB_USER: interview
       DB_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
       ANALYSIS_REPOSITORY_PERSIST: "true"
-      TTS_DISABLED: ${TTS_DISABLED:-false}
-      # Hybrid: VI→VieNeu true-stream, EN→Piper. VieNeu fail → Piper for VI too.
-      TTS_PROVIDER: ${TTS_PROVIDER:-vieneu}
-      VIENEU_BACKEND: ${VIENEU_BACKEND:-onnx}
-      # fp32 = natural vocoder quality on CPU (~400–600MB RAM vs int8).
-      VIENEU_PRECISION: ${VIENEU_PRECISION:-fp32}
-      # True-stream: ~0.5s first pack, ~1.5s steady (fewer WAV seams / less stutter).
-      VIENEU_FIRST_CHUNK_SECONDS: ${VIENEU_FIRST_CHUNK_SECONDS:-0.50}
-      VIENEU_STREAM_CHUNK_SECONDS: ${VIENEU_STREAM_CHUNK_SECONDS:-1.50}
-      VIENEU_ZERO_CROSS_WINDOW_SECONDS: ${VIENEU_ZERO_CROSS_WINDOW_SECONDS:-0.050}
-      VIENEU_EDGE_FADE_MS: ${VIENEU_EDGE_FADE_MS:-4}
-      VIENEU_SHORT_UTTERANCE_CHARS: ${VIENEU_SHORT_UTTERANCE_CHARS:-800}
-      VIENEU_TARGET_PEAK: ${VIENEU_TARGET_PEAK:-0.88}
-      VIENEU_VOICE_VI: ${VIENEU_VOICE_VI:-Đoan Trang}
-      VIENEU_STYLE_VI: ${VIENEU_STYLE_VI:-tu_nhien}
-      # VIENEU_SILENCE_P and VIENEU_TEMPERATURE are managed via Admin → Settings (DB).
-      # Kept here as emergency override only — leave empty to use DB values.
-      # VIENEU_SILENCE_P: 0.35
-      # VIENEU_TEMPERATURE: 0.75
+      # All TTS/STT/flow-control runtime settings are loaded from PostgreSQL
+      # through the gateway's Redis-backed settings snapshot.
       # ORT/OMP: intra_op ≤ container CPUs; PASSIVE avoids spin-wait heat.
       ORT_INTRA_OP_NUM_THREADS: ${ORT_INTRA_OP_NUM_THREADS:-2}
       ORT_INTER_OP_NUM_THREADS: ${ORT_INTER_OP_NUM_THREADS:-1}
@@ -247,12 +255,6 @@ services:
       PIPER_VOICE_DIR: /app/data/piper_voices
       PIPER_VOICE_VI: ${PIPER_VOICE_VI:-vi_VN-vais1000-medium}
       PIPER_VOICE_EN: ${PIPER_VOICE_EN:-en_US-lessac-medium}
-      TRANSCRIPTION_STUB: ${TRANSCRIPTION_STUB:-false}
-      WHISPER_MODEL: ${WHISPER_MODEL:-large-v3-turbo-q5_0}
-      # "auto" degrades to CPU when no GPU is exposed. Enable the GPU by
-      # layering docker-compose.gpu.yml (pins cuda + wider beam).
-      WHISPER_DEVICE: ${WHISPER_DEVICE:-auto}
-      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-}
       WHISPER_MODEL_DIR: /opt/app-home/whisper-ggml
       # Torch-free MiniLM ONNX for RAG (seeded from image bake).
       EMBEDDING_MODEL_DIR: /opt/app-home/minilm-onnx
@@ -262,31 +264,8 @@ services:
       HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
       HF_TOKEN: ${HF_TOKEN:-}
       HUGGING_FACE_HUB_TOKEN: ${HF_TOKEN:-}
-      STT_SPEECH_RMS: ${STT_SPEECH_RMS:-350}
-      STT_SILENCE_RMS: ${STT_SILENCE_RMS:-500}
-      STT_TRAILING_SILENCE_SECONDS: ${STT_TRAILING_SILENCE_SECONDS:-0.9}
-      STT_MIN_TRANSCRIBE_SECONDS: ${STT_MIN_TRANSCRIBE_SECONDS:-1.0}
-      STT_PARTIAL_INTERVAL: ${STT_PARTIAL_INTERVAL:-2}
-      STT_VAD_FILTER: ${STT_VAD_FILTER:-true}
-      STT_INFER_MIN_RMS: ${STT_INFER_MIN_RMS:-1000}
-      STT_INFER_MIN_VAD_PROB: ${STT_INFER_MIN_VAD_PROB:-0.75}
-      STT_WEAK_SIGNAL_RMS_MAX: ${STT_WEAK_SIGNAL_RMS_MAX:-1800}
-      STT_WEAK_SIGNAL_MIN_VAD_PROB: ${STT_WEAK_SIGNAL_MIN_VAD_PROB:-0.90}
-      STT_NOISE_SPIKE_RMS: ${STT_NOISE_SPIKE_RMS:-2000}
-      STT_NOISE_SPIKE_MAX_SEC: ${STT_NOISE_SPIKE_MAX_SEC:-1.2}
-      STT_NOISE_SPIKE_MIN_VAD_PROB: ${STT_NOISE_SPIKE_MIN_VAD_PROB:-0.85}
-      STT_CPU_PARTIAL_INTERVAL: ${STT_CPU_PARTIAL_INTERVAL:-0}
-      STT_NO_SPEECH_THRESHOLD: ${STT_NO_SPEECH_THRESHOLD:-0.72}
-      STT_COMPRESSION_RATIO_THRESHOLD: ${STT_COMPRESSION_RATIO_THRESHOLD:-1.9}
-      STT_LOGPROB_THRESHOLD: ${STT_LOGPROB_THRESHOLD:-"-1.0"}
-      STT_SEGMENT_NO_SPEECH_REJECT: ${STT_SEGMENT_NO_SPEECH_REJECT:-0.85}
-      STT_ENTROPY_THRESHOLD: ${STT_ENTROPY_THRESHOLD:-2.2}
-      STT_MAX_UTTERANCE_SECONDS: ${STT_MAX_UTTERANCE_SECONDS:-16}
-      STT_BEAM_SIZE: ${STT_BEAM_SIZE:-5}
-      STT_PARTIAL_BEAM_SIZE: ${STT_PARTIAL_BEAM_SIZE:-1}
-      STT_FORCE_LANGUAGE: ${STT_FORCE_LANGUAGE:-true}
       ASSEMBLE_OFFLINE_STT: ${ASSEMBLE_OFFLINE_STT:-true}
-      OTEL_EXPORTER_OTLP_ENDPOINT: ""
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     volumes:
       # Piper ONNX voices — lazy-downloaded from HF on first use (do NOT bake into image).
       # On Linux hosts ensure the container user can write:
@@ -306,6 +285,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      db-migrations:
+        condition: service_completed_successfully
       kafka:
         condition: service_healthy
       minio-init:
@@ -333,7 +314,7 @@ services:
       dockerfile: ai-service/Dockerfile.workers
       target: integrity-worker
     container_name: interview-integrity-worker
-    command: ["python", "-m", "audit.integrity_worker"]
+    command: ["python", "-m", "audit.integrity.worker"]
     environment:
       KAFKA_BROKERS: kafka:9092
       MINIO_ENDPOINT: minio:9000
@@ -351,11 +332,14 @@ services:
       ORT_INTRA_OP_NUM_THREADS: "1"
       ORT_INTER_OP_NUM_THREADS: "1"
       OMP_NUM_THREADS: "1"
+      WORKER_HEALTH_PORT: "8091"
     volumes:
       - ./data/ecapa-onnx:/opt/app-home/ecapa-onnx
     depends_on:
       postgres:
         condition: service_healthy
+      db-migrations:
+        condition: service_completed_successfully
       kafka:
         condition: service_healthy
       kafka-init:
@@ -364,6 +348,11 @@ services:
         condition: service_completed_successfully
       ai-service:
         condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/health', timeout=2)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
     networks:
       - interview-net
 
@@ -375,7 +364,7 @@ services:
       dockerfile: ai-service/Dockerfile.workers
       target: rich-media-worker
     container_name: interview-rich-media-worker
-    command: ["python", "-m", "audit.rich_media_worker"]
+    command: ["python", "-m", "audit.rich_media.worker"]
     environment:
       KAFKA_BROKERS: kafka:9092
       MINIO_ENDPOINT: minio:9000
@@ -389,16 +378,19 @@ services:
       DB_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
       WHISPER_MODEL_DIR: /opt/baked-whisper-ggml
       BAKED_WHISPER_HOME: /opt/baked-whisper-ggml
-      WHISPER_MODEL: base
-      RICH_MEDIA_WHISPER_MODEL: base
-      WHISPER_DEVICE: cpu
+      WHISPER_MODEL: large-v3
+      RICH_MEDIA_WHISPER_MODEL: large-v3
+      RICH_MEDIA_WHISPER_DEVICE: auto
       WHISPER_N_THREADS: "1"
       OMP_NUM_THREADS: "1"
       RICH_MEDIA_LATCH_SEC: ${RICH_MEDIA_LATCH_SEC:-8}
       RICH_MEDIA_LATCH_MAX_RETRIES: ${RICH_MEDIA_LATCH_MAX_RETRIES:-8}
+      WORKER_HEALTH_PORT: "8092"
     depends_on:
       postgres:
         condition: service_healthy
+      db-migrations:
+        condition: service_completed_successfully
       kafka:
         condition: service_healthy
       kafka-init:
@@ -407,6 +399,11 @@ services:
         condition: service_completed_successfully
       ai-service:
         condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/health', timeout=2)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
     networks:
       - interview-net
 
@@ -416,6 +413,7 @@ services:
       dockerfile: workflow-service/Dockerfile
     container_name: interview-workflow-service
     environment:
+      APP_ENV: ${APP_ENV:-development}
       GRPC_PORT: "50052"
       KAFKA_BROKERS: kafka:9092
       TEMPORAL_HOST: temporal:7233
@@ -426,7 +424,7 @@ services:
       DB_NAME: interview_platform
       DB_USER: interview
       DB_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
-      OTEL_EXPORTER_OTLP_ENDPOINT: ""
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     ports:
       - "50052:50052"
     depends_on:
@@ -440,6 +438,8 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+      db-migrations:
+        condition: service_completed_successfully
     healthcheck:
       test:
         ["CMD-SHELL", "/bin/grpc_health_probe -addr=localhost:50052 || exit 1"]
@@ -464,6 +464,9 @@ services:
       DB_USER: interview
       DB_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
       REDIS_URL: redis://redis:6379
+      # Realtime Socket.IO rooms must remain distributed even if this compose
+      # file is later scaled beyond one gateway instance.
+      REALTIME_REQUIRE_REDIS_ADAPTER: "true"
       KAFKA_BROKERS: kafka:9092
       MINIO_ENDPOINT: minio
       MINIO_PORT: "9000"
@@ -482,7 +485,7 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:3001,http://frontend:3000,http://api-gateway:3001}
       AI_SERVICE_URL: ai-service:50051
       WORKFLOW_SERVICE_URL: workflow-service:50052
-      NODE_ENV: development
+      NODE_ENV: ${NODE_ENV:-development}
       PORT: "3001"
       KAFKAJS_NO_PARTITIONER_WARNING: "1"
       PDF_FRONTEND_URL: ${PDF_FRONTEND_URL:-http://frontend:3000}
@@ -492,6 +495,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      db-migrations:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       kafka:
@@ -503,7 +508,7 @@ services:
       workflow-service:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:3001/health || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://localhost:3001/health/ready || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5

@@ -109,11 +109,12 @@ CREATE TABLE outbox_events (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     processed_at TIMESTAMPTZ,
     retry_count INTEGER NOT NULL DEFAULT 0,
-    error_message TEXT
+    error_message TEXT,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- Index for efficient polling by the Outbox Relay Worker
-CREATE INDEX idx_outbox_events_status_created ON outbox_events (status, created_at)
+CREATE INDEX idx_outbox_events_status_next_attempt ON outbox_events (status, next_attempt_at, created_at)
     WHERE status = 'pending';
 
 -- Processed Events (idempotent consumer deduplication)

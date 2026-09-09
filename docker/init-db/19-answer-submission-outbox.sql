@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS interview_answer_submissions (
     submission_id VARCHAR(255) NOT NULL,
     payload_hash CHAR(64) NOT NULL,
     question_id VARCHAR(500) NOT NULL,
+    turn_id VARCHAR(500) NOT NULL,
     question_index INTEGER NOT NULL,
     question_text TEXT NOT NULL,
     answer_text TEXT NOT NULL,

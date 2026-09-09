@@ -7,8 +7,8 @@
 # Usage (Windows + Docker Desktop / WSL2, or Linux with nvidia-container-toolkit):
 #   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --force-recreate ai-service
 #
-# Place ggml-large-v3-turbo-q5_0.bin under ./data/whisper-ggml (or let the
-# entrypoint keep ggml-base from the image bake until you add the turbo file).
+# The entrypoint verifies and downloads the CPU/GPU model catalogue into
+# ./data/whisper-ggml before ai-service starts; no manual model copy is needed.
 #
 # Verify the GPU is visible inside the container:
 #   docker exec interview-ai-service nvidia-smi -L
@@ -20,14 +20,8 @@ services:
       args:
         INCLUDE_CUDA: "1"
     environment:
-      WHISPER_DEVICE: cuda
-      # Quantization is in the GGML filename — leave compute_type empty.
-      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-}
-      # large-v3-turbo Q5_0 balances WER (VI IT vocab) vs VRAM. Override with
-      # WHISPER_MODEL=base if the GPU has < 4 GB free.
-      WHISPER_MODEL: ${WHISPER_MODEL:-large-v3-turbo-q5_0}
-      # GPU decode is cheap — use a wider beam on the committed final for accuracy.
-      STT_BEAM_SIZE: ${STT_BEAM_SIZE:-5}
+      # GPU visibility is topology. Select stt.device and stt.model in
+      # Admin Settings, then restart ai-service for startup-only changes.
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
     gpus: all
