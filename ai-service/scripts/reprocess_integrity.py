@@ -10,8 +10,8 @@ logging.basicConfig(level=logging.INFO)
 
 from minio import Minio
 
-from audit.artifact_latch import wait_for_session_artifacts
-from audit.integrity_worker import (
+from audit.integrity.artifacts import wait_for_session_artifacts
+from audit.integrity.worker import (
     VoiceprintAuditor,
     _db_connect,
     _ensure_integrity_schema,

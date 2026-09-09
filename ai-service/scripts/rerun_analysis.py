@@ -11,7 +11,7 @@ import psycopg2
 from cv_analysis.config import CVAnalysisConfig
 from cv_analysis.groq_client import GroqLLMClient
 from cv_analysis.repository import AnalysisRepository
-from cv_analysis.service import CVAnalysisService
+from cv_analysis.application import CVAnalysisService
 
 
 def main() -> None:

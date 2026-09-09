@@ -10,7 +10,7 @@ logging.basicConfig(level=logging.INFO)
 
 from minio import Minio
 
-from audit.rich_media_worker import (
+from audit.rich_media.worker import (
     _db_connect,
     _ensure_schema,
     process_session,

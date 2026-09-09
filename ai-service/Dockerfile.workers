@@ -46,25 +46,25 @@ RUN --mount=type=cache,target=/root/.cache/pip \
       "onnxruntime>=1.16.0" \
       "av"
 
-# Only audit modules needed for integrity_worker entrypoint.
+# Only the integrity bounded context is needed by this entrypoint.
 COPY --chown=app:app ai-service/src/audit/__init__.py ./src/audit/
-COPY --chown=app:app ai-service/src/audit/integrity_worker.py ./src/audit/
-COPY --chown=app:app ai-service/src/audit/artifact_latch.py ./src/audit/
-COPY --chown=app:app ai-service/src/audit/trust_score.py ./src/audit/
-COPY --chown=app:app ai-service/src/audit/vision_aggregate.py ./src/audit/
-COPY --chown=app:app ai-service/src/audit/voice_integrity.py ./src/audit/
+COPY --chown=app:app ai-service/src/audit/object_storage.py ./src/audit/
+COPY --chown=app:app ai-service/src/audit/worker_health.py ./src/audit/
+COPY --chown=app:app ai-service/src/audit/integrity/ ./src/audit/integrity/
 
 USER app
 WORKDIR /app/src
-CMD ["python", "-m", "audit.integrity_worker"]
+CMD ["python", "-m", "audit.integrity.worker"]
 
 # ── rich-media-worker ─────────────────────────────────────────────────────────
 FROM worker-base AS rich-media-worker
 
+ARG RICH_MEDIA_WHISPER_MODEL=large-v3
+
 ENV BAKED_WHISPER_HOME=/opt/baked-whisper-ggml \
     WHISPER_MODEL_DIR=/opt/baked-whisper-ggml \
-    WHISPER_MODEL=base \
-    RICH_MEDIA_WHISPER_MODEL=base \
+    WHISPER_MODEL=${RICH_MEDIA_WHISPER_MODEL} \
+    RICH_MEDIA_WHISPER_MODEL=${RICH_MEDIA_WHISPER_MODEL} \
     WHISPER_DEVICE=cpu
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -79,27 +79,36 @@ RUN --mount=type=cache,target=/root/.cache/pip \
       "requests>=2.28.0" \
       "tqdm>=4.65.0"
 
-# Bake ggml-base into the image (offline chapters never hit HF at runtime).
+# Bake the higher-accuracy offline model into the image; runtime never fetches
+# weights, so a worker restart cannot regress transcription quality.
 RUN mkdir -p "$BAKED_WHISPER_HOME" \
-    && curl -fsSL -o "$BAKED_WHISPER_HOME/ggml-base.bin" \
-      "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin" \
+    && curl -fsSL -o "$BAKED_WHISPER_HOME/ggml-${RICH_MEDIA_WHISPER_MODEL}.bin" \
+      "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-${RICH_MEDIA_WHISPER_MODEL}.bin" \
     && chown -R app:app "$BAKED_WHISPER_HOME"
 
 COPY --chown=app:app ai-service/src/audit/__init__.py ./src/audit/
-COPY --chown=app:app ai-service/src/audit/rich_media_worker.py ./src/audit/
-COPY --chown=app:app ai-service/src/audit/pip_stitch.py ./src/audit/
-COPY --chown=app:app ai-service/src/audit/word_chapters.py ./src/audit/
-COPY --chown=app:app ai-service/src/audit/voice_integrity.py ./src/audit/
-COPY --chown=app:app ai-service/src/audit/offline_answer_text.py ./src/audit/
+COPY --chown=app:app ai-service/src/audit/object_storage.py ./src/audit/
+COPY --chown=app:app ai-service/src/audit/worker_health.py ./src/audit/
+COPY --chown=app:app ai-service/src/audit/rich_media/ ./src/audit/rich_media/
+# Rich-media downloads objects through the shared integrity voice I/O helpers.
+COPY --chown=app:app ai-service/src/audit/integrity/__init__.py ./src/audit/integrity/
+COPY --chown=app:app ai-service/src/audit/integrity/voice.py ./src/audit/integrity/
+
+# The model loader uses the shared settings facade for its CPU thread setting.
+COPY --chown=app:app ai-service/src/infrastructure/__init__.py ./src/infrastructure/
+COPY --chown=app:app ai-service/src/infrastructure/settings.py ./src/infrastructure/
 
 # Minimal transcription surface for offline Whisper (avoid full live STT package).
 COPY --chown=app:app ai-service/docker/worker-audio-init.py ./src/audio/__init__.py
 COPY --chown=app:app ai-service/docker/worker-transcription-init.py ./src/audio/transcription/__init__.py
 COPY --chown=app:app ai-service/src/audio/transcription/config.py ./src/audio/transcription/
 COPY --chown=app:app ai-service/src/audio/transcription/device.py ./src/audio/transcription/
-COPY --chown=app:app ai-service/src/audio/transcription/model_loader.py ./src/audio/transcription/
-COPY --chown=app:app ai-service/src/audio/transcription/whisper_cpp_backend.py ./src/audio/transcription/
+COPY --chown=app:app ai-service/src/audio/transcription/hypothesis.py ./src/audio/transcription/
+COPY --chown=app:app ai-service/src/audio/transcription/engines/ ./src/audio/transcription/engines/
+# Explicit operational entrypoint for safe, one-session recovery of a failed
+# PiP/chapter job. It shares this image's exact FFmpeg and Whisper runtime.
+COPY --chown=app:app ai-service/scripts/reprocess_rich_media.py ./scripts/
 
 USER app
 WORKDIR /app/src
-CMD ["python", "-m", "audit.rich_media_worker"]
+CMD ["python", "-m", "audit.rich_media.worker"]

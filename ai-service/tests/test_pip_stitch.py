@@ -16,6 +16,7 @@ from audit.pip_stitch import (
     build_pip_audio_filter,
     concat_mediarecorder_webm,
     remux_chunks,
+    split_mediarecorder_epochs,
     stitch_pip_from_chunks,
 )
 
@@ -81,6 +82,23 @@ def test_concat_mediarecorder_webm_joins_bytes(tmp_path: Path):
     dest = tmp_path / "out.webm"
     assert concat_mediarecorder_webm([a, b], dest) is True
     assert dest.read_bytes() == b"HEADTAIL"
+
+
+def test_split_mediarecorder_epochs_at_a_resumed_webm_header(tmp_path: Path):
+    initial = tmp_path / "initial.webm"
+    initial_slice = tmp_path / "initial-slice.webm"
+    resumed = tmp_path / "resumed.webm"
+    resumed_slice = tmp_path / "resumed-slice.webm"
+    initial.write_bytes(b"\x1a\x45\xdf\xa3first")
+    initial_slice.write_bytes(b"cluster")
+    resumed.write_bytes(b"\x1a\x45\xdf\xa3second")
+    resumed_slice.write_bytes(b"cluster")
+
+    epochs = split_mediarecorder_epochs(
+        [initial, initial_slice, resumed, resumed_slice]
+    )
+
+    assert epochs == [[initial, initial_slice], [resumed, resumed_slice]]
 
 
 def test_remux_chunks_raw_concats_before_single_remux(tmp_path: Path):

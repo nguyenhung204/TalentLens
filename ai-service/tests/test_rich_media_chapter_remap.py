@@ -8,6 +8,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from audit.rich_media_worker import (
+    _pip_duration_is_acceptable,
     _question_starts_from_chunk_durations,
     _remap_chapters_to_questions,
 )
@@ -67,3 +68,12 @@ def test_question_starts_from_probed_chunk_durations():
         ]
     )
     assert starts == {0: 0, 1: 13_500}
+
+
+def test_rejects_a_pip_output_that_lost_most_mediarecorder_chunks():
+    # A historical failure produced ~30 seconds from 330 seconds of chunks.
+    assert _pip_duration_is_acceptable(29_801, 330_000) is False
+
+
+def test_accepts_small_final_timeslice_variance_in_pip_duration():
+    assert _pip_duration_is_acceptable(243_133, 250_000) is True
