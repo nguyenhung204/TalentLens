@@ -15,7 +15,7 @@ export function AdminGuard({ children }: AdminGuardProps) {
 
   useEffect(() => {
     if (!user?.roles?.includes('admin')) {
-      router.replace('/campaigns');
+      router.replace('/jobs');
     }
   }, [user, router]);
 

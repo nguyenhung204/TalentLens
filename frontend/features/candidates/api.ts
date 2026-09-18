@@ -8,6 +8,7 @@ import type {
   CreateCampaignCandidateInput,
   GenerateCandidateInviteInput,
   GeneratedCandidateInvite,
+  InvitationEmailDraft,
 } from './types';
 
 function campaignPath(campaignId: string): string {
@@ -24,8 +25,10 @@ function normalizeCampaignCandidate(
   return {
     ...candidate,
     phone: candidate.phone ?? null,
+    invite_id: candidate.invite_id ?? null,
     invite_token: candidate.invite_token ?? null,
     invite_status: candidate.invite_status ?? null,
+    invite_expires_at: candidate.invite_expires_at ?? null,
     session_id: candidate.session_id ?? null,
     cv_document_id: candidate.cv_document_id ?? null,
     cv_filename: candidate.cv_filename ?? null,
@@ -97,8 +100,8 @@ export function createCampaignCandidate(
 export async function generateCandidateInvite(
   input: GenerateCandidateInviteInput,
 ): Promise<GeneratedCandidateInvite> {
-  const invite = await apiJson<{ invite_url: string }>(
-    '/invites',
+  const invite = await apiJson<{ id: string; invite_url: string }>(
+    '/invites/prepare',
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -110,7 +113,27 @@ export async function generateCandidateInvite(
     },
     'Failed to generate invite',
   );
-  return { candidateId: input.candidateId, inviteUrl: invite.invite_url };
+  return { candidateId: input.candidateId, inviteId: invite.id, inviteUrl: invite.invite_url };
+}
+
+export function getInvitationEmailDrafts(inviteId: string): Promise<{ drafts: InvitationEmailDraft[] }> {
+  return apiJson(`/invites/${encodeURIComponent(inviteId)}/email-drafts`, { method: 'POST' }, 'Failed to generate email drafts');
+}
+
+export function sendInvitationEmail(inviteId: string, input: InvitationEmailDraft): Promise<unknown> {
+  return apiJson(
+    `/invites/${encodeURIComponent(inviteId)}/send`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) },
+    'Failed to queue invitation email',
+  );
+}
+
+export function revokeCandidateInvite(token: string): Promise<unknown> {
+  return apiJson(
+    `/invites/${encodeURIComponent(token)}/revoke`,
+    { method: 'POST' },
+    'Failed to revoke invitation',
+  );
 }
 
 export async function uploadCampaignCandidateCv({

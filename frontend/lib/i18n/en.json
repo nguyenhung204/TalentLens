@@ -40,18 +40,26 @@
   "forgotPassword.error": "Failed to send reset link",
 
   "nav.home": "Home",
+  "nav.dashboard": "Dashboard",
   "nav.analytics": "Analytics",
   "nav.logout": "Logout",
   "nav.campaigns": "Campaigns",
+  "nav.jobs": "Jobs",
   "nav.questionBank": "Question Bank",
   "nav.organization": "Organization",
+  "nav.platformSettings": "Platform settings",
   "nav.candidates": "Candidates",
+  "nav.invitations": "Invitations",
+  "nav.mail": "Mail",
+  "nav.mailDesigns": "Mail designs",
+  "nav.interviews": "Interviews",
+  "nav.reports": "Reports",
   "nav.settings": "Settings",
 
-  "campaigns.title": "Hiring Campaigns",
-  "campaigns.create": "New Campaign",
+  "campaigns.title": "Jobs",
+  "campaigns.create": "New job",
   "campaigns.createHint": "Enter the JD and company context. The system uses them to generate and score interview questions.",
-  "campaigns.createSubmit": "Create campaign",
+  "campaigns.createSubmit": "Create job",
   "campaigns.empty": "No campaigns yet. Create one to import CVs and invite candidates.",
   "campaigns.needOrg": "Create or select an organization first",
   "campaigns.status": "Status",
@@ -206,6 +214,21 @@
   "organization.create": "Create workspace",
   "organization.members": "Members",
   "organization.inviteMember": "Invite HR member",
+
+  "settings.title": "Settings",
+  "settings.description": "Organization profile, HR reply-to details, team members, and access configuration.",
+  "settings.workspace": "Workspace",
+  "settings.name": "Name",
+  "settings.slug": "Slug",
+  "settings.role": "Your role",
+  "settings.switchOrg": "Switch organization",
+  "settings.noOrg": "No organization yet. Create a workspace from the Jobs page.",
+  "settings.openJobs": "Open jobs",
+  "settings.inviteHint": "The user must already have an account. They will be added with the HR role.",
+  "settings.invitePlaceholder": "colleague@company.com",
+  "settings.inviteSuccess": "{email} added as HR member.",
+  "settings.inviteError": "Failed to invite member",
+  "settings.loadError": "Failed to load organization",
 
   "invite.landing": "Interview invitation",
   "invite.loginRequired": "Sign in with the email this invite was sent to continue.",
@@ -625,6 +648,7 @@
   "common.notFound": "Not Found",
   "common.accessDenied": "Access Denied",
   "common.close": "Close",
+  "common.copy": "Copy",
 
   "language.en": "English",
   "language.vi": "Tiếng Việt",
@@ -717,6 +741,11 @@
   "candidates.colInvite": "Invite",
   "candidates.colReview": "Review",
   "candidates.searchPlaceholder": "Search candidates…",
+  "candidates.viewCv": "View CV",
+  "candidates.uploadCv": "Upload CV",
+  "candidates.deleteCv": "Delete CV",
+  "candidates.copyInviteLink": "Copy invite link",
+  "candidates.linkCopied": "Link copied!",
   "candidates.noMatch": "No candidates match your search.",
   "candidates.empty": "No candidates yet. Add one below or import CVs from a campaign.",
   "candidates.pickCampaign": "Select campaign…",
@@ -731,11 +760,225 @@
   "campaigns.candidatesManageHint": "Add people, generate invite links, and review interviews on the Candidates screen.",
   "campaigns.openCandidates": "Open candidates",
 
+  "reports.eyebrow": "Hiring evidence",
+  "reports.title": "Reports",
+  "reports.description": "Review completed interviews, transcripts, CV fit, and analysis for each candidate.",
+  "reports.totalReports": "Completed reports",
+  "reports.pendingReviews": "Pending reviews",
+  "reports.reviewCompletion": "Review completion",
+  "reports.view": "View report",
+  "reports.emptyTitle": "No reports yet",
+  "reports.emptyDescription": "Reports are generated after a candidate completes an interview.",
+  "reports.openCandidates": "Open candidates",
+  "reports.search": "Search reports…",
+  "reports.emptySearch": "No reports match your search.",
+  "reports.colCandidate": "Candidate",
+  "reports.colCampaign": "Campaign",
+  "reports.colStatus": "Status",
+  "reports.colSessionId": "Session ID",
+  "reports.colActions": "Actions",
+
+  "interviews.title": "Interviews",
+  "interviews.eyebrow": "Interview operations",
+  "interviews.description": "Track scheduled, active, completed, and failed interview sessions.",
+  "interviews.totalSessions": "Total sessions",
+  "interviews.inProgress": "In progress",
+  "interviews.completed": "Completed",
+  "interviews.viewReport": "View report",
+  "interviews.openInterview": "Open interview",
+  "interviews.emptyTitle": "No interview sessions yet",
+  "interviews.emptyDescription": "Interview sessions are created when a candidate starts an interview.",
+  "interviews.openCandidates": "Open candidates",
+  "interviews.search": "Search interviews…",
+  "interviews.emptySearch": "No interviews match your search.",
+  "interviews.colCandidate": "Candidate",
+  "interviews.colCampaign": "Campaign",
+  "interviews.colStatus": "Status",
+  "interviews.colSessionId": "Session ID",
+  "interviews.colActions": "Actions",
+
   "questionBank.colQuestion": "Question",
   "questionBank.colTags": "Tags",
   "questionBank.questionEnPlaceholder": "Question (EN)",
   "questionBank.questionViPlaceholder": "Question (VI)",
   "questionBank.answerEnPlaceholder": "Expected answer (EN)",
   "questionBank.answerViPlaceholder": "Expected answer (VI)",
-  "questionBank.tagsPlaceholder": "Tags (comma-separated)"
+  "questionBank.tagsPlaceholder": "Tags (comma-separated)",
+
+  "mail.editor.designTitle": "Email design editor",
+  "mail.editor.contentTitle": "Email content editor",
+  "mail.editor.designHint": "Use this only when your team maintains the email design. Most recruiters only need to edit the email content.",
+  "mail.editor.contentHint": "Write the message your candidate will receive. Use the buttons below to add personal details safely; no HTML or CSS is needed.",
+  "mail.editor.close": "Close editor",
+  "mail.editor.nameLabel": "Preset name",
+  "mail.editor.namePlaceholder": "For example: Professional interview invitation",
+  "mail.editor.styleLabel": "Style tag",
+  "mail.editor.stylePlaceholder": "For example: Professional",
+  "mail.editor.htmlLabel": "Email design code (HTML)",
+  "mail.editor.subjectLabel": "Email subject",
+  "mail.editor.subjectPlaceholder": "For example: Your interview invitation",
+  "mail.editor.bodyLabel": "Email message",
+  "mail.editor.bodyHint": "Press Enter to start a new paragraph.",
+  "mail.editor.bodyPlaceholder": "Write your email here…",
+  "mail.editor.variablesTitle": "Add personal details",
+  "mail.editor.variablesHint": "Select a field to insert it into the message. The system fills it in for each candidate when sending.",
+  "mail.editor.saveDesign": "Save design",
+  "mail.editor.saveContent": "Save content",
+  "mail.title": "Mail",
+  "mail.history": "Delivery history",
+  "mail.tabHistory": "Delivery history",
+  "mail.tabTemplates": "Campaign templates",
+  "mail.templates.loading": "Loading templates…",
+  "mail.templates.emptyTitle": "No campaign templates yet",
+  "mail.templates.emptyDescription": "Attach a mail template to a campaign to send invitation emails.",
+  "mail.templates.campaign": "Campaign",
+  "mail.templates.subject": "Subject",
+  "mail.templates.attachedAt": "Last updated",
+  "mail.templates.actions": "Actions",
+  "mail.templates.edit": "Edit",
+  "mail.createCampaignMail": "Create campaign mail",
+  "mail.search": "Search candidate or email",
+  "mail.filterStatus": "All statuses",
+  "mail.noMail": "No mail yet",
+  "mail.wizard.title": "Create mail for a campaign",
+  "mail.wizard.backToHistory": "Back to delivery history",
+  "mail.wizard.chooseDesign": "Choose design",
+  "mail.wizard.createContent": "Create content",
+  "mail.wizard.editContent": "Edit content",
+    "mail.wizard.preview": "Final preview",
+    "mail.wizard.attach": "Attach to campaign",
+    "mail.wizard.saveOrAttach": "Save or attach",
+    "mail.wizard.saveOrAttachHint": "Save this mail for reuse now, or choose a campaign to attach its immutable version.",
+  "mail.wizard.continue": "Continue",
+  "mail.wizard.back": "Back",
+  "mail.wizard.viewPreview": "Preview",
+  "mail.wizard.hidePreview": "Hide preview",
+    "mail.wizard.systemDesigns": "System designs",
+    "mail.wizard.systemTemplates": "System templates",
+  "mail.wizard.customTemplates": "Your custom templates",
+  "mail.wizard.myDesigns": "My AI designs",
+  "mail.wizard.createWithAi": "Create a custom design with AI",
+  "mail.wizard.designPrompt": "Describe the visual style and layout",
+  "mail.wizard.designName": "Design name",
+  "mail.wizard.designAiHint": "Describe the visual structure, brand mood, color palette, and spacing — not the email content. AI will produce a reusable layout shell that any mail content can be placed into.",
+  "mail.wizard.subject": "Subject",
+  "mail.wizard.body": "Email content",
+  "mail.wizard.useAi": "Generate with AI",
+    "mail.wizard.aiInstruction": "What should AI help with?",
+    "mail.wizard.contentAiHint": "Give AI a creative brief — a tone, a feeling, a moment — and it will write something worth reading.",
+    "mail.wizard.contentPrompt": "e.g. \"Warm and direct — make the candidate feel genuinely chosen, not mass-emailed. Close with a sense of momentum.\"",
+    "mail.wizard.generateDraft": "Generate with AI",
+    "mail.wizard.improveDraft": "Improve this draft",
+    "mail.wizard.previewContent": "Your message will appear here.",
+  "mail.wizard.saveTemplate": "Save as a reusable template",
+  "mail.wizard.templateName": "Template name",
+  "mail.wizard.selectCampaign": "Select a campaign",
+  "mail.wizard.attachMail": "Attach mail",
+    "mail.wizard.attached": "Mail has been attached to the campaign",
+    "mail.wizard.templateSaved": "Reusable mail template saved",
+    "mail.wizard.saveTemplateOnly": "Save reusable template",
+  "mail.wizard.aiFailed": "AI could not create a proposal. Your draft is unchanged.",
+  "mail.wizard.language": "Language",
+  "mail.wizard.languageEn": "English",
+  "mail.wizard.languageVi": "Vietnamese",
+  "mail.wizard.designPreviewTitle": "Design preview",
+  "mail.wizard.useThisDesign": "Use this design",
+  "mail.wizard.noDesign": "Choose a design to continue.",
+  "mail.wizard.mobile": "Mobile",
+  "mail.wizard.desktop": "Desktop",
+  "mail.wizard.rewrite": "Rewrite",
+  "mail.wizard.shorten": "Shorten",
+  "mail.wizard.expand": "Expand",
+  "mail.wizard.professional": "Professional",
+  "mail.wizard.friendly": "Friendly",
+  "mail.wizard.improveCta": "Improve CTA",
+  "mail.wizard.aiVariableNote": "AI only changes style and tone. Variables like {{interview_url}} and {{candidate_name}} are always preserved.",
+  "mail.admin.title": "Mail designs",
+  "mail.admin.newDraft": "New draft",
+  "mail.admin.release": "Release",
+  "mail.admin.newVersion": "New version",
+  "mail.admin.draft": "Draft",
+  "mail.admin.released": "Released"
+  ,"mail.delivery.candidate": "Candidate"
+  ,"mail.delivery.campaign": "Campaign"
+  ,"mail.delivery.status": "Status"
+  ,"mail.delivery.sentAt": "Sent at"
+  ,"mail.delivery.preview": "Preview"
+  ,"mail.delivery.resend": "Resend"
+  ,"mail.delivery.loading": "Loading mail…"
+  ,"mail.delivery.delivered": "Delivered"
+  ,"mail.delivery.failed": "Failed"
+  ,"mail.delivery.queued": "Queued"
+  ,"mail.delivery.processing": "Sending"
+  ,"mail.delivery.retry": "Retrying"
+  ,"mail.delivery.bounced": "Bounced"
+  ,"mail.delivery.complained": "Complaint"
+  ,"mail.invitation.eyebrow": "Interview access"
+  ,"mail.invitation.title": "Invitations"
+  ,"mail.invitation.description": "Manage interview links, expiry, usage, and access. Delivery status and email content live in Mail."
+  ,"mail.invitation.addCandidates": "Add candidates"
+  ,"mail.invitation.totalLinks": "Total links"
+  ,"mail.invitation.waiting": "Waiting to be used"
+  ,"mail.invitation.used": "Used"
+  ,"mail.invitation.emptyTitle": "No invitations yet"
+  ,"mail.invitation.emptyDescription": "Generate an interview link from a candidate record when a job is ready."
+  ,"mail.invitation.openCandidates": "Open candidates"
+  ,"mail.invitation.candidate": "Candidate"
+  ,"mail.invitation.job": "Job"
+  ,"mail.invitation.linkStatus": "Link status"
+  ,"mail.invitation.expires": "Expires"
+  ,"mail.invitation.interview": "Interview"
+  ,"mail.invitation.action": "Action"
+  ,"mail.invitation.reviewSession": "Review session"
+  ,"mail.invitation.notStarted": "Not started"
+  ,"mail.invitation.openLink": "Open link"
+  ,"mail.invitation.send": "Send invitation"
+  ,"mail.invitation.createNewLink": "Create new link"
+  ,"mail.invitation.createLink": "Create link"
+  ,"mail.invitation.emailTitle": "Invitation email"
+  ,"mail.invitation.emailDescription": "Choose an AI draft, edit it, then preview before it enters the delivery queue."
+  ,"mail.invitation.design": "Design"
+  ,"mail.invitation.content": "Content"
+  ,"mail.invitation.aiDraft": "AI draft {number}"
+  ,"mail.invitation.emailSubject": "Email subject"
+  ,"mail.invitation.emailBody": "Email body"
+  ,"mail.invitation.savePreset": "Save content preset"
+  ,"mail.invitation.edit": "Edit"
+  ,"mail.invitation.preview": "Preview"
+  ,"mail.invitation.confirmQueue": "Confirm and queue"
+  ,"mail.invitation.templateName": "Template name"
+  ,"mail.invitation.revokeConfirm": "Revoke this interview link? The candidate will no longer be able to use it."
+  ,"mail.invitation.failedCreate": "Failed to create invitation"
+  ,"mail.invitation.failedDrafts": "Failed to generate email drafts"
+  ,"mail.invitation.saved": "Mail content preset saved"
+  ,"mail.invitation.failedSave": "Failed to save template"
+  ,"mail.invitation.queued": "Mail queued for delivery"
+  ,"mail.invitation.failedQueue": "Failed to queue mail"
+  ,"mail.invitation.revoked": "Invitation link revoked"
+  ,"mail.invitation.failedRevoke": "Failed to revoke invitation link"
+  ,"mail.invitation.editTemplate": "Edit template"
+  ,"mail.invitation.noTemplate": "No mail template is set for this campaign. Set one up first."
+
+  ,"mail.customTemplates.title": "Custom templates"
+  ,"mail.customTemplates.emptyTitle": "No custom templates yet"
+  ,"mail.customTemplates.emptyDescription": "Save a reusable template from the mail wizard to reuse it across campaigns."
+  ,"mail.customTemplates.emptySearch": "No custom templates match your search."
+  ,"mail.customTemplates.search": "Search custom templates…"
+  ,"mail.customTemplates.colName": "Name"
+  ,"mail.customTemplates.colLanguage": "Language"
+  ,"mail.customTemplates.preview": "Preview"
+  ,"mail.customTemplates.noDesigns": "No designs available."
+  ,"mail.customTemplates.saveSuccess": "Template saved"
+  ,"mail.customTemplates.saveError": "Failed to save template"
+  ,"mail.customTemplateActions.editContent": "Edit content"
+  ,"mail.customTemplateActions.changeDesign": "Change design"
+  ,"mail.customTemplateActions.changeLanguage": "Change language"
+  ,"mail.customTemplateActions.rename": "Rename"
+  ,"mail.customTemplateActions.duplicate": "Duplicate"
+  ,"mail.customTemplateDrawer.editContentTitle": "Edit template content"
+  ,"mail.customTemplateDrawer.changeDesignTitle": "Change template design"
+  ,"mail.customTemplateDrawer.changeLanguageTitle": "Change template language"
+  ,"mail.customTemplateDrawer.renameTitle": "Rename template"
+  ,"mail.customTemplateDrawer.save": "Save changes"
+  ,"mail.customTemplateDrawer.cancel": "Cancel"
 }

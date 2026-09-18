@@ -7,7 +7,7 @@ import { useAuthStore } from '@/stores/auth-store';
 /**
  * Silently redirects an already-authenticated visitor away from the public
  * marketing homepage to their role-appropriate dashboard (recruiters/admins
- * -> /campaigns, candidates -> /candidate). Anonymous visitors are left on
+ * -> /jobs, candidates -> /candidate). Anonymous visitors are left on
  * the marketing page — the previous behavior of "/" auto-redirecting
  * everyone to /login is intentionally removed: "/" is now a real public
  * page, not just an auth gate.
@@ -26,7 +26,7 @@ export function AuthRedirect() {
       const user = useAuthStore.getState().user;
       const roles = user?.roles ?? [];
       if (roles.includes('recruiter') || roles.includes('admin')) {
-        router.replace('/campaigns');
+        router.replace('/jobs');
       } else {
         router.replace('/candidate');
       }

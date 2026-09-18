@@ -382,7 +382,7 @@ export default function CampaignDetailPage() {
     setDeletingCampaign(true);
     try {
       await deleteCampaign(id);
-      router.push('/campaigns');
+      router.push('/jobs');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to delete campaign', 'error');
       setDeletingCampaign(false);
@@ -402,7 +402,7 @@ export default function CampaignDetailPage() {
     return (
       <div>
         <p className="text-[13px] text-destructive">{error ?? t('common.notFound')}</p>
-        <Link href="/campaigns" className="mt-2 inline-block text-[13px] text-accent hover:underline">
+        <Link href="/jobs" className="mt-2 inline-block text-[13px] text-accent hover:underline">
           {t('common.back')}
         </Link>
       </div>
@@ -425,7 +425,7 @@ export default function CampaignDetailPage() {
       <div className="flex items-start justify-between gap-4 pb-6">
         <div>
           <Link
-            href="/campaigns"
+            href="/jobs"
             className="text-[11px] font-medium uppercase tracking-widest text-muted transition-colors hover:text-accent"
           >
             ← {t('campaigns.title')}
@@ -745,7 +745,7 @@ export default function CampaignDetailPage() {
                               )}
                               <CvProfilePreview
                                 preview={item.structured_preview}
-                                href={`/campaigns/${id}/imports/${item.id}`}
+                                href={`/jobs/${id}/imports/${item.id}`}
                               />
                             </div>
                           )}

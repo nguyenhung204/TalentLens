@@ -169,17 +169,17 @@ describe('Responsive Behavior', () => {
       renderWithI18n(<Sidebar />);
 
       expect(screen.getByText('Home').closest('a')).toHaveAttribute('href', '/candidate');
-      expect(screen.queryByText('Campaigns')).not.toBeInTheDocument();
+      expect(screen.queryByText('Jobs')).not.toBeInTheDocument();
     });
 
     it('shows HR links for recruiter users', () => {
       mockUser = { email: 'hr@example.com', roles: ['recruiter'] };
       renderWithI18n(<Sidebar />);
 
-      expect(screen.getByText('Campaigns').closest('a')).toHaveAttribute('href', '/campaigns');
+      expect(screen.getByText('Jobs').closest('a')).toHaveAttribute('href', '/jobs');
       expect(screen.queryByText('Question Bank')).not.toBeInTheDocument();
       expect(screen.getByText('Candidates').closest('a')).toHaveAttribute('href', '/candidates');
-      expect(screen.getByText('Organization').closest('a')).toHaveAttribute('href', '/organization');
+      expect(screen.getByText('Settings').closest('a')).toHaveAttribute('href', '/settings');
       expect(screen.queryByText('Home')).not.toBeInTheDocument();
     });
 
@@ -196,10 +196,10 @@ describe('Responsive Behavior', () => {
       mockUser = { email: 'hr@example.com', roles: ['recruiter'] };
       renderWithI18n(<MobileDrawer isOpen={true} onClose={vi.fn()} />);
 
-      expect(screen.getByText('Campaigns').closest('a')).toHaveAttribute('href', '/campaigns');
+      expect(screen.getByText('Jobs').closest('a')).toHaveAttribute('href', '/jobs');
       expect(screen.queryByText('Question Bank')).not.toBeInTheDocument();
       expect(screen.getByText('Candidates').closest('a')).toHaveAttribute('href', '/candidates');
-      expect(screen.getByText('Organization').closest('a')).toHaveAttribute('href', '/organization');
+      expect(screen.getByText('Settings').closest('a')).toHaveAttribute('href', '/settings');
     });
 
     it('mobile drawer closes on link click', () => {
@@ -207,7 +207,7 @@ describe('Responsive Behavior', () => {
       const onClose = vi.fn();
       renderWithI18n(<MobileDrawer isOpen={true} onClose={onClose} />);
 
-      fireEvent.click(screen.getByText('Campaigns'));
+      fireEvent.click(screen.getByText('Jobs'));
       expect(onClose).toHaveBeenCalledTimes(1);
     });
   });

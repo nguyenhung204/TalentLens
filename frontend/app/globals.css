@@ -61,7 +61,7 @@
 
   /* ── Typography ─────────────────────────────────────────────────────── */
   --font-display:      var(--font-source-serif), Georgia, serif;
-  --font-sans:         "Inter", system-ui, sans-serif;
+  --font-sans:         var(--font-inter), system-ui, sans-serif;
   --font-mono:         var(--font-geist-mono);
   --font-report-serif: var(--font-source-serif), Georgia, serif;
   --font-report-mono:  var(--font-plex-mono), ui-monospace, monospace;

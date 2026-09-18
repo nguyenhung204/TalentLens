@@ -1,10 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AuthGuard } from '@/components/auth-guard';
 import { Sidebar } from '@/components/sidebar';
 import { Topbar } from '@/components/topbar';
 import { MobileDrawer } from '@/components/mobile-drawer';
+import { useOrgStore } from '@/stores/org-store';
 
 /**
  * Authenticated app shell — editorial product layout.
@@ -33,6 +34,11 @@ export default function AuthenticatedLayout({
   children: React.ReactNode;
 }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const fetchOrgs = useOrgStore((state) => state.fetchOrgs);
+
+  useEffect(() => {
+    void fetchOrgs();
+  }, [fetchOrgs]);
 
   return (
     <AuthGuard>

@@ -12,14 +12,22 @@ import {
 } from '@/stores/jd-match-store';
 import { JdBriefingPanel } from '@/components/jd-briefing-panel';
 import { CvSidePreview } from '@/components/cv-side-preview';
+import { useCvAnalysisProgress } from '@/hooks/use-websocket';
 
 /**
- * Animated multi-stage progress card shown while the AI pipeline runs.
- * Stages cycle on a timer to reflect real pipeline phases without requiring
- * back-end progress events. Each stage has a label and estimated duration.
+ * Animated progress card shown while the AI pipeline runs.
+ *
+ * Prefers real-time WebSocket progress (percent, message from the backend
+ * pipeline) when available; falls back to a timer-based stage stepper so the
+ * UI never shows "stuck" even if the WS connection drops mid-run.
+ *
+ * NOTE: both branches are rendered in the same function — hooks must be
+ * called unconditionally at the top regardless of which branch actually
+ * renders, per React's Rules of Hooks.
  */
-function AiProgressPanel() {
+function AiProgressPanel({ fileId }: { fileId: string }) {
   const { t } = useI18n();
+  const { progress } = useCvAnalysisProgress(fileId);
 
   const STAGES = [
     { key: 'aiStage1', durationMs: 5000 },
@@ -36,6 +44,9 @@ function AiProgressPanel() {
     }, STAGES[stageIdx].durationMs);
     return () => clearTimeout(timer);
   }, [stageIdx]);
+
+  const showRealProgress =
+    progress != null && progress.status === 'processing' && progress.progress > 0;
 
   return (
     <div className="flex min-h-[45vh] flex-col items-center justify-center gap-6 rounded-xl border border-border bg-surface px-6 py-10">
@@ -57,51 +68,68 @@ function AiProgressPanel() {
         </p>
       </div>
 
-      {/* Stage stepper */}
-      <ol className="w-full max-w-sm space-y-2.5">
-        {STAGES.map((stage, i) => {
-          const done = i < stageIdx;
-          const active = i === stageIdx;
-          return (
-            <li key={stage.key} className="flex items-center gap-3">
-              {/* Step indicator */}
-              <span
-                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold transition-colors ${
-                  done
-                    ? 'bg-accent text-white'
-                    : active
-                      ? 'border-2 border-accent bg-accent/10 text-accent'
-                      : 'border border-border bg-surface-raised text-muted'
-                }`}
-              >
-                {done ? (
-                  <Check size={10} weight="bold" aria-hidden />
-                ) : (
-                  <span>{i + 1}</span>
-                )}
-              </span>
-              {/* Stage label */}
-              <span
-                className={`text-[13px] transition-colors ${
-                  done
-                    ? 'text-muted line-through decoration-muted/40'
-                    : active
-                      ? 'font-medium text-foreground'
-                      : 'text-muted'
-                }`}
-              >
-                {t(`cvBriefing.${stage.key}` as 'cvBriefing.aiStage1')}
-              </span>
-              {/* Spinning dot for active stage */}
-              {active && (
-                <span className="ml-auto flex h-3 w-3 shrink-0 items-center justify-center">
-                  <span className="h-2 w-2 animate-ping rounded-full bg-accent/60" />
-                </span>
-              )}
-            </li>
-          );
-        })}
-      </ol>
+      {showRealProgress ? (
+        <>
+          {/* Real progress bar */}
+          <div className="w-full max-w-md">
+            <div className="mb-1 flex justify-between text-[12px] text-muted">
+              <span>{progress.message ?? t('cvBriefing.processing')}</span>
+              <span>{Math.round(progress.progress)}%</span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-border">
+              <div
+                className="h-2 rounded-full bg-accent transition-all duration-300 ease-out"
+                style={{ width: `${Math.min(100, progress.progress)}%` }}
+              />
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          {/* Fallback stage stepper */}
+          <ol className="w-full max-w-sm space-y-2.5">
+            {STAGES.map((stage, i) => {
+              const done = i < stageIdx;
+              const active = i === stageIdx;
+              return (
+                <li key={stage.key} className="flex items-center gap-3">
+                  <span
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold transition-colors ${
+                      done
+                        ? 'bg-accent text-white'
+                        : active
+                          ? 'border-2 border-accent bg-accent/10 text-accent'
+                          : 'border border-border bg-surface-raised text-muted'
+                    }`}
+                  >
+                    {done ? (
+                      <Check size={10} weight="bold" aria-hidden />
+                    ) : (
+                      <span>{i + 1}</span>
+                    )}
+                  </span>
+                  <span
+                    className={`text-[13px] transition-colors ${
+                      done
+                        ? 'text-muted line-through decoration-muted/40'
+                        : active
+                          ? 'font-medium text-foreground'
+                          : 'text-muted'
+                    }`}
+                  >
+                    {t(`cvBriefing.${stage.key}` as 'cvBriefing.aiStage1')}
+                  </span>
+                  {active && (
+                    <span className="ml-auto flex h-3 w-3 shrink-0 items-center justify-center">
+                      <span className="h-2 w-2 animate-ping rounded-full bg-accent/60" />
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </>
+      )}
 
       {/* Disclaimer */}
       <p className="max-w-xs text-center text-[11px] text-muted/70">
@@ -246,13 +274,13 @@ export default function CvAnalysisPage() {
           </p>
           {campaignId ? (
             <Link
-              href={`/campaigns/${campaignId}`}
+              href={`/jobs/${campaignId}`}
               className="btn btn-primary mt-5 inline-flex"
             >
               {t('cvBriefing.openCampaign')}
             </Link>
           ) : (
-            <Link href="/campaigns" className="btn btn-primary mt-5 inline-flex">
+            <Link href="/jobs" className="btn btn-primary mt-5 inline-flex">
               {t('nav.campaigns')}
             </Link>
           )}
@@ -266,7 +294,7 @@ export default function CvAnalysisPage() {
       <BackLink />
 
       {loading && !matchResult ? (
-        <AiProgressPanel />
+        <AiProgressPanel fileId={id} />
       ) : matchError && !matchResult ? (
         <div
           role="alert"

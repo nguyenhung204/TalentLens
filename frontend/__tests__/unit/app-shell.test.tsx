@@ -72,17 +72,17 @@ describe('Sidebar', () => {
     renderWithI18n(<Sidebar />);
 
     expect(screen.getByText('Home')).toBeInTheDocument();
-    expect(screen.queryByText('Campaigns')).not.toBeInTheDocument();
+    expect(screen.queryByText('Jobs')).not.toBeInTheDocument();
   });
 
   it('renders HR navigation links for recruiter users', () => {
     mockUser = { email: 'hr@example.com', roles: ['recruiter'] };
     renderWithI18n(<Sidebar />);
 
-    expect(screen.getByText('Campaigns')).toBeInTheDocument();
+    expect(screen.getByText('Jobs')).toBeInTheDocument();
     expect(screen.queryByText('Question Bank')).not.toBeInTheDocument();
     expect(screen.getByText('Candidates')).toBeInTheDocument();
-    expect(screen.getByText('Organization')).toBeInTheDocument();
+    expect(screen.getByText('Settings')).toBeInTheDocument();
   });
 
   it('shows Question Bank for admin users', () => {
@@ -114,8 +114,8 @@ describe('Sidebar', () => {
     const questionBankLink = screen.getByText('Question Bank').closest('a');
     expect(questionBankLink).toHaveAttribute('aria-current', 'page');
 
-    const campaignsLink = screen.getByText('Campaigns').closest('a');
-    expect(campaignsLink).not.toHaveAttribute('aria-current');
+    const jobsLink = screen.getByText('Jobs').closest('a');
+    expect(jobsLink).not.toHaveAttribute('aria-current');
   });
 });
 

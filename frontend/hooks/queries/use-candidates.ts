@@ -7,6 +7,7 @@ import {
   generateCandidateInvite,
   listAggregatedCandidates,
   removeCampaignCandidate,
+  revokeCandidateInvite,
   uploadCampaignCandidateCv,
 } from '@/features/candidates/api';
 import type {
@@ -71,6 +72,14 @@ export function useGenerateInviteMutation(orgId: string | null | undefined) {
     mutationFn: async (input: GenerateCandidateInviteInput) => {
       return generateCandidateInvite(input);
     },
+    onSuccess: () => invalidateCandidates(queryClient, orgId),
+  });
+}
+
+export function useRevokeInviteMutation(orgId: string | null | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: revokeCandidateInvite,
     onSuccess: () => invalidateCandidates(queryClient, orgId),
   });
 }

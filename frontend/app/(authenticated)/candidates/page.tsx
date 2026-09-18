@@ -8,8 +8,6 @@ import { CaretDown, CaretUp, Plus, UsersThree } from '@phosphor-icons/react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useI18n } from '@/lib/i18n';
 import { useOrgStore } from '@/stores/org-store';
-import { RowActionsMenu } from '@/components/row-actions-menu';
-import { InviteLinkCell } from '@/components/invite-link-cell';
 import { showToast } from '@/components/toast-stack';
 import { DataTable } from '@/components/data-table';
 import { Button } from '@/components/ui/button';
@@ -17,13 +15,11 @@ import { Badge, type BadgeVariant } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { EmptyState } from '@/components/ui/empty-state';
 import { useCampaignsQuery } from '@/hooks/queries/use-campaigns';
+import { CandidateRowActions } from '@/components/candidate-row-actions';
 import {
   useAddCandidateMutation,
   useCandidatesQuery,
-  useDeleteCandidateCvMutation,
-  useGenerateInviteMutation,
   useRemoveCandidateMutation,
-  useUploadCandidateCvMutation,
 } from '@/hooks/queries/use-candidates';
 import type { AggregatedCandidate } from '@/features/candidates/types';
 
@@ -63,17 +59,13 @@ function CandidatesPageInner() {
   const searchParams = useSearchParams();
   const campaignFilter = searchParams.get('campaign') ?? '';
   const { currentOrgId, fetchOrgs } = useOrgStore();
-  const [origin, setOrigin] = useState('');
 
   const candidatesQuery = useCandidatesQuery(currentOrgId);
   const campaignsQuery = useCampaignsQuery(currentOrgId);
   const removeCandidate = useRemoveCandidateMutation(currentOrgId);
   const addCandidate = useAddCandidateMutation(currentOrgId);
-  const generateInvite = useGenerateInviteMutation(currentOrgId);
-  const uploadCv = useUploadCandidateCvMutation(currentOrgId);
-  const deleteCv = useDeleteCandidateCvMutation(currentOrgId);
 
-  const allRows = candidatesQuery.data ?? [];
+  const candidatesData = candidatesQuery.data ?? [];
   const campaigns = campaignsQuery.data ?? [];
   const loading = Boolean(currentOrgId) && candidatesQuery.isPending;
   const error = candidatesQuery.error ? (candidatesQuery.error as Error).message : null;
@@ -83,20 +75,21 @@ function CandidatesPageInner() {
   const [phone, setPhone] = useState('');
   const [addCampaignId, setAddCampaignId] = useState(campaignFilter);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [origin, setOrigin] = useState('');
 
-  useEffect(() => { void fetchOrgs(); }, [fetchOrgs]);
-  useEffect(() => { setOrigin(window.location.origin); }, []);
-  useEffect(() => { if (campaignFilter) setAddCampaignId(campaignFilter); }, [campaignFilter]);
-
-  // Show add form by default when list is empty
-  useEffect(() => {
-    if (!loading && allRows.length === 0) setShowAddForm(true);
-  }, [loading, allRows.length]);
+  const allRows = useMemo(
+    () => candidatesData,
+    [candidatesData],
+  );
 
   const filteredRows = useMemo(() => {
     if (!campaignFilter) return allRows;
     return allRows.filter((r) => r.campaign_id === campaignFilter);
   }, [allRows, campaignFilter]);
+
+  useEffect(() => { void fetchOrgs(); }, [fetchOrgs]);
+  useEffect(() => { setOrigin(window.location.origin); }, []);
+  useEffect(() => { if (campaignFilter) setAddCampaignId(campaignFilter); }, [campaignFilter]);
 
   const filterCampaign = campaigns.find((c) => c.id === campaignFilter);
   const selectedAddCampaign = campaigns.find((c) => c.id === addCampaignId);
@@ -131,30 +124,7 @@ function CandidatesPageInner() {
     }
   }
 
-  async function handleGenerateInvite(row: AggregatedCandidate) {
-    try {
-      await generateInvite.mutateAsync({ campaignId: row.campaign_id, candidateId: row.candidate_id, expiresAt: row.campaign_expires_at });
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to generate invite', 'error');
-    }
-  }
-
-  async function handleUploadCv(row: AggregatedCandidate, file: File) {
-    try {
-      await uploadCv.mutateAsync({ campaignId: row.campaign_id, candidateId: row.candidate_id, file });
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'CV upload failed', 'error');
-    }
-  }
-
-  async function handleDeleteCv(row: AggregatedCandidate) {
-    if (!window.confirm(`Delete ${row.cv_filename ?? 'this CV'}?`)) return;
-    try {
-      await deleteCv.mutateAsync(row);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to delete CV', 'error');
-    }
-  }
+  // RemoveInvite, UploadCv, DeleteCv, GenerateInvite handled by CandidateRowActions component.
 
   const columns = useMemo<ColumnDef<AggregatedCandidate, unknown>[]>(
     () => [
@@ -174,7 +144,7 @@ function CandidatesPageInner() {
         header: t('candidates.colCampaign'),
         cell: ({ row }) => (
           <Link
-            href={`/campaigns/${row.original.campaign_id}`}
+            href={`/jobs/${row.original.campaign_id}`}
             className="text-[13px] font-medium text-accent hover:underline"
             onClick={(e) => e.stopPropagation()}
           >
@@ -192,130 +162,16 @@ function CandidatesPageInner() {
         ),
       },
       {
-        id: 'cv',
-        header: t('candidates.colCv'),
-        enableSorting: false,
-        cell: ({ row }) => {
-          const c = row.original;
-          const uploading = uploadCv.isPending && uploadCv.variables?.candidateId === c.candidate_id;
-          const deleting = deleteCv.isPending && deleteCv.variables?.key === c.key;
-          if (c.cv_document_id) {
-            return (
-              <div className="flex min-w-0 max-w-[11rem] items-center gap-1">
-                <Link
-                  href={`/cv/${c.cv_document_id}/analysis`}
-                  className="min-w-0 truncate text-[12px] text-accent hover:underline"
-                  title={c.cv_filename ?? 'CV.pdf'}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {c.cv_filename ?? 'CV.pdf'}
-                </Link>
-                <RowActionsMenu
-                  ariaLabel={t('common.moreActions')}
-                  actions={[
-                    {
-                      label: deleting ? t('common.deleting') : t('common.delete'),
-                      destructive: true,
-                      disabled: deleting,
-                      onSelect: () => void handleDeleteCv(c),
-                    },
-                  ]}
-                />
-              </div>
-            );
-          }
-          if (uploading) {
-            return <span className="text-[12px] text-muted">{t('campaigns.cvUploading')}</span>;
-          }
-          return (
-            <label className="cursor-pointer text-[12px] text-accent hover:underline" onClick={(e) => e.stopPropagation()}>
-              {t('campaigns.cvUpload')}
-              <input
-                type="file"
-                accept="application/pdf,.pdf"
-                className="sr-only"
-                aria-label={`Upload CV for ${c.full_name}`}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (file) void handleUploadCv(c, file);
-                }}
-              />
-            </label>
-          );
-        },
-      },
-      {
-        id: 'invite',
-        header: t('candidates.colInvite'),
-        enableSorting: false,
-        cell: ({ row }) => {
-          const c = row.original;
-          const url = inviteUrlFor(origin, c.invite_token);
-          if (url) return <InviteLinkCell url={url} copyKey={c.key} />;
-          if (campaignHasExpired(c.campaign_expires_at)) {
-            return <span className="text-[12px] text-destructive">{t('candidates.campaignExpired')}</span>;
-          }
-          if (c.campaign_status === 'published') {
-            const busy = generateInvite.isPending && generateInvite.variables?.candidateId === c.candidate_id;
-            return (
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={busy}
-                loading={busy}
-                onClick={(e) => { e.stopPropagation(); void handleGenerateInvite(c); }}
-              >
-                {t('campaigns.generateInvite')}
-              </Button>
-            );
-          }
-          return <span className="text-[12px] text-muted">{t('candidates.publishFirst')}</span>;
-        },
-      },
-      {
-        id: 'review',
-        header: t('candidates.colReview'),
-        enableSorting: false,
-        cell: ({ row }) =>
-          row.original.session_id ? (
-            <Link
-              href={`/campaigns/${row.original.campaign_id}/candidates/${row.original.candidate_id}/review`}
-              className="text-[12px] font-medium text-accent hover:underline"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {t('review.title')}
-            </Link>
-          ) : (
-            <span className="text-[12px] text-muted">-</span>
-          ),
-      },
-      {
         id: 'actions',
-        header: () => <span className="sr-only">Actions</span>,
+        header: () => <span className="sr-only">{t('common.actions')}</span>,
         enableSorting: false,
-        cell: ({ row }) => {
-          const busy = removeCandidate.isPending && removeCandidate.variables?.key === row.original.key;
-          return (
-            <div className="flex justify-end">
-              <RowActionsMenu
-                ariaLabel={t('common.moreActions')}
-                actions={[
-                  {
-                    label: busy ? t('common.deleting') : t('campaigns.removeCandidate'),
-                    destructive: true,
-                    disabled: busy || row.original.status === 'in_progress' || row.original.invite_status === 'IN_PROGRESS',
-                    onSelect: () => void handleRemove(row.original),
-                  },
-                ]}
-              />
-            </div>
-          );
-        },
+        cell: ({ row }) => (
+          <CandidateRowActions candidate={row.original} origin={origin} />
+        ),
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, origin, removeCandidate.isPending, removeCandidate.variables, generateInvite.isPending, generateInvite.variables, uploadCv.isPending, uploadCv.variables, deleteCv.isPending, deleteCv.variables],
+    [t, origin],
   );
 
   return (
@@ -330,7 +186,7 @@ function CandidatesPageInner() {
           {filterCampaign && (
             <div className="mt-3 inline-flex items-center gap-2 rounded-md border border-border bg-surface-raised px-3 py-1.5 text-[13px]">
               <span className="text-muted">{t('candidates.filteredBy')}</span>
-              <Link href={`/campaigns/${filterCampaign.id}`} className="font-medium text-accent hover:underline">
+              <Link href={`/jobs/${filterCampaign.id}`} className="font-medium text-accent hover:underline">
                 {filterCampaign.title}
               </Link>
               <span className="text-border-subtle">·</span>
@@ -457,7 +313,7 @@ function CandidatesPageInner() {
           title={t('candidates.empty')}
           action={
             <Button asChild>
-              <Link href="/campaigns">{t('campaigns.title')}</Link>
+              <Link href="/jobs">{t('campaigns.title')}</Link>
             </Button>
           }
         />

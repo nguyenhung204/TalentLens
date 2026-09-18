@@ -71,7 +71,7 @@ export function JdBriefingPanel({
               {t('cvBriefing.vsCampaign')}{' '}
               {campaignId ? (
                 <Link
-                  href={`/campaigns/${campaignId}`}
+                  href={`/jobs/${campaignId}`}
                   className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
                 >
                   {campaignTitle}

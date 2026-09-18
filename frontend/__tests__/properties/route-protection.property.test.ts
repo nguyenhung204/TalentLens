@@ -10,10 +10,10 @@ import React from 'react';
 
 // Navigation items visible to an admin user (HR + admin items)
 const navItems = [
-  { href: '/campaigns', labelKey: 'nav.campaigns' },
-  { href: '/question-bank', labelKey: 'nav.questionBank' },
+  { href: '/jobs', labelKey: 'nav.jobs' },
   { href: '/candidates', labelKey: 'nav.candidates' },
-  { href: '/organization', labelKey: 'nav.organization' },
+  { href: '/question-bank', labelKey: 'nav.questionBank' },
+  { href: '/organization', labelKey: 'nav.settings' },
   { href: '/admin/analytics', labelKey: 'nav.analytics' },
 ];
 

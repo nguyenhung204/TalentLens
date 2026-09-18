@@ -4,8 +4,10 @@ export interface CampaignCandidate {
   email: string;
   phone: string | null;
   status: string;
+  invite_id?: string | null;
   invite_token: string | null;
   invite_status: string | null;
+  invite_expires_at: string | null;
   session_id: string | null;
   cv_document_id: string | null;
   cv_filename: string | null;
@@ -38,7 +40,13 @@ export interface GenerateCandidateInviteInput {
 
 export interface GeneratedCandidateInvite {
   candidateId: string;
+  inviteId: string;
   inviteUrl: string;
+}
+
+export interface InvitationEmailDraft {
+  subject: string;
+  body: string;
 }
 
 export interface CandidateCvUploadTarget {

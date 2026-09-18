@@ -39,11 +39,12 @@ export function Topbar({ onMenuToggle }: TopbarProps) {
           <List size={18} weight="regular" aria-hidden="true" />
         </button>
 
-        {/* BrandMark: links back to landing page — visible on mobile topbar */}
+        {/* BrandMark: links back to landing page — visible on mobile only,
+            sidebar provides branding on desktop (lg+) */}
         <Link
           href="/"
           aria-label="TalentLens home"
-          className="transition-opacity duration-[var(--duration-fast)] hover:opacity-75"
+          className="transition-opacity duration-[var(--duration-fast)] hover:opacity-75 lg:hidden"
         >
           <BrandMark size="sm" />
         </Link>

@@ -112,7 +112,7 @@ export default function NewCampaignPage() {
       {/* Page header */}
       <div>
         <Link
-          href="/campaigns"
+          href="/jobs"
           className="text-[11px] font-medium uppercase tracking-widest text-muted transition-colors hover:text-accent"
         >
           ← {t('campaigns.title')}
@@ -559,7 +559,7 @@ export default function NewCampaignPage() {
                             )}
                             <CvProfilePreview
                               preview={item.structured_preview}
-                              href={wizard.campaignId ? `/campaigns/${wizard.campaignId}/imports/${item.id}` : '#'}
+                              href={wizard.campaignId ? `/jobs/${wizard.campaignId}/imports/${item.id}` : '#'}
                             />
                           </div>
                         )}
@@ -602,7 +602,7 @@ export default function NewCampaignPage() {
           <StickyFooterBar
             status={t('campaigns.wizardCvsSoFar', { count: cvImport.importItems.length })}
           >
-            <Button onClick={() => router.push(`/campaigns/${wizard.campaignId}`)}>
+            <Button onClick={() => router.push(`/jobs/${wizard.campaignId}`)}>
               {t('campaigns.wizardFinish')}
             </Button>
           </StickyFooterBar>

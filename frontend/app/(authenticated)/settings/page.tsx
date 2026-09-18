@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useI18n } from '@/lib/i18n';
 import { useOrgStore } from '@/stores/org-store';
 import { Button } from '@/components/ui/button';
@@ -12,7 +13,7 @@ import {
 } from '@/features/organizations/api';
 import type { OrganizationDetail } from '@/features/organizations/types';
 
-export default function OrganizationPage() {
+export default function SettingsPage() {
   const { t } = useI18n();
   const { orgs, currentOrgId, fetchOrgs, setCurrentOrgId } = useOrgStore();
 
@@ -46,7 +47,7 @@ export default function OrganizationPage() {
       .catch((reason: unknown) => {
         if (!active) return;
         setError(
-          reason instanceof Error ? reason.message : 'Failed to load organization',
+          reason instanceof Error ? reason.message : t('settings.loadError'),
         );
       })
       .finally(() => {
@@ -55,7 +56,7 @@ export default function OrganizationPage() {
     return () => {
       active = false;
     };
-  }, [currentOrgId]);
+  }, [currentOrgId, t]);
 
   async function handleInvite(e: React.FormEvent) {
     e.preventDefault();
@@ -65,10 +66,10 @@ export default function OrganizationPage() {
     setInviteResult(null);
     try {
       await inviteOrganizationMember(currentOrgId, { email: memberEmail });
-      setInviteResult(`${memberEmail} added as HR member.`);
+      setInviteResult(t('settings.inviteSuccess', { email: memberEmail }));
       setMemberEmail('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to invite member');
+      setError(err instanceof Error ? err.message : t('settings.inviteError'));
     } finally {
       setInviting(false);
     }
@@ -79,17 +80,15 @@ export default function OrganizationPage() {
       <div className="flex items-center justify-between gap-4">
         <div>
           <h1 className="text-lg font-semibold text-foreground">
-            {t('organization.title')}
+            {t('settings.title')}
           </h1>
-          <p className="mt-1 text-sm text-muted">
-            Workspace details and HR team members.
-          </p>
+          <p className="mt-1 text-sm text-muted">{t('settings.description')}</p>
         </div>
         {orgs.length > 1 && (
           <select
             value={currentOrgId ?? ''}
             onChange={(e) => setCurrentOrgId(e.target.value)}
-            aria-label="Switch organization"
+            aria-label={t('settings.switchOrg')}
             className="field-control w-auto min-w-[12rem]"
           >
             {orgs.map((o) => (
@@ -111,31 +110,34 @@ export default function OrganizationPage() {
         <Skeleton className="h-32 w-full" />
       ) : !currentOrgId ? (
         <p className="rounded-lg border border-border bg-surface p-5 text-sm text-muted">
-          No organization yet. Create a workspace from the Campaigns page.
+          {t('settings.noOrg')}{' '}
+          <Link href="/jobs" className="text-accent hover:underline">
+            {t('settings.openJobs')}
+          </Link>.
         </p>
       ) : detail ? (
         <>
           <Card>
             <CardHeader>
               <CardTitle className="text-sm font-medium uppercase tracking-wide text-muted">
-                Workspace
+                {t('settings.workspace')}
               </CardTitle>
             </CardHeader>
             <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
               <div>
-                <dt className="text-xs text-muted">Name</dt>
+                <dt className="text-xs text-muted">{t('settings.name')}</dt>
                 <dd className="mt-0.5 font-medium text-foreground">
                   {detail.name}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-muted">Slug</dt>
+                <dt className="text-xs text-muted">{t('settings.slug')}</dt>
                 <dd className="mt-0.5 font-mono text-foreground">
                   {detail.slug}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-muted">Your role</dt>
+                <dt className="text-xs text-muted">{t('settings.role')}</dt>
                 <dd className="mt-0.5 capitalize text-foreground">
                   {detail.role}
                 </dd>
@@ -149,10 +151,7 @@ export default function OrganizationPage() {
                 <CardTitle className="text-sm font-medium uppercase tracking-wide text-muted">
                   {t('organization.inviteMember')}
                 </CardTitle>
-                <CardDescription>
-                  The user must already have an account. They will be added with
-                  the HR role.
-                </CardDescription>
+                <CardDescription>{t('settings.inviteHint')}</CardDescription>
               </CardHeader>
               <div className="flex gap-2">
                 <input
@@ -160,8 +159,8 @@ export default function OrganizationPage() {
                   value={memberEmail}
                   onChange={(e) => setMemberEmail(e.target.value)}
                   required
-                  placeholder="colleague@company.com"
-                  aria-label="Member email"
+                  placeholder={t('settings.invitePlaceholder')}
+                  aria-label={t('settings.invitePlaceholder')}
                   className="field-control flex-1"
                 />
                 <Button

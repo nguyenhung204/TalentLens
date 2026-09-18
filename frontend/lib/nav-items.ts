@@ -9,6 +9,11 @@ import {
   UsersThree,
   ChartBar,
   SlidersHorizontal,
+  EnvelopeSimple,
+  PaperPlaneTilt,
+  Gauge,
+  VideoCamera,
+  FileText,
 } from '@phosphor-icons/react';
 import { useAuthStore } from '@/stores/auth-store';
 
@@ -28,13 +33,19 @@ export interface NavItem {
  * reintroduce a second copy of this list.
  */
 export const NAV_ITEMS: NavItem[] = [
-  { href: '/campaigns', labelKey: 'nav.campaigns', icon: Briefcase, hrOnly: true },
-  { href: '/question-bank', labelKey: 'nav.questionBank', icon: Question, adminOnly: true },
+  { href: '/dashboard', labelKey: 'nav.dashboard', icon: Gauge, hrOnly: true },
+  { href: '/jobs', labelKey: 'nav.jobs', icon: Briefcase, hrOnly: true },
   { href: '/candidates', labelKey: 'nav.candidates', icon: UsersThree, hrOnly: true },
-  { href: '/organization', labelKey: 'nav.organization', icon: Buildings, hrOnly: true },
+  { href: '/invitations', labelKey: 'nav.invitations', icon: PaperPlaneTilt, hrOnly: true },
+  { href: '/mail', labelKey: 'nav.mail', icon: EnvelopeSimple, hrOnly: true },
+  { href: '/interviews', labelKey: 'nav.interviews', icon: VideoCamera, hrOnly: true },
+  { href: '/reports', labelKey: 'nav.reports', icon: FileText, hrOnly: true },
+  { href: '/settings', labelKey: 'nav.settings', icon: SlidersHorizontal, hrOnly: true },
   { href: '/candidate', labelKey: 'nav.home', icon: House, candidateOnly: true },
+  { href: '/question-bank', labelKey: 'nav.questionBank', icon: Question, adminOnly: true },
   { href: '/admin/analytics', labelKey: 'nav.analytics', icon: ChartBar, adminOnly: true },
-  { href: '/admin/settings', labelKey: 'nav.settings', icon: SlidersHorizontal, adminOnly: true },
+  { href: '/admin/settings', labelKey: 'nav.platformSettings', icon: Buildings, adminOnly: true },
+  { href: '/admin/mail-designs', labelKey: 'nav.mailDesigns', icon: EnvelopeSimple, adminOnly: true },
 ];
 
 /** Resolves NAV_ITEMS against the current user's role, identically for Sidebar and MobileDrawer. */

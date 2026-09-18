@@ -104,7 +104,7 @@ export function JdMatchPanel({ fileId }: JdMatchPanelProps) {
           <>
             {' '}
             <Link
-              href={`/campaigns/${campaignId}`}
+              href={`/jobs/${campaignId}`}
               className="text-accent hover:underline"
             >
               {campaignTitle ?? t('nav.campaigns')}
@@ -122,7 +122,7 @@ export function JdMatchPanel({ fileId }: JdMatchPanelProps) {
           {t('cvAnalysis.jdFromCampaign')}{' '}
           {campaignId ? (
             <Link
-              href={`/campaigns/${campaignId}`}
+              href={`/jobs/${campaignId}`}
               className="font-medium text-accent hover:underline"
             >
               {campaignTitle}

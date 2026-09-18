@@ -77,7 +77,7 @@ export default function ImportCvProfilePage() {
       <div>
         <p className="text-sm text-destructive">{error ?? t('common.notFound')}</p>
         <Link
-          href={`/campaigns/${id}`}
+          href={`/jobs/${id}`}
           className="mt-2 inline-block text-sm text-accent hover:underline"
         >
           {t('common.back')}
@@ -90,7 +90,7 @@ export default function ImportCvProfilePage() {
     <div className="space-y-6">
       <div>
         <Link
-          href={`/campaigns/${id}`}
+          href={`/jobs/${id}`}
           className="text-xs text-muted hover:text-accent"
         >
           ← {campaign.title}

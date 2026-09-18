@@ -95,7 +95,7 @@ describe('candidate API contract', () => {
       candidateId: 'candidate/1',
       inviteUrl: 'https://app.example/i/token-1',
     });
-    expect(fetchMock.mock.calls[0][0]).toBe('http://localhost:3001/invites');
+    expect(fetchMock.mock.calls[0][0]).toBe('http://localhost:3001/invites/prepare');
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
       campaign_id: 'campaign/1',
       candidate_id: 'candidate/1',

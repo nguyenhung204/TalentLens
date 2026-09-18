@@ -247,7 +247,7 @@ export default function CandidateReviewPage() {
     return (
       <div>
         <p className="text-[13px] text-destructive">{error ?? t('common.notFound')}</p>
-        <Link href={`/campaigns/${campaignId}`} className="mt-2 inline-block text-[13px] text-accent hover:underline">
+        <Link href={`/jobs/${campaignId}`} className="mt-2 inline-block text-[13px] text-accent hover:underline">
           {t('common.back')}
         </Link>
       </div>
@@ -302,7 +302,7 @@ export default function CandidateReviewPage() {
 
       <div className="pt-6">
         <Link
-          href={`/campaigns/${campaignId}`}
+          href={`/jobs/${campaignId}`}
           className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-widest text-muted transition-colors hover:text-accent"
         >
           <ArrowLeft size={12} aria-hidden />

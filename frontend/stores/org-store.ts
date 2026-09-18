@@ -19,10 +19,7 @@ interface OrgStore {
 
 export const useOrgStore = create<OrgStore>((set, get) => ({
   orgs: [],
-  currentOrgId:
-    typeof window !== 'undefined'
-      ? localStorage.getItem('current_org_id')
-      : null,
+  currentOrgId: null,
   isLoading: false,
   error: null,
 
@@ -37,16 +34,23 @@ export const useOrgStore = create<OrgStore>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       const orgs = await listOrganizations();
-      const current = get().currentOrgId;
+      const current = get().currentOrgId ?? (
+        typeof window !== 'undefined'
+          ? localStorage.getItem('current_org_id')
+          : null
+      );
+      const nextOrgId = current && orgs.some((o) => o.id === current)
+        ? current
+        : orgs[0]?.id ?? null;
       set({
         orgs,
-        currentOrgId: current && orgs.some((o) => o.id === current)
-          ? current
-          : orgs[0]?.id ?? null,
+        currentOrgId: nextOrgId,
         isLoading: false,
       });
-      if (!current && orgs[0]?.id) {
-        get().setCurrentOrgId(orgs[0].id);
+      if (nextOrgId && nextOrgId !== current) {
+        get().setCurrentOrgId(nextOrgId);
+      } else if (!nextOrgId && typeof window !== 'undefined') {
+        localStorage.removeItem('current_org_id');
       }
     } catch (e) {
       set({

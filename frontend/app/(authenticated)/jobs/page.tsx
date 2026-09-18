@@ -95,7 +95,7 @@ export default function CampaignsPage() {
         header: 'Title',
         cell: ({ row }) => (
           <Link
-            href={`/campaigns/${row.original.id}`}
+            href={`/jobs/${row.original.id}`}
             className="font-medium text-foreground hover:text-accent transition-colors"
           >
             {row.original.title}
@@ -192,7 +192,7 @@ export default function CampaignsPage() {
           </Button>
           {currentOrgId && (
             <Button asChild>
-              <Link href="/campaigns/new">{t('campaigns.create')}</Link>
+              <Link href="/jobs/new">{t('campaigns.create')}</Link>
             </Button>
           )}
         </div>
@@ -274,7 +274,7 @@ export default function CampaignsPage() {
           title={t('campaigns.empty')}
           action={
             <Button asChild>
-              <Link href="/campaigns/new">{t('campaigns.create')}</Link>
+              <Link href="/jobs/new">{t('campaigns.create')}</Link>
             </Button>
           }
         />

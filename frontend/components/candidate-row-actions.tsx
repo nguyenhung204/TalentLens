@@ -1,0 +1,189 @@
+'use client';
+
+import Link from 'next/link';
+import { useState } from 'react';
+import { useI18n } from '@/lib/i18n';
+import { useOrgStore } from '@/stores/org-store';
+import { RowActionsMenu } from '@/components/row-actions-menu';
+import { showToast } from '@/components/toast-stack';
+import { Button } from '@/components/ui/button';
+import {
+  useDeleteCandidateCvMutation,
+  useGenerateInviteMutation,
+  useRemoveCandidateMutation,
+  useUploadCandidateCvMutation,
+} from '@/hooks/queries/use-candidates';
+import type { AggregatedCandidate } from '@/features/candidates/types';
+
+interface CandidateRowActionsProps {
+  candidate: AggregatedCandidate;
+  origin: string;
+}
+
+function inviteUrlFor(origin: string, token: string | null | undefined): string | null {
+  if (!token || !origin) return null;
+  return `${origin}/i/${token}`;
+}
+
+function campaignHasExpired(expiresAt: string | null | undefined): boolean {
+  return Boolean(expiresAt && new Date(expiresAt).getTime() <= Date.now());
+}
+
+/**
+ * Consolidated action menu for a candidate row.
+ * Keeps the row surface clean by tucking secondary actions into a kebab menu.
+ */
+export function CandidateRowActions({ candidate, origin }: CandidateRowActionsProps) {
+  const { t } = useI18n();
+  const { currentOrgId } = useOrgStore();
+  const generateInvite = useGenerateInviteMutation(currentOrgId);
+  const uploadCv = useUploadCandidateCvMutation(currentOrgId);
+  const deleteCv = useDeleteCandidateCvMutation(currentOrgId);
+  const removeCandidate = useRemoveCandidateMutation(currentOrgId);
+  const [copying, setCopying] = useState(false);
+
+  const url = inviteUrlFor(origin, candidate.invite_token);
+
+  async function handleGenerateInvite() {
+    try {
+      await generateInvite.mutateAsync({
+        campaignId: candidate.campaign_id,
+        candidateId: candidate.candidate_id,
+        expiresAt: candidate.campaign_expires_at,
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('mail.invitation.failedCreate'), 'error');
+    }
+  }
+
+  async function handleUploadCv(file: File) {
+    try {
+      await uploadCv.mutateAsync({
+        campaignId: candidate.campaign_id,
+        candidateId: candidate.candidate_id,
+        file,
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'CV upload failed', 'error');
+    }
+  }
+
+  async function handleDeleteCv() {
+    if (!window.confirm(`Delete ${candidate.cv_filename ?? 'this CV'}?`)) return;
+    try {
+      await deleteCv.mutateAsync(candidate);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete CV', 'error');
+    }
+  }
+
+  async function handleRemove() {
+    if (!window.confirm(t('campaigns.removeCandidateConfirm'))) return;
+    try {
+      await removeCandidate.mutateAsync(candidate);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to remove candidate', 'error');
+    }
+  }
+
+  function copyInviteLink() {
+    if (!url) return;
+    void navigator.clipboard.writeText(url).then(() => {
+      setCopying(true);
+      setTimeout(() => setCopying(false), 1500);
+    });
+  }
+
+  const canGenerateInvite =
+    !url &&
+    candidate.campaign_status === 'published' &&
+    !campaignHasExpired(candidate.campaign_expires_at);
+
+  const actions: Parameters<typeof RowActionsMenu>[0]['actions'] = [];
+
+  if (candidate.session_id) {
+    actions.push({
+      label: t('review.title'),
+      onSelect: () => {},
+      disabled: true,
+    });
+  }
+
+  if (candidate.cv_document_id) {
+    actions.push(
+      {
+        label: t('candidates.viewCv'),
+        onSelect: () => window.open(`/cv/${candidate.cv_document_id}/analysis`, '_blank'),
+      },
+      {
+        label: t('candidates.deleteCv'),
+        destructive: true,
+        onSelect: () => void handleDeleteCv(),
+      },
+    );
+  } else {
+    actions.push({
+      label: t('candidates.uploadCv'),
+      onSelect: () => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'application/pdf,.pdf';
+        input.onchange = (e) => {
+          const file = (e.target as HTMLInputElement).files?.[0];
+          if (file) void handleUploadCv(file);
+        };
+        input.click();
+      },
+    });
+  }
+
+  if (url) {
+    actions.push({
+      label: copying ? t('candidates.linkCopied') : t('candidates.copyInviteLink'),
+      onSelect: copyInviteLink,
+    });
+  }
+
+  if (canGenerateInvite) {
+    actions.push({
+      label: t('campaigns.generateInvite'),
+      onSelect: () => void handleGenerateInvite(),
+    });
+  }
+
+  actions.push({
+    label: t('campaigns.removeCandidate'),
+    destructive: true,
+    disabled: candidate.status === 'in_progress' || candidate.invite_status === 'IN_PROGRESS',
+    onSelect: () => void handleRemove(),
+  });
+
+  return (
+    <div className="flex items-center justify-end gap-2">
+      {candidate.session_id ? (
+        <Button asChild size="sm" variant="secondary">
+          <Link
+            href={`/jobs/${candidate.campaign_id}/candidates/${candidate.candidate_id}/review`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {t('review.title')}
+          </Link>
+        </Button>
+      ) : canGenerateInvite ? (
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={generateInvite.isPending}
+          loading={generateInvite.isPending}
+          onClick={(e) => {
+            e.stopPropagation();
+            void handleGenerateInvite();
+          }}
+        >
+          {t('campaigns.generateInvite')}
+        </Button>
+      ) : null}
+      <RowActionsMenu actions={actions} ariaLabel={t('common.moreActions')} />
+    </div>
+  );
+}
