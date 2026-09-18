@@ -2,8 +2,8 @@ import {
   Inject,
   Injectable,
   Logger,
+  OnApplicationBootstrap,
   OnModuleDestroy,
-  OnModuleInit,
 } from '@nestjs/common';
 import { Worker, Job, Queue } from 'bullmq';
 import { ConfigService } from '@nestjs/config';
@@ -15,7 +15,7 @@ import type { BullMQModuleConfig, JobHandler } from './interfaces';
  * Handles job execution, retry logic (via BullMQ config), and dead-letter queue routing.
  */
 @Injectable()
-export class BullMQWorkerService implements OnModuleInit, OnModuleDestroy {
+export class BullMQWorkerService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(BullMQWorkerService.name);
   private worker: Worker | null = null;
   private readonly handlers = new Map<string, JobHandler>();
@@ -34,7 +34,11 @@ export class BullMQWorkerService implements OnModuleInit, OnModuleDestroy {
     this.logger.log(`Registered handler for job: "${handler.jobName}"`);
   }
 
-  onModuleInit(): void {
+  onApplicationBootstrap(): void {
+    if (this.configService.get<string>('MAIL_WORKER_PROCESS', 'false') !== 'true') {
+      this.logger.log('BullMQ worker disabled for this process');
+      return;
+    }
     this.startWorker();
   }
 
@@ -54,6 +58,7 @@ export class BullMQWorkerService implements OnModuleInit, OnModuleDestroy {
           password: url.password || undefined,
         },
         concurrency: this.config.concurrency,
+        limiter: this.config.rateLimit,
       },
     );
 

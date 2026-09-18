@@ -13,6 +13,8 @@ export {
   InterviewMediaRepository,
   InterviewLifecycleRepository,
   AnswerSubmissionRepository,
+  MailRepository,
+  MailAuthoringRepository,
 } from './repositories';
 export type {
   AnswerSubmissionRow,

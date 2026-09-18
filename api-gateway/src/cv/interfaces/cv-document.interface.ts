@@ -21,4 +21,6 @@ export interface CvProcessedEvent {
   userId: string;
   fileId: string;
   structuredData: Record<string, unknown>;
+  candidateId?: string;
+  campaignId?: string;
 }

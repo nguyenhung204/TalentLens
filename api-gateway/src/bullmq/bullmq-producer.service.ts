@@ -51,6 +51,22 @@ export class BullMQProducerService implements OnModuleDestroy {
     return job.id!;
   }
 
+  async getCounts(): Promise<Record<string, number>> {
+    return this.queue.getJobCounts('waiting', 'active', 'delayed', 'failed');
+  }
+
+  async pause(): Promise<void> {
+    await this.queue.pause();
+  }
+
+  async resume(): Promise<void> {
+    await this.queue.resume();
+  }
+
+  async retryFailed(): Promise<void> {
+    await this.queue.retryJobs({ state: 'failed' });
+  }
+
   async onModuleDestroy(): Promise<void> {
     await this.queue.close();
     this.logger.log('BullMQ queue closed');

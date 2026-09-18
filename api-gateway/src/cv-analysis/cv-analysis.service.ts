@@ -9,6 +9,7 @@ import { DatabaseService, CvRepository } from '../database';
 import { OutboxService } from '../outbox/outbox.service';
 
 import { CvAnalysisResult } from './interfaces';
+import { HrEventsGateway, CvAnalysisProgressPayload } from '../realtime/hr-events.gateway';
 
 export interface AnalysisResponse {
   data: CvAnalysisResult;
@@ -24,6 +25,7 @@ export class CvAnalysisService {
     private readonly db: DatabaseService,
     private readonly cvRepo: CvRepository,
     private readonly outboxService: OutboxService,
+    private readonly hrEventsGateway: HrEventsGateway,
   ) {}
 
   /**
@@ -105,11 +107,28 @@ export class CvAnalysisService {
 
       await client.query('COMMIT');
 
+      // Emit progress event for analysis start
+      this.emitCvAnalysisProgress({
+        fileId,
+        userId,
+        status: 'processing',
+        progress: 10,
+        message: 'Starting CV analysis...',
+      });
+
       this.logger.log(
         `Analysis triggered for user ${userId}, fileId ${fileId}`,
       );
     } catch (error) {
       await client.query('ROLLBACK');
+      // Emit failure event
+      this.emitCvAnalysisProgress({
+        fileId,
+        userId,
+        status: 'failed',
+        progress: 0,
+        message: `Failed to start analysis: ${error instanceof Error ? error.message : String(error)}`,
+      });
       throw error;
     } finally {
       client.release();
@@ -203,6 +222,15 @@ export class CvAnalysisService {
 
       await client.query('COMMIT');
 
+      // Emit progress event for JD match start
+      this.emitCvAnalysisProgress({
+        fileId,
+        userId,
+        status: 'processing',
+        progress: 15,
+        message: `Starting JD match analysis (${jdText.length} chars)...`,
+      });
+
       this.logger.log(
         `JD match (by_jd_text) triggered: user=${userId}, file=${fileId}, ` +
           `jd_length=${jdText.length}`,
@@ -215,9 +243,25 @@ export class CvAnalysisService {
       };
     } catch (error) {
       await client.query('ROLLBACK');
+      // Emit failure event
+      this.emitCvAnalysisProgress({
+        fileId,
+        userId,
+        status: 'failed',
+        progress: 0,
+        message: `Failed to start JD match: ${error instanceof Error ? error.message : String(error)}`,
+      });
       throw error;
     } finally {
       client.release();
+    }
+  }
+
+  private emitCvAnalysisProgress(payload: CvAnalysisProgressPayload): void {
+    try {
+      this.hrEventsGateway.emitCvAnalysisProgress(payload);
+    } catch (error) {
+      this.logger.warn(`Failed to emit CV analysis progress: ${error}`);
     }
   }
 

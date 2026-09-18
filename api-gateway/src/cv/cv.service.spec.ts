@@ -2,6 +2,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { CvService } from './cv.service';
 import { FileService } from '../files/file.service';
 import { OutboxService } from '../outbox/outbox.service';
+import { HrEventsGateway } from '../realtime/hr-events.gateway';
 
 describe('CvService', () => {
   let service: CvService;
@@ -18,6 +19,7 @@ describe('CvService', () => {
     findById: jest.Mock;
     getOwner: jest.Mock;
   };
+  let mockHrEventsGateway: { emitCvAnalysisProgress: jest.Mock };
 
   beforeEach(() => {
     mockClient = {
@@ -40,6 +42,10 @@ describe('CvService', () => {
       publishEvent: jest.fn(),
     };
 
+    mockHrEventsGateway = {
+      emitCvAnalysisProgress: jest.fn(),
+    };
+
     mockCvRepo = {
       updateProcessingStatus: jest.fn(),
       findById: jest.fn(),
@@ -51,6 +57,7 @@ describe('CvService', () => {
       mockCvRepo as any,
       mockFileService as unknown as FileService,
       mockOutboxService,
+      mockHrEventsGateway as unknown as HrEventsGateway,
     );
   });
 

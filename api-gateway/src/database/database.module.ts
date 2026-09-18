@@ -12,9 +12,13 @@ import { JobDescriptionRepository } from './repositories/job-description.reposit
 import { InterviewMediaRepository } from './repositories/interview-media.repository';
 import { InterviewLifecycleRepository } from './repositories/interview-lifecycle.repository';
 import { AnswerSubmissionRepository } from './repositories/answer-submission.repository';
+import { MailRepository } from './repositories/mail.repository';
+import { MailAuthoringRepository } from './repositories/mail-authoring.repository';
 
 const REPOSITORIES = [
   SessionRepository,
+  MailRepository,
+  MailAuthoringRepository,
   InterviewQARepository,
   CampaignRepository,
   CandidateRepository,

@@ -5,9 +5,10 @@ import { CvService } from './cv.service';
 import { CvConsumer } from './cv.consumer';
 import { FileModule } from '../files/file.module';
 import { OutboxModule } from '../outbox/outbox.module';
+import { HrEventsModule } from '../realtime/hr-events.module';
 
 @Module({
-  imports: [ConfigModule, FileModule, OutboxModule],
+  imports: [ConfigModule, FileModule, OutboxModule, HrEventsModule],
   controllers: [CvController],
   providers: [CvService, CvConsumer],
   exports: [CvService],

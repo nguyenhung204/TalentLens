@@ -1,0 +1,263 @@
+import {
+  ConnectedSocket,
+  MessageBody,
+  OnGatewayConnection,
+  OnGatewayDisconnect,
+  OnGatewayInit,
+  SubscribeMessage,
+  WebSocketGateway,
+  WebSocketServer,
+} from '@nestjs/websockets';
+import { Injectable, Logger } from '@nestjs/common';
+import { Server, Socket } from 'socket.io';
+import { CREDENTIALED_CORS } from '../common/cors-origins';
+import { ACCESS_TOKEN_COOKIE, parseCookieHeader } from '../auth/auth-cookies';
+import { JwtService } from '../auth/jwt.service';
+import { DatabaseService } from '../database';
+
+/**
+ * Payload contracts shared with the frontend (`frontend/stores/ws-store.ts`).
+ * Keep field names in sync — the client types are hand-mirrored.
+ */
+export interface CvAnalysisProgressPayload {
+  fileId: string;
+  userId: string;
+  candidateId?: string | null;
+  campaignId?: string | null;
+  status: 'processing' | 'completed' | 'failed';
+  progress: number;
+  message?: string;
+  result?: Record<string, unknown>;
+}
+
+export interface CampaignUpdatedPayload {
+  campaignId: string;
+  status: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface CandidateUpdatedPayload {
+  candidateId: string;
+  campaignId: string;
+  status: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface InviteCreatedPayload {
+  inviteToken: string;
+  candidateId: string;
+  campaignId: string;
+  createdAt: string;
+}
+
+/**
+ * HR Events Gateway — namespace `/events`.
+ *
+ * Real-time notifications for recruiter-facing surfaces: campaign status,
+ * candidate status, invite creation and CV analysis progress. The interview
+ * namespace (`/interview`, RealtimeGateway) stays untouched.
+ *
+ * Auth model mirrors RealtimeConnectionService: the JWT is read from the
+ * httpOnly access cookie (or `auth.token` fallback) at handshake time and the
+ * socket joins `user:{sub}`. Subscriptions to campaign/candidate rooms are
+ * authorized against organization_members so an unrelated org cannot snoop
+ * another tenant's updates.
+ *
+ * NOTE: this gateway is transport-only. Business services (CvService,
+ * CvAnalysisService, campaigns, invites) call the emit* methods below; no
+ * EventEmitter2 indirection is used because the app does not register
+ * EventEmitterModule.
+ */
+@Injectable()
+@WebSocketGateway({ cors: CREDENTIALED_CORS, namespace: '/events' })
+export class HrEventsGateway
+  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
+{
+  @WebSocketServer()
+  server: Server;
+
+  private readonly logger = new Logger(HrEventsGateway.name);
+
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly db: DatabaseService,
+  ) {}
+
+  afterInit(): void {
+    this.logger.log('HR Events Gateway initialized (namespace /events)');
+  }
+
+  handleConnection(client: Socket): void {
+    try {
+      const token = this.extractToken(client);
+      if (!token) return this.reject(client, 'Authentication required');
+      const payload = this.jwtService.verify(token);
+      if (!payload) return this.reject(client, 'Invalid or expired token');
+
+      // Only recruiter/admin surfaces use this namespace; candidates have the
+      // /interview namespace. Reject early to keep rooms clean.
+      const roles: string[] = payload.roles ?? [];
+      const isHr = roles.includes('admin') || roles.includes('recruiter');
+      if (!isHr) return this.reject(client, 'Not authorized for HR events');
+
+      client.data.userId = payload.sub;
+      client.data.roles = roles;
+      client.join(`user:${payload.sub}`);
+      client.emit('hr:connected', { userId: payload.sub });
+      this.logger.log(`HR events client ${client.id} connected (userId: ${payload.sub})`);
+    } catch (error) {
+      this.logger.error(
+        `HR events connection error: ${error instanceof Error ? error.message : 'unknown'}`,
+      );
+      this.reject(client, 'Connection failed');
+    }
+  }
+
+  handleDisconnect(client: Socket): void {
+    this.logger.debug(`HR events client ${client.id} disconnected`);
+  }
+
+  // ── Room subscriptions ──────────────────────────────────────────────────
+
+  @SubscribeMessage('subscribe.campaign')
+  async handleSubscribeCampaign(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { campaignId?: string },
+  ): Promise<{ subscribed: boolean; error?: string }> {
+    const userId = client.data?.userId as string | undefined;
+    const campaignId = String(data?.campaignId ?? '').trim();
+    if (!userId) return { subscribed: false, error: 'Not authenticated' };
+    if (!campaignId) return { subscribed: false, error: 'campaignId is required' };
+
+    if (!(await this.canAccessCampaign(userId, campaignId))) {
+      this.logger.warn(`User ${userId} denied subscription to campaign ${campaignId}`);
+      return { subscribed: false, error: 'Forbidden' };
+    }
+
+    client.join(`campaign:${campaignId}`);
+    return { subscribed: true };
+  }
+
+  @SubscribeMessage('unsubscribe.campaign')
+  handleUnsubscribeCampaign(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { campaignId?: string },
+  ): { unsubscribed: boolean } {
+    const campaignId = String(data?.campaignId ?? '').trim();
+    if (campaignId) client.leave(`campaign:${campaignId}`);
+    return { unsubscribed: true };
+  }
+
+  @SubscribeMessage('subscribe.candidate')
+  async handleSubscribeCandidate(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { candidateId?: string },
+  ): Promise<{ subscribed: boolean; error?: string }> {
+    const userId = client.data?.userId as string | undefined;
+    const candidateId = String(data?.candidateId ?? '').trim();
+    if (!userId) return { subscribed: false, error: 'Not authenticated' };
+    if (!candidateId) return { subscribed: false, error: 'candidateId is required' };
+
+    if (!(await this.canAccessCandidate(userId, candidateId))) {
+      this.logger.warn(`User ${userId} denied subscription to candidate ${candidateId}`);
+      return { subscribed: false, error: 'Forbidden' };
+    }
+
+    client.join(`candidate:${candidateId}`);
+    return { subscribed: true };
+  }
+
+  @SubscribeMessage('unsubscribe.candidate')
+  handleUnsubscribeCandidate(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { candidateId?: string },
+  ): { unsubscribed: boolean } {
+    const candidateId = String(data?.candidateId ?? '').trim();
+    if (candidateId) client.leave(`candidate:${candidateId}`);
+    return { unsubscribed: true };
+  }
+
+  // ── Outbound emit API (called by services/consumers) ───────────────────
+
+  emitCvAnalysisProgress(payload: CvAnalysisProgressPayload): void {
+    if (!this.server) return;
+    // The HR user who owns the CV always receives progress; campaign room is
+    // a bonus so teammates watching the same campaign stay in sync.
+    this.server.to(`user:${payload.userId}`).emit('cv.analysis.progress', payload);
+    if (payload.campaignId) {
+      this.server.to(`campaign:${payload.campaignId}`).emit('cv.analysis.progress', payload);
+    }
+    if (payload.candidateId) {
+      this.server.to(`candidate:${payload.candidateId}`).emit('cv.analysis.progress', payload);
+    }
+  }
+
+  emitCampaignUpdated(payload: CampaignUpdatedPayload): void {
+    if (!this.server) return;
+    this.server.to(`campaign:${payload.campaignId}`).emit('campaign.updated', payload);
+  }
+
+  emitCandidateUpdated(payload: CandidateUpdatedPayload): void {
+    if (!this.server) return;
+    this.server.to(`campaign:${payload.campaignId}`).emit('candidate.updated', payload);
+    this.server.to(`candidate:${payload.candidateId}`).emit('candidate.updated', payload);
+  }
+
+  emitInviteCreated(payload: InviteCreatedPayload): void {
+    if (!this.server) return;
+    this.server.to(`campaign:${payload.campaignId}`).emit('invite.created', payload);
+    this.server.to(`candidate:${payload.candidateId}`).emit('invite.created', payload);
+  }
+
+  // ── Authorization helpers ───────────────────────────────────────────────
+
+  /** True when the user shares an organization that owns the campaign. */
+  private async canAccessCampaign(userId: string, campaignId: string): Promise<boolean> {
+    const result = await this.db.query(
+      `SELECT 1
+       FROM campaigns c
+       JOIN organization_members om ON om.org_id = c.organization_id
+       WHERE c.id = $1 AND om.user_id = $2
+       LIMIT 1`,
+      [campaignId, userId],
+    );
+    return result.rows.length > 0;
+  }
+
+  /** True when the user shares an organization owning a campaign the candidate belongs to. */
+  private async canAccessCandidate(userId: string, candidateId: string): Promise<boolean> {
+    const result = await this.db.query(
+      `SELECT 1
+       FROM campaign_candidates cc
+       JOIN campaigns c ON c.id = cc.campaign_id
+       JOIN organization_members om ON om.org_id = c.organization_id
+       WHERE cc.candidate_id = $1 AND om.user_id = $2
+       LIMIT 1`,
+      [candidateId, userId],
+    );
+    return result.rows.length > 0;
+  }
+
+  private reject(client: Socket, message: string): void {
+    this.logger.warn(`HR events client ${client.id} rejected: ${message}`);
+    client.emit('hr:error', { message });
+    client.disconnect(true);
+  }
+
+  private extractToken(client: Socket): string | null {
+    const cookieToken = parseCookieHeader(client.handshake.headers?.cookie)[
+      ACCESS_TOKEN_COOKIE
+    ];
+    if (cookieToken) return cookieToken;
+    const authToken = client.handshake.auth?.token;
+    if (typeof authToken === 'string' && authToken) return authToken;
+    const header = client.handshake.headers?.authorization;
+    if (typeof header === 'string') {
+      const [scheme, token] = header.split(' ');
+      if (scheme === 'Bearer' && token) return token;
+    }
+    return null;
+  }
+}

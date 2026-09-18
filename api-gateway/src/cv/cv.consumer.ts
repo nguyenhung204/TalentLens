@@ -13,6 +13,17 @@ import { IdempotentConsumerService } from '../kafka';
 const CV_PROCESSED_TOPIC = 'cv.processed';
 const CONSUMER_GROUP_ID = 'api-gateway-cv-consumer';
 
+/**
+ * Kafka consumer for `cv.processed` events emitted by the AI Service after
+ * text extraction. Delegates all business work — including WebSocket
+ * progress emissions — to {@link CvService.handleCvProcessedEvent} so the
+ * frontend sees exactly one event per pipeline step regardless of how many
+ * consumers are running.
+ *
+ * Idempotency is enforced by {@link IdempotentConsumerService} via the
+ * `processed_events` table, so a rebalance replay doesn't cause duplicate
+ * DB writes or duplicate WS emissions.
+ */
 @Injectable()
 export class CvConsumer implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(CvConsumer.name);
@@ -95,16 +106,16 @@ export class CvConsumer implements OnModuleInit, OnModuleDestroy {
         return;
       }
 
-      if (!event.fileId || !event.structuredData) {
+      if (!event.fileId || !event.structuredData || !event.userId) {
         this.logger.warn(
-          'Invalid cv.processed event: missing fileId or structuredData',
+          'Invalid cv.processed event: missing fileId/userId/structuredData',
         );
         return;
       }
 
+      // Single source of truth: CvService emits the WS progress events.
       await this.cvService.handleCvProcessedEvent(event);
 
-      // Mark as processed after successful handling
       if (eventId) {
         await this.idempotentService.markAsProcessed(
           eventId,

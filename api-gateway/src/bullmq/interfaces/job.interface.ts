@@ -44,6 +44,7 @@ export interface BullMQModuleConfig {
   maxRetries: number;
   /** Base delay for exponential backoff in ms (default: 1000) */
   baseBackoffDelay: number;
+  rateLimit?: { max: number; duration: number };
   /** Queue name (default: 'default') */
   queueName: string;
   /** Dead-letter queue name suffix (default: 'dead-letter') */

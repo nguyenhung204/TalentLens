@@ -60,6 +60,28 @@ import {
 /** Default call deadline in milliseconds */
 const DEFAULT_DEADLINE_MS = 30_000;
 
+export interface InvitationEmailDraftRequest {
+  inviteId: string;
+  candidateName: string;
+  candidateEmail: string;
+  jobTitle: string;
+  organizationName: string;
+  interviewUrl: string;
+  expiresAt: string;
+  recruiterName: string;
+  language: string;
+}
+
+export interface InvitationEmailDraftResponse {
+  drafts: Array<{ subject: string; body: string }>;
+}
+
+/** Runtime client loads proto directly; these local contracts avoid coupling application code to generated output. */
+export interface MailContentRequest { action: string; instruction: string; subject: string; body: string; language: string; campaignContext: string; }
+export interface MailContentResponse { subject: string; body: string; }
+export interface MailDesignRequest { prompt: string; language: string; }
+export interface MailDesignResponse { html: string; style: string; }
+
 export interface GrpcCallOptions {
   /** Call deadline in ms (default: 30000) */
   deadlineMs?: number;
@@ -133,6 +155,26 @@ export class GrpcClientService implements OnModuleDestroy {
       request,
       options,
     );
+  }
+
+  async callGenerateInvitationEmailDrafts(
+    request: InvitationEmailDraftRequest,
+    options?: GrpcCallOptions,
+  ): Promise<InvitationEmailDraftResponse> {
+    return this.unaryCallWithRetry(
+      'ai',
+      'generateInvitationEmailDrafts',
+      request,
+      options,
+    );
+  }
+
+  async callGenerateMailContent(request: MailContentRequest, options?: GrpcCallOptions): Promise<MailContentResponse> {
+    return this.unaryCallWithRetry('ai', 'generateMailContent', request, options);
+  }
+
+  async callGenerateMailDesign(request: MailDesignRequest, options?: GrpcCallOptions): Promise<MailDesignResponse> {
+    return this.unaryCallWithRetry('ai', 'generateMailDesign', request, options);
   }
 
   /**

@@ -17,12 +17,15 @@ import { Role } from '../auth/roles/role.enum';
 import { Roles } from '../auth/roles/roles.decorator';
 import { RolesGuard } from '../auth/roles/roles.guard';
 import { GenerateInviteDto } from './dto';
+import { SendInvitationEmailDto } from '../mail/dto';
 import { InvitesService, SCOPED_SESSION_TTL_SECONDS } from './invites.service';
+import { MailService } from '../mail/mail.service';
 
 @Controller('invites')
 export class InvitesController {
   constructor(
     private readonly invites: InvitesService,
+    private readonly mail: MailService,
     private readonly configService: ConfigService,
   ) {}
 
@@ -31,6 +34,39 @@ export class InvitesController {
   @Roles(Role.Recruiter)
   generate(@CurrentUser() user: JwtPayload, @Body() dto: GenerateInviteDto) {
     return this.invites.generate(user.sub, dto);
+  }
+
+  @Post('prepare')
+  @UseGuards(RolesGuard)
+  @Roles(Role.Recruiter)
+  prepare(@CurrentUser() user: JwtPayload, @Body() dto: GenerateInviteDto) {
+    return this.invites.generate(user.sub, dto);
+  }
+
+  @Post(':id/email-drafts')
+  @UseGuards(RolesGuard)
+  @Roles(Role.Recruiter)
+  emailDrafts(@CurrentUser() user: JwtPayload, @Param('id') id: string) {
+    return this.mail.getInvitationEmailDrafts({
+      inviteId: id,
+      actorUserId: user.sub,
+    });
+  }
+
+  @Post(':id/send')
+  @UseGuards(RolesGuard)
+  @Roles(Role.Recruiter)
+  send(
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @Body() dto: SendInvitationEmailDto,
+  ) {
+    return this.mail.sendInvitationEmail({
+      inviteId: id,
+      actorUserId: user.sub,
+      subject: dto.subject,
+      body: dto.body,
+    });
   }
 
   @Public()

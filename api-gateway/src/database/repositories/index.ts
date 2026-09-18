@@ -12,3 +12,5 @@ export {
   type AnswerSubmissionRow,
   type WorkflowSubmissionStatus,
 } from './answer-submission.repository';
+export { MailRepository } from './mail.repository';
+export { MailAuthoringRepository } from './mail-authoring.repository';

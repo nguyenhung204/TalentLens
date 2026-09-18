@@ -24,17 +24,22 @@ import { BullMQModuleConfig } from './interfaces';
         const redisUrl =
           configService.get<string>('REDIS_URL') || 'redis://redis:6379';
         const queueName =
-          configService.get<string>('BULLMQ_QUEUE_NAME') || DEFAULT_QUEUE_NAME;
+          configService.get<string>('MAIL_QUEUE_NAME') || DEFAULT_QUEUE_NAME;
 
         return {
           redisUrl,
           concurrency: parseInt(
-            configService.get<string>('BULLMQ_CONCURRENCY') ||
+            configService.get<string>('MAIL_WORKER_CONCURRENCY') ||
+              configService.get<string>('BULLMQ_CONCURRENCY') ||
               String(DEFAULT_CONCURRENCY),
             10,
           ),
           maxRetries: DEFAULT_MAX_RETRIES,
           baseBackoffDelay: DEFAULT_BASE_BACKOFF_DELAY,
+          rateLimit: {
+            max: Number(configService.get<string>('MAIL_RATE_LIMIT_MAX')) || 2,
+            duration: Number(configService.get<string>('MAIL_RATE_LIMIT_DURATION_MS')) || 1000,
+          },
           queueName,
           dlqSuffix: DEFAULT_DLQ_SUFFIX,
         };

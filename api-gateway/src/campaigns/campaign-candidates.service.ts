@@ -92,13 +92,13 @@ export class CampaignCandidatesService {
     const result = await this.db.query(
       `SELECT cc.*, c.email, c.full_name, c.phone, c.user_id,
               cv.original_filename AS cv_filename,
-              i.token AS invite_token, i.status AS invite_status,
+              i.id AS invite_id, i.token AS invite_token, i.status AS invite_status,
               i.session_id, i.expires_at AS invite_expires_at
        FROM campaign_candidates cc
        JOIN candidates c ON c.id = cc.candidate_id
        LEFT JOIN cv_documents cv ON cv.id = cc.cv_document_id
        LEFT JOIN LATERAL (
-         SELECT token, status, session_id, expires_at FROM invites
+         SELECT id, token, status, session_id, expires_at FROM invites
          WHERE campaign_id = cc.campaign_id AND candidate_id = cc.candidate_id
          ORDER BY created_at DESC LIMIT 1
        ) i ON TRUE

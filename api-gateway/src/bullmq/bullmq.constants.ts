@@ -8,13 +8,13 @@ export const BULLMQ_DLQ = 'BULLMQ_DLQ';
 export const BULLMQ_CONFIG = 'BULLMQ_CONFIG';
 
 /** Default queue name */
-export const DEFAULT_QUEUE_NAME = 'default';
+export const DEFAULT_QUEUE_NAME = 'mail';
 
 /** Default dead-letter queue suffix */
 export const DEFAULT_DLQ_SUFFIX = 'dead-letter';
 
 /** Default worker concurrency */
-export const DEFAULT_CONCURRENCY = 5;
+export const DEFAULT_CONCURRENCY = 2;
 
 /** Default maximum retry attempts */
 export const DEFAULT_MAX_RETRIES = 5;

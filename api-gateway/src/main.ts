@@ -40,7 +40,11 @@ function assertProductionSecrets(): void {
 
 async function bootstrap() {
   assertProductionSecrets();
-  const app = await NestFactory.create(AppModule);
+  if (process.env.MAIL_WORKER_PROCESS === 'true') {
+    await NestFactory.createApplicationContext(AppModule);
+    return;
+  }
+  const app = await NestFactory.create(AppModule, { rawBody: true });
 
   app.use(
     (

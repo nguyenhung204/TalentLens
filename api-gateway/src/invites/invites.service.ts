@@ -2,7 +2,6 @@ import {
   BadRequestException,
   ForbiddenException,
   GoneException,
-  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -48,6 +47,14 @@ export class InvitesService {
       );
     }
     assertCampaignNotExpired(campaign.expires_at);
+
+    const existing = await this.db.query(
+      "SELECT i.* FROM invites i JOIN campaigns c ON c.id = i.campaign_id JOIN organization_members om ON om.org_id = c.organization_id WHERE i.campaign_id = $1 AND i.candidate_id = $2 AND om.user_id = $3 AND i.status = 'PENDING' AND i.expires_at > NOW() ORDER BY i.created_at DESC LIMIT 1",
+      [dto.campaign_id, dto.candidate_id, userId],
+    );
+    if (existing.rows[0]) {
+      return { ...existing.rows[0], invite_url: '/i/' + existing.rows[0].token };
+    }
 
     const requestedExpiry = dto.expires_at
       ? new Date(dto.expires_at)
@@ -114,25 +121,6 @@ export class InvitesService {
       [dto.campaign_id, dto.candidate_id],
     );
     const inviteUrl = `/i/${result.rows[0].token}`;
-    // STUB email delivery — logs only until SES/SMTP is wired
-    const cand = await this.db.query(
-      `SELECT email, full_name FROM candidates WHERE id = $1`,
-      [dto.candidate_id],
-    );
-    const campaignTitle = await this.db.query(
-      `SELECT title FROM campaigns WHERE id = $1`,
-      [dto.campaign_id],
-    );
-    if (cand.rows[0] && campaignTitle.rows[0]) {
-      const { sendInviteEmailStub } = await import('./email-invite.stub.js');
-      sendInviteEmailStub({
-        to: cand.rows[0].email,
-        candidateName: cand.rows[0].full_name,
-        campaignTitle: campaignTitle.rows[0].title,
-        inviteUrl,
-        expiresAt: String(result.rows[0].expires_at),
-      });
-    }
     return {
       ...result.rows[0],
       invite_url: inviteUrl,

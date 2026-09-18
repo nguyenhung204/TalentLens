@@ -1,6 +1,5 @@
 import {
   Injectable,
-  Inject,
   BadRequestException,
   NotFoundException,
   Logger,
@@ -13,6 +12,7 @@ import {
   extractSkillsFromStructured,
 } from './cv-contact.util';
 import { DatabaseService, CvRepository } from '../database';
+import { HrEventsGateway, CvAnalysisProgressPayload } from '../realtime/hr-events.gateway';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
 const ALLOWED_EXTENSION = '.pdf';
@@ -26,6 +26,7 @@ export class CvService {
     private readonly cvRepo: CvRepository,
     private readonly fileService: FileService,
     private readonly outboxService: OutboxService,
+    private readonly hrEventsGateway: HrEventsGateway,
   ) {}
 
   /**
@@ -177,10 +178,32 @@ export class CvService {
 
   /**
    * Handle a cv.processed event from the AI Service.
-   * Updates the processing_status to 'processed' and stores the structured_data.
+   *
+   * Single source of truth for CV analysis WebSocket progress emissions —
+   * the Kafka consumer (cv.consumer.ts) does NOT emit progress; all updates
+   * flow through here so the frontend never sees duplicate or out-of-order
+   * events for the same file.
+   *
+   * Campaign/candidate context is looked up from `cv_import_items` (the row
+   * created when HR dropped the PDF in the wizard). If no import row exists
+   * the event still reaches the user who uploaded via the `user:` room.
    */
   async handleCvProcessedEvent(event: CvProcessedEvent): Promise<void> {
-    const { fileId, structuredData } = event;
+    const { fileId, userId, structuredData } = event;
+
+    // Best-effort context lookup. Swallowed on failure so a stale cv_import_items
+    // row never blocks the main update path.
+    const ctx = await this.lookupCvContext(fileId);
+
+    this.emitCvAnalysisProgress({
+      fileId,
+      userId,
+      candidateId: ctx.candidateId,
+      campaignId: ctx.campaignId,
+      status: 'processing',
+      progress: 60,
+      message: 'Storing extracted fields…',
+    });
 
     await this.cvRepo.updateProcessingStatus(
       fileId,
@@ -188,14 +211,66 @@ export class CvService {
       structuredData,
     );
 
+    await this.handleImportItemUpdate(fileId, structuredData, ctx);
+
     this.logger.log(`CV processed event handled for fileId: ${fileId}`);
 
-    await this.handleImportItemUpdate(fileId, structuredData);
+    this.emitCvAnalysisProgress({
+      fileId,
+      userId,
+      candidateId: ctx.candidateId,
+      campaignId: ctx.campaignId,
+      status: 'completed',
+      progress: 100,
+      message: 'CV analysis completed',
+      result: {
+        extractedEmail:
+          (structuredData.extracted_email as string | undefined) ?? null,
+        extractedSkills:
+          (structuredData.extracted_skills as string[] | undefined) ?? [],
+      },
+    });
+  }
+
+  private async lookupCvContext(
+    fileId: string,
+  ): Promise<{ candidateId: string | null; campaignId: string | null }> {
+    try {
+      // cv_import_items.campaign_id carries the campaign; candidate is found
+      // via campaign_candidates keyed by the same cv_document_id.
+      const itemRes = await this.db.query(
+        `SELECT i.campaign_id, cc.candidate_id
+         FROM cv_import_items i
+         LEFT JOIN campaign_candidates cc
+                ON cc.campaign_id = i.campaign_id
+               AND cc.cv_document_id = i.cv_document_id
+         WHERE i.cv_document_id = $1
+         LIMIT 1`,
+        [fileId],
+      );
+      const row = itemRes.rows[0];
+      return {
+        candidateId: row?.candidate_id ?? null,
+        campaignId: row?.campaign_id ?? null,
+      };
+    } catch (error) {
+      this.logger.warn(`CV context lookup failed for ${fileId}: ${error}`);
+      return { candidateId: null, campaignId: null };
+    }
+  }
+
+  private emitCvAnalysisProgress(payload: CvAnalysisProgressPayload): void {
+    try {
+      this.hrEventsGateway.emitCvAnalysisProgress(payload);
+    } catch (error) {
+      this.logger.warn(`Failed to emit CV analysis progress: ${error}`);
+    }
   }
 
   private async handleImportItemUpdate(
     fileId: string,
     structuredData: Record<string, unknown>,
+    ctx: { candidateId: string | null; campaignId: string | null },
   ): Promise<void> {
     const itemRes = await this.db.query(
       `SELECT * FROM cv_import_items WHERE cv_document_id = $1`,
@@ -210,12 +285,13 @@ export class CvService {
     let status =
       extracted.email && extracted.fullName ? 'ready' : 'needs_review';
 
-    if (extracted.email) {
+    const campaignId = ctx.campaignId ?? item.campaign_id;
+    if (extracted.email && campaignId) {
       const dup = await this.db.query(
         `SELECT 1 FROM candidates c
          JOIN campaign_candidates cc ON cc.candidate_id = c.id
          WHERE cc.campaign_id = $1 AND lower(c.email) = lower($2)`,
-        [item.campaign_id, extracted.email],
+        [campaignId, extracted.email],
       );
       if (dup.rows[0]) status = 'duplicate';
     }
