@@ -1,5 +1,11 @@
 # 13. Pipeline AI
 
+> *Chương này phân tích chi tiết các pipeline AI của TalentLens — từ luồng trực tuyến
+> (STT, điều hướng lượt, TTS) đến luồng ngoại tuyến (chấm điểm, tóm tắt, kiểm tra
+> liêm chính, rich media) và các pipeline bổ trợ nghiệp vụ (phân tích CV, soạn thảo
+> email). Mỗi pipeline được mô tả theo cùng một khung: vai trò, công nghệ, tham số
+> vận hành, giới hạn đã ghi nhận.*
+
 Nguồn: `ai-service/src/`.
 
 ## 13.1. Tổng quan các pipeline
@@ -31,6 +37,12 @@ flowchart TB
         AGENT["Agent<br/>đối sánh ngữ cảnh · rà soát kỹ thuật ·<br/>xác thực · dựng kết quả"]
         RAG["RAG<br/>MiniLM ONNX + FAISS"]
         BRIEF["HR briefing"]
+    end
+
+    subgraph MAILAI["Soạn thảo email (đồng bộ, có thời hạn)"]
+        MAILC["Mail content<br/>generate/rewrite/shorten/expand<br/>professional/friendly/improve_cta/custom"]
+        MAILD["Mail design<br/>sinh HTML + style từ prompt"]
+        MAILI["Invitation drafts<br/>tạo thư mời theo ngữ cảnh invite"]
     end
 
     STT --> ROUTE
@@ -901,7 +913,109 @@ tính năng bật/tắt nhất quán xuyên hệ thống.
 `compressed_summary`. Đây là thiết kế có chủ đích, ghi trong chú thích của
 `PrepareRouteContext`.
 
-## 13.13. Bảng tổng hợp biến môi trường AI Service
+## 13.13. Pipeline soạn thảo email (Mail AI)
+
+Khác với các pipeline phỏng vấn mang tính *streaming* và *bất đồng bộ*, pipeline soạn
+thảo email được thiết kế theo hướng **đồng bộ, có thời hạn, và không bao giờ ghi đè
+dữ liệu người dùng**. Toàn bộ tương tác diễn ra trong vòng đời một request HTTP từ
+dashboard HR, với ngân sách thời gian 12 giây (`AI_TIMEOUT_MS`) ở phía Gateway. Nếu
+AI không trả về kết quả hợp lệ, Gateway ném `BadGatewayException` và người dùng tiếp
+tục làm việc với bản nháp cục bộ — nguyên tắc *fail-soft, không mất dữ liệu*.
+
+### Ba khả năng (capability) được expose qua gRPC
+
+| RPC | Vai trò | Request | Response |
+|-----|---------|---------|----------|
+| `GenerateMailContent` | Biên tập nội dung văn bản (subject + body) | `action`, `instruction`, `subject`, `body`, `language`, `campaign_context` | `subject`, `body` |
+| `GenerateMailDesign` | Sinh khung HTML + style cho template | `prompt`, `language` | `html`, `style` |
+| `GenerateInvitationEmailDrafts` | Soạn sẵn bản nháp thư mời theo ngữ cảnh invite | `invite_id`, `candidate_name`, `candidate_email`, `job_title`, `organization_name`, `interview_url`, `expires_at`, `recruiter_name`, `language` | `subject`, `body`, `preview_text` |
+
+Cả ba RPC đều do `ai-service/src/mail_ai/capabilities.py` cài đặt, gọi xuống
+`JsonProvider` — một lớp trừu tượng mỏng trên `llm_client`. Lớp này chấp nhận bất kỳ
+client nào có phương thức `generate_json(system_prompt, user_prompt, temperature,
+max_tokens)`, nhờ đó việc chuyển giữa Groq và OpenAI không ảnh hưởng đến logic
+nghiệp vụ.
+
+### Tám action biên tập nội dung
+
+`MailAICapabilities.generate_content` chấp nhận tám giá trị `action`, mỗi giá trị
+ánh xạ tới một system prompt riêng trong `prompts.py`:
+
+| Action | Mục đích |
+|--------|----------|
+| `generate` | Sinh mới hoàn toàn từ instruction |
+| `rewrite` | Viết lại toàn bộ theo instruction |
+| `shorten` | Rút gọn, giữ ý chính |
+| `expand` | Mở rộng, bổ sung chi tiết |
+| `professional` | Điều chỉnh văn phong trang trọng |
+| `friendly` | Điều chỉnh văn phong thân thiện |
+| `improve_cta` | Tối ưu lời kêu gọi hành động |
+| `custom` | Theo instruction tự do |
+
+Bất kỳ `action` nào ngoài tám giá trị này đều bị từ chối ngay ở tầng validation.
+
+### Ranh giới validation và giới hạn kích thước
+
+`ai-service/src/mail_ai/validation.py` định nghĩa các giới hạn cứng:
+
+| Hằng số | Giá trị | Áp dụng cho |
+|---------|---------|-------------|
+| `MAX_PROMPT` | 2 000 ký tự | `instruction`, `prompt` |
+| `MAX_SUBJECT` | 998 ký tự | subject (theo RFC 5322) |
+| `MAX_BODY` | 100 000 ký tự | body văn bản |
+| `MAX_HTML` | 100 000 ký tự | HTML thiết kế |
+| `MAX_CONTEXT` | 4 000 ký tự | `campaign_context` JSON |
+
+Ngoài giới hạn độ dài, hai quy tắc nghiệp vụ quan trọng được áp đặt:
+
+1. **Bảo toàn biến template bắt buộc.** `REQUIRED_BODY_VARS` gồm `{{interview_url}}`,
+   `{{candidate_name}}`, `{{organization_name}}`, `{{campaign_title}}`. Nếu biến có
+   trong bản gốc mà AI lược bỏ trong bản sinh, `validate_content_result` ném
+   `ValueError`. Quy tắc này ngăn AI vô tình xoá link phỏng vấn hoặc tên ứng viên.
+2. **Vệ sinh HTML theo danh sách chặn.** `validate_design_result` loại bỏ
+   `<script>`, `<iframe>`, `<object>`, `<embed>`, `<base>`, `<form>`, `<meta>`,
+   `<link>`, các thuộc tính sự kiện `on*`, và mọi URL `javascript:` / `data:`. HTML
+   sau vệ sinh phải chứa `{{content_body}}` và không được tham chiếu tài nguyên
+   ngoài (`https?:`, `//`, `@import`).
+
+### Sanitization hai lớp: AI Service và API Gateway
+
+Một điểm thiết kế đáng chú ý là việc **sanitization không dừng ở AI Service**. Khi
+kết quả `generate_design` được trả về Gateway, `MailAiService.generateDesign` tiếp
+tục gọi `sanitizeMailDesignHtml` (`api-gateway/src/mail/html-sanitizer.ts`) trước
+khi ghi vào `organization_mail_designs`. Hàm này áp dụng cùng một tập quy tắc
+(forbidden elements, event attributes, dangerous URLs, external resources) và
+ngoài ra còn:
+
+- Loại bỏ mọi biến `{{...}}` không nằm trong danh sách `KNOWN_TEMPLATE_VARS`
+  (`{{content_body}}`, `{{interview_url}}`, `{{candidate_name}}`, `{{campaign_title}}`,
+  `{{organization_name}}`, `{{recruiter_name}}`, `{{expires_at}}`).
+- Bắt buộc `{{content_body}}` tồn tại sau khi vệ sinh.
+
+Thiết kế hai lớp này đảm bảo ngay cả khi AI Service bị xâm phạm hoặc trả về payload
+bất thường, Gateway vẫn là điểm kiểm soát cuối cùng trước khi dữ liệu chạm vào CSDL.
+
+### Ngữ cảnh chiến dịch do server chọn, không do client gửi
+
+`MailAiService.generateContent` không tin `campaign_context` từ request body. Thay
+vào đó, khi DTO có `campaign_id`, Gateway tự gọi `MailAuthoringRepository
+.getCampaignAiContext(userId, campaignId)` để lấy `{campaign_title,
+organization_name}` — hai trường đã qua kiểm tra quyền truy cập. Chú thích trong
+`mail-ai.service.ts` ghi rõ: *"Campaign details are authorization-bound context,
+never an object the browser can arbitrarily construct."* Đây là minh chứng cho
+nguyên tắc **zero-trust đối với input từ trình duyệt**, áp dụng nhất quán từ
+phỏng vấn trực tuyến sang soạn thảo email.
+
+### Fallback khi provider không khả dụng
+
+`MailAICapabilities` chấp nhận `provider: JsonProvider | None`. Khi provider là
+`None` (ví dụ chưa cấu hình `GROQ_API_KEY` / `OPENAI_API_KEY`), `generate_content`
+trả về nguyên `subject` và `body` đầu vào, còn `generate_design` trả về một khung
+HTML tối thiểu với nút CTA bằng tiếng Việt hoặc tiếng Anh tuỳ `language`. Điều này
+giữ cho tính năng *không bao giờ sập* dù thiếu khoá LLM, đồng thời vẫn tuân thủ
+nguyên tắc không tự ý thay đổi nội dung người dùng.
+
+## 13.14. Bảng tổng hợp biến môi trường AI Service
 
 | Nhóm | Biến | Mặc định |
 |------|------|----------|
@@ -967,7 +1081,7 @@ tính năng bật/tắt nhất quán xuyên hệ thống.
 
 ---
 
-## 13.10. Thay đổi kiến trúc — Sửa lỗi khựng TTS / trễ STT (2026-Q3)
+## 13.15. Thay đổi kiến trúc — Sửa lỗi khựng TTS / trễ STT (2026-Q3)
 
 ### Bối cảnh vấn đề
 

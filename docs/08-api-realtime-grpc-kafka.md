@@ -1,5 +1,10 @@
 # 08. API Realtime, gRPC và Kafka
 
+> *Chương này mô tả ba giao thức giao tiếp xuyên service của hệ thống: WebSocket cho
+> luồng realtime hai chiều với trình duyệt, gRPC cho gọi đồng bộ giữa các service, và
+> Kafka cho đường sự kiện bất đồng bộ. Mỗi giao thức được chọn cho một vai trò riêng
+> và không thể thay thế cho nhau.*
+
 ## Phần A — WebSocket (Socket.IO)
 
 ### A.1. Thông tin kết nối
@@ -7,10 +12,10 @@
 | Hạng mục | Giá trị |
 |----------|---------|
 | Thư viện | Socket.IO 4.8 (`@nestjs/platform-socket.io`) |
-| Namespace | **`/interview`** |
+| Namespace | **`/interview`** (phiên phỏng vấn) và **`/events`** (dashboard HR) |
 | CORS | `CREDENTIALED_CORS` — **dùng chung danh sách với REST** (`common/cors-origins.ts`), `credentials: true` |
 | Adapter | `RedisIoAdapter` — dùng `@socket.io/redis-adapter` để phát tán event giữa nhiều pod |
-| Nơi cài đặt | `api-gateway/src/realtime/realtime.gateway.ts` |
+| Nơi cài đặt | `api-gateway/src/realtime/realtime.gateway.ts` (namespace `/interview`) và `api-gateway/src/realtime/hr-events.gateway.ts` (namespace `/events`) |
 
 ### A.2. Xác thực khi bắt tay
 
@@ -128,6 +133,46 @@ Ngưỡng phía AI Service (`server.py`):
 | `FLOW_CONTROL_HIGH_WATERMARK` | `0.80` |
 | `FLOW_CONTROL_LOW_WATERMARK` | `0.50` |
 
+### A.8. Namespace `/events` — HR Events Gateway
+
+`hr-events.gateway.ts` cung cấp kênh realtime riêng cho dashboard HR, tách biệt hoàn toàn
+với namespace `/interview` của ứng viên. Mục đích là tránh rò rỉ sự kiện nội bộ (tiến độ
+phân tích CV, cập nhật trạng thái campaign/candidate, thông báo tạo invite) sang kênh
+ứng viên.
+
+**Xác thực** — Cùng cơ chế với `/interview`: cookie `access_token` ưu tiên, sau đó
+`handshake.auth.token`, rồi `Authorization: Bearer`. Token được verify bằng `JwtService`
+(RS256). Chỉ người dùng có vai trò `recruiter` hoặc `admin` mới được chấp nhận; ứng viên
+bị từ chối ngay khi bắt tay để giữ room sạch.
+
+**Phân quyền theo tổ chức** — Khi client subscribe vào một campaign, Gateway kiểm tra
+`organization_members` để đảm bảo người dùng thuộc tổ chức sở hữu campaign đó. Nếu không
+có quyền, trả `{ subscribed: false, error: 'Forbidden' }`.
+
+**Sự kiện Server → Client**
+
+| Sự kiện | Payload | Khi nào phát |
+|---------|---------|--------------|
+| `hr:connected` | `{ userId }` | Ngay sau khi bắt tay thành công |
+| `cv.analysis.progress` | `{ fileId, userId, candidateId?, campaignId?, status, progress, message?, result? }` | Tiến độ phân tích CV / đối sánh JD từ `CvAnalysisService` |
+| `campaign.updated` | `{ campaignId, status, updatedAt, updatedBy }` | Campaign đổi trạng thái |
+| `candidate.updated` | `{ candidateId, campaignId, status, updatedAt, updatedBy }` | Ứng viên đổi trạng thái |
+| `invite.created` | `{ inviteToken, candidateId, campaignId, createdAt }` | Invite mới được phát hành |
+| `hr:error` | `{ message }` | Lỗi xác thực hoặc phân quyền |
+
+**Sự kiện Client → Server**
+
+| Sự kiện | Payload | Xử lý |
+|---------|---------|-------|
+| `subscribe:campaign` | `{ campaignId }` | Tham gia room `campaign:{campaignId}` sau khi kiểm tra `organization_members` |
+| `unsubscribe:campaign` | `{ campaignId }` | Rời room |
+
+**Room** — `user:{userId}` là room cá nhân (mọi sự kiện có `userId` đều phát vào đây);
+`campaign:{campaignId}` là room theo chiến dịch; `candidate:{candidateId}` là room theo
+ứng viên. Gateway là *transport-only*: các service nghiệp vụ (`CvService`,
+`CvAnalysisService`, `CampaignsService`, `InvitesService`) gọi trực tiếp các phương thức
+`emit*` mà không qua EventEmitter2.
+
 ---
 
 ## Phần B — gRPC
@@ -146,6 +191,9 @@ và **reflection**.
 | `GenerateSessionSummary` | Unary | `SessionSummaryRequest` | `SessionSummaryResponse` |
 | `RouteNextTurn` | Unary | `RouteNextTurnRequest` | `RouteNextTurnResponse` |
 | `EvaluateSession` | Unary | `SessionEvaluationRequest` | `SessionEvaluationResponse` |
+| `GenerateMailContent` | Unary | `MailContentRequest` | `MailContentResponse` |
+| `GenerateMailDesign` | Unary | `MailDesignRequest` | `MailDesignResponse` |
+| `GenerateInvitationEmailDrafts` | Unary | `InvitationEmailDraftsRequest` | `InvitationEmailDraftsResponse` |
 
 #### Message chính
 
@@ -233,6 +281,31 @@ xuống `next` khi câu có rubric (xem [tài liệu 12](./12-workflow-temporal.
 `per_question[]` (`PerQuestionEval`: `question_index`, `question_id`, `score`,
 `answer_summary`, `expected_answer_fit`, `semantic_match`, `strengths[]`, `weaknesses[]`,
 `improvement_suggestions[]`).
+
+#### Message mail (AI Service không gửi mail, chỉ soạn thảo)
+
+Ba RPC mail là **pure proposal** — AI Service sinh nội dung nhưng không bao giờ ghi
+vào `email_deliveries`, không gọi provider, không thay đổi campaign. Quyền quyết định
+gửi và lưu trữ thuộc về API Gateway.
+
+**`InvitationEmailDraftRequest`** — `invite_id`, `candidate_name`, `candidate_email`,
+`job_title`, `organization_name`, `interview_url`, `expires_at`, `recruiter_name`,
+`language` (`en`/`vi`).
+
+**`InvitationEmailDraftResponse`** — `drafts[]` (`InvitationEmailDraft`: `subject`, `body`).
+
+**`MailContentRequest`** — `action` (một trong `generate`, `rewrite`, `shorten`,
+`expand`, `professional`, `friendly`, `improve_cta`, `custom`), `instruction`, `subject`,
+`body`, `language`, `campaign_context`.
+
+**`MailContentResponse`** — `subject`, `body`. Validation ở `mail_ai/validation.py` giới
+hạn: `instruction` ≤ `MAX_PROMPT`, `subject` ≤ `MAX_SUBJECT`, `body` ≤ `MAX_BODY`,
+`campaign_context` ≤ `MAX_CONTEXT`.
+
+**`MailDesignRequest`** — `prompt`, `language`.
+
+**`MailDesignResponse`** — `html`, `style`. HTML được validate và sanitize ở
+`mail_ai/validation.py` trước khi trả về.
 
 #### gRPC metadata (Workflow Service → AI Service)
 
@@ -348,13 +421,18 @@ flowchart LR
     AI["ai-service<br/>AIServiceServicer"]
 
     GW -->|"InitiateWorkflow<br/>SubmitAnswer<br/>NotifyCandidateEvent<br/>GetAnalytics<br/>GetWorkflowStatus"| WF
-    GW -->|"StreamAudio (bidi)<br/>GenerateTTS (server stream)"| AI
+    GW -->|"StreamAudio (bidi)<br/>GenerateTTS (server stream)<br/>GenerateMailContent<br/>GenerateMailDesign<br/>GenerateInvitationEmailDrafts"| AI
     WF -->|"GenerateQuestion<br/>RouteNextTurn<br/>EvaluateAnswer<br/>GenerateSessionSummary<br/>EvaluateSession"| AI
 ```
 
 API Gateway **không** gọi `GenerateQuestion`, `EvaluateAnswer`, `RouteNextTurn`,
 `GenerateSessionSummary` hay `EvaluateSession` — năm RPC đó thuộc quyền điều phối của
-Workflow Service. Ngược lại, Workflow Service **không** gọi `StreamAudio` hay `GenerateTTS`.
+Workflow Service. Ngược lại, Workflow Service **không** gọi `StreamAudio`, `GenerateTTS`,
+`GenerateMailContent`, `GenerateMailDesign`, hay `GenerateInvitationEmailDrafts`.
+
+Ba RPC mail (`GenerateMailContent`, `GenerateMailDesign`, `GenerateInvitationEmailDrafts`)
+là **pure proposal** — AI Service chỉ soạn thảo, không ghi DB, không gọi provider.
+Quyền quyết định gửi thuộc về API Gateway.
 
 ---
 
@@ -374,7 +452,7 @@ Workflow Service. Ngược lại, Workflow Service **không** gọi `StreamAudio
 
 ### C.2. Danh mục topic
 
-**18 topic được tạo trước bởi `kafka-init`:**
+**21 topic được tạo trước bởi `kafka-init`:**
 
 | Topic | Producer | Consumer group |
 |-------|----------|----------------|
@@ -396,6 +474,9 @@ Workflow Service. Ngược lại, Workflow Service **không** gọi `StreamAudio
 | `user.profile.changed` | api-gateway | `workflow-service-consumer` |
 | `audio.assembled` | ai-service | `api-gateway-audio-assembled` |
 | `session.media_ready` | api-gateway (outbox) | `workflow-service-consumer`, `ai-service-rich-media-lowprio` |
+| `mail.delivery.requested` | api-gateway (outbox) | `ai-service-consumer` (soạn draft), `mail-worker` (BullMQ relay) |
+| `mail.delivery.completed` | mail-worker | *Không tìm thấy consumer trong mã nguồn* — trạng thái cuối được đọc từ `email_deliveries` |
+| `mail.delivery.failed` | mail-worker | *Không tìm thấy consumer trong mã nguồn* — trạng thái cuối được đọc từ `email_deliveries` |
 
 **Các topic không nằm trong `kafka-init`** (dựa vào auto-create):
 
@@ -628,6 +709,10 @@ sequenceDiagram
     participant WF as workflow-service
     participant IW as integrity-worker
     participant RM as rich-media-worker
+    participant MW as mail-worker
+    participant MQ as BullMQ (mail)
+    participant DB as PostgreSQL
+    participant RS as Resend
 
     Note over GW,OB: Cùng một transaction
     GW->>OB: INSERT bản ghi nghiệp vụ + INSERT outbox_events
@@ -660,4 +745,21 @@ sequenceDiagram
     K->>IW: session.completed → integrity_reports
     K->>RM: session.completed → chương chép lời + PiP
     K->>RM: session.media_ready → thử lại PiP nếu đang pending
+
+    Note over GW,MW: Luồng mail (migration 26–28)
+    GW->>K: mail.delivery.requested (outbox)
+    K->>AI: mail.delivery.requested → soạn draft
+    AI-->>GW: MailContentResponse / MailDesignResponse (gRPC)
+    GW->>DB: INSERT email_deliveries + mail_outbox
+    DB->>MW: MailOutboxRelay (mỗi 2s)
+    MW->>MQ: BullMQ enqueue
+    MQ->>MW: job { delivery_id }
+    MW->>RS: POST /emails (Resend API)
+    RS-->>MW: 200 + provider_message_id
+    MW->>DB: UPDATE email_deliveries.status='SENT'
+    MW->>K: mail.delivery.completed
+    Note over K,GW: Trạng thái cuối được ghi vào email_deliveries;<br/>HR đọc lại qua REST GET /mail/:id
+
+    RS->>GW: POST /mail/webhooks/resend (HMAC)
+    GW->>DB: INSERT email_webhook_events + UPDATE email_deliveries
 ```

@@ -1,19 +1,40 @@
 # 01. Tổng quan hệ thống
 
+> *Tài liệu này là chương mở đầu của bộ báo cáo kỹ thuật mô tả hệ thống AI Interview
+> Platform ở trạng thái mã nguồn hiện tại. Nội dung được đối chiếu với repository tại
+> thời điểm biên soạn, không suy diễn. Các thuật ngữ kỹ thuật giữ nguyên tiếng Anh để
+> tra cứu chính xác trong mã nguồn.*
+
 ## 1.1. Hệ thống làm gì
 
 AI Interview Platform (tên sản phẩm xuất hiện trong prompt và lời chào của AI:
-**TalentLens**) là nền tảng phỏng vấn tuyển dụng vòng kỹ thuật do AI dẫn dắt.
+**TalentLens**) là nền tảng phỏng vấn tuyển dụng vòng kỹ thuật do AI dẫn dắt. Hệ thống
+giải quyết bài toán sàng lọc đầu vào của tuyển dụng kỹ thuật — khâu tốn nhiều nhân lực
+và dễ thiên lệch nhất — bằng cách chuyển toàn bộ chu trình từ *tiếp nhận hồ sơ* đến
+*báo cáo đánh giá* sang quy trình tự động, có kiểm chứng và tái lập.
+
+Ở quy mô nhỏ, một buổi phỏng vấn kỹ thuật chỉ đòi hỏi một interviewer và một ứng viên.
+Ở quy mô vài trăm ứng viên mỗi tuần, bài toán trở thành vấn đề điều phối: phân bổ câu
+hỏi công bằng giữa các chiến dịch, đảm bảo câu hỏi không rò rỉ, ghi lại đầy đủ bằng
+chứng, chấm điểm theo cùng một chuẩn, và phát hiện gian lận mà không xâm phạm quyền
+riêng tư. TalentLens được thiết kế để giải quyết đồng thời cả năm khía cạnh đó.
 
 Hệ thống phục vụ hai phía:
 
 - **Phía nhà tuyển dụng (HR / Recruiter):** tạo tổ chức, tạo chiến dịch tuyển dụng
   (campaign) gắn với một bản mô tả công việc (Job Description), nhập danh sách ứng viên
   kèm CV, soạn bộ câu hỏi phỏng vấn (thủ công, chọn từ kho câu hỏi hệ thống, hoặc theo
-  gợi ý dựa trên JD), phát hành thư mời có token, và sau buổi phỏng vấn xem lại
-  bản ghi âm/ghi hình, bản chép lời theo câu, điểm số từng câu, thẻ điểm liêm chính,
-  và xuất báo cáo PDF.
-- **Phía ứng viên (Candidate):** nhận link mời, đồng ý các quyền thu thập dữ liệu
+  gợi ý dựa trên JD), phát hành thư mời có token, soạn và cá nhân hoá email mời bằng AI
+  (kho thiết kế hệ thống do admin phát hành, mẫu riêng của tổ chức, các tác vụ biên tập
+  nội dung `generate` / `rewrite` / `shorten` / `expand` / `professional` / `friendly` /
+  `improve_cta` / `custom`), và sau buổi phỏng vấn xem lại bản ghi âm/ghi hình, bản
+  chép lời theo câu, điểm số từng câu, thẻ điểm liêm chính, và xuất báo cáo PDF.
+- **Phía quản trị (System Admin):** ngoài quản lý kho câu hỏi hệ thống và analytics,
+  admin còn phát hành các phiên bản thiết kế email hệ thống (`mail_designs` /
+  `mail_design_versions`), giám sát hàng đợi gửi mail (`/mail/monitor`), và điều khiển
+  hàng đợi (`pause` / `resume` / `retry-failed`).
+- **Phía ứng viên (Candidate):** nhận link mời (kèm email được soạn thảo riêng cho
+  chiến dịch), đồng ý các quyền thu thập dữ liệu
   (micro, camera, chia sẻ màn hình, xử lý bằng LLM), vào phòng phỏng vấn, trả lời
   bằng giọng nói với AI phỏng vấn viên theo thời gian thực, và xem lại lịch sử phỏng vấn.
 
@@ -35,6 +56,10 @@ trực tiếp** trong buổi phỏng vấn — điểm được tính theo lô s
 | Tách tải AI | Hai worker Python riêng (`integrity-worker`, `rich-media-worker`) để không tranh CPU với STT/TTS trực tuyến |
 | Cấu hình vận hành tại chỗ | Bảng `platform_settings` do admin chỉnh (tham số TTS/STT); AI Service nạp lúc khởi động và làm mới định kỳ 60 giây qua `GET /internal/settings` |
 | Ghi câu trả lời bền vững | Bảng `interview_answer_submissions` + worker relay đẩy signal `submit_answer` sang Temporal đúng-một-lần theo `submission_id` |
+| Gửi email qua provider | Resend; `email_deliveries` là nguồn sự thật, BullMQ `mail` chỉ vận chuyển; idempotency bằng hash payload; webhook HMAC |
+| Tách tiến trình mail | Biến `MAIL_WORKER_PROCESS=true` cho phép chạy container `mail-worker` độc lập (không mở cổng HTTP), giảm tải cho API Gateway |
+| Giám sát HR realtime | Socket.IO gateway `hr-events` (namespace `/events`) phát các sự kiện `cv.analysis.progress`, `campaign.updated`, `candidate.updated`, `invite.created` đến dashboard HR |
+| Đặt lại tên miền UI | Frontend dùng route `/jobs` (thay `/campaigns`), `/interviews`, `/invitations`, `/reports`, `/mail`, `/admin/mail-designs`, `/dashboard`, `/settings`; API và DB vẫn giữ nguyên từ khoá `campaigns` |
 
 ## 1.3. Các actor của hệ thống
 
@@ -50,6 +75,7 @@ flowchart LR
     subgraph Hệ thống ngoài
         LLM["LLM Provider<br/>OpenAI / Groq"]
         HF["Hugging Face Hub<br/>(tải model)"]
+        RESEND["Resend<br/>(SMTP API)"]
     end
 
     subgraph Tác nhân hệ thống
@@ -58,6 +84,8 @@ flowchart LR
         INTEG["Integrity Audit Worker"]
         RICH["Rich Media Worker"]
         TEMPORAL["Temporal Worker"]
+        MAILW["Mail Worker<br/>(MAIL_WORKER_PROCESS)"]
+        MAILR["Mail Outbox Relay"]
     end
 
     CAND --> SYS[["AI Interview Platform"]]
@@ -71,6 +99,9 @@ flowchart LR
     INTEG --> SYS
     RICH --> SYS
     TEMPORAL --> SYS
+    MAILW --> SYS
+    MAILR --> SYS
+    SYS --> RESEND
 ```
 
 ### Vai trò trong mã nguồn
@@ -99,8 +130,11 @@ Khi đăng ký với `account_type = 'hr'`, người dùng nhận đồng thời
 
 | Thuật ngữ | Ý nghĩa |
 |-----------|---------|
-| **Campaign** | Chiến dịch tuyển dụng. Gắn 1 JD, 1 ngôn ngữ, danh sách ứng viên, bộ câu hỏi. Trạng thái: `draft` → `published` → `closed` |
-| **Invite** | Thư mời phỏng vấn. Có `token` duy nhất, thời hạn, và **bản chụp câu hỏi** (`questions_snapshot`) đóng băng tại thời điểm phát hành |
+| **Campaign** | Chiến dịch tuyển dụng. Gắn 1 JD, 1 ngôn ngữ, danh sách ứng viên, bộ câu hỏi. Trạng thái: `draft` → `published` → `closed`. Tại tầng UI, frontend đặt lại tên miền route là `/jobs` (xem mục 1.2) nhưng API và CSDL giữ nguyên danh từ `campaign` |
+| **Invite** | Thư mời phỏng vấn. Có `token` duy nhất, thời hạn, và **bản chụp câu hỏi** (`questions_snapshot`) đóng băng tại thời điểm phát hành. Khi HR tạo lại thư mời cho cùng một ứng viên còn hiệu lực, hệ thống tái sử dụng invite hiện có thay vì phát hành mới |
+| **Email delivery** | Một bản ghi gửi mail thực tế (`email_deliveries`) với máy trạng thái `QUEUED → PROCESSING → SENT → DELIVERED` (hoặc `BOUNCED` / `COMPLAINED` / `RETRY_WAIT` / `FAILED`). Idempotency bảo đảm bằng khoá `idempotency_key` băm từ payload bất biến |
+| **Mail design** | Một thiết kế email nguyên bản do admin phát hành (`mail_designs` + `mail_design_versions`, trạng thái `DRAFT → RELEASED`). HR kế thừa vào `organization_mail_designs` hoặc tự soạn mới (`custom_mail_templates`) |
+| **Content snapshot** | Bản chụp bất biến `{subject, body, language, html}` được đóng băng vào `campaign_mail_configs` khi HR gắn mail vào campaign; sửa template sau này không ảnh hưởng email đã cấu hình |
 | **Session** | Một buổi phỏng vấn (`interview_sessions`). Được tạo khi ứng viên "claim" invite |
 | **Question Bank** | Kho câu hỏi. Hai phạm vi (`scope`): `system` (do admin quản lý) và `organization` (của riêng tổ chức) |
 | **Soft turn** | Lượt nói phụ của AI không tính là câu hỏi chính. Router trả về một trong các action: `encourage` (động viên khi im lặng), `clarify` (hỏi rõ thêm), `redirect` (kéo về chủ đề), `follow_up` / `confirm` (đào sâu chủ đề ứng viên vừa nêu), `meta` (tương tác kỹ thuật: nhắc lại câu hỏi…), `wait`, và `next` (chuyển câu chính) |
@@ -122,7 +156,7 @@ d:\ai-interview
 ├── proto/                     Hợp đồng gRPC (ai_service.proto, workflow_service.proto)
 ├── generated/                 Mã sinh từ proto cho Go / TypeScript / Python
 ├── docker/
-│   ├── init-db/               21 tệp SQL khởi tạo và migration tuần tự (00 → 20)
+│   ├── init-db/               26 tệp SQL khởi tạo và migration tuần tự (00 → 30, có gap)
 │   ├── temporal-config/       Dynamic config cho Temporal
 │   └── otel-collector-config.yaml  Cấu hình OpenTelemetry Collector
 ├── api-gateway/               NestJS — API REST, WebSocket, Outbox, tích hợp gRPC
@@ -154,7 +188,8 @@ d:\ai-interview
 | `consents` | Ghi nhận đồng ý thu thập dữ liệu |
 | `interviews` | Vòng đời session, nộp câu trả lời (ghi bền vững + relay signal sang Temporal theo `submission_id`), checkpoint, proctoring, đối soát workflow bị kẹt trạng thái `starting`, consumer Kafka |
 | `media` | Reserve/verify chunk, chốt manifest, segment, observable signal |
-| `realtime` | Socket.IO namespace `/interview`, đã tách thành các service tập trung (điều khiển luồng audio, quản lý stream gRPC) |
+| `mail` | Phân phối email (Resend), kho thiết kế (`mail_designs`), mẫu riêng tổ chức (`custom_mail_templates`), gắn mail vào campaign, AI content/design, webhook Resend, giám sát hàng đợi admin |
+| `realtime` | Socket.IO namespace `/interview` (phiên phỏng vấn) và `/events` (`hr-events.gateway.ts` — tiến độ phân tích CV, cập nhật campaign/candidate, thông báo tạo invite) |
 | `history` | Lịch sử phỏng vấn của ứng viên và chi tiết session |
 | `analytics` | Chuyển tiếp truy vấn analytics sang Workflow Service |
 | `reports` | Kết xuất PDF bằng Puppeteer |
@@ -175,9 +210,12 @@ d:\ai-interview
 
 Đây là các giới hạn **có bằng chứng trực tiếp trong mã nguồn**, không phải suy đoán:
 
-1. **Gửi email thư mời là bản giả lập.** `api-gateway/src/invites/invites.service.ts`
-   gọi `sendInviteEmailStub` và phần chú thích ghi rõ chỉ ghi log cho tới khi tích hợp
-   SES/SMTP.
+1. **Email thư mời đã chuyển sang kênh thật qua Resend.** Module `mail` gồm
+   `MailService` (trạng thái), `MailDeliveryWorker` (BullMQ), `MailOutboxRelay` (từ
+   bảng `mail_outbox` sang BullMQ), `MailAuthoringService` (kho design + custom template)
+   và `MailAiService` (gọi AI Service để sinh/cải tiến nội dung). Provider là Resend,
+   xác thực webhook bằng HMAC (`RESEND_WEBHOOK_SECRET`). Legacy `sendInviteEmailStub`
+   được giữ lại như lớp dự phòng khi `MAIL_DELIVERY_ENABLED` chưa bật.
 2. **Chế độ đối sánh CV theo tiêu đề công việc (`by_title`) đã bị loại bỏ.** Handler
    `handle_jd_match_requested` trả về sự kiện `cv.jd_match.failed` khi nhận `mode = by_title`;
    chỉ còn `by_jd_text` (dán nội dung JD).
@@ -197,3 +235,19 @@ d:\ai-interview
 7. **Chỉnh tham số TTS/STT khi đang chạy dùng bảng `platform_settings`**, không dùng biến
    môi trường cho các giá trị này. `16-admin-settings.sql` và `18-admin-runtime-settings.sql`
    seed danh mục; AI Service làm mới mỗi 60 giây (STT nạp lúc khởi động, không nóng giữa luồng).
+8. **Mail worker chạy tách tiến trình.** Container `mail-worker` dùng cùng image với
+   `api-gateway` nhưng khởi động bằng `MAIL_WORKER_PROCESS=true` để vào nhánh
+   `NestFactory.createApplicationContext` (không mở cổng HTTP, không mount controller).
+   Điều này giữ cho tiến trình API không bị nghẽn vì giới hạn tần suất gửi mail
+   (`MAIL_RATE_LIMIT_MAX`, mặc định 2 email/giây).
+9. **Realtime cho HR dùng namespace riêng `/events`.** `hr-events.gateway.ts` xác thực
+   bằng cookie `access_token` hoặc Bearer token, kiểm tra quyền theo `organization_members`,
+   và phát các sự kiện `cv.analysis.progress`, `campaign.updated`, `candidate.updated`,
+   `invite.created`. Tách khỏi namespace `/interview` để tránh rò rỉ sự kiện nội bộ
+   sang kênh ứng viên.
+10. **Tên miền route UI đã đổi, tên miền dữ liệu giữ nguyên.** Frontend dùng `/jobs/*`
+    thay `/campaigns/*`, thêm `/dashboard`, `/mail`, `/invitations`, `/interviews`,
+    `/reports`, `/settings`, `/admin/mail-designs`. Backend API vẫn dùng `/campaigns`,
+    `/invites`, `/interviews`. Đây là quyết định thiết kế: từ khoá *campaign* trong
+    schema vẫn mang nghĩa chiến dịch tuyển dụng gắn một JD, còn *job* ở UI là cách
+    gọi thân thiện với người dùng HR.

@@ -135,7 +135,7 @@ services:
     ports:
       # Host 7233 is often reserved by Windows Hyper-V excluded ranges.
       # In-compose clients still use temporal:7233.
-      - "17233:7233"
+      - "18080:7233"
     healthcheck:
       # temporalio/auto-setup uses BusyBox, whose hostname command supports
       # `-i` but not GNU's `-I`. Temporal listens on the container address.
@@ -489,7 +489,13 @@ services:
       PORT: "3001"
       KAFKAJS_NO_PARTITIONER_WARNING: "1"
       PDF_FRONTEND_URL: ${PDF_FRONTEND_URL:-http://frontend:3000}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:3000}
       JD_PREFILTER_LIMIT: ${JD_PREFILTER_LIMIT:-300}
+      RESEND_WEBHOOK_SECRET: ${RESEND_WEBHOOK_SECRET:-}
+      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-interviews@bcn.id.vn}
+      MAIL_QUEUE_NAME: ${MAIL_QUEUE_NAME:-mail}
+      MAIL_WORKER_PROCESS: "false"
+      MAIL_OUTBOX_RELAY_ENABLED: "true"
     ports:
       - "3001:3001"
     depends_on:
@@ -508,11 +514,42 @@ services:
       workflow-service:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:3001/health/ready || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://localhost:3001/health || exit 1"]
       interval: 10s
       timeout: 5s
-      retries: 5
-      start_period: 10s
+      retries: 8
+      start_period: 30s
+    networks:
+      - interview-net
+
+  mail-worker:
+    build:
+      context: .
+      dockerfile: api-gateway/Dockerfile
+    container_name: interview-mail-worker
+    restart: on-failure
+    command: ["node", "dist/app/src/main.js"]
+    environment:
+      DATABASE_URL: postgres://interview:${POSTGRES_PASSWORD:-interview_secret}@postgres:5432/interview_platform
+      REDIS_URL: redis://redis:6379
+      AI_SERVICE_URL: ai-service:50051
+      WORKFLOW_SERVICE_URL: workflow-service:50052
+      MAIL_WORKER_PROCESS: "true"
+      MAIL_OUTBOX_RELAY_ENABLED: "false"
+      MAIL_QUEUE_NAME: ${MAIL_QUEUE_NAME:-mail}
+      MAIL_WORKER_CONCURRENCY: ${MAIL_WORKER_CONCURRENCY:-2}
+      MAIL_RATE_LIMIT_MAX: ${MAIL_RATE_LIMIT_MAX:-2}
+      MAIL_RATE_LIMIT_DURATION_MS: ${MAIL_RATE_LIMIT_DURATION_MS:-1000}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-interviews@bcn.id.vn}
+      NODE_ENV: ${NODE_ENV:-development}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-migrations:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
     networks:
       - interview-net
 

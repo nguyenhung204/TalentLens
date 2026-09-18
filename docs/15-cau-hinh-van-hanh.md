@@ -1,5 +1,10 @@
 # 15. Cấu hình và vận hành
 
+> *Chương này là cẩm nang vận hành thực tế: cách khởi động, cách kiểm tra sức khoẻ,
+> cách đọc log khi gặp sự cố, và toàn bộ bảng biến môi trường được đối chiếu từ mã
+> nguồn. Văn phong ưu tiên tính hành động — mỗi mục đều trả lời cho câu hỏi "khi
+> cần X, làm gì và kiểm tra ở đâu".*
+
 Nguồn: `.env.example`, `docker-compose.yml`, `docker-compose.gpu.yml`, `Makefile`,
 `.github/workflows/`.
 
@@ -16,11 +21,15 @@ Nguồn: `.env.example`, `docker-compose.yml`, `docker-compose.gpu.yml`, `Makefi
 
 ### Trình tự
 
-1. Sao chép `.env.example` thành `.env` và điền khoá API.
+1. Sao chép `.env.example` thành `.env` và điền khoá API (`GROQ_API_KEY`, `OPENAI_API_KEY`).
+   Nếu cần gửi email thật, điền thêm `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, và đổi
+   `PUBLIC_APP_URL` thành URL công khai của frontend.
 2. Chạy `docker compose up -d`.
 3. Với GPU: `docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --force-recreate ai-service`.
 
 Thứ tự khởi động do `depends_on` quyết định (xem [tài liệu 02, mục 2.9](./02-cong-nghe-su-dung.md)).
+Service `mail-worker` khởi động sau `postgres`, `db-migrations`, và `redis` — nó không
+phụ thuộc `api-gateway` nên có thể scale độc lập.
 
 ### Quyền thư mục trên host Linux
 
@@ -61,15 +70,18 @@ Ghi chú trong `docker-compose.gpu.yml`: đặt `ggml-large-v3-turbo-q5_0.bin` v
 | `temporal` | `nc -z 0.0.0.0 7233` hoặc `nc -z $(hostname -I) 7233` | 10s / 5s / 20 / 60s |
 | `ai-service` | Python kiểm tra `grpc.channel_ready_future(...)` với timeout 2s | 10s / 5s / **12** / **180s** |
 | `workflow-service` | `/bin/grpc_health_probe -addr=localhost:50052` | 10s / 5s / 5 / 15s |
-| `api-gateway` | `curl -f http://localhost:3001/health` | 10s / 5s / 5 / 10s |
+| `api-gateway` | `curl -f http://localhost:3001/health` | 10s / 5s / **8** / **30s** |
+| `mail-worker` | *(không có health check HTTP — tiến trình chỉ chạy BullMQ)* | — |
 
 Chú thích cho `ai-service`: cửa sổ được để rộng (12 lần thử, chờ 180 giây) vì Whisper có
 thể còn đang tải trọng số ở nền, và không nên để các service phụ thuộc bị kill trong lúc
 đó.
 
-Hai worker (`integrity-worker`, `rich-media-worker`) **không có** health check.
+Hai worker Python (`integrity-worker`, `rich-media-worker`) và `mail-worker` **không có**
+health check HTTP. `mail-worker` được giám sát gián tiếp qua bảng `mail_worker_heartbeats`
+(mỗi 5 giây) và endpoint `/mail/monitor` của API Gateway.
 
-`frontend` và `api-gateway` có `restart: on-failure`.
+`frontend`, `api-gateway` và `mail-worker` có `restart: on-failure`.
 
 ## 15.3. Kiểm tra GPU
 
@@ -159,6 +171,38 @@ và nó **buộc `Secure`** nên cần HTTPS. Cũng ghi rõ không dùng đượ
 | `PORT` | `3001` (compose), `3000` (mặc định mã) |
 | `NODE_ENV` | `development` |
 | `KAFKAJS_NO_PARTITIONER_WARNING` | `1` |
+| `PUBLIC_APP_URL` | `http://localhost:3000` — origin công khai dùng trong link email; **phải đổi sang HTTPS production URL khi triển khai** |
+
+### Gửi email (Resend)
+
+Module mail dùng Resend làm provider, với BullMQ làm hàng đợi trung gian và PostgreSQL
+làm nguồn sự thật. Tám biến sau điều khiển toàn bộ chuỗi:
+
+| Biến | Mặc định | Vai trò |
+|------|----------|---------|
+| `RESEND_API_KEY` | rỗng | Khoá API Resend. **Bắt buộc** khi bật gửi thật; để trống sẽ fallback sang `sendInviteEmailStub` (chỉ ghi log) |
+| `RESEND_WEBHOOK_SECRET` | rỗng | Khoá HMAC-SHA256 để xác thực webhook từ Resend (bắt đầu bằng `whsec_`). Bắt buộc khi bật endpoint `/mail/webhooks/resend` |
+| `MAIL_FROM_ADDRESS` | `interviews@bcn.id.vn` | Địa chỉ người gửi hiển thị trong email. Phải thuộc domain đã xác minh trong Resend |
+| `MAIL_QUEUE_NAME` | `mail` | Tên hàng đợi BullMQ |
+| `MAIL_WORKER_PROCESS` | `false` | Khi `true`, tiến trình khởi động ở chế độ `NestFactory.createApplicationContext` (không mở cổng HTTP, không mount controller) — dùng cho container `mail-worker` riêng |
+| `MAIL_OUTBOX_RELAY_ENABLED` | `true` | Bật vòng lặp relay từ bảng `mail_outbox` sang BullMQ. Tắt trong `mail-worker` để tránh relay trùng |
+| `MAIL_WORKER_CONCURRENCY` | `2` | Số job xử lý đồng thời trong `mail-worker` |
+| `MAIL_RATE_LIMIT_MAX` | `2` | Số email tối đa gửi trong mỗi cửa sổ `MAIL_RATE_LIMIT_DURATION_MS` |
+| `MAIL_RATE_LIMIT_DURATION_MS` | `1000` | Kích thước cửa sổ rate limit (mili giây) |
+
+**Nguyên tắc phân tách tiến trình.** `api-gateway` và `mail-worker` dùng chung một image
+Docker nhưng khác biệt duy nhất ở biến `MAIL_WORKER_PROCESS`. Trong `main.ts`:
+
+```typescript
+if (process.env.MAIL_WORKER_PROCESS === 'true') {
+  await NestFactory.createApplicationContext(AppModule);
+  return;
+}
+const app = await NestFactory.create(AppModule, { rawBody: true });
+```
+
+Điều này giữ cho tiến trình API không bị nghẽn vì giới hạn tần suất gửi mail, đồng
+thời đảm bảo hai tiến trình luôn cùng phiên bản mã nguồn.
 
 ### Outbox và retention
 
@@ -386,6 +430,7 @@ flowchart LR
     A["ai-service"] --> B["workflow-service"] --> C["api-gateway"] --> D["frontend"]
     A --> E["integrity-worker"]
     A --> F["rich-media-worker"]
+    G["postgres + redis"] --> H["mail-worker"]
 ```
 
 ### Áp dụng migration mới
@@ -396,7 +441,7 @@ flowchart LR
 
 | Tình huống | Hệ quả |
 |------------|--------|
-| Môi trường mới (volume rỗng) | Toàn bộ 21 tệp SQL (`00`–`20`) chạy tuần tự → schema đầy đủ |
+| Môi trường mới (volume rỗng) | Toàn bộ 26 tệp SQL (`00`–`30`, có gap do số `22` bị trùng tên: `22-answer-submission-turn-id.sql` và `22-rich-media-recovery.sql`) chạy tuần tự → schema đầy đủ |
 | Môi trường đã có volume, thêm migration mới | **Migration mới KHÔNG chạy** |
 
 Hệ thống có hai cơ chế bù trong mã nguồn:
@@ -419,6 +464,8 @@ công là **an toàn** (idempotent).
 | `outbox_events` có `status = 'pending'` và `created_at` cũ | Relay worker không chạy hoặc Kafka không khả dụng |
 | `outbox_events` có `status = 'failed'` | Đã thất bại 5 lần, cần can thiệp thủ công; `error_message` chứa nguyên nhân |
 | `retry_count` tăng dần | Kafka đang trả lỗi tạm thời |
+| `mail_outbox` có `status = 'PENDING'` hoặc `FAILED` | Mail chưa được đẩy sang BullMQ |
+| `email_deliveries` có `status = 'RETRY_WAIT'` kéo dài | Rate limit Resend đang chặn; xem `last_error` để biết lý do |
 
 Bảng `processed_events` tăng không giới hạn — có index `idx_processed_events_processed_at`
 để dọn theo TTL, nhưng **không tìm thấy job dọn dẹp** trong mã nguồn. Đây là điểm cần theo
@@ -456,6 +503,22 @@ Tra workflow theo ID `interview-{sessionId}`.
 | `[Kafka Commit]` | cả hai worker | Commit offset thất bại |
 | `[Hybrid-TTS]` | ai-service | Định tuyến TTS và fallback |
 | `[VieNeu-TTS]` | ai-service | Trạng thái warm-up |
+| `[Mail Worker]` | mail-worker | Nhịp tim, gửi thành công/thất bại, retry |
+| `[Mail Outbox Relay]` | api-gateway | Số bản ghi đã relay từ `mail_outbox` sang BullMQ |
+| `Resend webhook received` | api-gateway | Sự kiện webhook đã qua HMAC và ghi vào `email_webhook_events` |
+
+### Giám sát hàng đợi mail
+
+Admin có hai công cụ:
+
+| Công cụ | Cách dùng |
+|---------|-----------|
+| `GET /mail/monitor` | Trả về `queue` (số job BullMQ theo trạng thái), `workerOnline` (heartbeat trong 30 giây gần nhất), `sent`, `delivered`, `failed`, `bounced`, `bounceRate`, `deliveryRate`, `oldestQueued` |
+| `POST /mail/monitor/:action` | `pause`, `resume`, hoặc `retry-failed` — ghi vào `audit_logs` với `action = 'mail.queue.{action}'` |
+
+Heartbeat được `MailDeliveryWorker` ghi vào `mail_worker_heartbeats` mỗi 5 giây. Nếu
+`workerOnline` về `false` trong khi `queue.waiting > 0`, kiểm tra container `mail-worker`
+có đang chạy (`docker compose ps mail-worker`) và log (`docker compose logs mail-worker`).
 
 Phía trình duyệt: nghe sự kiện `window` tên `interview:slo` hoặc xem
 `console.info('[interview:slo]', detail)`. Chi tiết ở
@@ -472,7 +535,8 @@ Từ chú thích trong mã và tài liệu SLO có sẵn:
 | Giới hạn phát TTS | Dùng HTMLAudio với trần thời gian rảnh cứng 45 giây |
 | Cắt chữ đầu câu (IT term) | Bộ tách câu che dấu chấm trong token (`Node.js`, `HTTP/1.1`) và các viết tắt (`e.g.`, `vs.`, `Dr.`) trước khi tách; cần kiểm tra chunk đầu không phải mảnh `"Node"` / `"HTTP/1"` |
 | Ngắt quãng giữa hai câu TTS | Frontend lập lịch bằng `source.start(max(currentTime, scheduledEndTime))` (`use-tts-player` + `tts-gapless-schedule`); nếu có tiếng click cần kiểm tra chunk là MP3/WAV hoàn chỉnh và AudioContext không bị suspend |
-| Cổng host bị Hyper-V chiếm | Trên Windows, dải ~5429–5528 thường bị loại trừ; đó là lý do Temporal ánh xạ sang 17233 |
+| Cổng host bị Hyper-V chiếm | Trên Windows, dải ~5429–5528 thường bị loại trừ; đó là lý do Temporal ánh xạ sang **18080** (đã đổi từ 17233) |
+| Resend rate limit mặc định | Khi gửi vượt `MAIL_RATE_LIMIT_MAX=2`/giây, mail chuyển `RETRY_WAIT`. Không nên tăng vô tội vạ; Resend có quota riêng theo domain |
 
 ### Tài liệu SLO có sẵn
 
@@ -510,7 +574,7 @@ mã nguồn và chú thích của chính repository.
 | 6 | CORS | Đặt `CORS_ORIGINS` theo domain thật | Mặc định là localhost và tên service Docker |
 | 7 | CORS MinIO | Thu hẹp `MINIO_API_CORS_ALLOW_ORIGIN` | Mặc định là `*` |
 | 8 | Giới hạn tần suất | Kích hoạt `RateLimitModule` nếu cần | Hiện chưa được import vào `app.module.ts` |
-| 9 | Gửi email | Tích hợp SES/SMTP thay `sendInviteEmailStub` | Hiện chỉ ghi log |
+| 9 | Gửi email | Đã tích hợp Resend qua module `mail` (migrations 26–30) | `sendInviteEmailStub` vẫn tồn tại trong mã nguồn nhưng không còn được gọi; giữ lại như tham chiếu lịch sử |
 | 10 | Migration | Xây quy trình áp dụng migration cho volume đã tồn tại | `init-db` chỉ chạy một lần |
 | 11 | Dọn `processed_events` | Thêm job xoá theo TTL | Bảng tăng không giới hạn |
 | 12 | Retention đầy đủ | Mở rộng để xoá audio, PiP, PDF, CV; và tôn trọng `consents.retention_days` | Hiện chỉ xoá `interview_media` theo biến toàn cục |
@@ -531,8 +595,10 @@ mã nguồn và chú thích của chính repository.
 | API REST | `http://localhost:3001` |
 | Health check API | `http://localhost:3001/health` |
 | WebSocket phỏng vấn | `ws://localhost:3001/interview` |
+| WebSocket HR (dashboard) | `ws://localhost:3001/events` |
+| Webhook Resend (nội bộ) | `POST http://localhost:3001/mail/webhooks/resend` |
 | Temporal UI | `http://localhost:8080` |
-| Temporal gRPC (từ host) | `localhost:17233` |
+| Temporal gRPC (từ host) | `localhost:18080` |
 | Temporal gRPC (trong mạng Docker) | `temporal:7233` |
 | MinIO API | `http://localhost:9000` |
 | MinIO Console | `http://localhost:9001` |

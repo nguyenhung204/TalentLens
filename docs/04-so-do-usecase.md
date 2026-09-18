@@ -1,5 +1,20 @@
 # 04. Sơ đồ Use Case
 
+> *Chương này mô tả hệ thống use case của TalentLens theo mô hình UML, xuất phát từ
+> câu hỏi "ai được phép làm gì trên hệ thống". Ranh giới chức năng được rút trực tiếp
+> từ các decorator `@Roles`, `@Public`, và các guard trong mã nguồn `api-gateway`,
+> không suy diễn từ tài liệu thiết kế. Khi một hành vi chỉ xuất hiện trong comment
+> hoặc chưa được cài đặt, tài liệu ghi rõ thay vì giả định.*
+>
+> *Ở đợt cập nhật hiện tại, hệ thống bổ sung hai phân hệ lớn so với phiên bản trước:
+> (i) phân hệ **mail** với ba miền chức năng (delivery, authoring, AI assistance), và
+> (ii) kênh realtime thứ hai `hr-events` dành riêng cho dashboard nhà tuyển dụng.
+> Đồng thời, tên miền route UI đã được đổi (`/campaigns` → `/jobs`, bổ sung `/mail`,
+> `/invitations`, `/interviews`, `/reports`, `/settings`, `/admin/mail-designs`,
+> `/dashboard`) nhưng tầng API và cơ sở dữ liệu giữ nguyên danh từ `campaigns`,
+> `invites`, `interviews`. Sự tách biệt này là một quyết định thiết kế có chủ đích và
+> được phản ánh xuyên suốt chương.*
+
 ## 4.1. Danh sách actor
 
 | Actor | Loại | Mô tả | Cách nhận diện trong hệ thống |
@@ -9,8 +24,9 @@
 | **Organization Owner** | Chính | Chuyên biệt hoá của Recruiter, người tạo tổ chức | `organization_members.role = 'owner'` |
 | **System Admin** | Chính | Quản trị hệ thống | JWT có `roles` chứa `admin` |
 | **LLM Provider** | Phụ (hệ thống ngoài) | OpenAI hoặc Groq | Gọi HTTPS từ AI Service |
+| **Resend** | Phụ (hệ thống ngoài) | Nhà cung cấp gửi email transactional | HTTPS từ `MailDeliveryWorker`, webhook HMAC ngược lại `/mail/webhooks/resend` |
 | **Temporal Server** | Phụ (hệ thống ngoài) | Máy chủ điều phối workflow | gRPC từ Workflow Service |
-| **Scheduler** | Phụ (thời gian) | Kích hoạt tác vụ định kỳ | `RetentionService` (chu kỳ 24h), `OutboxRelayWorker` (chu kỳ 2s) |
+| **Scheduler** | Phụ (thời gian) | Kích hoạt tác vụ định kỳ | `RetentionService` (chu kỳ 24h), `OutboxRelayWorker` (chu kỳ 2s), `MailOutboxRelay` (chu kỳ 1s), `MailDeliveryWorker.recordHeartbeat` (chu kỳ 10s) |
 
 Quan hệ tổng quát hoá: `Organization Owner` là một dạng đặc biệt của `Recruiter`;
 `System Admin` có `ROLE_HIERARCHY` bao trùm `Recruiter` và `Candidate` (nhưng lưu ý
@@ -27,6 +43,7 @@ flowchart LR
     SCHED(["Scheduler"])
     LLM(["LLM Provider"])
     TMP(["Temporal Server"])
+    RESEND(["Resend"])
 
     subgraph SYSTEM["AI Interview Platform"]
         direction TB
@@ -67,6 +84,24 @@ flowchart LR
             E2(["UC-E2 Xác thực thư mời"])
             E3(["UC-E3 Nhận thư mời và tạo buổi phỏng vấn"])
             E4(["UC-E4 Thu hồi thư mời"])
+        end
+
+        subgraph UC_MAIL["M. Email giao dịch"]
+            M1(["UC-M1 Soạn email mời"])
+            M2(["UC-M2 Gửi / gửi lại email mời"])
+            M3(["UC-M3 Quản lý kho thiết kế<br/>(admin)"])
+            M4(["UC-M4 Quản lý mẫu riêng<br/>của tổ chức"])
+            M5(["UC-M5 Gắn email vào chiến dịch"])
+            M6(["UC-M6 AI hỗ trợ soạn nội dung"])
+            M7(["UC-M7 AI sinh thiết kế email"])
+            M8(["UC-M8 Giám sát hàng đợi<br/>(admin)"])
+            M9(["UC-M9 Theo dõi trạng thái gửi"])
+        end
+
+        subgraph UC_DASH["N. Dashboard HR realtime"]
+            N1(["UC-N1 Theo dõi tiến độ<br/>phân tích CV / đối sánh JD"])
+            N2(["UC-N2 Theo dõi thay đổi chiến dịch"])
+            N3(["UC-N3 Theo dõi thay đổi<br/>ứng viên / thư mời mới"])
         end
 
         subgraph UC_ITV["F. Buổi phỏng vấn"]
@@ -133,6 +168,16 @@ flowchart LR
     HR --- D7
     HR --- E1
     HR --- E4
+    HR --- M1
+    HR --- M2
+    HR --- M4
+    HR --- M5
+    HR --- M6
+    HR --- M7
+    HR --- M9
+    HR --- N1
+    HR --- N2
+    HR --- N3
     HR --- G5
     HR --- G6
 
@@ -143,11 +188,14 @@ flowchart LR
     ADMIN --- H1
     ADMIN --- H2
     ADMIN --- H4
+    ADMIN --- M3
+    ADMIN --- M8
     ADMIN --- G5
     ADMIN --- G6
 
     SCHED --- H3
     SCHED --- G1
+    SCHED --- M2
 
     C3 -.->|"«include»"| LLM
     C4 -.->|"«include»"| LLM
@@ -155,6 +203,9 @@ flowchart LR
     F3 -.->|"«include»"| LLM
     G1 -.->|"«include»"| LLM
     G2 -.->|"«include»"| LLM
+    M6 -.->|"«include»"| LLM
+    M7 -.->|"«include»"| LLM
+    M2 -.->|"«include»"| RESEND
     F2 -.->|"«include»"| TMP
     F3 -.->|"«include»"| TMP
 ```
@@ -276,7 +327,7 @@ flowchart LR
             V2(["Mời thành viên tổ chức"])
             V3(["Tạo mô tả công việc"])
         end
-        subgraph CAMPAIGN["Chiến dịch"]
+        subgraph CAMPAIGN["Chiến dịch (UI: /jobs)"]
             V4(["Tạo chiến dịch (rời hoặc kèm JD)"])
             V5(["Xem danh sách / chi tiết chiến dịch"])
             V6(["Nhận gợi ý câu hỏi theo JD"])
@@ -287,11 +338,23 @@ flowchart LR
             V11(["Phát hành chiến dịch"])
             V12(["Cập nhật / xoá chiến dịch"])
         end
-        subgraph INVITE["Thư mời"]
+        subgraph INVITE["Thư mời (UI: /invitations)"]
             V13(["Phát hành thư mời (đóng băng câu hỏi)"])
             V14(["Thu hồi thư mời"])
         end
-        subgraph REVIEW["Đánh giá"]
+        subgraph MAIL["Email (UI: /mail)"]
+            V21(["Soạn email mời cho chiến dịch"])
+            V22(["Gọi AI sinh / cải tiến nội dung"])
+            V23(["Gọi AI sinh thiết kế riêng cho tổ chức"])
+            V24(["Quản lý mẫu tuỳ biến (custom templates)"])
+            V25(["Theo dõi trạng thái gửi, gửi lại email lỗi"])
+        end
+        subgraph DASH["Dashboard realtime (UI: /dashboard)"]
+            V26(["Nhận tiến độ phân tích CV / đối sánh JD"])
+            V27(["Nhận thay đổi trạng thái chiến dịch"])
+            V28(["Nhận thay đổi ứng viên / thư mời mới"])
+        end
+        subgraph REVIEW["Đánh giá (UI: /interviews, /reports)"]
             V15(["Xem media, tín hiệu, sự kiện kỹ thuật"])
             V16(["Xem thẻ điểm liêm chính"])
             V17(["Xem chương chép lời và video PiP"])
@@ -321,6 +384,14 @@ flowchart LR
     HR --- V18
     HR --- V19
     HR --- V20
+    HR --- V21
+    HR --- V22
+    HR --- V23
+    HR --- V24
+    HR --- V25
+    HR --- V26
+    HR --- V27
+    HR --- V28
 ```
 
 ### 4.4.3. System Admin
@@ -339,6 +410,8 @@ flowchart LR
         W7(["Xem media buổi phỏng vấn"])
         W8(["Xuất báo cáo PDF"])
         W9(["Chỉnh tham số TTS/STT (Admin Settings)"])
+        W10(["Phát hành mail design hệ thống (mail_designs / mail_design_versions)"])
+        W11(["Giám sát hàng đợi mail (pause / resume / retry-failed)"])
     end
 
     ADMIN --- W1
@@ -350,13 +423,18 @@ flowchart LR
     ADMIN --- W7
     ADMIN --- W8
     ADMIN --- W9
+    ADMIN --- W10
+    ADMIN --- W11
 ```
 
 Toàn bộ `QuestionBankController` được bảo vệ bởi `@Roles(Role.Admin)` ở cấp class,
 nên HR thường **không** truy cập được kho câu hỏi qua API này; HR chỉ đọc gợi ý
 thông qua `GET /campaigns/:campaignId/questions/recommendations`.
 
-`GET /analytics` cũng chỉ dành cho `Role.Admin`.
+`GET /analytics` cũng chỉ dành cho `Role.Admin`. Tương tự, các endpoint
+`GET /mail/admin/designs`, `POST /mail/admin/designs`, `POST /mail/admin/designs/:id/versions`,
+`PATCH /mail/admin/design-versions/:id`, `POST /mail/admin/design-versions/:id/release`,
+`GET /mail/monitor` và `POST /mail/monitor/:action` đều gắn `@Roles(Role.Admin)`.
 
 ### 4.4.4. Tác nhân hệ thống (không do người dùng kích hoạt)
 
@@ -377,10 +455,16 @@ flowchart LR
         X9(["Audit liêm chính → integrity_reports"])
         X10(["Chương chép lời + PiP → interview_sentence_chapters, interview_pip_media"])
         X11(["Cập nhật read model CV/JD/profile"])
+        X12(["MailOutboxRelay: quét mail_outbox<br/>chu kỳ 1s, lô 50"])
+        X13(["MailDeliveryWorker: gửi qua Resend<br/>concurrency MAIL_WORKER_CONCURRENCY"])
+        X14(["MailDeliveryWorker.recordHeartbeat<br/>chu kỳ 10s → mail_worker_heartbeats"])
     end
 
     SCHED --- X1
     SCHED --- X2
+    SCHED --- X12
+    SCHED --- X13
+    SCHED --- X14
     KAFKA --- X3
     KAFKA --- X4
     KAFKA --- X5
@@ -419,6 +503,18 @@ flowchart LR
 | UC-E2 | Xác thực thư mời | `GET /invites/verify/:token` (public) |
 | UC-E3 | Nhận thư mời | `POST /invites/:token/claim` |
 | UC-E4 | Thu hồi thư mời | `POST /invites/:token/revoke` |
+| UC-M1 | Soạn email mời | `POST /mail/campaigns/:campaignId/mail`, `GET /mail/campaigns/:campaignId/mail` |
+| UC-M2 | Gửi / gửi lại email | `POST /invites/:token/send-email` (qua `MailService.sendInvitationEmail`), `POST /mail/:id/resend` |
+| UC-M3 | Quản lý kho thiết kế (admin) | `GET /mail/admin/designs`, `POST /mail/admin/designs`, `POST /mail/admin/designs/:id/versions`, `PATCH /mail/admin/design-versions/:id`, `POST /mail/admin/design-versions/:id/release` |
+| UC-M4 | Quản lý mẫu riêng tổ chức | `GET /mail/library`, `GET /mail/custom-templates`, `POST /mail/custom-templates`, `PATCH /mail/custom-templates/:id` |
+| UC-M5 | Gắn email vào chiến dịch | `POST /mail/campaigns/:campaignId/mail` với `AttachCampaignMailDto` |
+| UC-M6 | AI hỗ trợ soạn nội dung | `POST /mail/ai/content-v2` |
+| UC-M7 | AI sinh thiết kế | `POST /mail/ai/design` |
+| UC-M8 | Giám sát hàng đợi (admin) | `GET /mail/monitor`, `POST /mail/monitor/:action` (`pause` / `resume` / `retry-failed`) |
+| UC-M9 | Theo dõi trạng thái gửi | `GET /mail`, `GET /mail/:id` |
+| UC-N1 | Tiến độ phân tích CV | WebSocket `/events`: `cv.analysis.progress` |
+| UC-N2 | Theo dõi thay đổi chiến dịch / ứng viên | WebSocket `/events`: `campaign.updated`, `candidate.updated`, `invite.created` |
+| UC-N3 | Đăng ký theo phòng | WebSocket `/events`: `subscribe.campaign`, `subscribe.candidate` |
 | UC-F1 | Đồng ý thu thập dữ liệu | `POST /consents`, `GET /consents/sessions/:sessionId` |
 | UC-F2 | Bắt đầu buổi phỏng vấn | `POST /interviews/sessions/:sessionId/start` |
 | UC-F3 | Phỏng vấn thoại | WebSocket `/interview`: `session:join`, `session:joined`, `session:ready`, `audio:chunk` |

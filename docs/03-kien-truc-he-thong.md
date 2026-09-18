@@ -1,5 +1,12 @@
 # 03. Kiến trúc hệ thống
 
+> *Chương này trình bày kiến trúc của hệ thống ở ba mức trừu tượng — ngữ cảnh,
+> container, và thành phần — cùng các quyết định kiến trúc mang tính định hướng. Mỗi
+> sơ đồ được xây dựng bằng cách đọc mã nguồn, không suy đoán. Luận điểm xuyên suốt
+> của chương: kiến trúc hiện tại là kết quả của việc **giảm thiểu trạng thái chia sẻ**
+> giữa các service và **đóng gói trạng thái nghiệp vụ** trong các thực thể có thể
+> replay được (Temporal workflow, transactional outbox, event log trên Kafka).*
+
 ## 3.1. Sơ đồ ngữ cảnh (mức 1)
 
 ```mermaid
@@ -13,14 +20,17 @@ flowchart TB
     OPENAI[/"OpenAI API<br/>gpt-4o-mini"/]
     GROQ[/"Groq Cloud API<br/>openai-gpt-oss-120b"/]
     HFHUB[/"Hugging Face Hub<br/>tải trọng số model"/]
+    RESEND[/"Resend<br/>SMTP API + webhook"/]
 
-    HR -->|"Quản lý campaign, ứng viên,<br/>câu hỏi, xem báo cáo"| SYS
-    CAND -->|"Nhận link mời,<br/>phỏng vấn bằng giọng nói"| SYS
-    ADMIN -->|"Kho câu hỏi hệ thống,<br/>analytics"| SYS
+    HR -->|"Quản lý campaign, ứng viên,<br/>câu hỏi, email mời, xem báo cáo"| SYS
+    CAND -->|"Nhận link mời qua email,<br/>phỏng vấn bằng giọng nói"| SYS
+    ADMIN -->|"Kho câu hỏi hệ thống,<br/>phát hành mail design,<br/>giám sát hàng đợi mail"| SYS
 
-    SYS -->|"Sinh câu hỏi, điều hướng lượt,<br/>chấm điểm, tóm tắt"| OPENAI
+    SYS -->|"Sinh câu hỏi, điều hướng lượt,<br/>chấm điểm, tóm tắt, soạn email"| OPENAI
     SYS -->|"Phân tích CV, đối sánh JD,<br/>LLM dự phòng"| GROQ
     SYS -->|"Whisper GGML, VieNeu,<br/>Piper, MiniLM, ECAPA"| HFHUB
+    SYS -->|"Gửi email giao dịch"| RESEND
+    RESEND -->|"Webhook delivered/bounced/<br/>complained (HMAC)"| SYS
 ```
 
 ## 3.2. Sơ đồ container (mức 2)
@@ -31,18 +41,20 @@ flowchart TB
 
     subgraph NET["Docker network: interview-net"]
         FE["frontend<br/>Next.js · :3000"]
-        GW["api-gateway<br/>NestJS · :3001<br/>REST + Socket.IO /interview"]
+        GW["api-gateway<br/>NestJS · :3001<br/>REST + Socket.IO /interview + /events"]
         WF["workflow-service<br/>Go · gRPC :50052<br/>Temporal worker"]
-        AI["ai-service<br/>Python · gRPC :50051<br/>STT · TTS · LLM · CV"]
+        AI["ai-service<br/>Python · gRPC :50051<br/>STT · TTS · LLM · CV · mail_ai"]
         IW["integrity-worker<br/>Python"]
         RM["rich-media-worker<br/>Python"]
+        MW["mail-worker<br/>Node · application context<br/>(MAIL_WORKER_PROCESS=true)"]
 
         PG[("postgres :5432<br/>interview_platform")]
-        RD[("redis :6379")]
+        RD[("redis :6379<br/>BullMQ queue mail")]
         KF[["kafka :9092"]]
         MN[("minio :9000<br/>bucket interview-platform")]
         TM["temporal :7233"]
         TUI["temporal-ui :8080"]
+        RESEND2["Resend API<br/>api.resend.com"]
     end
 
     BROWSER -->|HTTPS REST| FE
@@ -72,6 +84,10 @@ flowchart TB
     RM --> PG
     RM --> KF
     RM --> MN
+    MW --> PG
+    MW --> RD
+    MW -->|HTTPS| RESEND2
+    GW -->|HTTPS webhook inbound| RESEND2
 ```
 
 ### Trách nhiệm từng container
@@ -79,9 +95,10 @@ flowchart TB
 | Container | Trách nhiệm chính | Không làm gì |
 |-----------|-------------------|--------------|
 | `frontend` | Render UI, thu audio/video/màn hình từ trình duyệt, proctoring phía client (MediaPipe), phát TTS, render mẫu PDF cho SSR | Không gọi trực tiếp AI Service hay Workflow Service |
-| `api-gateway` | Điểm vào duy nhất cho trình duyệt. Xác thực, RBAC, CRUD nghiệp vụ, phát presigned URL, cầu nối WebSocket ↔ gRPC, ghi outbox, kết xuất PDF | Không chứa logic điều phối phỏng vấn, không gọi LLM trực tiếp |
+| `api-gateway` | Điểm vào duy nhất cho trình duyệt. Xác thực, RBAC, CRUD nghiệp vụ, phát presigned URL, cầu nối WebSocket ↔ gRPC, ghi outbox, kết xuất PDF, nhận webhook Resend (HMAC) | Không chứa logic điều phối phỏng vấn, không gọi LLM trực tiếp, không gửi email trực tiếp (chỉ ghi `email_deliveries` + `mail_outbox`) |
+| `mail-worker` | Tiến trình Node riêng, chạy cùng image với `api-gateway` nhưng ở chế độ `MAIL_WORKER_PROCESS=true` (application context). Relay `mail_outbox` → BullMQ `mail`, tiêu thụ job, gọi Resend API, áp rate limiter | Không mở cổng HTTP, không phục vụ REST hay WebSocket |
 | `workflow-service` | Điều phối buổi phỏng vấn bằng Temporal, áp trần soft-turn, nạp ngữ cảnh JD/CV/câu hỏi từ Postgres, phát sự kiện Kafka | Không phục vụ HTTP cho trình duyệt, không truy cập MinIO |
-| `ai-service` | Toàn bộ suy luận AI: STT streaming, TTS streaming, sinh câu hỏi, điều hướng lượt, chấm điểm, tóm tắt, phân tích CV, đối sánh JD, ghép audio lên MinIO | Không giữ trạng thái buổi phỏng vấn (trạng thái nằm ở Temporal) |
+| `ai-service` | Toàn bộ suy luận AI: STT streaming, TTS streaming, sinh câu hỏi, điều hướng lượt, chấm điểm, tóm tắt, phân tích CV, đối sánh JD, soạn nháp nội dung email (`mail_ai`), ghép audio lên MinIO | Không giữ trạng thái buổi phỏng vấn (trạng thái nằm ở Temporal); không trực tiếp gửi email |
 | `integrity-worker` | Sau `session.completed`: tổng hợp tín hiệu thị giác, nhịp nói, so khớp voiceprint → ghi `integrity_reports` | Không phục vụ gRPC, không chạy Whisper/TTS |
 | `rich-media-worker` | Sau `session.completed` / `session.media_ready`: chép lời mức từ để tạo `interview_sentence_chapters`, ghép video PiP bằng FFmpeg → `interview_pip_media` | Không chấm điểm |
 
@@ -108,6 +125,7 @@ flowchart TB
         C16["HealthController"]
         C17["SettingsController<br/>(admin, /settings)"]
         C18["InternalSettingsController<br/>(nội bộ, /internal/settings)"]
+        C19["MailController<br/>(/mail, /mail/webhooks/resend,<br/>/mail/admin/*, /mail/campaigns/:id/mail)"]
     end
 
     subgraph GUARD["Tầng bảo vệ"]
@@ -117,6 +135,7 @@ flowchart TB
 
     subgraph WS["Tầng realtime"]
         RGW["RealtimeGateway<br/>namespace /interview"]
+        HRE["HrEventsGateway<br/>namespace /events<br/>(cv.analysis.progress, campaign.updated,<br/>candidate.updated, invite.created)"]
         AFC["AudioFlowController<br/>đệm + backpressure"]
         ASM["AudioStreamManager<br/>quản lý stream gRPC"]
         SCC["SessionConcludingCoordinator"]
@@ -137,6 +156,9 @@ flowchart TB
         S10["ReportService (Puppeteer)"]
         S11["RetentionService"]
         S12["OutboxService"]
+        S13["MailService<br/>(gửi, resend, danh sách, monitor)"]
+        S14["MailAuthoringService<br/>(library, design, custom template,<br/>gắn vào campaign)"]
+        S15["MailAiService<br/>(proxy sang AI Service mail_ai)"]
     end
 
     subgraph ASYNC["Tầng bất đồng bộ"]
@@ -147,6 +169,8 @@ flowchart TB
         K4["CvConsumer"]
         K5["IdempotentConsumerService"]
         BQ["BullMQ Producer/Worker"]
+        MOR["MailOutboxRelay<br/>(poll mail_outbox → BullMQ)"]
+        MDW["MailDeliveryWorker<br/>(tiêu thụ queue mail, gọi Resend)"]
     end
 
     subgraph OUT["Tầng tích hợp"]
@@ -155,6 +179,7 @@ flowchart TB
         MP["Minio client + presign client"]
         PGP["pg.Pool providers"]
         RDS["REDIS_CLIENT provider (ioredis)"]
+        RSC["Resend REST client<br/>(fetch + HMAC verify)"]
     end
 
     HTTP --> GUARD
@@ -168,6 +193,10 @@ flowchart TB
     K2 --> PGP
     K3 --> S5
     S12 --> W1
+    S13 --> MOR
+    S13 --> MDW
+    S15 --> GC
+    MDW --> RSC
 ```
 
 Điểm kiến trúc đáng chú ý: `RealtimeGateway` hiện thực interface
@@ -175,6 +204,24 @@ flowchart TB
 được inject vào `InterviewService` / `InterviewProctoringService` qua token
 `SESSION_REALTIME_NOTIFIER`. Nhờ đó tầng nghiệp vụ đẩy được thông báo realtime mà không
 phụ thuộc trực tiếp vào Socket.IO.
+
+Nguyên tắc tương tự được áp dụng cho `HrEventsGateway`: gateway này mở namespace `/events`
+riêng biệt với `/interview`, xác thực bằng cookie `access_token` (hoặc Bearer token) và
+kiểm tra quyền bằng bảng `organization_members` trước khi cho subscribe vào phòng
+`campaign:{id}`. Việc tách namespace giúp (i) không rò rỉ sự kiện nội bộ sang kênh ứng
+viên, (ii) áp dụng chính sách CORS và chu kỳ sống kết nối khác nhau, và (iii) thuận
+lợi cho việc giám sát/đếm kết nối riêng.
+
+Đối với module mail, ranh giới trách nhiệm được giữ rõ: **`api-gateway` không gửi SMTP
+trực tiếp.** Khi HR yêu cầu gửi thư mời, `MailService` chỉ (1) upsert một bản ghi
+`email_deliveries` với `idempotency_key` băm từ payload bất biến, và (2) chèn một dòng
+vào `mail_outbox`. `MailOutboxRelay` (chạy ở tiến trình HTTP) định kỳ poll `mail_outbox`
+và đẩy sang BullMQ. `MailDeliveryWorker` (chạy ở tiến trình `mail-worker`) tiêu thụ
+BullMQ, gọi Resend, và cập nhật `email_deliveries.status`. Webhook `/mail/webhooks/resend`
+ở API Gateway sau đó nhận các sự kiện `delivered` / `bounced` / `complained` để chuyển
+trạng thái cuối cùng. Cấu trúc này cho phép (a) retry với backoff luỹ thừa ở BullMQ,
+(b) replay lại toàn bộ từ bảng `mail_outbox` nếu Redis mất dữ liệu, và (c) giữ
+idempotency ngay cả khi người dùng click gửi hai lần liên tiếp.
 
 ## 3.4. Sơ đồ thành phần — Workflow Service
 
@@ -299,6 +346,13 @@ flowchart TB
         JDA["jd_analyzer.py"]
     end
 
+    subgraph MAILAI["mail_ai/ (mới)"]
+        CAPA["capabilities.py<br/>MailAICapabilities"]
+        PRM["prompts.py<br/>content/design/invitation prompts"]
+        PRV["provider.py<br/>JsonProvider protocol"]
+        VAL["validation.py<br/>MAX_BODY/MAX_SUBJECT/...<br/>validate_content_result"]
+    end
+
     subgraph MSG["messaging/"]
         CONS["consumer.py<br/>AIKafkaConsumer"]
         PROD["producer.py<br/>AIKafkaProducer"]
@@ -355,7 +409,19 @@ flowchart TB
     IWK --> AL
     RWK --> WC
     RWK --> PS
+    SVC --> CAPA
+    CAPA --> PRM
+    CAPA --> PRV
+    CAPA --> VAL
 ```
+
+Module `mail_ai` là một biên ứng dụng (application boundary) nhỏ nằm giữa
+`AIServiceServicer` và `LLMService`: nó định nghĩa một `JsonProvider` protocol để có
+thể thay đổi Groq hay OpenAI mà không chạm vào business rule, đồng thời áp đặt các
+ràng buộc kích thước (`MAX_PROMPT`, `MAX_SUBJECT`, `MAX_BODY`, `MAX_CONTEXT`) và xác
+thực đầu ra JSON trước khi trả về gRPC. Khi LLM không khả dụng, capability trả về
+một mẫu dự phòng (`_fallback_design`) có đủ biến `{{content_body}}` và
+`{{interview_url}}`, bảo đảm API không bao giờ trả về nội dung rỗng.
 
 ## 3.6. Kiến trúc luồng dữ liệu
 
@@ -472,6 +538,51 @@ flowchart TB
 
 Chi tiết payload từng topic nằm ở [tài liệu 08](./08-api-realtime-grpc-kafka.md).
 
+### 3.6.4. Đường phân phối email (transactional outbox + BullMQ)
+
+```mermaid
+flowchart LR
+    HR["HR bấm gửi"] -->|"POST /mail/send-invitation"| GW["api-gateway<br/>MailService"]
+    GW -->|"INSERT + idempotency_key"| EDL[("email_deliveries")]
+    GW -->|"INSERT"| OB[("mail_outbox")]
+    GW -->|"202 Accepted"| HR
+
+    OB -->|"poll"| MOR["MailOutboxRelay<br/>(api-gateway)"]
+    MOR -->|"enqueue"| BQ[["BullMQ<br/>queue=mail<br/>rate limit 2/s"]]
+    BQ --> MDW["MailDeliveryWorker<br/>(mail-worker)"]
+    MDW -->|"POST /emails<br/>Authorization: Bearer"| RES["Resend API"]
+    MDW -->|"UPDATE status<br/>SENT/FAILED"| EDL
+    RES -->|"webhook delivered/bounced/<br/>complained"| WH["/mail/webhooks/resend<br/>(api-gateway)"]
+    WH -->|"HMAC verify +<br/>UPDATE status"| EDL
+    EDL -->|"socket.io<br/>campaign.updated"| HRUI["Trình duyệt HR<br/>(/events namespace)"]
+```
+
+Đặc điểm quan trọng của đường này: bảng `email_deliveries` là **nguồn sự thật duy
+nhất** (source of truth), còn Redis/BullMQ chỉ đóng vai trò vận chuyển. Nếu Redis mất
+toàn bộ dữ liệu, `MailOutboxRelay` có thể đọc lại các dòng `mail_outbox` ở trạng thái
+`PENDING` hoặc `FAILED` và đẩy lại vào queue. Webhook từ Resend là kênh **chỉ xuống
+trạng thái** (delivered/bounced/complained), không kích hoạt gửi mới, do đó không tạo
+ra chu trình lặp.
+
+### 3.6.5. Đường realtime cho HR (namespace `/events`)
+
+Song song với namespace `/interview` dành cho ứng viên, `HrEventsGateway` mở namespace
+`/events` để phát các sự kiện mang tính giám sát:
+
+| Sự kiện | Nguồn | Payload |
+|---------|-------|---------|
+| `cv.analysis.progress` | `CvAnalysisService` (khi bắt đầu, hoàn tất, lỗi) | `{fileId, status, progress, message}` |
+| `cv.analysis.progress` (giai đoạn JD match) | `CvAnalysisService` khi xử lý `cv.jd_match.requested` | `{fileId, status, progress, message}` |
+| `campaign.updated` | `CampaignsService` sau khi cập nhật | `{campaignId, status, updatedAt, updatedBy}` |
+| `candidate.updated` | `CampaignsService` / consumer | `{candidateId, campaignId, status, updatedAt, updatedBy}` |
+| `invite.created` | `InvitesService` sau khi tạo invite | `{inviteToken, candidateId, campaignId, createdAt}` |
+
+Gateway này xác thực bằng cookie `access_token` (đọc qua `parseCookieHeader`) hoặc
+Bearer token, sau đó kiểm tra tư cách thành viên trong `organization_members` trước
+khi cho `socket.join('campaign:{id}')`. Đây là một sự thay đổi đáng kể so với thiết kế
+trước đây vốn chỉ có kênh ứng viên; nó cho phép HR theo dõi tiến trình xử lý hàng
+loạt CV mà không cần refresh trang.
+
 ## 3.7. Mẫu kiến trúc được áp dụng
 
 | Mẫu | Vị trí cài đặt | Mục đích |
@@ -538,6 +649,7 @@ flowchart TB
                 AI["ai-service<br/>healthcheck: grpc channel_ready :50051<br/>start_period 180s"]
                 IW["integrity-worker"]
                 RM["rich-media-worker"]
+                MW["mail-worker<br/>restart: on-failure<br/>MAIL_WORKER_PROCESS=true"]
             end
             subgraph DATA["Tầng dữ liệu"]
                 PG[("postgres<br/>volume postgres_data")]
@@ -574,9 +686,15 @@ flowchart TB
 Ghi chú:
 
 - `docker/init-db` được mount vào `/docker-entrypoint-initdb.d` của PostgreSQL, nên
-  21 tệp SQL chỉ chạy **một lần khi volume còn rỗng**. Vì vậy `integrity-worker` và
+  26 tệp SQL chỉ chạy **một lần khi volume còn rỗng**. Vì vậy `integrity-worker` và
   `rich-media-worker` có hàm `_ensure_integrity_schema` / `_ensure_schema` tạo bảng
   theo kiểu idempotent cho các môi trường đã khởi tạo volume trước khi có migration mới.
+  Các migration `26-…` đến `30-…` bổ sung schema cho module mail (bảng
+  `email_deliveries`, `mail_outbox`, `email_webhook_events`, `mail_worker_heartbeats`,
+  `mail_designs`, `mail_design_versions`, `system_mail_templates`,
+  `organization_mail_designs`, `custom_mail_templates`, `campaign_mail_configs`) và
+  seed idempotent cho dữ liệu phát triển (`29-development-demo-data.sql` — chỉ cập
+  nhật khi bảng đã tồn tại, an toàn khi chạy lại).
 - Temporal dùng chung PostgreSQL với ứng dụng nhưng bằng user riêng `temporal`
   (tạo tại `01-schema.sql` với quyền `CREATEDB`).
 - `docker-compose.gpu.yml` là lớp phủ để bật GPU cho STT (ghim `WHISPER_DEVICE=cuda`

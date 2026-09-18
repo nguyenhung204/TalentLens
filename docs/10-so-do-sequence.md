@@ -1,5 +1,12 @@
 # 10. Sơ đồ Sequence
 
+> *Chương này trình bày các sơ đồ tuần tự (sequence diagram) mô tả thứ tự tương tác
+> giữa các thành phần trong hệ thống, với tên phương thức, endpoint, signal và topic
+> đúng như trong mã nguồn. Sơ đồ sequence là công cụ phân tích phù hợp nhất khi cần
+> hiểu rõ trách nhiệm của từng thành phần trong một giao dịch phân tán — đặc biệt ở
+> các luồng xuyên nhiều service như gửi mail qua Resend, hay phỏng vấn realtime xuyên
+> WebSocket–gRPC–Temporal.*
+
 Các sơ đồ tuần tự dưới đây thể hiện thứ tự tương tác thực tế giữa các thành phần, bao gồm
 tên phương thức, tên endpoint, tên signal và tên topic đúng như trong mã nguồn.
 
@@ -241,12 +248,12 @@ sequenceDiagram
             GW->>PG: UPDATE campaign_candidates SET status='PENDING'
             GW->>PG: SELECT email, full_name FROM candidates
             GW->>PG: SELECT title FROM campaigns
-            GW->>GW: sendInviteEmailStub (CHỈ GHI LOG)
+            Note over GW: Email mời được xử lý riêng qua<br/>module mail (xem §10.16)
             GW-->>HR: 201 invite + invite_url = /i/{token}
         end
     end
 
-    Note over HR,C: HR gửi link thủ công (email chưa tích hợp)
+    Note over HR,C: HR gửi link thủ công, hoặc kích hoạt gửi email<br/>tự động qua module mail (§10.16)
 
     C->>GW: GET /invites/verify/{token} (@Public)
     GW->>PG: UPDATE invites SET status='EXPIRED'<br/>WHERE expires_at ≤ NOW() AND status IN (PENDING, IN_PROGRESS)
@@ -941,3 +948,101 @@ Yêu cầu bắt buộc để replay đúng (ghi trong chú thích đầu tệp 
 dùng `workflow.Now(ctx)` thay `time.Now()`, `workflow.Sleep()` thay `time.Sleep()`,
 `workflow.Go()` thay `go`, và **không** truy cập trạng thái ngoài trực tiếp — chỉ qua
 activity.
+
+## 10.16. Gửi email mời phỏng vấn (transactional outbox + BullMQ + Resend)
+
+Sơ đồ dưới mô tả chu trình đầy đủ của một email mời phỏng vấn từ khi HR nhấn "gửi"
+đến khi trạng thái cuối cùng được ghi nhận. Đây là minh hoạ điển hình cho mẫu
+*transactional outbox* kết hợp với *idempotent consumer*: không có bước nào trong
+chuỗi có thể mất thông điệp hoặc gửi trùng, kể cả khi API Gateway, worker, hoặc
+provider gặp sự cố ở bất kỳ điểm nào.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor HR
+    participant FE as frontend
+    participant GW as api-gateway<br/>MailController
+    participant MS as MailService
+    participant TX as TransactionManager
+    participant PG as PostgreSQL
+    participant MR as MailOutboxRelay
+    participant BQ as BullMQ<br/>queue 'mail'
+    participant MW as mail-worker<br/>MailDeliveryWorker
+    participant RS as Resend
+    participant WB as WebhookController
+
+    HR->>FE: Nhấn "Gửi thư mời"<br/>(POST /mail hoặc attach campaign mail)
+    FE->>GW: POST /mail/campaigns/:id/mail<br/>hoặc POST /invites (có mail)
+
+    GW->>MS: sendInvitationEmail(command)
+    MS->>TX: execute(fn)
+    TX->>PG: BEGIN
+    MS->>PG: SELECT invite, campaign_mail_configs, ...
+    Note over MS,PG: Render biến {{candidate_name}},<br/>{{interview_url}} vào subject/body/html
+    MS->>MS: idempotency_key = sha256(payload)
+    MS->>PG: INSERT INTO email_deliveries<br/>ON CONFLICT (idempotency_key) DO NOTHING<br/>RETURNING *
+    MS->>PG: INSERT INTO mail_outbox (delivery_id, status='PENDING')
+    TX->>PG: COMMIT
+    PG-->>MS: delivery row (status=QUEUED)
+    MS-->>GW: delivery
+    GW-->>FE: 201 { id, status: 'QUEUED' }
+
+    Note over MR: Vòng lặp nền định kỳ
+    MR->>PG: SELECT * FROM mail_outbox<br/>WHERE status='PENDING' FOR UPDATE SKIP LOCKED
+    PG-->>MR: pending rows
+    MR->>BQ: add('mail.send', { delivery_id })<br/>opts: { attempts: 5, backoff: exponential }
+    MR->>PG: UPDATE mail_outbox SET status='ENQUEUED'
+
+    Note over MW: Process riêng (MAIL_WORKER_PROCESS=true)<br/>không mở cổng HTTP
+    MW->>BQ: Worker nhận job 'mail.send'
+    BQ-->>MW: { delivery_id }
+    MW->>PG: SELECT * FROM email_deliveries WHERE id=$1
+    PG-->>MW: delivery
+    MW->>PG: UPDATE status='PROCESSING', processing_at=NOW()
+    MW->>PG: INSERT INTO mail_worker_heartbeats (worker_id, last_seen_at)
+
+    alt Resend thành công (2xx)
+        MW->>RS: POST /emails (idempotency-key: idempotency_key)
+        RS-->>MW: 200 { id: provider_message_id }
+        MW->>PG: UPDATE email_deliveries<br/>SET status='SENT', sent_at=NOW(),<br/>provider_message_id=$1
+    else Rate limit (429) hoặc 5xx
+        RS-->>MW: 429 / 5xx
+        MW->>PG: UPDATE status='RETRY_WAIT', last_error=$1
+        Note over MW,BQ: BullMQ retry với backoff luỹ thừa
+    else Lỗi vĩnh viễn (4xx không phải 429)
+        RS-->>MW: 4xx
+        MW->>PG: UPDATE status='FAILED', failed_at=NOW(), last_error=$1
+    end
+
+    Note over RS,WB: Webhook bất đối xứng từ provider
+    RS->>WB: POST /mail/webhooks/resend<br/>Headers: svix-id, svix-timestamp, svix-signature
+    WB->>WB: verifyHmac(SHA256, RESEND_WEBHOOK_SECRET,<br/>"${svix-id}.${svix-timestamp}.${rawBody}")
+    alt Chữ ký hợp lệ
+        WB->>PG: UPDATE email_deliveries SET status='DELIVERED'<br/>hoặc 'BOUNCED' / 'COMPLAINED'
+        WB-->>RS: 200 { received: true }
+    else Chữ ký sai
+        WB-->>RS: 401 Unauthorized
+    end
+
+    Note over GW: HR theo dõi trạng thái qua socket /events<br/>sự kiện campaign.updated / candidate.updated
+    GW-->>FE: emit('campaign.updated', { campaignId, status })
+```
+
+Ba điểm thiết kế đáng chú ý trong luồng này:
+
+1. **Nguồn sự thật duy nhất là PostgreSQL.** BullMQ chỉ đóng vai trò vận chuyển; nếu
+   Redis mất dữ liệu, `MailOutboxRelay` sẽ enqueue lại các hàng còn `PENDING` hoặc
+   `FAILED` trong `mail_outbox`. Đây là lý do migration `26-mail-delivery.sql` tạo
+   partial index `WHERE status IN ('PENDING','FAILED')` để relay quét hiệu quả.
+2. **Idempotency hai lớp.** Lớp trong: khoá `idempotency_key` là `UNIQUE` trong
+   `email_deliveries`, được băm từ payload bất biến (recipient, subject, body đã
+   render) — nếu HR bấm "gửi" hai lần với cùng nội dung, `INSERT ... ON CONFLICT DO
+   NOTHING` trả về bản ghi đã có. Lớp ngoài: khoá này được truyền sang Resend như
+   `Idempotency-Key` header, đảm bảo provider cũng không gửi trùng.
+3. **Tách tiến trình worker.** Container `mail-worker` dùng chung image với
+   `api-gateway` nhưng khởi động qua nhánh `MAIL_WORKER_PROCESS=true` trong `main.ts`,
+   gọi `NestFactory.createApplicationContext(AppModule)` thay vì `NestFactory.create`.
+   Hệ quả: tiến trình worker không mở cổng HTTP, không mount controller, và không
+   cạnh tranh thread với traffic REST — quan trọng khi provider giới hạn
+   `MAIL_RATE_LIMIT_MAX=2` email/giây.

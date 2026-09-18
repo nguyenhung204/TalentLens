@@ -1,8 +1,14 @@
 # 02. Công nghệ sử dụng
 
+> *Chương này phân tích và lựa chọn công nghệ của hệ thống ở trạng thái mã nguồn hiện
+> tại. Nguyên tắc xuyên suốt: mỗi công nghệ được đưa vào phải trả lời được cho một yêu
+> cầu phi chức năng cụ thể (độ trễ, tính bền vững, khả năng mở rộng, chi phí vận hành)
+> thay vì theo xu hướng. Nguồn dữ liệu là chính các tệp cấu hình và manifest trong
+> repository; mọi con số phiên bản đều đối chiếu từ mã nguồn.*
+
 Nguồn dữ liệu: `docker-compose.yml`, `docker-compose.gpu.yml`,
 `api-gateway/package.json`, `frontend/package.json`, `workflow-service/go.mod`,
-`ai-service/pyproject.toml`.
+`ai-service/pyproject.toml`, `.env.example`.
 
 ## 2.1. Tổng quan stack
 
@@ -24,12 +30,23 @@ flowchart TB
         PY["Python 3.11+<br/>grpcio · kafka-python · minio · psycopg2<br/>pywhispercpp · onnxruntime · PyAV<br/>vieneu · piper-tts<br/>langchain-community · faiss-cpu · tokenizers<br/>pdfplumber · PyMuPDF · pytesseract<br/>pydantic 2 · OpenTelemetry"]
     end
 
+    subgraph WORKER["Tầng worker"]
+        MAILW["mail-worker<br/>(Node, application context)"]
+        INTEG["integrity-worker<br/>(Python)"]
+        RICH["rich-media-worker<br/>(Python)"]
+    end
+
     subgraph INFRA["Hạ tầng"]
         PG[("PostgreSQL 16")]
         RD[("Redis 7")]
         KF[["Apache Kafka 3.7.0 (KRaft)"]]
         MN[("MinIO")]
         TM["Temporal 1.24.2 + Temporal UI"]
+    end
+
+    subgraph EXT["Dịch vụ bên ngoài"]
+        RESEND["Resend<br/>(SMTP API + webhook)"]
+        LLM["OpenAI / Groq<br/>(LLM)"]
     end
 
     NEXT --> NEST
@@ -46,6 +63,12 @@ flowchart TB
     AI --> PG
     AI --> KF
     AI --> MN
+    MAILW --> PG
+    MAILW --> RD
+    MAILW --> RESEND
+    NEST --> RESEND
+    AI --> LLM
+    NEST --> LLM
 ```
 
 ## 2.2. Frontend
@@ -59,7 +82,7 @@ flowchart TB
 | Zustand | ^5.0.14 | Quản lý state phía client |
 | TanStack React Query | ^5.66.0 | Cache dữ liệu server |
 | TanStack React Table | ^8.21.2 | Bảng dữ liệu HR |
-| socket.io-client | ^4.8.3 | Kết nối realtime tới namespace `/interview` |
+| socket.io-client | ^4.8.3 | Kết nối realtime tới namespace `/interview` (kênh ứng viên) và `/events` (kênh giám sát HR) |
 | @mediapipe/tasks-vision | ^0.10.18 | Nhận diện hiện diện khuôn mặt phía trình duyệt |
 | motion | ^12.40.0 | Animation |
 | @phosphor-icons/react | ^2.1.10 | Icon |
@@ -78,6 +101,7 @@ flowchart TB
 | Object storage | `minio` ^8.0.7 |
 | Hàng đợi | `bullmq` ^5.52.2 trên `ioredis` ^5.11.1 |
 | Temporal | `@temporalio/client` ^1.11.6 |
+| Email giao dịch | Resend qua REST API `https://api.resend.com/emails` (gọi bằng `fetch` thuần, không dùng SDK); xác thực webhook bằng HMAC SHA-256 qua `RESEND_WEBHOOK_SECRET` |
 | PDF | `puppeteer` ^25.4.0, giới hạn đồng thời bằng `p-limit` ^3.1.0 |
 | Validation | `class-validator` ^0.15.1, `class-transformer` |
 | Observability | `@opentelemetry/sdk-node`, auto-instrumentations, exporter OTLP gRPC |
@@ -85,6 +109,27 @@ flowchart TB
 
 Điểm cần lưu ý: **không sử dụng ORM**. Toàn bộ truy vấn là SQL thuần qua `pg.Pool`,
 với tham số hoá (`$1`, `$2`, …) — xem tài liệu 14 về khía cạnh bảo mật.
+
+### 2.3.1. Hai chế độ chạy của cùng một binary
+
+`api-gateway` được thiết kế để chạy ở hai chế độ, phân biệt bằng biến môi trường
+`MAIL_WORKER_PROCESS` (đọc tại `api-gateway/src/main.ts`):
+
+- **Chế độ HTTP API (mặc định):** `NestFactory.create(AppModule, { rawBody: true })`,
+  mở cổng 3001, phục vụ REST + WebSocket. Tùy chọn `rawBody` được bật để controller
+  `/mail/webhooks/resend` có thể xác thực chữ ký HMAC trên payload nguyên bản.
+- **Chế độ mail worker:** `MAIL_WORKER_PROCESS=true` khiến `main.ts` gọi
+  `NestFactory.createApplicationContext(AppModule)` và **không** mở cổng HTTP. Trong
+  chế độ này chỉ có `MailDeliveryWorker` (BullMQ consumer của queue `mail`) và
+  `MailOutboxRelay` được kích hoạt, nhận job gửi mail và gọi sang Resend API.
+
+Lý do tách tiến trình: nhà cung cấp SMTP áp giới hạn tần suất (mặc định 2 email/giây
+qua `MAIL_RATE_LIMIT_MAX` / `MAIL_RATE_LIMIT_DURATION_MS`). Nếu để gửi mail chung với
+tiến trình API, một đợt phát hành thư mời hàng loạt có thể chiếm dụng event loop và
+làm tăng độ trễ các endpoint nhạy cảm. Bằng cách tách tiến trình, giới hạn tần suất
+được áp dụng cục bộ trong worker mà không ảnh hưởng tới trải nghiệm API. Hai tiến
+trình dùng chung một Docker image và chỉ khác biến môi trường, giữ cho pipeline build
+đơn giản.
 
 ## 2.4. Workflow Service (Go)
 
@@ -160,18 +205,19 @@ vào volume bind-mount ở lần dùng đầu tiên.
 | `redis` | `redis:7-alpine` | 6379 | 6379 |
 | `kafka` | `apache/kafka:3.7.0` | 9092 (`PLAINTEXT`), 9093 (controller) | 39092 (`PLAINTEXT_HOST`) |
 | `minio` | `firstfinger/minio:latest-amd64` | 9000 | 9000 (API), 9001 (console), 9002 (admin console) |
-| `temporal` | `temporalio/auto-setup:1.24.2` | 7233 | 17233 |
+| `temporal` | `temporalio/auto-setup:1.24.2` | 7233 | 18080 |
 | `temporal-ui` | `temporalio/ui:latest` | 8080 | 8080 |
 | `ai-service` | build từ `ai-service/Dockerfile` | 50051 | 50051 |
 | `workflow-service` | build từ `workflow-service/Dockerfile` | 50052 | 50052 |
 | `api-gateway` | build từ `api-gateway/Dockerfile` | 3001 | 3001 |
+| `mail-worker` | build từ `api-gateway/Dockerfile` (cùng image, `MAIL_WORKER_PROCESS=true`) | — | — |
 | `frontend` | build từ `frontend/Dockerfile` | 3000 | 3000 |
 | `integrity-worker` | `ai-service/Dockerfile.workers` target `integrity-worker` | — | — |
 | `rich-media-worker` | `ai-service/Dockerfile.workers` target `rich-media-worker` | — | — |
 
 Cổng host của PostgreSQL và Temporal được chú thích trong `docker-compose.yml` là bị
 ảnh hưởng bởi dải cổng loại trừ của Hyper-V trên Windows; đó là lý do Temporal được
-ánh xạ sang 17233 thay vì 7233.
+ánh xạ sang 18080 thay vì 7233.
 
 ### Job khởi tạo
 
@@ -217,20 +263,42 @@ flowchart LR
     KAFKA --> RM
     AI -->|started| RM
 
+    PG --> MW[mail-worker]
+    RD --> MW
+
     TEMPORAL --> TUI[temporal-ui]
 ```
 
 Điều kiện `depends_on` được lấy nguyên từ `docker-compose.yml`. Health check của
 `ai-service` có `start_period: 180s` và `retries: 12` vì Whisper có thể còn đang tải
-trọng số ở lần khởi động đầu.
+trọng số ở lần khởi động đầu. `mail-worker` phụ thuộc vào `postgres`, `db-migrations`
+và `redis` (không phụ thuộc Kafka, MinIO hay Temporal) vì nó chỉ đọc từ bảng
+`mail_outbox` và đẩy job sang BullMQ.
 
 ## 2.10. Kiểm thử và CI
 
 | Service | Runner | Ghi chú |
 |---------|--------|---------|
-| api-gateway | Jest 30, `testRegex: .*\.spec\.ts$`, rootDir `src` | Có bộ property-based test dùng `fast-check` trong các thư mục `__tests__` (auth, outbox, realtime, rate-limit, files, users, bullmq) |
-| frontend | Vitest 4 (`npm test` = `vitest run`) | jsdom + Testing Library + fast-check |
+| api-gateway | Jest 30, `testRegex: .*\.spec\.ts$`, rootDir `src` | Có bộ property-based test dùng `fast-check` trong các thư mục `__tests__` (auth, outbox, realtime, rate-limit, files, users, bullmq); module `mail` có `mail.service.spec.ts`, `mail-authoring.service.spec.ts`, `mail-delivery.worker.spec.ts` |
+| frontend | Vitest 4 (`npm test` = `vitest run`) | jsdom + Testing Library + fast-check; property-based cho route protection với routes mới (`/jobs`, `/mail`, `/admin/mail-designs`, …) |
 | workflow-service | `go test` | testify + `pgregory.net/rapid` |
-| ai-service | pytest (`testpaths = ["tests"]`, `asyncio_mode = auto`) | hypothesis (thư mục `.hypothesis` là cache của hypothesis) |
+| ai-service | pytest (`testpaths = ["tests"]`, `asyncio_mode = auto`) | hypothesis (thư mục `.hypothesis` là cache của hypothesis); `tests/test_mail_ai_capabilities.py` kiểm tra biên `mail_ai` |
 
 Workflow GitHub Actions: `.github/workflows/ci.yml` và `.github/workflows/proto-check.yml`.
+
+## 2.11. Các biến môi trường liên quan đến phân phối email
+
+Module mail đưa vào một nhóm biến môi trường mới (xem `.env.example`):
+
+| Biến | Mặc định | Vai trò |
+|------|----------|---------|
+| `RESEND_API_KEY` | — | Khoá API Resend, bắt buộc ở môi trường gửi thật |
+| `RESEND_WEBHOOK_SECRET` | — | Khoá HMAC để xác thực webhook gọi về `/mail/webhooks/resend` |
+| `PUBLIC_APP_URL` | `http://localhost:3000` | Origin công khai dùng trong link `/i/{token}` gửi qua email; **không** được đặt là hostname nội bộ Docker |
+| `MAIL_FROM_ADDRESS` | `interviews@bcn.id.vn` | Địa chỉ From |
+| `MAIL_QUEUE_NAME` | `mail` | Tên BullMQ queue |
+| `MAIL_WORKER_PROCESS` | `false` | `true` ở container `mail-worker` để chạy application context thay vì HTTP |
+| `MAIL_WORKER_CONCURRENCY` | `2` | Số job xử lý song song trong worker |
+| `MAIL_RATE_LIMIT_MAX` | `2` | Số email tối đa trong một cửa sổ |
+| `MAIL_RATE_LIMIT_DURATION_MS` | `1000` | Kích thước cửa sổ rate-limit |
+| `MAIL_OUTBOX_RELAY_ENABLED` | `true` (API), `false` (worker) | Bật/tắt relay `mail_outbox` → BullMQ; chỉ một trong hai tiến trình nên bật để tránh cạnh tranh |

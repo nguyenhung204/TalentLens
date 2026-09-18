@@ -1,7 +1,10 @@
 # 09. Sơ đồ Activity
 
-Các sơ đồ dưới đây mô tả luồng hoạt động thực tế được cài đặt trong mã nguồn, bao gồm cả
-nhánh rẽ điều kiện và nhánh lỗi.
+> *Chương này mô tả các luồng hoạt động (activity flow) của những nghiệp vụ cốt lõi,
+> bao gồm cả nhánh rẽ điều kiện và nhánh lỗi, theo đúng cài đặt trong mã nguồn. So
+> với use case (Chương 04) nhìn từ góc độ "ai làm gì", sơ đồ activity ở đây trả lời
+> câu hỏi "hệ thống thực thi tuần tự thế nào, ở đâu có thể thất bại, và thất bại thì
+> chuyển sang trạng thái nào".*
 
 ## 9.1. Đăng ký tài khoản
 
@@ -157,8 +160,8 @@ flowchart TD
     INSINV --> IROW{"Có hàng<br/>được chèn?"}
     IROW -->|Không| EI2(["404 Published campaign candidate<br/>not found or access denied"])
     IROW -->|Có| SETPEND["campaign_candidates.status = PENDING"]
-    SETPEND --> EMAIL["sendInviteEmailStub<br/>(HIỆN CHỈ GHI LOG)"]
-    EMAIL --> RETINV(["201 invite + invite_url = /i/{token}"])
+    SETPEND --> RETINV(["201 invite + invite_url = /i/{token}"])
+    Note over SETPEND,RETINV: Email mời được xử lý riêng qua module mail (xem §9.15)
 ```
 
 Quy tắc quan trọng: `questions_snapshot` đóng băng bộ câu hỏi tại thời điểm phát hành thư
@@ -636,3 +639,110 @@ Phạm vi: job này **chỉ** xoá `interview_media`. Audio câu trả lời
 (`users/{userId}/audio/...`), video PiP, và báo cáo PDF **không** nằm trong phạm vi.
 Cột `consents.retention_days` tồn tại nhưng job dùng biến môi trường toàn cục
 `MEDIA_RETENTION_DAYS` (mặc định 90) thay vì giá trị theo từng session.
+
+## 9.15. Gửi email mời qua Resend
+
+Sơ đồ dưới đây tổng hợp từ `MailService.sendInvitationEmail`,
+`MailOutboxRelay.poll` và `MailDeliveryWorker.handle`. Điểm mấu chốt của thiết kế
+là **hai giai đoạn ghi**: giai đoạn HTTP (đồng bộ, nhanh) chỉ chịu trách nhiệm
+đưa bản ghi vào `email_deliveries` + `mail_outbox`; giai đoạn vận chuyển (bất
+đồng bộ, chịu retry) do worker riêng đảm nhiệm.
+
+```mermaid
+flowchart TD
+    START(["HR: POST /invites/:token/send-email"]) --> TX1["BEGIN transaction"]
+    TX1 --> FIND["findInviteDetails<br/>SELECT ... FOR SHARE"]
+    FIND -->|Không thấy| E404(["404 Invite not found<br/>or access denied"])
+    FIND --> SNAP{"campaign_mails<br/>đã gắn?"}
+    SNAP -->|Có| USE_SNAP["Dùng content_snapshot<br/>và design_html_snapshot"]
+    SNAP -->|Chưa| USE_BODY["Dùng subject/body<br/>từ request DTO"]
+    USE_SNAP --> RENDER["Render biến:<br/>{{candidate_name}},<br/>{{interview_url}}, ..."]
+    USE_BODY --> RENDER
+    RENDER --> IDEM["idempotency_key =<br/>SHA-256(invite_id, subject, body, html)"]
+    IDEM --> UPSERT["INSERT email_deliveries<br/>ON CONFLICT (idempotency_key) DO UPDATE<br/>status=QUEUED"]
+    UPSERT --> OUTBOX["INSERT mail_outbox<br/>status=PENDING"]
+    OUTBOX --> COMMIT1["COMMIT"]
+    COMMIT1 --> RET(["Trả delivery về client"])
+
+    RET -.->|chu kỳ 1s| POLL["MailOutboxRelay.poll:<br/>SELECT ... FOR UPDATE SKIP LOCKED<br/>status IN (PENDING, FAILED)<br/>AND available_at <= NOW()<br/>LIMIT 50"]
+    POLL --> MARKENQ["UPDATE mail_outbox<br/>status=ENQUEUED"]
+    MARKENQ --> ENQUEUE["producer.enqueue<br/>'mail.delivery'<br/>jobId=mail-delivery:deliveryId"]
+    ENQUEUE -->|enqueue lỗi| ENQFAIL["UPDATE mail_outbox status=FAILED<br/>available_at += 5s"]
+    ENQUEUE -->|enqueue OK| WORKER["MailDeliveryWorker.handle"]
+
+    WORKER --> CLAIM["UPDATE email_deliveries<br/>status=PROCESSING, attempts+=1<br/>WHERE status IN (QUEUED, RETRY_WAIT)"]
+    CLAIM -->|Không claim được| SKIP(["Bỏ qua<br/>(đã có worker khác nhận)"])
+    CLAIM -->|Claim OK| HTTP["POST api.resend.com/emails<br/>Idempotency-Key: idempotency_key"]
+
+    HTTP --> RESP{"HTTP status?"}
+    RESP -->|2xx| SUCCESS["UPDATE email_deliveries<br/>status=SENT<br/>provider_message_id=...<br/>sent_at=NOW()"]
+    SUCCESS --> OUTDONE["UPDATE mail_outbox<br/>status=DONE"]
+    RESP -->|429 / 5xx| RETRY["UPDATE email_deliveries<br/>status=RETRY_WAIT<br/>last_error=...<br/>outbox: available_at += min(300, 2^(n+1)*5)s"]
+    RETRY --> THROW_RETRY["throw RecordedProviderFailure<br/>→ BullMQ retry"]
+    RESP -->|4xx khác| HARD_FAIL["UPDATE email_deliveries<br/>status=FAILED, failed_at=NOW()<br/>outbox: status=DONE"]
+
+    OUTDONE --> DONE(["Kết thúc"])
+    HARD_FAIL --> DONE
+    THROW_RETRY --> DONE
+
+    WEBHOOK["POST /mail/webhooks/resend"] -.-> W_VERIFY{"HMAC<br/>svix-signature<br/>hợp lệ?"}
+    W_VERIFY -->|Không| W401(["401 Unauthorized"])
+    W_VERIFY -->|Có| W_INS["INSERT email_webhook_events<br/>ON CONFLICT DO NOTHING"]
+    W_INS --> W_MAP{"event_type?"}
+    W_MAP -->|email.delivered| W_DEL["UPDATE email_deliveries<br/>status=DELIVERED"]
+    W_MAP -->|email.bounced| W_BOU["status=BOUNCED"]
+    W_MAP -->|email.complained| W_COM["status=COMPLAINED"]
+```
+
+**Quy tắc giải thích bằng chữ**
+
+- Idempotency có hai lớp độc lập. Lớp Postgres (khoá unique) chống double-click tại
+  API. Lớp Resend (`Idempotency-Key` header) chống double-send khi BullMQ retry.
+- Backoff retry có trần `LEAST(300, 2^(attempts+1) * 5)` giây: lần 1 = 20s, lần 2 =
+  40s, lần 3 = 80s, lần 4 = 160s, lần 5 trở đi = 300s.
+- Webhook được ghi vào `email_webhook_events` trước khi xử lý; sự kiện trùng
+  (`ON CONFLICT (provider, provider_event_id) DO NOTHING`) không kích hoạt UPDATE
+  thứ hai.
+- Container `mail-worker` chạy `MAIL_WORKER_PROCESS=true` (không mở cổng HTTP);
+  container `api-gateway` chạy `MAIL_WORKER_PROCESS=false` nhưng bật
+  `MAIL_OUTBOX_RELAY_ENABLED=true` để relay outbox → BullMQ.
+
+## 9.16. Soạn email bằng AI và gắn vào chiến dịch
+
+```mermaid
+flowchart TD
+    START(["HR mở /mail/new hoặc /jobs/:id → tab Mail"]) --> SRC{"Nguồn design?"}
+    SRC -->|Hệ thống| SYS_T["Chọn từ system_mail_templates<br/>đã RELEASED"]
+    SRC -->|Của tổ chức| ORG_T["Chọn từ mail_custom_templates<br/>hoặc organization_mail_designs"]
+    SRC -->|Sinh mới bằng AI| AI_D["POST /mail/ai/design<br/>prompt → LLM → sanitize →<br/>organization_mail_designs source=AI_GENERATED"]
+    SRC -->|HTML tuỳ ý| RAW["design_html do HR tự soạn"]
+
+    SYS_T --> CONTENT["Soạn subject/body"]
+    ORG_T --> CONTENT
+    AI_D --> CONTENT
+    RAW --> SAN["sanitizeMailDesignHtml"] --> CONTENT
+
+    CONTENT --> AI_C{"Gọi AI cải tiến?"}
+    AI_C -->|Có| GEN["POST /mail/ai/content-v2<br/>action ∈ generate/rewrite/shorten/<br/>expand/professional/friendly/<br/>improve_cta/custom"]
+    GEN --> GUARD{"Subject AI giữ đủ<br/>biến bắt buộc?"}
+    GUARD -->|Không| FALLBACK["Bỏ subject AI,<br/>giữ subject gốc"]
+    GUARD -->|Có| ACCEPT["Chấp nhận subject+body AI"]
+    FALLBACK --> ACCEPT
+    ACCEPT --> CONTENT
+    AI_C -->|Không| ATTACH["POST /mail/campaigns/:id/mail"]
+
+    CONTENT --> ATTACH
+    ATTACH --> SNAP2["INSERT campaign_mails<br/>PK = campaign_id<br/>content_snapshot + design_html_snapshot"]
+    SNAP2 --> SAVE_T{"save_as_custom_template?"}
+    SAVE_T -->|Có| CT["INSERT mail_custom_templates<br/>scope organization_id"]
+    SAVE_T -->|Không| DONE2(["Kết thúc"])
+    CT --> DONE2
+```
+
+Điểm thiết kế đáng chú ý: mọi tham chiếu tới design/template **chỉ mang tính
+truy vết** (`source_design_version_id`, `source_organization_design_id`,
+`source_custom_template_id` đều `ON DELETE SET NULL`). Khi HR đính kèm vào
+campaign, nội dung được sao chép hoàn toàn vào `campaign_mails`; việc admin
+phát hành lại design, hay HR sửa custom template, **không** ảnh hưởng các
+campaign đã cấu hình.
+

@@ -1,5 +1,12 @@
 # 12. Workflow Temporal — Máy trạng thái buổi phỏng vấn
 
+> *Chương này mô tả máy trạng thái của một buổi phỏng vấn như được cài đặt bằng
+> Temporal. Đây là nơi tập trung phần lớn "bộ nhớ dài hạn" của hệ thống: mỗi quyết
+> định routing trong buổi phỏng vấn thoại đều có thể replay và kiểm chứng nhờ event
+> sourcing của Temporal. Nội dung chương được rút từ mã nguồn workflow-service; các
+> thay đổi ở đợt refactor hiện tại (mail, hr-events, route UI) **không** làm biến đổi
+> máy trạng thái này.*
+
 Nguồn: `workflow-service/internal/workflow/`, `workflow-service/internal/worker/`,
 `workflow-service/internal/grpc/servicer.go`.
 

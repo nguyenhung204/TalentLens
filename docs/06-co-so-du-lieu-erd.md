@@ -1,7 +1,15 @@
 # 06. Cơ sở dữ liệu và sơ đồ ERD
 
-Nguồn: 21 tệp SQL trong `docker/init-db/` (`00-temporal-db.sql` đến
-`20-answer-submission-relay-lease.sql`), chạy tuần tự theo tên tệp bởi entrypoint của PostgreSQL.
+> *Chương này trình bày thiết kế dữ liệu của hệ thống ở trạng thái hiện tại, đối chiếu
+> trực tiếp với các tệp migration trong `docker/init-db/`. Mục tiêu là vừa mô tả cấu
+> trúc, vừa lý giải các quyết định lược đồ có ảnh hưởng đến độ tin cậy, tính bất biến
+> của dữ liệu, và khả năng vận hành độc lập giữa các thành phần.*
+
+Nguồn: 26 tệp SQL trong `docker/init-db/` (`00-temporal-db.sql` đến
+`30-rename-system-mail-templates.sql`), chạy tuần tự theo tên tệp bởi entrypoint của
+PostgreSQL. Migration **không dùng công cụ ORM**, mỗi tệp là một bước cộng dồn, có
+`CREATE TABLE IF NOT EXISTS` hoặc `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` để đảm bảo
+idempotent.
 
 ## 6.1. Thông tin chung
 
@@ -15,7 +23,7 @@ Nguồn: 21 tệp SQL trong `docker/init-db/` (`00-temporal-db.sql` đến
 | Sinh khoá chính | `gen_random_uuid()` cho toàn bộ bảng dùng `UUID PRIMARY KEY` |
 | Kiểu thời gian | `TIMESTAMPTZ` toàn hệ thống, mặc định `NOW()` |
 | Lớp truy cập | SQL thuần qua `pg.Pool` (Node.js), `lib/pq` (Go), `psycopg2` (Python) — **không dùng ORM** |
-| Tổng số bảng | **42** (không tính schema riêng của Temporal) |
+| Tổng số bảng | **51** (không tính schema riêng của Temporal) |
 
 Bảng `rate_limit_config` được tạo ở `01-schema.sql` và **vẫn được giữ lại**:
 `03-hr-campaign-schema.sql` có chú thích rõ giữ bảng này (RateLimitService còn nạp
@@ -44,6 +52,9 @@ không còn tạo bảng này. Refresh token chỉ nằm ở Redis.
 | **Rich media** (2) | `interview_sentence_chapters`, `interview_pip_media` |
 | **Hạ tầng sự kiện** (2) | `outbox_events`, `processed_events` |
 | **Cấu hình / vận hành** (2) | `platform_settings` (migration 16/18), `rate_limit_config` |
+| **Phân phối email** (3) | `email_deliveries`, `mail_outbox`, `email_webhook_events` (migration 26) |
+| **Giám sát mail worker** (1) | `mail_worker_heartbeats` (migration 27) |
+| **Soạn thảo email** (6) | `mail_designs`, `mail_design_versions`, `system_mail_templates`, `organization_mail_designs`, `custom_mail_templates`, `campaign_mail_configs` (migration 28, 30) |
 | **Audit** (1) | `audit_logs` |
 
 ## 6.3. Sơ đồ ERD — Toàn cảnh (quan hệ chính)
@@ -89,6 +100,22 @@ erDiagram
     cv_import_batches ||--o{ cv_import_items : "gồm"
 
     invites |o--o| interview_sessions : "sinh session"
+    invites |o--o{ email_deliveries : "gửi thư mời"
+
+    organizations ||--o{ email_deliveries : "sở hữu"
+    organizations ||--o{ organization_mail_designs : "sở hữu"
+    organizations ||--o{ custom_mail_templates : "sở hữu"
+
+    mail_designs ||--o{ mail_design_versions : "gồm"
+    mail_design_versions |o--o{ system_mail_templates : "dùng làm nguồn"
+    mail_design_versions |o--o{ organization_mail_designs : "dùng làm nguồn"
+    mail_design_versions |o--o{ custom_mail_templates : "dùng làm nguồn"
+    mail_design_versions |o--o{ campaign_mail_configs : "dùng làm nguồn"
+
+    campaigns ||--o{ campaign_mail_configs : "cấu hình"
+
+    email_deliveries ||--o| mail_outbox : "đẩy ra hàng đợi"
+    email_deliveries ||--o{ email_webhook_events : "nhận trạng thái"
 
     interview_sessions ||--o{ interview_qa : "gồm"
     interview_sessions ||--o{ interview_answer_submissions : "relay câu trả lời"
@@ -802,7 +829,169 @@ câu trả lời: một lần nộp (theo `submission_id`) được `AnswerSubmi
 sang Temporal đúng-một-lần; cột `lease_token`/`lease_expires_at` cho phép nhiều instance
 Gateway giao mà không trùng. Chi tiết luồng ở [tài liệu 05, F-F4](./05-dac-ta-chuc-nang.md).
 
-## 6.11. Trình tự migration
+## 6.11. Miền Email (mail bounded context)
+
+Lược đồ email được thiết kế lại hoàn toàn ở migration 26–28, thay thế mô hình "template
+mutable" trước đó. Ba nguyên tắc xuyên suốt: **Postgres là nguồn sự thật**, **BullMQ chỉ
+vận chuyển**, **mọi nội dung gửi đi đều là bản chụp bất biến** (snapshot).
+
+```mermaid
+erDiagram
+    organizations ||--o{ email_deliveries : "sở hữu"
+    invites |o--o{ email_deliveries : "được gửi qua"
+    campaigns |o--o{ email_deliveries : "thuộc chiến dịch"
+    candidates |o--o{ email_deliveries : "nhận"
+    users |o--o{ email_deliveries : "tạo"
+    email_deliveries ||--o| mail_outbox : "có 1 hàng đợi"
+    email_deliveries ||--o{ email_webhook_events : "được cập nhật bởi"
+
+    mail_designs ||--o{ mail_design_versions : "gồm"
+    mail_design_versions ||--o{ system_mail_templates : "xuất bản dưới dạng"
+    mail_designs ||--o{ organization_mail_designs : "được tổ chức lưu"
+    mail_design_versions ||--o{ custom_mail_templates : "được HR dùng làm nguồn"
+    mail_design_versions ||--o{ campaign_mail_configs : "được gắn vào campaign"
+
+    organizations ||--o{ organization_mail_designs : "sở hữu"
+    organizations ||--o{ custom_mail_templates : "sở hữu"
+    campaigns ||--o{ campaign_mail_configs : "cấu hình"
+
+    email_deliveries {
+        UUID id PK
+        UUID organization_id FK "NOT NULL, CASCADE"
+        UUID invite_id FK "NULL, SET NULL"
+        UUID campaign_id FK "NULL, SET NULL"
+        UUID candidate_id FK "NULL, SET NULL"
+        UUID created_by FK "NULL, SET NULL"
+        VARCHAR255 recipient "NOT NULL"
+        VARCHAR255 sender "NOT NULL"
+        VARCHAR255 reply_to "NULL"
+        TEXT subject "NOT NULL"
+        TEXT body "NOT NULL"
+        TEXT html_body "NULL (migration 28)"
+        VARCHAR50 provider "NOT NULL, DEFAULT 'resend'"
+        VARCHAR255 provider_message_id "NULL"
+        VARCHAR255 idempotency_key "NOT NULL UNIQUE"
+        VARCHAR20 status "QUEUED|PROCESSING|SENT|DELIVERED|BOUNCED|COMPLAINED|RETRY_WAIT|FAILED"
+        INTEGER attempts "NOT NULL, DEFAULT 0"
+        TIMESTAMPTZ queued_at
+        TIMESTAMPTZ processing_at "NULL"
+        TIMESTAMPTZ sent_at "NULL"
+        TIMESTAMPTZ delivered_at "NULL"
+        TIMESTAMPTZ failed_at "NULL"
+        TEXT last_error "NULL"
+    }
+
+    mail_outbox {
+        UUID id PK
+        UUID delivery_id FK,UK "NOT NULL, CASCADE"
+        VARCHAR20 status "PENDING|ENQUEUED|PROCESSING|DONE|FAILED"
+        INTEGER attempts "NOT NULL, DEFAULT 0"
+        TIMESTAMPTZ available_at
+        TIMESTAMPTZ locked_at "NULL"
+        TEXT last_error "NULL"
+    }
+
+    email_webhook_events {
+        UUID id PK
+        VARCHAR50 provider "NOT NULL"
+        VARCHAR255 provider_event_id "NOT NULL"
+        VARCHAR100 event_type "NOT NULL"
+        VARCHAR255 provider_message_id "NULL"
+        JSONB payload "NOT NULL"
+        TIMESTAMPTZ received_at
+    }
+
+    mail_designs {
+        UUID id PK
+        VARCHAR255 name "NOT NULL"
+        VARCHAR10 language "CHECK IN (en, vi)"
+        UUID created_by FK "NULL, SET NULL"
+    }
+
+    mail_design_versions {
+        UUID id PK
+        UUID design_id FK "NOT NULL, CASCADE"
+        INTEGER version_number "CHECK > 0"
+        TEXT html "NOT NULL"
+        VARCHAR50 style "NOT NULL"
+        VARCHAR20 status "DRAFT|RELEASED"
+        UUID created_by FK
+        TIMESTAMPTZ released_at "NULL"
+    }
+
+    system_mail_templates {
+        UUID id PK
+        VARCHAR255 name "NOT NULL"
+        VARCHAR10 language "CHECK IN (en, vi)"
+        UUID design_version_id FK "NOT NULL"
+        JSONB content_snapshot "{subject, body, language}"
+        UUID created_by FK
+    }
+
+    organization_mail_designs {
+        UUID id PK
+        UUID organization_id FK "NOT NULL, CASCADE"
+        UUID design_version_id FK "NOT NULL"
+        VARCHAR255 name "NOT NULL"
+        UUID created_by FK
+    }
+
+    custom_mail_templates {
+        UUID id PK
+        UUID organization_id FK "NOT NULL, CASCADE"
+        VARCHAR255 name "NOT NULL"
+        UUID design_version_id FK "NULL"
+        TEXT design_html "NULL"
+        JSONB content_snapshot "{subject, body, language}"
+        UUID created_by FK
+    }
+
+    campaign_mail_configs {
+        UUID id PK
+        UUID campaign_id FK,UK "NOT NULL, CASCADE"
+        UUID design_version_id FK "NULL"
+        UUID organization_design_id FK "NULL"
+        UUID custom_template_id FK "NULL"
+        TEXT design_html_snapshot "NULL"
+        JSONB content_snapshot "{subject, body, language}"
+        UUID created_by FK
+    }
+
+    mail_worker_heartbeats {
+        TEXT worker_id PK
+        TIMESTAMPTZ last_seen_at
+        JSONB metadata
+    }
+```
+
+**Ràng buộc và index đáng chú ý**
+
+| Bảng | Ràng buộc / index | Lý do |
+|------|-------------------|-------|
+| `email_deliveries` | `idempotency_key UNIQUE` | Chống gửi trùng; khoá băm từ payload bất biến (không phải `invite_id`) nên sửa nội dung template vẫn gửi lại được |
+| `email_deliveries` | `UNIQUE (provider, provider_message_id)` WHERE NOT NULL | Ánh xạ webhook Resend về bản ghi |
+| `mail_outbox` | `delivery_id UNIQUE` + partial index `(status, available_at, created_at)` WHERE `status IN ('PENDING','FAILED')` | Relay `MailOutboxRelay` quét theo trạng thái chờ |
+| `email_webhook_events` | `UNIQUE (provider, provider_event_id)` | Chống webhook trùng lặp |
+| `mail_design_versions` | `(design_id, version_number)` UNIQUE | Mỗi design có chuỗi version tuyến tính |
+| `system_mail_templates` | `(name, language)` UNIQUE | Mỗi ngôn ngữ có đúng 1 bản đã phát hành |
+| `campaign_mail_configs` | `campaign_id UNIQUE` | Một campaign có tối đa 1 cấu hình mail |
+
+**Thiết kế snapshot** — `content_snapshot` ở `system_mail_templates`,
+`custom_mail_templates`, `campaign_mail_configs` đều là `JSONB` bất biến `{subject, body,
+language}`. Khi HR gắn mail vào campaign, `design_html_snapshot` cũng được sao chép.
+Nguyên tắc này bảo đảm: (a) email đã xếp hàng không bị thay đổi khi admin sửa design gốc;
+(b) replay kiểm chứng độc lập với trạng thái hiện tại; (c) audit có thể tái dựng chính
+xác nội dung đã gửi.
+
+**Máy trạng thái gửi** — `QUEUED → PROCESSING → SENT → DELIVERED`, với các nhánh lỗi
+`BOUNCED`, `COMPLAINED`, `RETRY_WAIT`, `FAILED`. Webhook Resend cập nhật `DELIVERED`,
+`BOUNCED`, `COMPLAINED`. `RETRY_WAIT` dùng khi provider trả 429/5xx.
+
+**Heartbeat worker** — `mail_worker_heartbeats` cho phép admin giám sát mail worker đang
+sống. Worker ghi `worker_id` (hostname + PID) với `last_seen_at` mỗi 30 giây; dashboard
+coi worker là "chết" nếu không thấy trong 90 giây.
+
+## 6.12. Trình tự migration
 
 | Tệp | Nội dung chính |
 |-----|----------------|
@@ -827,6 +1016,11 @@ Gateway giao mà không trùng. Chi tiết luồng ở [tài liệu 05, F-F4](./
 | `18-admin-runtime-settings.sql` | Seed thêm các tham số audio runtime vào `platform_settings` |
 | `19-answer-submission-outbox.sql` | `interview_answer_submissions` (relay câu trả lời bền vững) |
 | `20-answer-submission-relay-lease.sql` | Thêm cột lease + trạng thái `retry_wait`/`delivering` cho relay |
+| `26-mail-delivery.sql` | `email_deliveries`, `mail_outbox`, `email_webhook_events` — máy trạng thái gửi mail, outbox vận chuyển, nhật ký webhook |
+| `27-mail-worker-heartbeat.sql` | `mail_worker_heartbeats` — giám sát mail worker |
+| `28-mail-authoring.sql` | `mail_designs`, `mail_design_versions`, `system_mail_templates`, `organization_mail_designs`, `custom_mail_templates`, `campaign_mail_configs`; thêm `html_body` vào `email_deliveries`; seed 4 template hệ thống |
+| `29-development-demo-data.sql` | Dữ liệu demo cho môi trường phát triển |
+| `30-rename-system-mail-templates.sql` | Đổi tên template hệ thống sang tên tiếng Anh theo chủ đề, đồng nhất giữa các ngôn ngữ |
 
 **Đặc điểm migration** — Từ tệp `02` trở đi, mọi câu lệnh dùng `CREATE TABLE IF NOT EXISTS`,
 `ADD COLUMN IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, `DROP CONSTRAINT IF EXISTS` —
@@ -838,7 +1032,7 @@ rỗng**, môi trường đã có volume trước khi thêm migration mới sẽ
 (`_ensure_integrity_schema`, `_ensure_schema`). Ngoài hai worker này, không có công cụ
 migration runtime nào khác trong repository.
 
-## 6.12. Lưu trữ đối tượng trên MinIO
+## 6.13. Lưu trữ đối tượng trên MinIO
 
 Bucket duy nhất: **`interview-platform`**, chế độ `anonymous set none` (bắt buộc presigned URL).
 
@@ -856,7 +1050,7 @@ Bucket duy nhất: **`interview-platform`**, chế độ `anonymous set none` (b
 đều kiểm tra tiền tố này trước khi cắt lấy `objectKey` — ví dụ `MediaService.verifyChunk`
 trả `400` "Invalid minio path" nếu tiền tố không khớp.
 
-## 6.13. Lưu trữ trên Redis
+## 6.14. Lưu trữ trên Redis
 
 | Mục đích | Cơ chế | Nơi cài đặt |
 |----------|--------|-------------|

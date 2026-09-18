@@ -1,10 +1,11 @@
 # 05. Đặc tả dự án theo chức năng
 
-Mỗi chức năng được đặc tả theo cấu trúc: **Mục đích → Actor → Tiền điều kiện →
-Luồng chính → Luồng ngoại lệ → Hậu điều kiện → Quy tắc nghiệp vụ → Nơi cài đặt**.
-
-Mọi quy tắc nghiệp vụ dưới đây được trích từ mã nguồn thực tế; giá trị số là giá trị
-mặc định trong mã nguồn.
+> *Chương này chuyển các use case ở Chương 04 thành đặc tả chức năng có thể kiểm chứng,
+> với cấu trúc cố định: **Mục đích → Actor → Tiền điều kiện → Luồng chính → Luồng
+> ngoại lệ → Hậu điều kiện → Quy tắc nghiệp vụ → Nơi cài đặt**. Mọi quy tắc nghiệp vụ
+> dưới đây được trích từ mã nguồn thực tế; giá trị số là giá trị mặc định trong mã
+> nguồn. Phần M (Email giao dịch) và phần N (Dashboard realtime) là hai phân hệ mới
+> được thêm vào trong đợt mở rộng hiện tại.*
 
 ## Bản đồ nhóm chức năng
 
@@ -18,6 +19,8 @@ mặc định trong mã nguồn.
 | F | Buổi phỏng vấn | 8 |
 | G | Chấm điểm và báo cáo | 7 |
 | H | Quản trị và vận hành | 5 |
+| M | Email giao dịch | 5 |
+| N | Dashboard HR realtime | 1 |
 
 ---
 
@@ -582,7 +585,11 @@ nếu chưa phát hành thì không có hàng nào được chèn và service tr
    "Published campaign candidate not found or access denied".
 6. Cập nhật `campaign_candidates.status = 'PENDING'`.
 7. Dựng `invite_url = /i/{token}`.
-8. Gọi `sendInviteEmailStub` — **hiện chỉ ghi log**, chưa tích hợp SES/SMTP.
+8. Email mời được gửi qua module `mail` (xem mục F-M1): tạo bản ghi `email_deliveries`
+   với `idempotency_key` băm từ payload, ghi vào `mail_outbox`, rồi `MailOutboxRelay`
+   đẩy sang BullMQ để `MailDeliveryWorker` gọi Resend. *Ghi chú di sản:* hàm
+   `sendInviteEmailStub` (`invites/email-invite.stub.ts`) vẫn tồn tại trong mã nguồn
+   nhưng không còn được gọi — chỉ giữ lại như một tham chiếu lịch sử.
 9. Trả về bản ghi invite kèm `invite_url`.
 
 **Quy tắc nghiệp vụ then chốt** — `invites.questions_snapshot` (JSONB, mặc định `[]`,
@@ -1519,3 +1526,229 @@ migration `16-admin-settings.sql` và `18-admin-runtime-settings.sql`.
 - Các giá trị hạ tầng (topology, credential, đường dẫn model, chọn GPU) vẫn ở biến môi
   trường, không nằm trong `platform_settings`.
 - Trang quản trị: `frontend/app/(authenticated)/admin/settings`.
+
+---
+
+## Nhóm M — Email giao dịch
+
+Phân hệ email được tách thành một bounded context riêng trong `api-gateway/src/mail/`,
+với năm thành phần chính: `MailService` (trạng thái và quy tắc gửi), `MailAuthoringService`
+(kho design + custom template + gắn campaign), `MailAiService` (gọi AI Service),
+`MailDeliveryWorker` (BullMQ handler gửi qua Resend) và `MailOutboxRelay` (chuyển
+`mail_outbox` sang BullMQ). Migration `28-mail-authoring.sql` định nghĩa lại toàn bộ
+mô hình "template" theo hướng **snapshot bất biến**: khi HR gắn mail vào campaign,
+hệ thống sao chép nội dung vào `campaign_mails.content_snapshot` và
+`design_html_snapshot`; việc sửa template sau đó không bao giờ ảnh hưởng email đã
+cấu hình.
+
+### F-M1. Gửi email mời phỏng vấn
+
+| Hạng mục | Nội dung |
+|----------|----------|
+| **Mục đích** | Gửi email mời có link `/i/:token` tới ứng viên |
+| **Actor** | Recruiter |
+| **Tiền điều kiện** | Invite còn hiệu lực, thuộc campaign của tổ chức mà actor là thành viên |
+| **Nơi cài đặt** | `mail.service.ts` (`sendInvitationEmail`), `mail-delivery.worker.ts` (`MailDeliveryWorker.handle`), `mail-outbox.relay.ts` (`MailOutboxRelay.poll`) |
+
+**Luồng chính**
+
+1. `MailService.sendInvitationEmail` mở transaction, `SELECT ... FOR SHARE` invite
+   và các bảng liên quan qua `MailRepository.findInviteDetails`.
+2. Nếu campaign đã gắn `campaign_mails`, lấy `content_snapshot` và
+   `design_html_snapshot`; nếu không, dùng `subject` / `body` do client truyền lên.
+3. Render các biến `{{candidate_name}}`, `{{organization_name}}`, `{{campaign_title}}`,
+   `{{interview_url}}`, `{{expires_at}}`, `{{recruiter_name}}` vào cả subject, body,
+   và (nếu có) `html_body`.
+4. Tính `idempotency_key` bằng SHA-256 trên `(invite_id, subject, body, html_body)`.
+   Khoá này cho phép retry an toàn nhưng vẫn tạo bản ghi mới khi HR sửa nội dung.
+5. `INSERT ... ON CONFLICT (idempotency_key) DO UPDATE` vào `email_deliveries` với
+   trạng thái `QUEUED`; đồng thời `INSERT` vào `mail_outbox` (status `PENDING`) —
+   cả hai trong cùng transaction.
+6. `MailOutboxRelay` (chu kỳ 1 giây) quét `mail_outbox` với `FOR UPDATE SKIP LOCKED`,
+   đánh dấu `ENQUEUED`, sau đó `producer.enqueue('mail.delivery', {deliveryId})`.
+7. `MailDeliveryWorker.handle` (chỉ chạy khi `MAIL_WORKER_PROCESS=true`) `UPDATE
+   email_deliveries SET status='PROCESSING'` (claim), sau đó gọi `POST
+   https://api.resend.com/emails` với header `Idempotency-Key: <idempotency_key>`.
+8. Thành công → `status='SENT'`, lưu `provider_message_id`, cập nhật `mail_outbox`
+   thành `DONE`. Thất bại có thể retry (HTTP 429 / 5xx) → `status='RETRY_WAIT'`,
+   `available_at = NOW() + LEAST(300, 2^(attempts+1) * 5) seconds`. Thất bại không
+   retry → `status='FAILED'`, outbox `DONE`.
+
+**Luồng ngoại lệ**
+
+| Tình huống | Xử lý |
+|-----------|-------|
+| Invite không tồn tại hoặc không thuộc quyền | `NotFoundException('Invite not found or access denied')` |
+| Resend trả 4xx (không retry) | Delivery `FAILED`, outbox `DONE`, lưu `last_error` |
+| Resend trả 429/5xx | Delivery `RETRY_WAIT` với exponential backoff (tối đa 300s), outbox `FAILED` để relay lượt sau nhặt lại |
+| Lỗi mạng / timeout | Tương tự retry: throw `RecordedProviderFailure`, BullMQ retry theo `defaultJobOptions` |
+
+**Quy tắc nghiệp vụ**
+
+- Bảng `email_deliveries` là **nguồn sự thật duy nhất** cho trạng thái gửi; BullMQ
+  chỉ vận chuyển. Mất job trong Redis không làm mất mail.
+- Idempotency có **hai lớp**: (i) khoá unique `idempotency_key` ở Postgres và
+  (ii) header `Idempotency-Key` ở Resend. Hash trên payload bất biến cho phép
+  gửi lại nội dung đã sửa mà vẫn chống double-click.
+- `MAIL_RATE_LIMIT_MAX` (mặc định 2) và `MAIL_RATE_LIMIT_DURATION_MS` (mặc định
+  1000) giới hạn tần suất qua BullMQ `limiter`, phòng trường hợp Resend rate-limit.
+
+### F-M2. Nhận webhook từ Resend
+
+| Hạng mục | Nội dung |
+|----------|----------|
+| **Nơi cài đặt** | `mail.controller.ts` (`POST /mail/webhooks/resend`, `@Public`); `mail.service.ts` (`receiveResendWebhook`) |
+
+**Quy tắc**
+
+- Xác thực chữ ký HMAC theo header `svix-id`, `svix-timestamp`, `svix-signature`
+  với `RESEND_WEBHOOK_SECRET` (`timingSafeEqual`).
+- Mọi sự kiện được ghi vào `email_webhook_events` với `ON CONFLICT (provider,
+  provider_event_id) DO NOTHING` để idempotent; sự kiện trùng không cập nhật lại
+  delivery.
+- Mapping sự kiện → trạng thái: `email.delivered` → `DELIVERED`, `email.bounced` →
+  `BOUNCED`, `email.complained` → `COMPLAINED`.
+
+### F-M3. Soạn và phát hành mail design (Admin)
+
+| Hạng mục | Nội dung |
+|----------|----------|
+| **Actor** | Admin |
+| **Nơi cài đặt** | `mail-authoring.service.ts` (`createDesignDraft`, `createNextDraft`, `updateDesignDraft`, `releaseDesign`) |
+
+Mô hình hai tầng:
+
+- `mail_designs` (id, name, language) — danh mục.
+- `mail_design_versions` (design_id, version_number, html, style, status
+  `DRAFT|RELEASED`, released_at) — phiên bản bất biến.
+
+Admin tạo draft mới (`POST /mail/admin/designs`), tạo version kế tiếp (`POST
+/mail/admin/designs/:id/versions`), sửa bản draft (`PATCH
+/mail/admin/design-versions/:id`), và release (`POST
+/mail/admin/design-versions/:id/release`). Chỉ version có `status='RELEASED'` mới
+xuất hiện trong `listReleasedDesigns` và `listSystemTemplates` — tức là mới được
+phía HR nhìn thấy.
+
+Khi release thành công, hệ thống `INSERT` vào `system_mail_templates` (unique
+`(name, language)`) để đóng băng `content_snapshot` tương ứng với design version.
+
+### F-M4. Mẫu email riêng của tổ chức (Custom templates)
+
+| Hạng mục | Nội dung |
+|----------|----------|
+| **Actor** | Recruiter (thành viên tổ chức) |
+| **Nơi cài đặt** | `mail-authoring.service.ts` (`createCustomTemplate`, `updateCustomTemplate`, `listLibrary`) |
+
+Custom template lưu tại `mail_custom_templates` với `organization_id` scope. Mỗi
+template gồm:
+
+- `design_html_snapshot`: bản sao HTML đã qua `sanitizeMailDesignHtml`.
+- `content_snapshot`: `{subject, body, language}`.
+- Tham chiếu nguồn (`source_design_version_id` hoặc `source_organization_design_id`)
+  chỉ mang tính truy vết, **không** được dùng khi render.
+
+HR liệt kê thư viện qua `GET /mail/library` — trả về đồng thời `system_templates`
+(released) và `custom_templates` (của tổ chức).
+
+### F-M5. AI hỗ trợ soạn email
+
+| Hạng mục | Nội dung |
+|----------|----------|
+| **Actor** | Recruiter |
+| **Nơi cài đặt** | `mail-ai.service.ts` (orchestration, timeout 12s); `ai-service/src/mail_ai/capabilities.py` (`MailAICapabilities`) |
+
+Hai endpoint:
+
+- `POST /mail/ai/content-v2` — sinh hoặc biên tập nội dung. Tham số `action` ∈
+  `generate | rewrite | shorten | expand | professional | friendly | improve_cta |
+  custom`, `language` ∈ `en | vi`. Khi `campaign_id` được cung cấp, server tự build
+  `campaign_context = JSON.stringify({campaign_title, organization_name})` — client
+  không được tự ý chèn context.
+- `POST /mail/ai/design` — sinh HTML design mới cho tổ chức, lưu thẳng vào
+  `organization_mail_designs` với `source='AI_GENERATED'`.
+
+Quy tắc quan trọng trong `MailAICapabilities.generate_content`: với các action
+**biên tập** (không phải `generate`), nếu subject AI sinh ra **mất biến bắt buộc**
+(`{{candidate_name}}` v.v.), hệ thống bỏ subject AI và giữ nguyên subject gốc. Đây
+là rào chắn tránh AI vô tình làm hỏng biến template.
+
+Mọi response AI đều qua `validateMailText` (giới hạn 998 ký tự subject, 100_000 body)
+và `sanitizeMailDesignHtml` (loại bỏ `<script>`, inline event handler) trước khi
+được chấp nhận.
+
+### F-M6. Gắn email vào chiến dịch
+
+| Hạng mục | Nội dung |
+|----------|----------|
+| **Nơi cài đặt** | `mail-authoring.service.ts` (`attachCampaignMail`); bảng `campaign_mails` |
+
+HR chọn một trong bốn nguồn design: `design_version_id` (system), `organization_design_id`,
+`custom_template_id`, hoặc `design_html` trực tiếp. Service resolve theo thứ tự
+ưu tiên và sao chép snapshot vào `campaign_mails`. Khoá chính là `campaign_id`,
+nghĩa là một chiến dịch chỉ có tối đa một email cấu hình tại một thời điểm; gọi
+lại endpoint sẽ ghi đè (upsert).
+
+Tuỳ chọn `save_as_custom_template=true` đồng thời tạo bản sao trong
+`mail_custom_templates` để tái sử dụng cho chiến dịch khác.
+
+### F-M7. Giám sát và điều khiển hàng đợi (Admin)
+
+| Hạng mục | Nội dung |
+|----------|----------|
+| **Actor** | Admin |
+| **Nơi cài đặt** | `mail.service.ts` (`monitor`, `adminQueueAction`); `bullmq-producer.service.ts` (`getCounts`, `retryFailed`) |
+
+- `GET /mail/monitor` trả về `queue.getJobCounts('waiting','active','delayed','failed')`
+  cùng trạng thái heartbeat của `mail-worker` (đọc `mail_worker_heartbeats`).
+- `POST /mail/monitor/pause` / `POST /mail/monitor/resume` gọi `queue.pause()` /
+  `queue.resume()`.
+- `POST /mail/monitor/retry-failed` gọi `queue.retryJobs({state:'failed'})`.
+
+---
+
+## Nhóm N — Dashboard HR realtime
+
+### F-N1. Kênh realtime cho bề mặt HR
+
+| Hạng mục | Nội dung |
+|----------|----------|
+| **Mục đích** | Đẩy tiến độ xử lý nền (CV, JD match, mail) tới dashboard HR mà không cần polling |
+| **Actor** | Recruiter, Admin |
+| **Nơi cài đặt** | `realtime/hr-events.gateway.ts` (`HrEventsGateway`, namespace `/events`) |
+
+**Mô hình xác thực**
+
+- Token đọc từ cookie `access_token` (httpOnly) hoặc `Authorization: Bearer`, hoặc
+  `auth.token` ở handshake. `JwtService.verify` xác thực chữ ký RS256.
+- Chỉ `roles` chứa `admin` hoặc `recruiter` mới được chấp nhận; candidate bị
+  `reject('Not authorized for HR events')` ngay khi handshake để giữ phòng sạch.
+- Sau xác thực, socket tự join `user:{sub}`.
+
+**Phòng và phân quyền**
+
+- `subscribe.campaign {campaignId}` — yêu cầu `canAccessCampaign`: tồn tại bản ghi
+  `campaigns × organization_members` với `om.user_id = :userId`.
+- `subscribe.candidate {candidateId}` — yêu cầu `canAccessCandidate`: tồn tại
+  `campaign_candidates × campaigns × organization_members`.
+- `unsubscribe.campaign` / `unsubscribe.candidate` rời phòng.
+
+**Sự kiện phát ra**
+
+| Sự kiện | Nguồn | Phòng đích |
+|---------|-------|------------|
+| `cv.analysis.progress` | `CvAnalysisService` / `CvService` | `user:{userId}`, cộng thêm `campaign:{id}` và `candidate:{id}` nếu có |
+| `campaign.updated` | `CampaignsService` | `campaign:{id}` |
+| `candidate.updated` | `CampaignsService` / `CandidatesService` | `campaign:{id}`, `candidate:{id}` |
+| `invite.created` | `InvitesService` | `campaign:{id}`, `candidate:{id}` |
+
+Gateway chỉ là **transport-only**: các service nghiệp vụ gọi trực tiếp các method
+`emit*`, không qua `EventEmitter2` (ứng dụng không đăng ký `EventEmitterModule`).
+
+**Tương quan với namespace `/interview`**
+
+Namespace `/interview` (RealtimeGateway) phục vụ luồng phỏng vấn thoại cho
+**candidate** và **đồng thời** cho HR khi xem live. `/events` được thêm vào để
+tách bạch hai mối quan tâm: tiến độ xử lý nền của HR không lẫn với tín hiệu
+thời gian thực của buổi phỏng vấn, và candidate không bao giờ nhận được sự kiện
+nội bộ như `cv.analysis.progress`.
+

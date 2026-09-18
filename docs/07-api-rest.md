@@ -157,8 +157,27 @@ cookie khỏi request.
 | 89 | PATCH | `/settings/:key` | `admin` | 200 |
 | 90 | POST | `/settings/bulk` | `admin` | 204 |
 | 91 | GET | `/internal/settings` | `@Public` (nội bộ, không thuộc CORS công khai) | 200 |
+| 92 | GET | `/mail` | `recruiter` | 200 |
+| 93 | GET | `/mail/library` | `recruiter` | 200 |
+| 94 | GET | `/mail/custom-templates` | `recruiter` | 200 |
+| 95 | POST | `/mail/custom-templates` | `recruiter` | 201 |
+| 96 | PATCH | `/mail/custom-templates/:id` | `recruiter` | 200 |
+| 97 | GET | `/mail/admin/designs` | `admin` | 200 |
+| 98 | POST | `/mail/admin/designs` | `admin` | 201 |
+| 99 | POST | `/mail/admin/designs/:id/versions` | `admin` | 201 |
+| 100 | PATCH | `/mail/admin/design-versions/:id` | `admin` | 200 |
+| 101 | POST | `/mail/admin/design-versions/:id/release` | `admin` | 201 |
+| 102 | GET | `/mail/campaigns/:campaignId/mail` | `recruiter` | 200/204 |
+| 103 | POST | `/mail/campaigns/:campaignId/mail` | `recruiter` | 201 |
+| 104 | POST | `/mail/ai/content-v2` | `recruiter` | 201 |
+| 105 | POST | `/mail/ai/design` | `recruiter` | 201 |
+| 106 | GET | `/mail/monitor` | `admin` | 200 |
+| 107 | POST | `/mail/monitor/:action` | `admin` | 201 |
+| 108 | GET | `/mail/:id` | `recruiter` | 200 |
+| 109 | POST | `/mail/:id/resend` | `recruiter` | 201 |
+| 110 | POST | `/mail/webhooks/resend` | `@Public` (HMAC) | 200 |
 
-**Tổng: 91 endpoint REST.**
+**Tổng: 110 endpoint REST.**
 
 ## 7.3. Nhóm Xác thực (`/auth`)
 
@@ -675,7 +694,87 @@ nghiệp vụ ở [tài liệu 05, F-H5](./05-dac-ta-chuc-nang.md) và [tài li�
 | `POST /settings/bulk` | `admin` | Lưu nhiều setting trong một transaction; `204 No Content` |
 | `GET /internal/settings` | `@Public` | Trả map phẳng `key → value`; dùng cho AI Service (`ConfigLoader`) làm mới mỗi 60s; **không** nằm trong danh sách CORS công khai (chỉ gọi trong mạng Docker nội bộ) |
 
-## 7.19. Ghi chú về giới hạn tần suất
+## 7.19. Nhóm Email (`/mail`)
+
+Module `mail` (migration 26–28) cung cấp đầy đủ chức năng soạn, gửi, và giám sát email
+thông qua provider Resend. Toàn bộ controller được bảo vệ bởi `RolesGuard` với mặc định
+`@Roles(Role.Recruiter)`; các endpoint admin ghi đè bằng `@Roles(Role.Admin)`.
+
+### Luồng dữ liệu chính
+
+```mermaid
+sequenceDiagram
+    participant HR as HR (Recruiter)
+    participant GW as API Gateway
+    participant DB as PostgreSQL
+    participant MQ as BullMQ (mail)
+    participant W as Mail Worker
+    participant RS as Resend
+
+    HR->>GW: POST /mail/campaigns/:id/mail
+    GW->>DB: INSERT campaign_mail_configs (snapshot)
+    GW-->>HR: 201
+
+    HR->>GW: POST /invites → claim → send
+    GW->>DB: INSERT email_deliveries (QUEUED) + mail_outbox (PENDING)
+    GW-->>HR: 201 (delivery_id)
+
+    loop Mỗi 2 giây
+        W->>DB: SELECT mail_outbox WHERE status='PENDING'
+        W->>MQ: enqueue job
+    end
+
+    MQ->>W: job { delivery_id }
+    W->>DB: UPDATE email_deliveries SET status='PROCESSING'
+    W->>RS: POST /emails
+    RS-->>W: 200 + provider_message_id
+    W->>DB: UPDATE email_deliveries SET status='SENT', provider_message_id
+
+    RS->>GW: POST /mail/webhooks/resend (HMAC)
+    GW->>DB: INSERT email_webhook_events + UPDATE email_deliveries.status
+```
+
+### Endpoint cho Recruiter
+
+| Endpoint | Body / Query | Ghi chú |
+|----------|--------------|---------|
+| `GET /mail` | query: `status`, `page`, `limit` | Danh sách email đã gửi của tổ chức |
+| `GET /mail/library` | — | Kho thiết kế: `system_templates` + `organization_designs` + `custom_templates` |
+| `GET /mail/custom-templates` | — | Mẫu riêng của tổ chức |
+| `POST /mail/custom-templates` | `CreateCustomMailTemplateDto` | Tạo mẫu mới từ design hoặc HTML tự soạn |
+| `PATCH /mail/custom-templates/:id` | `UpdateCustomMailTemplateDto` | Cập nhật tên, nội dung, design |
+| `GET /mail/campaigns/:campaignId/mail` | — | Lấy cấu hình mail của campaign; `204` nếu chưa gắn |
+| `POST /mail/campaigns/:campaignId/mail` | `AttachCampaignMailDto` | Gắn design/template vào campaign, đóng băng snapshot |
+| `POST /mail/ai/content-v2` | `GenerateMailContentDto` | Sinh/cải tiến nội dung bằng AI (8 action) |
+| `POST /mail/ai/design` | `GenerateMailDesignDto` | Sinh HTML email bằng AI từ prompt |
+| `GET /mail/:id` | — | Chi tiết một bản ghi gửi |
+| `POST /mail/:id/resend` | — | Gửi lại email đã thất bại (tạo delivery mới, cùng idempotency key mới) |
+
+### Endpoint cho Admin
+
+| Endpoint | Ghi chú |
+|----------|---------|
+| `GET /mail/admin/designs` | Liệt kê design hệ thống |
+| `POST /mail/admin/designs` | Tạo design mới (DRAFT) |
+| `POST /mail/admin/designs/:id/versions` | Tạo version tiếp theo (DRAFT) |
+| `PATCH /mail/admin/design-versions/:id` | Sửa HTML của version DRAFT |
+| `POST /mail/admin/design-versions/:id/release` | Phát hành version (DRAFT → RELEASED) |
+| `GET /mail/monitor` | Thống kê hàng đợi, số lượng theo trạng thái, worker heartbeat |
+| `POST /mail/monitor/:action` | `pause` / `resume` / `retry-failed` |
+
+### Webhook Resend
+
+`POST /mail/webhooks/resend` là endpoint `@Public` duy nhất trong nhóm, nhưng được bảo vệ
+bằng HMAC-SHA256 qua header `svix-signature`. Gateway dùng `rawBody` để xác thực trước
+khi parse JSON. Mỗi sự kiện được ghi vào `email_webhook_events` và cập nhật trạng thái
+`email_deliveries` tương ứng.
+
+**Idempotency** — Khoá `idempotency_key` được băm từ `(recipient, subject, body, html,
+invite_id)` bất biến. Nếu HR bấm gửi hai lần liên tiếp với cùng nội dung, lần thứ hai
+trùng khoá và bị từ chối (409). Nếu HR sửa nội dung rồi gửi lại, khoá mới được tạo và
+email được chấp nhận.
+
+## 7.20. Ghi chú về giới hạn tần suất
 
 Module `api-gateway/src/rate-limit/` chứa `RateLimitGuard` và `RateLimitService`
 (thuật toán cửa sổ trượt trên Redis, có bộ property-based test tại
@@ -694,3 +793,4 @@ Cơ chế chống lạm dụng đang hoạt động thực tế là kiểm tra t
 | `RealtimeGateway.handleSessionNoAnswer` | Bỏ qua tín hiệu trùng cùng `questionIndex` |
 | `ReportService` | `pLimit(2)` — tối đa 2 job PDF đồng thời, chờ tối đa 120 giây |
 | `AudioFlowController` | Backpressure `READY`/`WAIT` cho luồng audio |
+| `MailDeliveryWorker` | BullMQ rate limiter — `MAIL_RATE_LIMIT_MAX` (mặc định 2 email/giây) cho queue `mail` |

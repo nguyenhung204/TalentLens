@@ -1,5 +1,11 @@
 # 14. Bảo mật và phân quyền
 
+> *Chương này trình bày kiến trúc bảo mật nhiều lớp của TalentLens, từ ranh giới mạng
+> (CORS) đến tầng ứng dụng (JWT, RBAC, kiểm tra sở hữu), tầng dữ liệu (SQL tham số hoá,
+> lọc đầu ra), và các cơ chế chuyên biệt cho tính năng mới (webhook HMAC, vệ sinh HTML
+> email, xác thực namespace `/events`). Nguyên tắc xuyên suốt: mọi request đều bị coi là
+> không đáng tin cho đến khi chứng minh được điều ngược lại.*
+
 ## 14.1. Tổng quan các lớp bảo vệ
 
 ```mermaid
@@ -107,6 +113,25 @@ Thất bại ở mọi bước → emit `error` và `disconnect(true)`.
 log của proxy hoặc lịch sử. Đường này tồn tại cho tương thích client, nhưng trình duyệt
 hiện dùng đường số 1.
 
+### Xác thực WebSocket — namespace `/events`
+
+Bên cạnh namespace `/interview` dành cho phiên phỏng vấn, hệ thống còn vận hành gateway
+`hr-events.gateway.ts` tại namespace `/events`, phục vụ kênh realtime cho dashboard HR
+(tiến độ phân tích CV, đối sánh JD, trạng thái gửi mail). Cơ chế xác thực giống
+`/interview` nhưng **không chấp nhận token qua query string** — chỉ lấy từ:
+
+1. Cookie `access_token` trong header `Cookie` của handshake
+2. `handshake.auth.token`
+3. Header `Authorization` với lược đồ `Bearer`
+
+Sau khi xác thực JWT, gateway kiểm tra thêm quyền truy cập tổ chức: sự kiện
+`subscribe:campaign` yêu cầu `campaignId`, và gateway truy vấn `organization_members`
+để xác nhận user thuộc tổ chức sở hữu campaign. Nếu không, trả về
+`{subscribed: false, error: 'Forbidden'}`. Đây là minh chứng cho nguyên tắc *mỗi
+kênh realtime phải tự kiểm tra phân quyền, không dựa vào kênh khác*.
+
+Thất bại ở mọi bước → emit `hr:error` và `disconnect(true)`.
+
 ## 14.3. Phân quyền theo vai trò (RBAC)
 
 ### Ba vai trò hệ thống
@@ -156,6 +181,13 @@ tổ chức này hiện có cùng quyền truy cập dữ liệu.
 | `/question-bank/**` (toàn bộ) | `@UseGuards(RolesGuard)` + `@Roles(Admin)` cấp class | `admin` |
 | `/invites` (POST), `/invites/:token/revoke` | `@UseGuards(RolesGuard)` + `@Roles(Recruiter)` | `recruiter` |
 | `/invites/:token/claim` | Chỉ JWT + kiểm tra email khớp | Bất kỳ vai trò |
+| `/mail` (GET), `/mail/:id` (GET), `/mail/:id/resend` (POST) | `@Roles(Recruiter)` cấp class | `recruiter` |
+| `/mail/webhooks/resend` (POST) | `@Public()` + HMAC-SHA256 với `RESEND_WEBHOOK_SECRET` | Resend (ký số) |
+| `/mail/library`, `/mail/custom-templates` (GET, POST), `/mail/custom-templates/:id` (PATCH) | `@Roles(Recruiter)` | `recruiter` |
+| `/mail/campaigns/:campaignId/mail` (GET, POST) | `@Roles(Recruiter)` + kiểm tra org membership | `recruiter` |
+| `/mail/ai/content-v2`, `/mail/ai/design` (POST) | `@Roles(Recruiter)` + kiểm tra org membership | `recruiter` |
+| `/mail/admin/designs`, `/mail/admin/designs/:id/versions`, `/mail/admin/design-versions/:id`, `/mail/admin/design-versions/:id/release` | `@Roles(Admin)` | `admin` |
+| `/mail/monitor`, `/mail/monitor/:action` | `@Roles(Admin)` | `admin` |
 | `/analytics` | `@Roles(Admin)` | `admin` |
 | `/reports/export/:sessionId/pdf`, `/reports/:sessionId/audit` | `@Roles(Recruiter, Admin)` | `recruiter`, `admin` |
 | `/settings`, `/settings/:key`, `/settings/bulk` | `@UseGuards(RolesGuard)` + `@Roles(Admin)` | `admin` |
@@ -498,6 +530,44 @@ Xoá `organizations` sẽ `CASCADE` xoá `organization_members`, `candidates`, `
 bị xoá), `cv_analysis_results`, `cv_structured_data`, `cv_jd_match_results` (do AI Service
 sở hữu). Hệ quả: xoá `cv_documents` **không** xoá kết quả phân tích tương ứng.
 
+### Vệ sinh HTML cho email
+
+Mọi HTML đưa vào `mail_designs`, `mail_design_versions`, `organization_mail_designs`,
+hoặc `custom_mail_templates` đều phải đi qua `sanitizeMailDesignHtml`
+(`api-gateway/src/mail/html-sanitizer.ts`). Hàm này thực thi một mô hình *allow-by-denial*
+với bốn lớp:
+
+1. **Loại bỏ phần tử nguy hiểm** — `<script>`, `<iframe>`, `<object>`, `<embed>`,
+   `<base>`, `<form>`, `<meta>`, `<link>` bị xoá cả thẻ mở lẫn thẻ đóng.
+2. **Loại bỏ thuộc tính sự kiện** — mọi `on*` (onclick, onload, onerror, ...) bị xoá.
+3. **Chặn URL nguy hiểm** — `href`, `src`, `action` chứa `javascript:` hoặc `data:` bị xoá.
+4. **Cấm tài nguyên ngoài** — bất kỳ `@import`, `href`, `src`, `url()` nào tham chiếu
+   `http:`, `https:` hoặc `//` đều khiến toàn bộ HTML bị từ chối.
+
+Ngoài ra, hàm còn lọc biến template: chỉ bảy biến trong `KNOWN_TEMPLATE_VARS`
+(`{{content_body}}`, `{{interview_url}}`, `{{candidate_name}}`, `{{campaign_title}}`,
+`{{organization_name}}`, `{{recruiter_name}}`, `{{expires_at}}`) được giữ lại; mọi
+`{{...}}` khác bị thay bằng chuỗi rỗng. Bắt buộc `{{content_body}}` phải tồn tại sau
+khi vệ sinh — nếu không, toàn bộ HTML bị từ chối với lỗi 400.
+
+### Xác thực webhook Resend
+
+Endpoint `POST /mail/webhooks/resend` là endpoint công khai duy nhất của module mail,
+nhưng không mở hoàn toàn: mọi request phải đi qua `verifyWebhookSignature`. Cơ chế:
+
+1. Đọc ba header `svix-id`, `svix-timestamp`, `svix-signature`. Thiếu bất kỳ cái nào
+   → `BadRequestException`.
+2. Lấy `RESEND_WEBHOOK_SECRET` (bỏ tiền tố `whsec_` nếu có, giải mã base64).
+3. Tính `HMAC-SHA256(secret, "{id}.{timestamp}.{rawBody}")`, mã hoá base64.
+4. So sánh bằng `timingSafeEqual` với mọi chữ ký trong `svix-signature` (Resend có
+   thể gửi nhiều chữ ký phân tách bằng khoảng trắng, mỗi chữ ký có tiền tố `v1,`).
+
+Chỉ khi ít nhất một chữ ký khớp, payload mới được parse. Sự kiện hợp lệ được ghi vào
+`email_webhook_events` với `ON CONFLICT (provider, provider_event_id) DO NOTHING` —
+chống xử lý lặp. Trạng thái cập nhật vào `email_deliveries` tuân theo quy tắc *không
+để sự kiện ít cuối cùng hơn ghi đè trạng thái đã cuối cùng* (`email.sent` đến sau
+`email.delivered` sẽ bị bỏ qua).
+
 ## 14.8. Kiểm toán (audit trail)
 
 | Bảng | Nội dung ghi nhận |
@@ -509,8 +579,12 @@ sở hữu). Hệ quả: xoá `cv_documents` **không** xoá kết quả phân t
 | `processed_events` | Mọi `event_id` đã xử lý ở Gateway |
 | `evaluation_runs` | Lần chạy chấm điểm (bảng tồn tại nhưng chưa được ghi trong mã hiện tại) |
 
-Không tìm thấy đoạn mã nào ghi vào `audit_logs` trong phần mã nguồn đã đọc — bảng và index
-đã sẵn sàng nhưng chưa có nơi sử dụng.
+Không tìm thấy đoạn mã nào ghi vào `audit_logs` trong phần mã nguồn đã đọc **ngoại trừ
+module mail**: `MailService.adminQueueAction` ghi một bản ghi vào `audit_logs` với
+`actor_user_id`, `action = 'mail.queue.{action}'`, `entity_type = 'mail_queue'`, và
+`payload` chứa action đã thực hiện (`pause` / `resume` / `retry-failed`). Như vậy,
+bảng `audit_logs` đã có người dùng đầu tiên, nhưng phạm vi còn hẹp (chỉ hành động
+quản trị hàng đợi mail).
 
 ## 14.9. Quan sát (observability)
 
@@ -566,16 +640,18 @@ Kiểm thử xâm nhập và rà soát bảo mật chuyên sâu vẫn cần th�
 | 10 | Retention không đọc `consents.retention_days` | `RetentionService` dùng `MEDIA_RETENTION_DAYS` toàn cục |
 | 11 | Retention không xoá audio, PiP, PDF, CV | Chỉ `DELETE FROM interview_media` |
 | 12 | Xoá `cv_documents` không xoá kết quả phân tích | Ba bảng `cv_*` không có FK |
-| 13 | `audit_logs` chưa được ghi | Không tìm thấy `INSERT INTO audit_logs` trong mã |
+| 13 | `audit_logs` mới chỉ được ghi bởi một hành động | Chỉ `MailService.adminQueueAction` ghi; các hành động nhạy cảm khác (thu hồi invite, xoá ứng viên, thay đổi JD) chưa có audit |
 | 14 | `evaluation_runs` / `evaluation_results` chưa được ghi | Điểm ghi trực tiếp vào `interview_qa` |
 | 15 | Proctoring do client tự báo cáo | `POST /interviews/sessions/:id/interrupt` nhận `reasons[]` từ client |
 | 16 | `IdempotentStore` của Workflow Service không bền vững | In-memory, mất khi restart |
 | 17 | Puppeteer chạy với `--no-sandbox` | `ReportService.getOrRecycleBrowser` |
-| 18 | Email thư mời chưa được gửi thật | `sendInviteEmailStub` chỉ ghi log |
+| 18 | Email thư mời **đã gửi thật qua Resend**, nhưng `sendInviteEmailStub` vẫn tồn tại như lớp dự phòng | Khi `MAIL_DELIVERY_ENABLED` chưa bật, hệ thống quay về ghi log; khi bật, mail đi qua `MailService` → `MailDeliveryWorker` → Resend |
 | 19 | Không có endpoint đặt lại mật khẩu | Trang `/forgot-password` tồn tại nhưng không có route backend |
 | 20 | Mất Redis làm mất toàn bộ phiên refresh | `RefreshTokenStore` chỉ lưu ở Redis |
 | 21 | `owner` và `hr` hiện có quyền dữ liệu như nhau | Truy vấn chỉ JOIN `organization_members`, không lọc theo `role` |
 | 22 | `GET /internal/settings` không xác thực | Chủ ý — chỉ gọi trong mạng Docker, không nằm trong CORS công khai; nhưng phải chặn ở tầng mạng khi triển khai |
+| 23 | Webhook Resend là endpoint công khai duy nhất của module mail | `POST /mail/webhooks/resend` dùng `@Public()` — an toàn nhờ HMAC-SHA256, nhưng cần theo dõi `email_webhook_events` để phát hiện bất thường |
+| 24 | Rate limiter của BullMQ `mail` chưa có cơ chế giám sát tự động | `MAIL_RATE_LIMIT_MAX=2` / giây là giá trị cứng; khi vượt, mail chuyển `RETRY_WAIT` nhưng không có cảnh báo chủ động ngoài endpoint `/mail/monitor` |
 
 Về điểm 15: proctoring dựa trên báo cáo của client là hạn chế cố hữu của kiểm soát phía
 trình duyệt. Hệ thống bù lại bằng audit hậu kỳ độc lập ở server (voiceprint ECAPA, nhịp

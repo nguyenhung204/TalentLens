@@ -1,5 +1,12 @@
 # 11. Sơ đồ Class
 
+> *Chương này trình bày cấu trúc lớp / struct / dataclass thực tế trong mã nguồn
+> theo từng service. Thay vì liệt kê đầy đủ mọi thuộc tính, sơ đồ tập trung vào các
+> thành phần mang trách nhiệm kiến trúc: controller điều phối, service chứa nghiệp vụ,
+> repository truy cập dữ liệu, và các value object đóng vai trò hợp đồng giữa các tầng.
+> Cách tiếp cận này giúp người đọc nắm được "bản đồ tư tưởng" của từng module trước
+> khi đi sâu vào mã nguồn.*
+
 Các sơ đồ dưới đây phản ánh cấu trúc lớp / struct / dataclass thực tế trong mã nguồn.
 Chữ ký phương thức được lược giản (bỏ kiểu trả về gói `Promise`/`error` khi không cần
 thiết) nhưng tên và tham số chính giữ nguyên.
@@ -1717,10 +1724,11 @@ flowchart TB
 
     subgraph GWD["API Gateway"]
         AUTHD["auth"]
-        REALTIMED["realtime"]
+        REALTIMED["realtime<br/>/interview + /events"]
         ITVD["interviews"]
         HRD["campaigns · invites · organizations<br/>question-bank · consents"]
         MEDIAD["media · files · cv · cv-analysis"]
+        MAILD["mail<br/>delivery · authoring · AI · outbox relay"]
         REPORTD["reports · history · analytics"]
         INFRAD["outbox · kafka · grpc-client<br/>temporal · bullmq · retention"]
     end
@@ -1738,6 +1746,7 @@ flowchart TB
         AIAUDIO["audio"]
         AITTS["tts_service · vieneu_tts · piper_tts"]
         AICV["cv_analysis · extraction"]
+        AIMAIL["mail_ai"]
         AIMSG["messaging"]
         AIAUDIT["audit"]
     end
@@ -1748,6 +1757,7 @@ flowchart TB
     HOOKS --> ITVD
     HOOKS --> HRD
     HOOKS --> MEDIAD
+    HOOKS --> MAILD
     HOOKS --> REPORTD
 
     AUTHD --> INFRAD
@@ -1756,11 +1766,13 @@ flowchart TB
     ITVD --> INFRAD
     HRD --> INFRAD
     MEDIAD --> INFRAD
+    MAILD --> INFRAD
     REPORTD --> INFRAD
 
     INFRAD -->|gRPC| WFGRPC
     INFRAD -->|gRPC| AIGRPC
     REALTIMED -->|gRPC stream| AIGRPC
+    MAILD -->|"gRPC GenerateMailContent /<br/>GenerateMailDesign /<br/>GenerateInvitationEmailDrafts"| AIGRPC
 
     WFGRPC --> WFWF
     WFWORKER --> WFWF
@@ -1770,6 +1782,243 @@ flowchart TB
     AIGRPC --> AIINT
     AIGRPC --> AIAUDIO
     AIGRPC --> AITTS
+    AIGRPC --> AIMAIL
     AIMSG --> AICV
     AIAUDIT -.->|"tiến trình riêng"| AIAUDIT
 ```
+
+## 11.13. API Gateway — Miền Mail
+
+Module `mail` là bổ sung mới trong đợt refactor này, đóng gói toàn bộ logic liên quan
+đến phân phối email và soạn thảo nội dung bằng AI. Điểm thiết kế quan trọng nhất là
+sự phân tách rạch ròi giữa **bốn mối quan tâm** vốn thường bị trộn lẫn trong các hệ
+thống gửi mail đơn giản: (i) máy trạng thái của một email (`MailService`), (ii) vận
+chuyển qua provider (`MailDeliveryWorker` + `MailOutboxRelay`), (iii) quản lý template
+(`MailAuthoringService`), và (iv) sinh nội dung bằng LLM (`MailAiService` gọi AI
+Service qua gRPC).
+
+```mermaid
+classDiagram
+    direction TB
+
+    class MailController {
+        -mail: MailService
+        -authoring: MailAuthoringService
+        -ai: MailAiService
+        +resendWebhook(headers, request, body)
+        +list(user, query)
+        +library(user)
+        +customTemplates(user)
+        +createCustomTemplate(user, dto)
+        +updateCustomTemplate(user, id, dto)
+        +adminDesigns()
+        +createDesignDraft(user, dto)
+        +createDesignVersion(user, id)
+        +updateDesignDraft(id, dto)
+        +releaseDesign(id)
+        +campaignMail(user, campaignId, res)
+        +attachCampaignMail(user, campaignId, dto)
+        +generateContent(user, dto)
+        +generateDesign(user, dto)
+        +monitor()
+        +queueAction(user, action)
+        +get(user, id)
+        +resend(user, id)
+    }
+
+    class MailService {
+        -db: DatabaseService
+        -tx: TransactionManager
+        -repository: MailRepository
+        -authoringRepository: MailAuthoringRepository
+        -grpc: GrpcClientService
+        -config: ConfigService
+        -producer: BullMQProducerService
+        +getInvitationEmailDrafts(command)
+        +sendInvitationEmail(command) MailDeliveryRow
+        +list(query) MailDeliveryRow[]
+        +get(query) MailDeliveryRow
+        +resend(query) MailDeliveryRow
+        +receiveResendWebhook(headers, rawBody)
+        +monitor() MailMonitorSnapshot
+        +adminQueueAction(command)
+        -renderMailVariables(template, invite) string
+        -renderMailHtml(template, body, invite) string
+        -publicInviteUrl(token) string
+    }
+
+    class MailAuthoringService {
+        -db: DatabaseService
+        -repository: MailAuthoringRepository
+        +listLibrary(userId) MailLibrary
+        +createCustomTemplate(userId, input)
+        +updateCustomTemplate(userId, id, input)
+        +listAdminDesigns() MailDesign[]
+        +createDesignDraft(userId, dto)
+        +createNextDraft(userId, designId)
+        +updateDesignDraft(versionId, dto)
+        +releaseDesign(versionId)
+        +getCampaignMail(userId, campaignId)
+        +attachCampaignMail(userId, campaignId, input)
+    }
+
+    class MailAiService {
+        -grpc: GrpcClientService
+        +generateContent(userId, dto)
+        +generateDesign(userId, dto)
+    }
+
+    class MailOutboxRelay {
+        -db: DatabaseService
+        -producer: BullMQProducerService
+        +onModuleInit()
+        +onModuleDestroy()
+        -tick()
+    }
+
+    class MailDeliveryWorker {
+        -db: DatabaseService
+        -config: ConfigService
+        +onModuleInit()
+        +onModuleDestroy()
+        -process(job)
+        -heartbeat()
+    }
+
+    class MailRepository {
+        <<repository>>
+        +findInviteDetails(inviteId, actorUserId, client)
+        +upsertDelivery(client, input)
+        +findPendingOutbox(client, limit)
+        +markOutboxEnqueued(client, ids)
+        +updateDeliveryStatus(client, id, status, fields)
+        +findByIdempotencyKey(client, key)
+        +recordHeartbeat(client, workerId, metadata)
+    }
+
+    class MailAuthoringRepository {
+        <<repository>>
+        +findCampaignMail(userId, campaignId)
+        +listSystemDesigns(client)
+        +listOrganizationDesigns(client, orgId)
+        +listCustomTemplates(client, orgId)
+        +createCustomTemplate(client, input)
+        +updateCustomTemplate(client, id, input)
+        +createDesignDraft(client, input)
+        +createNextDraft(client, designId, userId)
+        +updateDesignDraft(client, versionId, dto)
+        +releaseDesign(client, versionId)
+        +attachCampaignMail(client, input)
+    }
+
+    MailController --> MailService
+    MailController --> MailAuthoringService
+    MailController --> MailAiService
+    MailService --> MailRepository
+    MailService --> MailAuthoringRepository
+    MailService --> GrpcClientService
+    MailAuthoringService --> MailAuthoringRepository
+    MailAiService --> GrpcClientService
+    MailOutboxRelay --> MailRepository
+    MailOutboxRelay --> BullMQProducerService
+    MailDeliveryWorker --> MailRepository
+```
+
+Vai trò của từng lớp trong module:
+
+- **`MailService`** chịu trách nhiệm duy nhất về *máy trạng thái* của một email: từ
+  `QUEUED` qua `PROCESSING` đến `SENT`, rồi các trạng thái terminal do webhook Resend
+  cập nhật (`DELIVERED` / `BOUNCED` / `COMPLAINED`). Mọi thay đổi trạng thái đều đi
+  qua `TransactionManager` để đảm bảo tính nguyên tử cùng với ghi vào `mail_outbox`.
+- **`MailAuthoringService`** quản lý *vòng đời của template*: hệ thống (admin release),
+  tổ chức (HR clone), và campaign (gắn + đóng băng snapshot). Sự tách biệt này cho
+  phép thay đổi template mà không ảnh hưởng các campaign đã gắn — bản chất là mẫu
+  *immutable content snapshot* quen thuộc trong các hệ thống quản lý nội dung.
+- **`MailOutboxRelay`** là tiến trình nền chạy cùng API Gateway (có thể tắt bằng
+  `MAIL_OUTBOX_RELAY_ENABLED=false`), định kỳ quét `mail_outbox` và đẩy sang BullMQ.
+  Đây là nửa "đọc" của mẫu transactional outbox.
+- **`MailDeliveryWorker`** là nửa "ghi" của mẫu: nhận job từ BullMQ, gọi Resend, cập
+  nhật trạng thái, ghi heartbeat vào `mail_worker_heartbeats` để admin giám sát qua
+  `GET /mail/monitor`. Worker này chạy trong tiến trình riêng (`MAIL_WORKER_PROCESS=true`)
+  để tránh block API bằng rate limit của provider.
+- **`MailAiService`** là adapter mỏng gọi AI Service qua gRPC cho các RPC
+  `GenerateMailContent`, `GenerateMailDesign`, `GenerateInvitationEmailDrafts`. Mọi
+  validation chuyên sâu (giới hạn độ dài, action hợp lệ, ngôn ngữ) đều nằm ở phía
+  AI Service trong `ai-service/src/mail_ai/`, đảm bảo một nguồn chân lý duy nhất.
+
+## 11.14. AI Service — Pipeline Mail AI
+
+Phía Python, module `mail_ai` tuân theo cùng một triết lý "capability boundary":
+một lớp duy nhất (`MailAICapabilities`) chịu trách nhiệm gọi LLM, validate đầu vào,
+và parse kết quả — không một module nghiệp vụ nào được phép gọi SDK provider trực
+tiếp.
+
+```mermaid
+classDiagram
+    direction TB
+
+    class MailAICapabilities {
+        -provider: JsonProvider | None
+        +generate_content(action, instruction, subject, body, language, campaign_context) MailContentResult
+        +generate_design(prompt, language) MailDesignResult
+        -_fallback_design(language) str
+    }
+
+    class MailContentResult {
+        <<dataclass>>
+        +subject: str
+        +body: str
+    }
+
+    class MailDesignResult {
+        <<dataclass>>
+        +html: str
+        +style: str
+    }
+
+    class JsonProvider {
+        <<protocol>>
+        +generate_json(system_prompt, user_prompt, temperature, max_tokens) dict
+    }
+
+    class Validation {
+        <<module>>
+        +MAX_PROMPT: int
+        +MAX_SUBJECT: int
+        +MAX_BODY: int
+        +MAX_CONTEXT: int
+        +validate_text(value, field, max_len)
+        +validate_language(lang)
+        +validate_content_result(payload, fallback_subject, fallback_body)
+        +validate_design_result(html) str
+    }
+
+    class Prompts {
+        <<module>>
+        +content_system_prompt() str
+        +content_user_prompt(action, instruction, subject, body, language, campaign_context) str
+        +design_system_prompt() str
+        +design_user_prompt(prompt, language) str
+    }
+
+    MailAICapabilities --> JsonProvider
+    MailAICapabilities --> Validation
+    MailAICapabilities --> Prompts
+    MailAICapabilities ..> MailContentResult
+    MailAICapabilities ..> MailDesignResult
+```
+
+Ba quyết định thiết kế đáng chú ý:
+
+1. **`JsonProvider` là protocol, không phải lớp cụ thể.** Adapter chấp nhận bất kỳ
+   client nào có phương thức `generate_json(system_prompt, user_prompt, ...)`. Hệ
+   quả: việc chuyển từ Groq sang OpenAI (hoặc provider nội bộ) chỉ là thay đổi cấu
+   hình tại `infrastructure/service_registry.py`, không đụng vào logic mail.
+2. **Validation tách biệt với business rule.** Module `validation.py` định nghĩa
+   các hằng số `MAX_PROMPT`, `MAX_SUBJECT`, `MAX_BODY`, `MAX_CONTEXT` và hàm
+   `validate_*`. Bất kỳ thay đổi nào về giới hạn kích thước chỉ cần sửa một chỗ.
+3. **Fallback tĩnh khi provider vắng mặt.** Nếu `provider is None`, `generate_content`
+   trả về input nguyên bản và `generate_design` trả về một template HTML tối thiểu
+   với biến `{{content_body}}`, `{{interview_url}}` đã đặt sẵn. Điều này đảm bảo API
+   không bao giờ trả về nội dung trống — phù hợp với nguyên tắc "không im lặng khi
+   lỗi" của toàn hệ thống.
