@@ -30,6 +30,59 @@ service AIService {
   // Holistic post-session evaluation: one Evidence Hunter pass over the full
   // transcript against the union of expected_concepts. Does not run live.
   rpc EvaluateSession(SessionEvaluationRequest) returns (SessionEvaluationResponse);
+
+  // Produces editable recruiting-email drafts only. The AI service never sends
+  // mail, writes delivery records, or accesses the provider.
+  rpc GenerateInvitationEmailDrafts(InvitationEmailDraftRequest) returns (InvitationEmailDraftResponse);
+  // Mail authoring capabilities. They return proposals only; the API gateway
+  // owns authorization, persistence, and campaign mutation.
+  rpc GenerateMailContent(MailContentRequest) returns (MailContentResponse);
+  rpc GenerateMailDesign(MailDesignRequest) returns (MailDesignResponse);
+}
+
+message InvitationEmailDraftRequest {
+  string invite_id = 1;
+  string candidate_name = 2;
+  string candidate_email = 3;
+  string job_title = 4;
+  string organization_name = 5;
+  string interview_url = 6;
+  string expires_at = 7;
+  string recruiter_name = 8;
+  string language = 9;
+}
+
+message InvitationEmailDraft {
+  string subject = 1;
+  string body = 2;
+}
+
+message InvitationEmailDraftResponse {
+  repeated InvitationEmailDraft drafts = 1;
+}
+
+message MailContentRequest {
+  string action = 1;
+  string instruction = 2;
+  string subject = 3;
+  string body = 4;
+  string language = 5;
+  string campaign_context = 6;
+}
+
+message MailContentResponse {
+  string subject = 1;
+  string body = 2;
+}
+
+message MailDesignRequest {
+  string prompt = 1;
+  string language = 2;
+}
+
+message MailDesignResponse {
+  string html = 1;
+  string style = 2;
 }
 
 // Request to generate an interview question.
