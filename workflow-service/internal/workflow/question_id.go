@@ -13,7 +13,15 @@ var (
 
 // stripSoftTurnSuffix maps {qid}-encourage-1 / clarify / redirect back to qid.
 func stripSoftTurnSuffix(id string) string {
-	return softTurnSuffix.ReplaceAllString(strings.TrimSpace(id), "")
+	res := strings.TrimSpace(id)
+	for {
+		next := softTurnSuffix.ReplaceAllString(res, "")
+		if next == res {
+			break
+		}
+		res = next
+	}
+	return res
 }
 
 // IndexByQuestionID maps any wire ID to a 1-based bank index.

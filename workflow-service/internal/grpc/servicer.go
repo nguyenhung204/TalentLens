@@ -200,6 +200,44 @@ func (s *WorkflowServicer) NotifyCandidateEvent(ctx context.Context, req *pb.Can
 	}, nil
 }
 
+// NotifySessionForfeited notifies the workflow that the session was forfeited
+// due to proctoring violations (e.g., tab hidden threshold exceeded).
+func (s *WorkflowServicer) NotifySessionForfeited(ctx context.Context, req *pb.SessionForfeitedRequest) (*pb.SessionForfeitedAck, error) {
+	ctx = tracing.ExtractTraceContextFromGRPC(ctx)
+	ctx, span := tracing.StartSpanWithSessionID(ctx, "WorkflowService.NotifySessionForfeited", req.GetSessionId())
+	defer span.End()
+
+	span.SetAttributes(
+		attribute.Int("workflow.attempt_count", int(req.GetAttemptCount())),
+		attribute.StringSlice("workflow.reasons", req.GetReasons()),
+	)
+
+	if s.temporalClient == nil {
+		return nil, fmt.Errorf("Temporal unavailable: cannot notify session forfeited for session %s", req.GetSessionId())
+	}
+
+	workflowID := "interview-" + req.GetSessionId()
+
+	// Signal the workflow with a "forfeited" command
+	err := s.temporalClient.SignalWorkflow(ctx, workflowID, "",
+		bgworkflow.CommandSignalName,
+		bgworkflow.CommandSignal{
+			Command: "forfeited",
+		},
+	)
+	if err != nil {
+		log.Printf("Failed to signal forfeit on workflow %s: %v", workflowID, err)
+		return nil, fmt.Errorf("signal workflow forfeit: %w", err)
+	}
+
+	log.Printf("SessionForfeited signal sent: workflowId=%s attemptCount=%d reasons=%v",
+		workflowID, req.GetAttemptCount(), req.GetReasons())
+
+	return &pb.SessionForfeitedAck{
+		Acknowledged: true,
+	}, nil
+}
+
 // GetAnalytics returns aggregated analytics data for a specified time range.
 func (s *WorkflowServicer) GetAnalytics(ctx context.Context, req *pb.AnalyticsQuery) (*pb.AnalyticsResponse, error) {
 	ctx = tracing.ExtractTraceContextFromGRPC(ctx)

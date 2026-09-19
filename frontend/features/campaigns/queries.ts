@@ -8,16 +8,18 @@ export type Campaign = CampaignSummary;
 
 export const campaignKeys = {
   all: ['campaigns'] as const,
-  list: (organizationId: string) => ['campaigns', 'list', organizationId] as const,
+  list: (organizationId: string, page: number, pageSize: number) => ['campaigns', 'list', organizationId, page, pageSize] as const,
 };
 
 /** List campaigns for an organization. Disabled until one is selected. */
 export function useCampaignsQuery(
   organizationId: string | null | undefined,
+  page: number = 1,
+  pageSize: number = 10,
 ) {
   return useQuery({
-    queryKey: campaignKeys.list(organizationId ?? ''),
-    queryFn: () => listCampaigns(organizationId as string),
+    queryKey: campaignKeys.list(organizationId ?? '', page, pageSize),
+    queryFn: () => listCampaigns(organizationId as string, page, pageSize),
     enabled: Boolean(organizationId),
   });
 }
@@ -35,7 +37,7 @@ export function useDeleteCampaignMutation(
     onSuccess: () => {
       if (organizationId) {
         void queryClient.invalidateQueries({
-          queryKey: campaignKeys.list(organizationId),
+          queryKey: campaignKeys.all,
         });
       }
     },

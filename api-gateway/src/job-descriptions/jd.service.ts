@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { OutboxService } from '../outbox/outbox.service';
-import { CreateJobDescriptionDto } from './dto/create-jd.dto';
+import { CreateJobDescriptionDto, UpdateJobDescriptionDto } from './dto';
 import { JobDescription } from './interfaces/job-description.interface';
 import {
   JobDescriptionRepository,
@@ -49,6 +49,57 @@ export class JDService {
       });
 
       return jd as JobDescription;
+    });
+  }
+
+  /**
+   * Update an existing job description, reset analysis status,
+   * and emit a `job_description.updated` event to trigger re-analysis.
+   */
+  async updateJobDescription(
+    userId: string,
+    jdId: string,
+    dto: UpdateJobDescriptionDto,
+  ): Promise<JobDescription> {
+    return this.tx.execute(async (client) => {
+      // Verify ownership
+      const existing = await this.jobDescriptions.findById(jdId);
+      if (!existing) {
+        throw new NotFoundException('Job description not found');
+      }
+      if (existing.user_id !== userId) {
+        throw new NotFoundException('Job description not found');
+      }
+
+      const updated = await this.jobDescriptions.update(
+        jdId,
+        {
+          title: dto.title,
+          descriptionText: dto.description_text,
+        },
+        client,
+      );
+
+      if (!updated) {
+        throw new NotFoundException('Job description not found');
+      }
+
+      // Write domain event to outbox in the same transaction
+      await this.outboxService.publishEvent(client, {
+        aggregateType: 'job_description',
+        aggregateId: updated.id,
+        eventType: 'job_description.updated',
+        topic: 'job_description.updated',
+        payload: {
+          jdId: updated.id,
+          text: updated.description_text,
+          title: updated.title,
+          userId,
+          timestamp: new Date().toISOString(),
+        },
+      });
+
+      return updated as JobDescription;
     });
   }
 

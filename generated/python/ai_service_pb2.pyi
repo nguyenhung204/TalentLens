@@ -16,6 +16,82 @@ FLOW_SIGNAL_TYPE_UNSPECIFIED: FlowSignalType
 READY: FlowSignalType
 WAIT: FlowSignalType
 
+class InvitationEmailDraftRequest(_message.Message):
+    __slots__ = ("invite_id", "candidate_name", "candidate_email", "job_title", "organization_name", "interview_url", "expires_at", "recruiter_name", "language")
+    INVITE_ID_FIELD_NUMBER: _ClassVar[int]
+    CANDIDATE_NAME_FIELD_NUMBER: _ClassVar[int]
+    CANDIDATE_EMAIL_FIELD_NUMBER: _ClassVar[int]
+    JOB_TITLE_FIELD_NUMBER: _ClassVar[int]
+    ORGANIZATION_NAME_FIELD_NUMBER: _ClassVar[int]
+    INTERVIEW_URL_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    RECRUITER_NAME_FIELD_NUMBER: _ClassVar[int]
+    LANGUAGE_FIELD_NUMBER: _ClassVar[int]
+    invite_id: str
+    candidate_name: str
+    candidate_email: str
+    job_title: str
+    organization_name: str
+    interview_url: str
+    expires_at: str
+    recruiter_name: str
+    language: str
+    def __init__(self, invite_id: _Optional[str] = ..., candidate_name: _Optional[str] = ..., candidate_email: _Optional[str] = ..., job_title: _Optional[str] = ..., organization_name: _Optional[str] = ..., interview_url: _Optional[str] = ..., expires_at: _Optional[str] = ..., recruiter_name: _Optional[str] = ..., language: _Optional[str] = ...) -> None: ...
+
+class InvitationEmailDraft(_message.Message):
+    __slots__ = ("subject", "body")
+    SUBJECT_FIELD_NUMBER: _ClassVar[int]
+    BODY_FIELD_NUMBER: _ClassVar[int]
+    subject: str
+    body: str
+    def __init__(self, subject: _Optional[str] = ..., body: _Optional[str] = ...) -> None: ...
+
+class InvitationEmailDraftResponse(_message.Message):
+    __slots__ = ("drafts",)
+    DRAFTS_FIELD_NUMBER: _ClassVar[int]
+    drafts: _containers.RepeatedCompositeFieldContainer[InvitationEmailDraft]
+    def __init__(self, drafts: _Optional[_Iterable[_Union[InvitationEmailDraft, _Mapping]]] = ...) -> None: ...
+
+class MailContentRequest(_message.Message):
+    __slots__ = ("action", "instruction", "subject", "body", "language", "campaign_context")
+    ACTION_FIELD_NUMBER: _ClassVar[int]
+    INSTRUCTION_FIELD_NUMBER: _ClassVar[int]
+    SUBJECT_FIELD_NUMBER: _ClassVar[int]
+    BODY_FIELD_NUMBER: _ClassVar[int]
+    LANGUAGE_FIELD_NUMBER: _ClassVar[int]
+    CAMPAIGN_CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    action: str
+    instruction: str
+    subject: str
+    body: str
+    language: str
+    campaign_context: str
+    def __init__(self, action: _Optional[str] = ..., instruction: _Optional[str] = ..., subject: _Optional[str] = ..., body: _Optional[str] = ..., language: _Optional[str] = ..., campaign_context: _Optional[str] = ...) -> None: ...
+
+class MailContentResponse(_message.Message):
+    __slots__ = ("subject", "body")
+    SUBJECT_FIELD_NUMBER: _ClassVar[int]
+    BODY_FIELD_NUMBER: _ClassVar[int]
+    subject: str
+    body: str
+    def __init__(self, subject: _Optional[str] = ..., body: _Optional[str] = ...) -> None: ...
+
+class MailDesignRequest(_message.Message):
+    __slots__ = ("prompt", "language")
+    PROMPT_FIELD_NUMBER: _ClassVar[int]
+    LANGUAGE_FIELD_NUMBER: _ClassVar[int]
+    prompt: str
+    language: str
+    def __init__(self, prompt: _Optional[str] = ..., language: _Optional[str] = ...) -> None: ...
+
+class MailDesignResponse(_message.Message):
+    __slots__ = ("html", "style")
+    HTML_FIELD_NUMBER: _ClassVar[int]
+    STYLE_FIELD_NUMBER: _ClassVar[int]
+    html: str
+    style: str
+    def __init__(self, html: _Optional[str] = ..., style: _Optional[str] = ...) -> None: ...
+
 class QuestionRequest(_message.Message):
     __slots__ = ("session_id", "job_description_text", "competencies", "cv_data", "question_index", "is_greeting", "prescribed_question_text", "expected_answer", "question_source")
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]

@@ -550,3 +550,44 @@ func TestInterviewPhaseConstants(t *testing.T) {
 	assert.Equal(t, InterviewPhase("error"), PhaseError)
 	assert.Equal(t, InterviewPhase("completed"), PhaseCompleted)
 }
+
+// TestInterviewWorkflow_ForfeitedCommand verifies that when a proctoring forfeiture occurs,
+// the workflow handles the "forfeited" command signal and terminates cleanly.
+func TestInterviewWorkflow_ForfeitedCommand(t *testing.T) {
+	testSuite := &testsuite.WorkflowTestSuite{}
+	env := testSuite.NewTestWorkflowEnvironment()
+	registerTestActivities(env)
+
+	env.OnActivity(GenerateQuestionActivityName, mock.Anything, mock.Anything).Return(
+		&QuestionRecord{
+			QuestionID:      "q-1",
+			QuestionText:    "First Question",
+			Topic:           "general",
+			DifficultyLevel: "medium",
+		}, nil,
+	)
+	env.OnActivity(EmitQuestionGeneratedActivityName, mock.Anything, mock.Anything).Return(nil)
+
+	signalCandidateGates(env)
+
+	// Signal workflow that session is forfeited during questioning
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(CommandSignalName, CommandSignal{Command: "forfeited"})
+	}, time.Millisecond*100)
+
+	env.ExecuteWorkflow(InterviewWorkflow, WorkflowInput{
+		SessionID:    "session-forfeited-test",
+		UserID:       "user-1",
+		JDID:         "jd-1",
+		CVID:         "cv-1",
+		MaxQuestions: 3,
+	})
+
+	assert.True(t, env.IsWorkflowCompleted())
+	assert.NoError(t, env.GetWorkflowError())
+
+	var result WorkflowResult
+	assert.NoError(t, env.GetWorkflowResult(&result))
+	assert.Equal(t, PhaseCompleted, result.FinalPhase)
+	assert.Equal(t, "session-forfeited-test", result.SessionID)
+}

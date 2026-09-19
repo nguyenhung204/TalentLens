@@ -638,7 +638,9 @@
   "common.retry": "Thử lại",
   "common.back": "Quay lại",
   "common.save": "Lưu",
+  "common.saving": "Đang lưu...",
   "common.saved": "Đã lưu thay đổi",
+  "common.edit": "Chỉnh sửa",
   "common.delete": "Xóa",
   "common.deleting": "Đang xóa…",
   "common.moreActions": "Thao tác khác",
@@ -649,6 +651,13 @@
   "common.accessDenied": "Truy cập bị từ chối",
   "common.close": "Đóng",
   "common.copy": "Bản sao",
+
+  "campaigns.jd": "Bản mô tả công việc (JD)",
+  "campaigns.wizardJd": "Bản mô tả công việc (JD)",
+  "campaigns.wizardJdHint": "Dán bản mô tả công việc tại đây...",
+  "campaigns.jdSaved": "Đã cập nhật bản mô tả công việc thành công",
+  "campaigns.generateInviteSuccess": "Đã tạo thư mời thành công",
+  "campaigns.nextStepInvitations": "Bước tiếp theo: Tới trang Thư mời",
 
   "language.en": "English",
   "language.vi": "Tiếng Việt",
@@ -723,6 +732,8 @@
   "table.next": "Tiếp",
   "table.showing": "{from}–{to} trên {count}",
   "table.pageOf": "Trang {page} / {total}",
+  "table.pageSize": "Số dòng mỗi trang",
+  "table.page": "Trang",
   "table.noResults": "Không có kết quả.",
 
   "campaigns.subtitle": "Nhập CV, thiết lập câu hỏi và chia sẻ link mời cho ứng viên.",

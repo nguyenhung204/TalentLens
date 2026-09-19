@@ -11,7 +11,9 @@ import {
   endInterviewSession,
   resumeInterviewSession,
   startInterviewSession,
+  getInterviewSessionCheckpoint,
 } from '@/features/interviews/api';
+import type { ResumeInterviewCheckpoint } from '@/features/interviews/types';
 import { useI18n } from '@/lib/i18n';
 import { deriveTurnPhase, orbStateForPhase } from '@/lib/interview/turn-state-machine';
 import { AiOrb } from './ai-orb';
@@ -55,6 +57,8 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const [readySent, setReadySent] = useState(false);
   const [endingBusy, setEndingBusy] = useState(false);
   const [mediaFinalizeRetry, setMediaFinalizeRetry] = useState(0);
+  const [sessionLoaded, setSessionLoaded] = useState(false);
+  const sessionStatusRef = useRef<string | null>(null);
   const gateStartedRef = useRef(false);
   const joinedSentRef = useRef(false);
   const mediaFinalizingRef = useRef(false);
@@ -109,6 +113,42 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     autoStartMic: roomGate === 'active',
     getRecordingElapsedMs,
   });
+
+  useEffect(() => {
+    // Authoritative backend status determines initial gate.
+    let mounted = true;
+    getInterviewSessionCheckpoint(sessionId)
+      .then((checkpoint) => {
+        if (!mounted) return;
+        setSessionLoaded(true);
+        const status = checkpoint.session.status;
+        sessionStatusRef.current = status;
+        if (status === 'paused' || status === 'interviewing') {
+          setAttemptsRemaining(checkpoint.attempts_remaining);
+          setRoomGate('paused');
+        } else if (status === 'forfeited') {
+          setRoomGate('forfeited');
+        } else if (
+          status === 'completed' ||
+          status === 'awaiting_media' ||
+          status === 'evaluating'
+        ) {
+          setRoomGate('completed');
+          router.push(`/interview/${sessionId}/complete`);
+        } else if (status === 'system_failed') {
+          setRoomGate('system_failed');
+        } else {
+          setRoomGate('idle');
+        }
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setSessionLoaded(true);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [sessionId, router]);
 
   const pushRecordingClock = useCallback(() => {
     const elapsed = getRecordingElapsedMs();
@@ -272,8 +312,132 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     return true;
   }, [sendJoined, startMic, t]);
 
+  const handleResume = useCallback(async () => {
+    if (resumeBusy) return;
+    setResumeBusy(true);
+    try {
+      let checkpoint: ResumeInterviewCheckpoint;
+      try {
+        checkpoint = await resumeInterviewSession(sessionId);
+      } catch (resumeErr) {
+        // Authoritative reconciliation: never guess or fallback 400 -> start.
+        try {
+          const latest = await getInterviewSessionCheckpoint(sessionId);
+          const status = latest.session.status;
+          sessionStatusRef.current = status;
+          if (status === 'interviewing') {
+            // Already active / resumed: reconnect runtime resources.
+            checkpoint = latest;
+          } else if (status === 'paused') {
+            setAttemptsRemaining(latest.attempts_remaining);
+            setRoomGate('paused');
+            showToast(t('toast.couldNotResume'), 'error');
+            return;
+          } else if (status === 'forfeited') {
+            setRoomGate('forfeited');
+            return;
+          } else if (
+            status === 'completed' ||
+            status === 'awaiting_media' ||
+            status === 'evaluating'
+          ) {
+            setRoomGate('completed');
+            router.push(`/interview/${sessionId}/complete`);
+            return;
+          } else if (status === 'created' || status === 'system_failed') {
+            setRoomGate(status === 'created' ? 'idle' : 'system_failed');
+            return;
+          } else {
+            throw resumeErr;
+          }
+        } catch {
+          throw resumeErr;
+        }
+      }
+
+      setAttemptsRemaining(checkpoint.attempts_remaining);
+      sessionStatusRef.current = checkpoint.session.status;
+      resetGuard();
+      gateStartedRef.current = false;
+      // Unsuspend TTS as soon as the server accepts resume — before media
+      // prompts — so a failed fullscreen request cannot leave audio latched.
+      resumeIncomingAudio();
+      await startMedia();
+      if (recordingOriginRef.current == null) {
+        recordingOriginRef.current = performance.now();
+        pausedAccumRef.current = 0;
+        pauseStartedRef.current = null;
+      } else if (pauseStartedRef.current != null) {
+        pausedAccumRef.current += performance.now() - pauseStartedRef.current;
+        pauseStartedRef.current = null;
+      }
+      pushRecordingClock();
+      armFullscreenGrace();
+      await enterFullscreen();
+      armFullscreenGrace();
+      if (!document.fullscreenElement) {
+        setNeedsFullscreen(true);
+        setRoomGate('awaiting_fullscreen');
+        return;
+      }
+      await startMic();
+      setNeedsFullscreen(false);
+      setRoomGate('active');
+      setInterruptReasons([]);
+    } catch {
+      showToast(t('toast.couldNotResume'), 'error');
+    } finally {
+      setResumeBusy(false);
+    }
+  }, [
+    resumeBusy,
+    sessionId,
+    resetGuard,
+    resumeIncomingAudio,
+    startMedia,
+    pushRecordingClock,
+    armFullscreenGrace,
+    enterFullscreen,
+    startMic,
+    router,
+    t,
+  ]);
+
   const startRoom = useCallback(async () => {
     if (gateStartedRef.current) return;
+
+    // A paused or already-interviewing session must NEVER call startInterviewSession.
+    let currentStatus = sessionStatusRef.current;
+    if (!currentStatus) {
+      try {
+        const cp = await getInterviewSessionCheckpoint(sessionId);
+        currentStatus = cp.session.status;
+        sessionStatusRef.current = currentStatus;
+        if (cp.attempts_remaining != null) {
+          setAttemptsRemaining(cp.attempts_remaining);
+        }
+      } catch {
+        // Fall back to attempting start under domain rules
+      }
+    }
+    if (currentStatus === 'paused' || currentStatus === 'interviewing') {
+      await handleResume();
+      return;
+    }
+    if (currentStatus === 'forfeited') {
+      setRoomGate('forfeited');
+      return;
+    }
+    if (
+      currentStatus === 'completed' ||
+      currentStatus === 'awaiting_media' ||
+      currentStatus === 'evaluating'
+    ) {
+      setRoomGate('completed');
+      router.push(`/interview/${sessionId}/complete`);
+      return;
+    }
+
     gateStartedRef.current = true;
     // Unlock AudioContext inside the user gesture before permission prompts.
     unlockAudio();
@@ -282,6 +446,13 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
       const startResult = await startInterviewSession(sessionId);
       if (!startResult.ok) {
         const msg = startResult.message ?? '';
+        // If the session was paused concurrently, route to resume flow.
+        if (startResult.status === 400 && /paused/i.test(msg)) {
+          sessionStatusRef.current = 'paused';
+          setRoomGate('paused');
+          gateStartedRef.current = false;
+          return;
+        }
         // Infra still down — show retry overlay (do not treat as completed).
         if (
           startResult.status === 503 ||
@@ -341,11 +512,13 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     }
   }, [
     sessionId,
+    handleResume,
     startMedia,
     unlockAudio,
     beginInterviewAfterMedia,
     armFullscreenGrace,
     pushRecordingClock,
+    router,
     t,
   ]);
 
@@ -383,54 +556,6 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     }
     setNeedsFullscreen(false);
   }, [roomGate, beginInterviewAfterMedia, armFullscreenGrace, t]);
-
-  const handleResume = useCallback(async () => {
-    setResumeBusy(true);
-    try {
-      const checkpoint = await resumeInterviewSession(sessionId);
-      setAttemptsRemaining(checkpoint.attempts_remaining);
-      resetGuard();
-      gateStartedRef.current = false;
-      // Unsuspend TTS as soon as the server accepts resume — before media
-      // prompts — so a failed fullscreen request cannot leave audio latched.
-      resumeIncomingAudio();
-      await startMedia();
-      if (recordingOriginRef.current == null) {
-        recordingOriginRef.current = performance.now();
-        pausedAccumRef.current = 0;
-        pauseStartedRef.current = null;
-      } else if (pauseStartedRef.current != null) {
-        pausedAccumRef.current += performance.now() - pauseStartedRef.current;
-        pauseStartedRef.current = null;
-      }
-      pushRecordingClock();
-      armFullscreenGrace();
-      await enterFullscreen();
-      armFullscreenGrace();
-      if (!document.fullscreenElement) {
-        setNeedsFullscreen(true);
-        setRoomGate('awaiting_fullscreen');
-        return;
-      }
-      await startMic();
-      setNeedsFullscreen(false);
-      setRoomGate('active');
-      setInterruptReasons([]);
-    } catch {
-      showToast(t('toast.couldNotResume'), 'error');
-    } finally {
-      setResumeBusy(false);
-    }
-  }, [
-    sessionId,
-    resetGuard,
-    startMedia,
-    startMic,
-    resumeIncomingAudio,
-    armFullscreenGrace,
-    pushRecordingClock,
-    t,
-  ]);
 
   const handleEndInterview = useCallback(async () => {
     const confirmed = window.confirm(t('room.leaveEarlyConfirm'));
@@ -627,10 +752,11 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
             </p>
             <button
               type="button"
+              disabled={!sessionLoaded}
               onClick={() => void startRoom()}
-              className="mt-6 rounded-md bg-accent px-6 py-2.5 text-sm font-medium text-white hover:bg-accent-hover"
+              className="mt-6 rounded-md bg-accent px-6 py-2.5 text-sm font-medium text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {t('room.startInterview')}
+              {!sessionLoaded ? t('common.loading') : t('room.startInterview')}
             </button>
           </div>
         </div>

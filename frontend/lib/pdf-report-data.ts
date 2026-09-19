@@ -1,6 +1,7 @@
 import { resolveHrBriefing } from '@/lib/hr-briefing';
 import { readCoverageItems } from '@/lib/report-model';
 import type { CvAnalysisResult } from '@/types/cv-analysis';
+import type { JdMatchResult } from '@/types/jd-match';
 import type { CoverageItem, SessionDetail } from '@/types/report';
 
 export interface PdfQaEntry {
@@ -35,6 +36,7 @@ export interface PdfReportBundle {
   session: PdfSessionDetail | null;
   chapters: PdfChapter[];
   cv: CvAnalysisResult | null;
+  jdMatch: JdMatchResult | null;
   integrity: Record<string, unknown> | null;
   error: string | null;
 }
@@ -76,6 +78,7 @@ export async function loadPdfReportBundle(
         session: null,
         chapters: [],
         cv: null,
+        jdMatch: null,
         integrity: null,
         error: `Failed to load session (${historyRes.status})`,
       };
@@ -92,20 +95,31 @@ export async function loadPdfReportBundle(
     }
 
     let cv: CvAnalysisResult | null = null;
+    let jdMatch: JdMatchResult | null = null;
     const cvId = session.cv_document_id;
     if (cvId) {
-      const cvRes = await serverGet(`/cv/${cvId}/analysis`, authToken);
+      const [cvRes, matchRes] = await Promise.all([
+        serverGet(`/cv/${cvId}/analysis`, authToken),
+        serverGet(`/cv/${cvId}/match`, authToken),
+      ]);
       if (cvRes.ok) {
         cv = (await cvRes.json()) as CvAnalysisResult;
       }
+      if (matchRes.ok) {
+        const matchData = (await matchRes.json()) as JdMatchResult;
+        if (matchData && typeof matchData === 'object' && 'overall_score' in matchData && matchData.overall_score) {
+          jdMatch = matchData;
+        }
+      }
     }
 
-    return { session, chapters, cv, integrity, error: null };
+    return { session, chapters, cv, jdMatch, integrity, error: null };
   } catch (e) {
     return {
       session: null,
       chapters: [],
       cv: null,
+      jdMatch: null,
       integrity: null,
       error: e instanceof Error ? e.message : 'Load failed',
     };

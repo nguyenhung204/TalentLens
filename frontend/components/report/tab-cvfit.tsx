@@ -1,50 +1,49 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowSquareOut } from '@phosphor-icons/react';
-import type { TFunction } from '@/lib/i18n';
-import { competencySeries, scoreTone } from '@/lib/report-model';
-import type { CvAnalysisResult, HrBriefing, SkillAssessment } from '@/types/cv-analysis';
-import type { ReportTone } from '@/types/report';
 import {
-  BulletList,
+  ArrowSquareOut,
+  CheckCircle,
+  Warning,
+  MagnifyingGlass,
+  FileText,
+} from '@phosphor-icons/react';
+import type { TFunction } from '@/lib/i18n';
+import { scoreTone } from '@/lib/report-model';
+import type { CvAnalysisResult, HrBriefing } from '@/types/cv-analysis';
+import type { JdMatchResult } from '@/types/jd-match';
+import {
   EmptyNote,
   Eyebrow,
-  Pill,
   ReportCard,
   ScoreBar,
-  ScoreBarChart,
   SectionTitle,
-  TONE_TEXT,
 } from './primitives';
+import { buildDetailedSummary } from '@/components/jd-briefing-panel';
 
 interface Props {
   t: TFunction;
   cvAnalysis: CvAnalysisResult | null;
+  jdMatch?: JdMatchResult | null;
   briefing: HrBriefing | null;
   cvDocumentId: string | null;
   cvFilename: string | null;
 }
 
-const RECOMMENDATION_TONE: Record<string, ReportTone> = {
-  advance: 'good',
-  interview: 'fair',
-  hold: 'fair',
-  reject: 'poor',
-};
-
-const BUCKET_TONE: Record<string, ReportTone> = {
-  'well-evidenced': 'good',
-  implicit: 'fair',
-  unsupported: 'poor',
-};
-
-export function TabCvFit({ t, cvAnalysis, briefing, cvDocumentId, cvFilename }: Props) {
+export function TabCvFit({
+  t,
+  cvAnalysis,
+  jdMatch = null,
+  briefing,
+  cvDocumentId,
+  cvFilename,
+}: Props) {
   if (!cvDocumentId) {
     return <EmptyNote>{t('review.noCv')}</EmptyNote>;
   }
 
-  if (!cvAnalysis || !briefing) {
+  // If neither JD match nor legacy analysis exists yet
+  if (!jdMatch && !cvAnalysis) {
     return (
       <div className="space-y-4">
         <SectionTitle>{t('review.cvProfile')}</SectionTitle>
@@ -56,59 +55,262 @@ export function TabCvFit({ t, cvAnalysis, briefing, cvDocumentId, cvFilename }: 
     );
   }
 
-  const jobMatch = cvAnalysis.job_match_report;
-  const hasJd = jobMatch != null || briefing.fit_score != null;
-  const competency = competencySeries(cvAnalysis);
-  const primaryDomain = cvAnalysis.competency_profile?.primary_domain ?? null;
-  const recommendation = String(briefing.hire_recommendation ?? '');
+  // --- Source of Truth: jdMatch (from GET /cv/:id/match) ---
+  if (jdMatch) {
+    const matched = (jdMatch.skill_details ?? []).filter((s) => s.status === 'matched');
+    const thin = (jdMatch.skill_details ?? []).filter((s) => s.status === 'thin');
+    const missingCritical = (jdMatch.skill_details ?? []).filter(
+      (s) => s.status === 'missing_critical',
+    );
+    const missingNice = (jdMatch.skill_details ?? []).filter(
+      (s) => s.status === 'missing_nice_to_have',
+    );
+    const rawScore = typeof jdMatch.overall_score === 'object' ? jdMatch.overall_score?.score : jdMatch.overall_score;
+    const overallScore = Math.round(rawScore ?? 0);
+    const summaryParas = buildDetailedSummary(jdMatch, (key: string) => t(key as Parameters<TFunction>[0]));
+    const probes = (jdMatch.improvements ?? [])
+      .filter((i) => i.category === 'skills_gap' || i.category === 'experience' || i.category === 'level')
+      .slice(0, 4);
 
-  const skillRows: { skill: SkillAssessment; bucket: string }[] = [
-    ...(cvAnalysis.skills_analysis?.well_evidenced ?? []).map((skill) => ({ skill, bucket: 'well-evidenced' })),
-    ...(cvAnalysis.skills_analysis?.implicit ?? []).map((skill) => ({ skill, bucket: 'implicit' })),
-    ...(cvAnalysis.skills_analysis?.unsupported ?? []).map((skill) => ({ skill, bucket: 'unsupported' })),
-  ];
+    return (
+      <div className="space-y-6">
+        {/* Header & CTA */}
+        <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-border pb-4">
+          <div>
+            <SectionTitle>{t('review.cvJdDeepDive')}</SectionTitle>
+            <p className="mt-1 text-[12.5px] text-muted">
+              {cvFilename ? `${cvFilename} · ` : ''}
+              {t('cvBriefing.subtitle')}
+            </p>
+          </div>
+          <FullAnalysisLink t={t} cvDocumentId={cvDocumentId} />
+        </div>
+
+        {/* 3-card KPI Overview */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {/* Match Score */}
+          <ReportCard>
+            <Eyebrow>{t('review.jdMatch')}</Eyebrow>
+            <div className="mt-2 flex items-baseline gap-2">
+              <span className="font-report-mono text-[26px] font-bold tabular-nums text-foreground">
+                {overallScore}%
+              </span>
+              <span className="text-[12px] text-muted">/ 100%</span>
+            </div>
+            <div className="mt-2">
+              <ScoreBar
+                value={overallScore}
+                max={100}
+                tone={scoreTone(overallScore / 10)}
+              />
+            </div>
+          </ReportCard>
+
+          {/* Level Fit */}
+          <ReportCard>
+            <Eyebrow>{t('cvBriefing.level')}</Eyebrow>
+            {jdMatch.level_match ? (
+              <div className="mt-2 space-y-1">
+                <p className="text-[13px] font-medium text-foreground">
+                  {jdMatch.level_match.detected_level || t('common.unknown')}
+                  <span className="mx-1.5 text-muted">/</span>
+                  <span className="text-muted">{jdMatch.level_match.expected_level || 'JD'}</span>
+                </p>
+                {jdMatch.level_match.years_detected != null && (
+                  <p className="text-[11.5px] text-muted">
+                    {t('cvBriefing.yearsOnCv')}: {jdMatch.level_match.years_detected}{' '}
+                    {t('cvBriefing.years')}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="mt-2 text-[13px] italic text-muted">-</p>
+            )}
+          </ReportCard>
+
+          {/* Skills Breakdown Counts */}
+          <ReportCard>
+            <Eyebrow>{t('review.skillsCredibility')}</Eyebrow>
+            <div className="mt-2 flex items-center gap-3">
+              <div className="flex items-center gap-1 text-[13px] text-success">
+                <CheckCircle size={15} weight="fill" />
+                <span className="font-semibold tabular-nums">{matched.length}</span>
+                <span className="text-[11.5px] text-muted">{t('cvBriefing.statusMatched')}</span>
+              </div>
+              <div className="flex items-center gap-1 text-[13px] text-warning">
+                <Warning size={15} weight="fill" />
+                <span className="font-semibold tabular-nums">{missingCritical.length + thin.length}</span>
+                <span className="text-[11.5px] text-muted">{t('cvBriefing.statusMissing')}</span>
+              </div>
+            </div>
+          </ReportCard>
+        </div>
+
+        {/* Executive Summary (CV/JD Match Verdict) */}
+        {summaryParas.length > 0 && (
+          <ReportCard>
+            <Eyebrow>{t('cvBriefing.summary')}</Eyebrow>
+            <div className="mt-3 space-y-2.5 text-[13px] leading-relaxed text-foreground">
+              {summaryParas.map((para, i) => (
+                <p key={i}>{para}</p>
+              ))}
+            </div>
+          </ReportCard>
+        )}
+
+        {/* Strengths & Gaps (2 columns) */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {/* Top Strengths */}
+          <ReportCard>
+            <div className="flex items-center gap-1.5">
+              <CheckCircle size={16} className="text-success" weight="fill" />
+              <Eyebrow>{t('review.topStrengths')}</Eyebrow>
+            </div>
+            <div className="mt-3 space-y-2">
+              {matched.length > 0 ? (
+                matched.slice(0, 5).map((s) => (
+                  <div
+                    key={s.skill_name}
+                    className="rounded-lg border border-border bg-surface-raised p-2.5 text-[12.5px]"
+                  >
+                    <p className="font-medium text-foreground">{s.skill_name}</p>
+                    {s.evidence && (
+                      <p className="mt-1 line-clamp-2 text-[11.5px] text-muted italic">
+                        &ldquo;{s.evidence}&rdquo;
+                      </p>
+                    )}
+                  </div>
+                ))
+              ) : (
+                <p className="text-[13px] italic text-muted">-</p>
+              )}
+            </div>
+          </ReportCard>
+
+          {/* Points to Note / Gaps */}
+          <ReportCard>
+            <div className="flex items-center gap-1.5">
+              <Warning size={16} className="text-warning" weight="fill" />
+              <Eyebrow>{t('review.jdGaps')}</Eyebrow>
+            </div>
+            <div className="mt-3 space-y-2">
+              {missingCritical.length > 0 || thin.length > 0 || missingNice.length > 0 || (jdMatch.critical_gaps ?? []).length > 0 ? (
+                <>
+                  {missingCritical.slice(0, 3).map((s) => (
+                    <div
+                      key={`c-${s.skill_name}`}
+                      className="rounded-lg border border-warning/20 bg-warning/5 p-2.5 text-[12.5px]"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-medium text-foreground">{s.skill_name}</span>
+                        <span className="rounded px-1.5 py-0.5 text-[10.5px] font-medium bg-warning/20 text-warning">
+                          {t('cvBriefing.mustHave')}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                  {thin.slice(0, 2).map((s) => (
+                    <div
+                      key={`t-${s.skill_name}`}
+                      className="rounded-lg border border-border bg-surface-raised p-2.5 text-[12.5px]"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-medium text-foreground">{s.skill_name}</span>
+                        <span className="rounded px-1.5 py-0.5 text-[10.5px] text-muted bg-muted/20">
+                          {t('cvBriefing.thinEvidence')}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                  {(jdMatch.critical_gaps ?? []).slice(0, 2).map((gap) => (
+                    <div
+                      key={gap}
+                      className="rounded-lg border border-warning/20 bg-warning/5 p-2.5 text-[12.5px] text-foreground"
+                    >
+                      {gap}
+                    </div>
+                  ))}
+                </>
+              ) : (
+                <p className="text-[13px] italic text-muted">{t('cvBriefing.noGaps')}</p>
+              )}
+            </div>
+          </ReportCard>
+        </div>
+
+        {/* Interview Probes / Suggested Questions */}
+        {probes.length > 0 && (
+          <ReportCard>
+            <div className="flex items-center gap-1.5">
+              <MagnifyingGlass size={16} className="text-accent" />
+              <Eyebrow>{t('review.interviewProbes')}</Eyebrow>
+            </div>
+            <p className="mt-1 text-[11.5px] text-muted">{t('cvBriefing.probesHint')}</p>
+            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {probes.map((p) => (
+                <div
+                  key={`${p.priority}-${p.title}`}
+                  className="rounded-lg border border-border bg-surface-raised p-3 text-[12.5px]"
+                >
+                  <p className="font-medium text-foreground">{p.title}</p>
+                  {p.description && (
+                    <p className="mt-1 text-[11.5px] text-muted">{p.description}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </ReportCard>
+        )}
+
+        {/* Bottom CTA bar */}
+        <div className="flex items-center justify-between rounded-xl border border-accent/20 bg-accent/5 p-4">
+          <div className="flex items-center gap-2.5">
+            <FileText size={20} className="text-accent" />
+            <div>
+              <p className="text-[13px] font-medium text-foreground">
+                {t('review.cvProfile')}
+              </p>
+              <p className="text-[11.5px] text-muted">
+                {t('cvBriefing.eyebrow')}
+              </p>
+            </div>
+          </div>
+          <FullAnalysisLink t={t} cvDocumentId={cvDocumentId} />
+        </div>
+      </div>
+    );
+  }
+
+  // --- Fallback if only legacy cvAnalysis is present ---
+  const jobMatch = cvAnalysis?.job_match_report;
+  const recommendation = String(briefing?.hire_recommendation ?? '');
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <SectionTitle>{hasJd ? t('review.cvJdDeepDive') : t('review.cvProfile')}</SectionTitle>
+      <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-border pb-4">
+        <div>
+          <SectionTitle>{t('review.cvProfile')}</SectionTitle>
+          <p className="mt-1 text-[12.5px] text-muted">
+            {cvFilename ? `${cvFilename} · ` : ''}
+            {t('review.cvProfile')}
+          </p>
+        </div>
         <FullAnalysisLink t={t} cvDocumentId={cvDocumentId} />
       </div>
 
-      {/* 3-card grid */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <ReportCard>
-          <Eyebrow>{t('review.roleDetected')}</Eyebrow>
-          {primaryDomain ? (
-            <>
-              <p className="mt-2 text-[13px] font-medium text-foreground">
-                {primaryDomain.domain}
-              </p>
-              <p className="text-[12px] capitalize text-muted">
-                {primaryDomain.proficiency_level} ·{' '}
-                {t('review.confidence')}{' '}
-                {Math.round((primaryDomain.confidence_score ?? 0) * 100)}%
-              </p>
-            </>
-          ) : (
-            <p className="mt-2 text-[13px] italic text-muted">
-              {t('review.insufficientEvidence')}
-            </p>
-          )}
-        </ReportCard>
-
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <ReportCard>
           <Eyebrow>{t('review.jdMatch')}</Eyebrow>
-          {hasJd ? (
+          {jobMatch ? (
             <>
               <p className="font-report-mono mt-2 text-[22px] font-semibold tabular-nums text-foreground">
-                {Math.round(jobMatch?.overall_job_match_score ?? briefing.fit_score ?? 0)}%
+                {Math.round(jobMatch.overall_job_match_score)}%
               </p>
               <div className="mt-2">
                 <ScoreBar
-                  value={jobMatch?.overall_job_match_score ?? briefing.fit_score ?? 0}
+                  value={jobMatch.overall_job_match_score}
                   max={100}
-                  tone={scoreTone(((jobMatch?.overall_job_match_score ?? briefing.fit_score ?? 0) as number) / 10)}
+                  tone={scoreTone(jobMatch.overall_job_match_score / 10)}
                 />
               </div>
             </>
@@ -119,178 +321,34 @@ export function TabCvFit({ t, cvAnalysis, briefing, cvDocumentId, cvFilename }: 
 
         <ReportCard>
           <Eyebrow>{t('review.cvDecision')}</Eyebrow>
-          <div className="mt-2">
-            {recommendation ? (
-              <Pill tone={RECOMMENDATION_TONE[recommendation] ?? 'neutral'}>
-                {t(`cvAnalysis.rec.${recommendation}` as 'cvAnalysis.rec.interview')}
-              </Pill>
-            ) : (
-              <p className="text-[13px] text-muted">-</p>
-            )}
-          </div>
-          <p className="mt-1.5 text-[11px] text-muted">{t('review.cvDecisionHint')}</p>
+          <p className="mt-2 text-[13px] font-medium capitalize text-foreground">
+            {recommendation || '-'}
+          </p>
         </ReportCard>
       </div>
 
-      {briefing.recommendation_rationale && (
-        <p className="text-[13px] italic leading-relaxed text-muted">
-          {briefing.recommendation_rationale}
-        </p>
-      )}
-
-      {jobMatch && (
-        <ReportCard>
-          <Eyebrow>{t('review.jdMatchBreakdown')}</Eyebrow>
-          <div className="mt-3">
-            <ScoreBarChart
-              max={100}
-              unit="%"
-              emptyLabel={t('review.noJdAttached')}
-              data={[
-                { key: 'skills', label: t('review.jdSkills'), score: jobMatch.skills_match_percentage, tone: scoreTone(jobMatch.skills_match_percentage / 10) },
-                { key: 'responsibility', label: t('review.jdResponsibility'), score: jobMatch.responsibility_match_percentage, tone: scoreTone(jobMatch.responsibility_match_percentage / 10) },
-                { key: 'keyword', label: t('review.jdKeyword'), score: jobMatch.keyword_match_percentage, tone: scoreTone(jobMatch.keyword_match_percentage / 10) },
-              ]}
-            />
-          </div>
-        </ReportCard>
-      )}
-
-      {competency.length > 0 && (
-        <ReportCard>
-          <Eyebrow>{t('review.competencySnapshot')}</Eyebrow>
-          <p className="mt-1 text-[11px] text-muted">{t('review.competencyHint')}</p>
-          <div className="mt-3">
-            <ScoreBarChart data={competency} emptyLabel={t('review.insufficientEvidence')} />
-          </div>
-        </ReportCard>
-      )}
-
-      {/* Strengths / Gaps */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <ReportCard>
-          <Eyebrow>{t('review.topStrengths')}</Eyebrow>
-          <div className="mt-2.5">
-            {briefing.top_strengths.length > 0 ? (
-              <BulletList
-                tone="good"
-                items={briefing.top_strengths.map((s) =>
-                  s.claim.replace(/^Well-evidenced skill:\s*/i, ''),
-                )}
-              />
-            ) : (
-              <p className="text-[13px] italic text-muted">-</p>
-            )}
-          </div>
-        </ReportCard>
-
-        <ReportCard>
-          <Eyebrow>{t('review.jdGaps')}</Eyebrow>
-          <div className="mt-2.5">
-            {briefing.jd_gaps.length > 0 ? (
-              <BulletList
-                tone="poor"
-                items={briefing.jd_gaps.map((gap) => `${gap.requirement} (${gap.importance})`)}
-              />
-            ) : (
-              <p className="text-[13px] italic text-muted">
-                {hasJd ? t('review.noGaps') : t('review.noJdAttached')}
-              </p>
-            )}
-          </div>
-        </ReportCard>
+      <div className="flex items-center justify-between rounded-xl border border-border bg-surface p-4">
+        <span className="text-[13px] text-muted">{t('review.viewFullCvAnalysis')}</span>
+        <FullAnalysisLink t={t} cvDocumentId={cvDocumentId} />
       </div>
-
-      {/* Risk flags / Interview probes */}
-      {(briefing.risk_flags.length > 0 || briefing.interview_probes.length > 0) && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {briefing.risk_flags.length > 0 && (
-            <ReportCard>
-              <Eyebrow>{t('review.riskFlags')}</Eyebrow>
-              <ul className="mt-2.5 space-y-2">
-                {briefing.risk_flags.map((flag, index) => (
-                  <li key={index} className="text-[12.5px] leading-snug">
-                    <span className="font-medium capitalize text-warning">{flag.severity}</span>
-                    <span className="text-foreground">: {flag.description}</span>
-                  </li>
-                ))}
-              </ul>
-            </ReportCard>
-          )}
-          {briefing.interview_probes.length > 0 && (
-            <ReportCard>
-              <Eyebrow>{t('review.interviewProbes')}</Eyebrow>
-              <ul className="mt-2.5 space-y-2">
-                {briefing.interview_probes.map((probe, index) => (
-                  <li key={index} className="text-[12.5px] leading-snug">
-                    <span className="font-medium text-foreground">{probe.question}</span>
-                    {probe.why && <span className="text-muted">: {probe.why}</span>}
-                  </li>
-                ))}
-              </ul>
-            </ReportCard>
-          )}
-        </div>
-      )}
-
-      {/* Skills credibility table */}
-      {skillRows.length > 0 && (
-        <div className="overflow-hidden rounded-lg border border-border">
-          <div className="border-b border-border px-4 py-3">
-            <Eyebrow>{t('review.skillsCredibility')}</Eyebrow>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-[12.5px]">
-              <caption className="sr-only">{t('review.skillsCredibility')}</caption>
-              <thead className="border-b border-border">
-                <tr>
-                  {[t('review.skillName'), t('review.skillEvidence'), t('review.skillSource')].map((h) => (
-                    <th
-                      key={h}
-                      scope="col"
-                      className="px-4 py-2.5 text-left text-[11px] font-medium uppercase tracking-widest text-muted"
-                    >
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {skillRows.map(({ skill, bucket }) => (
-                  <tr
-                    key={`${bucket}-${skill.skill_name}`}
-                    className="border-b border-border-subtle last:border-0"
-                  >
-                    <td className="px-4 py-2.5 text-foreground">{skill.skill_name}</td>
-                    <td className={`px-4 py-2.5 ${TONE_TEXT[BUCKET_TONE[bucket] ?? 'neutral']}`}>
-                      {bucket === 'well-evidenced'
-                        ? t('review.skillWellEvidenced')
-                        : bucket === 'unsupported'
-                          ? t('review.skillUnsupported')
-                          : t('review.skillImplicit')}
-                    </td>
-                    <td className="px-4 py-2.5 text-muted">
-                      {skill.evidence?.[0]?.evidence_type ?? 'CV'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
 
-function FullAnalysisLink({ t, cvDocumentId }: { t: TFunction; cvDocumentId: string }) {
+function FullAnalysisLink({
+  t,
+  cvDocumentId,
+}: {
+  t: TFunction;
+  cvDocumentId: string;
+}) {
   return (
     <Link
       href={`/cv/${cvDocumentId}/analysis`}
-      className="inline-flex items-center gap-1.5 text-[12px] font-medium text-accent hover:underline"
+      className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-[12px] font-medium text-accent-foreground shadow-sm transition-colors hover:bg-accent/90"
     >
       {t('review.viewFullCvAnalysis')}
-      <ArrowSquareOut size={13} aria-hidden />
+      <ArrowSquareOut size={14} aria-hidden />
     </Link>
   );
 }

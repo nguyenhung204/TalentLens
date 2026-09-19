@@ -1,6 +1,7 @@
 import type { CampaignCandidate } from '@/features/candidates/types';
 import type { CampaignSummary } from '@/features/campaigns/types';
 import type { CvAnalysisResult } from '@/types/cv-analysis';
+import type { JdMatchResult } from '@/types/jd-match';
 import type {
   AuditEntry,
   IntegrityReport,
@@ -35,6 +36,7 @@ export interface CandidateReviewResources {
   consent: OptionalReportResource<SessionConsent>;
   audit: OptionalReportResource<{ entries: AuditEntry[] }>;
   cvAnalysis: CvAnalysisResult | null;
+  jdMatch: JdMatchResult | null;
 }
 
 export interface PdfExportResult {

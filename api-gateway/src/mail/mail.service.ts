@@ -12,6 +12,9 @@ import { GrpcClientService } from '../grpc-client';
 import { BullMQProducerService } from '../bullmq';
 import {
   AdminQueueActionCommand,
+  BulkSendInvitationEmailsCommand,
+  BulkSendItemResult,
+  BulkSendResult,
   GetInvitationEmailDraftsCommand,
   ListMailCommand,
   MAIL_STATUS,
@@ -114,6 +117,127 @@ export class MailService {
       await this.repository.createOutbox(client, delivery.id);
       return delivery;
     });
+  }
+
+  async bulkSendInvitationEmails(
+    command: BulkSendInvitationEmailsCommand,
+  ): Promise<BulkSendResult> {
+    const details: BulkSendItemResult[] = [];
+    const queuedDeliveries: string[] = [];
+
+    for (const inviteId of command.inviteIds) {
+      try {
+        const result = await this.tx.execute(async (client) => {
+          const invite = await this.repository.findInviteDetails(
+            inviteId,
+            command.actorUserId,
+            client,
+          );
+          if (!invite) {
+            throw new NotFoundException('Invite not found or access denied');
+          }
+          if (!invite.email) {
+            throw new BadRequestException('Candidate email is missing');
+          }
+
+          const campaignMail = await this.authoringRepository.findCampaignMail(
+            command.actorUserId,
+            invite.campaign_id,
+          );
+          const snapshot = campaignMail?.content_snapshot;
+
+          const rawSubject =
+            command.subject?.trim() ||
+            snapshot?.subject ||
+            (invite.language_preference === 'vi'
+              ? 'Thư mời phỏng vấn {{campaign_title}}'
+              : 'Interview invitation for {{campaign_title}}');
+
+          const rawBody =
+            command.body?.trim() ||
+            snapshot?.body ||
+            (invite.language_preference === 'vi'
+              ? 'Chào {{candidate_name}},\n\n{{organization_name}} trân trọng mời bạn tham gia phỏng vấn cho vị trí {{campaign_title}}.\n\nNhấn vào link bên dưới để bắt đầu phỏng vấn:\n{{interview_url}}\n\nTrân trọng,\n{{recruiter_name}}'
+              : 'Hello {{candidate_name}},\n\n{{organization_name}} would like to invite you to interview for the {{campaign_title}} position.\n\nStart your interview here:\n{{interview_url}}\n\nBest regards,\n{{recruiter_name}}');
+
+          const subject = this.renderMailVariables(rawSubject, invite);
+          const body = this.renderMailVariables(rawBody, invite);
+
+          const designHtml =
+            command.designHtml?.trim() ||
+            campaignMail?.design_html_snapshot ||
+            null;
+
+          const htmlBody = designHtml
+            ? this.renderMailHtml(designHtml, body, invite)
+            : null;
+
+          const sender = `${invite.recruiter_name} via TalentLens <${this.config.get<string>('MAIL_FROM_ADDRESS') || DEFAULT_SENDER}>`;
+
+          const created = await this.repository.upsertDelivery(client, {
+            organizationId: invite.organization_id,
+            inviteId: invite.invite_id,
+            campaignId: invite.campaign_id,
+            candidateId: invite.candidate_id,
+            createdBy: command.actorUserId,
+            recipient: invite.email,
+            sender,
+            replyTo: invite.reply_to,
+            subject,
+            body,
+            htmlBody,
+            idempotencyKey: this.deliveryIdempotencyKey(
+              invite.invite_id,
+              subject,
+              body,
+              htmlBody,
+            ),
+            status: MAIL_STATUS.QUEUED,
+          });
+
+          await this.repository.createOutbox(client, created.id);
+          return { delivery: created, invite };
+        });
+
+        queuedDeliveries.push(result.delivery.id);
+        details.push({
+          invite_id: inviteId,
+          candidate_id: result.invite.candidate_id,
+          candidate_name: result.invite.full_name,
+          recipient: result.invite.email,
+          status: 'QUEUED',
+          delivery_id: result.delivery.id,
+        });
+      } catch (error) {
+        details.push({
+          invite_id: inviteId,
+          status: 'FAILED',
+          error: error instanceof Error ? error.message : 'Unknown delivery error',
+        });
+      }
+    }
+
+    for (const deliveryId of queuedDeliveries) {
+      try {
+        await this.producer.enqueue(
+          'mail.delivery',
+          { deliveryId },
+          { jobId: `mail-delivery:${deliveryId}` },
+        );
+      } catch {
+        // DB outbox relay guarantees delivery attempt even if queue client drops
+      }
+    }
+
+    const succeeded = details.filter((d) => d.status === 'QUEUED').length;
+    const failed = details.filter((d) => d.status === 'FAILED').length;
+
+    return {
+      total: command.inviteIds.length,
+      succeeded,
+      failed,
+      details,
+    };
   }
 
   async list(command: ListMailCommand): Promise<MailDeliveryRow[]> {
@@ -344,8 +468,17 @@ export class MailService {
       expires_at: Date;
     },
   ): string {
+    let cleanBody = body;
+    // If the template design already features a CTA using {{interview_url}},
+    // do not render duplicate raw URLs from the body text.
+    if (designHtml.includes('{{interview_url}}')) {
+      cleanBody = cleanBody
+        .replace(/(?:(?:Nhấn vào link|Click on the link|Start your interview|Truy cập link)[^\n]*\n+)?{{interview_url}}\n*/gi, '')
+        .trim();
+    }
+
     return designHtml
-      .replaceAll('{{content_body}}', this.escapeHtml(body).replaceAll('\n', '<br>'))
+      .replaceAll('{{content_body}}', this.escapeHtml(cleanBody).replaceAll('\n', '<br>'))
       .replaceAll('{{candidate_name}}', this.escapeHtml(invite.full_name))
       .replaceAll('{{campaign_title}}', this.escapeHtml(invite.campaign_title))
       .replaceAll('{{organization_name}}', this.escapeHtml(invite.organization_name))

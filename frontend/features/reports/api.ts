@@ -3,6 +3,7 @@ import { listCampaignCandidates } from '@/features/candidates/api';
 import { getCampaign } from '@/features/campaigns/api';
 import type { CampaignSummary } from '@/features/campaigns/types';
 import type { CvAnalysisResult } from '@/types/cv-analysis';
+import type { JdMatchResult } from '@/types/jd-match';
 import type { AuditEntry, SessionConsent, SessionDetail } from '@/types/report';
 import type {
   CandidateReviewResources,
@@ -59,6 +60,19 @@ function getSessionAudit(
   );
 }
 
+export function getJdMatch(fileId: string): Promise<JdMatchResult | null> {
+  return apiJson<JdMatchResult | { message?: string }>(
+    `/cv/${encodeURIComponent(fileId)}/match`,
+    undefined,
+    'Failed to load JD match',
+  ).then((res) => {
+    if (res && typeof res === 'object' && 'overall_score' in res && res.overall_score) {
+      return res as JdMatchResult;
+    }
+    return null;
+  });
+}
+
 function getCvAnalysis(fileId: string): Promise<CvAnalysisResult> {
   return apiJson(
     `/cv/${encodeURIComponent(fileId)}/analysis`,
@@ -81,6 +95,13 @@ export async function loadCandidateReview(
   const cvDocumentId = candidate?.cv_document_id;
 
   if (!candidate?.session_id) {
+    const [jdMatch, cvAnalysis] = cvDocumentId
+      ? await Promise.all([
+          optionalResource(() => getJdMatch(cvDocumentId)),
+          optionalResource(() => getCvAnalysis(cvDocumentId)),
+        ])
+      : [{ data: null, unavailable: false }, { data: null, unavailable: false }];
+
     return {
       candidate,
       campaign: campaign.data,
@@ -88,18 +109,20 @@ export async function loadCandidateReview(
       media: null,
       consent: { data: null, unavailable: false },
       audit: { data: null, unavailable: false },
-      cvAnalysis: cvDocumentId
-        ? (await optionalResource(() => getCvAnalysis(cvDocumentId))).data
-        : null,
+      jdMatch: jdMatch.data,
+      cvAnalysis: cvAnalysis.data,
     };
   }
 
   const sessionId = candidate.session_id;
-  const [session, media, consent, audit, cvAnalysis] = await Promise.all([
+  const [session, media, consent, audit, jdMatch, cvAnalysis] = await Promise.all([
     optionalResource(() => getInterviewHistory(sessionId)),
     optionalResource(() => getReportMedia(sessionId)),
     optionalResource(() => getSessionConsent(sessionId)),
     optionalResource(() => getSessionAudit(sessionId)),
+    cvDocumentId
+      ? optionalResource(() => getJdMatch(cvDocumentId))
+      : Promise.resolve({ data: null, unavailable: false }),
     cvDocumentId
       ? optionalResource(() => getCvAnalysis(cvDocumentId))
       : Promise.resolve({ data: null, unavailable: false }),
@@ -113,6 +136,7 @@ export async function loadCandidateReview(
     consent,
     audit,
     cvAnalysis: cvAnalysis.data,
+    jdMatch: jdMatch.data,
   };
 }
 

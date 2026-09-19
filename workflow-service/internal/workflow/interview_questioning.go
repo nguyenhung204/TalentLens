@@ -54,7 +54,7 @@ func (r *interviewRun) handleCommand(signal CommandSignal) {
 		r.drainQueuedAnswers()
 		r.questioningDone = true
 	case "skip":
-		if r.state.QuestionIndex >= r.state.MaxQuestions {
+		if r.state.isFinalQuestion() {
 			r.questioningDone = true
 			return
 		}
@@ -65,6 +65,12 @@ func (r *interviewRun) handleCommand(signal CommandSignal) {
 			r.state.ErrorMessage = result.ErrorMessage
 			r.questioningDone = true
 		}
+	case "forfeited":
+		// Session was forfeited due to proctoring violations - terminate gracefully
+		r.logger.Info("Session forfeited due to proctoring violations", "sessionId", r.state.SessionID)
+		r.drainQueuedAnswers()
+		r.forfeited = true
+		r.questioningDone = true
 	}
 }
 

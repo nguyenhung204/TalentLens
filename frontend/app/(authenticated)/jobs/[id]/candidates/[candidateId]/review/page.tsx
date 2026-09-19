@@ -30,6 +30,7 @@ import { TabProctor } from '@/components/report/tab-proctor';
 import { TabSession } from '@/components/report/tab-session';
 import { TabTranscript } from '@/components/report/tab-transcript';
 import type { CvAnalysisResult, HrBriefing } from '@/types/cv-analysis';
+import type { JdMatchResult } from '@/types/jd-match';
 import type {
   AuditEntry,
   CampaignCandidate,
@@ -71,6 +72,7 @@ interface ReportState {
   integrityReport: IntegrityReport | null;
   pipPlaybackUrl: string | null;
   cvAnalysis: CvAnalysisResult | null;
+  jdMatch: JdMatchResult | null;
   briefing: HrBriefing | null;
   consent: SessionConsent | null;
   consentUnavailable: boolean;
@@ -89,6 +91,7 @@ const EMPTY_STATE: ReportState = {
   integrityReport: null,
   pipPlaybackUrl: null,
   cvAnalysis: null,
+  jdMatch: null,
   briefing: null,
   consent: null,
   consentUnavailable: false,
@@ -124,6 +127,7 @@ export default function CandidateReviewPage() {
 
         const bundle = resources.media ?? {};
         const cvAnalysis = resources.cvAnalysis;
+        const jdMatch = resources.jdMatch;
         setState({
           candidate: resources.candidate,
           campaign: resources.campaign,
@@ -135,6 +139,7 @@ export default function CandidateReviewPage() {
           integrityReport: bundle.integrity_report ?? null,
           pipPlaybackUrl: bundle.pip_playback_url ?? null,
           cvAnalysis,
+          jdMatch,
           briefing: cvAnalysis ? resolveHrBriefing(cvAnalysis) : null,
           consent: resources.consent.data,
           consentUnavailable: resources.consent.unavailable,
@@ -404,6 +409,7 @@ export default function CandidateReviewPage() {
               <TabCvFit
                 t={t}
                 cvAnalysis={state.cvAnalysis}
+                jdMatch={state.jdMatch}
                 briefing={state.briefing}
                 cvDocumentId={candidate.cv_document_id}
                 cvFilename={candidate.cv_filename}

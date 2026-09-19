@@ -141,6 +141,84 @@ describe('InterviewService', () => {
       'session-1', 'submission-1', 'user-1',
     );
   });
+
+  describe('startInterview domain separation', () => {
+    it('rejects start on a paused session with Cannot start session in paused', async () => {
+      const sessions = {
+        findByIdAndUserOrFail: jest.fn().mockResolvedValue({ id: 'session-1', status: 'paused' }),
+      };
+      const service = new InterviewService(
+        sessions as any, {} as any, {} as any, {} as any, {} as any,
+        {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+      );
+
+      await expect(service.startInterview('user-1', 'session-1')).rejects.toThrow(
+        new BadRequestException('Cannot start session in paused'),
+      );
+    });
+
+    it('rejects start on a completed session with Cannot start session in completed', async () => {
+      const sessions = {
+        findByIdAndUserOrFail: jest.fn().mockResolvedValue({ id: 'session-1', status: 'completed' }),
+      };
+      const service = new InterviewService(
+        sessions as any, {} as any, {} as any, {} as any, {} as any,
+        {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+      );
+
+      await expect(service.startInterview('user-1', 'session-1')).rejects.toThrow(
+        new BadRequestException('Cannot start session in completed'),
+      );
+    });
+
+    it('idempotently returns session when already interviewing', async () => {
+      const activeSession = { id: 'session-1', status: 'interviewing' };
+      const sessions = {
+        findByIdAndUserOrFail: jest.fn().mockResolvedValue(activeSession),
+        beginInterviewStart: jest.fn(),
+      };
+      const grpcClient = { callInitiateWorkflow: jest.fn() };
+      const service = new InterviewService(
+        sessions as any, {} as any, {} as any, {} as any, {} as any,
+        {} as any, {} as any, {} as any, grpcClient as any, {} as any, {} as any, {} as any,
+      );
+
+      const result = await service.startInterview('user-1', 'session-1');
+      expect(result).toBe(activeSession);
+      expect(sessions.beginInterviewStart).not.toHaveBeenCalled();
+      expect(grpcClient.callInitiateWorkflow).not.toHaveBeenCalled();
+    });
+
+    it('allows start on a created session and ensures workflow initiation', async () => {
+      const createdSession = {
+        id: 'session-1',
+        status: 'created',
+        job_description_id: 'jd-1',
+        cv_document_id: null,
+        language_preference: 'en',
+      };
+      const startingSession = { ...createdSession, status: 'starting' };
+      const interviewingSession = { ...createdSession, status: 'interviewing' };
+      const sessions = {
+        findByIdAndUserOrFail: jest.fn().mockResolvedValue(createdSession),
+        beginInterviewStart: jest.fn().mockResolvedValue(startingSession),
+        confirmInterviewStarted: jest.fn().mockResolvedValue(interviewingSession),
+      };
+      const grpcClient = { callInitiateWorkflow: jest.fn().mockResolvedValue({}) };
+      const service = new InterviewService(
+        sessions as any, {} as any, {} as any, {} as any, {} as any,
+        {} as any, {} as any, {} as any, grpcClient as any, {} as any, {} as any, {} as any,
+      );
+
+      const result = await service.startInterview('user-1', 'session-1');
+      expect(sessions.beginInterviewStart).toHaveBeenCalledWith('session-1', 'user-1');
+      expect(grpcClient.callInitiateWorkflow).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 'session-1', jdId: 'jd-1' }),
+      );
+      expect(sessions.confirmInterviewStarted).toHaveBeenCalledWith('session-1', 'user-1');
+      expect(result).toEqual(interviewingSession);
+    });
+  });
 });
 
 describe('SttHotwordsService', () => {

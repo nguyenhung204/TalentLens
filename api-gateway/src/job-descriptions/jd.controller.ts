@@ -2,6 +2,7 @@ import {
   Controller,
   Post,
   Get,
+  Patch,
   Param,
   Body,
   HttpCode,
@@ -10,7 +11,7 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import { JDService } from './jd.service';
-import { CreateJobDescriptionDto } from './dto/create-jd.dto';
+import { CreateJobDescriptionDto, UpdateJobDescriptionDto } from './dto';
 import { JobDescription } from './interfaces/job-description.interface';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
@@ -27,6 +28,17 @@ export class JDController {
     @Body() dto: CreateJobDescriptionDto,
   ): Promise<JobDescription> {
     return this.jdService.createJobDescription(user.sub, dto);
+  }
+
+  @Patch(':id')
+  @HttpCode(HttpStatus.OK)
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
+  async update(
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @Body() dto: UpdateJobDescriptionDto,
+  ): Promise<JobDescription> {
+    return this.jdService.updateJobDescription(user.sub, id, dto);
   }
 
   @Get()

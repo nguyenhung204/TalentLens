@@ -103,6 +103,12 @@ type WorkflowState struct {
 	ProcessedSubmissionIDs map[string]struct{} `json:"-"`
 }
 
+// isFinalQuestion returns true if the current question index is the last main question.
+// QuestionIndex is 1-based (Q1 = 1, Q2 = 2), so the final question has index >= MaxQuestions.
+func (s *WorkflowState) isFinalQuestion() bool {
+	return s.MaxQuestions > 0 && s.QuestionIndex >= s.MaxQuestions
+}
+
 // QuestionRecord stores a generated question within the workflow state.
 type QuestionRecord struct {
 	QuestionID       string    `json:"questionId"`

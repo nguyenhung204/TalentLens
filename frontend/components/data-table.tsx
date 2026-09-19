@@ -34,6 +34,14 @@ interface DataTableProps<TData> {
   pageSize?: number;
   /** Renders a skeleton in place of the table while data loads. */
   isLoading?: boolean;
+
+  // Manual / Server-side pagination
+  manualPagination?: boolean;
+  pageCount?: number;
+  totalItems?: number;
+  pageIndex?: number;
+  onPageChange?: (page: number) => void;
+  onPageSizeChange?: (pageSize: number) => void;
 }
 
 export function DataTable<TData>({
@@ -44,22 +52,54 @@ export function DataTable<TData>({
   onRowClick,
   pageSize = 10,
   isLoading = false,
+  manualPagination = false,
+  pageCount,
+  totalItems,
+  pageIndex: controlledPageIndex,
+  onPageChange,
+  onPageSizeChange,
 }: DataTableProps<TData>) {
   const { t } = useI18n();
   const [sorting, setSorting] = useState<SortingState>([]);
   const [globalFilter, setGlobalFilter] = useState('');
-  const [pagination, setPagination] = useState<PaginationState>({
+
+  // For client-side pagination
+  const [internalPagination, setInternalPagination] = useState<PaginationState>({
     pageIndex: 0,
     pageSize,
   });
 
+  const pagination = manualPagination
+    ? {
+        pageIndex: controlledPageIndex ?? 0,
+        pageSize,
+      }
+    : internalPagination;
+
   const table = useReactTable({
     data,
     columns,
+    pageCount: manualPagination ? pageCount : undefined,
     state: { sorting, globalFilter, pagination },
     onSortingChange: setSorting,
     onGlobalFilterChange: setGlobalFilter,
-    onPaginationChange: setPagination,
+    onPaginationChange: (updater) => {
+      if (manualPagination && onPageChange) {
+        // updater can be a function or a value
+        const nextState =
+          typeof updater === 'function' ? updater(pagination) : updater;
+
+        if (nextState.pageIndex !== pagination.pageIndex) {
+          onPageChange(nextState.pageIndex);
+        }
+        if (nextState.pageSize !== pagination.pageSize && onPageSizeChange) {
+          onPageSizeChange(nextState.pageSize);
+        }
+      } else {
+        setInternalPagination(updater);
+      }
+    },
+    manualPagination,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
@@ -67,7 +107,7 @@ export function DataTable<TData>({
   });
 
   const rows = table.getRowModel().rows;
-  const filteredCount = table.getFilteredRowModel().rows.length;
+  const filteredCount = manualPagination ? (totalItems ?? 0) : table.getFilteredRowModel().rows.length;
   const { pageIndex, pageSize: currentPageSize } = table.getState().pagination;
   const firstRow = filteredCount === 0 ? 0 : pageIndex * currentPageSize + 1;
   const lastRow = Math.min((pageIndex + 1) * currentPageSize, filteredCount);
@@ -232,35 +272,83 @@ export function DataTable<TData>({
           </div>
 
           {/* Pagination */}
-          <div className="flex items-center justify-between gap-3 px-1 pt-1">
-            <p className="text-[12px] tabular-nums text-muted">
-              {t('table.showing', {
-                from: firstRow,
-                to: lastRow,
-                count: filteredCount,
-              })}
-            </p>
-            <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-1 pt-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="text-[12px] tabular-nums text-muted">
+                {t('table.showing', {
+                  from: firstRow,
+                  to: lastRow,
+                  count: filteredCount,
+                })}
+              </p>
+              {/* Page size selector */}
+              <div className="flex items-center gap-1.5 text-[12px] text-muted">
+                <span>{t('table.pageSize')}:</span>
+                <select
+                  aria-label={t('table.pageSize')}
+                  value={currentPageSize}
+                  onChange={(e) => {
+                    const newSize = Number(e.target.value);
+                    if (manualPagination && onPageSizeChange) {
+                      onPageSizeChange(newSize);
+                    } else {
+                      table.setPageSize(newSize);
+                    }
+                  }}
+                  className="rounded border border-border bg-surface px-2 py-0.5 text-[12px] text-foreground focus:border-accent focus:outline-none"
+                >
+                  {[10, 20, 50].map((size) => (
+                    <option key={size} value={size}>
+                      {size}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => table.previousPage()}
                 disabled={!table.getCanPreviousPage()}
-                className="inline-flex items-center gap-1.5 text-[12px] font-medium text-muted transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-35"
+                className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[12px] font-medium text-muted transition-colors hover:bg-surface-raised hover:text-foreground disabled:cursor-not-allowed disabled:opacity-35"
               >
                 <CaretLeft size={11} weight="bold" />
                 {t('table.previous')}
               </button>
-              <span className="text-[12px] tabular-nums text-muted">
-                {t('table.pageOf', {
-                  page: pageIndex + 1,
-                  total: table.getPageCount(),
-                })}
-              </span>
+
+              {/* Page selector */}
+              <div className="flex items-center gap-1 text-[12px] text-muted">
+                <span>{t('table.page')}</span>
+                <select
+                  aria-label={t('table.page')}
+                  value={pageIndex}
+                  onChange={(e) => {
+                    const nextIndex = Number(e.target.value);
+                    if (manualPagination && onPageChange) {
+                      onPageChange(nextIndex);
+                    } else {
+                      table.setPageIndex(nextIndex);
+                    }
+                  }}
+                  className="rounded border border-border bg-surface px-1.5 py-0.5 text-[12px] tabular-nums text-foreground focus:border-accent focus:outline-none"
+                >
+                  {Array.from({ length: Math.max(1, table.getPageCount()) }, (_, i) => (
+                    <option key={i} value={i}>
+                      {i + 1}
+                    </option>
+                  ))}
+                </select>
+                <span className="tabular-nums">
+                  / {Math.max(1, table.getPageCount())}
+                </span>
+              </div>
+
               <button
                 type="button"
                 onClick={() => table.nextPage()}
                 disabled={!table.getCanNextPage()}
-                className="inline-flex items-center gap-1.5 text-[12px] font-medium text-muted transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-35"
+                className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[12px] font-medium text-muted transition-colors hover:bg-surface-raised hover:text-foreground disabled:cursor-not-allowed disabled:opacity-35"
               >
                 {t('table.next')}
                 <CaretRight size={11} weight="bold" />

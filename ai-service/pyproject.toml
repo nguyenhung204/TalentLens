@@ -72,6 +72,7 @@ where = ["src", "../generated/python"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src", "../generated/python"]
 asyncio_mode = "auto"
 
 [tool.black]

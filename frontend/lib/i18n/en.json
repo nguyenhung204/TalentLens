@@ -638,7 +638,9 @@
   "common.retry": "Retry",
   "common.back": "Back",
   "common.save": "Save",
+  "common.saving": "Saving...",
   "common.saved": "Changes saved",
+  "common.edit": "Edit",
   "common.delete": "Delete",
   "common.deleting": "Deleting…",
   "common.moreActions": "More actions",
@@ -649,6 +651,13 @@
   "common.accessDenied": "Access Denied",
   "common.close": "Close",
   "common.copy": "Copy",
+
+  "campaigns.jd": "Job Description",
+  "campaigns.wizardJd": "Job Description",
+  "campaigns.wizardJdHint": "Paste job description here...",
+  "campaigns.jdSaved": "Job description updated successfully",
+  "campaigns.generateInviteSuccess": "Invitation generated",
+  "campaigns.nextStepInvitations": "Next step: Go to Invitations",
 
   "language.en": "English",
   "language.vi": "Tiếng Việt",
@@ -723,6 +732,8 @@
   "table.next": "Next",
   "table.showing": "{from}–{to} of {count}",
   "table.pageOf": "Page {page} of {total}",
+  "table.pageSize": "Rows per page",
+  "table.page": "Page",
   "table.noResults": "No results.",
 
   "campaigns.subtitle": "Import CVs, set questions, and share invite links with candidates.",

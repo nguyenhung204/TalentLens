@@ -21,6 +21,7 @@ import {
   SESSION_REALTIME_NOTIFIER,
   type SessionRealtimeNotifier,
 } from './session-realtime.notifier';
+import { GrpcClientService } from '../grpc-client/grpc-client.service';
 
 /** Proctoring interrupt / resume flows with realtime side-effects. */
 @Injectable()
@@ -33,6 +34,7 @@ export class InterviewProctoringService {
     private readonly interviewService: InterviewService,
     @Inject(SESSION_REALTIME_NOTIFIER)
     private readonly realtimeNotifier: SessionRealtimeNotifier,
+    private readonly grpcClient: GrpcClientService,
   ) {}
 
   /**
@@ -67,6 +69,18 @@ export class InterviewProctoringService {
         return { session: session as InterviewSession, notify: false };
       }
 
+      // Check violation types: classify into terminal vs warning
+      // Only tab_hidden and major breaches should consume terminal attempts.
+      // screen_share_stopped and camera_stopped can be network/browser glitches - warn candidate first.
+      const hasTerminalViolation = dto.reasons.some(r =>
+        ['tab_hidden', 'page_hide'].includes(r)
+      );
+
+      // Technical/warning-only violations (do not consume full attempt count immediately)
+      const isWarningOnly = dto.reasons.every(r =>
+        ['fullscreen_exit', 'camera_stopped', 'looking_away', 'face_not_detected'].includes(r)
+      );
+
       if (session.status === 'paused') {
         // Record the extra reason but do not spend another attempt.
         await this.lifecycle.recordInterrupt(client, {
@@ -83,10 +97,15 @@ export class InterviewProctoringService {
         };
       }
 
-      // interviewing -> paused (or created -> paused)
-      attemptCount += 1;
+      // Only increment attempt count for terminal violation types (like tab_hidden)
+      // or if it's explicitly not warning-only
+      if (!isWarningOnly) {
+        attemptCount += 1;
+      }
+
       const reasonText = dto.reasons.join(', ');
-      const forfeited = attemptCount >= maxAttempts;
+      // Semantics: >= maxAttempts means reached or exceeded threshold (3rd violation triggers forfeit if max=3)
+      const forfeited = hasTerminalViolation && attemptCount >= maxAttempts;
       const status = forfeited ? 'forfeited' : 'paused';
       const updated = await this.lifecycle.pauseForInterrupt(client, {
         sessionId,
@@ -114,6 +133,11 @@ export class InterviewProctoringService {
         forfeited,
       };
     });
+
+    // If session was forfeited, signal Temporal workflow to terminate
+    if (outcome.forfeited) {
+      await this.signalWorkflowForfeit(sessionId, outcome.session.attempt_count ?? 0, dto.reasons);
+    }
 
     if (outcome.ensureTtsSuspended) {
       // A failed audit transaction must never change the client state.
@@ -201,5 +225,31 @@ export class InterviewProctoringService {
       current_question_index: session.current_question_index ?? 0,
       forfeited,
     };
+  }
+
+  /**
+   * Signal Temporal workflow to terminate when session is forfeited.
+   * Sends a command signal that the workflow listens for to gracefully exit.
+   */
+  private async signalWorkflowForfeit(
+    sessionId: string,
+    attemptCount: number,
+    reasons: string[],
+  ): Promise<void> {
+    try {
+      this.logger.log(
+        `Signaling Temporal workflow to terminate forfeited session ${sessionId}: attempt=${attemptCount}, reasons=${reasons.join(', ')}`,
+      );
+      await this.grpcClient.callNotifySessionForfeited({
+        sessionId,
+        attemptCount,
+        reasons,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Failed to signal workflow forfeit for session ${sessionId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      // Don't throw - the DB state is already forfeited, workflow will eventually timeout
+    }
   }
 }

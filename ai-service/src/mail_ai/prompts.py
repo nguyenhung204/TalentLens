@@ -10,9 +10,13 @@ def content_system_prompt() -> str:
         "Write a complete, polished email with a clear greeting, short readable paragraphs, a natural "
         "transition to the invitation, a warm sign-off, and real newline characters (\\n) between paragraphs. "
         "Use the requested creative angle to make each draft feel distinctive — not templated. "
-        "ALWAYS return an updated subject that matches the tone and content of the body. "
+        "LANGUAGE INSTRUCTION: You MUST strictly generate the output in the requested target language "
+        "(e.g. Vietnamese if language is 'vi', English if language is 'en'). "
+        "Both 'subject' and 'body' MUST be in the requested language. "
+        "If the input draft or instruction is in a different language, translate and adapt it to the target language. "
+        "ALWAYS return an updated subject that matches the tone, content, and language of the body. "
         "For editing actions (rewrite, shorten, expand, professional, friendly, improve_cta), "
-        "apply the same tone/style change to both subject and body. "
+        "apply the requested style change to both subject and body in the specified language. "
         "CRITICAL: the following variables MUST always appear verbatim in your output body, "
         "if they were present in the source body: "
         "{{candidate_name}}, {{campaign_title}}, {{organization_name}}, {{interview_url}}. "
@@ -35,9 +39,12 @@ def content_user_prompt(
         "generate":     "write a compelling subject that matches the body",
         "custom":       "update the subject to align with the instruction",
     }
+    lang_label = "Vietnamese (Tiếng Việt)" if language == "vi" else "English"
     return json.dumps(
         {
             "action": action,
+            "target_language": f"{language} ({lang_label})",
+            "language_instruction": f"CRITICAL: Output must be entirely in {lang_label}.",
             "subject_instruction": action_subject_hint.get(action, "update the subject to match the body"),
             "instruction": instruction,
             "subject": subject,

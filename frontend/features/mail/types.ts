@@ -100,3 +100,20 @@ export interface CampaignMailSnapshot {
   attached_at: string;
   updated_at: string;
 }
+
+export interface BulkSendItemResult {
+  invite_id: string;
+  candidate_id?: string;
+  candidate_name?: string;
+  recipient?: string;
+  status: 'QUEUED' | 'FAILED';
+  delivery_id?: string;
+  error?: string;
+}
+
+export interface BulkSendResult {
+  total: number;
+  succeeded: number;
+  failed: number;
+  details: BulkSendItemResult[];
+}

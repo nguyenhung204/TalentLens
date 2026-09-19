@@ -22,6 +22,8 @@ import {
   deleteCampaign,
   deleteCampaignImportItem,
   getCampaign,
+  getCampaignJd,
+  updateCampaignJd,
   listCampaignImportItems,
   listCampaignQuestions,
   publishCampaign,
@@ -35,6 +37,7 @@ import type {
   CampaignImportItem,
   CampaignQuestionDraft,
   CampaignQuestionInput,
+  JobDescription,
 } from '@/features/campaigns/types';
 
 function questionsFingerprint(rows: CampaignQuestionDraft[]): string {
@@ -70,6 +73,7 @@ export default function CampaignDetailPage() {
   const { t } = useI18n();
 
   const [campaign, setCampaign] = useState<CampaignDetail | null>(null);
+  const [jd, setJd] = useState<JobDescription | null>(null);
   const [candidateCount, setCandidateCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -91,7 +95,11 @@ export default function CampaignDetailPage() {
   const [newExpectedAnswer, setNewExpectedAnswer] = useState('');
   const [sentInviteCount, setSentInviteCount] = useState(0);
   const [showQuestionEditor, setShowQuestionEditor] = useState(false);
+  const [showJdEditor, setShowJdEditor] = useState(false);
+  const [editJdText, setEditJdText] = useState('');
+  const [savingJd, setSavingJd] = useState(false);
   const [renderedAt] = useState(() => Date.now());
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const questionsDirty = useMemo(
     () =>
@@ -106,7 +114,7 @@ export default function CampaignDetailPage() {
 
   const loadAll = useCallback(async (opts?: { forceQuestions?: boolean }) => {
     try {
-      const [campaignData, candidateRows, imported, savedQuestions] =
+      const [campaignData, candidateRows, imported, savedQuestions, jdData] =
         await Promise.all([
           getCampaign(id),
           listCampaignCandidates(id),
@@ -114,8 +122,11 @@ export default function CampaignDetailPage() {
           // the workspace usable when one auxiliary endpoint is unavailable.
           listCampaignImportItems(id).catch(() => null),
           listCampaignQuestions(id).catch(() => null),
+          getCampaignJd(id).catch(() => null),
         ]);
       setCampaign(campaignData);
+      setJd(jdData);
+      if (jdData) setEditJdText(jdData.description_text);
       setCandidateCount(candidateRows.length);
       setSentInviteCount(
         candidateRows.filter((c) => Boolean(c.invite_token)).length,
@@ -389,6 +400,22 @@ export default function CampaignDetailPage() {
     }
   }
 
+  async function handleSaveJd() {
+    const text = editJdText.trim();
+    if (!text) return;
+    setSavingJd(true);
+    try {
+      await updateCampaignJd(id, { description_text: text });
+      showToast(t('campaigns.jdSaved'), 'success');
+      await loadAll();
+      setShowJdEditor(false);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to update JD', 'error');
+    } finally {
+      setSavingJd(false);
+    }
+  }
+
   if (loading) {
     return (
       <div className="space-y-4">
@@ -471,6 +498,52 @@ export default function CampaignDetailPage() {
       )}
 
       {/* Questions section */}
+      {/* Section: Job Description */}
+      {jd && (
+        <section className="border-t border-border py-6">
+          <div className="mb-5 flex items-baseline justify-between gap-4">
+            <div>
+              <h2 className="text-[11px] font-medium uppercase tracking-widest text-muted">
+                {t('campaigns.wizardJd')}
+              </h2>
+            </div>
+            {isEditable && !showJdEditor && (
+              <Button variant="secondary" size="sm" onClick={() => setShowJdEditor(true)}>
+                {t('common.edit')}
+              </Button>
+            )}
+          </div>
+
+          {showJdEditor ? (
+            <div className="space-y-4">
+              <textarea
+                className="field-control min-h-[300px] resize-y text-[14px]"
+                value={editJdText}
+                onChange={(e) => setEditJdText(e.target.value)}
+                placeholder={t('campaigns.wizardJdHint')}
+              />
+              <div className="flex gap-2">
+                <Button onClick={handleSaveJd} disabled={savingJd || !editJdText.trim()}>
+                  {savingJd ? t('common.saving') : t('common.save')}
+                </Button>
+                <Button variant="secondary" onClick={() => {
+                  setShowJdEditor(false);
+                  setEditJdText(jd.description_text);
+                }}>
+                  {t('common.cancel')}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-md border border-border-subtle bg-surface p-4">
+              <div className="prose prose-sm prose-neutral dark:prose-invert max-w-none whitespace-pre-wrap text-[14px]">
+                {jd.description_text}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {isEditable && (
         <section className="border-t border-border py-6">
           <div className="mb-5 flex items-baseline justify-between gap-4">
@@ -665,27 +738,30 @@ export default function CampaignDetailPage() {
             </p>
           </div>
 
-          <label
+          <div
             className={`flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-border px-4 py-6 text-center text-[13px] text-muted transition-colors hover:border-accent/50 hover:text-foreground ${bulkUploading ? 'pointer-events-none opacity-50' : ''}`}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
               if (e.dataTransfer.files.length) void handleBulkUpload(e.dataTransfer.files);
             }}
+            onClick={() => fileInputRef.current?.click()}
           >
             {bulkUploading ? t('campaigns.cvUploading') : t('campaigns.bulkDrop')}
             <input
+              ref={fileInputRef}
               type="file"
               accept="application/pdf,.pdf"
               multiple
               className="sr-only"
               disabled={bulkUploading}
+              tabIndex={-1}
               onChange={(e) => {
                 if (e.target.files?.length) void handleBulkUpload(e.target.files);
                 e.target.value = '';
               }}
             />
-          </label>
+          </div>
 
           {importItems.filter((i) => i.status !== 'confirmed').length > 0 && (
             <div className="mt-4 overflow-x-auto rounded-lg border border-border">

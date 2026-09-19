@@ -70,9 +70,7 @@ export type StartInterviewResult =
   | { ok: true }
   | { ok: false; status: number; message: string | null };
 
-export interface ResumeInterviewCheckpoint {
-  attempts_remaining: number;
-}
+export type ResumeInterviewCheckpoint = InterviewSessionCheckpoint;
 
 export type InterruptReason =
   | 'tab_hidden'
@@ -101,7 +99,18 @@ export interface RecordInterviewSignalInput {
 }
 
 export interface InterviewSessionCheckpoint {
-  session?: {
+  session: {
+    status: string;
     language_preference?: string | null;
-  } | null;
+  };
+  completed_qa: unknown[];
+  current_question_index: number;
+  attempts_remaining: number;
+  interrupt_events: Array<{
+    id: string;
+    attempt_number: number;
+    question_index: number;
+    reasons: string[];
+    created_at: string;
+  }>;
 }

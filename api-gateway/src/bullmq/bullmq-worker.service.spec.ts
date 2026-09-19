@@ -19,6 +19,7 @@ jest.mock('bullmq', () => {
 describe('BullMQWorkerService', () => {
   let service: BullMQWorkerService;
   let mockDlqQueue: { add: jest.Mock; close: jest.Mock };
+  let mockConfigService: { get: jest.Mock };
 
   const config: BullMQModuleConfig = {
     redisUrl: 'redis://localhost:6379',
@@ -34,6 +35,9 @@ describe('BullMQWorkerService', () => {
       add: jest.fn().mockResolvedValue({ id: 'dlq-job-1' }),
       close: jest.fn().mockResolvedValue(undefined),
     };
+    mockConfigService = {
+      get: jest.fn().mockReturnValue(undefined),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -42,7 +46,7 @@ describe('BullMQWorkerService', () => {
         { provide: BULLMQ_DLQ, useValue: mockDlqQueue },
         {
           provide: ConfigService,
-          useValue: { get: jest.fn().mockReturnValue(undefined) },
+          useValue: mockConfigService,
         },
       ],
     }).compile();
@@ -143,8 +147,8 @@ describe('BullMQWorkerService', () => {
   });
 
   it('should close worker and DLQ queue on module destroy', async () => {
-    // Start the worker first
-    service.onModuleInit();
+    mockConfigService.get.mockReturnValue('true');
+    service.onApplicationBootstrap();
 
     await service.onModuleDestroy();
     expect(mockDlqQueue.close).toHaveBeenCalled();

@@ -80,6 +80,8 @@ FROM python:3.11-slim AS dependencies
 ENV VIRTUAL_ENV=/opt/venv \
     PATH=/opt/venv/bin:$PATH \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_RETRIES=5 \
+    PIP_TIMEOUT=120 \
     HOME=/opt/app-home \
     BAKED_EMBEDDING_HOME=/opt/baked-minilm-onnx \
     BAKED_WHISPER_HOME=/opt/baked-whisper-ggml

@@ -7,8 +7,8 @@ import { useOrgStore } from '@/stores/org-store';
 import { RowActionsMenu } from '@/components/row-actions-menu';
 import { showToast } from '@/components/toast-stack';
 import { Button } from '@/components/ui/button';
-import {
-  useDeleteCandidateCvMutation,
+import { ArrowRight } from '@phosphor-icons/react';
+import { useDeleteCandidateCvMutation,
   useGenerateInviteMutation,
   useRemoveCandidateMutation,
   useUploadCandidateCvMutation,
@@ -46,11 +46,24 @@ export function CandidateRowActions({ candidate, origin }: CandidateRowActionsPr
 
   async function handleGenerateInvite() {
     try {
-      await generateInvite.mutateAsync({
+      const result = await generateInvite.mutateAsync({
         campaignId: candidate.campaign_id,
         candidateId: candidate.candidate_id,
         expiresAt: candidate.campaign_expires_at,
       });
+      showToast(
+        <div className="flex flex-col gap-2">
+          <span>{t('campaigns.generateInviteSuccess')}</span>
+          <Link
+            href={`/invitations?highlight=${candidate.candidate_id}`}
+            className="inline-flex w-fit items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-[12px] font-medium text-background transition-colors hover:bg-foreground/90"
+          >
+            {t('campaigns.nextStepInvitations')} <ArrowRight size={12} weight="bold" />
+          </Link>
+        </div>,
+        'success',
+        8000
+      );
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('mail.invitation.failedCreate'), 'error');
     }
@@ -100,14 +113,6 @@ export function CandidateRowActions({ candidate, origin }: CandidateRowActionsPr
     !campaignHasExpired(candidate.campaign_expires_at);
 
   const actions: Parameters<typeof RowActionsMenu>[0]['actions'] = [];
-
-  if (candidate.session_id) {
-    actions.push({
-      label: t('review.title'),
-      onSelect: () => {},
-      disabled: true,
-    });
-  }
 
   if (candidate.cv_document_id) {
     actions.push(

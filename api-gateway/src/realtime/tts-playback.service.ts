@@ -97,6 +97,7 @@ export class TtsPlaybackService {
     const startedAt = Date.now();
     let firstChunkLogged = false;
     let totalAudioBytes = 0;
+    let chunkCount = 0;
     let settled = false;
     const isCurrent = () => this.streamIds.get(sessionId) === streamId;
     const finish = () => {
@@ -117,6 +118,7 @@ export class TtsPlaybackService {
             );
           }
           totalAudioBytes += audio.byteLength;
+          chunkCount += 1;
           callbacks.sendAudio(audio);
         },
         onError: (error) => {
@@ -133,6 +135,9 @@ export class TtsPlaybackService {
           callbacks.resumeAudioIngress();
           callbacks.sendStreamConnected();
           callbacks.sendStreamState(streamId, 'ended');
+          this.logger.log(
+            `[slo] tts_stream_completed session=${sessionId} ms=${Date.now() - startedAt} chunks=${chunkCount} bytes=${totalAudioBytes}`,
+          );
           if (callbacks.onStreamDelivered) {
             // Estimate audio duration from bytes: 48kHz mono PCM16 = 96000 B/s.
             // This is a lower-bound — better than the word-count guess used for

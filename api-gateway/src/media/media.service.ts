@@ -401,6 +401,47 @@ export class MediaService {
         sessionId,
       ])
       .catch(() => ({ rows: [] as unknown[] }));
+
+    // Fallback: If technical_report is missing, generate one on-the-fly from technical_media_events
+    let effectiveTechnicalReport = technicalReport.rows[0] ?? null;
+    if (!effectiveTechnicalReport && technicalEvents.rows.length > 0) {
+      const tabSwitches = technicalEvents.rows.filter(e => e.event_type === 'tab_hidden').length;
+      const fullscreenExits = technicalEvents.rows.filter(e => e.event_type === 'fullscreen_exit').length;
+      const screenStops = technicalEvents.rows.filter(e => e.event_type === 'screen_share_stopped').length;
+      effectiveTechnicalReport = {
+        session_id: sessionId,
+        tab_switch_count: tabSwitches,
+        fullscreen_exit_count: fullscreenExits,
+        screen_share_stop_count: screenStops,
+        face_present_ratio: null,
+        camera_coverage_ratio: null,
+        observations: [
+          ...(tabSwitches > 0 ? [{ type: 'tab_switch', count: tabSwitches, source: 'browser_telemetry' }] : []),
+          ...(fullscreenExits > 0 ? [{ type: 'fullscreen_exit', count: fullscreenExits, source: 'browser_telemetry' }] : []),
+          ...(screenStops > 0 ? [{ type: 'screen_share_stop', count: screenStops, source: 'browser_telemetry' }] : []),
+        ],
+        disclaimer: 'Technical observations derived from raw browser telemetry.',
+      };
+    }
+
+    // Fallback: If integrity_report is missing, synthesize one with the recorded violations
+    let effectiveIntegrityReport = integrityReport.rows[0] ?? null;
+    if (!effectiveIntegrityReport && interrupts.rows.length > 0) {
+      const isForfeited = session.status === 'forfeited';
+      effectiveIntegrityReport = {
+        session_id: sessionId,
+        final_trust_score: isForfeited ? 0.0 : 0.75,
+        integrity_tag: isForfeited ? 'RED' : 'YELLOW',
+        action_taken: isForfeited ? 'SESSION_FORFEITED' : 'FLAGGED_FOR_HR_REVIEW',
+        vision_telemetry: {},
+        voice_biometrics: {},
+        behavioral_cadence: {},
+        scorecard: {
+          interrupt_count: interrupts.rows.length,
+          reasons: [...new Set(interrupts.rows.flatMap(i => i.reasons || []))],
+        },
+      };
+    }
     const manifest = await this.db.query(
       `SELECT * FROM session_media_manifests WHERE session_id = $1 ORDER BY revision DESC LIMIT 1`,
       [sessionId],
@@ -474,8 +515,8 @@ export class MediaService {
       signals: signals.rows,
       interrupt_events: interrupts.rows,
       technical_events: technicalEvents.rows,
-      technical_report: technicalReport.rows[0] ?? null,
-      integrity_report: integrityReport.rows[0] ?? null,
+      technical_report: effectiveTechnicalReport,
+      integrity_report: effectiveIntegrityReport,
       manifest: manifest.rows[0] ?? null,
       pip_media: pip ? { ...pip, playback_url: pip_playback_url } : null,
       pip_playback_url,

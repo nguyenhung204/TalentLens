@@ -13,8 +13,11 @@ service WorkflowService {
   // Submits a candidate's answer for evaluation within the active workflow.
   rpc SubmitAnswer(AnswerSubmission) returns (AnswerAcknowledgement);
 
-  // Notifies the workflow of a candidate lifecycle event (joined room / ready to start).
+  // Notifies the workflow of a candidate lifecycle event (joined room / ready to start / forfeited).
   rpc NotifyCandidateEvent(CandidateEventRequest) returns (CandidateEventAck);
+
+  // Notifies the workflow that the session was forfeited due to proctoring violations.
+  rpc NotifySessionForfeited(SessionForfeitedRequest) returns (SessionForfeitedAck);
 
   // Retrieves aggregated analytics data for a specified time range.
   rpc GetAnalytics(AnalyticsQuery) returns (AnalyticsResponse);
@@ -83,6 +86,18 @@ message CandidateEventRequest {
 
 // Acknowledgement of candidate event signal delivery.
 message CandidateEventAck {
+  bool acknowledged = 1;
+}
+
+// Request to notify workflow that session was forfeited.
+message SessionForfeitedRequest {
+  string session_id = 1;
+  int32 attempt_count = 2;
+  repeated string reasons = 3;
+}
+
+// Acknowledgement of session forfeited notification.
+message SessionForfeitedAck {
   bool acknowledged = 1;
 }
 

@@ -31,6 +31,7 @@ type interviewRun struct {
 	candidateEventCh workflow.ReceiveChannel
 
 	questioningDone bool
+	forfeited       bool
 }
 
 func defaultRetryPolicy() *temporal.RetryPolicy {

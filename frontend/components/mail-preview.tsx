@@ -37,8 +37,18 @@ function renderDesign(designHtml: string, body: string): string {
   // Deliveries store fully rendered HTML. Campaign-template previews still
   // contain placeholders and are rendered below with representative values.
   if (!designHtml.includes('{{content_body}}')) return designHtml;
+
+  let cleanBody = body;
+  // If the template design already features a CTA using {{interview_url}},
+  // omit duplicate raw URLs from the body.
+  if (designHtml.includes('{{interview_url}}')) {
+    cleanBody = cleanBody
+      .replace(/(?:(?:Nhấn vào link|Click on the link|Start your interview|Truy cập link)[^\n]*\n+)?{{interview_url}}\n*/gi, '')
+      .trim();
+  }
+
   return designHtml
-    .replaceAll('{{content_body}}', escapeForHtml(body))
+    .replaceAll('{{content_body}}', escapeForHtml(cleanBody))
     .replaceAll('{{candidate_name}}', 'Alex Morgan')
     .replaceAll('{{campaign_title}}', 'Backend Engineer')
     .replaceAll('{{organization_name}}', 'TalentLens')

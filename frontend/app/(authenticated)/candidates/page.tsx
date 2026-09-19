@@ -66,7 +66,7 @@ function CandidatesPageInner() {
   const addCandidate = useAddCandidateMutation(currentOrgId);
 
   const candidatesData = candidatesQuery.data ?? [];
-  const campaigns = campaignsQuery.data ?? [];
+  const campaigns = campaignsQuery.data?.items ?? [];
   const loading = Boolean(currentOrgId) && candidatesQuery.isPending;
   const error = candidatesQuery.error ? (candidatesQuery.error as Error).message : null;
 

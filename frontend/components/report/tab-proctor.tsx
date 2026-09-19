@@ -201,7 +201,9 @@ export function TabProctor({
         <span className="text-[11px] text-muted">
           {(integrityReport?.action_taken ?? 'NONE') === 'NONE'
             ? t('review.noAutomaticAction')
-            : t('review.flaggedForReview')}
+            : (integrityReport?.action_taken === 'SESSION_FORFEITED'
+                ? 'Session was forfeited due to violation limits exceeded'
+                : t('review.flaggedForReview'))}
         </span>
       </div>
 

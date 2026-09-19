@@ -11,17 +11,16 @@ import { computeGaplessStart } from '@/lib/tts-gapless-schedule';
 
 const MAX_TTS_MS = 90_000;
 const SUSPEND_WATCHDOG_MS = 2_500;
-const BASE_PREBUFFER_SEC = 0.9;
-const PREBUFFER_GROWTH_SEC = 0.7;
-const MAX_PREBUFFER_SEC = 3.5;
-const PRIME_WAIT_FACTOR = 1.6;
-const MIN_PRIME_WAIT_MS = 600;
+const BASE_PREBUFFER_SEC = 0.6;
+const PRIME_WAIT_FACTOR = 1.4;
+const MIN_PRIME_WAIT_MS = 400;
 const TTS_GAIN = 1.35;
 const SCHEDULE_LEAD_SEC = 0.005;
+const CLOCK_DRIFT_EPSILON = 0.02; // 20ms tolerance for AudioContext clock drift / rounding
 const END_GRACE_MS = 350;
 
 type AudioContextCtor = typeof AudioContext;
-type ScheduleResult = 'scheduled' | 'rebuffer' | 'failed';
+type ScheduleResult = 'scheduled' | 'failed';
 
 interface UseWebAudioTtsOptions {
   generationRef: MutableRefObject<number>;
@@ -30,6 +29,14 @@ interface UseWebAudioTtsOptions {
   streamOpenRef: MutableRefObject<boolean>;
   onFirstAudible: (delayMs: number) => void;
   onPlayingChange: (playing: boolean) => void;
+}
+
+function applyMicroFade(pcm: Float32Array, sampleRate: number): void {
+  // 4ms linear ramp to prevent pops/clicks when resuming after an underrun gap
+  const fadeSamples = Math.min(pcm.length, Math.floor(sampleRate * 0.004));
+  for (let i = 0; i < fadeSamples; i++) {
+    pcm[i] = pcm[i]! * (i / fadeSamples);
+  }
 }
 
 function getAudioContextCtor(): AudioContextCtor | null {
@@ -62,6 +69,12 @@ export function useWebAudioTts({
   const primedRef = useRef(false);
   const prebufferTargetRef = useRef(BASE_PREBUFFER_SEC);
   const primeDeadlineRef = useRef(0);
+  const metricsRef = useRef({
+    chunks: 0,
+    audioSeconds: 0,
+    underruns: 0,
+    maxGapMs: 0,
+  });
   const primeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const endWatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suspendWatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -122,6 +135,12 @@ export function useWebAudioTts({
     primedRef.current = false;
     prebufferTargetRef.current = BASE_PREBUFFER_SEC;
     primeDeadlineRef.current = 0;
+    metricsRef.current = {
+      chunks: 0,
+      audioSeconds: 0,
+      underruns: 0,
+      maxGapMs: 0,
+    };
     explicitStreamLifecycleRef.current = false;
     streamOpenRef.current = false;
   }, [
@@ -192,12 +211,20 @@ export function useWebAudioTts({
 
       void context.resume().catch(() => undefined);
       const now = context.currentTime;
-      if (nextPlayTimeRef.current > 0 && nextPlayTimeRef.current <= now) {
-        return 'rebuffer';
+      const scheduledEnd = nextPlayTimeRef.current;
+      const gapSeconds = scheduledEnd > 0 ? now - scheduledEnd : 0;
+      const underrun = gapSeconds > CLOCK_DRIFT_EPSILON;
+      const pcm = new Float32Array(packet.pcm);
+      if (underrun) {
+        applyMicroFade(pcm, packet.sampleRate);
+        metricsRef.current.underruns += 1;
+        metricsRef.current.maxGapMs = Math.max(
+          metricsRef.current.maxGapMs,
+          Math.round(gapSeconds * 1000),
+        );
       }
-
-      const buffer = context.createBuffer(1, packet.pcm.length, packet.sampleRate);
-      buffer.copyToChannel(new Float32Array(packet.pcm), 0);
+      const buffer = context.createBuffer(1, pcm.length, packet.sampleRate);
+      buffer.copyToChannel(pcm, 0);
       const source = context.createBufferSource();
       source.buffer = buffer;
       source.connect(gainNodeRef.current ?? context.destination);
@@ -208,6 +235,8 @@ export function useWebAudioTts({
           : now + SCHEDULE_LEAD_SEC;
       source.start(startAt);
       nextPlayTimeRef.current = startAt + buffer.duration;
+      metricsRef.current.chunks += 1;
+      metricsRef.current.audioSeconds += buffer.duration;
       activeSourcesRef.current.push(source);
       onFirstAudible(Math.max(0, (startAt - now) * 1000));
 
@@ -278,29 +307,6 @@ export function useWebAudioTts({
         const packet = pendingPcmRef.current[0]!;
         const result = schedulePcmBuffer(generation, packet);
         if (result === 'failed') return false;
-        if (result === 'rebuffer') {
-          prebufferTargetRef.current = Math.min(
-            MAX_PREBUFFER_SEC,
-            prebufferTargetRef.current + PREBUFFER_GROWTH_SEC,
-          );
-          console.warn(
-            `[TTS Web Audio] Underrun — rebuffering to ${prebufferTargetRef.current.toFixed(2)}s`,
-          );
-          primedRef.current = false;
-          nextPlayTimeRef.current = 0;
-          primeDeadlineRef.current =
-            Date.now() +
-            Math.max(
-              MIN_PRIME_WAIT_MS,
-              prebufferTargetRef.current * PRIME_WAIT_FACTOR * 1000,
-            );
-          clearPrimeTimer();
-          primeTimerRef.current = setTimeout(() => {
-            primeTimerRef.current = null;
-            void pumpPending(generation);
-          }, Math.max(0, primeDeadlineRef.current - Date.now()));
-          return true;
-        }
         pendingPcmRef.current.shift();
       }
       return true;
@@ -337,8 +343,15 @@ export function useWebAudioTts({
     const generation = generationRef.current;
     if (pendingPcmRef.current.length > 0) {
       void pumpPending(generation);
-      return;
     }
+    const metrics = metricsRef.current;
+    console.info('[TTS Web Audio] stream completed', {
+      chunks: metrics.chunks,
+      audioSeconds: Number(metrics.audioSeconds.toFixed(2)),
+      underruns: metrics.underruns,
+      maxGapMs: metrics.maxGapMs,
+    });
+    if (pendingPcmRef.current.length > 0) return;
     if (activeSourcesRef.current.length === 0) {
       stop();
       setPlaying(false);

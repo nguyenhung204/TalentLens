@@ -59,8 +59,14 @@ const buildPreview = (html: string, body: string) => {
   const cleaned = html.replaceAll(/\{\{[a-z_]+\}\}/g, (match) =>
     KNOWN_PLACEHOLDERS.has(match) ? match : '',
   );
+  let cleanBody = body || SAMPLE_BODY;
+  if (cleaned.includes('{{interview_url}}')) {
+    cleanBody = cleanBody
+      .replace(/(?:(?:Nhấn vào link|Click on the link|Start your interview|Truy cập link)[^\n]*\n+)?{{interview_url}}\n*/gi, '')
+      .trim();
+  }
   return cleaned
-    .replaceAll('{{content_body}}', escapeForHtml(body || SAMPLE_BODY))
+    .replaceAll('{{content_body}}', escapeForHtml(cleanBody))
     .replaceAll('{{candidate_name}}', 'Alex Morgan')
     .replaceAll('{{campaign_title}}', 'Backend Engineer')
     .replaceAll('{{organization_name}}', 'TalentLens')
@@ -76,7 +82,7 @@ export default function NewMailPage() {
   const { currentOrgId } = useOrgStore();
   const searchParams = useSearchParams();
   const router = useRouter();
-  const campaigns = useCampaignsQuery(currentOrgId).data ?? [];
+  const campaigns = useCampaignsQuery(currentOrgId).data?.items ?? [];
   const [step, setStep] = useState(0);
   const [language, setLanguage] = useState<'en' | 'vi'>(locale as 'en' | 'vi');
   const [library, setLibrary] = useState<MailLibrary>({
@@ -220,8 +226,8 @@ export default function NewMailPage() {
       const result = await generateMailContent({
         action,
         instruction: effectiveInstruction,
-        subject,
-        body,
+        subject: action === 'generate' ? undefined : subject,
+        body: action === 'generate' ? undefined : body,
         language,
         campaign_id: campaignId || undefined,
       });

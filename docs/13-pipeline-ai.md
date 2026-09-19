@@ -315,7 +315,7 @@ Phần lớn tham số VieNeu do admin chỉnh khi đang chạy qua bảng `plat
 |-----------------|----------|---------|
 | `VIENEU_BACKEND` | `onnx` | |
 | `VIENEU_PRECISION` (`tts.vieneu.precision`) | `fp32` (compose) / `int8` (mặc định admin) | int8 nhanh & nhẹ hơn trên CPU; fp32 chất lượng vocoder tối đa |
-| `tts.vieneu.first_chunk_seconds` (`FIRST_CHUNK_SECONDS`) | `0.50` | Gói audio đầu tiên |
+| `tts.vieneu.first_chunk_seconds` (`FIRST_CHUNK_SECONDS`) | `0.80` | Gói đầu đủ vượt đệm khởi động 0,60 giây của trình duyệt |
 | `tts.vieneu.stream_chunk_seconds` (`STREAM_CHUNK_SECONDS`) | `1.50` | Chunk kế tiếp (ít mối nối WAV hơn) |
 | `tts.vieneu.zero_cross_window_seconds` | `0.050` | Cửa sổ tìm điểm cắt zero-crossing |
 | `tts.vieneu.edge_fade_ms` | `4` | Fade rất ngắn ở biên gói để chống click/pop |

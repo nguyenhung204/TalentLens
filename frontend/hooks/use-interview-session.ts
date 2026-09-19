@@ -630,6 +630,10 @@ export function useInterviewSession({
       proctorPausedRef.current = true;
       suppressTtsRef.current = true;
       clearListenTimers();
+      clearPendingCommit();
+      latestPartialRef.current = '';
+      setPartialTranscript('');
+      resetAnswerBuffers();
       endProcessing();
       suspendPlayback();
     };
@@ -638,6 +642,8 @@ export function useInterviewSession({
       isConcludingRef.current = false;
       proctorPausedRef.current = false;
       suppressTtsRef.current = false;
+      latestPartialRef.current = '';
+      setPartialTranscript('');
       // Clear the "already encouraged" gate so that if the session was paused
       // while a no-answer encourage sub-turn was pending, the silence timer can
       // fire again after resume and eventually advance to the next question.

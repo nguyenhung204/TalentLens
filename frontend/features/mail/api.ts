@@ -1,5 +1,5 @@
 import { apiJson, apiRequest } from '@/lib/api-client';
-import type { CampaignMailSnapshot, MailCustomTemplate, MailDelivery, MailDesignVersion, MailLibrary, MailStatus, OrganizationMailDesign } from './types';
+import type { BulkSendResult, CampaignMailSnapshot, MailCustomTemplate, MailDelivery, MailDesignVersion, MailLibrary, MailStatus, OrganizationMailDesign } from './types';
 
 export function listMail(filters: { status?: MailStatus; campaignId?: string; candidate?: string } = {}) {
   const query = new URLSearchParams();
@@ -93,3 +93,20 @@ export function createMailDesignDraft(input: { name: string; language: 'en' | 'v
 export function createMailDesignVersion(designId: string) { return apiJson<MailDesignVersion>(`/mail/admin/designs/${encodeURIComponent(designId)}/versions`, { method: 'POST' }, 'Failed to create design version'); }
 export function updateMailDesignDraft(id: string, input: { name?: string; html?: string; style?: string }) { return apiJson<MailDesignVersion>(`/mail/admin/design-versions/${encodeURIComponent(id)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) }, 'Failed to update design draft'); }
 export function releaseMailDesign(id: string) { return apiJson<MailDesignVersion>(`/mail/admin/design-versions/${encodeURIComponent(id)}/release`, { method: 'POST' }, 'Failed to release design'); }
+
+export function bulkSendMail(input: {
+  invite_ids: string[];
+  subject?: string;
+  body?: string;
+  design_html?: string;
+}) {
+  return apiJson<BulkSendResult>(
+    '/mail/bulk-send',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+    'Failed to send bulk invitation emails',
+  );
+}

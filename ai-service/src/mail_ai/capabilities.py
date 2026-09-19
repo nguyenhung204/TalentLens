@@ -51,7 +51,8 @@ class MailAICapabilities:
             raise ValueError("Unsupported mail content action")
         validate_language(language)
         if self._provider is None:
-            return MailContentResult(subject=subject, body=body)
+            fb_subject, fb_body = self._fallback_content(language=language, action=action, subject=subject, body=body)
+            return MailContentResult(subject=fb_subject, body=fb_body)
         payload = self._provider.generate_json(
             system_prompt=prompts.content_system_prompt(),
             user_prompt=prompts.content_user_prompt(
@@ -96,3 +97,25 @@ class MailAICapabilities:
     def _fallback_design(language: str) -> str:
         cta = "Bắt đầu phỏng vấn" if language == "vi" else "Start interview"
         return f'<!doctype html><html><body style="margin:0;background:#f6f8fb;font-family:Arial,sans-serif"><main style="max-width:640px;margin:32px auto;padding:32px;background:#fff;color:#17202a;line-height:1.6"><div>{{{{content_body}}}}</div><p><a href="{{{{interview_url}}}}">{html.escape(cta)}</a></p></main></body></html>'
+
+    @staticmethod
+    def _fallback_content(*, language: str, action: str, subject: str, body: str) -> tuple[str, str]:
+        if language == "vi":
+            fb_subject = "Thư mời phỏng vấn {{campaign_title}}"
+            fb_body = (
+                "Chào {{candidate_name}},\n\n"
+                "{{organization_name}} trân trọng mời bạn tham gia phỏng vấn cho vị trí {{campaign_title}}.\n\n"
+                "Nhấn vào link bên dưới để bắt đầu phỏng vấn:\n{{interview_url}}\n\n"
+                "Trân trọng,\n{{recruiter_name}}"
+            )
+        else:
+            fb_subject = "Interview invitation for {{campaign_title}}"
+            fb_body = (
+                "Hello {{candidate_name}},\n\n"
+                "{{organization_name}} would like to invite you to interview for the {{campaign_title}} position.\n\n"
+                "Start your interview here:\n{{interview_url}}\n\n"
+                "Best regards,\n{{recruiter_name}}"
+            )
+        if action == "generate":
+            return fb_subject, fb_body
+        return (subject or fb_subject, body or fb_body)

@@ -63,11 +63,11 @@ export function CustomTemplateDesignPicker({
   return (
     <div className="space-y-5">
       <div className="grid max-h-60 grid-cols-1 gap-2 overflow-y-auto rounded-lg border border-border bg-surface p-2">
-        {items.map((item) => {
+        {items.map((item, idx) => {
           const isSelected = selected.name === item.name && selected.html === item.html;
           return (
             <button
-              key={`${item.name}-${item.systemTemplateId ?? item.designVersionId ?? item.organizationDesignId ?? Math.random()}`}
+              key={`${item.name}-${item.systemTemplateId ?? item.designVersionId ?? item.organizationDesignId ?? idx}`}
               type="button"
               onClick={() => selectDesign(item)}
               className={`flex items-center rounded-md px-3 py-2 text-left text-[13px] transition ${

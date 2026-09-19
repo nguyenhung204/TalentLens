@@ -1,4 +1,10 @@
-import { Injectable, Logger, NotFoundException, Inject } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  BadRequestException,
+  Inject,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Client as MinioClient } from 'minio';
 import puppeteer, { Browser, Page } from 'puppeteer';
@@ -45,7 +51,7 @@ export class ReportService {
     sessionId: string,
     accessToken: string | undefined,
   ): Promise<{ download_url: string; minio_path: string }> {
-    await this.assertHrAccess(userId, sessionId);
+    await this.assertHrAccess(userId, sessionId, true);
 
     const queueWaitMs = 120_000;
 
@@ -222,12 +228,14 @@ export class ReportService {
   private async assertHrAccess(
     userId: string,
     sessionId: string,
+    requireCompleted = false,
   ): Promise<string | null> {
     const result = await this.db.query<{
       id: string;
       organization_id: string | null;
+      status: string;
     }>(
-      `SELECT s.id, c.organization_id
+      `SELECT s.id, c.organization_id, s.status
        FROM interview_sessions s
        JOIN campaigns c ON c.id = s.campaign_id
        JOIN organization_members om ON om.org_id = c.organization_id
@@ -238,6 +246,11 @@ export class ReportService {
     if (!row) {
       throw new NotFoundException(
         `Session ${sessionId} not found or forbidden`,
+      );
+    }
+    if (requireCompleted && row.status !== 'completed') {
+      throw new BadRequestException(
+        `Cannot export report PDF: session ${sessionId} is not completed (current status: ${row.status})`,
       );
     }
     return row.organization_id ?? null;

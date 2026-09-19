@@ -36,7 +36,7 @@ from messaging.serialization import JsonValueDeserializer
 logger = logging.getLogger(__name__)
 
 # Topics to subscribe to
-TOPICS = ["cv.uploaded", "job_description.created", "cv.processed", "cv.jd_match.requested"]
+TOPICS = ["cv.uploaded", "job_description.created", "job_description.updated", "cv.processed", "cv.jd_match.requested"]
 
 # Consumer group ID
 CONSUMER_GROUP_ID = "ai-service-consumer"
@@ -248,6 +248,8 @@ class AIKafkaConsumer:
             self._handle_cv_uploaded(payload, event_id)
         elif topic == "job_description.created":
             self._handle_job_description_created(payload, event_id)
+        elif topic == "job_description.updated":
+            self._handle_job_description_updated(payload, event_id)
         elif topic == "cv.processed":
             self._handle_cv_processed_for_analysis(payload, event_id)
         elif topic == "cv.jd_match.requested":
@@ -283,6 +285,15 @@ class AIKafkaConsumer:
         )
 
     def _handle_job_description_created(self, payload: dict[str, Any], event_id: str) -> None:
+        handle_job_description_created(
+            payload,
+            event_id,
+            jd_analyzer_service=self._jd_analyzer_service,
+            kafka_producer=self._kafka_producer,
+        )
+
+    def _handle_job_description_updated(self, payload: dict[str, Any], event_id: str) -> None:
+        # Reuse the same analysis logic as creation
         handle_job_description_created(
             payload,
             event_id,

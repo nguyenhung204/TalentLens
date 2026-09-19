@@ -38,6 +38,8 @@ import {
   type AnswerAcknowledgement,
   type CandidateEventRequest,
   type CandidateEventAck,
+  type SessionForfeitedRequest,
+  type SessionForfeitedAck,
   type AnalyticsQuery,
   type AnalyticsResponse,
   type WorkflowStatusRequest,
@@ -256,6 +258,22 @@ export class GrpcClientService implements OnModuleDestroy {
     return this.unaryCallWithRetry(
       'workflow',
       'notifyCandidateEvent',
+      request,
+      options,
+    );
+  }
+
+  /**
+   * Unary call to Workflow Service: NotifySessionForfeited
+   * Notifies the Temporal workflow that the session was forfeited due to proctoring violations.
+   */
+  async callNotifySessionForfeited(
+    request: SessionForfeitedRequest,
+    options?: GrpcCallOptions,
+  ): Promise<SessionForfeitedAck> {
+    return this.unaryCallWithRetry(
+      'workflow',
+      'notifySessionForfeited',
       request,
       options,
     );

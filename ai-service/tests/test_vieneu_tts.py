@@ -110,10 +110,10 @@ def test_synthesize_stream_yields_one_wav_per_sentence_blocking():
 
 
 def test_synthesize_stream_emits_multiple_mini_wavs():
-    # ~0.6s @ 48k → first fast chunk + steady chunks.
+    # ~1.0s @ 48k → first fast chunk (0.8s) + steady/tail chunk.
     frames = [
-        np.zeros(16_000, dtype=np.float32),
-        np.zeros(16_000, dtype=np.float32),
+        np.zeros(24_000, dtype=np.float32),
+        np.zeros(24_000, dtype=np.float32),
     ]
     fake = _StreamEngine(frames)
     engine = VieNeuTTSEngine(engine=fake, sample_rate=48_000)
@@ -125,8 +125,8 @@ def test_synthesize_stream_emits_multiple_mini_wavs():
 
 
 def test_progressive_cadence_reduces_fragment_count_for_medium_sentence():
-    # 32k samples (~0.67s) with 0.50/1.50 cadence → first chunk + tail.
-    frames = [np.zeros(32_000, dtype=np.float32)]
+    # 48k samples (1s) with 0.80/1.50 cadence → first chunk + tail.
+    frames = [np.zeros(48_000, dtype=np.float32)]
     fake = _StreamEngine(frames)
     engine = VieNeuTTSEngine(engine=fake, sample_rate=48_000)
     wavs = list(engine.synthesize_stream("Xin chao tat ca moi nguoi.", voice_hint="vi"))

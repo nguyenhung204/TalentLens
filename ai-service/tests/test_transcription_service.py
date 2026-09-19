@@ -792,6 +792,7 @@ class TestLanguageLocking:
         """finalize() must run a single bounded whisper pass, never grind
         through minutes of backlog audio after the stream has ended."""
         engine = WhisperTranscriptionEngine(model_name="tiny")
+        self._enable_gpu_partials(engine)
         model, _ = self._make_fake_model(detected="en", probability=0.9)
         engine._model = model
         engine._loaded = True

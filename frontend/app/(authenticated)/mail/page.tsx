@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { ArrowClockwise, EnvelopeSimple, FileText } from '@phosphor-icons/react';
+import { ArrowClockwise, EnvelopeSimple, FileText, PaperPlaneTilt } from '@phosphor-icons/react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Badge, type BadgeVariant } from '@/components/ui/badge';
@@ -19,6 +19,7 @@ import { useI18n } from '@/lib/i18n';
 import { showToast } from '@/components/toast-stack';
 import { CustomTemplateList } from '@/components/mail/custom-template-list';
 import { CustomTemplateDrawer } from '@/components/mail/custom-template-drawer';
+import { BulkSendDrawer } from '@/components/mail/bulk-send-drawer';
 
 const statusVariant = (status: MailStatus): BadgeVariant =>
   ['SENT', 'DELIVERED'].includes(status) ? 'success'
@@ -53,6 +54,10 @@ export default function MailPage() {
   const [templatesEpoch, setTemplatesEpoch] = useState(() =>
     searchParams.get('tab') === 'templates' ? 1 : 0
   );
+  const [bulkSendOpen, setBulkSendOpen] = useState(() =>
+    searchParams.get('bulk') === 'true' || searchParams.get('action') === 'bulk-send'
+  );
+  const [historyEpoch, setHistoryEpoch] = useState(0);
 
   const [rows, setRows] = useState<MailDelivery[]>([]);
   const [candidate, setCandidate] = useState('');
@@ -92,10 +97,10 @@ export default function MailPage() {
       window.clearTimeout(debounce);
       window.clearInterval(refresh);
     };
-  }, [candidate, t]);
+  }, [candidate, historyEpoch, t]);
 
   useEffect(() => {
-    const campaigns = campaignsQuery.data ?? [];
+    const campaigns = campaignsQuery.data?.items ?? [];
     if (tab !== 'templates' || campaigns.length === 0) return;
     setTemplatesLoading(true);
     setPreviewTemplate(null);
@@ -171,7 +176,12 @@ export default function MailPage() {
           <h1 className="text-[24px] font-semibold text-foreground">{t('mail.title')}</h1>
           <p className="mt-1 text-[13px] text-muted">{t('mail.history')}</p>
         </div>
-        <Button asChild size="sm"><Link href="/mail/new">{t('mail.createCampaignMail')}</Link></Button>
+        <div className="flex items-center gap-2">
+          <Button size="sm" variant="secondary" onClick={() => setBulkSendOpen(true)}>
+            <PaperPlaneTilt size={14} className="mr-1.5" /> Gửi thư mời hàng loạt
+          </Button>
+          <Button asChild size="sm"><Link href="/mail/new">{t('mail.createCampaignMail')}</Link></Button>
+        </div>
       </header>
 
       {/* Tab bar */}
@@ -361,6 +371,13 @@ export default function MailPage() {
         template={editingTemplate}
         mode={templateMode}
         onClose={closeTemplateEditor}
+      />
+
+      {/* Bulk send invitation drawer */}
+      <BulkSendDrawer
+        open={bulkSendOpen}
+        onClose={() => setBulkSendOpen(false)}
+        onSuccess={() => setHistoryEpoch((e) => e + 1)}
       />
     </div>
   );

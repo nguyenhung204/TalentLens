@@ -9,7 +9,23 @@ import (
 )
 
 // runCloseout waits for media + offline STT, then evaluates and emits session.completed.
+// If the session was forfeited, it skips evaluation and completes as forfeited.
 func (r *interviewRun) runCloseout() (*WorkflowResult, error) {
+	// Check if session was forfeited
+	if r.forfeited {
+		r.state.CurrentPhase = PhaseCompleted
+		now := workflow.Now(r.ctx)
+		r.state.CompletedAt = &now
+		r.logger.Info("Session forfeited - completing without evaluation", "sessionId", r.state.SessionID)
+		return &WorkflowResult{
+			SessionID:   r.state.SessionID,
+			FinalPhase:  PhaseCompleted,
+			Questions:   r.state.Questions,
+			Evaluations: r.state.Evaluations,
+			CompletedAt: now,
+		}, nil
+	}
+
 	r.awaitMediaManifest()
 	if !r.awaitOfflineSTT() {
 		return r.errorResult()

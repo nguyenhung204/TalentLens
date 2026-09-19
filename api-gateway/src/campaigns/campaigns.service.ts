@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { JDService } from '../job-descriptions/jd.service';
 import { CampaignRepository } from '../database';
 import { CvImportService } from './cv-import.service';
@@ -17,6 +17,9 @@ import {
   RequestImportCvUploadDto,
   UpdateCampaignDto,
 } from './dto';
+import { UpdateJobDescriptionDto } from '../job-descriptions/dto';
+import { CampaignRow } from '../database/repositories/campaign.repository';
+import { PaginatedResponse } from '../history/interfaces';
 
 @Injectable()
 export class CampaignsService {
@@ -62,6 +65,22 @@ export class CampaignsService {
     });
   }
 
+  async getJd(userId: string, campaignId: string) {
+    const campaign = await this.getScoped(userId, campaignId);
+    if (!campaign.job_description_id) {
+      throw new NotFoundException('No job description linked to this campaign');
+    }
+    return this.jdService.getJobDescription(campaign.job_description_id);
+  }
+
+  async updateJd(userId: string, campaignId: string, dto: UpdateJobDescriptionDto) {
+    const campaign = await this.getScoped(userId, campaignId);
+    if (!campaign.job_description_id) {
+      throw new NotFoundException('No job description linked to this campaign');
+    }
+    return this.jdService.updateJobDescription(userId, campaign.job_description_id, dto);
+  }
+
   listQuestions(userId: string, campaignId: string) {
     return this.questions.listQuestions(userId, campaignId);
   }
@@ -78,9 +97,16 @@ export class CampaignsService {
     return this.questions.recommendQuestions(userId, campaignId, limit);
   }
 
-  async list(userId: string, orgId: string) {
+  async list(userId: string, orgId: string, page: number = 1, pageSize: number = 10): Promise<PaginatedResponse<CampaignRow>> {
     await this.assertMember(userId, orgId);
-    return this.campaignRepo.findByOrg(orgId);
+    const { items, total } = await this.campaignRepo.findByOrg(orgId, page, pageSize);
+    return {
+      items,
+      total,
+      page,
+      pageSize,
+      totalPages: Math.ceil(total / pageSize),
+    };
   }
 
   get(userId: string, campaignId: string) {

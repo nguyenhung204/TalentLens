@@ -71,6 +71,21 @@ class AIServiceStub:
                 request_serializer=ai__service__pb2.SessionEvaluationRequest.SerializeToString,
                 response_deserializer=ai__service__pb2.SessionEvaluationResponse.FromString,
                 _registered_method=True)
+        self.GenerateInvitationEmailDrafts = channel.unary_unary(
+                '/ai_service.AIService/GenerateInvitationEmailDrafts',
+                request_serializer=ai__service__pb2.InvitationEmailDraftRequest.SerializeToString,
+                response_deserializer=ai__service__pb2.InvitationEmailDraftResponse.FromString,
+                _registered_method=True)
+        self.GenerateMailContent = channel.unary_unary(
+                '/ai_service.AIService/GenerateMailContent',
+                request_serializer=ai__service__pb2.MailContentRequest.SerializeToString,
+                response_deserializer=ai__service__pb2.MailContentResponse.FromString,
+                _registered_method=True)
+        self.GenerateMailDesign = channel.unary_unary(
+                '/ai_service.AIService/GenerateMailDesign',
+                request_serializer=ai__service__pb2.MailDesignRequest.SerializeToString,
+                response_deserializer=ai__service__pb2.MailDesignResponse.FromString,
+                _registered_method=True)
 
 
 class AIServiceServicer:
@@ -130,6 +145,28 @@ class AIServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GenerateInvitationEmailDrafts(self, request, context):
+        """Produces editable recruiting-email drafts only. The AI service never sends
+        mail, writes delivery records, or accesses the provider.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GenerateMailContent(self, request, context):
+        """Mail authoring capabilities. They return proposals only; the API gateway
+        owns authorization, persistence, and campaign mutation.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GenerateMailDesign(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_AIServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -167,6 +204,21 @@ def add_AIServiceServicer_to_server(servicer, server):
                     servicer.EvaluateSession,
                     request_deserializer=ai__service__pb2.SessionEvaluationRequest.FromString,
                     response_serializer=ai__service__pb2.SessionEvaluationResponse.SerializeToString,
+            ),
+            'GenerateInvitationEmailDrafts': grpc.unary_unary_rpc_method_handler(
+                    servicer.GenerateInvitationEmailDrafts,
+                    request_deserializer=ai__service__pb2.InvitationEmailDraftRequest.FromString,
+                    response_serializer=ai__service__pb2.InvitationEmailDraftResponse.SerializeToString,
+            ),
+            'GenerateMailContent': grpc.unary_unary_rpc_method_handler(
+                    servicer.GenerateMailContent,
+                    request_deserializer=ai__service__pb2.MailContentRequest.FromString,
+                    response_serializer=ai__service__pb2.MailContentResponse.SerializeToString,
+            ),
+            'GenerateMailDesign': grpc.unary_unary_rpc_method_handler(
+                    servicer.GenerateMailDesign,
+                    request_deserializer=ai__service__pb2.MailDesignRequest.FromString,
+                    response_serializer=ai__service__pb2.MailDesignResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -360,6 +412,87 @@ class AIService:
             '/ai_service.AIService/EvaluateSession',
             ai__service__pb2.SessionEvaluationRequest.SerializeToString,
             ai__service__pb2.SessionEvaluationResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GenerateInvitationEmailDrafts(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ai_service.AIService/GenerateInvitationEmailDrafts',
+            ai__service__pb2.InvitationEmailDraftRequest.SerializeToString,
+            ai__service__pb2.InvitationEmailDraftResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GenerateMailContent(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ai_service.AIService/GenerateMailContent',
+            ai__service__pb2.MailContentRequest.SerializeToString,
+            ai__service__pb2.MailContentResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GenerateMailDesign(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ai_service.AIService/GenerateMailDesign',
+            ai__service__pb2.MailDesignRequest.SerializeToString,
+            ai__service__pb2.MailDesignResponse.FromString,
             options,
             channel_credentials,
             insecure,

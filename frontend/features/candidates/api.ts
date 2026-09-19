@@ -49,9 +49,12 @@ export async function listCampaignCandidates(
 export async function listAggregatedCandidates(
   organizationId: string,
 ): Promise<AggregatedCandidate[]> {
-  const campaigns = await listCampaigns(organizationId);
+  const campaignsResponse = await listCampaigns(organizationId);
+  const items = Array.isArray(campaignsResponse)
+    ? campaignsResponse
+    : (campaignsResponse?.items ?? []);
   const candidateLists = await Promise.all(
-    campaigns.map(async (campaign) => {
+    items.map(async (campaign) => {
       try {
         const candidates = await listCampaignCandidates(campaign.id);
         return candidates.map((candidate) => ({

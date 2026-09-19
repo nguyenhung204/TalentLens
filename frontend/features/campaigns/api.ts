@@ -10,6 +10,7 @@ import type {
   CreateCampaignInput,
   CreateCampaignResult,
   UpdateCampaignImportItemInput,
+  PaginatedResponse,
 } from './types';
 
 function campaignPath(campaignId: string): string {
@@ -21,13 +22,41 @@ function importItemPath(campaignId: string, itemId: string): string {
 }
 
 /** Campaign HTTP contract. Keep endpoint details out of route components. */
-export function listCampaigns(organizationId: string): Promise<CampaignSummary[]> {
-  const query = new URLSearchParams({ organization_id: organizationId });
+export function listCampaigns(
+  organizationId: string,
+  page?: number,
+  pageSize?: number,
+): Promise<PaginatedResponse<CampaignSummary>> {
+  const query = new URLSearchParams({
+    organization_id: organizationId,
+  });
+  if (page != null) query.set('page', String(page));
+  if (pageSize != null) query.set('pageSize', String(pageSize));
   return apiJson(`/campaigns?${query.toString()}`, undefined, 'Failed to load campaigns');
 }
 
 export function getCampaign(campaignId: string): Promise<CampaignDetail> {
   return apiJson(campaignPath(campaignId), undefined, 'Failed to load campaign');
+}
+
+export function getCampaignJd(campaignId: string): Promise<import('./types').JobDescription> {
+  return apiJson(
+    `${campaignPath(campaignId)}/jd`,
+    undefined,
+    'Failed to load job description',
+  );
+}
+
+export function updateCampaignJd(campaignId: string, payload: import('./types').UpdateJobDescriptionInput): Promise<import('./types').JobDescription> {
+  return apiJson(
+    `${campaignPath(campaignId)}/jd`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    'Failed to update job description',
+  );
 }
 
 export function deleteCampaign(campaignId: string): Promise<Response> {

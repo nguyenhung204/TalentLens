@@ -253,6 +253,7 @@ func (r *interviewRun) failQuestionDelivery(err error) {
 }
 
 func (r *interviewRun) applyLiveAction(signal SubmitAnswerSignal, action, spoken string, gate FollowUpGateResult) {
+	baseQuestionID := stripSoftTurnSuffix(signal.QuestionID)
 	switch action {
 	case "wait":
 		return
@@ -261,7 +262,7 @@ func (r *interviewRun) applyLiveAction(signal SubmitAnswerSignal, action, spoken
 		r.state.ConsecutiveRedirects = 0
 		r.appendInterviewer(spoken)
 		if err := r.emitGeneratedQuestion(
-			fmt.Sprintf("%s-encourage-%d", signal.QuestionID, r.state.EncourageCount),
+			fmt.Sprintf("%s-encourage-%d", baseQuestionID, r.state.EncourageCount),
 			spoken,
 			"encourage",
 		); err != nil {
@@ -272,7 +273,7 @@ func (r *interviewRun) applyLiveAction(signal SubmitAnswerSignal, action, spoken
 		r.state.ConsecutiveRedirects = 0
 		r.appendInterviewer(spoken)
 		if err := r.emitGeneratedQuestion(
-			fmt.Sprintf("%s-clarify-%d", signal.QuestionID, r.state.ClarifyCount),
+			fmt.Sprintf("%s-clarify-%d", baseQuestionID, r.state.ClarifyCount),
 			spoken,
 			"clarify",
 		); err != nil {
@@ -287,7 +288,7 @@ func (r *interviewRun) applyLiveAction(signal SubmitAnswerSignal, action, spoken
 		)
 		r.appendInterviewer(spoken)
 		if err := r.emitGeneratedQuestion(
-			fmt.Sprintf("%s-redirect-%d", signal.QuestionID, r.state.ConsecutiveRedirects),
+			fmt.Sprintf("%s-redirect-%d", baseQuestionID, r.state.ConsecutiveRedirects),
 			spoken,
 			"redirect",
 		); err != nil {
@@ -297,7 +298,7 @@ func (r *interviewRun) applyLiveAction(signal SubmitAnswerSignal, action, spoken
 		r.state.ConsecutiveRedirects = 0
 		r.appendInterviewer(spoken)
 		if err := r.emitGeneratedQuestion(
-			fmt.Sprintf("%s-confirm-%d", signal.QuestionID, r.state.PendingConfirmCount),
+			fmt.Sprintf("%s-confirm-%d", baseQuestionID, r.state.PendingConfirmCount),
 			spoken,
 			"confirm",
 		); err != nil {
@@ -310,7 +311,7 @@ func (r *interviewRun) applyLiveAction(signal SubmitAnswerSignal, action, spoken
 		r.state.ConsecutiveRedirects = 0
 		r.appendInterviewer(spoken)
 		if err := r.emitGeneratedQuestion(
-			fmt.Sprintf("%s-meta-%d", signal.QuestionID, r.state.MetaCount),
+			fmt.Sprintf("%s-meta-%d", baseQuestionID, r.state.MetaCount),
 			spoken,
 			"meta",
 		); err != nil {
@@ -327,7 +328,7 @@ func (r *interviewRun) applyLiveAction(signal SubmitAnswerSignal, action, spoken
 		r.state.clearPendingConfirm()
 		r.appendInterviewer(spoken)
 		if err := r.emitGeneratedQuestion(
-			fmt.Sprintf("%s-followup-%d", signal.QuestionID, r.state.FollowUpDepth),
+			fmt.Sprintf("%s-followup-%d", baseQuestionID, r.state.FollowUpDepth),
 			spoken,
 			"follow_up",
 		); err != nil {
@@ -340,10 +341,10 @@ func (r *interviewRun) applyLiveAction(signal SubmitAnswerSignal, action, spoken
 		r.state.MetaCount = 0
 		r.state.resetFollowUpOnNext()
 
-		if r.state.QuestionIndex >= r.state.MaxQuestions {
+		if r.state.isFinalQuestion() {
 			closing := closingSpoken(r.state.LanguagePreference)
 			if err := r.emitGeneratedQuestion(
-				fmt.Sprintf("%s-closing", signal.QuestionID),
+				fmt.Sprintf("%s-closing", baseQuestionID),
 				closing,
 				"closing",
 			); err != nil {

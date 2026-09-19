@@ -6,14 +6,14 @@ import { CheckCircle, Info, Warning, XCircle, X } from "@phosphor-icons/react";
 export type ToastType = "info" | "warning" | "success" | "error";
 
 export interface ToastEvent {
-  message: string;
+  message: React.ReactNode;
   type: ToastType;
   duration?: number;
 }
 
 interface ToastItem {
   id: string;
-  message: string;
+  message: React.ReactNode;
   type: ToastType;
   duration: number;
 }
@@ -84,7 +84,7 @@ export function ToastStack() {
         return (
           <div key={toast.id} role="alert" className={`flex items-start gap-2.5 rounded-md border px-3.5 py-3 shadow-sm ${styles.bg} ${styles.border} max-w-sm`}>
             <Icon size={18} weight="fill" className={`mt-0.5 shrink-0 ${styles.icon}`} />
-            <p className="flex-1 text-sm text-foreground">{toast.message}</p>
+            <div className="flex-1 text-sm text-foreground">{toast.message}</div>
             <button onClick={() => removeToast(toast.id)} className="shrink-0 rounded p-0.5 text-muted transition-colors hover:text-foreground" aria-label="Dismiss">
               <X size={14} weight="bold" />
             </button>
@@ -95,7 +95,7 @@ export function ToastStack() {
   );
 }
 
-export function showToast(message: string, type: ToastType, duration?: number) {
+export function showToast(message: React.ReactNode, type: ToastType, duration?: number) {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent("interview:toast", { detail: { message, type, duration } }));
 }

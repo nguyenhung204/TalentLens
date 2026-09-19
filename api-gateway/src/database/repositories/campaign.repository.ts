@@ -79,12 +79,26 @@ export class CampaignRepository extends BaseRepository {
     return result.rows[0];
   }
 
-  async findByOrg(orgId: string): Promise<CampaignRow[]> {
-    const result = await this.query<CampaignRow>(
-      'SELECT * FROM campaigns WHERE organization_id = $1 ORDER BY created_at DESC',
+  async findByOrg(
+    orgId: string,
+    page: number = 1,
+    pageSize: number = 10,
+  ): Promise<{ items: CampaignRow[]; total: number }> {
+    const limit = Math.max(1, pageSize);
+    const offset = Math.max(0, (page - 1) * limit);
+
+    const countResult = await this.query<{ count: string }>(
+      'SELECT COUNT(*) FROM campaigns WHERE organization_id = $1',
       [orgId],
     );
-    return result.rows;
+    const total = parseInt(countResult.rows[0].count, 10);
+
+    const result = await this.query<CampaignRow>(
+      'SELECT * FROM campaigns WHERE organization_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3',
+      [orgId, limit, offset],
+    );
+
+    return { items: result.rows, total };
   }
 
   async update(

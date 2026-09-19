@@ -3,6 +3,14 @@ import type { CvStructuredPreview } from '@/types/cv';
 export type CampaignLanguage = 'en' | 'vi';
 export type CampaignQuestionSource = 'hr' | 'system' | 'cv_verify';
 
+export interface PaginatedResponse<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
 /** List projection used by the campaigns and candidates views. */
 export interface CampaignSummary {
   id: string;
@@ -80,6 +88,21 @@ export interface CreateCampaignInput {
 
 export interface CreateCampaignResult {
   id: string;
+}
+
+export interface JobDescription {
+  id: string;
+  user_id: string;
+  title: string;
+  description_text: string;
+  analysis_status: string;
+  competencies: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface UpdateJobDescriptionInput {
+  title?: string;
+  description_text?: string;
 }
 
 export interface UpdateCampaignImportItemInput {

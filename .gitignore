@@ -53,6 +53,9 @@ nul
 _introspect_out.txt
 *_logs.txt
 
+# Knowledge graph (graphify)
+graphify-out/
+
 # Question-bank seed dumps / crawl scratch (local only; import via scripts)
 data/question-bank/
 

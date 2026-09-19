@@ -112,7 +112,7 @@ VALUES (
 INSERT INTO platform_settings (key, value, group_name, label, description, type, min_value, max_value, step)
 VALUES (
     'tts.vieneu.first_chunk_seconds',
-    '0.50',
+    '0.80',
     'tts_vieneu',
     'First audio packet size (s)',
     'How many seconds of audio to buffer before sending the first packet to the browser. Smaller = lower perceived latency. Larger = fewer glitches on slow connections. Range 0.2–1.0 s.',

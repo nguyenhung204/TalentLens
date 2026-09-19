@@ -22,7 +22,7 @@ import { RolesGuard } from '../auth/roles/roles.guard';
 import { MailService } from './mail.service';
 import { MailAuthoringService } from './mail-authoring.service';
 import { Public } from '../auth/decorators/public.decorator';
-import { MailListQueryDto } from './dto';
+import { BulkSendInvitationEmailDto, MailListQueryDto } from './dto';
 import {
   AttachCampaignMailDto,
   CreateCustomMailTemplateDto,
@@ -214,6 +214,20 @@ export class MailController {
     return this.mail.adminQueueAction({
       userId: user.sub,
       action: action as MailQueueAction,
+    });
+  }
+
+  @Post('bulk-send')
+  bulkSend(
+    @CurrentUser() user: JwtPayload,
+    @Body() dto: BulkSendInvitationEmailDto,
+  ) {
+    return this.mail.bulkSendInvitationEmails({
+      actorUserId: user.sub,
+      inviteIds: dto.invite_ids,
+      subject: dto.subject,
+      body: dto.body,
+      designHtml: dto.design_html,
     });
   }
 

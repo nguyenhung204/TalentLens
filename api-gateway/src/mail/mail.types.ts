@@ -20,6 +20,28 @@ export interface SendInvitationEmailCommand {
   subject: string;
   body: string;
 }
+export interface BulkSendInvitationEmailsCommand {
+  actorUserId: string;
+  inviteIds: string[];
+  subject?: string;
+  body?: string;
+  designHtml?: string;
+}
+export interface BulkSendItemResult {
+  invite_id: string;
+  candidate_id?: string;
+  candidate_name?: string;
+  recipient?: string;
+  status: 'QUEUED' | 'FAILED';
+  delivery_id?: string;
+  error?: string;
+}
+export interface BulkSendResult {
+  total: number;
+  succeeded: number;
+  failed: number;
+  details: BulkSendItemResult[];
+}
 export interface MailListQuery {
   status?: MailStatus;
   campaign_id?: string;

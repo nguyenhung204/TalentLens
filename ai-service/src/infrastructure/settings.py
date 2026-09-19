@@ -56,7 +56,7 @@ _DEFAULTS: dict[str, str] = {
     "tts.vieneu.precision": "int8",
     "tts.vieneu.short_utterance_chars": "800",
     "tts.vieneu.target_peak": "0.88",
-    "tts.vieneu.first_chunk_seconds": "0.50",
+    "tts.vieneu.first_chunk_seconds": "0.80",
     "tts.vieneu.stream_chunk_seconds": "1.50",
     "tts.vieneu.zero_cross_window_seconds": "0.050",
     "tts.vieneu.edge_fade_ms": "4",

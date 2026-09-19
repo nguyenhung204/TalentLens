@@ -51,7 +51,7 @@ export default function CampaignsPage() {
 
   const campaignsQuery = useCampaignsQuery(currentOrgId);
   const deleteCampaign = useDeleteCampaignMutation(currentOrgId);
-  const campaigns = campaignsQuery.data ?? [];
+  const campaigns = campaignsQuery.data?.items ?? [];
   const loading = orgsLoading || (Boolean(currentOrgId) && campaignsQuery.isPending);
   const listError = campaignsQuery.error
     ? (campaignsQuery.error as Error).message

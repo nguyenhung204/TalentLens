@@ -17,8 +17,8 @@ import { useOrgStore } from '@/stores/org-store';
 import { useI18n } from '@/lib/i18n';
 import { ArrowSquareOut, EnvelopeSimple, PaperPlaneTilt, Prohibit } from '@phosphor-icons/react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useEffect, useMemo, useState, useRef } from 'react';
 
 function inviteVariant(status: string): BadgeVariant {
   if (['used', 'completed'].includes(status)) return 'success';
@@ -35,18 +35,28 @@ export default function InvitationsPage() {
   const { t } = useI18n();
   const { currentOrgId, fetchOrgs } = useOrgStore();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const highlightId = searchParams.get('highlight');
+  const highlightedRowRef = useRef<HTMLTableRowElement>(null);
+
   const candidatesQuery = useCandidatesQuery(currentOrgId);
   const campaignsQuery = useCampaignsQuery(currentOrgId);
   const generateInvite = useGenerateInviteMutation(currentOrgId);
   const revokeInvite = useRevokeInviteMutation(currentOrgId);
   const candidates = candidatesQuery.data ?? [];
   const campaignById = useMemo(
-    () => new Map((campaignsQuery.data ?? []).map((campaign) => [campaign.id, campaign.title])),
+    () => new Map((campaignsQuery.data?.items ?? []).map((campaign) => [campaign.id, campaign.title])),
     [campaignsQuery.data],
   );
   const [loadingId, setLoadingId] = useState<string | null>(null);
 
   useEffect(() => { void fetchOrgs(); }, [fetchOrgs]);
+
+  useEffect(() => {
+    if (highlightId && highlightedRowRef.current) {
+      highlightedRowRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [highlightId, candidates.length]);
 
   async function handleGenerate(candidate: (typeof candidates)[number]) {
     try {
@@ -156,8 +166,18 @@ export default function InvitationsPage() {
                 const needsNewLink = !candidate.invite_token || ['expired', 'revoked'].includes(status);
                 const isSendLoading = loadingId === candidate.invite_id;
 
+                const isHighlighted = highlightId === candidate.candidate_id;
+
                 return (
-                  <tr key={candidate.key} className="hover:bg-surface-raised/70">
+                  <tr
+                    key={candidate.key}
+                    ref={isHighlighted ? highlightedRowRef : undefined}
+                    className={`transition-colors ${
+                      isHighlighted
+                        ? 'bg-accent/10 border-l-4 border-l-accent'
+                        : 'hover:bg-surface-raised/70'
+                    }`}
+                  >
                     <td className="px-5 py-4">
                       <div className="font-medium text-foreground">{candidate.full_name}</div>
                       <div className="text-[12px] text-muted">{candidate.email}</div>

@@ -36,7 +36,7 @@ export default function DashboardPage() {
     return () => { active = false; };
   }, []);
 
-  const campaigns = campaignsQuery.data ?? [];
+  const campaigns = campaignsQuery.data?.items ?? [];
   const candidates = candidatesQuery.data ?? [];
   const openJobs = campaigns.filter((campaign) =>
     ['published', 'active'].includes(campaign.status),

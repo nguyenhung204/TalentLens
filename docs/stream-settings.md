@@ -35,7 +35,7 @@ warm-up; Piper tải sẵn cả `vi_VN-vais1000-medium` và `en_US-lessac-medium
 | `tts.vieneu.silence_p` | `0.35` | Xác suất chèn ngắt nghỉ; cao hơn nghe chậm và thoáng hơn. |
 | `tts.vieneu.temperature` | `0.75` | Độ biểu cảm; cao hơn đa dạng hơn nhưng kém ổn định hơn. |
 | `tts.vieneu.precision` | `int8` | `int8` nhanh và ít RAM; `fp32` ưu tiên chất lượng. **Khởi động lại**. |
-| `tts.vieneu.first_chunk_seconds` | `0.50` | Audio tích luỹ trước gói đầu tiên; nhỏ giảm trễ đầu câu, quá nhỏ dễ khựng. |
+| `tts.vieneu.first_chunk_seconds` | `0.80` | Audio tích luỹ trước gói đầu tiên; đủ vượt đệm khởi động 0,60 giây của trình duyệt mà vẫn giữ độ trễ đầu câu thấp. |
 | `tts.vieneu.stream_chunk_seconds` | `1.50` | Kích thước các gói tiếp theo; lớn giảm đường nối WAV/khựng, đổi lại tăng đệm. |
 | `tts.vieneu.zero_cross_window_seconds` | `0.050` | Cửa sổ tìm điểm cắt sóng yên, giúp tránh tiếng “tách”. |
 | `tts.vieneu.edge_fade_ms` | `4` | Fade rất ngắn tại biên gói để tránh click/pop. |

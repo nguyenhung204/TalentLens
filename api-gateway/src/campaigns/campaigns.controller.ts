@@ -16,6 +16,7 @@ import { Role } from '../auth/roles/role.enum';
 import { Roles } from '../auth/roles/roles.decorator';
 import { RolesGuard } from '../auth/roles/roles.guard';
 import { CampaignsService } from './campaigns.service';
+import { UpdateJobDescriptionDto } from '../job-descriptions/dto';
 import {
   AddCampaignCandidateDto,
   AttachCampaignCvDto,
@@ -53,8 +54,29 @@ export class CampaignsController {
   list(
     @CurrentUser() user: JwtPayload,
     @Query('organization_id') orgId: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
   ) {
-    return this.campaigns.list(user.sub, orgId);
+    const pageNum = page ? parseInt(page, 10) : 1;
+    const limit = pageSize ? parseInt(pageSize, 10) : 10;
+    return this.campaigns.list(user.sub, orgId, pageNum, limit);
+  }
+
+  @Get(':campaignId/jd')
+  getJd(
+    @CurrentUser() user: JwtPayload,
+    @Param('campaignId') campaignId: string,
+  ) {
+    return this.campaigns.getJd(user.sub, campaignId);
+  }
+
+  @Patch(':campaignId/jd')
+  updateJd(
+    @CurrentUser() user: JwtPayload,
+    @Param('campaignId') campaignId: string,
+    @Body() dto: UpdateJobDescriptionDto,
+  ) {
+    return this.campaigns.updateJd(user.sub, campaignId, dto);
   }
 
   @Get(':campaignId/questions/recommendations')
