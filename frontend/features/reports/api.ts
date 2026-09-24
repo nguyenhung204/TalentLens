@@ -9,11 +9,17 @@ import type {
   CandidateReviewResources,
   OptionalReportResource,
   PdfExportResult,
+  ReportListItem,
   ReportMediaBundle,
 } from './types';
 
 function sessionPath(sessionId: string): string {
   return encodeURIComponent(sessionId);
+}
+
+/** Independent HR report queue; candidates/jobs do not supply report state. */
+export function listReports(): Promise<ReportListItem[]> {
+  return apiJson('/reports', undefined, 'Failed to load reports');
 }
 
 async function optionalResource<T>(

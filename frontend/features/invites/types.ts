@@ -15,6 +15,8 @@ export interface ClaimResult {
   session_id: string;
   resume: boolean;
   language?: string;
+  has_consent?: boolean;
+  consent_accepted_at?: string | null;
 }
 
 export type InviteStep =

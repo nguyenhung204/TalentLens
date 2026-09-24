@@ -95,21 +95,12 @@ describe('Property 15: Analytics metrics display completeness', () => {
     fc.integer({ min: 1, max: 28 }),
   ).map(([y, m, d]) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
 
-  // Arbitrary for time series entries
-  const timeSeriesEntryArb = fc.record({
-    period: dateStringArb,
-    sessions: fc.nat({ max: 10000 }),
-    completedSessions: fc.nat({ max: 10000 }),
-    averageScore: fc.float({ min: 0, max: 100, noNaN: true }),
-  });
-
   // Arbitrary for valid AnalyticsMetrics objects
   const analyticsMetricsArb = fc.record({
     totalSessions: fc.nat({ max: 100000 }),
     completedSessions: fc.nat({ max: 100000 }),
-    averageScore: fc.float({ min: 0, max: 100, noNaN: true }),
-    averageDurationSeconds: fc.nat({ max: 36000 }),
-    timeSeries: fc.array(timeSeriesEntryArb, { minLength: 0, maxLength: 5 }),
+    averageScore: fc.float({ min: 0, max: 10, noNaN: true }),
+    averageDuration: fc.nat({ max: 36000 }),
   });
 
   it('rendered output contains the total sessions count', async () => {
@@ -161,8 +152,7 @@ describe('Property 15: Analytics metrics display completeness', () => {
         const { container, unmount } = render(React.createElement(AnalyticsPage));
 
         const text = container.textContent || '';
-        // The page renders averageScore as averageScore.toFixed(1) + '%'
-        const expectedScore = `${metrics.averageScore.toFixed(1)}%`;
+        const expectedScore = `${metrics.averageScore.toFixed(1)} / 10`;
         expect(text).toContain(expectedScore);
 
         unmount();
@@ -183,8 +173,8 @@ describe('Property 15: Analytics metrics display completeness', () => {
 
         const text = container.textContent || '';
         // Duration formatted as "Xm Ys" by the formatDuration function in the page
-        const mins = Math.floor(metrics.averageDurationSeconds / 60);
-        const secs = Math.round(metrics.averageDurationSeconds % 60);
+        const mins = Math.floor(metrics.averageDuration / 60);
+        const secs = Math.round(metrics.averageDuration % 60);
         const expectedDuration = `${mins}m ${secs}s`;
         expect(text).toContain(expectedDuration);
 
@@ -211,10 +201,10 @@ describe('Property 15: Analytics metrics display completeness', () => {
         // Completed sessions
         expect(text).toContain(String(metrics.completedSessions));
         // Average score
-        expect(text).toContain(`${metrics.averageScore.toFixed(1)}%`);
+        expect(text).toContain(`${metrics.averageScore.toFixed(1)} / 10`);
         // Average duration
-        const mins = Math.floor(metrics.averageDurationSeconds / 60);
-        const secs = Math.round(metrics.averageDurationSeconds % 60);
+        const mins = Math.floor(metrics.averageDuration / 60);
+        const secs = Math.round(metrics.averageDuration % 60);
         expect(text).toContain(`${mins}m ${secs}s`);
 
         unmount();

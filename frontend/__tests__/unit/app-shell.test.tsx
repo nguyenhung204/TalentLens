@@ -114,8 +114,8 @@ describe('Sidebar', () => {
     const questionBankLink = screen.getByText('Question Bank').closest('a');
     expect(questionBankLink).toHaveAttribute('aria-current', 'page');
 
-    const jobsLink = screen.getByText('Jobs').closest('a');
-    expect(jobsLink).not.toHaveAttribute('aria-current');
+    const analyticsLink = screen.getByText('Analytics').closest('a');
+    expect(analyticsLink).not.toHaveAttribute('aria-current');
   });
 });
 

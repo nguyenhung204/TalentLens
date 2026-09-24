@@ -188,7 +188,15 @@ function InvitePrepFlow({
       // claim response, replacing the general access token for the interview.
       cacheSessionLocale(result.session_id, interviewLocale);
       setClaim(result);
-      setStep('consent');
+      if (result.has_consent) {
+        setConsentMic(true);
+        setConsentCamera(true);
+        setConsentScreen(true);
+        setConsentLlm(true);
+        setStep('device');
+      } else {
+        setStep('consent');
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : t('invite.claimFailed'));
     } finally {

@@ -1,7 +1,8 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { deleteCampaign, listCampaigns } from './api';
+import { deleteCampaign, listCampaigns, publishCampaign } from './api';
+import { candidateKeys } from '@/features/candidates/api';
 import type { CampaignSummary } from './types';
 
 export type Campaign = CampaignSummary;
@@ -38,6 +39,31 @@ export function useDeleteCampaignMutation(
       if (organizationId) {
         void queryClient.invalidateQueries({
           queryKey: campaignKeys.all,
+        });
+      }
+    },
+  });
+}
+
+/** Publish a campaign and invalidate both campaigns list and candidates list. */
+export function usePublishCampaignMutation(
+  organizationId: string | null | undefined,
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (campaignId: string) => {
+      await publishCampaign(campaignId);
+      return campaignId;
+    },
+    onSuccess: (campaignId) => {
+      if (organizationId) {
+        // Invalidate campaigns list so the published status updates
+        void queryClient.invalidateQueries({
+          queryKey: campaignKeys.list(organizationId, 1, 10),
+        });
+        // Invalidate candidates list so Generate Link eligibility updates
+        void queryClient.invalidateQueries({
+          queryKey: candidateKeys.list(organizationId),
         });
       }
     },

@@ -1,6 +1,7 @@
 import type { SessionUser } from '@/features/auth/types';
+import { getApiBaseUrl } from './api-url';
 
-const BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+export { getApiBaseUrl };
 
 /**
  * Auth tokens live in httpOnly cookies set by the API, so this module never
@@ -34,7 +35,7 @@ export class ApiRequestError extends Error {
 let refreshInFlight: Promise<SessionUser | null> | null = null;
 
 function request(path: string, options?: RequestInit): Promise<Response> {
-  return fetch(`${BASE_URL}${path}`, { ...options, credentials: CREDENTIALS });
+  return fetch(`${getApiBaseUrl()}${path}`, { ...options, credentials: CREDENTIALS });
 }
 
 async function readUser(response: Response): Promise<SessionUser | null> {

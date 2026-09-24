@@ -126,15 +126,14 @@ describe('AnalyticsPage', () => {
       mockMetrics = {
         totalSessions: 150,
         completedSessions: 120,
-        averageScore: 78.5,
-        averageDurationSeconds: 1830,
-        timeSeries: [],
+        averageScore: 7.9,
+        averageDuration: 1830,
       };
       renderAnalytics();
 
       expect(screen.getByText('150')).toBeInTheDocument();
       expect(screen.getByText('120')).toBeInTheDocument();
-      expect(screen.getByText('78.5%')).toBeInTheDocument();
+      expect(screen.getByText('7.9 / 10')).toBeInTheDocument();
       expect(screen.getByText('30m 30s')).toBeInTheDocument();
 
       // Check labels
@@ -148,9 +147,8 @@ describe('AnalyticsPage', () => {
       mockMetrics = {
         totalSessions: 5,
         completedSessions: 3,
-        averageScore: 90.0,
-        averageDurationSeconds: 45,
-        timeSeries: [],
+        averageScore: 9.0,
+        averageDuration: 45,
       };
       renderAnalytics();
 
@@ -162,8 +160,7 @@ describe('AnalyticsPage', () => {
         totalSessions: 10,
         completedSessions: 0,
         averageScore: null,
-        averageDurationSeconds: 0,
-        timeSeries: [],
+        averageDuration: 0,
       };
       renderAnalytics();
 
@@ -252,9 +249,8 @@ describe('AnalyticsPage', () => {
       mockMetrics = {
         totalSessions: 100,
         completedSessions: 80,
-        averageScore: 75.0,
-        averageDurationSeconds: 1200,
-        timeSeries: [],
+        averageScore: 7.5,
+        averageDuration: 1200,
       };
       renderAnalytics();
 
@@ -268,15 +264,14 @@ describe('AnalyticsPage', () => {
       mockMetrics = {
         totalSessions: 42,
         completedSessions: 30,
-        averageScore: 88.2,
-        averageDurationSeconds: 900,
-        timeSeries: [],
+        averageScore: 8.8,
+        averageDuration: 900,
       };
       renderAnalytics();
 
       expect(screen.getByText('42')).toBeInTheDocument();
       expect(screen.getByText('30')).toBeInTheDocument();
-      expect(screen.getByText('88.2%')).toBeInTheDocument();
+      expect(screen.getByText('8.8 / 10')).toBeInTheDocument();
       expect(screen.getByText('15m 0s')).toBeInTheDocument();
     });
   });

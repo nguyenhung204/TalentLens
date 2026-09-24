@@ -9,6 +9,8 @@ import { Providers } from "./providers";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site-config";
 import "./globals.css";
 
+export const dynamic = "force-dynamic";
+
 // "vietnamese" subset added alongside "latin" — the product ships a vi.json
 // locale end-to-end (interview UI, question bank, candidate invite pages),
 // so Inter needs Vietnamese diacritic coverage, not just Latin glyphs.
@@ -59,11 +61,22 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const publicApiUrl = process.env.API_PUBLIC_URL || process.env.NEXT_PUBLIC_API_URL || "";
+
   return (
     <html
       lang="en"
       className={`${inter.variable} ${jetbrainsMono.variable} ${reportSerif.variable} ${reportMono.variable} h-full antialiased`}
     >
+      <head>
+        {publicApiUrl && (
+          <script
+            dangerouslySetInnerHTML={{
+              __html: `window.__PUBLIC_API_URL__ = ${JSON.stringify(publicApiUrl)};`,
+            }}
+          />
+        )}
+      </head>
       <body className="h-full overflow-hidden font-sans">
         <a
           href="#main-content"

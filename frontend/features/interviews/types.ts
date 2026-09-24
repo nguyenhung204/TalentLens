@@ -113,4 +113,8 @@ export interface InterviewSessionCheckpoint {
     reasons: string[];
     created_at: string;
   }>;
+  consent?: {
+    has_consent: boolean;
+    accepted_at: string | null;
+  } | null;
 }

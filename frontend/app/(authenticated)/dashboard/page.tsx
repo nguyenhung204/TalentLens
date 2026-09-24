@@ -15,7 +15,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 
 const metricCards = [
   { key: 'candidates', label: 'Candidates', icon: UserCircle },
-  { key: 'jobs', label: 'Open jobs', icon: Briefcase },
+  { key: 'campaigns', label: 'Active campaigns', icon: Briefcase },
   { key: 'pending', label: 'Invitations waiting', icon: EnvelopeSimple },
   { key: 'attention', label: 'Needs attention', icon: WarningCircle },
 ] as const;
@@ -38,7 +38,7 @@ export default function DashboardPage() {
 
   const campaigns = campaignsQuery.data?.items ?? [];
   const candidates = candidatesQuery.data ?? [];
-  const openJobs = campaigns.filter((campaign) =>
+  const activeCampaigns = campaigns.filter((campaign) =>
     ['published', 'active'].includes(campaign.status),
   ).length;
   const pendingInvites = candidates.filter((candidate) =>
@@ -53,8 +53,8 @@ export default function DashboardPage() {
     ? Math.round((candidates.filter((candidate) => candidate.session_id).length / candidates.length) * 100)
     : 0;
   const values = useMemo(
-    () => ({ candidates: candidates.length, jobs: openJobs, pending: pendingInvites, attention: needsAttention + failedMail }),
-    [candidates.length, openJobs, pendingInvites, needsAttention, failedMail],
+    () => ({ candidates: candidates.length, campaigns: activeCampaigns, pending: pendingInvites, attention: needsAttention + failedMail }),
+    [candidates.length, activeCampaigns, pendingInvites, needsAttention, failedMail],
   );
   const loading = campaignsQuery.isPending || candidatesQuery.isPending;
 
@@ -113,7 +113,7 @@ export default function DashboardPage() {
           <h2 className="text-[15px] font-semibold text-foreground">Quick actions</h2>
           <div className="mt-4 divide-y divide-border-subtle">
             <Link href="/jobs/new" className="flex items-center justify-between py-3 text-[13px] font-medium text-foreground hover:text-accent">
-              Create a job <ArrowRight size={16} aria-hidden="true" />
+              Create a campaign <ArrowRight size={16} aria-hidden="true" />
             </Link>
             <Link href="/candidates" className="flex items-center justify-between py-3 text-[13px] font-medium text-foreground hover:text-accent">
               Review candidates <ArrowRight size={16} aria-hidden="true" />
@@ -128,10 +128,10 @@ export default function DashboardPage() {
       <section>
         <div className="mb-3 flex items-center justify-between">
           <div>
-            <h2 className="text-[15px] font-semibold text-foreground">Open jobs</h2>
-            <p className="mt-1 text-[13px] text-muted">The roles currently receiving candidates.</p>
+            <h2 className="text-[15px] font-semibold text-foreground">Active campaigns</h2>
+            <p className="mt-1 text-[13px] text-muted">Campaigns currently receiving candidates.</p>
           </div>
-          <Link href="/jobs" className="text-[12px] font-medium text-accent hover:underline">View all jobs</Link>
+          <Link href="/jobs" className="text-[12px] font-medium text-accent hover:underline">View all campaigns</Link>
         </div>
         <div className="divide-y divide-border rounded-lg border border-border bg-surface">
           {campaigns.filter((campaign) => ['published', 'active'].includes(campaign.status)).slice(0, 5).map((campaign) => (
@@ -141,7 +141,7 @@ export default function DashboardPage() {
             </Link>
           ))}
           {!loading && campaigns.filter((campaign) => ['published', 'active'].includes(campaign.status)).length === 0 && (
-            <p className="px-5 py-8 text-center text-[13px] text-muted">No open jobs yet. Create one to start building your pipeline.</p>
+            <p className="px-5 py-8 text-center text-[13px] text-muted">No active campaigns yet. Create one to start building your pipeline.</p>
           )}
         </div>
       </section>

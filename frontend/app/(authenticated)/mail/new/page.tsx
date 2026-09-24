@@ -109,6 +109,8 @@ export default function NewMailPage() {
   const [previewDesignHtml, setPreviewDesignHtml] = useState<string | null>(null);
   // Ref for scrolling to the newly created AI design card
   const newDesignRef = useRef<HTMLDivElement>(null);
+  // Show success banner with clear next action after save template
+  const [saveSuccess, setSaveSuccess] = useState(false);
 
   const steps = [
     t('mail.wizard.chooseDesign'),
@@ -255,6 +257,8 @@ export default function NewMailPage() {
         design_html: choice.html,
       });
       showToast(t('mail.wizard.templateSaved'), 'success');
+      // Show success banner with clear next action
+      setSaveSuccess(true);
     } catch (error) {
       showToast(error instanceof Error ? error.message : t('mail.wizard.aiFailed'), 'error');
     } finally {
@@ -278,7 +282,7 @@ export default function NewMailPage() {
         custom_template_name: saveTemplate ? templateName : undefined,
       });
       showToast(t('mail.wizard.attached'), 'success');
-      router.push('/mail?tab=templates');
+      router.push('/mail?tab=campaigns&success=mail_attached');
     } catch (error) {
       showToast(error instanceof Error ? error.message : t('mail.wizard.aiFailed'), 'error');
     } finally {
@@ -701,6 +705,55 @@ export default function NewMailPage() {
               onChange={(e) => setTemplateName(e.target.value)}
               placeholder={t('mail.wizard.templateName')}
             />
+          )}
+
+          {/* Success banner after saving template - clear next action */}
+          {saveSuccess && (
+            <div className="mb-4 flex items-start gap-3 rounded-xl bg-accent-subtle/50 p-4">
+              <div className="mt-0.5">
+                <Check className="h-5 w-5 text-accent" />
+              </div>
+              <div className="flex-1">
+                <p className="text-[13px] font-semibold text-accent-foreground">
+                  {t('mail.wizard.templateSaved')}
+                </p>
+                <p className="mt-1 text-[13px] text-accent-muted">
+                  {t('mail.wizard.nextSteps')}
+                </p>
+                <div className="mt-3 flex gap-2">
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    onClick={() => {
+                      setSaveSuccess(false);
+                      setChoice(null);
+                      setTemplateName('');
+                    }}
+                  >
+                    {t('mail.wizard.createAnother')}
+                  </Button>
+                  <Button
+                    size="xs"
+                    onClick={() => {
+                      setSaveSuccess(false);
+                      router.push('/mail?tab=campaigns');
+                    }}
+                  >
+                    {t('mail.wizard.goToCampaigns')}
+                  </Button>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSaveSuccess(false)}
+                className="mt-0.5 text-accent-muted hover:text-accent"
+                aria-label="Close"
+              >
+                <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
           )}
 
           <div className="flex justify-between">

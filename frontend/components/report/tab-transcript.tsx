@@ -43,6 +43,7 @@ interface Props {
   chapters: Chapter[];
   interruptEvents: InterruptEvent[];
   pipPlaybackUrl: string | null;
+  pipStatus: string | null;
   reviewCount: number;
 }
 
@@ -54,6 +55,7 @@ export function TabTranscript({
   chapters,
   interruptEvents,
   pipPlaybackUrl,
+  pipStatus,
   reviewCount,
 }: Props) {
   const [filter, setFilter] = useState<Filter>('all');
@@ -142,6 +144,7 @@ export function TabTranscript({
           <ReportPipPlayer
             t={t}
             src={pipPlaybackUrl}
+            pipStatus={pipStatus}
             chapters={chapters}
             activeChapter={activeChapter}
             onActiveChapterChange={setActiveChapter}

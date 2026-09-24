@@ -73,9 +73,11 @@ export default function LoginPage() {
         const user  = useAuthStore.getState().user;
         const roles = user?.roles ?? [];
         router.push(
-          roles.includes('recruiter') || roles.includes('admin')
-            ? '/jobs'
-            : '/candidate',
+          roles.includes('admin')
+            ? '/admin/analytics'
+            : roles.includes('recruiter')
+              ? '/jobs'
+              : '/candidate',
         );
       }
     } catch (err) {

@@ -71,6 +71,7 @@ interface ReportState {
   technicalReport: TechnicalReport | null;
   integrityReport: IntegrityReport | null;
   pipPlaybackUrl: string | null;
+  pipStatus: string | null;
   cvAnalysis: CvAnalysisResult | null;
   jdMatch: JdMatchResult | null;
   briefing: HrBriefing | null;
@@ -90,6 +91,7 @@ const EMPTY_STATE: ReportState = {
   technicalReport: null,
   integrityReport: null,
   pipPlaybackUrl: null,
+  pipStatus: null,
   cvAnalysis: null,
   jdMatch: null,
   briefing: null,
@@ -99,11 +101,17 @@ const EMPTY_STATE: ReportState = {
   auditUnavailable: false,
 };
 
-export default function CandidateReviewPage() {
-  const { id: campaignId, candidateId } = useParams<{
-    id: string;
-    candidateId: string;
-  }>();
+interface CandidateReviewContentProps {
+  campaignId: string;
+  candidateId: string;
+  backHref?: string;
+}
+
+export function CandidateReviewContent({
+  campaignId,
+  candidateId,
+  backHref = `/jobs/${campaignId}`,
+}: CandidateReviewContentProps) {
   const { t, locale } = useI18n();
 
   const [tab, setTab] = useState<ReportTabId>('overview');
@@ -138,6 +146,7 @@ export default function CandidateReviewPage() {
           technicalReport: bundle.technical_report ?? null,
           integrityReport: bundle.integrity_report ?? null,
           pipPlaybackUrl: bundle.pip_playback_url ?? null,
+          pipStatus: bundle.pip_media?.status ?? null,
           cvAnalysis,
           jdMatch,
           briefing: cvAnalysis ? resolveHrBriefing(cvAnalysis) : null,
@@ -252,7 +261,7 @@ export default function CandidateReviewPage() {
     return (
       <div>
         <p className="text-[13px] text-destructive">{error ?? t('common.notFound')}</p>
-        <Link href={`/jobs/${campaignId}`} className="mt-2 inline-block text-[13px] text-accent hover:underline">
+        <Link href={backHref} className="mt-2 inline-block text-[13px] text-accent hover:underline">
           {t('common.back')}
         </Link>
       </div>
@@ -307,7 +316,7 @@ export default function CandidateReviewPage() {
 
       <div className="pt-6">
         <Link
-          href={`/jobs/${campaignId}`}
+          href={backHref}
           className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-widest text-muted transition-colors hover:text-accent"
         >
           <ArrowLeft size={12} aria-hidden />
@@ -392,6 +401,7 @@ export default function CandidateReviewPage() {
                 chapters={state.chapters}
                 interruptEvents={state.interruptEvents}
                 pipPlaybackUrl={state.pipPlaybackUrl}
+                pipStatus={state.pipStatus}
                 reviewCount={reviewCount}
               />
             )}
@@ -442,6 +452,14 @@ export default function CandidateReviewPage() {
       </div>
     </div>
   );
+}
+
+export default function CandidateReviewPage() {
+  const { id: campaignId, candidateId } = useParams<{
+    id: string;
+    candidateId: string;
+  }>();
+  return <CandidateReviewContent campaignId={campaignId} candidateId={candidateId} />;
 }
 
 function normalizeChapters(raw: unknown): Chapter[] {

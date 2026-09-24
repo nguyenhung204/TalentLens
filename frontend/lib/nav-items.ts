@@ -52,12 +52,14 @@ export const NAV_ITEMS: NavItem[] = [
 export function useVisibleNavItems(): NavItem[] {
   const user = useAuthStore((s) => s.user);
   const isAdmin = user?.roles?.includes('admin') ?? false;
-  const isHr = isAdmin || (user?.roles?.includes('recruiter') ?? false);
+  // An administrator may also carry a recruiter role in the database, but
+  // their workspace must stay operationally separate from HR.
+  const isHr = !isAdmin && (user?.roles?.includes('recruiter') ?? false);
 
   return NAV_ITEMS.filter((item) => {
     if (item.adminOnly) return isAdmin;
     if (item.hrOnly) return isHr;
-    if (item.candidateOnly) return !isHr;
+    if (item.candidateOnly) return !isAdmin && !isHr;
     return true;
   });
 }

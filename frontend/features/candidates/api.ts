@@ -11,6 +11,11 @@ import type {
   InvitationEmailDraft,
 } from './types';
 
+export const candidateKeys = {
+  all: ['candidates'] as const,
+  list: (orgId: string) => ['candidates', 'list', orgId] as const,
+};
+
 function campaignPath(campaignId: string): string {
   return `/campaigns/${encodeURIComponent(campaignId)}`;
 }
@@ -24,6 +29,9 @@ function normalizeCampaignCandidate(
 ): CampaignCandidate {
   return {
     ...candidate,
+    // API status enums are uppercase; the UI has always used lowercase names.
+    // Normalize once at the boundary so every HR surface agrees.
+    status: candidate.status.trim().toLowerCase(),
     phone: candidate.phone ?? null,
     invite_id: candidate.invite_id ?? null,
     invite_token: candidate.invite_token ?? null,

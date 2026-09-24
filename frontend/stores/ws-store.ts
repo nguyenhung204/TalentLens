@@ -2,6 +2,7 @@
 
 import { create } from 'zustand';
 import { io, Socket } from 'socket.io-client';
+import { getApiBaseUrl } from '@/lib/api-url';
 
 /**
  * HR events WebSocket store — namespace `/events` on the API Gateway.
@@ -99,7 +100,7 @@ const candidateRooms = new Set<string>();
 let refCount = 0;
 
 function apiBase(): string {
-  return process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+  return getApiBaseUrl();
 }
 
 export const useWsStore = create<WsStore>((set, get) => {

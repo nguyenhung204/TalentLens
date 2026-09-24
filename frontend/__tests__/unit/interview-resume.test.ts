@@ -62,8 +62,10 @@ describe('Interview Resume P0 Invariants & Lifecycle', () => {
       const startResult = await startInterviewSession('sess-1');
 
       expect(startResult.ok).toBe(false);
-      expect(startResult.status).toBe(400);
-      expect(startResult.message).toBe('Cannot start session in paused');
+      if (!startResult.ok) {
+        expect(startResult.status).toBe(400);
+        expect(startResult.message).toBe('Cannot start session in paused');
+      }
       // Proves start endpoint correctly rejects paused session
     });
   });

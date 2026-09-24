@@ -98,7 +98,7 @@ export function listCampaignQuestions(
 export function replaceCampaignQuestions(
   campaignId: string,
   questions: CampaignQuestionInput[],
-): Promise<unknown> {
+): Promise<CampaignQuestionResponse[]> {
   return apiJson(
     `${campaignPath(campaignId)}/questions`,
     {

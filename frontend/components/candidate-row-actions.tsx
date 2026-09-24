@@ -165,10 +165,10 @@ export function CandidateRowActions({ candidate, origin }: CandidateRowActionsPr
 
   return (
     <div className="flex items-center justify-end gap-2">
-      {candidate.session_id ? (
+      {candidate.session_id && candidate.status === 'completed' ? (
         <Button asChild size="sm" variant="secondary">
           <Link
-            href={`/jobs/${candidate.campaign_id}/candidates/${candidate.candidate_id}/review`}
+            href={`/reports/${candidate.session_id}`}
             onClick={(e) => e.stopPropagation()}
           >
             {t('review.title')}

@@ -23,6 +23,7 @@ interface ChapterTick {
 interface Props {
   t: TFunction;
   src: string | null;
+  pipStatus?: string | null;
   chapters: Chapter[];
   activeChapter: number | null;
   onActiveChapterChange: (globalIdx: number | null) => void;
@@ -49,6 +50,7 @@ function findChapterIndex(
 export function ReportPipPlayer({
   t,
   src,
+  pipStatus,
   chapters,
   activeChapter,
   onActiveChapterChange,
@@ -179,7 +181,7 @@ export function ReportPipPlayer({
     return (
       <div className="flex aspect-video w-full items-center justify-center rounded-md border border-dashed border-border bg-surface-raised">
         <p className="max-w-sm px-4 text-center text-sm text-muted">
-          {t('review.pipPending')}
+          {pipStatus === 'failed' ? t('review.pipUnavailable') : t('review.pipPending')}
         </p>
       </div>
     );

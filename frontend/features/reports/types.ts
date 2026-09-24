@@ -20,6 +20,24 @@ export interface ReportMediaBundle {
   technical_report?: TechnicalReport | null;
   integrity_report?: IntegrityReport | null;
   pip_playback_url?: string | null;
+  pip_media?: {
+    status?: 'pending' | 'ready' | 'failed' | string;
+    error_message?: string | null;
+  } | null;
+}
+
+/** One HR report queue entry, keyed by the completed interview session. */
+export interface ReportListItem {
+  session_id: string;
+  candidate_id: string;
+  full_name: string;
+  email: string;
+  campaign_id: string;
+  campaign_title: string;
+  completed_at: string | null;
+  report_status: 'ready' | 'processing' | 'attention';
+  pip_status: string | null;
+  pip_error: string | null;
 }
 
 /** A non-critical report resource: unavailable data should not hide the report. */

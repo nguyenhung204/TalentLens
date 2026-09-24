@@ -7,6 +7,9 @@ import {
   type CandidateUpdatedPayload,
   type CvAnalysisProgressPayload,
 } from '@/stores/ws-store';
+import { useQueryClient } from '@tanstack/react-query';
+import { campaignKeys } from '@/features/campaigns/queries';
+import { candidateKeys } from '@/features/candidates/api';
 
 /**
  * Listen to CV analysis progress for a single file.
@@ -160,4 +163,43 @@ export function useCandidateUpdates(candidateId?: string): {
   }, [candidateId, acquire, subscribeToCandidate, unsubscribeFromCandidate, onCandidateUpdated]);
 
   return { candidate, isConnected };
+}
+
+/**
+ * Listen to campaign updates and invalidate React Query cache.
+ *
+ * This hook listens for campaign.updated WebSocket events and invalidates
+ * the campaigns list and candidates list queries so the UI updates without
+ * requiring a page reload.
+ */
+export function useInvalidateOnCampaignUpdate(campaignId?: string): void {
+  const queryClient = useQueryClient();
+  const isConnected = useWsStore((s) => s.isConnected);
+  const acquire = useWsStore((s) => s.acquire);
+  const subscribeToCampaign = useWsStore((s) => s.subscribeToCampaign);
+  const unsubscribeFromCampaign = useWsStore((s) => s.unsubscribeFromCampaign);
+  const onCampaignUpdated = useWsStore((s) => s.onCampaignUpdated);
+
+  useEffect(() => {
+    if (!campaignId) return;
+
+    const release = acquire();
+    subscribeToCampaign(campaignId);
+    const off = onCampaignUpdated((p) => {
+      if (p.campaignId !== campaignId) return;
+      // Invalidate both campaigns and candidates queries on update
+      void queryClient.invalidateQueries({
+        queryKey: campaignKeys.all,
+      });
+      void queryClient.invalidateQueries({
+        queryKey: candidateKeys.all,
+      });
+    });
+
+    return () => {
+      off();
+      unsubscribeFromCampaign(campaignId);
+      release();
+    };
+  }, [campaignId, acquire, subscribeToCampaign, unsubscribeFromCampaign, onCampaignUpdated, queryClient]);
 }

@@ -32,7 +32,8 @@ export default function AnalyticsPage() {
     return null;
   }
 
-  function formatDuration(seconds: number): string {
+  function formatDuration(seconds: number | null | undefined): string {
+    if (seconds == null || !Number.isFinite(seconds)) return '-';
     const mins = Math.floor(seconds / 60);
     const secs = Math.round(seconds % 60);
     return `${mins}m ${secs}s`;
@@ -136,13 +137,13 @@ export default function AnalyticsPage() {
               label={t('analytics.avgScore')}
               value={
                 metrics.averageScore != null
-                  ? `${metrics.averageScore.toFixed(1)}%`
+                  ? `${metrics.averageScore.toFixed(1)} / 10`
                   : '-'
               }
             />
             <MetricCard
               label={t('analytics.avgDuration')}
-              value={formatDuration(metrics.averageDurationSeconds)}
+              value={formatDuration(metrics.averageDuration)}
             />
           </div>
         )

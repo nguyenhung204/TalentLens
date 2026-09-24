@@ -3,6 +3,7 @@
 import { useEffect, useRef, useCallback, useMemo } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
+import { getApiBaseUrl } from '@/lib/api-url';
 import type { StreamStatusPayload } from '@/types/ws-events';
 
 // Exponential backoff with jitter
@@ -46,7 +47,7 @@ export function useSocket({ sessionId }: UseSocketOptions): UseSocketReturn {
   );
 
   useEffect(() => {
-    const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+    const apiBase = getApiBaseUrl();
     const socket = io(`${apiBase}/interview`, {
       // Auth rides on the httpOnly cookie, which the browser sends with the
       // handshake — no token is ever readable from JavaScript.

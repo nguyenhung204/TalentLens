@@ -5,9 +5,11 @@ import { useI18n } from '@/lib/i18n';
 import { showToast } from '@/components/toast-stack';
 import { answerForLanguage } from '@/lib/expected-answer';
 import type { QuestionBankItem } from '@/features/question-bank/types';
+import type { CampaignQuestionSource } from '@/features/campaigns/types';
 import {
   createCampaignImportBatch,
   getCampaignQuestionRecommendations,
+  listCampaignQuestions,
   replaceCampaignQuestions,
 } from '@/features/campaigns/api';
 import { parseRecommendResponse } from '@/lib/recommend';
@@ -26,7 +28,7 @@ export interface SelectedQuestion {
   question_text: string;
   expected_answer: string;
   language: 'en' | 'vi';
-  source: 'hr' | 'system';
+  source: CampaignQuestionSource;
   sort_order: number;
 }
 
@@ -100,6 +102,14 @@ export function useCampaignQuestionBuilder({
   useEffect(() => {
     if (enabled && campaignId) void loadRecommendations(campaignId);
   }, [enabled, campaignId, loadRecommendations]);
+
+  useEffect(() => {
+    // Load existing questions from backend when enabled and campaignId changes
+    // This ensures custom questions created and saved are synced to state
+    if (enabled && campaignId && selected.length === 0) {
+      void loadCampaignQuestions(campaignId);
+    }
+  }, [enabled, campaignId]);
 
   function addBankItem(q: {
     id: string;
@@ -222,13 +232,37 @@ export function useCampaignQuestionBuilder({
     }
     setSaving(true);
     try {
-      await replaceCampaignQuestions(campaignId, selected);
+      const savedQuestions = await replaceCampaignQuestions(campaignId, selected);
       const batch = await createCampaignImportBatch(campaignId);
+      // Sync state with saved questions from backend
+      // Backend returns listQuestions() with updated order and IDs
+      setSelected(savedQuestions as SelectedQuestion[]);
       onQuestionsSaved(batch.id);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Error', 'error');
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function loadCampaignQuestions(campaignId: string) {
+    try {
+      const questions = await listCampaignQuestions(campaignId);
+      const mapped: SelectedQuestion[] = questions.map((q, index) => ({
+        question_bank_item_id: q.question_bank_item_id ?? undefined,
+        question_text: q.question_text,
+        expected_answer: q.expected_answer ?? '',
+        language: (q.language === 'vi' ? 'vi' : 'en') as 'en' | 'vi',
+        source: (q.source === 'cv_verify'
+          ? 'cv_verify'
+          : q.source === 'system'
+            ? 'system'
+            : 'hr') as 'hr' | 'system' | 'cv_verify',
+        sort_order: q.sort_order ?? index,
+      }));
+      setSelected(mapped);
+    } catch {
+      // Silently fail - questions may not exist yet
     }
   }
 

@@ -88,6 +88,7 @@ export function CustomTemplateDrawer({
         });
       }
       showToast(t('mail.customTemplates.saveSuccess'), 'success');
+      // Close drawer and redirect to templates list with clear next action
       handleClose();
     } catch (error) {
       showToast(

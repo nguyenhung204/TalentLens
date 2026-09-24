@@ -59,6 +59,7 @@ export function QuestionBankBrowser({
   const [hrGroup, setHrGroup] = useState(initialHrGroup);
   const [category, setCategory] = useState('');
   const [difficulty, setDifficulty] = useState('');
+  const [scope, setScope] = useState<'system' | 'organization'>('system');
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<QuestionBankItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -87,11 +88,11 @@ export function QuestionBankBrowser({
 
   const loadFacets = useCallback(async () => {
     try {
-      setFacets(await getQuestionBankFacets({ scope: 'system', hrGroup }));
+      setFacets(await getQuestionBankFacets({ scope, hrGroup }));
     } catch {
       // Keep the last successful filter values; question loading reports errors.
     }
-  }, [hrGroup]);
+  }, [scope, hrGroup]);
 
   useEffect(() => {
     if (
@@ -108,7 +109,7 @@ export function QuestionBankBrowser({
     setLoading(true);
     try {
       const data = await listQuestionBank({
-        scope: 'system',
+        scope,
         search,
         category,
         difficulty,
@@ -127,7 +128,7 @@ export function QuestionBankBrowser({
     } finally {
       setLoading(false);
     }
-  }, [search, category, difficulty, hrGroup, page, pageSize]);
+  }, [scope, search, category, difficulty, hrGroup, page, pageSize]);
 
   useEffect(() => {
     void loadFacets();
@@ -162,11 +163,41 @@ export function QuestionBankBrowser({
     setPage(1);
   }
 
-  const hasFilters = Boolean(search || hrGroup || category || difficulty);
+  const hasFilters = Boolean(search || hrGroup || category || difficulty || scope !== 'system');
 
   return (
     <div className="space-y-4">
       <div className="space-y-3">
+        {/* Scope filter - show only if there are organization questions */}
+        {facets.hr_groups?.length > 0 && (
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-medium text-muted">{t('questionBank.scope')}</span>
+            <div className="flex gap-1">
+              <button
+                type="button"
+                onClick={() => setScope('system')}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  scope === 'system'
+                    ? 'border-accent/30 bg-accent/10 text-accent'
+                    : 'border-border text-muted hover:bg-surface-raised hover:text-foreground'
+                }`}
+              >
+                {t('questionBank.scopeSystem')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setScope('organization')}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  scope === 'organization'
+                    ? 'border-accent/30 bg-accent/10 text-accent'
+                    : 'border-border text-muted hover:bg-surface-raised hover:text-foreground'
+                }`}
+              >
+                {t('questionBank.scopeOrganization')}
+              </button>
+            </div>
+          </div>
+        )}
         <div
           className="flex flex-wrap gap-1.5"
           role="group"

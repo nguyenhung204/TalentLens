@@ -16,6 +16,7 @@ import { MAX_BULK_CV_FILES } from '@/lib/cv-import';
 import { Button } from '@/components/ui/button';
 import { Badge, type BadgeVariant } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useOrgStore } from '@/stores/org-store';
 import {
   confirmCampaignImportItem,
   createCampaignImportBatch,
@@ -26,12 +27,15 @@ import {
   updateCampaignJd,
   listCampaignImportItems,
   listCampaignQuestions,
-  publishCampaign,
   replaceCampaignQuestions,
   updateCampaignImportItem,
   uploadCampaignImportFile,
 } from '@/features/campaigns/api';
 import { listCampaignCandidates } from '@/features/candidates/api';
+import { usePublishCampaignMutation } from '@/features/campaigns/queries';
+import { candidateKeys } from '@/features/candidates/api';
+import { useQueryClient } from '@tanstack/react-query';
+import { useInvalidateOnCampaignUpdate } from '@/hooks/use-websocket';
 import type {
   CampaignDetail,
   CampaignImportItem,
@@ -71,6 +75,8 @@ export default function CampaignDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const { t } = useI18n();
+  const queryClient = useQueryClient();
+  const { currentOrgId } = useOrgStore();
 
   const [campaign, setCampaign] = useState<CampaignDetail | null>(null);
   const [jd, setJd] = useState<JobDescription | null>(null);
@@ -100,6 +106,11 @@ export default function CampaignDetailPage() {
   const [savingJd, setSavingJd] = useState(false);
   const [renderedAt] = useState(() => Date.now());
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Use currentOrgId from store - this is what the mutation needs for invalidation
+  const organizationId = currentOrgId || null;
+
+  const publishMutation = usePublishCampaignMutation(organizationId);
 
   const questionsDirty = useMemo(
     () =>
@@ -162,6 +173,9 @@ export default function CampaignDetailPage() {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  // Listen to WebSocket updates and invalidate React Query cache
+  useInvalidateOnCampaignUpdate(id);
 
   useEffect(() => {
     if (!loading && questions.length === 0) setShowQuestionEditor(true);
@@ -288,13 +302,16 @@ export default function CampaignDetailPage() {
 
   async function handlePublish() {
     try {
-      await publishCampaign(id);
+      await publishMutation.mutateAsync(id);
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Failed to publish', 'error');
       return;
     }
     showToast('Campaign published. You can now generate invite links.', 'success');
-    await loadAll();
+    // invalidateQueries is called in mutation's onSuccess
+    void queryClient.invalidateQueries({
+      queryKey: candidateKeys.list(organizationId || ''),
+    });
   }
 
   async function handleSaveQuestions() {

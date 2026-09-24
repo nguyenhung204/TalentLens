@@ -79,7 +79,7 @@ export default function InterviewsPage() {
           {row.original.status === 'completed' ? (
             <Button asChild size="sm" variant="secondary">
               <Link
-                href={`/jobs/${row.original.campaign_id}/candidates/${row.original.candidate_id}/review`}
+                href={`/reports/${row.original.session_id}`}
               >
                 {t('interviews.viewReport')}
               </Link>
