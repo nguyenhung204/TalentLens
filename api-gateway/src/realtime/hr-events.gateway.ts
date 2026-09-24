@@ -106,7 +106,9 @@ export class HrEventsGateway
       client.data.roles = roles;
       client.join(`user:${payload.sub}`);
       client.emit('hr:connected', { userId: payload.sub });
-      this.logger.log(`HR events client ${client.id} connected (userId: ${payload.sub})`);
+      this.logger.log(
+        `HR events client ${client.id} connected (userId: ${payload.sub})`,
+      );
     } catch (error) {
       this.logger.error(
         `HR events connection error: ${error instanceof Error ? error.message : 'unknown'}`,
@@ -129,10 +131,13 @@ export class HrEventsGateway
     const userId = client.data?.userId as string | undefined;
     const campaignId = String(data?.campaignId ?? '').trim();
     if (!userId) return { subscribed: false, error: 'Not authenticated' };
-    if (!campaignId) return { subscribed: false, error: 'campaignId is required' };
+    if (!campaignId)
+      return { subscribed: false, error: 'campaignId is required' };
 
     if (!(await this.canAccessCampaign(userId, campaignId))) {
-      this.logger.warn(`User ${userId} denied subscription to campaign ${campaignId}`);
+      this.logger.warn(
+        `User ${userId} denied subscription to campaign ${campaignId}`,
+      );
       return { subscribed: false, error: 'Forbidden' };
     }
 
@@ -158,10 +163,13 @@ export class HrEventsGateway
     const userId = client.data?.userId as string | undefined;
     const candidateId = String(data?.candidateId ?? '').trim();
     if (!userId) return { subscribed: false, error: 'Not authenticated' };
-    if (!candidateId) return { subscribed: false, error: 'candidateId is required' };
+    if (!candidateId)
+      return { subscribed: false, error: 'candidateId is required' };
 
     if (!(await this.canAccessCandidate(userId, candidateId))) {
-      this.logger.warn(`User ${userId} denied subscription to candidate ${candidateId}`);
+      this.logger.warn(
+        `User ${userId} denied subscription to candidate ${candidateId}`,
+      );
       return { subscribed: false, error: 'Forbidden' };
     }
 
@@ -185,36 +193,55 @@ export class HrEventsGateway
     if (!this.server) return;
     // The HR user who owns the CV always receives progress; campaign room is
     // a bonus so teammates watching the same campaign stay in sync.
-    this.server.to(`user:${payload.userId}`).emit('cv.analysis.progress', payload);
+    this.server
+      .to(`user:${payload.userId}`)
+      .emit('cv.analysis.progress', payload);
     if (payload.campaignId) {
-      this.server.to(`campaign:${payload.campaignId}`).emit('cv.analysis.progress', payload);
+      this.server
+        .to(`campaign:${payload.campaignId}`)
+        .emit('cv.analysis.progress', payload);
     }
     if (payload.candidateId) {
-      this.server.to(`candidate:${payload.candidateId}`).emit('cv.analysis.progress', payload);
+      this.server
+        .to(`candidate:${payload.candidateId}`)
+        .emit('cv.analysis.progress', payload);
     }
   }
 
   emitCampaignUpdated(payload: CampaignUpdatedPayload): void {
     if (!this.server) return;
-    this.server.to(`campaign:${payload.campaignId}`).emit('campaign.updated', payload);
+    this.server
+      .to(`campaign:${payload.campaignId}`)
+      .emit('campaign.updated', payload);
   }
 
   emitCandidateUpdated(payload: CandidateUpdatedPayload): void {
     if (!this.server) return;
-    this.server.to(`campaign:${payload.campaignId}`).emit('candidate.updated', payload);
-    this.server.to(`candidate:${payload.candidateId}`).emit('candidate.updated', payload);
+    this.server
+      .to(`campaign:${payload.campaignId}`)
+      .emit('candidate.updated', payload);
+    this.server
+      .to(`candidate:${payload.candidateId}`)
+      .emit('candidate.updated', payload);
   }
 
   emitInviteCreated(payload: InviteCreatedPayload): void {
     if (!this.server) return;
-    this.server.to(`campaign:${payload.campaignId}`).emit('invite.created', payload);
-    this.server.to(`candidate:${payload.candidateId}`).emit('invite.created', payload);
+    this.server
+      .to(`campaign:${payload.campaignId}`)
+      .emit('invite.created', payload);
+    this.server
+      .to(`candidate:${payload.candidateId}`)
+      .emit('invite.created', payload);
   }
 
   // ── Authorization helpers ───────────────────────────────────────────────
 
   /** True when the user shares an organization that owns the campaign. */
-  private async canAccessCampaign(userId: string, campaignId: string): Promise<boolean> {
+  private async canAccessCampaign(
+    userId: string,
+    campaignId: string,
+  ): Promise<boolean> {
     const result = await this.db.query(
       `SELECT 1
        FROM campaigns c
@@ -227,7 +254,10 @@ export class HrEventsGateway
   }
 
   /** True when the user shares an organization owning a campaign the candidate belongs to. */
-  private async canAccessCandidate(userId: string, candidateId: string): Promise<boolean> {
+  private async canAccessCandidate(
+    userId: string,
+    candidateId: string,
+  ): Promise<boolean> {
     const result = await this.db.query(
       `SELECT 1
        FROM campaign_candidates cc

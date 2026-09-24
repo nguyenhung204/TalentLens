@@ -42,7 +42,8 @@ def create_registry() -> ServiceRegistry:
 
     # Stream settings are DB-owned. Wait briefly for the gateway's Redis-backed
     # snapshot before constructing engines that only read startup settings.
-    cfg.refresh_once()
+    # Uses a tight 2s timeout so cold start is never blocked if gateway is waiting.
+    cfg.refresh_once(timeout=2.0)
 
     minio_endpoint = os.environ.get("MINIO_ENDPOINT", "minio:9000")
     minio_access_key = os.environ.get("MINIO_ACCESS_KEY", "minioadmin")
@@ -58,6 +59,7 @@ def create_registry() -> ServiceRegistry:
         minio_bucket=minio_bucket,
         kafka_brokers=os.environ.get("KAFKA_BROKERS", "kafka:9092"),
     )
+    registry.register("settings", cfg)
 
     # Initialize MinIO client
     minio_client = Minio(
@@ -138,7 +140,7 @@ def create_registry() -> ServiceRegistry:
     else:
         engine = WhisperTranscriptionEngine(
             model_name=whisper_model,
-            device=cfg.get("stt.device", "auto"),
+            device="cuda",
             compute_type=cfg.get("stt.compute_type", ""),
         )
         # Load Whisper after registration so gRPC health can pass while GGML load runs.
@@ -330,6 +332,11 @@ def _setup_graceful_shutdown(
 
         # Shut down internal services
         registry.shutdown()
+        try:
+            from infrastructure.settings import cfg
+            cfg.stop_background_refresh()
+        except Exception:  # noqa: BLE001
+            pass
 
         logger.info("Graceful shutdown complete.")
         shutdown_event.set()

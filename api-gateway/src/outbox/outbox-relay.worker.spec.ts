@@ -186,7 +186,9 @@ describe('OutboxRelayWorker', () => {
         error_message: 'previous error',
       };
 
-      mockProducer.send.mockRejectedValueOnce(new Error('Kafka still unavailable'));
+      mockProducer.send.mockRejectedValueOnce(
+        new Error('Kafka still unavailable'),
+      );
       mockClient.query
         .mockResolvedValueOnce(undefined as never) // BEGIN
         .mockResolvedValueOnce({ rows: [event] } as never) // SELECT

@@ -12,7 +12,10 @@ import {
   extractSkillsFromStructured,
 } from './cv-contact.util';
 import { DatabaseService, CvRepository } from '../database';
-import { HrEventsGateway, CvAnalysisProgressPayload } from '../realtime/hr-events.gateway';
+import {
+  HrEventsGateway,
+  CvAnalysisProgressPayload,
+} from '../realtime/hr-events.gateway';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
 const ALLOWED_EXTENSION = '.pdf';

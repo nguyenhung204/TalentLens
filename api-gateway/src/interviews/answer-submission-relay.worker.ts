@@ -22,7 +22,9 @@ import { GrpcClientService } from '../grpc-client';
  * Gateway instances without double dispatching one row concurrently.
  */
 @Injectable()
-export class AnswerSubmissionRelayWorker implements OnModuleInit, OnModuleDestroy {
+export class AnswerSubmissionRelayWorker
+  implements OnModuleInit, OnModuleDestroy
+{
   private readonly logger = new Logger(AnswerSubmissionRelayWorker.name);
   private pollInterval: ReturnType<typeof setInterval> | null = null;
   private isPolling = false;
@@ -36,9 +38,12 @@ export class AnswerSubmissionRelayWorker implements OnModuleInit, OnModuleDestro
     private readonly grpc: GrpcClientService,
     config: ConfigService,
   ) {
-    this.intervalMs = Number(config.get<string>('ANSWER_SUBMISSION_RELAY_INTERVAL_MS')) || 500;
-    this.batchSize = Number(config.get<string>('ANSWER_SUBMISSION_RELAY_BATCH_SIZE')) || 20;
-    this.leaseSeconds = Number(config.get<string>('ANSWER_SUBMISSION_RELAY_LEASE_SECONDS')) || 30;
+    this.intervalMs =
+      Number(config.get<string>('ANSWER_SUBMISSION_RELAY_INTERVAL_MS')) || 500;
+    this.batchSize =
+      Number(config.get<string>('ANSWER_SUBMISSION_RELAY_BATCH_SIZE')) || 20;
+    this.leaseSeconds =
+      Number(config.get<string>('ANSWER_SUBMISSION_RELAY_LEASE_SECONDS')) || 30;
   }
 
   onModuleInit(): void {
@@ -109,7 +114,9 @@ export class AnswerSubmissionRelayWorker implements OnModuleInit, OnModuleDestro
   private async deliver(row: AnswerSubmissionRow): Promise<void> {
     const leaseToken = row.lease_token;
     if (!leaseToken) {
-      this.logger.error(`Claimed answer submission without lease token id=${row.id}`);
+      this.logger.error(
+        `Claimed answer submission without lease token id=${row.id}`,
+      );
       return;
     }
     try {
@@ -126,7 +133,9 @@ export class AnswerSubmissionRelayWorker implements OnModuleInit, OnModuleDestro
         contextConfidence: 0,
       });
       if (!ack.acknowledged) {
-        throw new Error('Workflow Service did not acknowledge submit_answer signal');
+        throw new Error(
+          'Workflow Service did not acknowledge submit_answer signal',
+        );
       }
       const updated = await this.submissions.markSignaled(row.id, leaseToken);
       if (!updated) {

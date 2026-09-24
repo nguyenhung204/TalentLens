@@ -11,9 +11,13 @@ live interview — without shrinking prompts.
 
 from __future__ import annotations
 
+from enum import Enum
 import json
 import logging
 import os
+import random
+import threading
+import time
 from typing import Any
 
 import httpx
@@ -21,13 +25,132 @@ import httpx
 logger = logging.getLogger(__name__)
 
 
+class FailureClassification(str, Enum):
+    """Semantic failure classification for LLM provider errors."""
+
+    RATE_LIMIT_EXHAUSTED = "rate_limit_exhausted"  # 429, 413, code=rate_limit_exceeded
+    MODEL_UNAVAILABLE = "model_unavailable"        # 404, code=model_not_found
+    AUTH_ERROR = "auth_error"                      # 401, 403, code=invalid_api_key
+    TRANSIENT_INFRA_ERROR = "transient_infra_error"# 5xx, timeout, connect/network
+    CLIENT_ERROR = "client_error"                  # 400 (except json_validate), 422
+    INVALID_RESPONSE = "invalid_response"          # JSON parse failed, empty tool call
+    CHAIN_EXHAUSTED = "chain_exhausted"            # All models in chain exhausted
+
+
 class GroqLLMClientError(Exception):
     """Raised when GroqLLMClient encounters an unrecoverable error."""
 
-    def __init__(self, message: str, model: str = "", status_code: int | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        model: str = "",
+        status_code: int | None = None,
+        classification: FailureClassification | None = None,
+    ) -> None:
         super().__init__(message)
         self.model = model
         self.status_code = status_code
+        self.classification = classification
+
+
+class ModelHealthRegistry:
+    """Thread-safe registry tracking model availability, cooldowns, and backoff.
+
+    Ensures that models returning 404/model_not_found are permanently excluded
+    from active fallback chains across subsequent requests, and models returning
+    429/TPM errors enter controlled cooldown with exponential backoff and jitter.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._unavailable_models: set[str] = set()
+        self._model_cooldowns: dict[str, float] = {}  # model -> monotonic timestamp
+        self._consecutive_429s: dict[str, int] = {}    # model -> consecutive 429 count
+
+    def mark_unavailable(self, model: str, reason: str = "model_not_found") -> None:
+        """Permanently mark a model as unavailable for the lifetime of the process."""
+        with self._lock:
+            self._unavailable_models.add(model)
+            logger.warning(
+                "[ModelHealthRegistry] Model '%s' marked permanently unavailable (%s). "
+                "Excluded from active fallback chain.",
+                model,
+                reason,
+            )
+
+    def is_available(self, model: str) -> bool:
+        """Check if model is available (not marked permanently unavailable)."""
+        with self._lock:
+            return model not in self._unavailable_models
+
+    def record_429(self, model: str, retry_after: float | None = None) -> float:
+        """Record a 429 rate limit error for model and calculate cooldown duration.
+
+        Returns:
+            The calculated cooldown duration in seconds.
+        """
+        with self._lock:
+            count = self._consecutive_429s.get(model, 0) + 1
+            self._consecutive_429s[model] = count
+
+            if retry_after is not None and retry_after > 0:
+                cooldown = min(retry_after, 60.0)
+            else:
+                base = 5.0
+                backoff = min(60.0, base * (2 ** min(count - 1, 4)))
+                jitter = random.uniform(0.5, 2.0)
+                cooldown = min(60.0, backoff + jitter)
+
+            self._model_cooldowns[model] = time.monotonic() + cooldown
+            logger.warning(
+                "[ModelHealthRegistry] Model '%s' entered cooldown for %.1fs "
+                "(consecutive_429s=%d, retry_after=%s)",
+                model,
+                cooldown,
+                count,
+                retry_after,
+            )
+            return cooldown
+
+    def is_in_cooldown(self, model: str) -> tuple[bool, float]:
+        """Check if model is currently cooling down.
+
+        Returns:
+            (is_cooling_down, remaining_seconds)
+        """
+        with self._lock:
+            cooldown_until = self._model_cooldowns.get(model, 0.0)
+            remaining = cooldown_until - time.monotonic()
+            if remaining > 0:
+                return True, remaining
+            if model in self._consecutive_429s and cooldown_until > 0:
+                self._consecutive_429s[model] = 0
+            return False, 0.0
+
+    def record_success(self, model: str) -> None:
+        """Reset consecutive 429 count on successful response."""
+        with self._lock:
+            self._consecutive_429s[model] = 0
+            self._model_cooldowns.pop(model, None)
+
+    def filter_active_chain(self, models: list[str]) -> list[str]:
+        """Filter out models that are permanently marked unavailable."""
+        with self._lock:
+            return [m for m in models if m not in self._unavailable_models]
+
+    def reset(self) -> None:
+        """Reset all health tracking state (primarily for tests)."""
+        with self._lock:
+            self._unavailable_models.clear()
+            self._model_cooldowns.clear()
+            self._consecutive_429s.clear()
+
+
+model_health_registry = ModelHealthRegistry()
+
+# Concurrency limit to prevent concurrent CV/JD requests from saturating Groq TPM
+_GROQ_MAX_CONCURRENT = int(os.environ.get("GROQ_MAX_CONCURRENT_CALLS", "3"))
+_GROQ_SEMAPHORE = threading.Semaphore(_GROQ_MAX_CONCURRENT)
 
 
 class GroqLLMClient:
@@ -69,6 +192,7 @@ class GroqLLMClient:
         openai_api_key: str | None = None,
         openai_base_url: str | None = None,
         openai_model: str | None = None,
+        health_registry: ModelHealthRegistry | None = None,
     ) -> None:
         """Initialize the Groq LLM client.
 
@@ -85,15 +209,17 @@ class GroqLLMClient:
                 Defaults to OPENAI_API_KEY / INTERVIEW_LLM_API_KEY.
             openai_base_url: OpenAI-compatible base URL (default api.openai.com/v1).
             openai_model: ChatGPT model for fallback (default INTERVIEW_LLM_MODEL / gpt-4o-mini).
+            health_registry: ModelHealthRegistry instance (defaults to shared singleton).
         """
         self._api_key = api_key or os.environ.get("GROQ_API_KEY", "")
         self._model = model
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
         self._fallback_models = (
-            fallback_models if fallback_models is not None else self.FREE_MODELS
+            list(fallback_models) if fallback_models is not None else list(self.FREE_MODELS)
         )
         self._use_json_response_format = use_json_response_format
+        self._health_registry = health_registry or model_health_registry
 
         openai_key = (
             openai_api_key
@@ -143,6 +269,19 @@ class GroqLLMClient:
             f"(model={self._openai_model if self._openai_api_key else 'n/a'})"
         )
 
+    @classmethod
+    def reset_health_registry(cls) -> None:
+        """Reset the shared model health registry state."""
+        model_health_registry.reset()
+
+    def is_model_available(self, model: str) -> bool:
+        """Check if a model is currently marked available in the health registry."""
+        return self._health_registry.is_available(model)
+
+    def mark_model_unavailable(self, model: str, reason: str = "manual") -> None:
+        """Explicitly mark a model as unavailable."""
+        self._health_registry.mark_unavailable(model, reason)
+
     def generate_json(
         self,
         system_prompt: str,
@@ -153,117 +292,354 @@ class GroqLLMClient:
     ) -> dict:
         """Generate a JSON response using Groq, then OpenAI on capacity failures.
 
-        Tries the primary Groq model first. On HTTP 429/413 (rate limited / TPM),
-        404 (model not found), or certain 400 codes, falls back to the next Groq
-        model. Respects Retry-After header from 429 responses to avoid wasting
-        calls against shared TPM budgets. After the Groq chain is exhausted,
-        retries once via OpenAI ChatGPT when OPENAI_API_KEY is configured.
+        Tries active Groq models in sequence. Respects failure semantics:
+        - 429/413: Controlled cooldown/backoff, respecting Retry-After.
+        - 404/model_not_found: Model permanently excluded from active chain.
+        - 401/403: Authentication failure; skips remaining Groq models.
+        - 5xx/network: Transient infrastructure failure; retries next model.
+        - Groq chain exhausted: Fallback to OpenAI with structured observability.
         """
-        import time
-
         models_to_try = self._build_model_chain(primary_override=model)
 
-        last_status: int | None = None
-        groq_exhausted_retryable = False
-
-        for model in models_to_try:
-            try:
-                return self._call_chat_completions(
-                    model=model,
+        if not models_to_try:
+            logger.warning(
+                "All configured Groq models are marked unavailable (%s); fast-falling back to OpenAI model=%s",
+                self._fallback_models,
+                self._openai_model,
+            )
+            if self._openai_api_key:
+                return self._invoke_openai_fallback(
                     system_prompt=system_prompt,
                     user_prompt=user_prompt,
                     temperature=temperature,
                     max_tokens=max_tokens,
+                    last_status=404,
+                    last_classification=FailureClassification.MODEL_UNAVAILABLE,
+                    fallback_reason="All configured Groq models marked unavailable",
                 )
+            raise GroqLLMClientError(
+                "All Groq models marked unavailable and OpenAI fallback not configured",
+                status_code=404,
+                classification=FailureClassification.MODEL_UNAVAILABLE,
+            )
+
+        # Check for active cooldowns among candidates
+        active_candidates: list[str] = []
+        cooldown_candidates: list[tuple[str, float]] = []
+        for m in models_to_try:
+            cooling, remaining = self._health_registry.is_in_cooldown(m)
+            if cooling:
+                cooldown_candidates.append((m, remaining))
+            else:
+                active_candidates.append(m)
+
+        # Fast fallback if ALL models are currently cooling down
+        if not active_candidates and cooldown_candidates and self._openai_api_key:
+            cooldown_summary = ", ".join(f"{m} ({rem:.1f}s rem)" for m, rem in cooldown_candidates)
+            logger.warning(
+                "All Groq models in active cooldown: %s; fast-falling back to OpenAI model=%s",
+                cooldown_summary,
+                self._openai_model,
+            )
+            return self._invoke_openai_fallback(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                last_status=429,
+                last_classification=FailureClassification.RATE_LIMIT_EXHAUSTED,
+                fallback_reason=f"All Groq models in cooldown: {cooldown_summary}",
+            )
+
+        ordered_models = active_candidates + [m for m, _ in cooldown_candidates]
+
+        last_status: int | None = None
+        last_classification: FailureClassification | None = None
+        last_error: Exception | None = None
+        groq_exhausted_retryable = False
+
+        total_models = len(ordered_models)
+        for idx, use_model in enumerate(ordered_models):
+            cooling, remaining = self._health_registry.is_in_cooldown(use_model)
+            if cooling and idx < total_models - 1:
+                logger.info(
+                    "Skipping model=%s in cooldown (%.1fs remaining), trying next",
+                    use_model,
+                    remaining,
+                )
+                continue
+
+            start_time = time.monotonic()
+            try:
+                with _GROQ_SEMAPHORE:
+                    result = self._call_chat_completions(
+                        model=use_model,
+                        system_prompt=system_prompt,
+                        user_prompt=user_prompt,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                    )
+                elapsed_ms = (time.monotonic() - start_time) * 1000
+                self._health_registry.record_success(use_model)
+                logger.info(
+                    "LLM call succeeded: provider=groq, model=%s, latency_ms=%.1f",
+                    use_model,
+                    elapsed_ms,
+                )
+                return result
+
             except httpx.HTTPStatusError as e:
                 status = e.response.status_code
-                should_fallback = self._should_fallback_status(status, e.response)
-                if should_fallback:
-                    # Respect Retry-After if present (Groq sends it on 429).
-                    # Cap at 5s to avoid blocking too long during batch CV imports.
-                    if status == 429:
-                        retry_after_raw = e.response.headers.get("retry-after", "")
-                        try:
-                            wait = min(float(retry_after_raw), 5.0)
-                        except (ValueError, TypeError):
-                            wait = 0.0
-                        if wait > 0:
-                            time.sleep(wait)
+                last_status = status
+                last_error = e
+                classification = self._classify_error(e, status, e.response)
+                last_classification = classification
+
+                if classification == FailureClassification.RATE_LIMIT_EXHAUSTED:
+                    retry_after_raw = e.response.headers.get("retry-after", "")
+                    try:
+                        wait = float(retry_after_raw) if retry_after_raw else None
+                    except (ValueError, TypeError):
+                        wait = None
+                    cooldown = self._health_registry.record_429(use_model, wait)
+                    # Note: Cooldown is tracked in registry; sleep not needed as
+                    # subsequent models will respect is_in_cooldown check
                     logger.warning(
-                        f"HTTP {status} on model={model}, "
-                        f"trying next ({models_to_try.index(model)+1}/{len(models_to_try)}): "
-                        f"{e.response.text[:200]}"
+                        "Rate limit exhausted (HTTP %s) on model=%s. Cooldown set to %.1fs. "
+                        "Trying next model (%d/%d): %s",
+                        status,
+                        use_model,
+                        cooldown,
+                        idx + 1,
+                        total_models,
+                        e.response.text[:200],
                     )
-                    last_status = status
                     groq_exhausted_retryable = True
                     continue
-                if self._is_capacity_error(status, e.response) and self._openai_api_key:
-                    last_status = status
+
+                if classification == FailureClassification.MODEL_UNAVAILABLE:
+                    self._health_registry.mark_unavailable(use_model, reason=f"HTTP {status} model_not_found")
+                    logger.warning(
+                        "Model '%s' returned 404 model_not_found. Marked unavailable and removed from active chain. "
+                        "Trying next model (%d/%d): %s",
+                        use_model,
+                        idx + 1,
+                        total_models,
+                        e.response.text[:200],
+                    )
+                    groq_exhausted_retryable = True
+                    continue
+
+                if classification == FailureClassification.AUTH_ERROR:
+                    logger.error(
+                        "Groq authentication failure (HTTP %s) on model=%s. "
+                        "Aborting Groq chain (credentials invalid for all Groq models).",
+                        status,
+                        use_model,
+                    )
                     groq_exhausted_retryable = True
                     break
+
+                if classification == FailureClassification.TRANSIENT_INFRA_ERROR:
+                    logger.warning(
+                        "Transient provider error (HTTP %s) on model=%s. Trying next model (%d/%d): %s",
+                        status,
+                        use_model,
+                        idx + 1,
+                        total_models,
+                        e.response.text[:200],
+                    )
+                    groq_exhausted_retryable = True
+                    continue
+
+                if classification == FailureClassification.INVALID_RESPONSE:
+                    logger.warning(
+                        "Invalid response from model=%s (HTTP %s). Trying next model (%d/%d): %s",
+                        use_model,
+                        status,
+                        idx + 1,
+                        total_models,
+                        e.response.text[:200],
+                    )
+                    groq_exhausted_retryable = True
+                    continue
+
+                # CLIENT_ERROR (400, 422, etc.) is non-retryable across models
+                logger.error(
+                    "Non-retryable client error (HTTP %s) on model=%s: %s",
+                    status,
+                    use_model,
+                    e.response.text[:200],
+                )
                 raise GroqLLMClientError(
                     f"Groq API error: {status} - {e.response.text}",
-                    model=model,
+                    model=use_model,
                     status_code=status,
+                    classification=classification,
                 ) from e
-            except httpx.TimeoutException as e:
-                raise GroqLLMClientError(
-                    f"Groq API timeout after {self._timeout}s on model={model}",
-                    model=model,
-                ) from e
-            except httpx.ConnectError as e:
-                raise GroqLLMClientError(
-                    f"Groq API connection failed for model={model}: {e}",
-                    model=model,
-                ) from e
+
+            except (httpx.TimeoutException, httpx.ConnectError, httpx.NetworkError) as e:
+                last_error = e
+                last_classification = FailureClassification.TRANSIENT_INFRA_ERROR
+                groq_exhausted_retryable = True
+                logger.warning(
+                    "Network/transport error on model=%s: %s. Trying next model (%d/%d)",
+                    use_model,
+                    e,
+                    idx + 1,
+                    total_models,
+                )
+                continue
+
             except GroqLLMClientError as e:
+                last_error = e
+                last_classification = FailureClassification.INVALID_RESPONSE
                 if "Failed to parse JSON" in str(e):
                     logger.warning(
                         "Invalid JSON from model=%s, trying next (%d/%d)",
-                        model,
-                        models_to_try.index(model) + 1,
-                        len(models_to_try),
+                        use_model,
+                        idx + 1,
+                        total_models,
                     )
                     groq_exhausted_retryable = True
                     continue
                 raise
 
         if groq_exhausted_retryable and self._openai_api_key:
-            try:
-                logger.warning(
-                    "Groq chain exhausted (last status=%s); falling back to OpenAI model=%s",
-                    last_status,
-                    self._openai_model,
-                )
-                return self._call_openai_chat_completions(
-                    system_prompt=system_prompt,
-                    user_prompt=user_prompt,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                )
-            except httpx.HTTPStatusError as e:
-                raise GroqLLMClientError(
-                    f"OpenAI fallback error: {e.response.status_code} - {e.response.text}",
-                    model=self._openai_model,
-                    status_code=e.response.status_code,
-                ) from e
-            except httpx.TimeoutException as e:
-                raise GroqLLMClientError(
-                    f"OpenAI fallback timeout after {self._timeout}s on model={self._openai_model}",
-                    model=self._openai_model,
-                ) from e
-            except httpx.ConnectError as e:
-                raise GroqLLMClientError(
-                    f"OpenAI fallback connection failed for model={self._openai_model}: {e}",
-                    model=self._openai_model,
-                ) from e
+            fallback_reason = (
+                f"Groq chain exhausted (last_status={last_status}, "
+                f"classification={last_classification.value if last_classification else 'unknown'})"
+            )
+            return self._invoke_openai_fallback(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                last_status=last_status,
+                last_classification=last_classification,
+                fallback_reason=fallback_reason,
+            )
+
+        last_model = ordered_models[-1] if ordered_models else (model or self._model)
+        if isinstance(last_error, httpx.TimeoutException):
+            err_msg = f"Groq API timeout after {self._timeout}s on model={last_model}: {last_error}"
+        elif isinstance(last_error, httpx.ConnectError):
+            err_msg = f"Groq API connection failed for model={last_model}: {last_error}"
+        elif last_status is not None:
+            err_msg = (
+                f"Groq API error: {last_status} - All models unavailable "
+                f"(classification={last_classification.value if last_classification else 'unknown'}). "
+                f"Tried: {ordered_models}"
+                + ("; OpenAI fallback not configured" if not self._openai_api_key else "")
+            )
+        else:
+            err_msg = (
+                f"All models unavailable (last status={last_status}, "
+                f"classification={last_classification.value if last_classification else 'unknown'}). "
+                f"Tried: {ordered_models}"
+                + ("; OpenAI fallback not configured" if not self._openai_api_key else "")
+            )
 
         raise GroqLLMClientError(
-            f"All models unavailable (last status={last_status}). Tried: {models_to_try}"
-            + ("; OpenAI fallback not configured" if not self._openai_api_key else ""),
-            model=models_to_try[-1] if models_to_try else "",
+            err_msg,
+            model=last_model,
             status_code=last_status,
+            classification=last_classification,
         )
+
+    def _invoke_openai_fallback(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float,
+        max_tokens: int,
+        last_status: int | None,
+        last_classification: FailureClassification | None,
+        fallback_reason: str,
+    ) -> dict:
+        """Execute OpenAI fallback chat completion with full observability."""
+        fallback_start = time.monotonic()
+        classification_str = last_classification.value if last_classification else "unknown"
+
+        logger.warning(
+            "Provider fallback initiated: target_provider=openai, target_model=%s, "
+            "failure_classification=%s, fallback_reason=%s",
+            self._openai_model,
+            classification_str,
+            fallback_reason,
+        )
+
+        try:
+            result = self._call_openai_chat_completions(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+            elapsed_ms = (time.monotonic() - fallback_start) * 1000
+            logger.info(
+                "Provider fallback succeeded: provider=openai, model=%s, "
+                "failure_classification=%s, fallback_reason=%s, latency_ms=%.1f",
+                self._openai_model,
+                classification_str,
+                fallback_reason,
+                elapsed_ms,
+            )
+            return result
+        except httpx.HTTPStatusError as e:
+            elapsed_ms = (time.monotonic() - fallback_start) * 1000
+            logger.error(
+                "Provider fallback failed: provider=openai, model=%s, "
+                "status=%s, latency_ms=%.1f, error=%s",
+                self._openai_model,
+                e.response.status_code,
+                elapsed_ms,
+                e.response.text[:200],
+            )
+            raise GroqLLMClientError(
+                f"OpenAI fallback error: {e.response.status_code} - {e.response.text}",
+                model=self._openai_model,
+                status_code=e.response.status_code,
+                classification=self._classify_error(e, e.response.status_code, e.response),
+            ) from e
+        except httpx.TimeoutException as e:
+            elapsed_ms = (time.monotonic() - fallback_start) * 1000
+            logger.error(
+                "Provider fallback timeout: provider=openai, model=%s, "
+                "timeout=%.1fs, latency_ms=%.1f",
+                self._openai_model,
+                self._timeout,
+                elapsed_ms,
+            )
+            raise GroqLLMClientError(
+                f"OpenAI fallback timeout after {self._timeout}s on model={self._openai_model}",
+                model=self._openai_model,
+                classification=FailureClassification.TRANSIENT_INFRA_ERROR,
+            ) from e
+        except httpx.ConnectError as e:
+            elapsed_ms = (time.monotonic() - fallback_start) * 1000
+            logger.error(
+                "Provider fallback connection failed: provider=openai, model=%s, "
+                "latency_ms=%.1f, error=%s",
+                self._openai_model,
+                elapsed_ms,
+                e,
+            )
+            raise GroqLLMClientError(
+                f"OpenAI fallback connection failed for model={self._openai_model}: {e}",
+                model=self._openai_model,
+                classification=FailureClassification.TRANSIENT_INFRA_ERROR,
+            ) from e
+        except Exception as e:
+            elapsed_ms = (time.monotonic() - fallback_start) * 1000
+            logger.error(
+                "Provider fallback unexpected error: provider=openai, model=%s, "
+                "latency_ms=%.1f, error=%s",
+                self._openai_model,
+                elapsed_ms,
+                e,
+            )
+            raise
 
     def generate_tool_call(
         self,
@@ -282,110 +658,312 @@ class GroqLLMClient:
             {"name": str, "arguments": dict}
         """
         models_to_try = self._build_model_chain(primary_override=model)
-        last_status: int | None = None
-        last_error: Exception | None = None
-        groq_exhausted_retryable = False
 
-        for use_model in models_to_try:
-            try:
-                return self._call_tool_completions(
-                    model=use_model,
+        if not models_to_try:
+            if self._openai_api_key:
+                return self._invoke_openai_tool_fallback(
                     system_prompt=system_prompt,
                     user_prompt=user_prompt,
                     tools=tools,
                     temperature=temperature,
                     max_tokens=max_tokens,
                     tool_choice=tool_choice,
+                    last_status=404,
+                    last_classification=FailureClassification.MODEL_UNAVAILABLE,
+                    fallback_reason="All configured Groq models marked unavailable",
                 )
+            raise GroqLLMClientError(
+                "All Groq models marked unavailable for tool-call and OpenAI fallback not configured",
+                status_code=404,
+                classification=FailureClassification.MODEL_UNAVAILABLE,
+            )
+
+        active_candidates: list[str] = []
+        cooldown_candidates: list[tuple[str, float]] = []
+        for m in models_to_try:
+            cooling, remaining = self._health_registry.is_in_cooldown(m)
+            if cooling:
+                cooldown_candidates.append((m, remaining))
+            else:
+                active_candidates.append(m)
+
+        if not active_candidates and cooldown_candidates and self._openai_api_key:
+            cooldown_summary = ", ".join(f"{m} ({rem:.1f}s rem)" for m, rem in cooldown_candidates)
+            logger.warning(
+                "All Groq models in cooldown for tool-call: %s; fast-falling back to OpenAI model=%s",
+                cooldown_summary,
+                self._openai_model,
+            )
+            return self._invoke_openai_tool_fallback(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                tools=tools,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                tool_choice=tool_choice,
+                last_status=429,
+                last_classification=FailureClassification.RATE_LIMIT_EXHAUSTED,
+                fallback_reason=f"All Groq models in cooldown: {cooldown_summary}",
+            )
+
+        ordered_models = active_candidates + [m for m, _ in cooldown_candidates]
+        last_status: int | None = None
+        last_classification: FailureClassification | None = None
+        last_error: Exception | None = None
+        groq_exhausted_retryable = False
+
+        total_models = len(ordered_models)
+        for idx, use_model in enumerate(ordered_models):
+            cooling, remaining = self._health_registry.is_in_cooldown(use_model)
+            if cooling and idx < total_models - 1:
+                logger.info("Skipping tool-call model=%s in cooldown (%.1fs remaining)", use_model, remaining)
+                continue
+
+            start_time = time.monotonic()
+            try:
+                with _GROQ_SEMAPHORE:
+                    result = self._call_tool_completions(
+                        model=use_model,
+                        system_prompt=system_prompt,
+                        user_prompt=user_prompt,
+                        tools=tools,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        tool_choice=tool_choice,
+                    )
+                elapsed_ms = (time.monotonic() - start_time) * 1000
+                self._health_registry.record_success(use_model)
+                logger.info("Tool-call succeeded: provider=groq, model=%s, latency_ms=%.1f", use_model, elapsed_ms)
+                return result
+
             except httpx.HTTPStatusError as e:
                 status = e.response.status_code
                 last_status = status
                 last_error = e
-                should_fallback = self._should_fallback_status(status, e.response)
-                if should_fallback:
+                classification = self._classify_error(e, status, e.response)
+                last_classification = classification
+
+                if classification == FailureClassification.RATE_LIMIT_EXHAUSTED:
+                    retry_after_raw = e.response.headers.get("retry-after", "")
+                    try:
+                        wait = float(retry_after_raw) if retry_after_raw else None
+                    except (ValueError, TypeError):
+                        wait = None
+                    cooldown = self._health_registry.record_429(use_model, wait)
+                    if wait is not None and 0 < wait <= 2.0:
+                        time.sleep(wait)
                     groq_exhausted_retryable = True
-                    logger.warning(
-                        "HTTP %s on tool-call model=%s, trying next",
-                        status,
-                        use_model,
-                    )
+                    logger.warning("HTTP %s rate limit on tool-call model=%s, cooldown=%.1fs", status, use_model, cooldown)
                     continue
-                if self._is_capacity_error(status, e.response) and self._openai_api_key:
+
+                if classification == FailureClassification.MODEL_UNAVAILABLE:
+                    self._health_registry.mark_unavailable(use_model, reason=f"HTTP {status} model_not_found")
+                    groq_exhausted_retryable = True
+                    logger.warning("Model '%s' returned 404 for tool-call; excluded from active chain", use_model)
+                    continue
+
+                if classification == FailureClassification.AUTH_ERROR:
+                    logger.error("Groq authentication failure on tool-call model=%s", use_model)
                     groq_exhausted_retryable = True
                     break
+
+                if classification == FailureClassification.TRANSIENT_INFRA_ERROR:
+                    groq_exhausted_retryable = True
+                    logger.warning("Transient error HTTP %s on tool-call model=%s", status, use_model)
+                    continue
+
+                if classification == FailureClassification.INVALID_RESPONSE:
+                    groq_exhausted_retryable = True
+                    continue
+
                 raise GroqLLMClientError(
                     f"Groq API error: {status} - {e.response.text}",
                     model=use_model,
                     status_code=status,
+                    classification=classification,
                 ) from e
-            except (httpx.TimeoutException, httpx.ConnectError) as e:
-                raise GroqLLMClientError(
-                    f"Groq API transport error on model={use_model}: {e}",
-                    model=use_model,
-                ) from e
+
+            except (httpx.TimeoutException, httpx.ConnectError, httpx.NetworkError) as e:
+                last_error = e
+                last_classification = FailureClassification.TRANSIENT_INFRA_ERROR
+                groq_exhausted_retryable = True
+                logger.warning("Groq API transport error on tool-call model=%s: %s", use_model, e)
+                continue
+
             except GroqLLMClientError as e:
                 last_error = e
+                last_classification = FailureClassification.INVALID_RESPONSE
                 groq_exhausted_retryable = True
-                logger.warning(
-                    "Tool-call failed on model=%s (%s), trying next",
-                    use_model,
-                    e,
-                )
+                logger.warning("Tool-call failed on model=%s (%s), trying next", use_model, e)
                 continue
 
         if groq_exhausted_retryable and self._openai_api_key:
-            try:
-                logger.warning(
-                    "Groq tool-call chain exhausted; falling back to OpenAI model=%s",
-                    self._openai_model,
-                )
-                return self._call_openai_tool_completions(
-                    system_prompt=system_prompt,
-                    user_prompt=user_prompt,
-                    tools=tools,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    tool_choice=tool_choice,
-                )
-            except Exception as e:
-                last_error = e
-                logger.warning("OpenAI tool-call fallback failed: %s", e)
+            fallback_reason = (
+                f"Groq tool-call chain exhausted (last_status={last_status}, "
+                f"classification={last_classification.value if last_classification else 'unknown'})"
+            )
+            return self._invoke_openai_tool_fallback(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                tools=tools,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                tool_choice=tool_choice,
+                last_status=last_status,
+                last_classification=last_classification,
+                fallback_reason=fallback_reason,
+            )
+
+        last_model = ordered_models[-1] if ordered_models else (model or self._model)
+        if isinstance(last_error, httpx.TimeoutException):
+            err_msg = f"Groq API timeout after {self._timeout}s on model={last_model}: {last_error}"
+        elif isinstance(last_error, httpx.ConnectError):
+            err_msg = f"Groq API connection failed for model={last_model}: {last_error}"
+        elif last_status is not None:
+            err_msg = (
+                f"Groq API error: {last_status} - All models unavailable for tool-call "
+                f"(classification={last_classification.value if last_classification else 'unknown'}). "
+                f"Tried: {ordered_models}: {last_error}"
+                + ("; OpenAI fallback not configured" if not self._openai_api_key else "")
+            )
+        else:
+            err_msg = (
+                f"All models unavailable for tool-call (last status={last_status}, "
+                f"classification={last_classification.value if last_classification else 'unknown'}): {last_error}"
+                + ("; OpenAI fallback not configured" if not self._openai_api_key else "")
+            )
 
         raise GroqLLMClientError(
-            f"All models unavailable for tool-call (last status={last_status}): {last_error}",
-            model=models_to_try[-1] if models_to_try else "",
+            err_msg,
+            model=last_model,
             status_code=last_status,
+            classification=last_classification,
         )
 
-    @classmethod
-    def _error_code(cls, response: httpx.Response) -> str:
+    def _invoke_openai_tool_fallback(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        tools: list[dict[str, Any]],
+        temperature: float,
+        max_tokens: int,
+        tool_choice: str | dict[str, Any],
+        last_status: int | None,
+        last_classification: FailureClassification | None,
+        fallback_reason: str,
+    ) -> dict[str, Any]:
+        """Execute OpenAI tool-call fallback with full observability."""
+        fallback_start = time.monotonic()
+        classification_str = last_classification.value if last_classification else "unknown"
+
+        logger.warning(
+            "Provider tool-call fallback initiated: target_provider=openai, target_model=%s, "
+            "failure_classification=%s, fallback_reason=%s",
+            self._openai_model,
+            classification_str,
+            fallback_reason,
+        )
+
         try:
-            return str(response.json().get("error", {}).get("code", "") or "")
+            result = self._call_openai_tool_completions(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                tools=tools,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                tool_choice=tool_choice,
+            )
+            elapsed_ms = (time.monotonic() - fallback_start) * 1000
+            logger.info(
+                "Provider tool-call fallback succeeded: provider=openai, model=%s, "
+                "failure_classification=%s, fallback_reason=%s, latency_ms=%.1f",
+                self._openai_model,
+                classification_str,
+                fallback_reason,
+                elapsed_ms,
+            )
+            return result
+        except Exception as e:
+            elapsed_ms = (time.monotonic() - fallback_start) * 1000
+            logger.error(
+                "Provider tool-call fallback failed: provider=openai, model=%s, "
+                "latency_ms=%.1f, error=%s",
+                self._openai_model,
+                elapsed_ms,
+                e,
+            )
+            raise GroqLLMClientError(
+                f"OpenAI tool-call fallback failed: {e}",
+                model=self._openai_model,
+                classification=FailureClassification.TRANSIENT_INFRA_ERROR,
+            ) from e
+
+    @classmethod
+    def _error_code(cls, response: httpx.Response | None) -> str:
+        if response is None:
+            return ""
+        try:
+            data = response.json()
+            err = data.get("error", {})
+            if isinstance(err, dict):
+                return str(err.get("code", "") or err.get("type", "") or "")
+            return ""
         except Exception:
             return ""
 
     @classmethod
+    def _classify_error(
+        cls,
+        exc: Exception | None = None,
+        status: int | None = None,
+        response: httpx.Response | None = None,
+    ) -> FailureClassification:
+        error_code = cls._error_code(response)
+
+        if status in (413, 429) or error_code == "rate_limit_exceeded":
+            return FailureClassification.RATE_LIMIT_EXHAUSTED
+        if status == 404 or error_code == "model_not_found":
+            return FailureClassification.MODEL_UNAVAILABLE
+        if status in (401, 403) or error_code in ("invalid_api_key", "unauthorized", "permission_denied"):
+            return FailureClassification.AUTH_ERROR
+        if (status is not None and status >= 500) or isinstance(
+            exc, (httpx.TimeoutException, httpx.ConnectError, httpx.NetworkError)
+        ):
+            return FailureClassification.TRANSIENT_INFRA_ERROR
+        if isinstance(exc, GroqLLMClientError) and ("Failed to parse JSON" in str(exc) or "tool" in str(exc)):
+            return FailureClassification.INVALID_RESPONSE
+        if status == 400 and error_code == "json_validate_failed":
+            return FailureClassification.INVALID_RESPONSE
+        if status is not None and 400 <= status < 500:
+            return FailureClassification.CLIENT_ERROR
+        return FailureClassification.TRANSIENT_INFRA_ERROR
+
+    @classmethod
     def _should_fallback_status(cls, status: int, response: httpx.Response) -> bool:
-        if status in cls._FALLBACK_STATUS_CODES:
-            return True
-        if status == 400:
-            return cls._error_code(response) in cls._FALLBACK_ERROR_CODES
-        return False
+        classification = cls._classify_error(status=status, response=response)
+        return classification in (
+            FailureClassification.RATE_LIMIT_EXHAUSTED,
+            FailureClassification.MODEL_UNAVAILABLE,
+            FailureClassification.AUTH_ERROR,
+            FailureClassification.TRANSIENT_INFRA_ERROR,
+            FailureClassification.INVALID_RESPONSE,
+        )
 
     @classmethod
     def _is_capacity_error(cls, status: int, response: httpx.Response) -> bool:
-        if status in (413, 429):
-            return True
-        return cls._error_code(response) == "rate_limit_exceeded"
+        return cls._classify_error(status=status, response=response) == FailureClassification.RATE_LIMIT_EXHAUSTED
 
     def _build_model_chain(self, primary_override: str | None = None) -> list[str]:
-        """Build ordered list of models to try: primary + fallbacks without duplicates."""
+        """Build ordered list of available models to try: primary + fallbacks without duplicates.
+
+        Filters out models marked permanently unavailable in the health registry.
+        """
         primary = primary_override or self._model
         chain: list[str] = [primary]
         for model in self._fallback_models:
             if model not in chain:
                 chain.append(model)
-        return chain
+        return self._health_registry.filter_active_chain(chain)
 
     def _openai_headers(self) -> dict[str, str]:
         return {

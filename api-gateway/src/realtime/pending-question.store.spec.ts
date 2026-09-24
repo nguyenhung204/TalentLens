@@ -39,7 +39,11 @@ describe('PendingQuestionStore', () => {
     redis.eval.mockResolvedValue('conflict');
 
     await expect(
-      store.cache('session-1', { ...question, questionId: 'question-b', turnId: 'session-1:T2' }),
+      store.cache('session-1', {
+        ...question,
+        questionId: 'question-b',
+        turnId: 'session-1:T2',
+      }),
     ).rejects.toThrow('Cannot replace unacknowledged turn');
   });
 

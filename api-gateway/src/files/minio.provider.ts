@@ -43,9 +43,14 @@ export const minioPresignClientProvider: Provider = {
     const endPoint =
       configService.get<string>('MINIO_PUBLIC_HOST') ?? 'localhost';
     const port = parseInt(
-      configService.get<string>('MINIO_PORT') ?? '9000',
+      configService.get<string>('MINIO_PUBLIC_PORT') ??
+        configService.get<string>('MINIO_PORT') ??
+        '9000',
       10,
     );
+    const useSSL =
+      configService.get<string>('MINIO_PUBLIC_USE_SSL') === 'true' ||
+      port === 443;
     const accessKey =
       configService.get<string>('MINIO_ACCESS_KEY') ?? 'minioadmin';
     const secretKey =
@@ -54,7 +59,7 @@ export const minioPresignClientProvider: Provider = {
     return new MinioClient({
       endPoint,
       port,
-      useSSL: false,
+      useSSL,
       accessKey,
       secretKey,
       region: 'us-east-1',

@@ -52,7 +52,10 @@ describe('Interview write-path persistence boundaries', () => {
     );
     expect(outbox.publishEvent).toHaveBeenCalledWith(
       { id: 'transaction-client' },
-      expect.objectContaining({ aggregateId: 'session-1', topic: 'session.created' }),
+      expect.objectContaining({
+        aggregateId: 'session-1',
+        topic: 'session.created',
+      }),
     );
     expect(grpc.callInitiateWorkflow).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: 'session-1' }),
@@ -96,7 +99,9 @@ describe('Interview write-path persistence boundaries', () => {
       }),
     };
     const lifecycle = {
-      lockSessionForUser: jest.fn().mockResolvedValue({ ...session, status: 'interviewing' }),
+      lockSessionForUser: jest
+        .fn()
+        .mockResolvedValue({ ...session, status: 'interviewing' }),
       pauseForInterrupt: jest.fn().mockResolvedValue({
         ...session,
         status: 'paused',

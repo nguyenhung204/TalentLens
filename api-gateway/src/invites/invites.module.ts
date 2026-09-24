@@ -9,7 +9,13 @@ import { InvitesController } from './invites.controller';
 import { InvitesService } from './invites.service';
 
 @Module({
-  imports: [ConfigModule, AuthModule, OutboxModule, GrpcClientModule, MailModule],
+  imports: [
+    ConfigModule,
+    AuthModule,
+    OutboxModule,
+    GrpcClientModule,
+    MailModule,
+  ],
   controllers: [InvitesController],
   providers: [InvitesService],
 })

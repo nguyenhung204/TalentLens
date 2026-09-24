@@ -33,6 +33,10 @@ export interface SessionCheckpoint {
     reasons: string[];
     created_at: Date;
   }>;
+  consent?: {
+    has_consent: boolean;
+    accepted_at: Date | null;
+  } | null;
 }
 
 export interface InterruptResult {
@@ -64,7 +68,13 @@ export interface AnswerSubmissionRecovery {
   turn_id: string;
   question_index: number;
   qa_id: string | null;
-  status: 'pending' | 'delivering' | 'retry_wait' | 'signaled' | 'processed' | 'rejected';
+  status:
+    | 'pending'
+    | 'delivering'
+    | 'retry_wait'
+    | 'signaled'
+    | 'processed'
+    | 'rejected';
   workflow_status: 'accepted' | 'duplicate' | 'STALE_TURN' | 'failed' | null;
   applied_action: string | null;
   error_message: string | null;

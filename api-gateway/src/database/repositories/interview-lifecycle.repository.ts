@@ -91,7 +91,12 @@ export class InterviewLifecycleRepository extends BaseRepository {
 
   async recordTechnicalReasons(
     client: PoolClient,
-    input: { sessionId: string; questionIndex: number; reasons: string[]; attemptCount: number },
+    input: {
+      sessionId: string;
+      questionIndex: number;
+      reasons: string[];
+      attemptCount: number;
+    },
   ): Promise<void> {
     for (const reason of input.reasons) {
       await this.queryWith(
@@ -109,7 +114,10 @@ export class InterviewLifecycleRepository extends BaseRepository {
     }
   }
 
-  async resumeIfPaused(client: PoolClient, sessionId: string): Promise<SessionRow> {
+  async resumeIfPaused(
+    client: PoolClient,
+    sessionId: string,
+  ): Promise<SessionRow> {
     const result = await this.queryWith<SessionRow>(
       client,
       `UPDATE interview_sessions
@@ -121,7 +129,10 @@ export class InterviewLifecycleRepository extends BaseRepository {
     return result.rows[0];
   }
 
-  async findRecentInterrupts(sessionId: string, limit = 20): Promise<InterruptEventRow[]> {
+  async findRecentInterrupts(
+    sessionId: string,
+    limit = 20,
+  ): Promise<InterruptEventRow[]> {
     const result = await this.query<InterruptEventRow>(
       `SELECT id, attempt_number, question_index, reasons, created_at
        FROM session_interrupt_events
@@ -160,7 +171,13 @@ export class InterviewLifecycleRepository extends BaseRepository {
 
   async upsertEvaluationResult(
     client: PoolClient,
-    input: { runId: string; sessionId: string; questionIndex: number; score: number; feedback: unknown },
+    input: {
+      runId: string;
+      sessionId: string;
+      questionIndex: number;
+      score: number;
+      feedback: unknown;
+    },
   ): Promise<void> {
     await this.queryWith(
       client,
@@ -168,11 +185,20 @@ export class InterviewLifecycleRepository extends BaseRepository {
        VALUES ($1, $2, $3, $4, $5::jsonb)
        ON CONFLICT (run_id, question_index) DO UPDATE SET
          score = EXCLUDED.score, feedback = EXCLUDED.feedback`,
-      [input.runId, input.sessionId, input.questionIndex, input.score, JSON.stringify(input.feedback ?? {})],
+      [
+        input.runId,
+        input.sessionId,
+        input.questionIndex,
+        input.score,
+        JSON.stringify(input.feedback ?? {}),
+      ],
     );
   }
 
-  async markCampaignCompleted(client: PoolClient, sessionId: string): Promise<void> {
+  async markCampaignCompleted(
+    client: PoolClient,
+    sessionId: string,
+  ): Promise<void> {
     await this.queryWith(
       client,
       `UPDATE invites SET status = 'COMPLETED'
@@ -188,5 +214,38 @@ export class InterviewLifecycleRepository extends BaseRepository {
          AND cc.candidate_id = s.candidate_id`,
       [sessionId],
     );
+  }
+
+  async hasValidConsent(
+    clientOrPool: PoolClient | null,
+    sessionId: string,
+    userId: string,
+  ): Promise<{ valid: boolean; acceptedAt: Date | null }> {
+    const sql = `SELECT mic, camera, screen, llm_processing, accepted_at
+                 FROM consents
+                 WHERE session_id = $1 AND user_id = $2`;
+    const row = clientOrPool
+      ? await this.queryOneWith<{
+          mic: boolean;
+          camera: boolean;
+          screen: boolean;
+          llm_processing: boolean;
+          accepted_at: Date;
+        }>(clientOrPool, sql, [sessionId, userId])
+      : await this.queryOne<{
+          mic: boolean;
+          camera: boolean;
+          screen: boolean;
+          llm_processing: boolean;
+          accepted_at: Date;
+        }>(sql, [sessionId, userId]);
+    const valid = !!(
+      row &&
+      row.mic &&
+      row.camera &&
+      row.screen &&
+      row.llm_processing
+    );
+    return { valid, acceptedAt: valid && row ? row.accepted_at : null };
   }
 }

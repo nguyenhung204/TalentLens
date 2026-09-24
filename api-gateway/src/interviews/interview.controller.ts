@@ -62,7 +62,11 @@ export class InterviewController {
     @Param('sessionId') sessionId: string,
     @Param('submissionId') submissionId: string,
   ): Promise<AnswerSubmissionRecovery> {
-    return this.interviewService.getAnswerSubmission(user.sub, sessionId, submissionId);
+    return this.interviewService.getAnswerSubmission(
+      user.sub,
+      sessionId,
+      submissionId,
+    );
   }
 
   @Get('sessions/:sessionId/checkpoint')

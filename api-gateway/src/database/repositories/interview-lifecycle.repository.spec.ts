@@ -29,7 +29,10 @@ describe('InterviewLifecycleRepository resumeIfPaused', () => {
 
     mockClient.query.mockResolvedValueOnce({ rows: [existingSession] });
 
-    const result = await repository.resumeIfPaused(mockClient as any, 'session-123');
+    const result = await repository.resumeIfPaused(
+      mockClient as any,
+      'session-123',
+    );
 
     expect(mockClient.query).toHaveBeenCalledTimes(1);
     const [sql, params] = mockClient.query.mock.calls[0] as [string, unknown[]];

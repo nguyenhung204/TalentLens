@@ -67,6 +67,24 @@ def _tts_provider() -> str:
     return raw
 
 
+def _log_tts_provider_info() -> None:
+    """Log ONNX Runtime provider availability for TTS engines."""
+    try:
+        import onnxruntime as ort
+        providers = ort.get_available_providers()
+        logger.info("ONNX Runtime available providers: %s", providers)
+
+        # Log which provider will be used for TTS
+        if "CUDAExecutionProvider" in providers:
+            logger.info("ONNX Runtime GPU provider (CUDA) available")
+        else:
+            logger.info("ONNX Runtime CPU provider fallback (no CUDA)")
+    except ImportError:
+        logger.warning("ONNX Runtime not installed - TTS may be unavailable")
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("ONNX Runtime provider check failed: %s", exc)
+
+
 def _is_vietnamese_voice(voice_id: str) -> bool:
     hint = (voice_id or "").strip().lower()
     return hint in ("vi", "vi-vn", "vietnamese") or hint.startswith("vi-")
@@ -86,6 +104,9 @@ class TTSService:
         self._provider = _tts_provider()
         self._vieneu: VieNeuTTSEngine | None = None
         self._piper: PiperTTSEngine | None = None
+
+        # Log ONNX Runtime provider availability before attempting engine init
+        _log_tts_provider_info()
 
         if self._disabled:
             logger.warning("TTS_DISABLED=true — GenerateTTS will fail closed")

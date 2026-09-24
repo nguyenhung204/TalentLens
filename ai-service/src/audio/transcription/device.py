@@ -41,7 +41,10 @@ def cuda_is_available() -> bool:
         except Exception:  # noqa: BLE001
             logger.debug("nvidia-smi probe failed", exc_info=True)
 
-    # No runtime setting is inferred from env; a missing probe means no CUDA.
+    # Docker's NVIDIA runtime may not include nvidia-smi in the image. The
+    # runtime-injected visibility value is the authoritative container probe.
+    if nvidia_visible not in ("", "void", "none", "-1"):
+        return True
     return False
 
 
@@ -99,7 +102,10 @@ def resolve_device_and_compute_type(
 
     ``compute_type`` is retained for env/API compatibility but quantization for
     whisper.cpp lives in the GGML filename (e.g. Q5_0), not CT2 compute types.
+
+    Logs the device selection decision for observability.
     """
+    original_device = device
     device = device or "auto"
     device = device.strip().lower()
     if device not in ("cuda", "cpu"):
@@ -110,5 +116,23 @@ def resolve_device_and_compute_type(
     if not compute_type:
         # Legacy labels for compose/tests — real precision is in the GGML filename.
         compute_type = "float16" if device == "cuda" else "int8"
+
+    # Log device selection decision
+    if original_device and original_device.strip().lower() in ("cuda", "cpu"):
+        # Explicit device requested - log whether it will be used or fallback
+        if device == "cuda" and not cuda_is_available():
+            logger.warning(
+                "Device selection: requested CUDA but GPU not available, falling back to CPU"
+            )
+        elif device == "cuda":
+            logger.info("Device selection: CUDA enabled (GPU available)")
+        else:
+            logger.info("Device selection: CPU explicitly requested")
+    else:
+        # Auto-determined device
+        if device == "cuda":
+            logger.info("Device selection: CUDA auto-detected and enabled")
+        else:
+            logger.info("Device selection: CPU (no GPU available)")
 
     return device, compute_type

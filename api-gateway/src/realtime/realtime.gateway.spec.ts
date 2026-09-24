@@ -648,7 +648,9 @@ describe('RealtimeGateway', () => {
       });
 
       await expect(
-        gateway.handleQuestionAcknowledged(client, { turnId: 'session-abc:T1' }),
+        gateway.handleQuestionAcknowledged(client, {
+          turnId: 'session-abc:T1',
+        }),
       ).resolves.toEqual({ acknowledged: true });
       expect(mockRedis.eval).toHaveBeenCalledWith(
         expect.stringContaining('pending.turnId ~= ARGV[1]'),

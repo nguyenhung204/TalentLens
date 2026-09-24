@@ -1,9 +1,15 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { JDService } from '../job-descriptions/jd.service';
 import { CampaignRepository } from '../database';
 import { CvImportService } from './cv-import.service';
 import { CampaignQuestionsService } from './campaign-questions.service';
 import { CampaignCandidatesService } from './campaign-candidates.service';
+import { HrEventsGateway } from '../realtime/hr-events.gateway';
 import {
   AddCampaignCandidateDto,
   AttachCampaignCvDto,
@@ -31,6 +37,7 @@ export class CampaignsService {
     private readonly questions: CampaignQuestionsService,
     private readonly candidates: CampaignCandidatesService,
     private readonly jdService: JDService,
+    private readonly hrEvents: HrEventsGateway,
   ) {}
 
   private async assertMember(userId: string, orgId: string) {
@@ -73,12 +80,20 @@ export class CampaignsService {
     return this.jdService.getJobDescription(campaign.job_description_id);
   }
 
-  async updateJd(userId: string, campaignId: string, dto: UpdateJobDescriptionDto) {
+  async updateJd(
+    userId: string,
+    campaignId: string,
+    dto: UpdateJobDescriptionDto,
+  ) {
     const campaign = await this.getScoped(userId, campaignId);
     if (!campaign.job_description_id) {
       throw new NotFoundException('No job description linked to this campaign');
     }
-    return this.jdService.updateJobDescription(userId, campaign.job_description_id, dto);
+    return this.jdService.updateJobDescription(
+      userId,
+      campaign.job_description_id,
+      dto,
+    );
   }
 
   listQuestions(userId: string, campaignId: string) {
@@ -97,9 +112,18 @@ export class CampaignsService {
     return this.questions.recommendQuestions(userId, campaignId, limit);
   }
 
-  async list(userId: string, orgId: string, page: number = 1, pageSize: number = 10): Promise<PaginatedResponse<CampaignRow>> {
+  async list(
+    userId: string,
+    orgId: string,
+    page: number = 1,
+    pageSize: number = 10,
+  ): Promise<PaginatedResponse<CampaignRow>> {
     await this.assertMember(userId, orgId);
-    const { items, total } = await this.campaignRepo.findByOrg(orgId, page, pageSize);
+    const { items, total } = await this.campaignRepo.findByOrg(
+      orgId,
+      page,
+      pageSize,
+    );
     return {
       items,
       total,
@@ -162,6 +186,15 @@ export class CampaignsService {
 
     const result = await this.campaignRepo.publish(campaignId);
     this.logger.log(`Campaign ${campaignId} published by ${userId}`);
+
+    // Emit real-time update to clients so they can invalidate queries
+    this.hrEvents.emitCampaignUpdated({
+      campaignId,
+      status: result.status,
+      updatedAt: result.created_at.toISOString(),
+      updatedBy: userId,
+    });
+
     return result;
   }
 

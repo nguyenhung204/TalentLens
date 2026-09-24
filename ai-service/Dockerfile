@@ -92,6 +92,8 @@ COPY ai-service/pyproject.toml ./pyproject.toml
 
 # VieNeu declares Gradio for its optional demo UI. The gRPC service never
 # imports that UI, so install only the ONNX runtime dependency surface.
+# Also install ONNX Runtime GPU if building with GPU support.
+ARG INCLUDE_CUDA=0
 RUN --mount=type=cache,target=/root/.cache/pip \
     python -c "import tomllib, subprocess; \
 deps = [d for d in tomllib.load(open('pyproject.toml', 'rb'))['project']['dependencies'] \
@@ -100,6 +102,12 @@ subprocess.check_call(['pip', 'install', *deps, \
     'sea-g2p>=0.9.1', 'soundfile', 'soxr', 'kaldi-native-fbank>=1.20', \
     'PyYAML', 'librosa>=0.11.0'])" && \
     pip install --no-deps "vieneu>=3.3.0" && \
+    # Install ONNX Runtime GPU when building with CUDA, else CPU fallback
+    if [ "$INCLUDE_CUDA" = "1" ]; then \
+        pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cu124 "onnxruntime-gpu>=1.16.0"; \
+    else \
+        pip install --no-cache-dir "onnxruntime>=1.16.0"; \
+    fi && \
     find "$VIRTUAL_ENV" -type d -name __pycache__ -prune -exec rm -rf '{}' +
 
 # Merge pywhispercpp (and native libs) from the selected binding venv.

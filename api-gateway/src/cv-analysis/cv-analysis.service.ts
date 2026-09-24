@@ -9,7 +9,10 @@ import { DatabaseService, CvRepository } from '../database';
 import { OutboxService } from '../outbox/outbox.service';
 
 import { CvAnalysisResult } from './interfaces';
-import { HrEventsGateway, CvAnalysisProgressPayload } from '../realtime/hr-events.gateway';
+import {
+  HrEventsGateway,
+  CvAnalysisProgressPayload,
+} from '../realtime/hr-events.gateway';
 
 export interface AnalysisResponse {
   data: CvAnalysisResult;

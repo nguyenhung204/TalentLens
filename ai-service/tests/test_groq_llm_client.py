@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,7 +13,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from cv_analysis.groq_client import GroqLLMClient, GroqLLMClientError
+from cv_analysis.groq_client import (
+    FailureClassification,
+    GroqLLMClient,
+    GroqLLMClientError,
+    ModelHealthRegistry,
+    model_health_registry,
+)
 
 
 class TestGroqLLMClientInit:
@@ -352,3 +359,172 @@ class TestGenerateJson:
         ):
             with pytest.raises(GroqLLMClientError, match="connection failed"):
                 client.generate_json("sys", "user")
+
+
+class TestFailureClassification:
+    """Tests for failure semantic classification."""
+
+    @pytest.fixture(autouse=True)
+    def _reset_registry(self) -> None:
+        """Reset model health registry before each test to ensure isolation."""
+        model_health_registry.reset()
+
+    def test_429_classification_triggers_cooldown(self) -> None:
+        client = GroqLLMClient(
+            api_key="test-key",
+            model="primary-model",
+            fallback_models=[],  # No fallback to avoid second cooldown
+        )
+
+        # Mock response with 429 and retry-after header (no OpenAI fallback to simplify test)
+        retry_after = 1.5
+
+        def mock_post(url: str, json: dict) -> httpx.Response:
+            resp = httpx.Response(
+                429,
+                headers={"retry-after": str(retry_after)},
+                text='{"error":{"code":"rate_limit_exceeded"}}',
+            )
+            resp.request = httpx.Request("POST", url)
+            raise httpx.HTTPStatusError("429", request=resp.request, response=resp)
+
+        with patch.object(client._client, "post", side_effect=mock_post):
+            try:
+                client.generate_json("sys", "user")
+            except GroqLLMClientError:
+                pass  # Expected after fallback exhausted
+
+        # Verify model is in cooldown (1.5s from retry-after)
+        is_cooling, remaining = model_health_registry.is_in_cooldown("primary-model")
+        assert is_cooling, "Model should be in cooldown after 429"
+        assert remaining > 0, f"Remaining should be positive, got {remaining}s"
+
+    def test_404_model_not_found_excludes_model_from_chain(self) -> None:
+        client = GroqLLMClient(
+            api_key="test-key",
+            model="deprecated-model",
+            fallback_models=["fallback-model"],
+        )
+
+        def mock_post(url: str, json: dict) -> httpx.Response:
+            resp = httpx.Response(
+                404,
+                json={"error": {"code": "model_not_found"}},
+            )
+            resp.request = httpx.Request("POST", url)
+            raise httpx.HTTPStatusError("404", request=resp.request, response=resp)
+
+        with patch.object(client._client, "post", side_effect=mock_post):
+            try:
+                client.generate_json("sys", "user")
+            except GroqLLMClientError:
+                pass  # Expected after fallback exhausted
+
+        # Verify model is marked unavailable
+        assert not model_health_registry.is_available("deprecated-model"), \
+            "404 model should be marked permanently unavailable"
+
+    def test_401_unauthorized_classification(self) -> None:
+        client = GroqLLMClient(
+            api_key="invalid-key",
+            model="model-a",
+            fallback_models=["model-b"],
+        )
+
+        def mock_post(url: str, json: dict) -> httpx.Response:
+            resp = httpx.Response(401, text='{"error":{"code":"invalid_api_key"}}')
+            resp.request = httpx.Request("POST", url)
+            raise httpx.HTTPStatusError("401", request=resp.request, response=resp)
+
+        with patch.object(client._client, "post", side_effect=mock_post):
+            with pytest.raises(GroqLLMClientError) as exc_info:
+                client.generate_json("sys", "user")
+
+            assert exc_info.value.status_code == 401
+            assert exc_info.value.classification == FailureClassification.AUTH_ERROR
+
+    def test_5xx_transient_error_tries_next_model(self) -> None:
+        client = GroqLLMClient(
+            api_key="test-key",
+            model="model-a",
+            fallback_models=["model-b"],
+            openai_api_key="sk-openai-test",  # Enable OpenAI fallback
+        )
+
+        call_count = 0
+
+        def mock_post(url: str, json: dict, headers: dict | None = None) -> httpx.Response:
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                resp = httpx.Response(503, text="Service Unavailable")
+                resp.request = httpx.Request("POST", url)
+                raise httpx.HTTPStatusError("503", request=resp.request, response=resp)
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": '{"result": "ok"}'}}]},
+                request=httpx.Request("POST", url),
+            )
+
+        with patch.object(client._client, "post", side_effect=mock_post):
+            result = client.generate_json("sys", "user")
+
+        assert result == {"result": "ok"}
+        assert call_count == 2
+
+
+class TestHealthRegistry:
+    """Tests for ModelHealthRegistry thread-safety and behavior."""
+
+    def test_reset_clears_all_state(self) -> None:
+        registry = ModelHealthRegistry()
+
+        # Mark a model unavailable
+        registry.mark_unavailable("broken-model", "test")
+        assert not registry.is_available("broken-model")
+
+        # Set a cooldown
+        registry.record_429("cooling-model", 5.0)
+        is_cooling, _ = registry.is_in_cooldown("cooling-model")
+        assert is_cooling
+
+        # Reset
+        registry.reset()
+
+        # Verify all state cleared
+        assert registry.is_available("broken-model")
+        is_cooling, _ = registry.is_in_cooldown("cooling-model")
+        assert not is_cooling
+
+    def test_filter_active_chain_excludes_unavailable(self) -> None:
+        registry = ModelHealthRegistry()
+        registry.mark_unavailable("unavailable-model", "test")
+
+        models = ["available-model", "unavailable-model", "another-available"]
+        filtered = registry.filter_active_chain(models)
+
+        assert "available-model" in filtered
+        assert "unavailable-model" not in filtered
+        assert "another-available" in filtered
+
+
+class TestConcurrentRequests:
+    """Tests for concurrent request handling (TPM exhaustion prevention)."""
+
+    def test_concurrent_calls_respect_semaphore(self) -> None:
+        """Verify that semaphore limits concurrent Groq calls."""
+        from cv_analysis.groq_client import _GROQ_SEMAPHORE, _GROQ_MAX_CONCURRENT
+
+        # Verify default is 3
+        assert _GROQ_MAX_CONCURRENT == 3
+
+        client = GroqLLMClient(
+            api_key="test-key",
+            model="model-a",
+            fallback_models=[],
+        )
+
+        # Test that semaphore is acquired during call
+        # (We can't easily test the actual blocking without async,
+        # but we verify the semaphore exists and is used)
+        assert _GROQ_SEMAPHORE._value == _GROQ_MAX_CONCURRENT

@@ -26,17 +26,17 @@ export class MailAiService {
   async generateContent(userId: string, dto: GenerateMailContentDto) {
     const isNewContent = dto.action === 'generate';
     const subject =
-      (!isNewContent && dto.subject?.trim())
+      !isNewContent && dto.subject?.trim()
         ? dto.subject.trim()
-        : (dto.language === 'vi'
+        : dto.language === 'vi'
           ? 'Thư mời phỏng vấn {{campaign_title}}'
-          : 'Interview invitation for {{campaign_title}}');
+          : 'Interview invitation for {{campaign_title}}';
     const body =
-      (!isNewContent && dto.body?.trim())
+      !isNewContent && dto.body?.trim()
         ? dto.body.trim()
-        : (dto.language === 'vi'
+        : dto.language === 'vi'
           ? 'Chào {{candidate_name}},\n\n{{organization_name}} trân trọng mời bạn tham gia phỏng vấn cho vị trí {{campaign_title}}.\n\nNhấn vào link bên dưới để bắt đầu phỏng vấn:\n{{interview_url}}\n\nTrân trọng,\n{{recruiter_name}}'
-          : 'Hello {{candidate_name}},\n\n{{organization_name}} would like to invite you to interview for the {{campaign_title}} position.\n\nStart your interview here:\n{{interview_url}}\n\nBest regards,\n{{recruiter_name}}');
+          : 'Hello {{candidate_name}},\n\n{{organization_name}} would like to invite you to interview for the {{campaign_title}} position.\n\nStart your interview here:\n{{interview_url}}\n\nBest regards,\n{{recruiter_name}}';
     if (!isNewContent || dto.subject?.trim())
       validateMailText(subject, 'Subject', 998);
     if (!isNewContent || dto.body?.trim())

@@ -200,7 +200,12 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
         return;
       }
 
-      if (!event.sessionId || !event.questionId || !event.minioPath || (this.submissions && !event.turnId)) {
+      if (
+        !event.sessionId ||
+        !event.questionId ||
+        !event.minioPath ||
+        (this.submissions && !event.turnId)
+      ) {
         this.logger.warn(
           'Invalid audio.assembled event: missing sessionId, questionId, turnId, or minioPath',
         );
@@ -220,16 +225,20 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
         return;
       }
 
-      const submission = event.turnId && this.submissions
-        ? await this.submissions.recordAudioPathForTurn(
-          event.sessionId, event.turnId, event.minioPath,
-        )
-        : null;
+      const submission =
+        event.turnId && this.submissions
+          ? await this.submissions.recordAudioPathForTurn(
+              event.sessionId,
+              event.turnId,
+              event.minioPath,
+            )
+          : null;
       if (this.submissions && !submission) {
         this.logger.debug(
           `Skipping audio.assembled without a live submission session=${event.sessionId} turn=${event.turnId}`,
         );
-        if (eventId) await this.idempotentService.markAsProcessed(eventId, TOPIC);
+        if (eventId)
+          await this.idempotentService.markAsProcessed(eventId, TOPIC);
         return;
       }
 
@@ -238,7 +247,9 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
 
       if (submission?.qa_id) {
         matchedRowId = await this.qa.attachAudioByQaId(
-          event.sessionId, submission.qa_id, event.minioPath,
+          event.sessionId,
+          submission.qa_id,
+          event.minioPath,
         );
         matched = !!matchedRowId;
       }

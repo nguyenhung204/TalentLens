@@ -26,6 +26,19 @@ export interface AuditEntry {
   payload: Record<string, unknown>;
 }
 
+export interface ReportListItem {
+  session_id: string;
+  candidate_id: string;
+  full_name: string;
+  email: string;
+  campaign_id: string;
+  campaign_title: string;
+  completed_at: Date | null;
+  report_status: 'ready' | 'processing' | 'attention';
+  pip_status: string | null;
+  pip_error: string | null;
+}
+
 @Injectable()
 export class ReportService {
   private readonly logger = new Logger(ReportService.name);
@@ -41,6 +54,40 @@ export class ReportService {
     @Inject(MINIO_PRESIGN_CLIENT) private readonly presign: MinioClient,
     private readonly config: ConfigService,
   ) {}
+
+  /**
+   * HR's report queue is deliberately session-based: candidates and jobs own
+   * their own workflows, while this endpoint owns report readiness.
+   */
+  async listReports(userId: string): Promise<ReportListItem[]> {
+    const result = await this.db.query<ReportListItem>(
+      `SELECT s.id AS session_id,
+              candidate.id AS candidate_id,
+              candidate.full_name,
+              candidate.email,
+              campaign.id AS campaign_id,
+              campaign.title AS campaign_title,
+              s.completed_at,
+              pip.status AS pip_status,
+              COALESCE(pip.error_message, job.last_error) AS pip_error,
+              CASE
+                WHEN pip.status = 'ready' THEN 'ready'
+                WHEN pip.status = 'failed' OR job.status = 'failed' THEN 'attention'
+                ELSE 'processing'
+              END AS report_status
+       FROM interview_sessions AS s
+       JOIN campaigns AS campaign ON campaign.id = s.campaign_id
+       JOIN candidates AS candidate ON candidate.id = s.candidate_id
+       JOIN organization_members AS membership
+         ON membership.org_id = campaign.organization_id
+       LEFT JOIN interview_pip_media AS pip ON pip.session_id = s.id
+       LEFT JOIN rich_media_jobs AS job ON job.session_id = s.id
+       WHERE membership.user_id = $1 AND s.status = 'completed'
+       ORDER BY s.completed_at DESC NULLS LAST, s.created_at DESC`,
+      [userId],
+    );
+    return result.rows;
+  }
 
   /**
    * @param accessToken bare JWT (no `Bearer ` prefix) used by the headless

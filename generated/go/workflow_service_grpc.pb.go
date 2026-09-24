@@ -19,11 +19,12 @@ import (
 const _ = grpc.SupportPackageIsVersion7
 
 const (
-	WorkflowService_InitiateWorkflow_FullMethodName     = "/workflow_service.WorkflowService/InitiateWorkflow"
-	WorkflowService_SubmitAnswer_FullMethodName         = "/workflow_service.WorkflowService/SubmitAnswer"
-	WorkflowService_NotifyCandidateEvent_FullMethodName = "/workflow_service.WorkflowService/NotifyCandidateEvent"
-	WorkflowService_GetAnalytics_FullMethodName         = "/workflow_service.WorkflowService/GetAnalytics"
-	WorkflowService_GetWorkflowStatus_FullMethodName    = "/workflow_service.WorkflowService/GetWorkflowStatus"
+	WorkflowService_InitiateWorkflow_FullMethodName       = "/workflow_service.WorkflowService/InitiateWorkflow"
+	WorkflowService_SubmitAnswer_FullMethodName           = "/workflow_service.WorkflowService/SubmitAnswer"
+	WorkflowService_NotifyCandidateEvent_FullMethodName   = "/workflow_service.WorkflowService/NotifyCandidateEvent"
+	WorkflowService_NotifySessionForfeited_FullMethodName = "/workflow_service.WorkflowService/NotifySessionForfeited"
+	WorkflowService_GetAnalytics_FullMethodName           = "/workflow_service.WorkflowService/GetAnalytics"
+	WorkflowService_GetWorkflowStatus_FullMethodName      = "/workflow_service.WorkflowService/GetWorkflowStatus"
 )
 
 // WorkflowServiceClient is the client API for WorkflowService service.
@@ -34,8 +35,10 @@ type WorkflowServiceClient interface {
 	InitiateWorkflow(ctx context.Context, in *WorkflowInitRequest, opts ...grpc.CallOption) (*WorkflowInitResponse, error)
 	// Submits a candidate's answer for evaluation within the active workflow.
 	SubmitAnswer(ctx context.Context, in *AnswerSubmission, opts ...grpc.CallOption) (*AnswerAcknowledgement, error)
-	// Notifies the workflow of a candidate lifecycle event (joined room / ready to start).
+	// Notifies the workflow of a candidate lifecycle event (joined room / ready to start / forfeited).
 	NotifyCandidateEvent(ctx context.Context, in *CandidateEventRequest, opts ...grpc.CallOption) (*CandidateEventAck, error)
+	// Notifies the workflow that the session was forfeited due to proctoring violations.
+	NotifySessionForfeited(ctx context.Context, in *SessionForfeitedRequest, opts ...grpc.CallOption) (*SessionForfeitedAck, error)
 	// Retrieves aggregated analytics data for a specified time range.
 	GetAnalytics(ctx context.Context, in *AnalyticsQuery, opts ...grpc.CallOption) (*AnalyticsResponse, error)
 	// Gets the current status and phase of a workflow.
@@ -77,6 +80,15 @@ func (c *workflowServiceClient) NotifyCandidateEvent(ctx context.Context, in *Ca
 	return out, nil
 }
 
+func (c *workflowServiceClient) NotifySessionForfeited(ctx context.Context, in *SessionForfeitedRequest, opts ...grpc.CallOption) (*SessionForfeitedAck, error) {
+	out := new(SessionForfeitedAck)
+	err := c.cc.Invoke(ctx, WorkflowService_NotifySessionForfeited_FullMethodName, in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *workflowServiceClient) GetAnalytics(ctx context.Context, in *AnalyticsQuery, opts ...grpc.CallOption) (*AnalyticsResponse, error) {
 	out := new(AnalyticsResponse)
 	err := c.cc.Invoke(ctx, WorkflowService_GetAnalytics_FullMethodName, in, out, opts...)
@@ -103,8 +115,10 @@ type WorkflowServiceServer interface {
 	InitiateWorkflow(context.Context, *WorkflowInitRequest) (*WorkflowInitResponse, error)
 	// Submits a candidate's answer for evaluation within the active workflow.
 	SubmitAnswer(context.Context, *AnswerSubmission) (*AnswerAcknowledgement, error)
-	// Notifies the workflow of a candidate lifecycle event (joined room / ready to start).
+	// Notifies the workflow of a candidate lifecycle event (joined room / ready to start / forfeited).
 	NotifyCandidateEvent(context.Context, *CandidateEventRequest) (*CandidateEventAck, error)
+	// Notifies the workflow that the session was forfeited due to proctoring violations.
+	NotifySessionForfeited(context.Context, *SessionForfeitedRequest) (*SessionForfeitedAck, error)
 	// Retrieves aggregated analytics data for a specified time range.
 	GetAnalytics(context.Context, *AnalyticsQuery) (*AnalyticsResponse, error)
 	// Gets the current status and phase of a workflow.
@@ -124,6 +138,9 @@ func (UnimplementedWorkflowServiceServer) SubmitAnswer(context.Context, *AnswerS
 }
 func (UnimplementedWorkflowServiceServer) NotifyCandidateEvent(context.Context, *CandidateEventRequest) (*CandidateEventAck, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method NotifyCandidateEvent not implemented")
+}
+func (UnimplementedWorkflowServiceServer) NotifySessionForfeited(context.Context, *SessionForfeitedRequest) (*SessionForfeitedAck, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method NotifySessionForfeited not implemented")
 }
 func (UnimplementedWorkflowServiceServer) GetAnalytics(context.Context, *AnalyticsQuery) (*AnalyticsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetAnalytics not implemented")
@@ -198,6 +215,24 @@ func _WorkflowService_NotifyCandidateEvent_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _WorkflowService_NotifySessionForfeited_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SessionForfeitedRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkflowServiceServer).NotifySessionForfeited(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WorkflowService_NotifySessionForfeited_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkflowServiceServer).NotifySessionForfeited(ctx, req.(*SessionForfeitedRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _WorkflowService_GetAnalytics_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(AnalyticsQuery)
 	if err := dec(in); err != nil {
@@ -252,6 +287,10 @@ var WorkflowService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "NotifyCandidateEvent",
 			Handler:    _WorkflowService_NotifyCandidateEvent_Handler,
+		},
+		{
+			MethodName: "NotifySessionForfeited",
+			Handler:    _WorkflowService_NotifySessionForfeited_Handler,
 		},
 		{
 			MethodName: "GetAnalytics",

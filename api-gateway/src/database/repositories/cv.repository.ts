@@ -91,7 +91,9 @@ export class CvRepository extends BaseRepository {
     return row?.user_id ?? null;
   }
 
-  async getStructuredData(fileId: string): Promise<Record<string, unknown> | null> {
+  async getStructuredData(
+    fileId: string,
+  ): Promise<Record<string, unknown> | null> {
     const row = await this.queryOne<{
       structured_data: Record<string, unknown> | null;
     }>('SELECT structured_data FROM cv_documents WHERE id = $1', [fileId]);

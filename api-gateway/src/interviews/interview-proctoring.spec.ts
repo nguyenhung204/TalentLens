@@ -1,4 +1,8 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { InterviewProctoringService } from './interview-proctoring.service';
 
 describe('InterviewProctoringService', () => {
@@ -26,6 +30,7 @@ describe('InterviewProctoringService', () => {
     let lifecycle: {
       lockSessionForUser: jest.Mock;
       resumeIfPaused: jest.Mock;
+      hasValidConsent: jest.Mock;
     };
     let realtimeNotifier: {
       sendSessionResumed: jest.Mock;
@@ -40,6 +45,10 @@ describe('InterviewProctoringService', () => {
       lifecycle = {
         lockSessionForUser: jest.fn(),
         resumeIfPaused: jest.fn(),
+        hasValidConsent: jest.fn().mockResolvedValue({
+          valid: true,
+          acceptedAt: new Date('2025-01-01'),
+        }),
       };
       realtimeNotifier = {
         sendSessionResumed: jest.fn(),
@@ -72,19 +81,32 @@ describe('InterviewProctoringService', () => {
       };
 
       lifecycle.lockSessionForUser.mockResolvedValue(pausedSession);
-      lifecycle.resumeIfPaused.mockResolvedValue({ ...pausedSession, status: 'interviewing' });
+      lifecycle.resumeIfPaused.mockResolvedValue({
+        ...pausedSession,
+        status: 'interviewing',
+      });
       interviewService.getCheckpoint.mockResolvedValue(checkpoint);
 
       const result = await service.resumeSession('user-1', 's1');
 
-      expect(lifecycle.lockSessionForUser).toHaveBeenCalledWith(txClient, 's1', 'user-1');
+      expect(lifecycle.lockSessionForUser).toHaveBeenCalledWith(
+        txClient,
+        's1',
+        'user-1',
+      );
       expect(lifecycle.resumeIfPaused).toHaveBeenCalledWith(txClient, 's1');
-      expect(interviewService.getCheckpoint).toHaveBeenCalledWith('user-1', 's1');
-      expect(realtimeNotifier.sendSessionResumed).toHaveBeenCalledWith('user-1', {
-        sessionId: 's1',
-        currentQuestionIndex: 2,
-        attemptsRemaining: 2,
-      });
+      expect(interviewService.getCheckpoint).toHaveBeenCalledWith(
+        'user-1',
+        's1',
+      );
+      expect(realtimeNotifier.sendSessionResumed).toHaveBeenCalledWith(
+        'user-1',
+        {
+          sessionId: 's1',
+          currentQuestionIndex: 2,
+          attemptsRemaining: 2,
+        },
+      );
       expect(result).toEqual(checkpoint);
     });
 
@@ -109,11 +131,14 @@ describe('InterviewProctoringService', () => {
 
       // Does not call resumeIfPaused because already interviewing
       expect(lifecycle.resumeIfPaused).not.toHaveBeenCalled();
-      expect(realtimeNotifier.sendSessionResumed).toHaveBeenCalledWith('user-1', {
-        sessionId: 's1',
-        currentQuestionIndex: 2,
-        attemptsRemaining: 2,
-      });
+      expect(realtimeNotifier.sendSessionResumed).toHaveBeenCalledWith(
+        'user-1',
+        {
+          sessionId: 's1',
+          currentQuestionIndex: 2,
+          attemptsRemaining: 2,
+        },
+      );
       expect(result).toEqual(checkpoint);
     });
 
@@ -123,6 +148,10 @@ describe('InterviewProctoringService', () => {
         status: 'forfeited',
         attempt_count: 3,
         max_attempts: 3,
+      });
+      lifecycle.hasValidConsent.mockResolvedValue({
+        valid: true,
+        acceptedAt: new Date(),
       });
 
       await expect(service.resumeSession('user-1', 's1')).rejects.toThrow(
@@ -138,6 +167,10 @@ describe('InterviewProctoringService', () => {
         attempt_count: 3,
         max_attempts: 3,
       });
+      lifecycle.hasValidConsent.mockResolvedValue({
+        valid: true,
+        acceptedAt: new Date(),
+      });
 
       await expect(service.resumeSession('user-1', 's1')).rejects.toThrow(
         ForbiddenException,
@@ -152,6 +185,10 @@ describe('InterviewProctoringService', () => {
         attempt_count: 1,
         max_attempts: 3,
       });
+      lifecycle.hasValidConsent.mockResolvedValue({
+        valid: true,
+        acceptedAt: new Date(),
+      });
 
       await expect(service.resumeSession('user-1', 's1')).rejects.toThrow(
         BadRequestException,
@@ -165,6 +202,10 @@ describe('InterviewProctoringService', () => {
         status: 'created',
         attempt_count: 0,
         max_attempts: 3,
+      });
+      lifecycle.hasValidConsent.mockResolvedValue({
+        valid: true,
+        acceptedAt: new Date(),
       });
 
       await expect(service.resumeSession('user-1', 's1')).rejects.toThrow(
@@ -193,6 +234,10 @@ describe('InterviewProctoringService', () => {
       lifecycle.resumeIfPaused.mockImplementation(async () => {
         currentStatus = 'interviewing';
         return { id: 's1', status: 'interviewing' };
+      });
+      lifecycle.hasValidConsent.mockResolvedValue({
+        valid: true,
+        acceptedAt: new Date(),
       });
       interviewService.getCheckpoint.mockImplementation(async () => ({
         session: { id: 's1', status: 'interviewing' },
@@ -243,7 +288,9 @@ describe('InterviewProctoringService', () => {
         ensureTtsSuspended: jest.fn(),
       };
       grpcClient = {
-        callNotifySessionForfeited: jest.fn().mockResolvedValue({ acknowledged: true }),
+        callNotifySessionForfeited: jest
+          .fn()
+          .mockResolvedValue({ acknowledged: true }),
       };
       service = new InterviewProctoringService(
         tx as any,
@@ -277,10 +324,13 @@ describe('InterviewProctoringService', () => {
       expect(res.forfeited).toBe(false);
       expect(res.status).toBe('paused');
       expect(res.attempts_remaining).toBe(2);
-      expect(lifecycle.pauseForInterrupt).toHaveBeenCalledWith(txClient, expect.objectContaining({
-        status: 'paused',
-        attemptCount: 1,
-      }));
+      expect(lifecycle.pauseForInterrupt).toHaveBeenCalledWith(
+        txClient,
+        expect.objectContaining({
+          status: 'paused',
+          attemptCount: 1,
+        }),
+      );
       expect(grpcClient.callNotifySessionForfeited).not.toHaveBeenCalled();
     });
 
@@ -307,10 +357,13 @@ describe('InterviewProctoringService', () => {
       expect(res.forfeited).toBe(true);
       expect(res.status).toBe('forfeited');
       expect(res.attempts_remaining).toBe(0);
-      expect(lifecycle.pauseForInterrupt).toHaveBeenCalledWith(txClient, expect.objectContaining({
-        status: 'forfeited',
-        attemptCount: 3,
-      }));
+      expect(lifecycle.pauseForInterrupt).toHaveBeenCalledWith(
+        txClient,
+        expect.objectContaining({
+          status: 'forfeited',
+          attemptCount: 3,
+        }),
+      );
       expect(grpcClient.callNotifySessionForfeited).toHaveBeenCalledWith({
         sessionId: 's1',
         attemptCount: 3,
@@ -341,10 +394,13 @@ describe('InterviewProctoringService', () => {
       expect(res.forfeited).toBe(false);
       expect(res.status).toBe('paused');
       // attemptCount stays 2 because looking_away is warning-only
-      expect(lifecycle.pauseForInterrupt).toHaveBeenCalledWith(txClient, expect.objectContaining({
-        status: 'paused',
-        attemptCount: 2,
-      }));
+      expect(lifecycle.pauseForInterrupt).toHaveBeenCalledWith(
+        txClient,
+        expect.objectContaining({
+          status: 'paused',
+          attemptCount: 2,
+        }),
+      );
       expect(grpcClient.callNotifySessionForfeited).not.toHaveBeenCalled();
     });
   });

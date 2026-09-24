@@ -219,7 +219,7 @@ services:
       context: .
       dockerfile: ai-service/Dockerfile
       args:
-        INCLUDE_CUDA: ${INCLUDE_CUDA:-0}
+        INCLUDE_CUDA: ${INCLUDE_CUDA:-1}
     container_name: interview-ai-service
     environment:
       APP_ENV: ${APP_ENV:-development}
@@ -247,6 +247,8 @@ services:
       ANALYSIS_REPOSITORY_PERSIST: "true"
       # All TTS/STT/flow-control runtime settings are loaded from PostgreSQL
       # through the gateway's Redis-backed settings snapshot.
+      SETTINGS_API_URL: ${SETTINGS_API_URL:-http://api-gateway:3001/internal/settings}
+      SETTINGS_REFRESH_INTERVAL: ${SETTINGS_REFRESH_INTERVAL:-60}
       # ORT/OMP: intra_op ≤ container CPUs; PASSIVE avoids spin-wait heat.
       ORT_INTRA_OP_NUM_THREADS: ${ORT_INTRA_OP_NUM_THREADS:-2}
       ORT_INTER_OP_NUM_THREADS: ${ORT_INTER_OP_NUM_THREADS:-1}
@@ -266,6 +268,9 @@ services:
       HUGGING_FACE_HUB_TOKEN: ${HF_TOKEN:-}
       ASSEMBLE_OFFLINE_STT: ${ASSEMBLE_OFFLINE_STT:-true}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    gpus: all
     volumes:
       # Piper ONNX voices — lazy-downloaded from HF on first use (do NOT bake into image).
       # On Linux hosts ensure the container user can write:
@@ -470,7 +475,9 @@ services:
       KAFKA_BROKERS: kafka:9092
       MINIO_ENDPOINT: minio
       MINIO_PORT: "9000"
-      MINIO_PUBLIC_HOST: localhost
+      MINIO_PUBLIC_HOST: ${MINIO_PUBLIC_HOST:-localhost}
+      MINIO_PUBLIC_PORT: ${MINIO_PUBLIC_PORT:-9000}
+      MINIO_PUBLIC_USE_SSL: ${MINIO_PUBLIC_USE_SSL:-false}
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin123}
       JWT_SECRET: ${JWT_SECRET:-dev-change-me-in-production}
@@ -560,7 +567,8 @@ services:
     container_name: interview-frontend
     restart: on-failure
     environment:
-      NEXT_PUBLIC_API_URL: http://localhost:3001
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3001}
+      API_PUBLIC_URL: ${API_PUBLIC_URL:-http://localhost:3001}
       # Server-side PDF template fetch (Docker network — never localhost).
       API_INTERNAL_URL: http://api-gateway:3001
       NEXT_PUBLIC_INTERVIEW_HOOK_V2: ${NEXT_PUBLIC_INTERVIEW_HOOK_V2:-true}

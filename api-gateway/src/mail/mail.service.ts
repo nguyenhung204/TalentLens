@@ -212,7 +212,8 @@ export class MailService {
         details.push({
           invite_id: inviteId,
           status: 'FAILED',
-          error: error instanceof Error ? error.message : 'Unknown delivery error',
+          error:
+            error instanceof Error ? error.message : 'Unknown delivery error',
         });
       }
     }
@@ -473,18 +474,33 @@ export class MailService {
     // do not render duplicate raw URLs from the body text.
     if (designHtml.includes('{{interview_url}}')) {
       cleanBody = cleanBody
-        .replace(/(?:(?:Nhấn vào link|Click on the link|Start your interview|Truy cập link)[^\n]*\n+)?{{interview_url}}\n*/gi, '')
+        .replace(
+          /(?:(?:Nhấn vào link|Click on the link|Start your interview|Truy cập link)[^\n]*\n+)?{{interview_url}}\n*/gi,
+          '',
+        )
         .trim();
     }
 
     return designHtml
-      .replaceAll('{{content_body}}', this.escapeHtml(cleanBody).replaceAll('\n', '<br>'))
+      .replaceAll(
+        '{{content_body}}',
+        this.escapeHtml(cleanBody).replaceAll('\n', '<br>'),
+      )
       .replaceAll('{{candidate_name}}', this.escapeHtml(invite.full_name))
       .replaceAll('{{campaign_title}}', this.escapeHtml(invite.campaign_title))
-      .replaceAll('{{organization_name}}', this.escapeHtml(invite.organization_name))
+      .replaceAll(
+        '{{organization_name}}',
+        this.escapeHtml(invite.organization_name),
+      )
       .replaceAll('{{recruiter_name}}', this.escapeHtml(invite.recruiter_name))
-      .replaceAll('{{interview_url}}', this.escapeHtml(this.publicInviteUrl(invite.token)))
-      .replaceAll('{{expires_at}}', this.escapeHtml(new Date(invite.expires_at).toISOString()));
+      .replaceAll(
+        '{{interview_url}}',
+        this.escapeHtml(this.publicInviteUrl(invite.token)),
+      )
+      .replaceAll(
+        '{{expires_at}}',
+        this.escapeHtml(new Date(invite.expires_at).toISOString()),
+      );
   }
 
   private publicInviteUrl(token: string): string {

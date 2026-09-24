@@ -53,7 +53,10 @@ export class InvitesService {
       [dto.campaign_id, dto.candidate_id, userId],
     );
     if (existing.rows[0]) {
-      return { ...existing.rows[0], invite_url: '/i/' + existing.rows[0].token };
+      return {
+        ...existing.rows[0],
+        invite_url: '/i/' + existing.rows[0].token,
+      };
     }
 
     const requestedExpiry = dto.expires_at
@@ -309,6 +312,20 @@ export class InvitesService {
         }
       }
 
+      const consentResult = await client.query(
+        `SELECT mic, camera, screen, llm_processing, accepted_at
+         FROM consents WHERE session_id = $1 AND user_id = $2`,
+        [sessionId, user.sub],
+      );
+      const consentRow = consentResult.rows[0];
+      const hasConsent = !!(
+        consentRow &&
+        consentRow.mic &&
+        consentRow.camera &&
+        consentRow.screen &&
+        consentRow.llm_processing
+      );
+
       const accessToken = this.jwtService.sign(
         {
           sub: user.sub,
@@ -328,6 +345,8 @@ export class InvitesService {
         resume: !!invite.session_id && !createdNewSession,
         // Interview language chosen by HR — drives the candidate-facing UI copy.
         language: (invite.language_preference as string) || 'en',
+        has_consent: hasConsent,
+        consent_accepted_at: hasConsent ? consentRow.accepted_at : null,
       };
     } catch (error) {
       try {

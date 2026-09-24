@@ -19,8 +19,9 @@ describe('UserService', () => {
     findProfile: jest.fn(),
   };
   const tx = {
-    execute: jest.fn(async (work: (dbClient: typeof client) => Promise<unknown>) =>
-      work(client),
+    execute: jest.fn(
+      async (work: (dbClient: typeof client) => Promise<unknown>) =>
+        work(client),
     ),
   };
   const outbox = { publishEvent: jest.fn() };

@@ -19,13 +19,16 @@ import (
 const _ = grpc.SupportPackageIsVersion7
 
 const (
-	AIService_GenerateQuestion_FullMethodName       = "/ai_service.AIService/GenerateQuestion"
-	AIService_EvaluateAnswer_FullMethodName         = "/ai_service.AIService/EvaluateAnswer"
-	AIService_StreamAudio_FullMethodName            = "/ai_service.AIService/StreamAudio"
-	AIService_GenerateTTS_FullMethodName            = "/ai_service.AIService/GenerateTTS"
-	AIService_GenerateSessionSummary_FullMethodName = "/ai_service.AIService/GenerateSessionSummary"
-	AIService_RouteNextTurn_FullMethodName          = "/ai_service.AIService/RouteNextTurn"
-	AIService_EvaluateSession_FullMethodName        = "/ai_service.AIService/EvaluateSession"
+	AIService_GenerateQuestion_FullMethodName              = "/ai_service.AIService/GenerateQuestion"
+	AIService_EvaluateAnswer_FullMethodName                = "/ai_service.AIService/EvaluateAnswer"
+	AIService_StreamAudio_FullMethodName                   = "/ai_service.AIService/StreamAudio"
+	AIService_GenerateTTS_FullMethodName                   = "/ai_service.AIService/GenerateTTS"
+	AIService_GenerateSessionSummary_FullMethodName        = "/ai_service.AIService/GenerateSessionSummary"
+	AIService_RouteNextTurn_FullMethodName                 = "/ai_service.AIService/RouteNextTurn"
+	AIService_EvaluateSession_FullMethodName               = "/ai_service.AIService/EvaluateSession"
+	AIService_GenerateInvitationEmailDrafts_FullMethodName = "/ai_service.AIService/GenerateInvitationEmailDrafts"
+	AIService_GenerateMailContent_FullMethodName           = "/ai_service.AIService/GenerateMailContent"
+	AIService_GenerateMailDesign_FullMethodName            = "/ai_service.AIService/GenerateMailDesign"
 )
 
 // AIServiceClient is the client API for AIService service.
@@ -49,6 +52,13 @@ type AIServiceClient interface {
 	// Holistic post-session evaluation: one Evidence Hunter pass over the full
 	// transcript against the union of expected_concepts. Does not run live.
 	EvaluateSession(ctx context.Context, in *SessionEvaluationRequest, opts ...grpc.CallOption) (*SessionEvaluationResponse, error)
+	// Produces editable recruiting-email drafts only. The AI service never sends
+	// mail, writes delivery records, or accesses the provider.
+	GenerateInvitationEmailDrafts(ctx context.Context, in *InvitationEmailDraftRequest, opts ...grpc.CallOption) (*InvitationEmailDraftResponse, error)
+	// Mail authoring capabilities. They return proposals only; the API gateway
+	// owns authorization, persistence, and campaign mutation.
+	GenerateMailContent(ctx context.Context, in *MailContentRequest, opts ...grpc.CallOption) (*MailContentResponse, error)
+	GenerateMailDesign(ctx context.Context, in *MailDesignRequest, opts ...grpc.CallOption) (*MailDesignResponse, error)
 }
 
 type aIServiceClient struct {
@@ -167,6 +177,33 @@ func (c *aIServiceClient) EvaluateSession(ctx context.Context, in *SessionEvalua
 	return out, nil
 }
 
+func (c *aIServiceClient) GenerateInvitationEmailDrafts(ctx context.Context, in *InvitationEmailDraftRequest, opts ...grpc.CallOption) (*InvitationEmailDraftResponse, error) {
+	out := new(InvitationEmailDraftResponse)
+	err := c.cc.Invoke(ctx, AIService_GenerateInvitationEmailDrafts_FullMethodName, in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *aIServiceClient) GenerateMailContent(ctx context.Context, in *MailContentRequest, opts ...grpc.CallOption) (*MailContentResponse, error) {
+	out := new(MailContentResponse)
+	err := c.cc.Invoke(ctx, AIService_GenerateMailContent_FullMethodName, in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *aIServiceClient) GenerateMailDesign(ctx context.Context, in *MailDesignRequest, opts ...grpc.CallOption) (*MailDesignResponse, error) {
+	out := new(MailDesignResponse)
+	err := c.cc.Invoke(ctx, AIService_GenerateMailDesign_FullMethodName, in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AIServiceServer is the server API for AIService service.
 // All implementations must embed UnimplementedAIServiceServer
 // for forward compatibility
@@ -188,6 +225,13 @@ type AIServiceServer interface {
 	// Holistic post-session evaluation: one Evidence Hunter pass over the full
 	// transcript against the union of expected_concepts. Does not run live.
 	EvaluateSession(context.Context, *SessionEvaluationRequest) (*SessionEvaluationResponse, error)
+	// Produces editable recruiting-email drafts only. The AI service never sends
+	// mail, writes delivery records, or accesses the provider.
+	GenerateInvitationEmailDrafts(context.Context, *InvitationEmailDraftRequest) (*InvitationEmailDraftResponse, error)
+	// Mail authoring capabilities. They return proposals only; the API gateway
+	// owns authorization, persistence, and campaign mutation.
+	GenerateMailContent(context.Context, *MailContentRequest) (*MailContentResponse, error)
+	GenerateMailDesign(context.Context, *MailDesignRequest) (*MailDesignResponse, error)
 	mustEmbedUnimplementedAIServiceServer()
 }
 
@@ -215,6 +259,15 @@ func (UnimplementedAIServiceServer) RouteNextTurn(context.Context, *RouteNextTur
 }
 func (UnimplementedAIServiceServer) EvaluateSession(context.Context, *SessionEvaluationRequest) (*SessionEvaluationResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method EvaluateSession not implemented")
+}
+func (UnimplementedAIServiceServer) GenerateInvitationEmailDrafts(context.Context, *InvitationEmailDraftRequest) (*InvitationEmailDraftResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GenerateInvitationEmailDrafts not implemented")
+}
+func (UnimplementedAIServiceServer) GenerateMailContent(context.Context, *MailContentRequest) (*MailContentResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GenerateMailContent not implemented")
+}
+func (UnimplementedAIServiceServer) GenerateMailDesign(context.Context, *MailDesignRequest) (*MailDesignResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GenerateMailDesign not implemented")
 }
 func (UnimplementedAIServiceServer) mustEmbedUnimplementedAIServiceServer() {}
 
@@ -366,6 +419,60 @@ func _AIService_EvaluateSession_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AIService_GenerateInvitationEmailDrafts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(InvitationEmailDraftRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AIServiceServer).GenerateInvitationEmailDrafts(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AIService_GenerateInvitationEmailDrafts_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AIServiceServer).GenerateInvitationEmailDrafts(ctx, req.(*InvitationEmailDraftRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AIService_GenerateMailContent_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MailContentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AIServiceServer).GenerateMailContent(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AIService_GenerateMailContent_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AIServiceServer).GenerateMailContent(ctx, req.(*MailContentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AIService_GenerateMailDesign_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MailDesignRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AIServiceServer).GenerateMailDesign(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AIService_GenerateMailDesign_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AIServiceServer).GenerateMailDesign(ctx, req.(*MailDesignRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AIService_ServiceDesc is the grpc.ServiceDesc for AIService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -392,6 +499,18 @@ var AIService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "EvaluateSession",
 			Handler:    _AIService_EvaluateSession_Handler,
+		},
+		{
+			MethodName: "GenerateInvitationEmailDrafts",
+			Handler:    _AIService_GenerateInvitationEmailDrafts_Handler,
+		},
+		{
+			MethodName: "GenerateMailContent",
+			Handler:    _AIService_GenerateMailContent_Handler,
+		},
+		{
+			MethodName: "GenerateMailDesign",
+			Handler:    _AIService_GenerateMailDesign_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

@@ -34,12 +34,15 @@ describe('WorkflowEventsConsumer answer_processed receipt', () => {
       appliedAction: 'clarify',
     });
 
-    expect(submissions.recordWorkflowReceipt).toHaveBeenCalledWith({
-      sessionId: 'session-1',
-      submissionId: 'submission-1',
-      workflowStatus: 'accepted',
-      appliedAction: 'clarify',
-    }, {});
+    expect(submissions.recordWorkflowReceipt).toHaveBeenCalledWith(
+      {
+        sessionId: 'session-1',
+        submissionId: 'submission-1',
+        workflowStatus: 'accepted',
+        appliedAction: 'clarify',
+      },
+      {},
+    );
     expect(realtime.sendTurnProcessed).toHaveBeenCalledWith('user-1', {
       sessionId: 'session-1',
       submissionId: 'submission-1',
@@ -53,19 +56,28 @@ describe('WorkflowEventsConsumer answer_processed receipt', () => {
     const realtime = { sendTurnProcessed: jest.fn() };
     const submissions = {
       recordWorkflowReceipt: jest.fn().mockResolvedValue({
-        user_id: 'user-1', session_id: 'session-1', submission_id: 'submission-old',
-        turn_id: 'session-1:T1', qa_id: null,
+        user_id: 'user-1',
+        session_id: 'session-1',
+        submission_id: 'submission-old',
+        turn_id: 'session-1:T1',
+        qa_id: null,
       }),
     };
     const qa = { upsertAnswer: jest.fn() };
     const consumer = new WorkflowEventsConsumer(
-      realtime as any, {} as any, {} as any, submissions as any, qa as any,
+      realtime as any,
+      {} as any,
+      {} as any,
+      submissions as any,
+      qa as any,
       { execute: jest.fn((work) => work({})) } as any,
     );
 
     await (consumer as any).handleAnswerProcessed({
-      sessionId: 'session-1', submissionId: 'submission-old',
-      turnId: 'session-1:T1', status: 'STALE_TURN',
+      sessionId: 'session-1',
+      submissionId: 'submission-old',
+      turnId: 'session-1:T1',
+      status: 'STALE_TURN',
     });
 
     expect(qa.upsertAnswer).not.toHaveBeenCalled();

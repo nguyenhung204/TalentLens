@@ -112,7 +112,10 @@ function extractExpectedAnswerFit(
   if (!feedback) return null;
   const raw = feedback.expected_answer_fit ?? feedback.expectedAnswerFit;
   if (typeof raw !== 'string') return null;
-  const normalized = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  const normalized = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
   return EXPECTED_FIT_VALUES.has(normalized) ? normalized : null;
 }
 
@@ -123,7 +126,9 @@ function extractCoverageJson(
   const raw = summary.coverage ?? summary.Coverage;
   const items = Array.isArray(raw)
     ? raw
-    : raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown }).items)
+    : raw &&
+        typeof raw === 'object' &&
+        Array.isArray((raw as { items?: unknown }).items)
       ? (raw as { items: unknown[] }).items
       : [];
   if (items.length === 0) return null;
@@ -134,7 +139,9 @@ function extractCoverageJson(
   });
 }
 
-function extractExpectedConceptsJson(concepts: string[] | undefined): string | null {
+function extractExpectedConceptsJson(
+  concepts: string[] | undefined,
+): string | null {
   return concepts?.length ? JSON.stringify(concepts) : null;
 }
 

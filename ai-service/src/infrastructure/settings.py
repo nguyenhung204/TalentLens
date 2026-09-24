@@ -1,8 +1,14 @@
 """Dynamic platform configuration loader.
 
-Polls the gateway's Redis-backed settings endpoint every 5 seconds and keeps
-an in-process snapshot. Falls back to hardcoded defaults only until the
-gateway is ready.
+Polls the gateway's Redis-backed settings endpoint asynchronously and maintains
+an in-process configuration cache. Designed for graceful degradation:
+- Starts immediately using built-in defaults (matching 16-admin-settings.sql).
+- Ingests administrative settings from api-gateway (/internal/settings) when ready.
+- If the endpoint is unavailable (e.g. during cold start or temporary partition),
+  degrades gracefully using last-known-good or built-in defaults.
+- Applies exponential backoff with jitter to eliminate retry storms and circuit-aware
+  state transition logging to prevent log storms.
+- Provides managed thread lifecycle (start/stop) with event-driven cancellation.
 
 Usage
 -----
@@ -11,33 +17,39 @@ Usage
     voice = cfg.get("tts.vieneu.voice_vi", "Đoan Trang")
     silence_p = cfg.getfloat("tts.vieneu.silence_p", 0.35)
     disabled = cfg.getbool("tts.disabled", False)
-
-The module-level ``cfg`` singleton is initialised once at import time and
-refreshed in a background daemon thread.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+import random
 import threading
 import time
-
-import urllib.request
+from typing import Any
 import urllib.error
-import json
+import urllib.request
 
 logger = logging.getLogger(__name__)
 
-# The gateway answers from Redis, so a short fixed interval keeps non-startup
-# admin changes responsive without repeatedly reading PostgreSQL.
-_REFRESH_INTERVAL = 5
+# Default poll interval when upstream is healthy. Aligns with 16-admin-settings.sql
+# and internal-settings.controller.ts (60s).
+_DEFAULT_REFRESH_INTERVAL = 60.0
+
+# Retry backoff boundaries when upstream is unavailable (e.g. cold start / network blip).
+_DEFAULT_RETRY_INITIAL_INTERVAL = 5.0
+_DEFAULT_RETRY_MAX_INTERVAL = 60.0
+_DEFAULT_REQUEST_TIMEOUT = 3.0
 
 # Internal api-gateway URL (Docker network — no auth required).
-_SETTINGS_URL = os.environ.get(
-    "SETTINGS_API_URL",
-    "http://api-gateway:3001/internal/settings",
+_DEFAULT_SETTINGS_URL = "http://api-gateway:3001/internal/settings"
+
+# Legacy module-level aliases for backward compatibility.
+_REFRESH_INTERVAL = int(
+    float(os.environ.get("SETTINGS_REFRESH_INTERVAL", _DEFAULT_REFRESH_INTERVAL))
 )
+_SETTINGS_URL = os.environ.get("SETTINGS_API_URL", _DEFAULT_SETTINGS_URL)
 
 # ---------------------------------------------------------------------------
 # Hardcoded defaults — identical to the values in 16-admin-settings.sql.
@@ -88,7 +100,7 @@ _DEFAULTS: dict[str, str] = {
     "stt.force_language": "true",
     # STT engine startup (takes effect after ai-service restart).
     "stt.model": "large-v3-turbo-q5_0",
-    "stt.device": "auto",
+    "stt.device": "cuda",
     "stt.compute_type": "",
     "stt.cpu_threads": "0",
     "stt.stub": "false",
@@ -100,19 +112,78 @@ _DEFAULTS: dict[str, str] = {
 
 
 class ConfigLoader:
-    """Thread-safe in-memory settings cache with background refresh."""
+    """Thread-safe in-memory settings cache with background refresh.
 
-    def __init__(self) -> None:
+    Designed for graceful degradation:
+    - Bootstraps with complete built-in defaults (matching 16-admin-settings.sql).
+    - Ingests administrative settings from api-gateway (/internal/settings) when ready.
+    - If the endpoint is unavailable (e.g. during cold start or temporary partition),
+      degrades gracefully using last-known-good or built-in defaults.
+    - Applies exponential backoff with jitter to eliminate retry storms and circuit-aware
+      state transition logging to prevent log storms.
+    - Provides managed thread lifecycle (start/stop) with event-driven cancellation.
+    """
+
+    def __init__(
+        self,
+        url: str | None = None,
+        *,
+        refresh_interval: float | None = None,
+        retry_initial_interval: float | None = None,
+        retry_max_interval: float | None = None,
+        request_timeout: float | None = None,
+        defaults: dict[str, str] | None = None,
+    ) -> None:
         self._lock = threading.RLock()
-        self._cache: dict[str, str] = dict(_DEFAULTS)
+        self._defaults = dict(_DEFAULTS if defaults is None else defaults)
+        self._cache: dict[str, str] = dict(self._defaults)
+
+        self._url = url or os.environ.get("SETTINGS_API_URL", _DEFAULT_SETTINGS_URL)
+        self._refresh_interval = (
+            refresh_interval
+            if refresh_interval is not None
+            else float(os.environ.get("SETTINGS_REFRESH_INTERVAL", _DEFAULT_REFRESH_INTERVAL))
+        )
+        self._retry_initial_interval = (
+            retry_initial_interval
+            if retry_initial_interval is not None
+            else float(
+                os.environ.get(
+                    "SETTINGS_RETRY_INITIAL_INTERVAL", _DEFAULT_RETRY_INITIAL_INTERVAL
+                )
+            )
+        )
+        self._retry_max_interval = (
+            retry_max_interval
+            if retry_max_interval is not None
+            else float(
+                os.environ.get("SETTINGS_RETRY_MAX_INTERVAL", _DEFAULT_RETRY_MAX_INTERVAL)
+            )
+        )
+        self._request_timeout = (
+            request_timeout
+            if request_timeout is not None
+            else float(
+                os.environ.get("SETTINGS_REQUEST_TIMEOUT", _DEFAULT_REQUEST_TIMEOUT)
+            )
+        )
+
+        # Observability & diagnostic state
         self._loaded_from_db = False
         self._last_fetch_ok = False
+        self._last_success_time: float | None = None
+        self._last_error: str | None = None
+        self._consecutive_failures = 0
+
+        # Background thread control
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
 
     # ── Public accessors ────────────────────────────────────────────────────
 
     def get(self, key: str, default: str = "") -> str:
         with self._lock:
-            return self._cache.get(key, _DEFAULTS.get(key, default))
+            return self._cache.get(key, self._defaults.get(key, default))
 
     @property
     def has_persisted_settings(self) -> bool:
@@ -124,6 +195,49 @@ class ConfigLoader:
         """
         with self._lock:
             return self._loaded_from_db
+
+    @property
+    def is_healthy(self) -> bool:
+        """Indicate whether configuration is available (persisted or defaults)."""
+        return True
+
+    @property
+    def last_fetch_ok(self) -> bool:
+        """Whether the most recent fetch attempt succeeded."""
+        with self._lock:
+            return self._last_fetch_ok
+
+    @property
+    def consecutive_failures(self) -> int:
+        """Number of consecutive failed refresh attempts."""
+        with self._lock:
+            return self._consecutive_failures
+
+    @property
+    def last_error(self) -> str | None:
+        """Last error message from refresh attempt, if any."""
+        with self._lock:
+            return self._last_error
+
+    def status(self) -> dict[str, Any]:
+        """Return diagnostic status snapshot for health checks and observability."""
+        with self._lock:
+            mode = (
+                "database"
+                if (self._loaded_from_db and self._last_fetch_ok)
+                else ("degraded_last_known_good" if self._loaded_from_db else "degraded_defaults")
+            )
+            return {
+                "url": self._url,
+                "loaded_from_db": self._loaded_from_db,
+                "last_fetch_ok": self._last_fetch_ok,
+                "last_success_time": self._last_success_time,
+                "last_error": self._last_error,
+                "consecutive_failures": self._consecutive_failures,
+                "mode": mode,
+                "cached_keys_count": len(self._cache),
+                "is_refreshing": self._thread is not None and self._thread.is_alive(),
+            }
 
     def getfloat(self, key: str, default: float = 0.0) -> float:
         try:
@@ -148,56 +262,157 @@ class ConfigLoader:
 
     # ── Refresh logic ───────────────────────────────────────────────────────
 
-    def refresh_once(self) -> bool:
-        """Fetch settings from api-gateway; return True on success."""
+    def refresh_once(self, timeout: float | None = None) -> bool:
+        """Fetch settings from api-gateway; return True on success, False on failure.
+
+        Network I/O is performed without holding the internal cache lock, ensuring
+        read access from realtime threads remains non-blocking even during slow or
+        hanging network requests.
+        """
+        req_timeout = timeout if timeout is not None else self._request_timeout
         try:
             req = urllib.request.Request(
-                _SETTINGS_URL,
+                self._url,
                 headers={"Accept": "application/json"},
             )
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                data: dict[str, str] = json.loads(resp.read().decode())
+            with urllib.request.urlopen(req, timeout=req_timeout) as resp:
+                status = getattr(resp, "status", 200)
+                if status != 200:
+                    raise urllib.error.HTTPError(
+                        self._url, status, f"HTTP {status}", resp.headers, None
+                    )
+                raw_data = resp.read().decode("utf-8")
+                data = json.loads(raw_data)
+
             if not isinstance(data, dict):
-                raise ValueError("Expected a JSON object")
+                raise ValueError(
+                    f"Expected JSON object from settings API, got {type(data).__name__}"
+                )
+
             with self._lock:
-                # Merge: DB values override defaults; unknown keys are kept.
-                merged = dict(_DEFAULTS)
-                merged.update({k: str(v) for k, v in data.items()})
+                merged = dict(self._defaults)
+                merged.update({str(k): str(v) for k, v in data.items()})
                 self._cache = merged
+                prev_failures = self._consecutive_failures
+                self._consecutive_failures = 0
+                self._last_error = None
+                self._last_success_time = time.time()
                 self._loaded_from_db = True
                 self._last_fetch_ok = True
-            logger.debug("[cfg] Refreshed %d settings from API", len(data))
+
+            if prev_failures > 0:
+                logger.info(
+                    "[cfg] Settings endpoint recovered at %s. Loaded %d dynamic settings (recovered after %d failures).",
+                    self._url,
+                    len(data),
+                    prev_failures,
+                )
+            else:
+                logger.debug("[cfg] Refreshed %d settings from API", len(data))
             return True
+
         except Exception as exc:  # noqa: BLE001
-            self._last_fetch_ok = False
-            logger.warning("[cfg] Settings refresh failed: %s", exc)
+            with self._lock:
+                self._consecutive_failures += 1
+                self._last_error = str(exc)
+                self._last_fetch_ok = False
+                failures = self._consecutive_failures
+                has_persisted = self._loaded_from_db
+
+            mode_desc = "last-known-good" if has_persisted else "built-in default"
+            if failures == 1:
+                logger.warning(
+                    "[cfg] Settings endpoint unavailable at %s (%s). Operating in degraded mode with %s configuration. Will retry with backoff.",
+                    self._url,
+                    exc,
+                    mode_desc,
+                )
+            elif failures % 10 == 0:
+                logger.warning(
+                    "[cfg] Settings endpoint still unavailable at %s after %d consecutive attempts (%s). Continuing in degraded mode with %s configuration.",
+                    self._url,
+                    failures,
+                    exc,
+                    mode_desc,
+                )
+            else:
+                logger.debug(
+                    "[cfg] Settings refresh attempt #%d failed at %s: %s",
+                    failures,
+                    self._url,
+                    exc,
+                )
             return False
 
+    def _refresh_loop(self) -> None:
+        """Daemon worker loop with exponential backoff and jitter."""
+        while not self._stop_event.is_set():
+            success = self.refresh_once()
+            if self._stop_event.is_set():
+                break
+
+            if success:
+                delay = self._refresh_interval
+            else:
+                with self._lock:
+                    failures = self._consecutive_failures
+                # Exponential backoff: initial * (2 ^ min(failures - 1, 5)) capped at max
+                exp = min(max(0, failures - 1), 5)
+                base_delay = min(
+                    self._retry_initial_interval * (2 ** exp),
+                    self._retry_max_interval,
+                )
+                # Jitter: ±15% to prevent synchronized retry waves across pods
+                jitter = random.uniform(0.85, 1.15)
+                delay = max(1.0, base_delay * jitter)
+
+            self._stop_event.wait(delay)
+
     def start_background_refresh(self) -> None:
-        """Spawn a daemon thread that calls refresh_once() every interval."""
+        """Spawn a daemon thread that calls refresh_once() periodically.
 
-        def _loop() -> None:
-            # First attempt with a short retry cycle until we succeed once.
-            while not self._loaded_from_db:
-                if self.refresh_once():
-                    break
-                time.sleep(5)
+        Idempotent: safe to call multiple times.
+        """
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._stop_event.clear()
+            self._thread = threading.Thread(
+                target=self._refresh_loop,
+                name="cfg-refresh",
+                daemon=True,
+            )
+            self._thread.start()
+            logger.info(
+                "[cfg] Background settings refresh started (interval=%.1fs, retry_max=%.1fs, url=%s)",
+                self._refresh_interval,
+                self._retry_max_interval,
+                self._url,
+            )
 
-            while True:
-                time.sleep(_REFRESH_INTERVAL)
-                self.refresh_once()
+    def stop_background_refresh(self, timeout: float = 2.0) -> None:
+        """Signal the background refresh thread to stop and wait for it."""
+        self._stop_event.set()
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=timeout)
+        with self._lock:
+            self._thread = None
 
-        t = threading.Thread(target=_loop, name="cfg-refresh", daemon=True)
-        t.start()
-        logger.info(
-            "[cfg] Background settings refresh started (interval=%ds, url=%s)",
-            _REFRESH_INTERVAL,
-            _SETTINGS_URL,
-        )
+    def stop(self) -> None:
+        """Alias for stop_background_refresh (ServiceRegistry compatibility)."""
+        self.stop_background_refresh()
+
+    def close(self) -> None:
+        """Alias for stop_background_refresh (ServiceRegistry compatibility)."""
+        self.stop_background_refresh()
 
 
 # ---------------------------------------------------------------------------
 # Module-level singleton — import and use anywhere.
 # ---------------------------------------------------------------------------
 cfg = ConfigLoader()
-cfg.start_background_refresh()
+
+# Automatically start background refresh unless disabled via environment (e.g. in unit tests).
+if os.environ.get("SETTINGS_AUTO_REFRESH", "true").lower() in ("1", "true", "yes"):
+    cfg.start_background_refresh()

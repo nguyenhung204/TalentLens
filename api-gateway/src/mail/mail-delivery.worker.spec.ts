@@ -18,9 +18,15 @@ describe('MailDeliveryWorker failure recording', () => {
       {} as never,
     );
 
-    await (worker as unknown as {
-      fail: (id: string, message: string, retryable: boolean) => Promise<void>;
-    }).fail('delivery-1', 'provider unavailable', true);
+    await (
+      worker as unknown as {
+        fail: (
+          id: string,
+          message: string,
+          retryable: boolean,
+        ) => Promise<void>;
+      }
+    ).fail('delivery-1', 'provider unavailable', true);
 
     expect(db.query).toHaveBeenNthCalledWith(
       1,

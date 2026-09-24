@@ -2,10 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { OutboxService } from '../outbox/outbox.service';
 import { CreateJobDescriptionDto, UpdateJobDescriptionDto } from './dto';
 import { JobDescription } from './interfaces/job-description.interface';
-import {
-  JobDescriptionRepository,
-  TransactionManager,
-} from '../database';
+import { JobDescriptionRepository, TransactionManager } from '../database';
 
 @Injectable()
 export class JDService {

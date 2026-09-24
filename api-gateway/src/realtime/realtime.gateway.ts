@@ -69,7 +69,8 @@ export class RealtimeGateway
 
   handleDisconnect(client: Socket): void {
     const sessionId = client.data?.sessionId as string | undefined;
-    if (!sessionId || this.countLocalSessionSockets(sessionId, client.id) > 0) return;
+    if (!sessionId || this.countLocalSessionSockets(sessionId, client.id) > 0)
+      return;
     // A reconnect may land after the old socket closes. Keep local audio state
     // briefly for a same-instance reconnect, but always release it afterwards.
     this.audioIngress.deferSessionCleanup(sessionId);
@@ -87,7 +88,8 @@ export class RealtimeGateway
     if (!Buffer.isBuffer(data) && !((data as unknown) instanceof ArrayBuffer)) {
       throw new WsException('Invalid audio data: expected binary');
     }
-    if (!sessionId) throw new WsException('Must join a session before streaming audio');
+    if (!sessionId)
+      throw new WsException('Must join a session before streaming audio');
     this.audioIngress.handleChunk(
       sessionId,
       userId,
@@ -110,7 +112,13 @@ export class RealtimeGateway
     this.events.transcript(userId, text, true);
   }
 
-  sendSessionQuestion(userId: string, questionText: string, questionId: string, turnId: string, topic?: string): void {
+  sendSessionQuestion(
+    userId: string,
+    questionText: string,
+    questionId: string,
+    turnId: string,
+    topic?: string,
+  ): void {
     this.events.question(userId, { questionText, questionId, turnId, topic });
   }
 
@@ -131,7 +139,10 @@ export class RealtimeGateway
     this.events.turnProcessed(userId, payload);
   }
 
-  sendStreamStatus(userId: string, status: 'connected' | 'buffering' | 'checking_microphone' | 'disconnected'): void {
+  sendStreamStatus(
+    userId: string,
+    status: 'connected' | 'buffering' | 'checking_microphone' | 'disconnected',
+  ): void {
     this.events.streamStatus(userId, status);
   }
 
@@ -143,7 +154,10 @@ export class RealtimeGateway
     this.lifecycle.ensureTtsSuspended(sessionId);
   }
 
-  sendSessionInterrupted(userId: string, payload: SessionInterruptedPayload): void {
+  sendSessionInterrupted(
+    userId: string,
+    payload: SessionInterruptedPayload,
+  ): void {
     this.lifecycle.sendInterrupted(userId, payload);
   }
 
@@ -168,11 +182,17 @@ export class RealtimeGateway
     this.events.complete(userId, sessionId);
   }
 
-  sendSessionConcluding(userId: string, payload: SessionConcludingPayload): void {
+  sendSessionConcluding(
+    userId: string,
+    payload: SessionConcludingPayload,
+  ): void {
     this.events.concluding(userId, payload);
   }
 
-  sendSessionTerminated(userId: string, payload: SessionTerminatedPayload): void {
+  sendSessionTerminated(
+    userId: string,
+    payload: SessionTerminatedPayload,
+  ): void {
     this.events.terminated(userId, payload);
   }
 
@@ -206,7 +226,13 @@ export class RealtimeGateway
 
   async cacheSessionQuestion(
     sessionId: string,
-    entry: { questionText: string; questionId: string; turnId: string; topic?: string; voiceId: string },
+    entry: {
+      questionText: string;
+      questionId: string;
+      turnId: string;
+      topic?: string;
+      voiceId: string;
+    },
   ): Promise<'created' | 'pending_same' | 'delivered'> {
     return this.lifecycle.cacheQuestion(sessionId, entry);
   }
@@ -230,7 +256,8 @@ export class RealtimeGateway
   @SubscribeMessage('session:no_answer')
   handleSessionNoAnswer(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { questionId?: string; turnId?: string; questionIndex?: number },
+    @MessageBody()
+    data: { questionId?: string; turnId?: string; questionIndex?: number },
   ): Promise<void> {
     return this.lifecycle.handleNoAnswer(client, data);
   }
@@ -238,7 +265,8 @@ export class RealtimeGateway
   @SubscribeMessage('tts:playback_finished')
   handleTtsPlaybackFinished(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { sessionId?: string; questionId?: string; turnId?: string },
+    @MessageBody()
+    data: { sessionId?: string; questionId?: string; turnId?: string },
   ): Promise<void> {
     return this.lifecycle.handlePlaybackFinished(client, data);
   }
@@ -256,26 +284,51 @@ export class RealtimeGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { sessionId?: string; elapsedMs?: number },
   ): void {
-    const sessionId = data?.sessionId ?? (client.data?.sessionId as string | undefined);
+    const sessionId =
+      data?.sessionId ?? (client.data?.sessionId as string | undefined);
     if (!client.data?.userId) throw new WsException('Not authenticated');
     if (!sessionId) throw new WsException('Session ID required');
-    this.tts.recordClock(sessionId, Math.max(0, Math.floor(Number(data?.elapsedMs) || 0)));
+    this.tts.recordClock(
+      sessionId,
+      Math.max(0, Math.floor(Number(data?.elapsedMs) || 0)),
+    );
   }
 
   @SubscribeMessage('media:tts_playhead')
   handleTtsPlayhead(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { sessionId?: string; questionId?: string; elapsedMs?: number },
+    @MessageBody()
+    data: { sessionId?: string; questionId?: string; elapsedMs?: number },
   ): void {
-    const sessionId = data?.sessionId ?? (client.data?.sessionId as string | undefined);
+    const sessionId =
+      data?.sessionId ?? (client.data?.sessionId as string | undefined);
     const questionId = String(data?.questionId ?? '').trim();
     if (!client.data?.userId) throw new WsException('Not authenticated');
-    if (!sessionId || !questionId) throw new WsException('Session ID and questionId required');
-    this.tts.applyPlayhead(sessionId, questionId, Math.max(0, Math.floor(Number(data?.elapsedMs) || 0)));
+    if (!sessionId || !questionId)
+      throw new WsException('Session ID and questionId required');
+    this.tts.applyPlayhead(
+      sessionId,
+      questionId,
+      Math.max(0, Math.floor(Number(data?.elapsedMs) || 0)),
+    );
   }
 
-  requestTTS(userId: string, sessionId: string, text: string, voiceId = 'default', questionId = '', turnId = ''): void {
-    this.lifecycle.requestTts(userId, sessionId, text, voiceId, questionId, turnId);
+  requestTTS(
+    userId: string,
+    sessionId: string,
+    text: string,
+    voiceId = 'default',
+    questionId = '',
+    turnId = '',
+  ): void {
+    this.lifecycle.requestTts(
+      userId,
+      sessionId,
+      text,
+      voiceId,
+      questionId,
+      turnId,
+    );
   }
 
   beginSessionConcluding(
@@ -286,10 +339,20 @@ export class RealtimeGateway
     voiceId = 'en',
     questionId = '',
   ): void {
-    this.lifecycle.beginConcluding(userId, sessionId, message, fallbackTtlMs, voiceId, questionId);
+    this.lifecycle.beginConcluding(
+      userId,
+      sessionId,
+      message,
+      fallbackTtlMs,
+      voiceId,
+      questionId,
+    );
   }
 
-  private countLocalSessionSockets(sessionId: string, exceptId: string): number {
+  private countLocalSessionSockets(
+    sessionId: string,
+    exceptId: string,
+  ): number {
     // Redis adapter rooms can include remote pods; cleanup decisions must only
     // inspect streams owned by this gateway process.
     return [...(this.server?.sockets?.sockets?.values?.() ?? [])].filter(

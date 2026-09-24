@@ -9,7 +9,12 @@ import {
 describe('evaluateTranscriptFinal', () => {
   it('keeps the richest partial as provisional context without duplicating rolling windows', () => {
     const evidence = new Map<string, ProvisionalTranscriptEvidence>();
-    rememberProvisionalTranscript('s1', 'Tôi đang phát triển một dự án', evidence, 0);
+    rememberProvisionalTranscript(
+      's1',
+      'Tôi đang phát triển một dự án',
+      evidence,
+      0,
+    );
     rememberProvisionalTranscript(
       's1',
       'Tôi đang phát triển một dự án thương mại điện tử',
@@ -20,8 +25,7 @@ describe('evaluateTranscriptFinal', () => {
     expect(getStableConversationalContext('s1', evidence, false, 1600)).toEqual(
       expect.objectContaining({
         source: 'partial_fallback',
-        text:
-      'Tôi đang phát triển một dự án thương mại điện tử',
+        text: 'Tôi đang phát triển một dự án thương mại điện tử',
       }),
     );
   });
@@ -38,16 +42,26 @@ describe('evaluateTranscriptFinal', () => {
   it('never promotes a stable partial into a rejected final answer', () => {
     const evidence = new Map<string, ProvisionalTranscriptEvidence>();
     const finalCoalesce = new Map<string, string>();
-    rememberProvisionalTranscript('s1', 'Tôi chọn IT vì thích xây dựng sản phẩm', evidence, 0);
-    rememberProvisionalTranscript('s1', 'Tôi chọn IT vì thích xây dựng sản phẩm', evidence, 900);
+    rememberProvisionalTranscript(
+      's1',
+      'Tôi chọn IT vì thích xây dựng sản phẩm',
+      evidence,
+      0,
+    );
+    rememberProvisionalTranscript(
+      's1',
+      'Tôi chọn IT vì thích xây dựng sản phẩm',
+      evidence,
+      900,
+    );
 
     const result = evaluateTranscriptFinal('s1', 'Tôi chọn IT', finalCoalesce);
 
     expect(result.shouldSubmit).toBe(false);
     expect(result.cleanText).toBe('');
-    expect(getStableConversationalContext('s1', evidence, false, 1600)?.text).toBe(
-      'Tôi chọn IT vì thích xây dựng sản phẩm',
-    );
+    expect(
+      getStableConversationalContext('s1', evidence, false, 1600)?.text,
+    ).toBe('Tôi chọn IT vì thích xây dựng sản phẩm');
   });
 
   it('coalesces short punctuated finals instead of submitting', () => {

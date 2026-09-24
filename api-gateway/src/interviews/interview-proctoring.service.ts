@@ -6,10 +6,7 @@ import {
   ForbiddenException,
   Inject,
 } from '@nestjs/common';
-import {
-  InterviewLifecycleRepository,
-  TransactionManager,
-} from '../database';
+import { InterviewLifecycleRepository, TransactionManager } from '../database';
 import { InterruptSessionDto } from './dto/interrupt-session.dto';
 import {
   InterviewSession,
@@ -72,13 +69,18 @@ export class InterviewProctoringService {
       // Check violation types: classify into terminal vs warning
       // Only tab_hidden and major breaches should consume terminal attempts.
       // screen_share_stopped and camera_stopped can be network/browser glitches - warn candidate first.
-      const hasTerminalViolation = dto.reasons.some(r =>
-        ['tab_hidden', 'page_hide'].includes(r)
+      const hasTerminalViolation = dto.reasons.some((r) =>
+        ['tab_hidden', 'page_hide'].includes(r),
       );
 
       // Technical/warning-only violations (do not consume full attempt count immediately)
-      const isWarningOnly = dto.reasons.every(r =>
-        ['fullscreen_exit', 'camera_stopped', 'looking_away', 'face_not_detected'].includes(r)
+      const isWarningOnly = dto.reasons.every((r) =>
+        [
+          'fullscreen_exit',
+          'camera_stopped',
+          'looking_away',
+          'face_not_detected',
+        ].includes(r),
       );
 
       if (session.status === 'paused') {
@@ -136,7 +138,11 @@ export class InterviewProctoringService {
 
     // If session was forfeited, signal Temporal workflow to terminate
     if (outcome.forfeited) {
-      await this.signalWorkflowForfeit(sessionId, outcome.session.attempt_count ?? 0, dto.reasons);
+      await this.signalWorkflowForfeit(
+        sessionId,
+        outcome.session.attempt_count ?? 0,
+        dto.reasons,
+      );
     }
 
     if (outcome.ensureTtsSuspended) {
@@ -175,6 +181,17 @@ export class InterviewProctoringService {
         userId,
       );
       if (!session) throw new NotFoundException('Interview session not found');
+
+      const consent = await this.lifecycle.hasValidConsent(
+        client,
+        sessionId,
+        userId,
+      );
+      if (!consent.valid) {
+        throw new ForbiddenException(
+          'Consent required before resuming interview',
+        );
+      }
 
       const maxAttempts = session.max_attempts ?? 3;
       const attemptCount = session.attempt_count ?? 0;

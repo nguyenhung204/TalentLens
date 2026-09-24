@@ -186,7 +186,9 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
           await this.handleStepFailed(eventPayload as WorkflowStepFailedEvent);
           break;
         case TOPIC_ANSWER_PROCESSED:
-          await this.handleAnswerProcessed(eventPayload as AnswerProcessedEvent);
+          await this.handleAnswerProcessed(
+            eventPayload as AnswerProcessedEvent,
+          );
           break;
         default:
           this.logger.warn(`Unexpected topic: ${topic}`);
@@ -203,7 +205,12 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
   private async handleQuestionGenerated(
     event: QuestionGeneratedEvent,
   ): Promise<void> {
-    if (!event.userId || !event.questionText || !event.questionId || !event.turnId) {
+    if (
+      !event.userId ||
+      !event.questionText ||
+      !event.questionId ||
+      !event.turnId
+    ) {
       this.logger.warn(
         'Received question_generated event with missing required fields',
       );
@@ -222,13 +229,16 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
         : 'default';
 
     // Cache so late joiners (reconnect / joined-gate timeout) get a replay.
-    const cacheResult = await this.realtimeGateway.cacheSessionQuestion(event.sessionId, {
-      questionText: event.questionText,
-      questionId: event.questionId,
-      turnId: event.turnId,
-      topic: event.topic,
-      voiceId,
-    });
+    const cacheResult = await this.realtimeGateway.cacheSessionQuestion(
+      event.sessionId,
+      {
+        questionText: event.questionText,
+        questionId: event.questionId,
+        turnId: event.turnId,
+        topic: event.topic,
+        voiceId,
+      },
+    );
     if (cacheResult === 'delivered') {
       this.logger.debug(
         `Ignoring already delivered turn ${event.turnId} for session ${event.sessionId}`,
@@ -254,6 +264,7 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
     if (event.topic === 'closing') {
       const words = event.questionText.split(/\s+/).filter(Boolean).length;
       const estimatedTtsDurationMs = Math.max(2500, words * 420);
+      // beginSessionConcluding is idempotent - it will skip duplicate calls
       this.realtimeGateway.beginSessionConcluding(
         event.userId,
         event.sessionId,
@@ -311,38 +322,58 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  private async handleAnswerProcessed(event: AnswerProcessedEvent): Promise<void> {
+  private async handleAnswerProcessed(
+    event: AnswerProcessedEvent,
+  ): Promise<void> {
     if (!event.sessionId || !event.submissionId || !event.turnId) {
-      this.logger.warn('Received answer_processed event without sessionId/submissionId/turnId');
+      this.logger.warn(
+        'Received answer_processed event without sessionId/submissionId/turnId',
+      );
       return;
     }
-    if (!['accepted', 'duplicate', 'STALE_TURN', 'failed'].includes(event.status)) {
-      this.logger.warn(`Received answer_processed event with invalid status ${String(event.status)}`);
+    if (
+      !['accepted', 'duplicate', 'STALE_TURN', 'failed'].includes(event.status)
+    ) {
+      this.logger.warn(
+        `Received answer_processed event with invalid status ${String(event.status)}`,
+      );
       return;
     }
     const row = await this.tx.execute(async (client) => {
-      const receipt = await this.submissions.recordWorkflowReceipt({
-        sessionId: event.sessionId,
-        submissionId: event.submissionId,
-        workflowStatus: event.status,
-        appliedAction: event.appliedAction,
-      }, client);
-      if (!receipt || event.status !== 'accepted' || receipt.qa_id) return receipt;
+      const receipt = await this.submissions.recordWorkflowReceipt(
+        {
+          sessionId: event.sessionId,
+          submissionId: event.submissionId,
+          workflowStatus: event.status,
+          appliedAction: event.appliedAction,
+        },
+        client,
+      );
+      if (!receipt || event.status !== 'accepted' || receipt.qa_id)
+        return receipt;
 
       // Temporal's receipt is the only promotion authority. A stale row never
       // reaches interview_qa, and a mismatched receipt aborts atomically.
       if (receipt.turn_id !== event.turnId) {
-        throw new Error(`answer_processed turn mismatch for submission ${event.submissionId}`);
+        throw new Error(
+          `answer_processed turn mismatch for submission ${event.submissionId}`,
+        );
       }
-      const qa = await this.qa.upsertAnswer({
-        sessionId: receipt.session_id,
-        questionIndex: receipt.question_index,
-        questionText: receipt.question_text,
-        answerText: receipt.answer_text,
-        answerAudioPath: receipt.answer_audio_path,
-      }, client);
+      const qa = await this.qa.upsertAnswer(
+        {
+          sessionId: receipt.session_id,
+          questionIndex: receipt.question_index,
+          questionText: receipt.question_text,
+          answerText: receipt.answer_text,
+          answerAudioPath: receipt.answer_audio_path,
+        },
+        client,
+      );
       await this.submissions.attachQAForSession(
-        client, receipt.session_id, receipt.submission_id, qa.id,
+        client,
+        receipt.session_id,
+        receipt.submission_id,
+        qa.id,
       );
       return { ...receipt, qa_id: qa.id };
     });

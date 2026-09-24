@@ -51,7 +51,10 @@ describe('SessionCompletionService', () => {
     expect(tx.execute).toHaveBeenCalledTimes(1);
     expect(sessions.completeWithEvaluation).toHaveBeenCalledWith(
       { id: 'tx' },
-      expect.objectContaining({ sessionId: event.sessionId, overallScore: 7.5 }),
+      expect.objectContaining({
+        sessionId: event.sessionId,
+        overallScore: 7.5,
+      }),
     );
     expect(qa.upsertCompletionEvaluation).toHaveBeenCalledWith(
       { id: 'tx' },

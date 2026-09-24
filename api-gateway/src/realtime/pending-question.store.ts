@@ -118,10 +118,7 @@ export class PendingQuestionStore {
       turnId,
       String(DELIVERED_TTL_SECONDS),
     );
-    if (
-      Number(result) === 1 &&
-      this.local.get(sessionId)?.turnId === turnId
-    ) {
+    if (Number(result) === 1 && this.local.get(sessionId)?.turnId === turnId) {
       this.local.delete(sessionId);
       return true;
     }

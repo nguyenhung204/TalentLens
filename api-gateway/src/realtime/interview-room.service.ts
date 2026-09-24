@@ -21,7 +21,8 @@ export class InterviewRoomService {
     client.join(`session:${sessionId}`);
     try {
       client.data.languagePreference = session.language_preference;
-      client.data.sttHotwords = await this.hotwords.getSttHotwordsForSession(sessionId);
+      client.data.sttHotwords =
+        await this.hotwords.getSttHotwordsForSession(sessionId);
     } catch {
       client.data.languagePreference = undefined;
       client.data.sttHotwords = undefined;
@@ -40,7 +41,8 @@ export class InterviewRoomService {
   async getOwnedSession(sessionId: string, userId: string): Promise<any> {
     try {
       const session = await this.sessions.getSession(sessionId);
-      if (!session || session.user_id !== userId) throw new WsException('Forbidden');
+      if (!session || session.user_id !== userId)
+        throw new WsException('Forbidden');
       return session;
     } catch (error) {
       if (error instanceof WsException) throw error;

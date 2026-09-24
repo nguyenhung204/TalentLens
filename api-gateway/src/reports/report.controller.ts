@@ -20,6 +20,12 @@ import { ReportService } from './report.service';
 export class ReportController {
   constructor(private readonly reports: ReportService) {}
 
+  @Get()
+  @Roles(Role.Recruiter, Role.Admin)
+  listReports(@CurrentUser() user: JwtPayload) {
+    return this.reports.listReports(user.sub);
+  }
+
   @Get('export/:sessionId/pdf')
   @Roles(Role.Recruiter, Role.Admin)
   exportPdf(

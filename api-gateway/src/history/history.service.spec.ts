@@ -89,9 +89,9 @@ describe('HistoryService', () => {
     sessions.findDetailWithAccess.mockResolvedValue(null);
     sessions.exists.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
 
-    await expect(
-      service.getSessionDetail('user-1', 'missing'),
-    ).rejects.toThrow(NotFoundException);
+    await expect(service.getSessionDetail('user-1', 'missing')).rejects.toThrow(
+      NotFoundException,
+    );
     await expect(
       service.getSessionDetail('user-1', 'forbidden'),
     ).rejects.toThrow(ForbiddenException);

@@ -60,6 +60,11 @@ export class SessionConcludingCoordinator {
     ConcludingSessionEntry
   >();
 
+  /**
+   * begin() - Start the concluding handshake for a session.
+   * Returns true if the session was already concluded, false if we started a new concluding phase.
+   * This is idempotent: calling begin() multiple times on the same session is safe.
+   */
   begin(
     userId: string,
     sessionId: string,
@@ -68,8 +73,14 @@ export class SessionConcludingCoordinator {
     voiceId: string,
     hooks: SessionConcludingHooks,
     questionId = '',
-  ): void {
-    this.clear(sessionId);
+  ): boolean {
+    const existing = this.concludingSessions.get(sessionId);
+    if (existing) {
+      // Already in concluding phase for this session
+      // Don't send duplicate concluding event or request duplicate TTS
+      return true;
+    }
+
     // Send the event to the client immediately (displays the closing message in
     // the UI) but do NOT start the TTL yet — audio has not been sent yet.
     hooks.sendSessionConcluding(userId, {
@@ -80,10 +91,14 @@ export class SessionConcludingCoordinator {
     hooks.requestTTS(userId, sessionId, message, voiceId, questionId);
     // Arm an error-path timer: if TTS errors / onEnd never fires within a
     // generous window the session is still terminated.
-    const errorTimer = setTimeout(() => {
-      this.finalize(sessionId, 'timeout', hooks);
-    }, Math.max(ERROR_TTL_MS, fallbackTtlMs + 5_000));
+    const errorTimer = setTimeout(
+      () => {
+        this.finalize(sessionId, 'timeout', hooks);
+      },
+      Math.max(ERROR_TTL_MS, fallbackTtlMs + 5_000),
+    );
     this.concludingSessions.set(sessionId, { userId, timer: errorTimer });
+    return false;
   }
 
   /**

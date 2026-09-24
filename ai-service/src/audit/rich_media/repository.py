@@ -94,27 +94,50 @@ def _fetch_qa_audio(conn, session_id: str) -> list[tuple[int, str]]:
 def _fetch_media_chunks(
     conn, session_id: str
 ) -> dict[str, list[tuple[int, str, int]]]:
-    """Return {video|screen: [(start_ms, minio_path, question_index), ...]}."""
+    """Return verified video/screen chunks, even before a manifest is finalized.
+
+    A completed session can reach the worker just before the browser finalizes
+    its manifest.  The reservation verification is already durable evidence
+    that the object exists, so it is safe to reconstruct from it rather than
+    discarding an otherwise playable recording.
+    """
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT im.media_type, im.minio_path, im.start_ms, im.question_index,
-                   im.created_at, reservation.verified_at
-            FROM interview_media AS im
-            LEFT JOIN media_upload_reservations AS reservation
-              ON reservation.session_id = im.session_id
-             AND reservation.minio_path = im.minio_path
-            WHERE im.session_id = %s
-              AND im.media_type IN ('video', 'screen')
+            SELECT media_type, minio_path, start_ms, question_index,
+                   created_at, verified_at
+            FROM (
+              SELECT im.media_type, im.minio_path, im.start_ms, im.question_index,
+                     im.created_at, reservation.verified_at
+              FROM interview_media AS im
+              LEFT JOIN media_upload_reservations AS reservation
+                ON reservation.session_id = im.session_id
+               AND reservation.minio_path = im.minio_path
+              WHERE im.session_id = %s
+                AND im.media_type IN ('video', 'screen')
+              UNION ALL
+              SELECT reservation.media_type, reservation.minio_path,
+                     reservation.chunk_index * 10000, reservation.question_index,
+                     reservation.created_at, reservation.verified_at
+              FROM media_upload_reservations AS reservation
+              WHERE reservation.session_id = %s
+                AND reservation.status = 'verified'
+                AND reservation.media_type IN ('video', 'screen')
+                AND NOT EXISTS (
+                  SELECT 1 FROM interview_media AS im
+                  WHERE im.session_id = reservation.session_id
+                    AND im.minio_path = reservation.minio_path
+                )
+            ) AS chunks
             -- `chunk_index` is a local counter and historical pause/resume
             -- sessions may restart it at zero. `verified_at` is the durable
             -- capture/upload order; fall back to the media row timestamp for
             -- legacy segments that have no reservation.
-            ORDER BY im.media_type, im.question_index ASC,
-                     COALESCE(reservation.verified_at, im.created_at) ASC,
-                     im.start_ms ASC
+            ORDER BY media_type, question_index ASC,
+                     COALESCE(verified_at, created_at) ASC,
+                     start_ms ASC
             """,
-            (session_id,),
+            (session_id, session_id),
         )
         out: dict[str, list[tuple[int, str, int]]] = {"video": [], "screen": []}
         for media_type, path, start_ms, qi, _created, _verified_at in cur.fetchall():

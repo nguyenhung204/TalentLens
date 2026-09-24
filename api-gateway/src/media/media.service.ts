@@ -60,7 +60,7 @@ export class MediaService {
 
   private async assertSessionAccess(userId: string, sessionId: string) {
     const result = await this.db.query(
-      `SELECT s.id, s.user_id, s.campaign_id
+      `SELECT s.id, s.user_id, s.campaign_id, s.status
        FROM interview_sessions s WHERE s.id = $1`,
       [sessionId],
     );
@@ -375,7 +375,7 @@ export class MediaService {
   }
 
   async listForSession(userId: string, sessionId: string) {
-    await this.assertSessionAccess(userId, sessionId);
+    const session = await this.assertSessionAccess(userId, sessionId);
     const media = await this.db.query(
       `SELECT * FROM interview_media WHERE session_id = $1 ORDER BY question_index, start_ms`,
       [sessionId],
@@ -405,9 +405,15 @@ export class MediaService {
     // Fallback: If technical_report is missing, generate one on-the-fly from technical_media_events
     let effectiveTechnicalReport = technicalReport.rows[0] ?? null;
     if (!effectiveTechnicalReport && technicalEvents.rows.length > 0) {
-      const tabSwitches = technicalEvents.rows.filter(e => e.event_type === 'tab_hidden').length;
-      const fullscreenExits = technicalEvents.rows.filter(e => e.event_type === 'fullscreen_exit').length;
-      const screenStops = technicalEvents.rows.filter(e => e.event_type === 'screen_share_stopped').length;
+      const tabSwitches = technicalEvents.rows.filter(
+        (e) => e.event_type === 'tab_hidden',
+      ).length;
+      const fullscreenExits = technicalEvents.rows.filter(
+        (e) => e.event_type === 'fullscreen_exit',
+      ).length;
+      const screenStops = technicalEvents.rows.filter(
+        (e) => e.event_type === 'screen_share_stopped',
+      ).length;
       effectiveTechnicalReport = {
         session_id: sessionId,
         tab_switch_count: tabSwitches,
@@ -416,11 +422,36 @@ export class MediaService {
         face_present_ratio: null,
         camera_coverage_ratio: null,
         observations: [
-          ...(tabSwitches > 0 ? [{ type: 'tab_switch', count: tabSwitches, source: 'browser_telemetry' }] : []),
-          ...(fullscreenExits > 0 ? [{ type: 'fullscreen_exit', count: fullscreenExits, source: 'browser_telemetry' }] : []),
-          ...(screenStops > 0 ? [{ type: 'screen_share_stop', count: screenStops, source: 'browser_telemetry' }] : []),
+          ...(tabSwitches > 0
+            ? [
+                {
+                  type: 'tab_switch',
+                  count: tabSwitches,
+                  source: 'browser_telemetry',
+                },
+              ]
+            : []),
+          ...(fullscreenExits > 0
+            ? [
+                {
+                  type: 'fullscreen_exit',
+                  count: fullscreenExits,
+                  source: 'browser_telemetry',
+                },
+              ]
+            : []),
+          ...(screenStops > 0
+            ? [
+                {
+                  type: 'screen_share_stop',
+                  count: screenStops,
+                  source: 'browser_telemetry',
+                },
+              ]
+            : []),
         ],
-        disclaimer: 'Technical observations derived from raw browser telemetry.',
+        disclaimer:
+          'Technical observations derived from raw browser telemetry.',
       };
     }
 
@@ -432,13 +463,17 @@ export class MediaService {
         session_id: sessionId,
         final_trust_score: isForfeited ? 0.0 : 0.75,
         integrity_tag: isForfeited ? 'RED' : 'YELLOW',
-        action_taken: isForfeited ? 'SESSION_FORFEITED' : 'FLAGGED_FOR_HR_REVIEW',
+        action_taken: isForfeited
+          ? 'SESSION_FORFEITED'
+          : 'FLAGGED_FOR_HR_REVIEW',
         vision_telemetry: {},
         voice_biometrics: {},
         behavioral_cadence: {},
         scorecard: {
           interrupt_count: interrupts.rows.length,
-          reasons: [...new Set(interrupts.rows.flatMap(i => i.reasons || []))],
+          reasons: [
+            ...new Set(interrupts.rows.flatMap((i) => i.reasons || [])),
+          ],
         },
       };
     }

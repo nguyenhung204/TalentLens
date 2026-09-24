@@ -1,4 +1,10 @@
-import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 import { REDIS_CLIENT } from '../common/redis';
@@ -58,7 +64,9 @@ export class WorkflowStartReconciliationService
     const acquired = await this.redis
       .set(LOCK_KEY, lockToken, 'PX', this.intervalMs - 1_000, 'NX')
       .catch((error) => {
-        this.logger.warn(`Cannot acquire reconciliation lock: ${String(error)}`);
+        this.logger.warn(
+          `Cannot acquire reconciliation lock: ${String(error)}`,
+        );
         return null;
       });
     if (acquired !== 'OK') return;

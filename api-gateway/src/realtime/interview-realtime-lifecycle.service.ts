@@ -155,11 +155,12 @@ export class InterviewRealtimeLifecycleService {
         ].includes(session.status)
       )
         return;
-      const conversationalContext = this.audioIngress.getStableConversationalContext(
-        sessionId,
-        turnId,
-        true,
-      );
+      const conversationalContext =
+        this.audioIngress.getStableConversationalContext(
+          sessionId,
+          turnId,
+          true,
+        );
       this.audioIngress.discardUnacceptedFinals(sessionId, turnId);
       const questionId = toMainListeningQuestionId(data.questionId);
       if (!questionId) throw new WsException('questionId required');
@@ -170,17 +171,12 @@ export class InterviewRealtimeLifecycleService {
         sessionId,
         questionId,
         turnId,
-        // A quality-rejected partial is deliberately not an answer. It gives
-        // RouteNextTurn enough provenance to react naturally, while scoring and
-        // durable answer persistence still receive an empty official answer.
         answerText: '',
         answerAudioPath: '',
         answerDurationMs: 0,
         conversationalContext: conversationalContext?.text ?? '',
         contextSource: conversationalContext?.source ?? '',
         contextConfidence: conversationalContext?.confidence ?? 0,
-        // A no-answer is also retried at-least-once by transport layers. Keep
-        // its identity stable so Temporal treats replay as a no-op.
         submissionId: `no-answer:${turnId}`,
       });
     } catch (error) {
@@ -331,7 +327,8 @@ export class InterviewRealtimeLifecycleService {
 
   complete(sessionId: string): void {
     this.suspended.delete(sessionId);
-    for (const key of this.noAnswerTurnIds) if (key.startsWith(`${sessionId}:`)) this.noAnswerTurnIds.delete(key);
+    for (const key of this.noAnswerTurnIds)
+      if (key.startsWith(`${sessionId}:`)) this.noAnswerTurnIds.delete(key);
     this.concluding.clear(sessionId);
     this.audioIngress.clearSession(sessionId);
     void this.pending.clear(sessionId);
@@ -421,7 +418,8 @@ export class InterviewRealtimeLifecycleService {
         sessionId: string,
         reason: 'handshake' | 'timeout' | 'system',
       ) => {
-        for (const key of this.noAnswerTurnIds) if (key.startsWith(`${sessionId}:`)) this.noAnswerTurnIds.delete(key);
+        for (const key of this.noAnswerTurnIds)
+          if (key.startsWith(`${sessionId}:`)) this.noAnswerTurnIds.delete(key);
         this.audioIngress.clearSession(sessionId);
         this.events.terminated(userId, { sessionId, reason });
       },

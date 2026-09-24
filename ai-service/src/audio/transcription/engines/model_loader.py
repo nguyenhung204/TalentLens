@@ -127,7 +127,7 @@ class WhisperModelLoader:
         self.model_path: Path | None = None
 
     def load(self) -> None:
-        """Load whisper.cpp weights, degrading safely when unavailable."""
+        """Load whisper.cpp weights; live STT never silently falls back to CPU."""
         try:
             import pywhispercpp  # noqa: F401  # type: ignore[import-untyped]
         except ImportError:
@@ -140,26 +140,31 @@ class WhisperModelLoader:
             from ..device import cuda_is_available
 
             if not cuda_is_available():
-                logger.warning(
-                    "CUDA requested but no GPU visible; falling back to CPU before load"
+                logger.error(
+                    "CUDA requested for live STT but no GPU is visible. "
+                    "Set WHISPER_MODEL_DEVICE=cpu in environment for CPU fallback."
                 )
-                self._downgrade_to_cpu()
+                raise RuntimeError(
+                    "CUDA is required for live STT but no GPU is visible. "
+                    "Set WHISPER_MODEL_DEVICE=cpu for CPU mode."
+                )
 
         try:
             self.model = self.instantiate(self.model_name)
             self.loaded = True
             logger.info(
-                "whisper.cpp model '%s' loaded (device=%s, path=%s)",
+                "whisper.cpp model '%s' loaded successfully (device=%s, path=%s)",
                 self.model_name,
                 self.device,
                 self.model_path,
             )
         except Exception as exc:
-            logger.warning(
+            logger.error(
                 "Failed to load whisper.cpp model '%s' on %s: %s",
                 self.model_name,
                 self.device,
                 exc,
+                exc_info=True,
             )
             if is_missing_model_error(exc):
                 logger.error(
@@ -172,22 +177,12 @@ class WhisperModelLoader:
             if not is_cuda_runtime_error(exc):
                 # Unknown error — not missing model, not CUDA — give up.
                 return
-            # CUDA runtime error (libcuda.so / GPU init) — retry with CPU.
-            try:
-                self._downgrade_to_cpu()
-                self.model = self.instantiate(self.model_name)
-                self.loaded = True
-                logger.info(
-                    "whisper.cpp model '%s' loaded on CPU fallback (path=%s)",
-                    self.model_name,
-                    self.model_path,
-                )
-            except Exception as cpu_exc:
-                logger.warning(
-                    "CPU fallback also failed for model '%s': %s",
-                    self.model_name,
-                    cpu_exc,
-                )
+            # GPU is mandatory for live STT; surface CUDA failures instead of
+            # masking them by silently switching to CPU.
+            raise RuntimeError(
+                f"CUDA Whisper initialization failed for {self.model_name}. "
+                f"Set WHISPER_MODEL_DEVICE=cpu for CPU fallback mode."
+            ) from exc
 
     def instantiate(self, model_name: str) -> WhisperCppBackend:
         """Construct WhisperCppBackend from a resolved GGML path."""

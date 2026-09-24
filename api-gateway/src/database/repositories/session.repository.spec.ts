@@ -3,7 +3,9 @@ import { DatabaseService } from '../database.service';
 
 describe('SessionRepository workflow-start transitions', () => {
   const query = jest.fn();
-  const repository = new SessionRepository({ query } as unknown as DatabaseService);
+  const repository = new SessionRepository({
+    query,
+  } as unknown as DatabaseService);
 
   beforeEach(() => {
     query.mockReset();

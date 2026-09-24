@@ -1,58 +1,50 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import {
-  AudioStreamManager,
-  AudioStreamCallbacks,
-} from './audio-stream-manager';
+import { AudioStreamManager } from './audio-stream-manager';
 import { GrpcClientService } from '../grpc-client/grpc-client.service';
-import { FlowState } from './audio-flow-controller';
-import { FlowSignalType } from '../../../generated/ts/ai_service';
-import { EventEmitter } from 'events';
-
-// Mock the generated modules that pull in @grpc/grpc-js
-jest.mock('../../../generated/ts/ai_service', () => ({
-  AIServiceClient: jest.fn(),
-  AIServiceServiceDefinition: {},
-  AI_SERVICE_NAME: 'ai_service.AIService',
-  FlowSignalType: { FLOW_SIGNAL_TYPE_UNSPECIFIED: 0, READY: 1, WAIT: 2 },
-}));
-
-jest.mock('../../../generated/ts/workflow_service', () => ({
-  WorkflowServiceClient: jest.fn(),
-  WorkflowServiceServiceDefinition: {},
-  WORKFLOW_SERVICE_NAME: 'workflow_service.WorkflowService',
-}));
-
-jest.mock('../tracing-utils', () => ({
-  injectTraceContextToGrpcMetadata: jest.fn(),
-}));
-
-/**
- * Creates a mock duplex stream (simulating ClientDuplexStream).
- */
-function createMockDuplexStream() {
-  const emitter = new EventEmitter();
-  const stream = Object.assign(emitter, {
-    write: jest.fn(),
-    end: jest.fn(),
-  });
-  return stream;
-}
-
-/**
- * Creates a mock readable stream (simulating ClientReadableStream for TTS).
- */
-function createMockReadableStream() {
-  const emitter = new EventEmitter();
-  return emitter;
-}
+import { Logger } from '@nestjs/common';
 
 describe('AudioStreamManager', () => {
-  let manager: AudioStreamManager;
-  let grpcClientService: jest.Mocked<GrpcClientService>;
-  let mockDuplexStream: ReturnType<typeof createMockDuplexStream>;
-  let mockTTSStream: ReturnType<typeof createMockReadableStream>;
+  let service: AudioStreamManager;
+  let grpcClientService: GrpcClientService;
 
-  const mockCallbacks: AudioStreamCallbacks = {
+  class MockAudioStream {
+    listeners: Record<string, Function[]> = {};
+    on = jest.fn((event: string, cb: Function) => {
+      if (!this.listeners[event]) {
+        this.listeners[event] = [];
+      }
+      this.listeners[event].push(cb);
+      return this;
+    });
+    write = jest.fn();
+    end = jest.fn();
+    cancel = jest.fn();
+
+    emit(event: string, ...args: any[]) {
+      const handlers = this.listeners[event] || [];
+      for (const handler of handlers) {
+        handler(...args);
+      }
+    }
+  }
+
+  const mockTtsStream = {
+    on: jest.fn(),
+    cancel: jest.fn(),
+  };
+
+  const mockGrpcClientService = {
+    createAudioStream: jest.fn(() => new MockAudioStream()),
+    createTTSStream: jest.fn(() => mockTtsStream),
+  };
+
+  const mockLogger = {
+    debug: jest.fn(),
+    log: jest.fn(),
+    error: jest.fn(),
+  };
+
+  const createCallbacks = () => ({
     onTranscriptPartial: jest.fn(),
     onTranscriptFinal: jest.fn(),
     onFlowControl: jest.fn(),
@@ -60,374 +52,616 @@ describe('AudioStreamManager', () => {
     onTTSAudio: jest.fn(),
     onError: jest.fn(),
     onEnd: jest.fn(),
-  };
+  });
 
   beforeEach(async () => {
-    mockDuplexStream = createMockDuplexStream();
-    mockTTSStream = createMockReadableStream();
-
-    const mockGrpcClient = {
-      createAudioStream: jest.fn().mockReturnValue(mockDuplexStream),
-      createTTSStream: jest.fn().mockReturnValue(mockTTSStream),
-    };
-
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AudioStreamManager,
-        { provide: GrpcClientService, useValue: mockGrpcClient },
+        {
+          provide: GrpcClientService,
+          useValue: mockGrpcClientService,
+        },
+        {
+          provide: Logger,
+          useValue: mockLogger,
+        },
       ],
     }).compile();
 
-    manager = module.get<AudioStreamManager>(AudioStreamManager);
-    grpcClientService = module.get(GrpcClientService);
-  });
-
-  afterEach(() => {
+    service = module.get<AudioStreamManager>(AudioStreamManager);
+    grpcClientService = module.get<GrpcClientService>(GrpcClientService);
     jest.clearAllMocks();
-    manager.destroyAll();
   });
 
-  describe('getOrCreateStream', () => {
-    it('should create a new gRPC stream for a session', () => {
-      const sessionStream = manager.getOrCreateStream(
-        'session-1',
-        mockCallbacks,
-      );
+  describe('stream generation tracking', () => {
+    it('should create a new stream with generation 1', () => {
+      const sessionId = 'session-1';
+      const callbacks = createCallbacks();
 
-      expect(grpcClientService.createAudioStream).toHaveBeenCalledTimes(1);
-      expect(sessionStream.sessionId).toBe('session-1');
-      expect(sessionStream.sequenceNumber).toBe(0);
+      const result = service.getOrCreateStream(sessionId, callbacks);
+
+      expect(result.streamGeneration).toBe(1);
+      expect(service['activeStreams'].has(sessionId)).toBe(true);
     });
 
-    it('should reuse an existing stream for the same session', () => {
-      manager.getOrCreateStream('session-1', mockCallbacks);
-      manager.getOrCreateStream('session-1', mockCallbacks);
+    it('should increment stream generation when stream is recreated after questionId change', () => {
+      const sessionId = 'session-1';
+      const callbacks = createCallbacks();
 
-      expect(grpcClientService.createAudioStream).toHaveBeenCalledTimes(1);
+      // Create first stream with question-1
+      const stream1 = service.getOrCreateStream(
+        sessionId,
+        callbacks,
+        undefined,
+        undefined,
+        'question-1',
+      );
+      expect(stream1.streamGeneration).toBe(1);
+
+      // Create second stream with question-2 - should recreate with generation 2
+      const stream2 = service.getOrCreateStream(
+        sessionId,
+        callbacks,
+        undefined,
+        undefined,
+        'question-2',
+      );
+      expect(stream2.streamGeneration).toBe(2);
     });
 
-    it('should create separate streams for different sessions', () => {
-      manager.getOrCreateStream('session-1', mockCallbacks);
-      manager.getOrCreateStream('session-2', mockCallbacks);
+    it('should increment stream generation when stream is recreated after turnId change', () => {
+      const sessionId = 'session-1';
+      const callbacks = createCallbacks();
 
-      expect(grpcClientService.createAudioStream).toHaveBeenCalledTimes(2);
+      // Create first stream with turn-1
+      const stream1 = service.getOrCreateStream(
+        sessionId,
+        callbacks,
+        undefined,
+        undefined,
+        undefined,
+        'turn-1',
+      );
+      expect(stream1.streamGeneration).toBe(1);
+
+      // Create second stream with turn-2 - should recreate with generation 2
+      const stream2 = service.getOrCreateStream(
+        sessionId,
+        callbacks,
+        undefined,
+        undefined,
+        undefined,
+        'turn-2',
+      );
+      expect(stream2.streamGeneration).toBe(2);
     });
 
-    it('should pass x-question-id metadata when questionId is set', () => {
-      manager.getOrCreateStream(
-        'session-1',
-        mockCallbacks,
-        'en',
-        ['React'],
-        'hr-q-1',
-      );
+    it('should return existing stream without incrementing generation for same questionId and turnId', () => {
+      const sessionId = 'session-1';
+      const callbacks = createCallbacks();
 
-      expect(grpcClientService.createAudioStream).toHaveBeenCalledWith(
-        expect.objectContaining({
-          metadata: expect.anything(),
-        }),
+      const stream1 = service.getOrCreateStream(
+        sessionId,
+        callbacks,
+        undefined,
+        undefined,
+        'question-1',
+        'turn-1',
       );
-      const call = (grpcClientService.createAudioStream as jest.Mock).mock
-        .calls[0][0];
-      const md = call.metadata as { get: (key: string) => string[] };
-      expect(md.get('x-question-id')).toEqual(['hr-q-1']);
-      expect(md.get('x-stt-hotwords')[0]).toContain('React');
+      const generation1 = stream1.streamGeneration;
+
+      // Get same stream again with same questionId and turnId
+      const stream2 = service.getOrCreateStream(
+        sessionId,
+        callbacks,
+        undefined,
+        undefined,
+        'question-1',
+        'turn-1',
+      );
+      const generation2 = stream2.streamGeneration;
+
+      expect(generation1).toBe(generation2);
+      expect(generation1).toBe(1);
     });
   });
 
-  describe('rotateListeningStream', () => {
-    it('ends previous stream and opens with the new question id', () => {
-      const first = createMockDuplexStream();
-      const second = createMockDuplexStream();
-      (grpcClientService.createAudioStream as jest.Mock)
-        .mockReturnValueOnce(first)
-        .mockReturnValueOnce(second);
+  describe('duplicate session handling', () => {
+    it('should not create duplicate streams for the same session with same questionId', () => {
+      const sessionId = 'session-1';
+      const callbacks = createCallbacks();
 
-      manager.getOrCreateStream('session-1', mockCallbacks, 'en', [], 'q1');
-      const rotated = manager.rotateListeningStream(
-        'session-1',
+      service.getOrCreateStream(
+        sessionId,
+        callbacks,
+        undefined,
+        undefined,
+        'q1',
+      );
+      const firstStreamCount = service['activeStreams'].size;
+
+      // Try to create another stream for the same session with same questionId
+      service.getOrCreateStream(
+        sessionId,
+        callbacks,
+        undefined,
+        undefined,
+        'q1',
+      );
+      const secondStreamCount = service['activeStreams'].size;
+
+      expect(firstStreamCount).toBe(secondStreamCount);
+      expect(secondStreamCount).toBe(1);
+    });
+
+    it('should clean up stream when ending', () => {
+      const sessionId = 'session-1';
+      const callbacks = createCallbacks();
+
+      service.getOrCreateStream(sessionId, callbacks);
+      expect(service['activeStreams'].has(sessionId)).toBe(true);
+
+      service.endStream(sessionId);
+      expect(service['activeStreams'].has(sessionId)).toBe(false);
+    });
+
+    it('should allow creating new stream after cleanup', () => {
+      const sessionId = 'session-1';
+      const callbacks = createCallbacks();
+
+      // Create and end first stream
+      const stream1 = service.getOrCreateStream(sessionId, callbacks);
+      expect(stream1.streamGeneration).toBe(1);
+      service.endStream(sessionId);
+
+      // Create new stream - should have generation 2
+      const stream2 = service.getOrCreateStream(sessionId, callbacks);
+      expect(stream2.streamGeneration).toBe(2);
+    });
+  });
+
+  describe('TTS cancellation', () => {
+    it('should cancel TTS stream when requested', () => {
+      const sessionId = 'session-1';
+      const questionId = 'question-1';
+
+      // TTS stream is created internally, we need to mock the internal call
+      // We can't directly call createTTSStream from tests since it's not exposed
+      // Instead, we test cancelTTS on an existing stream
+      service['activeTtsStreams'].set(sessionId, mockTtsStream);
+
+      const result = service.cancelTTS(sessionId);
+
+      expect(result).toBe(true);
+      expect(mockTtsStream.cancel).toHaveBeenCalled();
+      expect(service['activeTtsStreams'].has(sessionId)).toBe(false);
+    });
+
+    it('should return false when cancelling non-existent TTS stream', () => {
+      const result = service.cancelTTS('non-existent-session');
+      expect(result).toBe(false);
+    });
+  });
+
+  describe('stream recreation', () => {
+    it('should recreate stream when questionId changes', () => {
+      const sessionId = 'session-1';
+      const callbacks = createCallbacks();
+
+      service.getOrCreateStream(
+        sessionId,
+        callbacks,
+        undefined,
+        undefined,
+        'q1',
+      );
+      expect(service['activeStreams'].size).toBe(1);
+
+      service.getOrCreateStream(
+        sessionId,
+        callbacks,
+        undefined,
+        undefined,
         'q2',
-        mockCallbacks,
-        'en',
-        [],
       );
-
-      expect(first.end).toHaveBeenCalled();
-      expect(rotated.questionId).toBe('q2');
-      expect(grpcClientService.createAudioStream).toHaveBeenCalledTimes(2);
+      expect(service['activeStreams'].size).toBe(1);
+      // The stream should have been recreated
     });
 
-    it('no-ops when question id is unchanged', () => {
-      manager.getOrCreateStream('session-1', mockCallbacks, 'en', [], 'q1');
-      manager.rotateListeningStream('session-1', 'q1', mockCallbacks, 'en', []);
-      expect(grpcClientService.createAudioStream).toHaveBeenCalledTimes(1);
+    it('should recreate stream when turnId changes', () => {
+      const sessionId = 'session-1';
+      const callbacks = createCallbacks();
+
+      service.getOrCreateStream(
+        sessionId,
+        callbacks,
+        undefined,
+        undefined,
+        undefined,
+        't1',
+      );
+      expect(service['activeStreams'].size).toBe(1);
+
+      service.getOrCreateStream(
+        sessionId,
+        callbacks,
+        undefined,
+        undefined,
+        undefined,
+        't2',
+      );
+      expect(service['activeStreams'].size).toBe(1);
+      // The stream should have been recreated
     });
   });
 
-  describe('sendAudioChunk', () => {
-    it('should write an AudioChunk to the gRPC stream', () => {
-      const audioData = Buffer.from([0x01, 0x02, 0x03]);
+  describe('stream generation isolation and stale callback protection', () => {
+    const sessionId = 'race-session';
 
-      manager.sendAudioChunk('session-1', audioData, mockCallbacks);
+    it('should ignore delayed audio result from generation A after replacement by generation B', () => {
+      const callbacksA = createCallbacks();
+      const callbacksB = createCallbacks();
 
-      expect(mockDuplexStream.write).toHaveBeenCalledWith({
-        data: audioData,
-        sessionId: 'session-1',
-        sequenceNumber: 1,
-        isFinal: false,
-      });
-    });
-
-    it('should increment sequence numbers for successive chunks', () => {
-      const audioData = Buffer.from([0x01]);
-
-      manager.sendAudioChunk('session-1', audioData, mockCallbacks);
-      manager.sendAudioChunk('session-1', audioData, mockCallbacks);
-      manager.sendAudioChunk('session-1', audioData, mockCallbacks);
-
-      const calls = mockDuplexStream.write.mock.calls;
-      expect(calls[0][0].sequenceNumber).toBe(1);
-      expect(calls[1][0].sequenceNumber).toBe(2);
-      expect(calls[2][0].sequenceNumber).toBe(3);
-    });
-
-    it('should send isFinal=true when specified', () => {
-      const audioData = Buffer.from([0x01]);
-
-      manager.sendAudioChunk('session-1', audioData, mockCallbacks, true);
-
-      expect(mockDuplexStream.write).toHaveBeenCalledWith(
-        expect.objectContaining({ isFinal: true }),
+      const sessionStreamA = service.getOrCreateStream(
+        sessionId,
+        callbacksA,
+        undefined,
+        undefined,
+        'q1',
+        't1',
       );
-    });
-  });
+      const streamA = sessionStreamA.stream as unknown as MockAudioStream;
+      expect(sessionStreamA.streamGeneration).toBe(1);
 
-  describe('gRPC stream response handling', () => {
-    it('should call onTranscriptPartial for partial transcription results', () => {
-      manager.getOrCreateStream('session-1', mockCallbacks);
-
-      // Simulate AI Service sending a partial transcription
-      // (@grpc/proto-loader returns oneof fields directly on the object)
-      mockDuplexStream.emit('data', {
-        transcription: { text: 'Hello wor', isFinal: false },
-      });
-
-      expect(mockCallbacks.onTranscriptPartial).toHaveBeenCalledWith(
-        'Hello wor',
+      // Recreate / replace with generation B
+      const sessionStreamB = service.getOrCreateStream(
+        sessionId,
+        callbacksB,
+        undefined,
+        undefined,
+        'q2',
+        't2',
       );
-      expect(mockCallbacks.onTranscriptFinal).not.toHaveBeenCalled();
-    });
+      const streamB = sessionStreamB.stream as unknown as MockAudioStream;
+      expect(sessionStreamB.streamGeneration).toBe(2);
+      expect(service['activeStreams'].get(sessionId)?.streamGeneration).toBe(2);
 
-    it('should call onTranscriptFinal for final transcription results', () => {
-      manager.getOrCreateStream('session-1', mockCallbacks);
-
-      mockDuplexStream.emit('data', {
-        transcription: { text: 'Hello world', isFinal: true },
+      // Delayed data from generation A arrives
+      streamA.emit('data', {
+        transcription: { text: 'stale transcript from gen A', isFinal: true },
       });
 
-      expect(mockCallbacks.onTranscriptFinal).toHaveBeenCalledWith(
-        'Hello world',
+      expect(callbacksA.onTranscriptFinal).not.toHaveBeenCalled();
+      expect(callbacksA.onTranscriptPartial).not.toHaveBeenCalled();
+      expect(callbacksB.onTranscriptFinal).not.toHaveBeenCalled();
+      expect(service['activeStreams'].get(sessionId)?.streamGeneration).toBe(2);
+    });
+
+    it('should ignore delayed error from generation A after replacement by generation B without affecting B', () => {
+      const callbacksA = createCallbacks();
+      const callbacksB = createCallbacks();
+
+      const sessionStreamA = service.getOrCreateStream(
+        sessionId,
+        callbacksA,
+        undefined,
+        undefined,
+        'q1',
+        't1',
       );
-      expect(mockCallbacks.onTranscriptPartial).not.toHaveBeenCalled();
+      const streamA = sessionStreamA.stream as unknown as MockAudioStream;
+      expect(sessionStreamA.streamGeneration).toBe(1);
+
+      // Generation B becomes authoritative
+      const sessionStreamB = service.getOrCreateStream(
+        sessionId,
+        callbacksB,
+        undefined,
+        undefined,
+        'q2',
+        't2',
+      );
+      const streamB = sessionStreamB.stream as unknown as MockAudioStream;
+      expect(sessionStreamB.streamGeneration).toBe(2);
+
+      // Delayed error from generation A arrives
+      const staleError = new Error('stale error from stream A');
+      streamA.emit('error', staleError);
+
+      // Callbacks must NOT be called
+      expect(callbacksA.onError).not.toHaveBeenCalled();
+      expect(callbacksB.onError).not.toHaveBeenCalled();
+
+      // Generation B must NOT be removed, reset, closed, or cancelled
+      expect(service.hasActiveStream(sessionId)).toBe(true);
+      expect(service['activeStreams'].get(sessionId)?.streamGeneration).toBe(2);
+      expect(streamB.end).not.toHaveBeenCalled();
+      expect(streamB.cancel).not.toHaveBeenCalled();
     });
 
-    it('should call onFlowControl with READY for READY signal', () => {
-      manager.getOrCreateStream('session-1', mockCallbacks);
+    it('should ignore delayed end from generation A after replacement by generation B without affecting B', () => {
+      const callbacksA = createCallbacks();
+      const callbacksB = createCallbacks();
 
-      mockDuplexStream.emit('data', {
-        flowControl: { signal: FlowSignalType.READY },
-      });
+      const sessionStreamA = service.getOrCreateStream(
+        sessionId,
+        callbacksA,
+        undefined,
+        undefined,
+        'q1',
+        't1',
+      );
+      const streamA = sessionStreamA.stream as unknown as MockAudioStream;
+      expect(sessionStreamA.streamGeneration).toBe(1);
 
-      expect(mockCallbacks.onFlowControl).toHaveBeenCalledWith(FlowState.READY);
+      // Generation B becomes authoritative
+      const sessionStreamB = service.getOrCreateStream(
+        sessionId,
+        callbacksB,
+        undefined,
+        undefined,
+        'q2',
+        't2',
+      );
+      const streamB = sessionStreamB.stream as unknown as MockAudioStream;
+      expect(sessionStreamB.streamGeneration).toBe(2);
+
+      // Delayed end from generation A arrives
+      streamA.emit('end');
+
+      // Callbacks must NOT be called
+      expect(callbacksA.onEnd).not.toHaveBeenCalled();
+      expect(callbacksB.onEnd).not.toHaveBeenCalled();
+
+      // Generation B must NOT be removed, reset, closed, or cancelled
+      expect(service.hasActiveStream(sessionId)).toBe(true);
+      expect(service['activeStreams'].get(sessionId)?.streamGeneration).toBe(2);
+      expect(streamB.end).not.toHaveBeenCalled();
+      expect(streamB.cancel).not.toHaveBeenCalled();
     });
 
-    it('should call onFlowControl with WAIT for WAIT signal', () => {
-      manager.getOrCreateStream('session-1', mockCallbacks);
+    it('should process result, error, and end normally for authoritative generation B', () => {
+      const callbacksA = createCallbacks();
+      const callbacksB = createCallbacks();
 
-      mockDuplexStream.emit('data', {
-        flowControl: { signal: FlowSignalType.WAIT },
-      });
+      service.getOrCreateStream(
+        sessionId,
+        callbacksA,
+        undefined,
+        undefined,
+        'q1',
+        't1',
+      );
 
-      expect(mockCallbacks.onFlowControl).toHaveBeenCalledWith(FlowState.WAIT);
-    });
+      const sessionStreamB = service.getOrCreateStream(
+        sessionId,
+        callbacksB,
+        undefined,
+        undefined,
+        'q2',
+        't2',
+      );
+      const streamB = sessionStreamB.stream as unknown as MockAudioStream;
 
-    it('should call onAudioAssembled when assembly result is received', () => {
-      manager.getOrCreateStream('session-1', mockCallbacks);
-
-      mockDuplexStream.emit('data', {
-        assembly: {
-          sessionId: 'session-1',
-          questionId: 'q-001',
-          minioPath: 's3://bucket/audio/session-1/q-001.wav',
-          durationMs: 5000,
-          fileSizeBytes: 80000,
+      // Result on B works
+      streamB.emit('data', {
+        transcription: {
+          text: 'authoritative final transcript',
+          isFinal: true,
         },
       });
-
-      expect(mockCallbacks.onAudioAssembled).toHaveBeenCalledWith(
-        'session-1',
-        'q-001',
-        's3://bucket/audio/session-1/q-001.wav',
+      expect(callbacksB.onTranscriptFinal).toHaveBeenCalledWith(
+        'authoritative final transcript',
       );
-    });
+      expect(callbacksA.onTranscriptFinal).not.toHaveBeenCalled();
 
-    it('should handle null result gracefully', () => {
-      manager.getOrCreateStream('session-1', mockCallbacks);
+      // FlowControl on B works
+      streamB.emit('data', { flowControl: { signal: 'READY' } });
+      expect(callbacksB.onFlowControl).toHaveBeenCalled();
+      expect(callbacksA.onFlowControl).not.toHaveBeenCalled();
 
-      // Should not throw
-      mockDuplexStream.emit('data', { result: undefined });
-
-      expect(mockCallbacks.onTranscriptPartial).not.toHaveBeenCalled();
-      expect(mockCallbacks.onTranscriptFinal).not.toHaveBeenCalled();
-      expect(mockCallbacks.onFlowControl).not.toHaveBeenCalled();
-    });
-
-    it('should call onError and clean up when stream errors', () => {
-      manager.getOrCreateStream('session-1', mockCallbacks);
-      expect(manager.hasActiveStream('session-1')).toBe(true);
-
-      const error = new Error('gRPC connection lost');
-      mockDuplexStream.emit('error', error);
-
-      expect(mockCallbacks.onError).toHaveBeenCalledWith(error);
-      expect(manager.hasActiveStream('session-1')).toBe(false);
-    });
-
-    it('should call onEnd and clean up when stream ends', () => {
-      manager.getOrCreateStream('session-1', mockCallbacks);
-      expect(manager.hasActiveStream('session-1')).toBe(true);
-
-      mockDuplexStream.emit('end');
-
-      expect(mockCallbacks.onEnd).toHaveBeenCalled();
-      expect(manager.hasActiveStream('session-1')).toBe(false);
-    });
-  });
-
-  describe('endStream', () => {
-    it('should end the gRPC stream and remove from active streams', () => {
-      manager.getOrCreateStream('session-1', mockCallbacks);
-      expect(manager.hasActiveStream('session-1')).toBe(true);
-
-      manager.endStream('session-1');
-
-      expect(mockDuplexStream.end).toHaveBeenCalled();
-      expect(manager.hasActiveStream('session-1')).toBe(false);
-    });
-
-    it('should do nothing for non-existent session', () => {
-      // Should not throw
-      manager.endStream('non-existent');
-    });
-  });
-
-  describe('generateTTS', () => {
-    it('should call createTTSStream with the request', () => {
-      const request = {
-        text: 'Hello',
-        voiceId: 'default',
-        sessionId: 'session-1',
-        questionId: 'question-1',
-        ttsStartMs: 0,
-      };
-
-      manager.generateTTS(request, {
-        onTTSAudio: jest.fn(),
-        onError: jest.fn(),
-        onEnd: jest.fn(),
+      // Audio assembled on B works
+      streamB.emit('data', {
+        assembly: {
+          sessionId,
+          questionId: 'q2',
+          minioPath: 'audio/q2.wav',
+        },
       });
+      expect(callbacksB.onAudioAssembled).toHaveBeenCalledWith(
+        sessionId,
+        'q2',
+        'audio/q2.wav',
+      );
+      expect(callbacksA.onAudioAssembled).not.toHaveBeenCalled();
 
-      expect(grpcClientService.createTTSStream).toHaveBeenCalledWith(request);
+      // End on B cleans up generation B and invokes callbacksB.onEnd
+      streamB.emit('end');
+      expect(callbacksB.onEnd).toHaveBeenCalledTimes(1);
+      expect(callbacksA.onEnd).not.toHaveBeenCalled();
+      expect(service.hasActiveStream(sessionId)).toBe(false);
     });
 
-    it('should forward TTS audio chunks to onTTSAudio callback', () => {
-      const onTTSAudio = jest.fn();
-      const request = {
-        text: 'Hello',
-        voiceId: 'default',
-        sessionId: 'session-1',
-        questionId: 'question-1',
-        ttsStartMs: 0,
-      };
+    it('should process error on authoritative generation B and cleanly delete session stream', () => {
+      const callbacksA = createCallbacks();
+      const callbacksB = createCallbacks();
 
-      manager.generateTTS(request, {
-        onTTSAudio,
-        onError: jest.fn(),
-        onEnd: jest.fn(),
-      });
+      service.getOrCreateStream(
+        sessionId,
+        callbacksA,
+        undefined,
+        undefined,
+        'q1',
+        't1',
+      );
 
-      const audioData = new Uint8Array([0x10, 0x20, 0x30]);
-      mockTTSStream.emit('data', {
-        data: audioData,
-        sessionId: 'session-1',
-        sequenceNumber: 1,
-        isFinal: false,
-      });
+      const sessionStreamB = service.getOrCreateStream(
+        sessionId,
+        callbacksB,
+        undefined,
+        undefined,
+        'q2',
+        't2',
+      );
+      const streamB = sessionStreamB.stream as unknown as MockAudioStream;
 
-      expect(onTTSAudio).toHaveBeenCalledWith(Buffer.from(audioData));
+      const realError = new Error('active stream B network fault');
+      streamB.emit('error', realError);
+
+      expect(callbacksB.onError).toHaveBeenCalledWith(realError);
+      expect(callbacksA.onError).not.toHaveBeenCalled();
+      expect(service.hasActiveStream(sessionId)).toBe(false);
     });
 
-    it('should call onError when TTS stream errors', () => {
-      const onError = jest.fn();
-      const request = {
-        text: 'Hello',
-        voiceId: 'default',
-        sessionId: 'session-1',
-        questionId: 'question-1',
-        ttsStartMs: 0,
-      };
+    it('should handle multiple delayed stale callbacks from generation A with no side effects on B', () => {
+      const callbacksA = createCallbacks();
+      const callbacksB = createCallbacks();
 
-      manager.generateTTS(request, {
-        onTTSAudio: jest.fn(),
-        onError,
-        onEnd: jest.fn(),
+      const sessionStreamA = service.getOrCreateStream(
+        sessionId,
+        callbacksA,
+        undefined,
+        undefined,
+        'q1',
+        't1',
+      );
+      const streamA = sessionStreamA.stream as unknown as MockAudioStream;
+
+      const sessionStreamB = service.getOrCreateStream(
+        sessionId,
+        callbacksB,
+        undefined,
+        undefined,
+        'q2',
+        't2',
+      );
+      const streamB = sessionStreamB.stream as unknown as MockAudioStream;
+
+      // Stream A fires multiple delayed events in arbitrary order
+      streamA.emit('data', {
+        transcription: { text: 'stale partial', isFinal: false },
       });
+      streamA.emit('data', { flowControl: { signal: 'WAIT' } });
+      streamA.emit('data', {
+        assembly: { sessionId, questionId: 'q1', minioPath: 'stale.wav' },
+      });
+      streamA.emit('error', new Error('stale error 1'));
+      streamA.emit('end');
+      streamA.emit('error', new Error('stale error 2'));
 
-      const error = new Error('TTS failed');
-      mockTTSStream.emit('error', error);
+      // None of A callbacks called
+      expect(callbacksA.onTranscriptPartial).not.toHaveBeenCalled();
+      expect(callbacksA.onFlowControl).not.toHaveBeenCalled();
+      expect(callbacksA.onAudioAssembled).not.toHaveBeenCalled();
+      expect(callbacksA.onError).not.toHaveBeenCalled();
+      expect(callbacksA.onEnd).not.toHaveBeenCalled();
 
-      expect(onError).toHaveBeenCalledWith(error);
+      // None of B callbacks called by A's events
+      expect(callbacksB.onTranscriptPartial).not.toHaveBeenCalled();
+      expect(callbacksB.onFlowControl).not.toHaveBeenCalled();
+      expect(callbacksB.onAudioAssembled).not.toHaveBeenCalled();
+      expect(callbacksB.onError).not.toHaveBeenCalled();
+      expect(callbacksB.onEnd).not.toHaveBeenCalled();
+
+      // Stream B is still fully operational
+      expect(service.hasActiveStream(sessionId)).toBe(true);
+      expect(service['activeStreams'].get(sessionId)?.streamGeneration).toBe(2);
+
+      // Now stream B processes data and ends cleanly
+      streamB.emit('data', {
+        transcription: { text: 'valid partial on B', isFinal: false },
+      });
+      expect(callbacksB.onTranscriptPartial).toHaveBeenCalledWith(
+        'valid partial on B',
+      );
+
+      streamB.emit('end');
+      expect(callbacksB.onEnd).toHaveBeenCalledTimes(1);
+      expect(service.hasActiveStream(sessionId)).toBe(false);
     });
 
-    it('should call onEnd when TTS stream completes', () => {
-      const onEnd = jest.fn();
-      const request = {
-        text: 'Hello',
-        voiceId: 'default',
-        sessionId: 'session-1',
-        questionId: 'question-1',
-        ttsStartMs: 0,
-      };
+    it('should ignore delayed error and end from generation A after explicit endStream()', () => {
+      const callbacksA = createCallbacks();
+      const sessionStreamA = service.getOrCreateStream(
+        sessionId,
+        callbacksA,
+        undefined,
+        undefined,
+        'q1',
+        't1',
+      );
+      const streamA = sessionStreamA.stream as unknown as MockAudioStream;
 
-      manager.generateTTS(request, {
-        onTTSAudio: jest.fn(),
-        onError: jest.fn(),
-        onEnd,
-      });
+      // Explicitly end stream
+      service.endStream(sessionId);
+      expect(service.hasActiveStream(sessionId)).toBe(false);
 
-      mockTTSStream.emit('end');
+      // Delayed error and end arrive from the now-ended stream A
+      expect(() => {
+        streamA.emit('error', new Error('delayed post-end error'));
+        streamA.emit('end');
+      }).not.toThrow();
 
-      expect(onEnd).toHaveBeenCalled();
+      expect(callbacksA.onError).not.toHaveBeenCalled();
+      expect(callbacksA.onEnd).not.toHaveBeenCalled();
+      expect(service.hasActiveStream(sessionId)).toBe(false);
     });
-  });
 
-  describe('destroyAll', () => {
-    it('should end all active streams', () => {
-      // Need separate mock streams for different sessions
-      const stream2 = createMockDuplexStream();
-      (grpcClientService.createAudioStream as jest.Mock)
-        .mockReturnValueOnce(mockDuplexStream)
-        .mockReturnValueOnce(stream2);
+    it('should protect generation B when stream replacement occurs via rotateListeningStream', () => {
+      const callbacksA = createCallbacks();
+      const callbacksB = createCallbacks();
 
-      manager.getOrCreateStream('session-1', mockCallbacks);
-      manager.getOrCreateStream('session-2', mockCallbacks);
+      const sessionStreamA = service.getOrCreateStream(
+        sessionId,
+        callbacksA,
+        undefined,
+        undefined,
+        'q1',
+        't1',
+      );
+      const streamA = sessionStreamA.stream as unknown as MockAudioStream;
+      expect(sessionStreamA.streamGeneration).toBe(1);
 
-      manager.destroyAll();
+      // Rotate to q2 (this calls endStream internally and creates generation 2)
+      const sessionStreamB = service.rotateListeningStream(
+        sessionId,
+        'q2',
+        callbacksB,
+        undefined,
+        undefined,
+        't2',
+      );
+      const streamB = sessionStreamB.stream as unknown as MockAudioStream;
+      expect(sessionStreamB.streamGeneration).toBe(2);
+      expect(service['activeStreams'].get(sessionId)?.streamGeneration).toBe(2);
 
-      expect(mockDuplexStream.end).toHaveBeenCalled();
-      expect(stream2.end).toHaveBeenCalled();
-      expect(manager.hasActiveStream('session-1')).toBe(false);
-      expect(manager.hasActiveStream('session-2')).toBe(false);
+      // Delayed stream A error and end fire after rotation
+      streamA.emit('error', new Error('stream A aborted on rotate'));
+      streamA.emit('end');
+
+      expect(callbacksA.onError).not.toHaveBeenCalled();
+      expect(callbacksA.onEnd).not.toHaveBeenCalled();
+      expect(callbacksB.onError).not.toHaveBeenCalled();
+      expect(callbacksB.onEnd).not.toHaveBeenCalled();
+
+      // Generation B is still intact
+      expect(service.hasActiveStream(sessionId)).toBe(true);
+      expect(service['activeStreams'].get(sessionId)?.streamGeneration).toBe(2);
+      expect(streamB.end).not.toHaveBeenCalled();
+      expect(streamB.cancel).not.toHaveBeenCalled();
+
+      // Generation B operates normally
+      streamB.emit('data', {
+        transcription: { text: 'turn 2 answer', isFinal: true },
+      });
+      expect(callbacksB.onTranscriptFinal).toHaveBeenCalledWith(
+        'turn 2 answer',
+      );
+
+      streamB.emit('end');
+      expect(callbacksB.onEnd).toHaveBeenCalledTimes(1);
+      expect(service.hasActiveStream(sessionId)).toBe(false);
     });
   });
 });

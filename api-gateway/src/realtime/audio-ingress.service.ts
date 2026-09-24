@@ -1,6 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { AudioFlowController, FlowState } from './audio-flow-controller';
-import { AudioStreamCallbacks, AudioStreamManager } from './audio-stream-manager';
+import {
+  AudioStreamCallbacks,
+  AudioStreamManager,
+} from './audio-stream-manager';
 import {
   clearAssembledEmitsForSession,
   shouldEmitAudioAssembled,
@@ -22,7 +25,8 @@ const configuredDisconnectGraceMs = Number(
   process.env.REALTIME_DISCONNECT_GRACE_MS,
 );
 const DISCONNECT_GRACE_MS =
-  Number.isFinite(configuredDisconnectGraceMs) && configuredDisconnectGraceMs >= 1_000
+  Number.isFinite(configuredDisconnectGraceMs) &&
+  configuredDisconnectGraceMs >= 1_000
     ? Math.floor(configuredDisconnectGraceMs)
     : 15_000;
 
@@ -61,8 +65,12 @@ export class AudioIngressService {
     sttHotwords?: string[],
   ): void {
     this.cancelDisconnectCleanup(sessionId);
-    this.getOrCreateController(sessionId, userId, languagePreference, sttHotwords)
-      .handleChunk(chunk);
+    this.getOrCreateController(
+      sessionId,
+      userId,
+      languagePreference,
+      sttHotwords,
+    ).handleChunk(chunk);
   }
 
   rotateListening(
@@ -104,7 +112,12 @@ export class AudioIngressService {
         sttHotwords,
       );
     }
-    this.getOrCreateController(sessionId, userId, languagePreference, sttHotwords);
+    this.getOrCreateController(
+      sessionId,
+      userId,
+      languagePreference,
+      sttHotwords,
+    );
   }
 
   handleFlowControl(sessionId: string, signal: FlowState): void {
@@ -112,7 +125,11 @@ export class AudioIngressService {
     if (!controller) return;
     controller.handleFlowSignal(signal);
     const userId = this.userBySession.get(sessionId);
-    if (userId) this.events.streamStatus(userId, signal === FlowState.WAIT ? 'buffering' : 'connected');
+    if (userId)
+      this.events.streamStatus(
+        userId,
+        signal === FlowState.WAIT ? 'buffering' : 'connected',
+      );
   }
 
   pauseInactivity(sessionId: string): void {
@@ -140,7 +157,10 @@ export class AudioIngressService {
   }
 
   /** A rejected final remains unverified; never flush it after no_answer. */
-  discardUnacceptedFinals(sessionId: string, turnId = this.listeningTurnBySession.get(sessionId) ?? ''): void {
+  discardUnacceptedFinals(
+    sessionId: string,
+    turnId = this.listeningTurnBySession.get(sessionId) ?? '',
+  ): void {
     this.finalCoalesceBySession.delete(this.turnKey(sessionId, turnId));
   }
 
@@ -203,7 +223,16 @@ export class AudioIngressService {
       onForward: (chunk) => {
         const activeTurnId = this.listeningTurnBySession.get(sessionId) ?? '';
         const activeUserId = this.userBySession.get(sessionId) ?? userId;
-        const args: [string, Buffer, AudioStreamCallbacks, boolean, string | undefined, string[] | undefined, string | undefined, string?] = [
+        const args: [
+          string,
+          Buffer,
+          AudioStreamCallbacks,
+          boolean,
+          string | undefined,
+          string[] | undefined,
+          string | undefined,
+          string?,
+        ] = [
           sessionId,
           chunk,
           this.createCallbacks(sessionId, activeUserId, activeTurnId),
@@ -218,7 +247,8 @@ export class AudioIngressService {
       onDataLoss: (dropped) => this.events.dataLoss(userId, dropped),
       // Audio silence is not proof the Socket.IO connection is dead. Keep the
       // stream usable and ask the room UI to verify microphone capture.
-      onInactivityDisconnect: () => this.events.streamStatus(userId, 'checking_microphone'),
+      onInactivityDisconnect: () =>
+        this.events.streamStatus(userId, 'checking_microphone'),
       onActivityResume: () => this.events.streamStatus(userId, 'connected'),
     });
     controller.startInactivityDetection();
@@ -226,10 +256,15 @@ export class AudioIngressService {
     return controller;
   }
 
-  private createCallbacks(sessionId: string, userId: string, turnId: string): AudioStreamCallbacks {
+  private createCallbacks(
+    sessionId: string,
+    userId: string,
+    turnId: string,
+  ): AudioStreamCallbacks {
     return {
       onTranscriptPartial: (text) => {
-        if (turnId && this.listeningTurnBySession.get(sessionId) !== turnId) return;
+        if (turnId && this.listeningTurnBySession.get(sessionId) !== turnId)
+          return;
         const key = this.turnKey(sessionId, turnId);
         const partialCount = (this.partialCountBySession.get(key) ?? 0) + 1;
         this.partialCountBySession.set(key, partialCount);
@@ -250,7 +285,8 @@ export class AudioIngressService {
         );
       },
       onTranscriptFinal: (text) => {
-        if (turnId && this.listeningTurnBySession.get(sessionId) !== turnId) return;
+        if (turnId && this.listeningTurnBySession.get(sessionId) !== turnId)
+          return;
         const key = this.turnKey(sessionId, turnId);
         const evaluated = evaluateTranscriptFinal(
           key,
@@ -274,12 +310,22 @@ export class AudioIngressService {
       onFlowControl: (signal) => this.handleFlowControl(sessionId, signal),
       onAudioAssembled: (assembledSessionId, questionId, minioPath) => {
         const effectiveSessionId = assembledSessionId || sessionId;
-        if (!shouldEmitAudioAssembled(this.assembledEmits, effectiveSessionId, questionId, minioPath)) return;
+        if (
+          !shouldEmitAudioAssembled(
+            this.assembledEmits,
+            effectiveSessionId,
+            questionId,
+            minioPath,
+          )
+        )
+          return;
         this.events.audioAssembled(userId, effectiveSessionId, minioPath);
       },
       onTTSAudio: (audio) => this.events.audioResponse(userId, audio),
       onError: (error) => {
-        this.logger.error(`gRPC stream error for session ${sessionId}: ${error.message}`);
+        this.logger.error(
+          `gRPC stream error for session ${sessionId}: ${error.message}`,
+        );
         this.events.streamStatus(userId, 'disconnected');
       },
       onEnd: () => undefined,
@@ -292,8 +338,11 @@ export class AudioIngressService {
 
   private clearTurnBoundState(sessionId: string): void {
     const prefix = `${sessionId}:`;
-    for (const key of this.finalCoalesceBySession.keys()) if (key.startsWith(prefix)) this.finalCoalesceBySession.delete(key);
-    for (const key of this.provisionalEvidenceBySession.keys()) if (key.startsWith(prefix)) this.provisionalEvidenceBySession.delete(key);
-    for (const key of this.partialCountBySession.keys()) if (key.startsWith(prefix)) this.partialCountBySession.delete(key);
+    for (const key of this.finalCoalesceBySession.keys())
+      if (key.startsWith(prefix)) this.finalCoalesceBySession.delete(key);
+    for (const key of this.provisionalEvidenceBySession.keys())
+      if (key.startsWith(prefix)) this.provisionalEvidenceBySession.delete(key);
+    for (const key of this.partialCountBySession.keys())
+      if (key.startsWith(prefix)) this.partialCountBySession.delete(key);
   }
 }

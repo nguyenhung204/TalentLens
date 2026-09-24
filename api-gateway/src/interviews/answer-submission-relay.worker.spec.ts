@@ -21,11 +21,21 @@ describe('AnswerSubmissionRelayWorker', () => {
       markSignaled: jest.fn().mockResolvedValue(true),
       markRetryWait: jest.fn().mockResolvedValue(true),
     };
-    const grpc = { callSubmitAnswer: jest.fn().mockResolvedValue({ acknowledged: true }) };
+    const grpc = {
+      callSubmitAnswer: jest.fn().mockResolvedValue({ acknowledged: true }),
+    };
     const config = { get: jest.fn().mockReturnValue(undefined) };
     return {
-      worker: new AnswerSubmissionRelayWorker(db as any, submissions as any, grpc as any, config as any),
-      client, db, submissions, grpc,
+      worker: new AnswerSubmissionRelayWorker(
+        db as any,
+        submissions as any,
+        grpc as any,
+        config as any,
+      ),
+      client,
+      db,
+      submissions,
+      grpc,
     };
   }
 
@@ -33,9 +43,13 @@ describe('AnswerSubmissionRelayWorker', () => {
     const { worker, client, submissions, grpc } = setup();
     await worker.poll();
 
-    expect(grpc.callSubmitAnswer).toHaveBeenCalledWith(expect.objectContaining({
-      sessionId: 'session-1', submissionId: 'submission-1', questionId: 'question-1',
-    }));
+    expect(grpc.callSubmitAnswer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: 'session-1',
+        submissionId: 'submission-1',
+        questionId: 'question-1',
+      }),
+    );
     expect(submissions.claimForDelivery).toHaveBeenCalledWith(client, 20, 30);
     expect(submissions.markSignaled).toHaveBeenCalledWith('row-1', 'lease-1');
     expect(submissions.markRetryWait).not.toHaveBeenCalled();
@@ -50,7 +64,10 @@ describe('AnswerSubmissionRelayWorker', () => {
     await worker.poll();
 
     expect(submissions.markRetryWait).toHaveBeenCalledWith(
-      'row-1', 'lease-1', 1, 'unavailable',
+      'row-1',
+      'lease-1',
+      1,
+      'unavailable',
     );
     expect(submissions.markSignaled).not.toHaveBeenCalled();
   });

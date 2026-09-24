@@ -38,7 +38,10 @@ import { BullMQModuleConfig } from './interfaces';
           baseBackoffDelay: DEFAULT_BASE_BACKOFF_DELAY,
           rateLimit: {
             max: Number(configService.get<string>('MAIL_RATE_LIMIT_MAX')) || 2,
-            duration: Number(configService.get<string>('MAIL_RATE_LIMIT_DURATION_MS')) || 1000,
+            duration:
+              Number(
+                configService.get<string>('MAIL_RATE_LIMIT_DURATION_MS'),
+              ) || 1000,
           },
           queueName,
           dlqSuffix: DEFAULT_DLQ_SUFFIX,

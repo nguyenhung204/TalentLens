@@ -37,6 +37,7 @@ dependencies = [
     "requests>=2.28.0",
     "tqdm>=4.65.0",
     # Decode-time Silero VAD (stateful ONNX) + MiniLM embeddings — no torch.
+    # CPU version for general use. onnxruntime-gpu is installed in GPU builds.
     "onnxruntime>=1.16.0",
     # Explicit dependency: browser WebM/Ogg streams are decoded incrementally
     # through PyAV before fixed-window Whisper inference.

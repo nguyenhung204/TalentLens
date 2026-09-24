@@ -224,10 +224,7 @@ export class OutboxRelayWorker implements OnModuleInit, OnModuleDestroy {
         `Outbox event ${event.id} permanently failed after ${MAX_RETRY_COUNT} retries: ${errorMessage}`,
       );
     } else {
-      const delayMs = Math.min(
-        MAX_RETRY_DELAY_MS,
-        2 ** newRetryCount * 1000,
-      );
+      const delayMs = Math.min(MAX_RETRY_DELAY_MS, 2 ** newRetryCount * 1000);
       await client.query(
         `UPDATE outbox_events
          SET retry_count = $1, error_message = $2,

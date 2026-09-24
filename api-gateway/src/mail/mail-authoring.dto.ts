@@ -55,7 +55,11 @@ export class AttachCampaignMailDto extends MailContentDto {
   @IsOptional() @IsUUID() design_version_id?: string;
   @IsOptional() @IsUUID() organization_design_id?: string;
   @IsOptional() @IsUUID() custom_template_id?: string;
-  @IsOptional() @IsString() @IsNotEmpty() @MaxLength(100_000) design_html?: string;
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100_000)
+  design_html?: string;
   @IsOptional() @IsBoolean() save_as_custom_template?: boolean;
   @ValidateIf(
     (dto: AttachCampaignMailDto) => dto.save_as_custom_template === true,

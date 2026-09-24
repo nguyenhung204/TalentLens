@@ -246,10 +246,13 @@ def enqueue_unhealthy_sessions(conn: Any, *, limit: int = 20) -> int:
                 'evaluation_failed', 'media_failed', 'system_failed'
             )
               AND EXISTS (
-                SELECT 1
-                FROM interview_media AS media
-                WHERE media.session_id = s.id
-                  AND media.media_type IN ('video', 'screen')
+                SELECT 1 FROM interview_media AS media
+                WHERE media.session_id = s.id AND media.media_type IN ('video', 'screen')
+                UNION ALL
+                SELECT 1 FROM media_upload_reservations AS reservation
+                WHERE reservation.session_id = s.id
+                  AND reservation.status = 'verified'
+                  AND reservation.media_type IN ('video', 'screen')
               )
               AND (
                 NOT EXISTS (

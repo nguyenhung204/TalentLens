@@ -4,6 +4,7 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   InternalServerErrorException,
   ServiceUnavailableException,
   Inject,
@@ -66,13 +67,18 @@ export class InterviewService {
     dto: CreateSessionDto,
   ): Promise<InterviewSession> {
     const session = await this.tx.execute(async (client) => {
-      if (!(await this.jobDescriptions.exists(dto.job_description_id, client))) {
+      if (
+        !(await this.jobDescriptions.exists(dto.job_description_id, client))
+      ) {
         throw new NotFoundException(
           `Job description with id ${dto.job_description_id} not found`,
         );
       }
 
-      if (dto.cv_document_id && !(await this.cvs.exists(dto.cv_document_id, client))) {
+      if (
+        dto.cv_document_id &&
+        !(await this.cvs.exists(dto.cv_document_id, client))
+      ) {
         throw new NotFoundException(
           `CV document with id ${dto.cv_document_id} not found`,
         );
@@ -107,23 +113,23 @@ export class InterviewService {
       return created as InterviewSession;
     });
 
-      // Initiate workflow in Workflow Service via gRPC
-      try {
-        await this.grpcClientService.callInitiateWorkflow({
-          sessionId: session.id,
-          userId,
-          jdId: dto.job_description_id,
-          cvId: dto.cv_document_id ?? '',
-          languagePreference: dto.language_preference,
-          hasCv: !!dto.cv_document_id,
-        });
-      } catch (error) {
-        // Log the gRPC error but don't fail the request — the session is created
-        // and the workflow can be initiated via event replay if needed
-        this.logger.error(
-          `Failed to initiate workflow for session ${session.id}: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
+    // Initiate workflow in Workflow Service via gRPC
+    try {
+      await this.grpcClientService.callInitiateWorkflow({
+        sessionId: session.id,
+        userId,
+        jdId: dto.job_description_id,
+        cvId: dto.cv_document_id ?? '',
+        languagePreference: dto.language_preference,
+        hasCv: !!dto.cv_document_id,
+      });
+    } catch (error) {
+      // Log the gRPC error but don't fail the request — the session is created
+      // and the workflow can be initiated via event replay if needed
+      this.logger.error(
+        `Failed to initiate workflow for session ${session.id}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
 
     return session;
   }
@@ -165,7 +171,8 @@ export class InterviewService {
         dto.session_id,
         userId,
       );
-      if (!lockedSession) throw new NotFoundException('Interview session not found');
+      if (!lockedSession)
+        throw new NotFoundException('Interview session not found');
       if (blockedStatuses.includes(lockedSession.status)) {
         throw new BadRequestException(
           `Cannot submit answers when session status is ${lockedSession.status}`,
@@ -191,7 +198,11 @@ export class InterviewService {
             'submission_id was already used with a different answer payload',
           );
         }
-        return { created: false, qaId: claim.row.qa_id, qa: null as InterviewQA | null };
+        return {
+          created: false,
+          qaId: claim.row.qa_id,
+          qa: null as InterviewQA | null,
+        };
       }
 
       // Do not mutate interview_qa here. Temporal is the authority for the
@@ -214,15 +225,17 @@ export class InterviewService {
 
   private hashAnswerSubmission(dto: SubmitAnswerDto): string {
     return createHash('sha256')
-      .update(JSON.stringify({
-        questionId: dto.question_id,
-        turnId: dto.turn_id,
-        questionIndex: dto.question_index,
-        questionText: dto.question_text,
-        answerText: dto.answer_text,
-        answerAudioPath: dto.answer_audio_path ?? '',
-        answerDurationMs: dto.answer_duration_ms ?? 0,
-      }))
+      .update(
+        JSON.stringify({
+          questionId: dto.question_id,
+          turnId: dto.turn_id,
+          questionIndex: dto.question_index,
+          questionText: dto.question_text,
+          answerText: dto.answer_text,
+          answerAudioPath: dto.answer_audio_path ?? '',
+          answerDurationMs: dto.answer_duration_ms ?? 0,
+        }),
+      )
       .digest('hex');
   }
 
@@ -281,6 +294,18 @@ export class InterviewService {
     sessionId: string,
   ): Promise<InterviewSession> {
     const session = await this.assertSessionOwner(userId, sessionId);
+
+    const consent = await this.lifecycle.hasValidConsent(
+      null,
+      sessionId,
+      userId,
+    );
+    if (!consent.valid) {
+      throw new ForbiddenException(
+        'Consent required before starting interview',
+      );
+    }
+
     // system_failed is retryable once AI/infra recovers — not a permanent end.
     let pendingStart: InterviewSession;
     if (session.status === 'interviewing') {
@@ -296,7 +321,9 @@ export class InterviewService {
       pendingStart = session;
     } else {
       if (!['created', 'system_failed'].includes(session.status)) {
-        throw new BadRequestException(`Cannot start session in ${session.status}`);
+        throw new BadRequestException(
+          `Cannot start session in ${session.status}`,
+        );
       }
 
       const result = await this.sessions.beginInterviewStart(sessionId, userId);
@@ -373,10 +400,17 @@ export class InterviewService {
 
     const completedQa = await this.qaRepo.findAnsweredBySession(sessionId);
 
-    const interruptEvents = await this.lifecycle.findRecentInterrupts(sessionId);
+    const interruptEvents =
+      await this.lifecycle.findRecentInterrupts(sessionId);
 
     const maxAttempts = session.max_attempts ?? 3;
     const attemptCount = session.attempt_count ?? 0;
+
+    const consent = await this.lifecycle.hasValidConsent(
+      null,
+      sessionId,
+      userId,
+    );
 
     return {
       session,
@@ -390,6 +424,10 @@ export class InterviewService {
         reasons: string[];
         created_at: Date;
       }[],
+      consent: {
+        has_consent: consent.valid,
+        accepted_at: consent.acceptedAt,
+      },
     };
   }
 

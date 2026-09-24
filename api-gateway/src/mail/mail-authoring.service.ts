@@ -241,7 +241,8 @@ export class MailAuthoringService {
     // recruiter is looking at.  Source ids remain useful provenance, but may
     // point at a reusable template that has changed since this campaign was
     // first attached.
-    if (input.designHtml) source.html = sanitizeMailDesignHtml(input.designHtml);
+    if (input.designHtml)
+      source.html = sanitizeMailDesignHtml(input.designHtml);
     const campaignMail = await this.tx.execute(async (client) => {
       const attached = await this.repository.attachCampaignMail(client, {
         campaignId,

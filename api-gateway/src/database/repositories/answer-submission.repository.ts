@@ -9,7 +9,11 @@ export type AnswerSubmissionStatus =
   | 'signaled'
   | 'processed'
   | 'rejected';
-export type WorkflowSubmissionStatus = 'accepted' | 'duplicate' | 'STALE_TURN' | 'failed';
+export type WorkflowSubmissionStatus =
+  | 'accepted'
+  | 'duplicate'
+  | 'STALE_TURN'
+  | 'failed';
 
 export interface AnswerSubmissionRow {
   id: string;
@@ -236,48 +240,53 @@ export class AnswerSubmissionRepository extends BaseRepository {
     return Boolean(result.rows[0]);
   }
 
-  async recordWorkflowReceipt(input: {
-    sessionId: string;
-    submissionId: string;
-    workflowStatus: WorkflowSubmissionStatus;
-    appliedAction?: string;
-  }, client?: PoolClient): Promise<AnswerSubmissionRow | null> {
+  async recordWorkflowReceipt(
+    input: {
+      sessionId: string;
+      submissionId: string;
+      workflowStatus: WorkflowSubmissionStatus;
+      appliedAction?: string;
+    },
+    client?: PoolClient,
+  ): Promise<AnswerSubmissionRow | null> {
     const terminalStatus: AnswerSubmissionStatus =
       input.workflowStatus === 'STALE_TURN' || input.workflowStatus === 'failed'
         ? 'rejected'
         : 'processed';
     const result = client
-      ? await this.queryWith<AnswerSubmissionRow>(client,
-      `UPDATE interview_answer_submissions
+      ? await this.queryWith<AnswerSubmissionRow>(
+          client,
+          `UPDATE interview_answer_submissions
        SET status = $3, workflow_status = $4, applied_action = $5,
            processed_at = NOW(), updated_at = NOW(), error_message = NULL,
            lease_token = NULL, lease_expires_at = NULL
        WHERE session_id = $1 AND submission_id = $2
          AND status NOT IN ('processed', 'rejected')
        RETURNING *`,
-      [
-        input.sessionId,
-        input.submissionId,
-        terminalStatus,
-        input.workflowStatus,
-        input.appliedAction ?? null,
-      ])
+          [
+            input.sessionId,
+            input.submissionId,
+            terminalStatus,
+            input.workflowStatus,
+            input.appliedAction ?? null,
+          ],
+        )
       : await this.query<AnswerSubmissionRow>(
-      `UPDATE interview_answer_submissions
+          `UPDATE interview_answer_submissions
        SET status = $3, workflow_status = $4, applied_action = $5,
            processed_at = NOW(), updated_at = NOW(), error_message = NULL,
            lease_token = NULL, lease_expires_at = NULL
        WHERE session_id = $1 AND submission_id = $2
          AND status NOT IN ('processed', 'rejected')
        RETURNING *`,
-      [
-        input.sessionId,
-        input.submissionId,
-        terminalStatus,
-        input.workflowStatus,
-        input.appliedAction ?? null,
-      ],
-    );
+          [
+            input.sessionId,
+            input.submissionId,
+            terminalStatus,
+            input.workflowStatus,
+            input.appliedAction ?? null,
+          ],
+        );
     return result.rows[0] ?? null;
   }
 }

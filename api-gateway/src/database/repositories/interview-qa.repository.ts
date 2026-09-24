@@ -41,9 +41,11 @@ export class InterviewQARepository extends BaseRepository {
   /**
    * Upsert answer with append semantics (soft-turn follow-ups on same question_index).
    */
-  async upsertAnswer(input: UpsertAnswerInput, client?: PoolClient): Promise<QARow> {
-    const sql =
-      `INSERT INTO interview_qa (session_id, question_index, question_text, answer_text, answer_audio_path)
+  async upsertAnswer(
+    input: UpsertAnswerInput,
+    client?: PoolClient,
+  ): Promise<QARow> {
+    const sql = `INSERT INTO interview_qa (session_id, question_index, question_text, answer_text, answer_audio_path)
        VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (session_id, question_index)
        DO UPDATE SET
@@ -120,10 +122,11 @@ export class InterviewQARepository extends BaseRepository {
     qaId: string,
     audioPath: string,
   ): Promise<string | null> {
-    return this.attachAudio(
-      `WHERE session_id = $2 AND id = $3`,
-      [audioPath, sessionId, qaId],
-    );
+    return this.attachAudio(`WHERE session_id = $2 AND id = $3`, [
+      audioPath,
+      sessionId,
+      qaId,
+    ]);
   }
 
   async attachAudioByQuestionIndex(
@@ -131,10 +134,11 @@ export class InterviewQARepository extends BaseRepository {
     questionIndex: number,
     audioPath: string,
   ): Promise<string | null> {
-    return this.attachAudio(
-      `WHERE session_id = $2 AND question_index = $3`,
-      [audioPath, sessionId, questionIndex],
-    );
+    return this.attachAudio(`WHERE session_id = $2 AND question_index = $3`, [
+      audioPath,
+      sessionId,
+      questionIndex,
+    ]);
   }
 
   async attachAudioToFirstUnassigned(
@@ -154,7 +158,10 @@ export class InterviewQARepository extends BaseRepository {
     return result.rows[0]?.id ?? null;
   }
 
-  async addCadenceSignal(qaId: string, cadence: Record<string, unknown>): Promise<void> {
+  async addCadenceSignal(
+    qaId: string,
+    cadence: Record<string, unknown>,
+  ): Promise<void> {
     await this.query(
       `UPDATE interview_qa
        SET feedback = COALESCE(feedback, '{}'::jsonb)
@@ -179,7 +186,10 @@ export class InterviewQARepository extends BaseRepository {
     );
   }
 
-  async recordOfflineTranscriptKept(qaId: string, offline: string): Promise<void> {
+  async recordOfflineTranscriptKept(
+    qaId: string,
+    offline: string,
+  ): Promise<void> {
     await this.query(
       `UPDATE interview_qa
        SET feedback = COALESCE(feedback, '{}'::jsonb)

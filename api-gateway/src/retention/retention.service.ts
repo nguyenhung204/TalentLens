@@ -44,7 +44,10 @@ export class RetentionService implements OnModuleInit {
     );
     const batchSize = Math.max(
       1,
-      Math.min(500, Number(this.config.get<string>('RETENTION_BATCH_SIZE')) || 100),
+      Math.min(
+        500,
+        Number(this.config.get<string>('RETENTION_BATCH_SIZE')) || 100,
+      ),
     );
     const result = await this.db.query<{ id: string; minio_path: string }>(
       `SELECT media.id, media.minio_path

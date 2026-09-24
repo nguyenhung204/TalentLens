@@ -61,19 +61,24 @@ def get_offline_whisper_backend() -> Any | None:
         if model_dir is not None:
             os.environ["WHISPER_MODEL_DIR"] = str(model_dir)
 
-        # Hard-pin CPU — CUDA-linked wheels need libcuda even for "cpu" decode.
-        from audio.transcription.device import cuda_is_available
+        # Device selection for offline transcription
+        from audio.transcription.device import resolve_device_and_compute_type
 
         requested_device = os.environ.get("RICH_MEDIA_WHISPER_DEVICE", "auto").strip().lower()
-        use_cuda = requested_device != "cpu" and cuda_is_available()
-        device = "cuda" if use_cuda else "cpu"
+        device, compute_type = resolve_device_and_compute_type(requested_device)
         os.environ["WHISPER_DEVICE"] = device
+
+        logger.info(
+            "Offline STT device selection (rich media chapters): device=%s, compute_type=%s",
+            device,
+            compute_type,
+        )
         # Pass a dedicated lock so this CPU backend never contends with the
         # realtime GPU stream engines on the shared module-wide _INFER_LOCK.
         loader = WhisperModelLoader(
             model_name,
             device,
-            "float16" if use_cuda else "int8",
+            compute_type,
             infer_lock=_OFFLINE_INFER_LOCK,
             allow_cpu_heavy=True,
         )

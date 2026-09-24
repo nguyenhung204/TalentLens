@@ -38,6 +38,7 @@ class ServiceRegistry:
     kafka_producer: Any | None = None
     kafka_consumer: Any | None = None
     minio_client: Any | None = None
+    settings: Any | None = None
 
     # Configuration
     _config: dict[str, Any] = field(default_factory=dict)

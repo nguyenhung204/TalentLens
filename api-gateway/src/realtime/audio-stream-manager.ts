@@ -48,6 +48,8 @@ interface SessionStream {
   questionId?: string;
   /** Conversational identity for callback ownership; never inferred from questionId. */
   turnId?: string;
+  /** Stream generation ID for identifying stale streams. */
+  streamGeneration?: number;
 }
 
 /**
@@ -70,6 +72,11 @@ export class AudioStreamManager {
 
   constructor(private readonly grpcClient: GrpcClientService) {}
 
+  /** Per-stream callbacks to handle stale stream events correctly. */
+  private readonly streamCallbacks = new Map<string, AudioStreamCallbacks>();
+  /** Per-session stream generation counter for tracking stream recreation. */
+  private readonly streamGenerations = new Map<string, number>();
+
   /**
    * Get or create a gRPC bidirectional audio stream for a session.
    * Attaches response listeners that invoke the provided callbacks.
@@ -86,7 +93,10 @@ export class AudioStreamManager {
     if (existing) {
       // Recreate when the listening question id changed so assembly maps
       // to the correct interview_qa row (avoid stale x-question-id).
-      if ((questionId && existing.questionId !== questionId) || (turnId && existing.turnId !== turnId)) {
+      if (
+        (questionId && existing.questionId !== questionId) ||
+        (turnId && existing.turnId !== turnId)
+      ) {
         this.logger.log(
           `Recreating audio stream for session ${sessionId}: ` +
             `${existing.questionId ?? '(none)'} → ${questionId}`,
@@ -130,30 +140,60 @@ export class AudioStreamManager {
     }
 
     const stream = this.grpcClient.createAudioStream({ metadata });
+
+    // Increment stream generation for this session
+    const currentGeneration = this.streamGenerations.get(sessionId) || 0;
+    const streamGeneration = currentGeneration + 1;
+    this.streamGenerations.set(sessionId, streamGeneration);
+
     const sessionStream: SessionStream = {
       stream,
       sequenceNumber: 0,
       sessionId,
       questionId,
       turnId,
+      streamGeneration,
     };
+
+    // Store callbacks per stream generation to ensure stale stream events don't
+    // trigger callbacks for new streams
+    const callbacksKey = `${sessionId}:${streamGeneration}`;
+    this.streamCallbacks.set(callbacksKey, callbacks);
 
     // Listen for responses from the AI Service
     stream.on('data', (result: AudioResult) => {
-      this.handleAudioResult(sessionId, result, callbacks);
+      this.handleAudioResult(sessionId, streamGeneration, result, callbacks);
     });
 
     stream.on('error', (error: Error) => {
+      // Guard against stale stream events after generation replacement
+      const activeStream = this.activeStreams.get(sessionId);
+      if (!activeStream || activeStream.streamGeneration !== streamGeneration) {
+        this.logger.debug(
+          `Ignoring error from stale stream for session ${sessionId} (generation ${streamGeneration} != active ${activeStream?.streamGeneration})`,
+        );
+        return;
+      }
       this.logger.error(
         `gRPC audio stream error for session ${sessionId}: ${error.message}`,
       );
       this.activeStreams.delete(sessionId);
+      this.streamCallbacks.delete(callbacksKey);
       callbacks.onError(error);
     });
 
     stream.on('end', () => {
+      // Guard against stale stream events after generation replacement
+      const activeStream = this.activeStreams.get(sessionId);
+      if (!activeStream || activeStream.streamGeneration !== streamGeneration) {
+        this.logger.debug(
+          `Ignoring end from stale stream for session ${sessionId} (generation ${streamGeneration} != active ${activeStream?.streamGeneration})`,
+        );
+        return;
+      }
       this.logger.log(`gRPC audio stream ended for session ${sessionId}`);
       this.activeStreams.delete(sessionId);
+      this.streamCallbacks.delete(callbacksKey);
       callbacks.onEnd();
     });
 
@@ -230,6 +270,7 @@ export class AudioStreamManager {
 
   /**
    * End the gRPC audio stream for a session (signals no more data).
+   * Also cleans up any associated callbacks.
    */
   endStream(sessionId: string): void {
     const sessionStream = this.activeStreams.get(sessionId);
@@ -237,6 +278,15 @@ export class AudioStreamManager {
       this.logger.log(`Ending gRPC audio stream for session ${sessionId}`);
       sessionStream.stream.end();
       this.activeStreams.delete(sessionId);
+      // Clean up callbacks for this stream generation
+      for (const key of this.streamCallbacks.keys()) {
+        if (key.startsWith(`${sessionId}:`)) {
+          this.streamCallbacks.delete(key);
+        }
+      }
+      // NOTE: We intentionally DO NOT reset streamGenerations here.
+      // The generation counter keeps incrementing so that stale stream events
+      // from before recreation can be detected and ignored.
     }
   }
 
@@ -336,9 +386,20 @@ export class AudioStreamManager {
    */
   private handleAudioResult(
     sessionId: string,
+    streamGeneration: number,
     result: any,
     callbacks: AudioStreamCallbacks,
   ): void {
+    // Verify this is still the active stream for this session
+    const activeStream = this.activeStreams.get(sessionId);
+    if (!activeStream || activeStream.streamGeneration !== streamGeneration) {
+      // This is an event from a stale stream - ignore it
+      this.logger.debug(
+        `Ignoring stale stream result for session ${sessionId} (generation ${streamGeneration} != active ${activeStream?.streamGeneration})`,
+      );
+      return;
+    }
+
     // @grpc/proto-loader returns oneof fields directly on the object
     // (not wrapped in result.$case like ts-proto)
     if (result.transcription) {

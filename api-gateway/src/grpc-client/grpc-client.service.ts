@@ -79,10 +79,26 @@ export interface InvitationEmailDraftResponse {
 }
 
 /** Runtime client loads proto directly; these local contracts avoid coupling application code to generated output. */
-export interface MailContentRequest { action: string; instruction: string; subject: string; body: string; language: string; campaignContext: string; }
-export interface MailContentResponse { subject: string; body: string; }
-export interface MailDesignRequest { prompt: string; language: string; }
-export interface MailDesignResponse { html: string; style: string; }
+export interface MailContentRequest {
+  action: string;
+  instruction: string;
+  subject: string;
+  body: string;
+  language: string;
+  campaignContext: string;
+}
+export interface MailContentResponse {
+  subject: string;
+  body: string;
+}
+export interface MailDesignRequest {
+  prompt: string;
+  language: string;
+}
+export interface MailDesignResponse {
+  html: string;
+  style: string;
+}
 
 export interface GrpcCallOptions {
   /** Call deadline in ms (default: 30000) */
@@ -171,12 +187,28 @@ export class GrpcClientService implements OnModuleDestroy {
     );
   }
 
-  async callGenerateMailContent(request: MailContentRequest, options?: GrpcCallOptions): Promise<MailContentResponse> {
-    return this.unaryCallWithRetry('ai', 'generateMailContent', request, options);
+  async callGenerateMailContent(
+    request: MailContentRequest,
+    options?: GrpcCallOptions,
+  ): Promise<MailContentResponse> {
+    return this.unaryCallWithRetry(
+      'ai',
+      'generateMailContent',
+      request,
+      options,
+    );
   }
 
-  async callGenerateMailDesign(request: MailDesignRequest, options?: GrpcCallOptions): Promise<MailDesignResponse> {
-    return this.unaryCallWithRetry('ai', 'generateMailDesign', request, options);
+  async callGenerateMailDesign(
+    request: MailDesignRequest,
+    options?: GrpcCallOptions,
+  ): Promise<MailDesignResponse> {
+    return this.unaryCallWithRetry(
+      'ai',
+      'generateMailDesign',
+      request,
+      options,
+    );
   }
 
   /**

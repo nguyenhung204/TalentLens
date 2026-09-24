@@ -275,14 +275,18 @@ export class SessionRepository extends BaseRepository {
        RETURNING user_id`,
       [sessionId, reason],
     );
-    if (updated.rowCount) return { userId: updated.rows[0].user_id, updated: true };
+    if (updated.rowCount)
+      return { userId: updated.rows[0].user_id, updated: true };
 
     const existing = await this.queryOne<{ user_id: string; status: string }>(
       'SELECT user_id, status FROM interview_sessions WHERE id = $1',
       [sessionId],
     );
     if (!existing) return null;
-    return { userId: existing.user_id, updated: existing.status === 'system_failed' };
+    return {
+      userId: existing.user_id,
+      updated: existing.status === 'system_failed',
+    };
   }
 
   /** Count sessions for a user (for pagination). */

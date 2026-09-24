@@ -66,7 +66,10 @@ function suffixPrefixOverlap(previous: string, incoming: string): number {
 }
 
 /** Merge rolling Whisper windows without duplicating their shared text. */
-export function mergeTranscriptEvidence(previous: string, incoming: string): string {
+export function mergeTranscriptEvidence(
+  previous: string,
+  incoming: string,
+): string {
   const before = previous.trim();
   const next = incoming.trim();
   if (!before) return next;
@@ -101,23 +104,22 @@ export function rememberProvisionalTranscript(
     -PROVISIONAL_CONTEXT_MAX_CHARS,
   );
   const overlap = suffixPrefixOverlap(previousLatest, clean);
-  const unchanged = normalizeForOverlap(merged) === normalizeForOverlap(previousLatest);
+  const unchanged =
+    normalizeForOverlap(merged) === normalizeForOverlap(previousLatest);
   // Require a second STT observation with meaningful shared tokens before a
   // fragment can be used. This prevents an unfinished clause from masquerading
   // as a candidate claim when the final result is rejected.
   const hasStableEvidence = Boolean(previous) && (unchanged || overlap >= 3);
   evidenceBySession.set(sessionId, {
     latestPartial: merged,
-    stablePartial: hasStableEvidence
-      ? merged
-      : previous?.stablePartial ?? '',
+    stablePartial: hasStableEvidence ? merged : (previous?.stablePartial ?? ''),
     lastPartialChangedAt: unchanged
-      ? previous?.lastPartialChangedAt ?? now
+      ? (previous?.lastPartialChangedAt ?? now)
       : now,
     observations: (previous?.observations ?? 0) + 1,
     stableObservations: hasStableEvidence
       ? (previous?.stableObservations ?? 0) + 1
-      : previous?.stableObservations ?? 0,
+      : (previous?.stableObservations ?? 0),
   });
 }
 

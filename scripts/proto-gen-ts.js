@@ -81,7 +81,8 @@ for (const protoFile of protoFiles) {
   try {
     execSync(cmd, { stdio: "pipe", encoding: "utf8" });
   } catch (err) {
-    console.error(`[WARN] protoc generation failed for ${path.basename(protoFile)}.`);
+    console.error(`[WARN] protoc generation failed for ${path.basename(protoFile)}:`, err.message);
+    if (err.stderr) console.error(err.stderr);
     console.error(
       "[INFO] If protoc is not installed, TypeScript files in generated/ts/ are pre-generated and up-to-date.",
     );

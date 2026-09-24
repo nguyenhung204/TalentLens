@@ -25,9 +25,9 @@ describe('InterviewService', () => {
     await expect(
       service.submitAnswer('user-1', {
         session_id: 'session-1',
-      question_index: 0,
-      question_id: 'workflow-question-1',
-      turn_id: 'session-1:T1',
+        question_index: 0,
+        question_id: 'workflow-question-1',
+        turn_id: 'session-1:T1',
         submission_id: 'submission-1',
         question_text: 'Question',
         answer_text: 'Answer',
@@ -44,10 +44,15 @@ describe('InterviewService', () => {
     };
     const qaRepo = { upsertAnswer: jest.fn() };
     const submissions = {
-      createOrGet: jest.fn().mockResolvedValue({ created: true, row: { id: 'submission-row' } }),
+      createOrGet: jest
+        .fn()
+        .mockResolvedValue({ created: true, row: { id: 'submission-row' } }),
     };
     const tx = { execute: jest.fn((work) => work(txClient)) };
-    const grpc = { callSubmitAnswer: jest.fn(), callInitiateWorkflow: jest.fn() };
+    const grpc = {
+      callSubmitAnswer: jest.fn(),
+      callInitiateWorkflow: jest.fn(),
+    };
     const relay = { wake: jest.fn() };
     const notifier = { sendSessionProcessing: jest.fn() };
     const service = new InterviewService(
@@ -65,19 +70,24 @@ describe('InterviewService', () => {
       notifier as any,
     );
 
-    await expect(service.submitAnswer('user-1', {
-      session_id: 'session-1',
-      question_index: 1,
-      question_id: 'question-1',
-      turn_id: 'session-1:T2',
-      submission_id: 'submission-1',
-      question_text: 'Tell me about caching.',
-      answer_text: 'I used Redis.',
-    })).resolves.toEqual({ submission_id: 'submission-1', status: 'pending' });
+    await expect(
+      service.submitAnswer('user-1', {
+        session_id: 'session-1',
+        question_index: 1,
+        question_id: 'question-1',
+        turn_id: 'session-1:T2',
+        submission_id: 'submission-1',
+        question_text: 'Tell me about caching.',
+        answer_text: 'I used Redis.',
+      }),
+    ).resolves.toEqual({ submission_id: 'submission-1', status: 'pending' });
 
     expect(submissions.createOrGet).toHaveBeenCalledWith(
       txClient,
-      expect.objectContaining({ submissionId: 'submission-1', questionId: 'question-1' }),
+      expect.objectContaining({
+        submissionId: 'submission-1',
+        questionId: 'question-1',
+      }),
     );
     expect(qaRepo.upsertAnswer).not.toHaveBeenCalled();
     expect(relay.wake).toHaveBeenCalledTimes(1);
@@ -86,8 +96,12 @@ describe('InterviewService', () => {
 
   it('rejects one submission_id reused with a different payload before QA mutation', async () => {
     const sessions = {
-      findByIdAndUserOrFail: jest.fn().mockResolvedValue({ status: 'interviewing' }),
-      lockForAnswerSubmission: jest.fn().mockResolvedValue({ status: 'interviewing' }),
+      findByIdAndUserOrFail: jest
+        .fn()
+        .mockResolvedValue({ status: 'interviewing' }),
+      lockForAnswerSubmission: jest
+        .fn()
+        .mockResolvedValue({ status: 'interviewing' }),
     };
     const qaRepo = { upsertAnswer: jest.fn() };
     const submissions = {
@@ -97,16 +111,31 @@ describe('InterviewService', () => {
       }),
     };
     const service = new InterviewService(
-      sessions as any, qaRepo as any, submissions as any, {} as any, {} as any,
-      {} as any, { execute: jest.fn((work) => work({})) } as any, {} as any,
-      {} as any, {} as any, {} as any, {} as any,
+      sessions as any,
+      qaRepo as any,
+      submissions as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      { execute: jest.fn((work) => work({})) } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
     );
 
-    await expect(service.submitAnswer('user-1', {
-      session_id: 'session-1', question_index: 1, question_id: 'question-1',
-      turn_id: 'session-1:T2',
-      submission_id: 'submission-1', question_text: 'Question', answer_text: 'Answer',
-    })).rejects.toBeInstanceOf(ConflictException);
+    await expect(
+      service.submitAnswer('user-1', {
+        session_id: 'session-1',
+        question_index: 1,
+        question_id: 'question-1',
+        turn_id: 'session-1:T2',
+        submission_id: 'submission-1',
+        question_text: 'Question',
+        answer_text: 'Answer',
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
     expect(qaRepo.upsertAnswer).not.toHaveBeenCalled();
   });
 
@@ -126,47 +155,99 @@ describe('InterviewService', () => {
       }),
     };
     const service = new InterviewService(
-      {} as any, {} as any, submissions as any, {} as any, {} as any,
-      {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+      {} as any,
+      {} as any,
+      submissions as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
     );
 
     await expect(
       service.getAnswerSubmission('user-1', 'session-1', 'submission-1'),
-    ).resolves.toEqual(expect.objectContaining({
-      submission_id: 'submission-1',
-      status: 'retry_wait',
-      error_message: 'deadline exceeded',
-    }));
+    ).resolves.toEqual(
+      expect.objectContaining({
+        submission_id: 'submission-1',
+        status: 'retry_wait',
+        error_message: 'deadline exceeded',
+      }),
+    );
     expect(submissions.findBySessionAndSubmissionForUser).toHaveBeenCalledWith(
-      'session-1', 'submission-1', 'user-1',
+      'session-1',
+      'submission-1',
+      'user-1',
     );
   });
 
   describe('startInterview domain separation', () => {
     it('rejects start on a paused session with Cannot start session in paused', async () => {
       const sessions = {
-        findByIdAndUserOrFail: jest.fn().mockResolvedValue({ id: 'session-1', status: 'paused' }),
+        findByIdAndUserOrFail: jest
+          .fn()
+          .mockResolvedValue({ id: 'session-1', status: 'paused' }),
+      };
+      const lifecycle = {
+        hasValidConsent: jest
+          .fn()
+          .mockResolvedValue({ valid: true, acceptedAt: new Date() }),
       };
       const service = new InterviewService(
-        sessions as any, {} as any, {} as any, {} as any, {} as any,
-        {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+        sessions as any,
+        {} as any,
+        {} as any,
+        lifecycle as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
       );
 
-      await expect(service.startInterview('user-1', 'session-1')).rejects.toThrow(
+      await expect(
+        service.startInterview('user-1', 'session-1'),
+      ).rejects.toThrow(
         new BadRequestException('Cannot start session in paused'),
       );
     });
 
     it('rejects start on a completed session with Cannot start session in completed', async () => {
       const sessions = {
-        findByIdAndUserOrFail: jest.fn().mockResolvedValue({ id: 'session-1', status: 'completed' }),
+        findByIdAndUserOrFail: jest
+          .fn()
+          .mockResolvedValue({ id: 'session-1', status: 'completed' }),
+      };
+      const lifecycle = {
+        hasValidConsent: jest
+          .fn()
+          .mockResolvedValue({ valid: true, acceptedAt: new Date() }),
       };
       const service = new InterviewService(
-        sessions as any, {} as any, {} as any, {} as any, {} as any,
-        {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+        sessions as any,
+        {} as any,
+        {} as any,
+        lifecycle as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
       );
 
-      await expect(service.startInterview('user-1', 'session-1')).rejects.toThrow(
+      await expect(
+        service.startInterview('user-1', 'session-1'),
+      ).rejects.toThrow(
         new BadRequestException('Cannot start session in completed'),
       );
     });
@@ -177,10 +258,25 @@ describe('InterviewService', () => {
         findByIdAndUserOrFail: jest.fn().mockResolvedValue(activeSession),
         beginInterviewStart: jest.fn(),
       };
+      const lifecycle = {
+        hasValidConsent: jest
+          .fn()
+          .mockResolvedValue({ valid: true, acceptedAt: new Date() }),
+      };
       const grpcClient = { callInitiateWorkflow: jest.fn() };
       const service = new InterviewService(
-        sessions as any, {} as any, {} as any, {} as any, {} as any,
-        {} as any, {} as any, {} as any, grpcClient as any, {} as any, {} as any, {} as any,
+        sessions as any,
+        {} as any,
+        {} as any,
+        lifecycle as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        grpcClient as any,
+        {} as any,
+        {} as any,
+        {} as any,
       );
 
       const result = await service.startInterview('user-1', 'session-1');
@@ -202,20 +298,45 @@ describe('InterviewService', () => {
       const sessions = {
         findByIdAndUserOrFail: jest.fn().mockResolvedValue(createdSession),
         beginInterviewStart: jest.fn().mockResolvedValue(startingSession),
-        confirmInterviewStarted: jest.fn().mockResolvedValue(interviewingSession),
+        confirmInterviewStarted: jest
+          .fn()
+          .mockResolvedValue(interviewingSession),
       };
-      const grpcClient = { callInitiateWorkflow: jest.fn().mockResolvedValue({}) };
+      const lifecycle = {
+        hasValidConsent: jest
+          .fn()
+          .mockResolvedValue({ valid: true, acceptedAt: new Date() }),
+      };
+      const grpcClient = {
+        callInitiateWorkflow: jest.fn().mockResolvedValue({}),
+      };
       const service = new InterviewService(
-        sessions as any, {} as any, {} as any, {} as any, {} as any,
-        {} as any, {} as any, {} as any, grpcClient as any, {} as any, {} as any, {} as any,
+        sessions as any,
+        {} as any,
+        {} as any,
+        lifecycle as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        grpcClient as any,
+        {} as any,
+        {} as any,
+        {} as any,
       );
 
       const result = await service.startInterview('user-1', 'session-1');
-      expect(sessions.beginInterviewStart).toHaveBeenCalledWith('session-1', 'user-1');
+      expect(sessions.beginInterviewStart).toHaveBeenCalledWith(
+        'session-1',
+        'user-1',
+      );
       expect(grpcClient.callInitiateWorkflow).toHaveBeenCalledWith(
         expect.objectContaining({ sessionId: 'session-1', jdId: 'jd-1' }),
       );
-      expect(sessions.confirmInterviewStarted).toHaveBeenCalledWith('session-1', 'user-1');
+      expect(sessions.confirmInterviewStarted).toHaveBeenCalledWith(
+        'session-1',
+        'user-1',
+      );
       expect(result).toEqual(interviewingSession);
     });
   });

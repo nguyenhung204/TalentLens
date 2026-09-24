@@ -72,6 +72,18 @@ func (m *mockAIServiceClient) EvaluateSession(ctx context.Context, in *pb.Sessio
 	}, nil
 }
 
+func (m *mockAIServiceClient) GenerateInvitationEmailDrafts(ctx context.Context, in *pb.InvitationEmailDraftRequest, opts ...grpc.CallOption) (*pb.InvitationEmailDraftResponse, error) {
+	return &pb.InvitationEmailDraftResponse{}, nil
+}
+
+func (m *mockAIServiceClient) GenerateMailContent(ctx context.Context, in *pb.MailContentRequest, opts ...grpc.CallOption) (*pb.MailContentResponse, error) {
+	return &pb.MailContentResponse{}, nil
+}
+
+func (m *mockAIServiceClient) GenerateMailDesign(ctx context.Context, in *pb.MailDesignRequest, opts ...grpc.CallOption) (*pb.MailDesignResponse, error) {
+	return &pb.MailDesignResponse{}, nil
+}
+
 func TestGenerateQuestion_Success(t *testing.T) {
 	mock := &mockAIServiceClient{
 		generateQuestionFunc: func(ctx context.Context, in *pb.QuestionRequest, opts ...grpc.CallOption) (*pb.QuestionResponse, error) {

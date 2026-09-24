@@ -98,6 +98,18 @@ export interface CandidateEventAck {
   acknowledged: boolean;
 }
 
+/** Request to notify workflow that session was forfeited. */
+export interface SessionForfeitedRequest {
+  sessionId: string;
+  attemptCount: number;
+  reasons: string[];
+}
+
+/** Acknowledgement of session forfeited notification. */
+export interface SessionForfeitedAck {
+  acknowledged: boolean;
+}
+
 /** Query for analytics data within a time range. */
 export interface AnalyticsQuery {
   /** ISO 8601 timestamp */
@@ -605,6 +617,102 @@ export const CandidateEventAck: MessageFns<CandidateEventAck> = {
   },
 };
 
+function createBaseSessionForfeitedRequest(): SessionForfeitedRequest {
+  return { sessionId: "", attemptCount: 0, reasons: [] };
+}
+
+export const SessionForfeitedRequest: MessageFns<SessionForfeitedRequest> = {
+  encode(message: SessionForfeitedRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.sessionId !== "") {
+      writer.uint32(10).string(message.sessionId);
+    }
+    if (message.attemptCount !== 0) {
+      writer.uint32(16).int32(message.attemptCount);
+    }
+    for (const v of message.reasons) {
+      writer.uint32(26).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SessionForfeitedRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSessionForfeitedRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.sessionId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.attemptCount = reader.int32();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.reasons.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+};
+
+function createBaseSessionForfeitedAck(): SessionForfeitedAck {
+  return { acknowledged: false };
+}
+
+export const SessionForfeitedAck: MessageFns<SessionForfeitedAck> = {
+  encode(message: SessionForfeitedAck, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.acknowledged !== false) {
+      writer.uint32(8).bool(message.acknowledged);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SessionForfeitedAck {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSessionForfeitedAck();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.acknowledged = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+};
+
 function createBaseAnalyticsQuery(): AnalyticsQuery {
   return { periodStart: "", periodEnd: "", granularity: 0 };
 }
@@ -881,6 +989,14 @@ export interface WorkflowServiceClient {
 
   notifyCandidateEvent(request: CandidateEventRequest, metadata: Metadata, ...rest: any): Observable<CandidateEventAck>;
 
+  /** Notifies the workflow that the session was forfeited due to proctoring violations. */
+
+  notifySessionForfeited(
+    request: SessionForfeitedRequest,
+    metadata: Metadata,
+    ...rest: any
+  ): Observable<SessionForfeitedAck>;
+
   /** Retrieves aggregated analytics data for a specified time range. */
 
   getAnalytics(request: AnalyticsQuery, metadata: Metadata, ...rest: any): Observable<AnalyticsResponse>;
@@ -924,6 +1040,14 @@ export interface WorkflowServiceController {
     ...rest: any
   ): Promise<CandidateEventAck> | Observable<CandidateEventAck> | CandidateEventAck;
 
+  /** Notifies the workflow that the session was forfeited due to proctoring violations. */
+
+  notifySessionForfeited(
+    request: SessionForfeitedRequest,
+    metadata: Metadata,
+    ...rest: any
+  ): Promise<SessionForfeitedAck> | Observable<SessionForfeitedAck> | SessionForfeitedAck;
+
   /** Retrieves aggregated analytics data for a specified time range. */
 
   getAnalytics(
@@ -947,6 +1071,7 @@ export function WorkflowServiceControllerMethods() {
       "initiateWorkflow",
       "submitAnswer",
       "notifyCandidateEvent",
+      "notifySessionForfeited",
       "getAnalytics",
       "getWorkflowStatus",
     ];
@@ -1003,6 +1128,17 @@ export const WorkflowServiceService = {
     responseSerialize: (value: CandidateEventAck): Buffer => Buffer.from(CandidateEventAck.encode(value).finish()),
     responseDeserialize: (value: Buffer): CandidateEventAck => CandidateEventAck.decode(value),
   },
+  /** Notifies the workflow that the session was forfeited due to proctoring violations. */
+  notifySessionForfeited: {
+    path: "/workflow_service.WorkflowService/NotifySessionForfeited" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: SessionForfeitedRequest): Buffer =>
+      Buffer.from(SessionForfeitedRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): SessionForfeitedRequest => SessionForfeitedRequest.decode(value),
+    responseSerialize: (value: SessionForfeitedAck): Buffer => Buffer.from(SessionForfeitedAck.encode(value).finish()),
+    responseDeserialize: (value: Buffer): SessionForfeitedAck => SessionForfeitedAck.decode(value),
+  },
   /** Retrieves aggregated analytics data for a specified time range. */
   getAnalytics: {
     path: "/workflow_service.WorkflowService/GetAnalytics" as const,
@@ -1034,6 +1170,8 @@ export interface WorkflowServiceServer extends UntypedServiceImplementation {
   submitAnswer: handleUnaryCall<AnswerSubmission, AnswerAcknowledgement>;
   /** Notifies the workflow of a candidate lifecycle event (joined room / ready to start). */
   notifyCandidateEvent: handleUnaryCall<CandidateEventRequest, CandidateEventAck>;
+  /** Notifies the workflow that the session was forfeited due to proctoring violations. */
+  notifySessionForfeited: handleUnaryCall<SessionForfeitedRequest, SessionForfeitedAck>;
   /** Retrieves aggregated analytics data for a specified time range. */
   getAnalytics: handleUnaryCall<AnalyticsQuery, AnalyticsResponse>;
   /** Gets the current status and phase of a workflow. */

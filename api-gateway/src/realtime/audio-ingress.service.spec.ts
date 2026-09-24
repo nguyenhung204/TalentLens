@@ -35,7 +35,13 @@ describe('AudioIngressService', () => {
   it('rotates a listening stream only for answerable question IDs', () => {
     const { service, streams } = setup();
     service.rotateListening('session-1', 'user-1', 'question-1', 'en', []);
-    service.rotateListening('session-1', 'user-1', 'session-1-closing', 'en', []);
+    service.rotateListening(
+      'session-1',
+      'user-1',
+      'session-1-closing',
+      'en',
+      [],
+    );
 
     expect(streams.rotateListeningStream).toHaveBeenCalledTimes(1);
     expect(streams.rotateListeningStream).toHaveBeenCalledWith(
