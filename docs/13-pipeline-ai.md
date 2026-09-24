@@ -71,8 +71,15 @@ flowchart TB
 | VAD | Silero VAD dạng ONNX có trạng thái (`silero_vad_onnx.py`), không dùng PyTorch |
 | Giải mã container | PyAV (`av`) — giải mã WebM/Ogg từ trình duyệt theo từng phần |
 | Model mặc định | `WHISPER_MODEL=large-v3-turbo-q5_0` (GGML) |
-| Thiết bị | `WHISPER_DEVICE=cuda`; chú thích ghi `"auto"` sẽ tự hạ xuống CPU khi không có GPU |
+| Thiết bị trực tuyến | `WHISPER_MODEL_DEVICE` (hoặc cấu hình `stt.device`): `auto` \| `cuda` \| `cpu`. Bộ phân giải `resolve_device_and_compute_type` kiểm tra GPU qua `nvidia-smi` và `CUDA_VISIBLE_DEVICES` / `NVIDIA_VISIBLE_DEVICES` |
+| Thiết bị ngoại tuyến | `RICH_MEDIA_WHISPER_DEVICE`: Thiết bị cho luồng chép lời video/chương offline (`auto` \| `cuda` \| `cpu`) |
 | Chế độ giả lập | `TRANSCRIPTION_STUB=true` → dùng `StubTranscriptionEngine` |
+
+#### Cơ chế phân bổ thiết bị và xử lý ngoại lệ
+Hệ thống sử dụng module tập trung `ai-service/src/audio/transcription/device.py`:
+1. **Tự động nhận diện (Auto-detection)**: Khi tham số là `auto`, hệ thống kiểm tra sự hiện diện của GPU. Nếu khả dụng, kích hoạt CUDA và chọn nhãn compute type `float16`; nếu không, tự động chuyển về CPU với nhãn `int8`.
+2. **Cưỡng chế có kiểm soát (Controlled Device Resolution)**: Khi người dùng hoặc cấu hình yêu cầu `cuda` nhưng máy chủ không có GPU NVIDIA, `WhisperModelLoader` chặn khởi động ngầm và ném lỗi có thông điệp hướng dẫn rõ ràng: `Set WHISPER_MODEL_DEVICE=cpu for CPU fallback mode`.
+3. **TTS Device (ONNX Runtime)**: VieNeu và Piper chạy trên ONNX Runtime engine. Mặc định engine sử dụng CPU Execution Provider. Khi triển khai container GPU (`Dockerfile` build kèm `onnxruntime-gpu`), ONNX Runtime tự động kích hoạt `CUDAExecutionProvider`.
 
 Model được nạp **bất đồng bộ** (`engine.preload_async()`) sau khi đăng ký vào registry,
 với chú thích: để gRPC health check có thể pass trong khi GGML còn đang nạp.
@@ -928,7 +935,7 @@ tục làm việc với bản nháp cục bộ — nguyên tắc *fail-soft, kh�
 |-----|---------|---------|----------|
 | `GenerateMailContent` | Biên tập nội dung văn bản (subject + body) | `action`, `instruction`, `subject`, `body`, `language`, `campaign_context` | `subject`, `body` |
 | `GenerateMailDesign` | Sinh khung HTML + style cho template | `prompt`, `language` | `html`, `style` |
-| `GenerateInvitationEmailDrafts` | Soạn sẵn bản nháp thư mời theo ngữ cảnh invite | `invite_id`, `candidate_name`, `candidate_email`, `job_title`, `organization_name`, `interview_url`, `expires_at`, `recruiter_name`, `language` | `subject`, `body`, `preview_text` |
+| `GenerateInvitationEmailDrafts` | Soạn sẵn bản nháp thư mời theo ngữ cảnh invite | `invite_id`, `candidate_name`, `candidate_email`, `job_title`, `organization_name`, `interview_url`, `expires_at`, `recruiter_name`, `language` | `drafts[]` (`subject`, `body`) |
 
 Cả ba RPC đều do `ai-service/src/mail_ai/capabilities.py` cài đặt, gọi xuống
 `JsonProvider` — một lớp trừu tượng mỏng trên `llm_client`. Lớp này chấp nhận bất kỳ

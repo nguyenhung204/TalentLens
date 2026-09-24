@@ -133,8 +133,8 @@ Khi đăng ký với `account_type = 'hr'`, người dùng nhận đồng thời
 | **Campaign** | Chiến dịch tuyển dụng. Gắn 1 JD, 1 ngôn ngữ, danh sách ứng viên, bộ câu hỏi. Trạng thái: `draft` → `published` → `closed`. Tại tầng UI, frontend đặt lại tên miền route là `/jobs` (xem mục 1.2) nhưng API và CSDL giữ nguyên danh từ `campaign` |
 | **Invite** | Thư mời phỏng vấn. Có `token` duy nhất, thời hạn, và **bản chụp câu hỏi** (`questions_snapshot`) đóng băng tại thời điểm phát hành. Khi HR tạo lại thư mời cho cùng một ứng viên còn hiệu lực, hệ thống tái sử dụng invite hiện có thay vì phát hành mới |
 | **Email delivery** | Một bản ghi gửi mail thực tế (`email_deliveries`) với máy trạng thái `QUEUED → PROCESSING → SENT → DELIVERED` (hoặc `BOUNCED` / `COMPLAINED` / `RETRY_WAIT` / `FAILED`). Idempotency bảo đảm bằng khoá `idempotency_key` băm từ payload bất biến |
-| **Mail design** | Một thiết kế email nguyên bản do admin phát hành (`mail_designs` + `mail_design_versions`, trạng thái `DRAFT → RELEASED`). HR kế thừa vào `organization_mail_designs` hoặc tự soạn mới (`custom_mail_templates`) |
-| **Content snapshot** | Bản chụp bất biến `{subject, body, language, html}` được đóng băng vào `campaign_mail_configs` khi HR gắn mail vào campaign; sửa template sau này không ảnh hưởng email đã cấu hình |
+| **Mail design** | Một thiết kế email nguyên bản do admin phát hành (`mail_designs` + `mail_design_versions`, trạng thái `DRAFT → RELEASED`). HR kế thừa vào `organization_mail_designs` hoặc tự soạn mới (`mail_custom_templates`) |
+| **Content snapshot** | Bản chụp bất biến `{subject, body, language, html}` được đóng băng vào `campaign_mails` khi HR gắn mail vào campaign; sửa template sau này không ảnh hưởng email đã cấu hình |
 | **Session** | Một buổi phỏng vấn (`interview_sessions`). Được tạo khi ứng viên "claim" invite |
 | **Question Bank** | Kho câu hỏi. Hai phạm vi (`scope`): `system` (do admin quản lý) và `organization` (của riêng tổ chức) |
 | **Soft turn** | Lượt nói phụ của AI không tính là câu hỏi chính. Router trả về một trong các action: `encourage` (động viên khi im lặng), `clarify` (hỏi rõ thêm), `redirect` (kéo về chủ đề), `follow_up` / `confirm` (đào sâu chủ đề ứng viên vừa nêu), `meta` (tương tác kỹ thuật: nhắc lại câu hỏi…), `wait`, và `next` (chuyển câu chính) |
@@ -156,7 +156,7 @@ d:\ai-interview
 ├── proto/                     Hợp đồng gRPC (ai_service.proto, workflow_service.proto)
 ├── generated/                 Mã sinh từ proto cho Go / TypeScript / Python
 ├── docker/
-│   ├── init-db/               26 tệp SQL khởi tạo và migration tuần tự (00 → 30, có gap)
+│   ├── init-db/               33 tệp SQL khởi tạo và migration tuần tự (00 → 31)
 │   ├── temporal-config/       Dynamic config cho Temporal
 │   └── otel-collector-config.yaml  Cấu hình OpenTelemetry Collector
 ├── api-gateway/               NestJS — API REST, WebSocket, Outbox, tích hợp gRPC
@@ -188,7 +188,7 @@ d:\ai-interview
 | `consents` | Ghi nhận đồng ý thu thập dữ liệu |
 | `interviews` | Vòng đời session, nộp câu trả lời (ghi bền vững + relay signal sang Temporal theo `submission_id`), checkpoint, proctoring, đối soát workflow bị kẹt trạng thái `starting`, consumer Kafka |
 | `media` | Reserve/verify chunk, chốt manifest, segment, observable signal |
-| `mail` | Phân phối email (Resend), kho thiết kế (`mail_designs`), mẫu riêng tổ chức (`custom_mail_templates`), gắn mail vào campaign, AI content/design, webhook Resend, giám sát hàng đợi admin |
+| `mail` | Phân phối email (Resend), kho thiết kế (`mail_designs`), mẫu riêng tổ chức (`mail_custom_templates`), gắn mail vào campaign (`campaign_mails`), AI content/design, webhook Resend, giám sát hàng đợi admin |
 | `realtime` | Socket.IO namespace `/interview` (phiên phỏng vấn) và `/events` (`hr-events.gateway.ts` — tiến độ phân tích CV, cập nhật campaign/candidate, thông báo tạo invite) |
 | `history` | Lịch sử phỏng vấn của ứng viên và chi tiết session |
 | `analytics` | Chuyển tiếp truy vấn analytics sang Workflow Service |

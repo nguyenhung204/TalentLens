@@ -978,7 +978,7 @@ sequenceDiagram
     GW->>MS: sendInvitationEmail(command)
     MS->>TX: execute(fn)
     TX->>PG: BEGIN
-    MS->>PG: SELECT invite, campaign_mail_configs, ...
+    MS->>PG: SELECT invite, campaign_mails, ...
     Note over MS,PG: Render biến {{candidate_name}},<br/>{{interview_url}} vào subject/body/html
     MS->>MS: idempotency_key = sha256(payload)
     MS->>PG: INSERT INTO email_deliveries<br/>ON CONFLICT (idempotency_key) DO NOTHING<br/>RETURNING *

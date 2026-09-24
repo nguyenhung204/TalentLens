@@ -220,6 +220,10 @@ hiện trong `.env.example`:
 
 | Biến | Ghi chú |
 |------|---------|
+| `WHISPER_MODEL_DEVICE` | `auto` (mặc định) \| `cuda` \| `cpu` — cơ chế phân giải thiết bị STT với logging chi tiết và fallback an toàn |
+| `RICH_MEDIA_WHISPER_DEVICE` | `auto` (mặc định) \| `cuda` \| `cpu` — thiết bị cho tác vụ chép lời offline các chương phỏng vấn |
+| `MINIO_PUBLIC_PORT` | Cổng công khai của MinIO cho presigned URL (hữu ích khi qua reverse proxy/tunnel) |
+| `MINIO_PUBLIC_USE_SSL` | `true` \| `false` — bật SSL cho presigned URL client tải lên/xuống media |
 | `WHISPER_N_THREADS` | Bị comment — giới hạn thread cho giải mã CPU |
 | `SILERO_VAD_ONNX` | Bị comment — mặc định là `$WHISPER_MODEL_DIR/silero_vad.onnx` |
 | `HF_HUB_OFFLINE` | `0` |
@@ -230,6 +234,7 @@ hiện trong `.env.example`:
 |------|--------------------------------|----------------------------------------|
 | `STT_BEAM_SIZE` | `2` | **`5`** |
 | `WHISPER_MODEL` | `base` | `large-v3-turbo-q5_0` |
+| `WHISPER_MODEL_DEVICE` | `auto` | `auto` (chuyển `cuda` trong compose.gpu.yml) |
 | `TRANSCRIPTION_STUB` | `true` | `false` |
 
 Nghĩa là chạy trực tiếp mã nguồn (không qua compose) sẽ cho hành vi khác: model nhỏ hơn,
@@ -441,7 +446,7 @@ flowchart LR
 
 | Tình huống | Hệ quả |
 |------------|--------|
-| Môi trường mới (volume rỗng) | Toàn bộ 26 tệp SQL (`00`–`30`, có gap do số `22` bị trùng tên: `22-answer-submission-turn-id.sql` và `22-rich-media-recovery.sql`) chạy tuần tự → schema đầy đủ |
+| Môi trường mới (volume rỗng) | Toàn bộ 33 tệp SQL (`00`–`31`, bao gồm cả hai tệp số `22`: `22-answer-submission-turn-id.sql` và `22-rich-media-recovery.sql`) chạy tuần tự → schema đầy đủ |
 | Môi trường đã có volume, thêm migration mới | **Migration mới KHÔNG chạy** |
 
 Hệ thống có hai cơ chế bù trong mã nguồn:

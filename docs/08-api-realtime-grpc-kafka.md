@@ -101,7 +101,14 @@ thay vì để nó chờ mãi.
 | Cổng chép lời chốt | `transcriptCoalesceBySession` + `evaluateTranscriptFinal` | Gộp/loại bản chép lời chốt trùng lặp |
 | Chống lặp `no_answer` | `noAnswerIndexBySession` | Bỏ tín hiệu trùng |
 | Bộ điều khiển luồng | `flowControllers` | Một `AudioFlowController` cho mỗi session |
-| Điều phối kết thúc | `SessionConcludingCoordinator` | Bắt tay TTS xong ↔ chốt kết thúc |
+| Điều phối kết thúc idempotent | `SessionConcludingCoordinator` | Bắt tay TTS xong ↔ chốt kết thúc; kiểm tra `concludingSessions` để ngăn phát trùng sự kiện và lặp lời cảm ơn TTS khi Kafka/Temporal gửi lại |
+| Thế hệ luồng gRPC | `AudioStreamManager.streamGenerations` | Đếm thế hệ đơn điệu theo `sessionId` và gắn callback `${sessionId}:${streamGeneration}` để loại bỏ dứt điểm sự kiện rớt/kết thúc từ các luồng gRPC cũ |
+
+#### Chi tiết bảo vệ thế hệ luồng âm thanh (`streamGenerations`)
+Khi mạng chập chờn hoặc client tải lại trang, luồng gRPC cũ có thể bị ngắt sau khi luồng gRPC mới đã được khởi tạo. `AudioStreamManager` quản lý:
+1. `streamGenerations`: Lưu thế hệ hiện tại của từng session (tăng dần 1, 2, 3...).
+2. `streamCallbacks`: Lưu các hàm callback ứng với khoá `${sessionId}:${streamGeneration}`.
+3. Khi nhận dữ liệu từ AI Service (`handleAudioResult`) hoặc khi stream kết thúc (`data.on('end')`), hệ thống kiểm tra `activeStream.streamGeneration === streamGeneration`. Nếu thế hệ không khớp, sự kiện bị bỏ qua và ghi log `Ignoring stale stream result`, tránh gây crash hoặc làm đứng luồng âm thanh hiện tại.
 
 Khi socket ngắt (`handleDisconnect`), Gateway dọn: `noAnswerIndexBySession`,
 `transcriptCoalesceBySession`, `sessionConcluding`, `flowControllers` (gọi `dispose()`),
@@ -193,7 +200,7 @@ và **reflection**.
 | `EvaluateSession` | Unary | `SessionEvaluationRequest` | `SessionEvaluationResponse` |
 | `GenerateMailContent` | Unary | `MailContentRequest` | `MailContentResponse` |
 | `GenerateMailDesign` | Unary | `MailDesignRequest` | `MailDesignResponse` |
-| `GenerateInvitationEmailDrafts` | Unary | `InvitationEmailDraftsRequest` | `InvitationEmailDraftsResponse` |
+| `GenerateInvitationEmailDrafts` | Unary | `InvitationEmailDraftRequest` | `InvitationEmailDraftResponse` |
 
 #### Message chính
 

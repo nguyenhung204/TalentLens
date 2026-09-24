@@ -150,34 +150,35 @@ cookie khỏi request.
 | 82 | GET | `/history` | Đã đăng nhập | 200 |
 | 83 | GET | `/history/:sessionId` | Chủ session **hoặc** HR của tổ chức | 200 |
 | 84 | GET | `/analytics` | `admin` | 200 |
-| 85 | GET | `/reports/export/:sessionId/pdf` | `recruiter`, `admin` | 200 |
-| 86 | GET | `/reports/:sessionId/audit` | `recruiter`, `admin` | 200 |
-| 87 | GET | `/interviews/sessions/:sessionId/submissions/:submissionId` | Đã đăng nhập (chủ session) | 200 |
-| 88 | GET | `/settings` | `admin` | 200 |
-| 89 | PATCH | `/settings/:key` | `admin` | 200 |
-| 90 | POST | `/settings/bulk` | `admin` | 204 |
-| 91 | GET | `/internal/settings` | `@Public` (nội bộ, không thuộc CORS công khai) | 200 |
-| 92 | GET | `/mail` | `recruiter` | 200 |
-| 93 | GET | `/mail/library` | `recruiter` | 200 |
-| 94 | GET | `/mail/custom-templates` | `recruiter` | 200 |
-| 95 | POST | `/mail/custom-templates` | `recruiter` | 201 |
-| 96 | PATCH | `/mail/custom-templates/:id` | `recruiter` | 200 |
-| 97 | GET | `/mail/admin/designs` | `admin` | 200 |
-| 98 | POST | `/mail/admin/designs` | `admin` | 201 |
-| 99 | POST | `/mail/admin/designs/:id/versions` | `admin` | 201 |
-| 100 | PATCH | `/mail/admin/design-versions/:id` | `admin` | 200 |
-| 101 | POST | `/mail/admin/design-versions/:id/release` | `admin` | 201 |
-| 102 | GET | `/mail/campaigns/:campaignId/mail` | `recruiter` | 200/204 |
-| 103 | POST | `/mail/campaigns/:campaignId/mail` | `recruiter` | 201 |
-| 104 | POST | `/mail/ai/content-v2` | `recruiter` | 201 |
-| 105 | POST | `/mail/ai/design` | `recruiter` | 201 |
-| 106 | GET | `/mail/monitor` | `admin` | 200 |
-| 107 | POST | `/mail/monitor/:action` | `admin` | 201 |
-| 108 | GET | `/mail/:id` | `recruiter` | 200 |
-| 109 | POST | `/mail/:id/resend` | `recruiter` | 201 |
-| 110 | POST | `/mail/webhooks/resend` | `@Public` (HMAC) | 200 |
+| 85 | GET | `/reports` | `recruiter`, `admin` | 200 |
+| 86 | GET | `/reports/export/:sessionId/pdf` | `recruiter`, `admin` | 200 |
+| 87 | GET | `/reports/:sessionId/audit` | `recruiter`, `admin` | 200 |
+| 88 | GET | `/interviews/sessions/:sessionId/submissions/:submissionId` | Đã đăng nhập (chủ session) | 200 |
+| 89 | GET | `/settings` | `admin` | 200 |
+| 90 | PATCH | `/settings/:key` | `admin` | 200 |
+| 91 | POST | `/settings/bulk` | `admin` | 204 |
+| 92 | GET | `/internal/settings` | `@Public` (nội bộ, không thuộc CORS công khai) | 200 |
+| 93 | GET | `/mail` | `recruiter` | 200 |
+| 94 | GET | `/mail/library` | `recruiter` | 200 |
+| 95 | GET | `/mail/custom-templates` | `recruiter` | 200 |
+| 96 | POST | `/mail/custom-templates` | `recruiter` | 201 |
+| 97 | PATCH | `/mail/custom-templates/:id` | `recruiter` | 200 |
+| 98 | GET | `/mail/admin/designs` | `admin` | 200 |
+| 99 | POST | `/mail/admin/designs` | `admin` | 201 |
+| 100 | POST | `/mail/admin/designs/:id/versions` | `admin` | 201 |
+| 101 | PATCH | `/mail/admin/design-versions/:id` | `admin` | 200 |
+| 102 | POST | `/mail/admin/design-versions/:id/release` | `admin` | 201 |
+| 103 | GET | `/mail/campaigns/:campaignId/mail` | `recruiter` | 200/204 |
+| 104 | POST | `/mail/campaigns/:campaignId/mail` | `recruiter` | 201 |
+| 105 | POST | `/mail/ai/content-v2` | `recruiter` | 201 |
+| 106 | POST | `/mail/ai/design` | `recruiter` | 201 |
+| 107 | GET | `/mail/monitor` | `admin` | 200 |
+| 108 | POST | `/mail/monitor/:action` | `admin` | 201 |
+| 109 | GET | `/mail/:id` | `recruiter` | 200 |
+| 110 | POST | `/mail/:id/resend` | `recruiter` | 201 |
+| 111 | POST | `/mail/webhooks/resend` | `@Public` (HMAC) | 200 |
 
-**Tổng: 110 endpoint REST.**
+**Tổng: 111 endpoint REST.**
 
 ## 7.3. Nhóm Xác thực (`/auth`)
 
@@ -662,13 +663,26 @@ quyền); `404` "Interview session not found".
 
 ## 7.16. Nhóm Báo cáo (`/reports`)
 
-| Endpoint | Quyền | Phản hồi |
-|----------|-------|----------|
-| `GET /reports/export/:sessionId/pdf` | `recruiter`, `admin` | `{ download_url, minio_path }` |
-| `GET /reports/:sessionId/audit` | `recruiter`, `admin` | Dữ liệu audit của session (`ReportService.getSessionAudit`) |
+Controller: `api-gateway/src/reports/report.controller.ts`  
+Service: `api-gateway/src/reports/report.service.ts`  
+Bảo vệ: `RolesGuard` với vai trò `Recruiter` và `Admin`.
 
-`exportPdf` nhận thêm header `Authorization` (qua `@Headers('authorization')`) và truyền
-xuống `ReportService` để Puppeteer dùng khi render trang mẫu.
+| Endpoint | Quyền | Tham số | Phản hồi | Mục đích |
+|----------|-------|---------|----------|----------|
+| `GET /reports` | `recruiter`, `admin` | — | `ReportListItem[]` | Liệt kê hàng đợi báo cáo của các phiên đã hoàn tất thuộc tổ chức |
+| `GET /reports/export/:sessionId/pdf` | `recruiter`, `admin` | `sessionId` (path) | `{ download_url, minio_path }` | Xuất báo cáo PDF qua Puppeteer headless browser |
+| `GET /reports/:sessionId/audit` | `recruiter`, `admin` | `sessionId` (path) | `AuditEntry[]` | Truy xuất toàn bộ audit log của phiên phỏng vấn |
+
+### Chi tiết `GET /reports`
+Truy vấn các phiên có `status = 'completed'` thuộc các chiến dịch mà người dùng là thành viên (`organization_members`). Trường `report_status` được tính toán tự động:
+- `ready`: Video PiP đã hoàn thành (`pip.status = 'ready'`).
+- `attention`: Quá trình ghép PiP hoặc Rich Media job gặp lỗi (`pip.status = 'failed'` hoặc `job.status = 'failed'`).
+- `processing`: Các trạng thái xử lý trung gian còn lại.
+
+### Chi tiết `GET /reports/export/:sessionId/pdf`
+- Giới hạn tải: Điều tiết bởi `pLimit(2)` — tối đa 2 tác vụ render PDF đồng thời trong toàn gateway để bảo vệ RAM/CPU của Node.js.
+- Cơ chế xác thực lặp: Trích xuất `access_token` từ cookie hoặc `Authorization` header để truyền vào Puppeteer, giúp browser nội bộ có thể gọi ngược lại giao diện `/internal/pdf-template/:sessionId` một cách an toàn.
+- File PDF sau khi sinh được tải lên MinIO tại `interview-reports/{sessionId}/report.pdf` và trả về presigned URL có hiệu lực trong 900 giây.
 
 **Quy tắc phân quyền dữ liệu** — `assertHrAccess` yêu cầu tồn tại chuỗi
 `interview_sessions → campaigns → organization_members` khớp người gọi. Ứng viên chủ
@@ -712,7 +726,7 @@ sequenceDiagram
     participant RS as Resend
 
     HR->>GW: POST /mail/campaigns/:id/mail
-    GW->>DB: INSERT campaign_mail_configs (snapshot)
+    GW->>DB: INSERT campaign_mails (snapshot)
     GW-->>HR: 201
 
     HR->>GW: POST /invites → claim → send

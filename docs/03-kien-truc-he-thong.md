@@ -686,13 +686,13 @@ flowchart TB
 Ghi chú:
 
 - `docker/init-db` được mount vào `/docker-entrypoint-initdb.d` của PostgreSQL, nên
-  26 tệp SQL chỉ chạy **một lần khi volume còn rỗng**. Vì vậy `integrity-worker` và
+  33 tệp SQL chỉ chạy **một lần khi volume còn rỗng**. Vì vậy `integrity-worker` và
   `rich-media-worker` có hàm `_ensure_integrity_schema` / `_ensure_schema` tạo bảng
   theo kiểu idempotent cho các môi trường đã khởi tạo volume trước khi có migration mới.
-  Các migration `26-…` đến `30-…` bổ sung schema cho module mail (bảng
+  Các migration `26-…` đến `31-…` bổ sung schema cho module mail (bảng
   `email_deliveries`, `mail_outbox`, `email_webhook_events`, `mail_worker_heartbeats`,
   `mail_designs`, `mail_design_versions`, `system_mail_templates`,
-  `organization_mail_designs`, `custom_mail_templates`, `campaign_mail_configs`) và
+  `organization_mail_designs`, `mail_custom_templates`, `campaign_mails`) và
   seed idempotent cho dữ liệu phát triển (`29-development-demo-data.sql` — chỉ cập
   nhật khi bảng đã tồn tại, an toàn khi chạy lại).
 - Temporal dùng chung PostgreSQL với ứng dụng nhưng bằng user riêng `temporal`

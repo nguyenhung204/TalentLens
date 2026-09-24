@@ -5,8 +5,8 @@
 > trúc, vừa lý giải các quyết định lược đồ có ảnh hưởng đến độ tin cậy, tính bất biến
 > của dữ liệu, và khả năng vận hành độc lập giữa các thành phần.*
 
-Nguồn: 26 tệp SQL trong `docker/init-db/` (`00-temporal-db.sql` đến
-`30-rename-system-mail-templates.sql`), chạy tuần tự theo tên tệp bởi entrypoint của
+Nguồn: 33 tệp SQL trong `docker/init-db/` (`00-temporal-db.sql` đến
+`31-update-tts-first-chunk-cadence.sql`), chạy tuần tự theo tên tệp bởi entrypoint của
 PostgreSQL. Migration **không dùng công cụ ORM**, mỗi tệp là một bước cộng dồn, có
 `CREATE TABLE IF NOT EXISTS` hoặc `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` để đảm bảo
 idempotent.
@@ -23,7 +23,7 @@ idempotent.
 | Sinh khoá chính | `gen_random_uuid()` cho toàn bộ bảng dùng `UUID PRIMARY KEY` |
 | Kiểu thời gian | `TIMESTAMPTZ` toàn hệ thống, mặc định `NOW()` |
 | Lớp truy cập | SQL thuần qua `pg.Pool` (Node.js), `lib/pq` (Go), `psycopg2` (Python) — **không dùng ORM** |
-| Tổng số bảng | **51** (không tính schema riêng của Temporal) |
+| Tổng số bảng | **54** (không tính schema riêng của Temporal) |
 
 Bảng `rate_limit_config` được tạo ở `01-schema.sql` và **vẫn được giữ lại**:
 `03-hr-campaign-schema.sql` có chú thích rõ giữ bảng này (RateLimitService còn nạp
@@ -45,96 +45,217 @@ không còn tạo bảng này. Refresh token chỉ nằm ở Redis.
 | **Nhập CV theo lô** (2) | `cv_import_batches`, `cv_import_items` |
 | **Chiến dịch** (4) | `campaigns`, `campaign_candidates`, `campaign_questions`, `question_bank_items` |
 | **Thư mời** (1) | `invites` |
-| **Buổi phỏng vấn** (4) | `interview_sessions`, `interview_qa`, `consents`, `interview_answer_submissions` (migration 19/20) |
+| **Buổi phỏng vấn** (4) | `interview_sessions`, `interview_qa`, `consents`, `interview_answer_submissions` (migration 19/20/22) |
 | **Media và proctoring** (7) | `interview_media`, `media_upload_reservations`, `session_media_manifests`, `observable_signals`, `session_interrupt_events`, `technical_media_events`, `technical_reports` |
 | **Chấm điểm** (2) | `evaluation_runs`, `evaluation_results` |
 | **Liêm chính** (1) | `integrity_reports` |
-| **Rich media** (2) | `interview_sentence_chapters`, `interview_pip_media` |
-| **Hạ tầng sự kiện** (2) | `outbox_events`, `processed_events` |
-| **Cấu hình / vận hành** (2) | `platform_settings` (migration 16/18), `rate_limit_config` |
+| **Rich media** (3) | `interview_sentence_chapters`, `interview_pip_media`, `rich_media_jobs` (migration 22) |
+| **Hạ tầng sự kiện** (3) | `outbox_events`, `processed_events`, `event_dead_letters` (migration 24) |
+| **Cấu hình / vận hành** (2) | `platform_settings` (migration 16/18/21/23/31), `rate_limit_config` |
 | **Phân phối email** (3) | `email_deliveries`, `mail_outbox`, `email_webhook_events` (migration 26) |
 | **Giám sát mail worker** (1) | `mail_worker_heartbeats` (migration 27) |
-| **Soạn thảo email** (6) | `mail_designs`, `mail_design_versions`, `system_mail_templates`, `organization_mail_designs`, `custom_mail_templates`, `campaign_mail_configs` (migration 28, 30) |
+| **Soạn thảo email** (6) | `mail_designs`, `mail_design_versions`, `system_mail_templates`, `organization_mail_designs`, `mail_custom_templates`, `campaign_mails` (migration 28, 30) |
 | **Audit** (1) | `audit_logs` |
 
-## 6.3. Sơ đồ ERD — Toàn cảnh (quan hệ chính)
+## 6.3. Sơ đồ ERD Tổng quát và Kiến trúc Miền dữ liệu
+
+Hệ thống lưu trữ 54 bảng hoạt động trong cơ sở dữ liệu `interview_platform`, được chia thành **7 miền nghiệp vụ (Bounded Contexts)** chặt chẽ. Dưới đây là sơ đồ kiến trúc dữ liệu toàn cảnh và sơ đồ ERD tổng quát thể hiện đầy đủ các thực thể và quan hệ liên kết xuyên suốt hệ thống.
+
+### 6.3.1. Sơ đồ Kiến trúc Miền dữ liệu (High-Level Bounded Context Data Map)
+
+```mermaid
+flowchart TD
+    subgraph D1["1. Danh tính & Tổ chức (Identity & Org)"]
+        users["users / profiles"]
+        orgs["organizations / organization_members"]
+        cand["candidates"]
+    end
+
+    subgraph D2["2. Tài liệu, CV Analysis & Kỹ năng (CV & Skills)"]
+        cv["cv_documents / cv_import_batches / cv_import_items"]
+        cva["cv_analysis_results / cv_structured_data"]
+        match["cv_jd_match_results / job_roles"]
+        skills["skills / skill_synonyms / skill_relations"]
+    end
+
+    subgraph D3["3. Chiến dịch & Tuyển dụng (Campaigns & Invites)"]
+        jd["job_descriptions"]
+        camp["campaigns / campaign_candidates / campaign_questions"]
+        qbank["question_bank_items"]
+        inv["invites"]
+    end
+
+    subgraph D4["4. Buổi phỏng vấn & Relay (Interview & Submissions)"]
+        sess["interview_sessions / consents"]
+        qa["interview_qa"]
+        subm["interview_answer_submissions"]
+    end
+
+    subgraph D5["5. Media, Giám sát & Chấm điểm (Proctoring & AI Media)"]
+        media["interview_media / media_upload_reservations / session_media_manifests"]
+        proc["observable_signals / session_interrupt_events / technical_*"]
+        eval["evaluation_runs / evaluation_results / integrity_reports"]
+        rich["interview_sentence_chapters / interview_pip_media / rich_media_jobs"]
+    end
+
+    subgraph D6["6. Hệ thống Email (Unified Mail Context)"]
+        mdes["mail_designs / mail_design_versions / system_mail_templates"]
+        morg["organization_mail_designs / mail_custom_templates / campaign_mails"]
+        mdel["email_deliveries / mail_outbox / email_webhook_events / mail_worker_heartbeats"]
+    end
+
+    subgraph D7["7. Hạ tầng Sự kiện & Cấu hình (Infra & Settings)"]
+        evt["outbox_events / processed_events / event_dead_letters"]
+        cfg["platform_settings / rate_limit_config / audit_logs"]
+    end
+
+    %% Cross-Domain Connections
+    users --> orgs
+    orgs --> cand
+    users --> cv
+    cand --> cv
+    cv --> cva
+    cva --> match
+    skills -.-> match
+    jd --> match
+    jd --> camp
+    cand --> camp
+    qbank --> camp
+    camp --> inv
+    inv --> sess
+    cand --> sess
+    sess --> qa
+    qa --> subm
+    sess --> media
+    sess --> proc
+    sess --> eval
+    sess --> rich
+    camp --> morg
+    inv --> mdel
+    morg --> mdel
+    qa -.-> evt
+    subm -.-> evt
+```
+
+### 6.3.2. Sơ đồ ERD Tổng quát Toàn hệ thống (Comprehensive Global ERD)
+
+Sơ đồ ERD dưới đây mô tả đầy đủ toàn bộ 54 bảng hoạt động trong cơ sở dữ liệu và các mối liên kết khoá ngoại (Foreign Key) giữa các miền nghiệp vụ:
 
 ```mermaid
 erDiagram
-    users ||--|| profiles : "có 1"
-    users ||--o{ cv_documents : "tải lên"
-    users ||--o{ job_descriptions : "tạo"
-    users ||--o{ interview_sessions : "tham gia"
-    users ||--o{ organization_members : "là thành viên"
-    users ||--o{ consents : "chấp thuận"
+    %% ==========================================
+    %% 1. MIỀN DANH TÍNH & TỔ CHỨC
+    %% ==========================================
+    users ||--|| profiles : "user_id"
+    users ||--o{ organization_members : "user_id"
+    users ||--o{ candidates : "user_id"
+    users ||--o{ cv_documents : "uploaded_by"
+    users ||--o{ job_descriptions : "created_by"
+    users ||--o{ interview_sessions : "user_id"
+    users ||--o{ consents : "user_id"
+    users ||--o{ interview_answer_submissions : "user_id"
+    users ||--o{ mail_designs : "created_by"
+    users |o--o{ platform_settings : "updated_by"
 
-    organizations ||--o{ organization_members : "gồm"
-    organizations ||--o{ candidates : "quản lý"
-    organizations ||--o{ campaigns : "sở hữu"
-    organizations ||--o{ question_bank_items : "sở hữu (nullable)"
-    organizations ||--o{ cv_import_batches : "sở hữu"
+    organizations ||--o{ organization_members : "org_id"
+    organizations ||--o{ candidates : "organization_id"
+    organizations ||--o{ campaigns : "organization_id"
+    organizations ||--o{ question_bank_items : "organization_id (nullable)"
+    organizations ||--o{ cv_import_batches : "organization_id"
+    organizations ||--o{ organization_mail_designs : "organization_id"
+    organizations ||--o{ mail_custom_templates : "organization_id"
+    organizations ||--o{ email_deliveries : "organization_id"
 
-    candidates ||--o{ campaign_candidates : "tham gia"
-    candidates ||--o{ invites : "được mời"
-    candidates ||--o{ interview_sessions : "gắn với"
-    candidates ||--o{ cv_documents : "gắn với"
-    candidates ||--o{ cv_import_items : "được tạo từ"
-    users |o--o{ candidates : "liên kết tài khoản"
+    %% ==========================================
+    %% 2. MIỀN TÀI LIỆU, PHÂN TÍCH CV & KỸ NĂNG
+    %% ==========================================
+    cv_documents ||--o{ cv_analysis_results : "cv_document_id"
+    cv_documents ||--o{ cv_structured_data : "cv_document_id"
+    cv_documents ||--o{ cv_jd_match_results : "cv_document_id"
+    job_descriptions ||--o{ cv_jd_match_results : "job_description_id"
+    job_roles ||--o{ cv_jd_match_results : "role_id"
 
-    job_descriptions ||--o{ campaigns : "dùng cho"
-    job_descriptions ||--o{ interview_sessions : "dùng cho"
+    skills ||--o{ skill_synonyms : "skill_id"
+    skills ||--o{ skill_relations : "skill_id"
+    skills ||--o{ skill_relations : "related_skill_id"
 
-    campaigns ||--o{ campaign_candidates : "chứa"
-    campaigns ||--o{ campaign_questions : "chứa"
-    campaigns ||--o{ invites : "phát hành"
-    campaigns ||--o{ interview_sessions : "sinh ra"
-    campaigns ||--o{ cv_import_batches : "chứa"
-    campaigns ||--o{ cv_import_items : "chứa"
+    cv_import_batches ||--o{ cv_import_items : "batch_id"
+    cv_documents |o--o{ cv_import_items : "cv_document_id"
+    candidates |o--o{ cv_import_items : "created_candidate_id"
 
-    question_bank_items |o--o{ campaign_questions : "nguồn"
+    %% ==========================================
+    %% 3. MIỀN CHIẾN DỊCH & THƯ MỜI
+    %% ==========================================
+    job_descriptions ||--o{ campaigns : "job_description_id"
+    campaigns ||--o{ campaign_candidates : "campaign_id"
+    campaigns ||--o{ campaign_questions : "campaign_id"
+    campaigns ||--o{ invites : "campaign_id"
+    campaigns ||--o{ interview_sessions : "campaign_id"
+    campaigns ||--o{ cv_import_batches : "campaign_id"
+    campaigns ||--o{ cv_import_items : "campaign_id"
+    campaigns ||--o| campaign_mails : "campaign_id"
+    campaigns ||--o{ email_deliveries : "campaign_id"
 
-    cv_documents |o--o{ campaign_candidates : "CV đính kèm"
-    cv_documents |o--o{ interview_sessions : "CV dùng"
-    cv_documents |o--o{ cv_import_items : "tạo ra"
+    candidates ||--o{ campaign_candidates : "candidate_id"
+    candidates ||--o{ invites : "candidate_id"
+    candidates ||--o{ interview_sessions : "candidate_id"
+    candidates ||--o{ cv_documents : "candidate_id"
+    candidates |o--o{ email_deliveries : "candidate_id"
 
-    cv_import_batches ||--o{ cv_import_items : "gồm"
+    cv_documents |o--o{ campaign_candidates : "cv_document_id"
+    question_bank_items |o--o{ campaign_questions : "source_question_id"
+    invites |o--o| interview_sessions : "invite_id"
+    invites |o--o{ email_deliveries : "invite_id"
 
-    invites |o--o| interview_sessions : "sinh session"
-    invites |o--o{ email_deliveries : "gửi thư mời"
+    %% ==========================================
+    %% 4. MIỀN BUỔI PHỎNG VẤN & TRẢ LỜI BỀN VỮNG
+    %% ==========================================
+    job_descriptions ||--o{ interview_sessions : "job_description_id"
+    cv_documents |o--o{ interview_sessions : "cv_document_id"
+    interview_sessions ||--o{ consents : "session_id"
+    interview_sessions ||--o{ interview_qa : "session_id"
+    interview_sessions ||--o{ interview_answer_submissions : "session_id"
+    interview_qa |o--o| interview_answer_submissions : "qa_id"
 
-    organizations ||--o{ email_deliveries : "sở hữu"
-    organizations ||--o{ organization_mail_designs : "sở hữu"
-    organizations ||--o{ custom_mail_templates : "sở hữu"
-
-    mail_designs ||--o{ mail_design_versions : "gồm"
-    mail_design_versions |o--o{ system_mail_templates : "dùng làm nguồn"
-    mail_design_versions |o--o{ organization_mail_designs : "dùng làm nguồn"
-    mail_design_versions |o--o{ custom_mail_templates : "dùng làm nguồn"
-    mail_design_versions |o--o{ campaign_mail_configs : "dùng làm nguồn"
-
-    campaigns ||--o{ campaign_mail_configs : "cấu hình"
-
-    email_deliveries ||--o| mail_outbox : "đẩy ra hàng đợi"
-    email_deliveries ||--o{ email_webhook_events : "nhận trạng thái"
-
-    interview_sessions ||--o{ interview_qa : "gồm"
-    interview_sessions ||--o{ interview_answer_submissions : "relay câu trả lời"
-    interview_sessions ||--o{ consents : "có"
-    interview_sessions ||--o{ interview_media : "có"
-    interview_sessions ||--o{ media_upload_reservations : "có"
-    interview_sessions ||--o{ session_media_manifests : "có"
-    interview_sessions ||--o{ observable_signals : "có"
-    interview_sessions ||--o{ session_interrupt_events : "có"
-    interview_sessions ||--o{ technical_media_events : "có"
-    interview_sessions ||--o| technical_reports : "có 0..1"
-    interview_sessions ||--o{ evaluation_runs : "có"
-    interview_sessions ||--o{ evaluation_results : "có"
-    interview_sessions ||--o| integrity_reports : "có 0..1"
-    interview_sessions ||--o{ interview_sentence_chapters : "có"
-    interview_sessions ||--o| interview_pip_media : "có 0..1"
+    %% ==========================================
+    %% 5. MEDIA, PROCTORING, ĐÁNH GIÁ & RICH MEDIA
+    %% ==========================================
+    interview_sessions ||--o{ interview_media : "session_id"
+    interview_sessions ||--o{ media_upload_reservations : "session_id"
+    interview_sessions ||--o{ session_media_manifests : "session_id"
+    interview_sessions ||--o{ observable_signals : "session_id"
+    interview_sessions ||--o{ session_interrupt_events : "session_id"
+    interview_sessions ||--o{ technical_media_events : "session_id"
+    interview_sessions ||--o| technical_reports : "session_id"
+    interview_sessions ||--o{ evaluation_runs : "session_id"
+    interview_sessions ||--o{ evaluation_results : "session_id"
+    interview_sessions ||--o| integrity_reports : "session_id"
+    interview_sessions ||--o{ interview_sentence_chapters : "session_id"
+    interview_sessions ||--o| interview_pip_media : "session_id"
+    interview_sessions ||--o| rich_media_jobs : "session_id"
 
     interview_media |o--o{ interview_qa : "video_segment_id"
-    evaluation_runs ||--o{ evaluation_results : "sinh"
+    evaluation_runs ||--o{ evaluation_results : "run_id"
+
+    %% ==========================================
+    %% 6. MIỀN EMAIL (MAIL BOUNDED CONTEXT)
+    %% ==========================================
+    mail_designs ||--o{ mail_design_versions : "design_id"
+    mail_design_versions |o--o{ system_mail_templates : "design_version_id"
+    mail_design_versions |o--o{ organization_mail_designs : "source"
+    mail_design_versions |o--o{ mail_custom_templates : "source_design_version_id"
+    mail_design_versions |o--o{ campaign_mails : "source_design_version_id"
+    organization_mail_designs |o--o{ mail_custom_templates : "source_organization_design_id"
+    organization_mail_designs |o--o{ campaign_mails : "source_organization_design_id"
+    mail_custom_templates |o--o{ campaign_mails : "source_custom_template_id"
+
+    email_deliveries ||--o| mail_outbox : "delivery_id"
+    email_deliveries ||--o{ email_webhook_events : "provider_message_id"
+
+    %% ==========================================
+    %% 7. HẠ TẦNG SỰ KIỆN, OUTBOX & DEAD LETTER
+    %% ==========================================
+    outbox_events ||--o{ event_dead_letters : "DLQ khi retry > 5"
 ```
 
 ## 6.4. Sơ đồ ERD — Miền Danh tính và Tổ chức
@@ -505,7 +626,14 @@ Ngoài ra migration `17-interview-workflow-recovery.sql` bổ sung trạng thái
 | Bảng | Ràng buộc | Mục đích |
 |------|-----------|----------|
 | `interview_qa` | `UNIQUE INDEX idx_interview_qa_session_question (session_id, question_index)` | Chống trùng câu trả lời; là khoá cho UPSERT ở `submitAnswer` và `handleSessionCompleted` |
-| `consents` | `UNIQUE (session_id, user_id)` | Một bản ghi đồng ý cho mỗi cặp |
+| `consents` | `UNIQUE (session_id, user_id)` | Một bản ghi đồng ý cho mỗi cặp ứng viên - phiên phỏng vấn |
+
+**Bảng `consents` và cơ chế Authoritative Consent Persistence**:
+Bảng `consents` được tạo trong migration `03` và lưu trữ sự đồng ý pháp lý của ứng viên:
+- Cột: `id` (UUID PK), `session_id` (UUID FK cascade), `user_id` (UUID FK cascade), `mic` (BOOLEAN), `camera` (BOOLEAN), `screen` (BOOLEAN), `llm_processing` (BOOLEAN), `retention_days` (INTEGER, mặc định 90), `accepted_at` (TIMESTAMPTZ, mặc định `NOW()`).
+- Ràng buộc: `UNIQUE (session_id, user_id)` ngăn chặn bản ghi trùng lặp và loại bỏ khả năng rò rỉ quyền chéo phiên.
+- Xác thực bền vững: `InterviewLifecycleRepository.hasValidConsent(client, sessionId, userId)` truy vấn bảng này để kiểm tra xem cả 4 cờ (`mic`, `camera`, `screen`, `llm_processing`) đều bằng `true`.
+- Toàn bộ các điểm vào/phục hồi phiên (`invites.claim()`, `interview.startInterview()`, `interview.getCheckpoint()`, `proctoring.resumeSession()`) đều dựa trên kết quả của `hasValidConsent()`. Khi ứng viên bị ngắt kết nối và quay lại, giao diện frontend nhận được cờ `has_consent = true` và tự động bỏ qua màn hình yêu cầu đồng thuận lại.
 
 **Quan hệ vòng giữa `invites` và `interview_sessions`** — `invites.session_id` trỏ tới
 `interview_sessions.id`, đồng thời `interview_sessions.invite_id` trỏ ngược lại
@@ -649,6 +777,21 @@ erDiagram
         TIMESTAMPTZ updated_at
     }
 
+    rich_media_jobs {
+        UUID session_id PK,FK "REFERENCES interview_sessions(id), CASCADE"
+        INTEGER manifest_revision "NOT NULL, DEFAULT 0"
+        VARCHAR20 status "CHECK: pending|processing|retry_wait|ready|failed"
+        INTEGER attempt_count "NOT NULL, DEFAULT 0"
+        TIMESTAMPTZ next_attempt_at "NOT NULL, NOW()"
+        UUID lease_token "NULL"
+        TIMESTAMPTZ lease_expires_at "NULL"
+        TEXT last_error "NULL"
+        TIMESTAMPTZ last_started_at "NULL"
+        TIMESTAMPTZ last_completed_at "NULL"
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
+    }
+
     interview_sessions ||--o{ interview_media : ""
     interview_sessions ||--o{ media_upload_reservations : ""
     interview_sessions ||--o{ session_media_manifests : ""
@@ -660,6 +803,7 @@ erDiagram
     interview_sessions ||--o| integrity_reports : ""
     interview_sessions ||--o{ interview_sentence_chapters : ""
     interview_sessions ||--o| interview_pip_media : ""
+    interview_sessions ||--o| rich_media_jobs : ""
     evaluation_runs ||--o{ evaluation_results : ""
 ```
 
@@ -673,6 +817,8 @@ erDiagram
 | `integrity_reports` | `UNIQUE (session_id)` |
 | `interview_sentence_chapters` | `UNIQUE (session_id, question_index, sentence_index)` |
 | `interview_pip_media` | `UNIQUE (session_id)` |
+| `interview_media` | `UNIQUE (session_id, minio_path)` (idx migration 22) |
+| `rich_media_jobs` | `PRIMARY KEY (session_id)` |
 
 **Giá trị mặc định của `technical_reports.disclaimer`** (nguyên văn trong SQL):
 "Technical observations only — not a judgment of personality, honesty, or confidence."
@@ -695,6 +841,7 @@ erDiagram
         VARCHAR255 topic "NOT NULL"
         JSONB payload "NOT NULL"
         VARCHAR20 status "NOT NULL, DEFAULT pending"
+        TIMESTAMPTZ next_attempt_at "NOT NULL, DEFAULT NOW() (migration 25)"
         TIMESTAMPTZ created_at "NOT NULL"
         TIMESTAMPTZ processed_at "NULL"
         INTEGER retry_count "NOT NULL, DEFAULT 0"
@@ -705,6 +852,21 @@ erDiagram
         VARCHAR255 event_id PK
         VARCHAR255 topic "NOT NULL"
         TIMESTAMPTZ processed_at "NOT NULL, idx cho TTL cleanup"
+    }
+
+    event_dead_letters {
+        UUID id PK "gen_random_uuid() (migration 24)"
+        VARCHAR64 source "NOT NULL"
+        VARCHAR255 event_id "NOT NULL"
+        VARCHAR255 topic "NOT NULL"
+        VARCHAR100 aggregate_type "NULL"
+        VARCHAR255 aggregate_id "NULL"
+        VARCHAR100 event_type "NULL"
+        JSONB payload "NOT NULL"
+        TEXT error_message "NOT NULL"
+        INTEGER retry_count "NOT NULL, DEFAULT 0"
+        TIMESTAMPTZ failed_at "NOT NULL, NOW()"
+        TIMESTAMPTZ resolved_at "NULL"
     }
 
     audit_logs {
@@ -719,16 +881,18 @@ erDiagram
     }
 ```
 
-**Index**
+**Index và Ràng buộc**
 
-| Index | Định nghĩa | Mục đích |
+| Index / Ràng buộc | Định nghĩa | Mục đích |
 |-------|------------|----------|
-| `idx_outbox_events_status_created` | `(status, created_at) WHERE status = 'pending'` | Index **bộ phận** — chỉ đánh index hàng đang chờ, giúp `OutboxRelayWorker` poll nhanh |
+| `idx_outbox_events_status_next_attempt` | `(status, next_attempt_at, created_at) WHERE status = 'pending'` | Index **bộ phận** (migration 25) — điều phối retry outbox theo thời điểm |
 | `idx_processed_events_processed_at` | `(processed_at)` | Dọn dẹp theo TTL |
+| `idx_event_dead_letters_pending` | `(failed_at) WHERE resolved_at IS NULL` | Index bộ phận cho các sự kiện chết chưa được xử lý |
+| `event_dead_letters` | `UNIQUE (source, event_id)` | Đảm bảo tính duy nhất cho sự kiện lưu vào DLQ |
 | `idx_audit_logs_org_created` | `(organization_id, created_at DESC)` | Truy vấn dòng thời gian audit theo tổ chức |
 
 **Giá trị `outbox_events.status`** — `pending` → `processed` hoặc `failed`
-(sau `MAX_RETRY_COUNT` = 5 lần).
+(sau `MAX_RETRY_COUNT` = 5 lần, chuyển vào `event_dead_letters`).
 
 **Ghi chú về `audit_logs`** — Bảng cố ý **không có khoá ngoại** để bản ghi audit vẫn tồn
 tại sau khi thực thể gốc bị xoá.
@@ -781,6 +945,7 @@ erDiagram
         VARCHAR255 submission_id "NOT NULL"
         CHAR64 payload_hash "NOT NULL"
         VARCHAR500 question_id "NOT NULL"
+        VARCHAR500 turn_id "NULL (migration 22), Temporal-owned conversational identity"
         INTEGER question_index "NOT NULL"
         TEXT question_text "NOT NULL"
         TEXT answer_text "NOT NULL"
@@ -819,6 +984,7 @@ erDiagram
 | `skill_relations` | `UNIQUE (skill_id, related_skill_id, relation_type)`, `CHECK (skill_id <> related_skill_id)` | Quan hệ parent/child/related |
 | `platform_settings` | `key` PK | Cấu hình TTS/STT admin chỉnh; AI Service làm mới mỗi 60s (migration 16/18) |
 | `interview_answer_submissions` | `UNIQUE (session_id, submission_id)` | Relay câu trả lời đúng-một-lần; index bộ phận `idx_answer_submissions_relay` cho các trạng thái đang xử lý (migration 19/20) |
+| `interview_answer_submissions` | `idx_answer_submissions_session_turn (session_id, turn_id, created_at DESC)` | Truy vấn lịch sử theo lượt hội thoại (turn_id) (migration 22) |
 
 **Skill graph** — Ba bảng `skills`, `skill_synonyms`, `skill_relations` là ontology kỹ năng
 IT phục vụ `SkillNormalizer` trong phân tích CV. Bảng `job_roles` (migration 01) được
@@ -848,12 +1014,12 @@ erDiagram
     mail_designs ||--o{ mail_design_versions : "gồm"
     mail_design_versions ||--o{ system_mail_templates : "xuất bản dưới dạng"
     mail_designs ||--o{ organization_mail_designs : "được tổ chức lưu"
-    mail_design_versions ||--o{ custom_mail_templates : "được HR dùng làm nguồn"
-    mail_design_versions ||--o{ campaign_mail_configs : "được gắn vào campaign"
+    mail_design_versions ||--o{ mail_custom_templates : "được HR dùng làm nguồn"
+    mail_design_versions ||--o{ campaign_mails : "được gắn vào campaign"
 
     organizations ||--o{ organization_mail_designs : "sở hữu"
-    organizations ||--o{ custom_mail_templates : "sở hữu"
-    campaigns ||--o{ campaign_mail_configs : "cấu hình"
+    organizations ||--o{ mail_custom_templates : "sở hữu"
+    campaigns ||--o| campaign_mails : "cấu hình"
 
     email_deliveries {
         UUID id PK
@@ -923,7 +1089,7 @@ erDiagram
         UUID id PK
         VARCHAR255 name "NOT NULL"
         VARCHAR10 language "CHECK IN (en, vi)"
-        UUID design_version_id FK "NOT NULL"
+        UUID design_version_id FK "NOT NULL, REFERENCES mail_design_versions(id)"
         JSONB content_snapshot "{subject, body, language}"
         UUID created_by FK
     }
@@ -931,30 +1097,40 @@ erDiagram
     organization_mail_designs {
         UUID id PK
         UUID organization_id FK "NOT NULL, CASCADE"
-        UUID design_version_id FK "NOT NULL"
         VARCHAR255 name "NOT NULL"
-        UUID created_by FK
+        VARCHAR10 language "CHECK IN (en, vi)"
+        VARCHAR20 source "CHECK IN (AI_GENERATED, CUSTOM)"
+        TEXT html "NOT NULL"
+        VARCHAR50 style "NOT NULL"
+        UUID created_by FK "NULL, SET NULL"
+        TIMESTAMPTZ created_at
     }
 
-    custom_mail_templates {
+    mail_custom_templates {
         UUID id PK
         UUID organization_id FK "NOT NULL, CASCADE"
         VARCHAR255 name "NOT NULL"
-        UUID design_version_id FK "NULL"
-        TEXT design_html "NULL"
-        JSONB content_snapshot "{subject, body, language}"
-        UUID created_by FK
+        VARCHAR10 language "CHECK IN (en, vi)"
+        TEXT design_html_snapshot "NOT NULL"
+        JSONB content_snapshot "NOT NULL"
+        UUID source_design_version_id FK "NULL, SET NULL"
+        UUID source_organization_design_id FK "NULL, SET NULL"
+        UUID created_by FK "NULL, SET NULL"
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
     }
 
-    campaign_mail_configs {
-        UUID id PK
-        UUID campaign_id FK,UK "NOT NULL, CASCADE"
-        UUID design_version_id FK "NULL"
-        UUID organization_design_id FK "NULL"
-        UUID custom_template_id FK "NULL"
-        TEXT design_html_snapshot "NULL"
-        JSONB content_snapshot "{subject, body, language}"
-        UUID created_by FK
+    campaign_mails {
+        UUID campaign_id PK,FK "REFERENCES campaigns(id), CASCADE"
+        UUID organization_id FK "NOT NULL, CASCADE"
+        TEXT design_html_snapshot "NOT NULL"
+        JSONB content_snapshot "NOT NULL"
+        UUID source_design_version_id FK "NULL, SET NULL"
+        UUID source_organization_design_id FK "NULL, SET NULL"
+        UUID source_custom_template_id FK "NULL, SET NULL"
+        UUID attached_by FK "NULL, SET NULL"
+        TIMESTAMPTZ attached_at
+        TIMESTAMPTZ updated_at
     }
 
     mail_worker_heartbeats {
@@ -974,11 +1150,12 @@ erDiagram
 | `email_webhook_events` | `UNIQUE (provider, provider_event_id)` | Chống webhook trùng lặp |
 | `mail_design_versions` | `(design_id, version_number)` UNIQUE | Mỗi design có chuỗi version tuyến tính |
 | `system_mail_templates` | `(name, language)` UNIQUE | Mỗi ngôn ngữ có đúng 1 bản đã phát hành |
-| `campaign_mail_configs` | `campaign_id UNIQUE` | Một campaign có tối đa 1 cấu hình mail |
+| `campaign_mails` | `PRIMARY KEY (campaign_id)` | Một campaign có tối đa 1 cấu hình mail (gắn liền theo 1:1) |
+| `mail_custom_templates` | `idx_mail_custom_templates_scope (organization_id, updated_at DESC)` | Truy vấn template tùy chỉnh theo tổ chức |
 
 **Thiết kế snapshot** — `content_snapshot` ở `system_mail_templates`,
-`custom_mail_templates`, `campaign_mail_configs` đều là `JSONB` bất biến `{subject, body,
-language}`. Khi HR gắn mail vào campaign, `design_html_snapshot` cũng được sao chép.
+`mail_custom_templates`, `campaign_mails` đều là `JSONB` bất biến `{subject, body,
+language}`. Khi HR gắn mail vào campaign, `design_html_snapshot` cũng được sao chép nguyên bản.
 Nguyên tắc này bảo đảm: (a) email đã xếp hàng không bị thay đổi khi admin sửa design gốc;
 (b) replay kiểm chứng độc lập với trạng thái hiện tại; (c) audit có thể tái dựng chính
 xác nội dung đã gửi.
@@ -1016,11 +1193,18 @@ coi worker là "chết" nếu không thấy trong 90 giây.
 | `18-admin-runtime-settings.sql` | Seed thêm các tham số audio runtime vào `platform_settings` |
 | `19-answer-submission-outbox.sql` | `interview_answer_submissions` (relay câu trả lời bền vững) |
 | `20-answer-submission-relay-lease.sql` | Thêm cột lease + trạng thái `retry_wait`/`delivering` cho relay |
+| `21-stream-settings.sql` | Seed cấu hình luồng audio vào `platform_settings`: Whisper model/device (`large-v3-turbo-q5_0`), CPU threads, flow buffer (`max_buffer_bytes`, watermarks), lexicon |
+| `22-answer-submission-turn-id.sql` | Thêm cột `turn_id` vào `interview_answer_submissions` và index `idx_answer_submissions_session_turn` |
+| `22-rich-media-recovery.sql` | Tạo bảng `rich_media_jobs` (hàng đợi phục hồi PiP/chapters) và unique index `interview_media(session_id, minio_path)` |
+| `23-tts-expressiveness.sql` | Nâng cấu hình `tts.vieneu.temperature` từ 0.75 lên 0.82 cho ngữ điệu tự nhiên |
+| `24-event-dead-letters.sql` | Tạo bảng `event_dead_letters` (Dead Letter Queue lưu sự kiện outbox/inbox hỏng) |
+| `25-outbox-next-attempt.sql` | Thêm cột `next_attempt_at` và index `idx_outbox_events_status_next_attempt` cho `outbox_events` |
 | `26-mail-delivery.sql` | `email_deliveries`, `mail_outbox`, `email_webhook_events` — máy trạng thái gửi mail, outbox vận chuyển, nhật ký webhook |
 | `27-mail-worker-heartbeat.sql` | `mail_worker_heartbeats` — giám sát mail worker |
-| `28-mail-authoring.sql` | `mail_designs`, `mail_design_versions`, `system_mail_templates`, `organization_mail_designs`, `custom_mail_templates`, `campaign_mail_configs`; thêm `html_body` vào `email_deliveries`; seed 4 template hệ thống |
+| `28-mail-authoring.sql` | `mail_designs`, `mail_design_versions`, `system_mail_templates`, `organization_mail_designs`, `mail_custom_templates`, `campaign_mails`; thêm `html_body` vào `email_deliveries`; seed 4 template hệ thống |
 | `29-development-demo-data.sql` | Dữ liệu demo cho môi trường phát triển |
 | `30-rename-system-mail-templates.sql` | Đổi tên template hệ thống sang tên tiếng Anh theo chủ đề, đồng nhất giữa các ngôn ngữ |
+| `31-update-tts-first-chunk-cadence.sql` | Cập nhật `tts.vieneu.first_chunk_seconds` thành 0.80s loại bỏ hiện tượng giật âm thanh ở gói phát đầu |
 
 **Đặc điểm migration** — Từ tệp `02` trở đi, mọi câu lệnh dùng `CREATE TABLE IF NOT EXISTS`,
 `ADD COLUMN IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, `DROP CONSTRAINT IF EXISTS` —

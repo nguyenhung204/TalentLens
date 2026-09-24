@@ -533,7 +533,7 @@ sở hữu). Hệ quả: xoá `cv_documents` **không** xoá kết quả phân t
 ### Vệ sinh HTML cho email
 
 Mọi HTML đưa vào `mail_designs`, `mail_design_versions`, `organization_mail_designs`,
-hoặc `custom_mail_templates` đều phải đi qua `sanitizeMailDesignHtml`
+hoặc `mail_custom_templates` đều phải đi qua `sanitizeMailDesignHtml`
 (`api-gateway/src/mail/html-sanitizer.ts`). Hàm này thực thi một mô hình *allow-by-denial*
 với bốn lớp:
 

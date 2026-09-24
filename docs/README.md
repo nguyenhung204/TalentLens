@@ -37,7 +37,7 @@ Các quy ước chung:
 | 03 | [Kiến trúc hệ thống](./03-kien-truc-he-thong.md) | Sơ đồ ngữ cảnh, container, thành phần, triển khai, luồng dữ liệu (gồm luồng mail mới) |
 | 04 | [Sơ đồ Use Case](./04-so-do-usecase.md) | Use case tổng quát + phân rã theo nhóm chức năng (gồm mail authoring và dashboard HR) |
 | 05 | [Đặc tả chức năng](./05-dac-ta-chuc-nang.md) | Đặc tả chi tiết từng chức năng: input, xử lý, output, quy tắc (gồm mail delivery, authoring, AI) |
-| 06 | [Cơ sở dữ liệu và ERD](./06-co-so-du-lieu-erd.md) | Toàn bộ bảng, cột, khoá, ràng buộc, index, sơ đồ ERD (gồm `email_deliveries`, `mail_outbox`, `mail_designs`, `custom_mail_templates`, …) |
+| 06 | [Cơ sở dữ liệu và ERD](./06-co-so-du-lieu-erd.md) | Toàn bộ bảng, cột, khoá, ràng buộc, index, sơ đồ ERD (gồm `email_deliveries`, `mail_outbox`, `mail_designs`, `mail_custom_templates`, …) |
 | 07 | [API REST](./07-api-rest.md) | Danh mục endpoint, quyền truy cập, tham số, phản hồi (gồm nhóm `/mail/*` và `/mail/admin/*`) |
 | 08 | [API Realtime, gRPC, Kafka](./08-api-realtime-grpc-kafka.md) | WebSocket events (namespace `/interview` và `/events`), hợp đồng gRPC (gồm `GenerateMailContent`, `GenerateMailDesign`, `GenerateInvitationEmailDrafts`), hợp đồng sự kiện Kafka |
 | 09 | [Sơ đồ Activity](./09-so-do-activity.md) | Sơ đồ hoạt động cho các luồng nghiệp vụ chính (gồm luồng gửi mail qua outbox) |
@@ -46,20 +46,23 @@ Các quy ước chung:
 | 12 | [Workflow Temporal](./12-workflow-temporal.md) | Máy trạng thái phỏng vấn, signal, activity, quy tắc nghiệp vụ |
 | 13 | [Pipeline AI](./13-pipeline-ai.md) | STT, TTS, LLM, RAG, phân tích CV, kiểm tra liêm chính, **Mail AI capabilities** |
 | 14 | [Bảo mật và phân quyền](./14-bao-mat-phan-quyen.md) | Xác thực, RBAC, quyền dữ liệu, quyền riêng tư, lưu trữ, webhook HMAC, xác thực namespace `/events` |
-| 15 | [Cấu hình và vận hành](./15-cau-hinh-van-hanh.md) | Biến môi trường (gồm nhóm `MAIL_*`, `RESEND_*`, `PUBLIC_APP_URL`), khởi tạo, health check, CI, retention |
+| 15 | [Cấu hình và vận hành](./15-cau-hinh-van-hanh.md) | Biến môi trường (gồm nhóm `MAIL_*`, `RESEND_*`, `PUBLIC_APP_URL`, `WHISPER_MODEL_DEVICE`, `RICH_MEDIA_WHISPER_DEVICE`), khởi tạo, health check, CI, retention |
+| App | [Cấu hình Stream](./stream-settings.md) | Hướng dẫn điều chỉnh các tham số âm thanh thời gian thực (TTS, STT, endpointing, watermarks) |
+| Reports | [Thư mục Báo cáo & RCA](./reports/) | Tập hợp các báo cáo nghiệm thu thiết bị, SLO, và phân tích nguyên nhân gốc rễ (RCA) |
 
 ## Tài liệu kỹ thuật có sẵn trong repository
 
-Hai tài liệu dưới đây đã tồn tại trước bộ tài liệu này và vẫn còn hiệu lực:
-
-- [voice-interview-phase1-slo.md](./voice-interview-phase1-slo.md) — tiêu chí nghiệm thu SLO
-  cho luồng phỏng vấn thoại (độ trễ endpointing, độ trễ TTS, kịch bản kiểm thử staging).
+- [stream-settings.md](./stream-settings.md) — chi tiết tham số âm thanh và luồng buffer realtime.
+- [voice-interview-phase1-slo.md](./voice-interview-phase1-slo.md) — tiêu chí nghiệm thu SLO cho luồng phỏng vấn thoại (độ trễ endpointing, độ trễ TTS, kịch bản kiểm thử staging).
 - [voice-interview-phase2.md](./voice-interview-phase2.md) — điều kiện tiên quyết cho giai đoạn 2.
+- [reports/2026-09-19-devices-and-consent-verification.md](./reports/2026-09-19-devices-and-consent-verification.md) — báo cáo nghiệm thu cơ chế phân bổ thiết bị STT/TTS và lưu trữ quyền đồng thuận.
+- [reports/2026-09-19-devices-and-consent-fixes.md](./reports/2026-09-19-devices-and-consent-fixes.md) — chi tiết kỹ thuật khắc phục lỗi đồng thuận và thiết bị phần cứng.
+- [reports/2026-09-root-cause-analysis-realtime-lifecycle.md](./reports/2026-09-root-cause-analysis-realtime-lifecycle.md) — phân tích nguyên nhân gốc rễ vòng đời phiên phỏng vấn và khắc phục gRPC stream stale events.
+- [reports/2026-09-24-bao-cao-ton-tai-va-rui-ro-du-an.md](./reports/2026-09-24-bao-cao-ton-tai-va-rui-ro-du-an.md) — báo cáo kiểm tra toàn diện các vấn đề tồn tại, nợ kỹ thuật và rủi ro vận hành của toàn bộ 4 microservices.
 
 ## Những thay đổi cấu trúc đáng chú ý trong phiên bản hiện tại
 
-Phiên bản này của bộ tài liệu phản ánh một đợt refactor lớn trong mã nguồn, chủ yếu
-xung quanh hai trục:
+Phiên bản này của bộ tài liệu phản ánh các đợt hoàn thiện và chuẩn hoá lớn trong mã nguồn:
 
 1. **Bổ sung hệ thống phân phối email hoàn chỉnh.** Trước đây, việc gửi thư mời
    chỉ là một hàm giả lập (`sendInviteEmailStub`). Hiện tại, hệ thống có đầy đủ
@@ -84,3 +87,30 @@ xung quanh hai trục:
    `cv.analysis.progress`, `campaign.updated`, `candidate.updated`, `invite.created`
    đến dashboard HR. Kênh này dùng xác thực bằng cookie `access_token` hoặc Bearer
    token và kiểm tra quyền theo `organization_members`.
+
+4. **Lưu trữ đồng thuận bền vững (Authoritative Consent Persistence).** Bổ sung phương
+   thức `hasValidConsent()` trong `InterviewLifecycleRepository`, kiểm tra đầy đủ 4 quyền
+   (`mic`, `camera`, `screen`, `llm_processing`) trong bảng `consents` với khoá tổng hợp
+   `(session_id, user_id)`. Mọi luồng bắt đầu (`startInterview`), khôi phục (`resumeSession`),
+   lấy checkpoint (`getCheckpoint`), và nhận lời mời (`claim`) đều kiểm tra đồng thuận
+   từ cơ sở dữ liệu, cho phép frontend bỏ qua bước hỏi lại đồng thuận khi ứng viên kết nối lại.
+
+5. **Phân bổ thiết bị STT/TTS và dự phòng có kiểm soát.** Bổ sung bộ phân giải thiết bị
+   `resolve_device_and_compute_type()` trong `ai-service/src/audio/transcription/device.py`
+   hỗ trợ tự động nhận diện CUDA hoặc cưỡng chế qua biến `WHISPER_MODEL_DEVICE` (`auto`/`cuda`/`cpu`).
+   Nếu CUDA được yêu cầu nhưng không phát hiện GPU, hệ thống ghi log lỗi tường minh và
+   hướng dẫn fallback CPU thay vì crash ngầm. Công cụ TTS cũng hỗ trợ cơ chế nạp provider
+   linh hoạt giữa VieNeu ONNX và Piper ONNX (có tuỳ chọn `onnxruntime-gpu`).
+
+6. **Bảo vệ vòng đời phiên và loại bỏ sự kiện gRPC trễ (Stale Stream Eviction).**
+   - Trong `SessionConcludingCoordinator`, phương thức `begin()` được trang bị cơ chế
+     idempotency với early-return, ngăn chặn hoàn toàn việc phát trùng lặp sự kiện kết thúc
+     và nói lời cảm ơn TTS nhiều lần khi Kafka/Temporal re-deliver sự kiện.
+   - Trong `AudioStreamManager`, bổ sung bộ đếm thế hệ luồng đơn điệu `streamGenerations`
+     và khoá callback theo cặp `${sessionId}:${streamGeneration}`, giúp loại bỏ triệt để
+     các kết quả phiên dịch hoặc tín hiệu stream end đến từ các gRPC stream cũ bị ngắt kết nối.
+
+7. **Hàng đợi báo cáo ứng viên cho HR (`/reports`).** Bổ sung endpoint `GET /reports` tại
+   `ReportController` và trang giao diện `/reports` / `/reports/[sessionId]` tại Frontend,
+   cho phép HR duyệt danh sách báo cáo theo trạng thái xử lý (`ready`, `processing`, `attention`)
+   kèm tiến độ tạo video PiP và báo cáo kỹ thuật.

@@ -1,0 +1,232 @@
+# TalentLens — Nền tảng phỏng vấn AI đa phương thức (AI Interview Platform)
+
+TalentLens là hệ thống phỏng vấn tuyển dụng tự động hoá đầu-cuối sử dụng AI đa tác nhân, nhận dạng giọng nói theo thời gian thực (STT), tổng hợp giọng nói tự nhiên (TTS), máy trạng thái quản lý phiên bền vững (Temporal Workflow), và hệ thống phân tích ứng viên toàn diện (CV parsing, RAG, video PiP, báo cáo liêm chính & đánh giá năng lực).
+
+---
+
+## 1. Kiến trúc tổng thể
+
+Hệ thống được thiết kế theo kiến trúc microservices phân tán, giao tiếp qua gRPC, WebSocket (Socket.IO) và Apache Kafka:
+
+```
+                  ┌──────────────────────────────────────────┐
+                  │          Trình duyệt Ứng viên / HR       │
+                  │   Next.js 16 (App Router, React 19, TS)  │
+                  └─────────────────────┬────────────────────┘
+                                        │ HTTP / WebSocket
+                                        ▼
+                  ┌──────────────────────────────────────────┐
+                  │         API Gateway (NestJS 11)          │
+                  │   Auth (JWT), REST, Outbox, Realtime     │
+                  └───────┬─────────────┬─────────────┬──────┘
+                          │             │             │
+              gRPC Stream │       Kafka │             │ gRPC
+                          ▼             ▼             ▼
+       ┌─────────────────────┐   ┌─────────────┐   ┌───────────────────────────┐
+       │     AI Service      │   │   Kafka /   │   │     Workflow Service      │
+       │  (FastAPI, Python)  │   │   Redis /   │   │       (Go + Temporal)     │
+       │ whisper.cpp, VieNeu │   │ PostgreSQL  │   │ State Machine, Activities │
+       └─────────────────────┘   └─────────────┘   └───────────────────────────┘
+```
+
+### Các dịch vụ thành phần:
+
+1. **Frontend (`frontend/`)**:
+   - Next.js 16 (Turbopack, App Router), React 19, TypeScript, TailwindCSS v4, Zustand, TanStack React Query.
+   - Giao diện phỏng vấn trực tiếp: hiển thị phụ đề trực tuyến, phát âm thanh TTS không ngắt quãng (gapless audio), kiểm tra thiết bị & quyền riêng tư, giám sát liêm chính proctoring (camera, micro, màn hình chia sẻ).
+   - Không gian HR (`/jobs`, `/candidates`, `/invitations`, `/mail`, `/interviews`, `/reports`, `/admin/analytics`).
+
+2. **API Gateway (`api-gateway/`)**:
+   - NestJS 11, TypeScript, PostgreSQL (SQL thuần qua `pg.Pool`, không ORM), Redis, MinIO S3 SDK.
+   - Quản lý phiên thời gian thực (`/interview` socket namespace) với bộ điều tiết lưu lượng âm thanh (`AudioFlowController`), bộ kết thúc phiên bất biến (`SessionConcludingCoordinator`), và bộ quản lý luồng gRPC theo thế hệ (`AudioStreamManager`).
+   - Cổng sự kiện thời gian thực cho HR (`/events` socket namespace).
+   - Xuất bản sự kiện Transactional Outbox sang Kafka, phân phối email qua Resend kèm webhook HMAC.
+
+3. **Workflow Service (`workflow-service/`)**:
+   - Go 1.22+ (khuyên dùng 1.24+), Temporal SDK, gRPC client/server.
+   - Đảm bảo tính bền vững (durable execution) cho toàn bộ phiên phỏng vấn: quản lý vòng đời từng câu hỏi, tín hiệu phản hồi, chuyển lượt (RouteNextTurn), và phục hồi sau sự cố mạng/mất điện.
+
+4. **AI Service (`ai-service/`)**:
+   - Python 3.11/3.13, FastAPI, gRPC server.
+   - STT trực tuyến: `whisper.cpp` (`large-v3-turbo-q5_0`) tích hợp Silero VAD ONNX (torch-free).
+   - TTS tự nhiên: VieNeu v3.3.0 Turbo (ONNX int8/fp32) hỗ trợ tiếng Việt và tiếng Anh song ngữ; dự phòng bằng Piper TTS.
+   - LLM: Điều phối lượt phỏng vấn và sinh câu hỏi thời gian thực qua OpenAI/Groq; phân tích CV nâng cao với MiniLM ONNX RAG và Skill Graph.
+
+---
+
+## 2. Yêu cầu môi trường
+
+- **Docker & Docker Compose** (khuyên dùng Docker Desktop 4.25+ trên Windows/macOS hoặc Docker Engine trên Linux).
+- **Node.js**: v20.x hoặc v22.x LTS.
+- **Go**: 1.22+ (khuyên dùng 1.24+).
+- **Python**: 3.11 hoặc 3.13.
+- **NVIDIA GPU** (tùy chọn nhưng khuyên dùng cho STT/TTS độ trễ thấp): NVIDIA Driver 535+, NVIDIA Container Toolkit (`nvidia-smi`).
+
+---
+
+## 3. Khởi chạy nhanh (Quickstart)
+
+### 3.1. Thiết lập biến môi trường
+
+```bash
+# Sao chép tệp cấu hình mẫu
+cp .env.example .env
+```
+
+Cập nhật các khoá API cần thiết trong `.env`:
+- `GROQ_API_KEY`: Dùng cho trích xuất & phân tích CV.
+- `OPENAI_API_KEY`: Dùng cho điều hướng phỏng vấn thời gian thực (`RouteNextTurn`).
+- `RESEND_API_KEY` & `RESEND_WEBHOOK_SECRET`: Dùng cho gửi email mời phỏng vấn.
+
+### 3.2. Khởi chạy với Docker Compose
+
+**Chế độ CPU mặc định (phù hợp mọi máy tính cá nhân):**
+```bash
+docker compose up -d
+```
+
+**Chế độ GPU tăng tốc (NVIDIA CUDA cho AI Service):**
+```bash
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+```
+
+### 3.3. Cổng dịch vụ mặc định
+
+| Dịch vụ | URL / Cổng | Ghi chú |
+|---------|------------|---------|
+| **Frontend** | `http://localhost:3000` | Giao diện Web TalentLens |
+| **API Gateway** | `http://localhost:3001` | REST API & WebSocket |
+| **AI Service (gRPC)** | `localhost:50051` | Hợp đồng gRPC nội bộ |
+| **Workflow Service (gRPC)** | `localhost:50052` | Temporal Worker & gRPC |
+| **Temporal Web UI** | `http://localhost:8088` | Quản trị workflow execution |
+| **MinIO Console** | `http://localhost:9001` | Object Storage (`minioadmin` / `minioadmin123`) |
+| **PostgreSQL** | `localhost:5432` | DB: `interview_platform` (User: `interview`) |
+| **Redis** | `localhost:6379` | Cache & Pub/Sub |
+| **Kafka** | `localhost:9092` | Event Streaming |
+
+---
+
+## 4. Phát triển cục bộ (Local Development)
+
+Nếu muốn phát triển từng service độc lập ngoài Docker:
+
+### 4.1. Hạ tầng cơ sở
+Khởi chạy DB, Redis, Kafka, MinIO, Temporal trước:
+```bash
+docker compose up -d postgres redis kafka zookeeper minio temporal temporal-admin-tools
+```
+
+### 4.2. API Gateway
+```bash
+cd api-gateway
+npm install
+npm run start:dev
+```
+
+### 4.3. Frontend
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+### 4.4. AI Service
+```bash
+cd ai-service
+pip install -e .
+python -m src.server
+```
+
+### 4.5. Workflow Service
+```bash
+cd workflow-service
+go run ./cmd/server
+```
+
+### 4.6. Kiểm thử từ xa / Thiết bị di động qua Cloudflare Tunnel
+Hệ thống cung cấp sẵn script khởi tạo tunnel Cloudflare cho phép ứng viên truy cập từ điện thoại di động:
+```bash
+# Bật tunnel
+./start-tunnel.bat
+
+# Huỷ tunnel và khôi phục cấu hình cục bộ
+./rollback-tunnel.bat
+```
+
+---
+
+## 5. Kiểm thử toàn diện (Testing)
+
+Hệ thống có bộ kiểm thử tự động đạt độ bao phủ cao trên cả 4 dịch vụ:
+
+```bash
+# Kiểm tra API Gateway (651 tests, 79 test suites)
+cd api-gateway && npm run test
+
+# Kiểm tra Frontend (325 tests, 51 test suites, TypeScript strict check)
+cd frontend && npx tsc --noEmit && npm run test
+
+# Kiểm tra Workflow Service (Go tests & Temporal activities)
+cd workflow-service && go test ./...
+
+# Kiểm tra AI Service (1012 tests, STT/TTS device selection, CV RAG)
+cd ai-service && pytest -q
+```
+
+---
+
+## 6. Cấu trúc thư mục dự án
+
+```
+.
+├── .github/              # CI/CD Workflows
+├── ai-service/           # Dịch vụ AI (Python / FastAPI / gRPC / whisper.cpp / VieNeu / RAG)
+├── api-gateway/          # API Gateway (NestJS / TypeScript / PostgreSQL / Redis / Outbox)
+├── data/                 # Volume lưu trữ mô hình AI và question bank
+├── docker/               # Cấu hình Docker & 26+ tệp SQL database migration
+├── docs/                 # Bộ 15 chương tài liệu đặc tả kiến trúc kỹ thuật chi tiết
+│   ├── reports/          # Báo cáo kỹ thuật, nghiệm thu SLO và phân tích lỗi (RCA)
+│   ├── stream-settings.md# Cấu hình tham số luồng audio trực tuyến
+│   └── README.md         # Mục lục và định hướng bộ tài liệu
+├── fixtures/             # Dữ liệu giả lập dùng trong kiểm thử canary
+├── frontend/             # Ứng dụng Web Next.js 16 (App Router)
+├── generated/            # Mã nguồn Protocol Buffers sinh tự động (Go & TypeScript)
+├── proto/                # Hợp đồng giao tiếp Protocol Buffers (`ai_service`, `workflow_service`)
+├── scripts/              # Scripts tiện ích (proto generation, tunnel, setup)
+├── docker-compose.yml    # Cấu hình Docker Compose chính
+├── docker-compose.gpu.yml# Cấu hình mở rộng tăng tốc GPU cho AI Service
+├── start-tunnel.bat      # Script mở Cloudflare tunnel phát triển
+└── rollback-tunnel.bat   # Script dọn dẹp tunnel
+```
+
+---
+
+## 7. Tra cứu tài liệu chi tiết
+
+Bộ tài liệu kỹ thuật hoàn chỉnh gồm 15 chương được lưu trữ trong thư mục [`docs/`](./docs/README.md):
+
+| Chương | Tiêu đề | Nội dung chính |
+|--------|---------|----------------|
+| [01](./docs/01-tong-quan-he-thong.md) | Tổng quan hệ thống | Nghiệp vụ, định danh actor, quy trình phỏng vấn AI |
+| [02](./docs/02-cong-nghe-su-dung.md) | Công nghệ sử dụng | Chi tiết phiên bản, cổng, thư viện các service |
+| [03](./docs/03-kien-truc-he-thong.md) | Kiến trúc hệ thống | Sơ đồ C4: Context, Container, Component, Deployment |
+| [04](./docs/04-so-do-usecase.md) | Sơ đồ Use Case | Toàn bộ use case của Ứng viên, HR, Admin |
+| [05](./docs/05-dac-ta-chuc-nang.md) | Đặc tả chức năng | Quy tắc xử lý chi tiết từng tính năng hệ thống |
+| [06](./docs/06-co-so-du-lieu-erd.md) | Cơ sở dữ liệu và ERD | Chi tiết 54 bảng dữ liệu, ràng buộc, index, consents |
+| [07](./docs/07-api-rest.md) | Đặc tả API REST | Toàn bộ danh mục REST endpoints, DTO, mã lỗi |
+| [08](./docs/08-api-realtime-grpc-kafka.md) | API Realtime, gRPC, Kafka | Chi tiết WebSocket `/interview`, `/events`, gRPC & Kafka contracts |
+| [09](./docs/09-so-do-activity.md) | Sơ đồ Activity | Sơ đồ hoạt động các luồng nghiệp vụ phức tạp |
+| [10](./docs/10-so-do-sequence.md) | Sơ đồ Sequence | Trình tự thời gian tương tác xuyên suốt các microservice |
+| [11](./docs/11-so-do-class.md) | Sơ đồ Class | Kiến trúc phân tầng class, service, repository |
+| [12](./docs/12-workflow-temporal.md) | Temporal Workflow | Máy trạng thái phỏng vấn, signal, query, resilience |
+| [13](./docs/13-pipeline-ai.md) | Pipeline AI | Chi tiết STT, TTS, RAG, LLM prompting, device allocation |
+| [14](./docs/14-bao-mat-phan-quyen.md) | Bảo mật và phân quyền | Cookie auth, RBAC, HMAC webhook, proctoring integrity |
+| [15](./docs/15-cau-hinh-van-hanh.md) | Cấu hình và vận hành | Biến môi trường, giám sát, health checks, SLOs |
+| [Stream](./docs/stream-settings.md) | Tham số Stream | Hướng dẫn điều chỉnh tham số âm thanh thời gian thực |
+| [Reports](./docs/reports/) | Báo cáo & RCA | Báo cáo kiểm thử thiết bị, phân tích lỗi gốc rễ |
+
+---
+
+## 8. Giấy phép
+
+Dự án được phát triển phục vụ mục đích phỏng vấn và tuyển dụng thông minh TalentLens.
