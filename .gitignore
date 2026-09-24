@@ -6,6 +6,8 @@ dist/
 # Python
 __pycache__/
 .pytest_cache/
+.hypothesis/
+.ruff_cache/
 *.py[cod]
 *$py.class
 *.egg-info/
@@ -19,10 +21,11 @@ venv/
 /workflow-service/workflow-service.exe
 /workflow-service/workflow-service.exe~
 
-# IDE
+# IDE & Tooling
 .idea/
 .vscode/
 .cursor/
+.claude/worktrees/
 *.swp
 *.swo
 
@@ -89,3 +92,6 @@ out/
 *.pdf
 !docs/**/*.pdf
 !frontend/public/**/*.pdf
+
+# Tunnel backup files
+*.tunnel.bak
