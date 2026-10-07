@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"go.temporal.io/sdk/temporal"
@@ -11,6 +12,14 @@ import (
 // runCloseout waits for media + offline STT, then evaluates and emits session.completed.
 // If the session was forfeited, it skips evaluation and completes as forfeited.
 func (r *interviewRun) runCloseout() (*WorkflowResult, error) {
+	// Versioned: answers signalled after questioning ended used to sit in the
+	// channel unacknowledged, so the Gateway relay redelivered them until the
+	// workflow closed. Drain and receipt them now and again before completing.
+	ackLateAnswers := workflow.GetVersion(r.ctx, closeoutStaleReceiptsChange, workflow.DefaultVersion, 1) >= 1
+	if ackLateAnswers {
+		r.acknowledgeLateAnswers()
+	}
+
 	// Check if session was forfeited
 	if r.forfeited {
 		r.state.CurrentPhase = PhaseCompleted
@@ -30,7 +39,50 @@ func (r *interviewRun) runCloseout() (*WorkflowResult, error) {
 	if !r.awaitOfflineSTT() {
 		return r.errorResult()
 	}
-	return r.evaluateAndComplete()
+	result, err := r.evaluateAndComplete()
+	if ackLateAnswers {
+		r.acknowledgeLateAnswers()
+	}
+	return result, err
+}
+
+// acknowledgeLateAnswers non-blockingly drains submit_answer signals that
+// arrived after the live loop stopped and publishes a terminal receipt for
+// each, mirroring claimAnswerSubmission: an already-processed submission is
+// "duplicate", anything else is "STALE_TURN" (both accepted by the Gateway
+// relay, which then stops redelivering).
+func (r *interviewRun) acknowledgeLateAnswers() {
+	var receipts []pendingSideEffect
+	seen := map[string]struct{}{}
+	for {
+		var signal SubmitAnswerSignal
+		if !r.answerCh.ReceiveAsync(&signal) {
+			break
+		}
+		submissionID := strings.TrimSpace(signal.SubmissionID)
+		status := "STALE_TURN"
+		if _, processed := r.state.ProcessedSubmissionIDs[submissionID]; processed && submissionID != "" {
+			status = "duplicate"
+		}
+		r.logger.Warn("Answer arrived after questioning ended; acknowledging without routing",
+			"sessionId", r.state.SessionID, "submissionId", submissionID,
+			"turnId", signal.TurnID, "status", status)
+		if submissionID == "" {
+			continue
+		}
+		if _, dup := seen[submissionID]; dup {
+			continue
+		}
+		seen[submissionID] = struct{}{}
+		if future := r.executeAnswerProcessed(signal, status, ""); future != nil {
+			receipts = append(receipts, pendingSideEffect{
+				name:   "Late answer receipt delivery",
+				future: future,
+				fields: []interface{}{"submissionId", submissionID, "status", status},
+			})
+		}
+	}
+	r.awaitSideEffects(receipts)
 }
 
 func (r *interviewRun) awaitMediaManifest() {
@@ -276,6 +328,12 @@ func (r *interviewRun) evaluateAndComplete() (*WorkflowResult, error) {
 		},
 	})
 
+	// Versioned: evaluation_completed events are independent, so publish them
+	// concurrently and wait for all before session.completed (which consumers
+	// treat as the final event for the session).
+	parallelEmits := workflow.GetVersion(r.ctx, parallelEvaluationEmitsChange, workflow.DefaultVersion, 1) >= 1
+	var evaluationEmits []pendingSideEffect
+
 	scores := make([]ScoreEntry, 0, len(r.state.Evaluations))
 	for _, eval := range r.state.Evaluations {
 		qIndex := questionIndexForID(r.state.Questions, r.state.PendingAnswers, eval.QuestionID)
@@ -301,7 +359,7 @@ func (r *interviewRun) evaluateAndComplete() (*WorkflowResult, error) {
 			},
 		})
 
-		evaluationErr := workflow.ExecuteActivity(emitCtx, EmitEvaluationCompletedActivityName, EmitEvaluationCompletedInput{
+		evaluationFuture := workflow.ExecuteActivity(emitCtx, EmitEvaluationCompletedActivityName, EmitEvaluationCompletedInput{
 			SessionID:              r.state.SessionID,
 			QuestionID:             eval.QuestionID,
 			QuestionIndex:          qIndex,
@@ -311,11 +369,20 @@ func (r *interviewRun) evaluateAndComplete() (*WorkflowResult, error) {
 			ImprovementSuggestions: eval.ImprovementSuggestions,
 			FollowUpSuggestion:     eval.FollowUpSuggestion,
 			LanguagePreference:     r.state.LanguagePreference,
-		}).Get(r.ctx, nil)
-		if evaluationErr != nil {
+		})
+		if parallelEmits {
+			evaluationEmits = append(evaluationEmits, pendingSideEffect{
+				name:   "Emit evaluation.completed event",
+				future: evaluationFuture,
+				fields: []interface{}{"questionId", eval.QuestionID},
+			})
+			continue
+		}
+		if evaluationErr := evaluationFuture.Get(r.ctx, nil); evaluationErr != nil {
 			r.logger.Error("Failed to emit evaluation.completed event", "error", evaluationErr, "questionId", eval.QuestionID)
 		}
 	}
+	r.awaitSideEffects(evaluationEmits)
 
 	emitErr := workflow.ExecuteActivity(emitCtx, EmitSessionCompletedActivityName, EmitSessionCompletedInput{
 		SessionID:          r.state.SessionID,

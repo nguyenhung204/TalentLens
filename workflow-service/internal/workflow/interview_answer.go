@@ -15,6 +15,13 @@ func (r *interviewRun) handleAnswer(signal SubmitAnswerSignal) {
 		return
 	}
 
+	// Versioned: receipt + cross-answer writes run concurrently with the
+	// next-question path; everything is awaited before the turn ends.
+	async := r.useAsyncTurnSideEffects()
+	if async {
+		defer r.awaitTurnSideEffects()
+	}
+
 	r.logger.Info("Answer received",
 		"sessionId", r.state.SessionID,
 		"questionId", signal.QuestionID,
@@ -52,7 +59,7 @@ func (r *interviewRun) handleAnswer(signal SubmitAnswerSignal) {
 		})
 	}
 
-	action, spoken, gate := r.routeLiveTurn(signal, currentQuestionText, expectedConcepts, answerWordCount, answerDurationMs)
+	action, spoken, gate := r.routeLiveTurn(signal, currentQuestionText, expectedConcepts, answerWordCount, answerDurationMs, async)
 
 	// Record the utterance as a scorable answer only when it is a real answer.
 	// A meta (interaction) turn — "can you hear me?", "please repeat the question"
@@ -72,7 +79,11 @@ func (r *interviewRun) handleAnswer(signal SubmitAnswerSignal) {
 		})
 	}
 
-	r.emitAnswerProcessed(signal, "accepted", action)
+	if async {
+		r.startAnswerProcessed(signal, "accepted", action)
+	} else {
+		r.emitAnswerProcessed(signal, "accepted", action)
+	}
 	r.applyLiveAction(signal, action, spoken, gate)
 }
 
@@ -80,10 +91,35 @@ func (r *interviewRun) handleAnswer(signal SubmitAnswerSignal) {
 // this Workflow has classified the signal. Receipt delivery is retried by
 // Temporal; failure here must not discard an otherwise valid interview turn.
 func (r *interviewRun) emitAnswerProcessed(signal SubmitAnswerSignal, status, action string) {
-	if strings.TrimSpace(signal.SubmissionID) == "" {
+	future := r.executeAnswerProcessed(signal, status, action)
+	if future == nil {
 		return
 	}
-	err := workflow.ExecuteActivity(r.actCtx, EmitAnswerProcessedActivityName, EmitAnswerProcessedInput{
+	if err := future.Get(r.ctx, nil); err != nil {
+		r.logger.Error("Answer receipt delivery failed; relay will redeliver signal", "error", err,
+			"submissionId", signal.SubmissionID, "status", status)
+	}
+}
+
+// startAnswerProcessed schedules the receipt without waiting; it is awaited
+// before the next question is emitted (awaitPendingReceipts) or turn end.
+func (r *interviewRun) startAnswerProcessed(signal SubmitAnswerSignal, status, action string) {
+	future := r.executeAnswerProcessed(signal, status, action)
+	if future == nil {
+		return
+	}
+	r.pendingReceipts = append(r.pendingReceipts, pendingSideEffect{
+		name:   "Answer receipt delivery (relay will redeliver signal)",
+		future: future,
+		fields: []interface{}{"submissionId", signal.SubmissionID, "status", status},
+	})
+}
+
+func (r *interviewRun) executeAnswerProcessed(signal SubmitAnswerSignal, status, action string) workflow.Future {
+	if strings.TrimSpace(signal.SubmissionID) == "" {
+		return nil
+	}
+	return workflow.ExecuteActivity(r.actCtx, EmitAnswerProcessedActivityName, EmitAnswerProcessedInput{
 		SessionID:     r.state.SessionID,
 		UserID:        r.state.UserID,
 		SubmissionID:  signal.SubmissionID,
@@ -91,11 +127,7 @@ func (r *interviewRun) emitAnswerProcessed(signal SubmitAnswerSignal, status, ac
 		TurnID:        signal.TurnID,
 		Status:        status,
 		AppliedAction: action,
-	}).Get(r.ctx, nil)
-	if err != nil {
-		r.logger.Error("Answer receipt delivery failed; relay will redeliver signal", "error", err,
-			"submissionId", signal.SubmissionID, "status", status)
-	}
+	})
 }
 
 func (r *interviewRun) routeLiveTurn(
@@ -104,6 +136,7 @@ func (r *interviewRun) routeLiveTurn(
 	expectedConcepts []string,
 	answerWordCount int,
 	answerDurationMs int64,
+	async bool,
 ) (action, spoken string, gate FollowUpGateResult) {
 	var route RouteNextTurnResult
 	routeErr := workflow.ExecuteActivity(r.actCtx, RouteNextTurnActivityName, RouteNextTurnInput{
@@ -147,7 +180,8 @@ func (r *interviewRun) routeLiveTurn(
 		signal.AnswerText,
 	)
 	r.state.ConceptsCovered = mergeUniqueFold(r.state.ConceptsCovered, admittedConcepts)
-	applyOverlapHits(r.ctx, r.actCtx, r.state, signal.AnswerText, route.OverlapHits, r.logger)
+	r.pendingSideEffects = append(r.pendingSideEffects,
+		applyOverlapHits(r.ctx, r.actCtx, r.state, signal.AnswerText, route.OverlapHits, r.logger, async)...)
 
 	capped := applyRouteCaps(
 		route.Action,

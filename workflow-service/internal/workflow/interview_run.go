@@ -32,7 +32,54 @@ type interviewRun struct {
 
 	questioningDone bool
 	forfeited       bool
+
+	// asyncTurnVersion caches the "async-turn-side-effects" GetVersion result
+	// (resolved on the first accepted answer) so it is not re-read per turn.
+	asyncTurnVersion    workflow.Version
+	asyncTurnVersionSet bool
+
+	// pendingReceipts are accepted-answer receipts started as futures. They are
+	// awaited before the next question is published (so the Gateway still sees
+	// receipt -> question order) and, at the latest, before the turn ends.
+	pendingReceipts []pendingSideEffect
+
+	// pendingSideEffects are turn side effects that nothing downstream depends
+	// on (AppendCrossAnswer). They run concurrently with question generation
+	// and are awaited before the workflow proceeds past the turn.
+	pendingSideEffects []pendingSideEffect
 }
+
+// pendingSideEffect is a best-effort activity future whose failure is logged,
+// never fatal, matching the previous blocking Get-and-log behaviour.
+type pendingSideEffect struct {
+	name   string
+	future workflow.Future
+	fields []interface{}
+}
+
+// Workflow versioning change IDs. Each guards a change in the command
+// sequence so executions started on older code replay deterministically.
+const (
+	// asyncTurnSideEffectsChange runs the accepted receipt and AppendCrossAnswer
+	// as futures instead of blocking the path to GenerateQuestion.
+	asyncTurnSideEffectsChange = "async-turn-side-effects"
+
+	// prefetchQ1Change starts the Q1 GenerateQuestion alongside the greeting.
+	prefetchQ1Change = "prefetch-q1"
+
+	// closeoutStaleReceiptsChange drains answers signalled after questioning
+	// ended and acknowledges them as STALE_TURN so the Gateway stops redelivery.
+	closeoutStaleReceiptsChange = "closeout-stale-receipts"
+
+	// parallelEvaluationEmitsChange fans out EmitEvaluationCompleted.
+	parallelEvaluationEmitsChange = "parallel-evaluation-emits"
+)
+
+const (
+	liveActivityStartToClose     = 20 * time.Second
+	liveActivityScheduleToClose  = 60 * time.Second
+	evalActivityHeartbeatTimeout = 30 * time.Second
+)
 
 func defaultRetryPolicy() *temporal.RetryPolicy {
 	return &temporal.RetryPolicy{
@@ -85,12 +132,21 @@ func newInterviewRun(ctx workflow.Context, input WorkflowInput) *interviewRun {
 		"openingSubPhase", state.CurrentSubPhase,
 	)
 
+	// Live-turn activities (RouteNextTurn, GenerateQuestion, receipts). The AI
+	// call deadline inside the activity is 15s, so a hung AI Service fails an
+	// attempt in ~20s and the whole activity (3 attempts) in under a minute.
+	// Retries live only here — activities make a single gRPC attempt.
 	actCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
-		StartToCloseTimeout: 45 * time.Second,
-		RetryPolicy:         defaultRetryPolicy(),
+		StartToCloseTimeout:    liveActivityStartToClose,
+		ScheduleToCloseTimeout: liveActivityScheduleToClose,
+		RetryPolicy:            defaultRetryPolicy(),
 	})
+	// Post-session evaluation calls can legitimately take minutes; they
+	// heartbeat while the AI call is in flight so a dead worker is detected
+	// after HeartbeatTimeout instead of the full StartToClose.
 	evalCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
 		StartToCloseTimeout: 120 * time.Second,
+		HeartbeatTimeout:    evalActivityHeartbeatTimeout,
 		RetryPolicy:         defaultRetryPolicy(),
 	})
 	emitQCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
@@ -125,6 +181,10 @@ func newInterviewRun(ctx workflow.Context, input WorkflowInput) *interviewRun {
 }
 
 func (r *interviewRun) emitGeneratedQuestion(questionID, text, topic string) error {
+	// Publish the receipt for the answer that led here first, so consumers
+	// keep seeing answer_processed before the next question_generated.
+	r.awaitPendingReceipts()
+
 	// Advance state before the side-effecting publish. Because this code runs in
 	// the workflow, replay regenerates the exact same session:Tn identity.
 	r.state.TurnSequence++
@@ -140,6 +200,40 @@ func (r *interviewRun) emitGeneratedQuestion(questionID, text, topic string) err
 		CurrentSubPhase:    r.state.CurrentSubPhase,
 		LanguagePreference: r.state.LanguagePreference,
 	}).Get(r.ctx, nil)
+}
+
+// useAsyncTurnSideEffects reports whether this execution runs the accepted
+// receipt and cross-answer writes as futures (see asyncTurnSideEffectsChange).
+func (r *interviewRun) useAsyncTurnSideEffects() bool {
+	if !r.asyncTurnVersionSet {
+		r.asyncTurnVersion = workflow.GetVersion(r.ctx, asyncTurnSideEffectsChange, workflow.DefaultVersion, 1)
+		r.asyncTurnVersionSet = true
+	}
+	return r.asyncTurnVersion >= 1
+}
+
+// awaitPendingReceipts blocks until every started receipt has completed.
+func (r *interviewRun) awaitPendingReceipts() {
+	r.awaitSideEffects(r.pendingReceipts)
+	r.pendingReceipts = nil
+}
+
+// awaitTurnSideEffects blocks until every side effect started by the current
+// turn has completed, so nothing is still in flight when the next signal is
+// handled or the workflow moves on to closeout.
+func (r *interviewRun) awaitTurnSideEffects() {
+	r.awaitPendingReceipts()
+	r.awaitSideEffects(r.pendingSideEffects)
+	r.pendingSideEffects = nil
+}
+
+func (r *interviewRun) awaitSideEffects(effects []pendingSideEffect) {
+	for _, effect := range effects {
+		if err := effect.future.Get(r.ctx, nil); err != nil {
+			fields := append([]interface{}{"error", err}, effect.fields...)
+			r.logger.Warn(effect.name+" failed", fields...)
+		}
+	}
 }
 
 func (r *interviewRun) appendInterviewer(text string) {

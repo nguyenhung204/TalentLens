@@ -8,6 +8,10 @@ import (
 	"go.temporal.io/sdk/workflow"
 )
 
+// applyOverlapHits credits admitted overlap excerpts to prior questions. When
+// async is true the AppendCrossAnswer writes are started as futures and
+// returned for the caller to await later (off the GenerateQuestion path);
+// otherwise each write is awaited inline (pre-versioning behaviour).
 func applyOverlapHits(
 	ctx workflow.Context,
 	actCtx workflow.Context,
@@ -15,7 +19,9 @@ func applyOverlapHits(
 	fallbackExcerpt string,
 	hits []OverlapHit,
 	logger log.Logger,
-) {
+	async bool,
+) []pendingSideEffect {
+	var started []pendingSideEffect
 	current := state.QuestionIndex
 	for _, hit := range hits {
 		if hit.QuestionIndex <= 0 || hit.QuestionIndex == current {
@@ -42,14 +48,24 @@ func applyOverlapHits(
 			AnswerText:    marked,
 			QuestionIndex: hit.QuestionIndex,
 		})
-		if err := workflow.ExecuteActivity(actCtx, AppendCrossAnswerActivityName, AppendCrossAnswerInput{
+		future := workflow.ExecuteActivity(actCtx, AppendCrossAnswerActivityName, AppendCrossAnswerInput{
 			SessionID:     state.SessionID,
 			QuestionIndex: hit.QuestionIndex,
 			Excerpt:       marked,
-		}).Get(ctx, nil); err != nil {
+		})
+		if async {
+			started = append(started, pendingSideEffect{
+				name:   "AppendCrossAnswer",
+				future: future,
+				fields: []interface{}{"targetIndex", hit.QuestionIndex},
+			})
+			continue
+		}
+		if err := future.Get(ctx, nil); err != nil {
 			logger.Warn("AppendCrossAnswer failed", "error", err, "targetIndex", hit.QuestionIndex)
 		}
 	}
+	return started
 }
 
 func conceptsForQuestion(state *WorkflowState, questionID string, index int) []string {
