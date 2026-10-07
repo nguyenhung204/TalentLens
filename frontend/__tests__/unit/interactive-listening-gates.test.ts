@@ -87,10 +87,10 @@ describe('interactive interview transcript gates', () => {
 
   it('exposes dual-timer and hard-cap constants', () => {
     expect(NO_SPEECH_SILENCE_MS).toBe(15_000);
-    expect(END_TURN_SILENCE_MS).toBe(2_400);
-    expect(POST_FINAL_GRACE_MS).toBe(1_200);
-    expect(SHORT_POST_FINAL_GRACE_MS).toBe(1_200);
-    expect(OPEN_ENDED_POST_FINAL_GRACE_MS).toBe(1_500);
+    expect(END_TURN_SILENCE_MS).toBe(4_000);
+    expect(POST_FINAL_GRACE_MS).toBe(1_500);
+    expect(SHORT_POST_FINAL_GRACE_MS).toBe(1_500);
+    expect(OPEN_ENDED_POST_FINAL_GRACE_MS).toBe(2_500);
     expect(MAX_TURN_LISTEN_MS).toBe(180_000);
   });
 });

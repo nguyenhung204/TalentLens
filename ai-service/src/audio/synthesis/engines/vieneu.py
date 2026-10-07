@@ -298,7 +298,7 @@ class VieNeuTTSEngine:
 
     def _infer_kwargs(self, voice: str, style: str) -> dict[str, Any]:
         # Read live from cfg so hot-reloads take effect on next utterance.
-        silence_p = cfg.getfloat("tts.vieneu.silence_p", 0.35)
+        silence_p = cfg.getfloat("tts.vieneu.silence_p", 0.20)
         temperature = cfg.getfloat("tts.vieneu.temperature", 0.75)
         kwargs: dict[str, Any] = {
             "voice": voice,

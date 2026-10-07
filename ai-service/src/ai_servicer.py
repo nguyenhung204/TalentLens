@@ -403,6 +403,9 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
         # HR-prescribed bank question: skip LLM, extract expected_concepts only.
         prescribed = (getattr(request, "prescribed_question_text", None) or "").strip()
         if prescribed:
+            from interview.context_budget import enforce_single_question
+
+            prescribed = enforce_single_question(prescribed)
             from interview.context_budget import extract_expected_concepts
 
             concepts = extract_expected_concepts(

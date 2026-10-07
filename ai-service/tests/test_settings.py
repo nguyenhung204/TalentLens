@@ -77,7 +77,7 @@ class TestSettingsStartupAndDefaults:
         assert loader.get("tts.provider") == "vieneu"
         assert loader.get("stt.model") == "large-v3-turbo-q5_0"
         assert loader.get("stt.device") == "cuda"
-        assert loader.getfloat("stt.trailing_silence_seconds") == 0.9
+        assert loader.getfloat("stt.trailing_silence_seconds") == 1.5
         assert loader.getint("stream.flow.max_buffer_bytes") == 10485760
         assert loader.getbool("tts.disabled") is False
 
@@ -133,7 +133,7 @@ class TestSettingsDependencyUnavailableAndDegradation:
 
         # Defaults are still completely intact
         assert loader.get("tts.provider") == "vieneu"
-        assert loader.getfloat("stt.trailing_silence_seconds") == 0.9
+        assert loader.getfloat("stt.trailing_silence_seconds") == 1.5
 
     def test_log_storm_prevention_circuit_logging(self, caplog: pytest.LogCaptureFixture) -> None:
         loader = ConfigLoader(

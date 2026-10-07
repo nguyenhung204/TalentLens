@@ -10,17 +10,17 @@ export const NO_SPEECH_SILENCE_MS = 15_000;
 
 /**
  * Total end-of-speech budget until Thinking (Dual-Timer formula).
- * Server trailing_silence (0.9s) + open-ended grace (1.5s) = 2.4s max.
+ * Server trailing_silence (1.5s) + open-ended grace (2.5s) = 4s max.
  */
-export const END_TURN_SILENCE_MS = 2_400;
+export const END_TURN_SILENCE_MS = 4_000;
 
 /**
- * After transcript:final (server already waited ~0.9s), wait only this grace
+ * After transcript:final (server already waited ~1.5s), wait only this grace
  * before commit — do NOT re-arm the full END_TURN_SILENCE_MS. The server
  * already performed the trailing-silence endpointing; avoid double-waiting.
  */
-export const SHORT_POST_FINAL_GRACE_MS = 1_200;
-export const OPEN_ENDED_POST_FINAL_GRACE_MS = 1_500;
+export const SHORT_POST_FINAL_GRACE_MS = 1_500;
+export const OPEN_ENDED_POST_FINAL_GRACE_MS = 2_500;
 /** Backward-compatible alias used by older imports/tests. */
 export const POST_FINAL_GRACE_MS = SHORT_POST_FINAL_GRACE_MS;
 

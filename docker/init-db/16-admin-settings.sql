@@ -79,7 +79,7 @@ VALUES (
 INSERT INTO platform_settings (key, value, group_name, label, description, type, min_value, max_value, step)
 VALUES (
     'tts.vieneu.silence_p',
-    '0.35',
+    '0.20',
     'tts_vieneu',
     'Speaking pace (pause probability)',
     'Controls how much natural pause the engine inserts between phrases. Higher = more breathing room, slower pace. Lower = faster, more pressured delivery. Range 0.10–0.60. Default 0.35.',
@@ -135,7 +135,7 @@ VALUES (
 INSERT INTO platform_settings (key, value, group_name, label, description, type, min_value, max_value, step)
 VALUES (
     'stt.trailing_silence_seconds',
-    '0.9',
+    '1.5',
     'stt_endpointing',
     'Trailing silence (s)',
     'How long the server waits after the last speech before committing the answer. Shorter = snappier turn-taking but may cut off slow speakers. Longer = more patient but adds latency. Range 0.4–2.0 s.',

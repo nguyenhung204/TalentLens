@@ -15,7 +15,7 @@ Usage
     from infrastructure.settings import cfg
 
     voice = cfg.get("tts.vieneu.voice_vi", "Đoan Trang")
-    silence_p = cfg.getfloat("tts.vieneu.silence_p", 0.35)
+    silence_p = cfg.getfloat("tts.vieneu.silence_p", 0.20)
     disabled = cfg.getbool("tts.disabled", False)
 """
 
@@ -63,7 +63,7 @@ _DEFAULTS: dict[str, str] = {
     # TTS VieNeu
     "tts.vieneu.voice_vi": "Đoan Trang",
     "tts.vieneu.style_vi": "tu_nhien",
-    "tts.vieneu.silence_p": "0.35",
+    "tts.vieneu.silence_p": "0.20",
     "tts.vieneu.temperature": "0.82",
     "tts.vieneu.precision": "int8",
     "tts.vieneu.short_utterance_chars": "800",
@@ -73,7 +73,7 @@ _DEFAULTS: dict[str, str] = {
     "tts.vieneu.zero_cross_window_seconds": "0.050",
     "tts.vieneu.edge_fade_ms": "4",
     # STT endpointing
-    "stt.trailing_silence_seconds": "0.9",
+    "stt.trailing_silence_seconds": "1.5",
     "stt.max_utterance_seconds": "16",
     "stt.min_transcribe_seconds": "0.8",
     "stt.partial_interval_seconds": "0.9",

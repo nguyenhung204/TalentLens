@@ -7,7 +7,7 @@
  * Or scrape console lines tagged `[interview:slo]`.
  */
 
-export const SERVER_TRAILING_SILENCE_MS = 900;
+export const SERVER_TRAILING_SILENCE_MS = 1_500;
 
 export type InterviewSloMetric =
   | 'endpointing'
@@ -19,7 +19,7 @@ export interface EndpointingSloDetail {
   metric: 'endpointing';
   sessionId: string;
   questionId: string;
-  path: 'post_final_grace' | 'end_turn_safety' | 'max_listen' | 'no_answer';
+  path: 'manual' | 'post_final_grace' | 'end_turn_safety' | 'max_listen' | 'no_answer';
   /** Client grace after transcript:final (target ~600). */
   finalToPostMs: number | null;
   /** Estimated end-of-speech → POST = server 1.2s + finalToPostMs. */

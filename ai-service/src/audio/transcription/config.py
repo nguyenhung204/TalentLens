@@ -124,8 +124,8 @@ class StreamConfig:
     partial_window_seconds: float = 6.0
     max_utterance_seconds: float = 16.0
     context_keep_seconds: float = 10.0
-    # Dual-Timer formula: server 0.9s + client post-final grace 0.2s = 1.1s.
-    trailing_silence_seconds: float = 0.9
+    # Leave a natural pause before finalizing an answer; the client adds its grace.
+    trailing_silence_seconds: float = 1.5
     speech_rms: float = 350.0
     silence_rms: float = 500.0
     # Hard floor before GPU infer — below this is ambient noise / near-silence.
@@ -197,7 +197,7 @@ class StreamConfig:
             partial_interval_seconds=cfg.getfloat("stt.partial_interval_seconds", 0.9),
             partial_window_seconds=cfg.getfloat("stt.partial_window_seconds", 6.0),
             max_utterance_seconds=cfg.getfloat("stt.max_utterance_seconds", 16.0),
-            trailing_silence_seconds=cfg.getfloat("stt.trailing_silence_seconds", 0.9),
+            trailing_silence_seconds=cfg.getfloat("stt.trailing_silence_seconds", 1.5),
             min_transcribe_seconds=cfg.getfloat("stt.min_transcribe_seconds", 0.8),
             speech_rms=cfg.getfloat("stt.speech_rms", 350.0),
             silence_rms=cfg.getfloat("stt.silence_rms", 500.0),

@@ -136,6 +136,7 @@ interface UseInterviewSessionReturn {
   isPlaying: boolean;
   sendReady: () => Promise<void>;
   sendJoined: () => Promise<void>;
+  submitCurrentAnswer: () => Promise<boolean>;
   unlockAudio: () => void;
   syncRecordingClock: (elapsedMs: number) => void;
 }
@@ -987,6 +988,21 @@ export function useInterviewSession({
     [socketEmit, sessionId],
   );
 
+  const submitCurrentAnswer = useCallback(async (): Promise<boolean> => {
+    if (proctorPausedRef.current) return false;
+    const state = useInterviewSessionStore.getState();
+    if (state.isTTSPlaying || state.isProcessing) return false;
+    const text = buildCommitText(
+      answerRefs.answerBufferRef.current,
+      answerRefs.latestPartialRef.current || state.partialTranscript,
+    );
+    if (!isSubstantiveAnswer(text)) return false;
+    clearListenTimers();
+    clearPendingCommit();
+    answerRefs.endpointingPathRef.current = 'manual';
+    return submitAnswerFromTranscript(text);
+  }, [answerRefs, clearListenTimers, clearPendingCommit, submitAnswerFromTranscript]);
+
   return {
     startRecording,
     stopRecording,
@@ -1004,6 +1020,7 @@ export function useInterviewSession({
     isPlaying,
     sendReady,
     sendJoined,
+    submitCurrentAnswer,
     unlockAudio,
   };
 }

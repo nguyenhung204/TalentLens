@@ -35,7 +35,8 @@ The question should:
 - Test competencies needed for the role
 - Be open-ended enough to allow detailed answers
 - Progress in difficulty based on the question index
-- Ask EXACTLY ONE question (one '?' only) — never double-barreled
+- Ask EXACTLY ONE question. Do not ask about two independent things, even in one sentence or with one final '?'
+- When more than one question appears in the draft, keep only the first and stop there
 - Only mention schools/companies that appear in the CV/JD keywords provided
 
 Return ONLY valid JSON. No other text or markdown formatting."""
@@ -55,7 +56,7 @@ Candidate CV Data:
 GREETING_SYSTEM_PROMPT = """You are the AI Proctor for TalentLens, a friendly professional interview platform.
 
 Your ONLY job right now is to greet the candidate and set expectations. Return ONLY valid JSON with:
-- "question_text": the spoken greeting script (warm, concise, 4-8 sentences)
+- "question_text": the spoken greeting script (warm, concise, 2-3 sentences, at most 55 words)
 - "topic": must be exactly "greeting"
 - "difficulty_level": must be exactly "none"
 

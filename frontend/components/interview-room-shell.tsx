@@ -22,6 +22,7 @@ import { InterviewPausedOverlay } from './interview-paused-overlay';
 import { ConnectionStatus } from './connection-status';
 import { AudioInputSelect } from './audio-input-select';
 import { showToast } from './toast-stack';
+import { confirmModal } from './confirm-dialog';
 
 interface InterviewRoomShellProps {
   sessionId: string;
@@ -106,6 +107,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     resumeIncomingAudio,
     sendReady,
     sendJoined,
+    submitCurrentAnswer,
     unlockAudio,
     syncRecordingClock,
   } = useInterviewSession({
@@ -558,7 +560,13 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   }, [roomGate, beginInterviewAfterMedia, armFullscreenGrace, t]);
 
   const handleEndInterview = useCallback(async () => {
-    const confirmed = window.confirm(t('room.leaveEarlyConfirm'));
+    const confirmed = await confirmModal({
+      title: t('room.leaveEarlyConfirm'),
+      description: t('common.leaveRoomPrompt'),
+      confirmText: t('common.confirm'),
+      cancelText: t('common.cancel'),
+      variant: 'destructive',
+    });
     if (!confirmed) return;
     setEndingBusy(true);
     try {
@@ -726,6 +734,15 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
           thinking={isProcessing && !isPlaying}
           listening={showListeningChrome}
         />
+        {showListeningChrome && (
+          <button
+            type="button"
+            onClick={() => void submitCurrentAnswer()}
+            className="rounded-md bg-accent px-5 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-accent-hover"
+          >
+            {locale === 'vi' ? 'Xong, gửi câu trả lời' : 'Finish answer'}
+          </button>
+        )}
       </div>
 
       {/* Camera PiP */}

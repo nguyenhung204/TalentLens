@@ -36,6 +36,7 @@ export interface SubmitInterviewAnswerInput {
 }
 
 export type EndpointingPath =
+  | 'manual'
   | 'post_final_grace'
   | 'end_turn_safety'
   | 'max_listen'

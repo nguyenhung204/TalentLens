@@ -100,24 +100,10 @@ export function useInterviewEndpointing({
       latestPartialRef.current || latest.partialTranscript,
     );
     if (isSubstantiveAnswer(commitText)) {
-      const turnId = latest.currentQuestion?.turnId;
-      if (!turnId) return;
-      clearPendingCommit();
-      const id = ++pendingCommitSeqRef.current;
-      pendingCommitRef.current = { id, turnId, text: commitText };
-      pendingCommitTimerRef.current = setTimeout(() => {
-        pendingCommitTimerRef.current = null;
-        const pending = pendingCommitRef.current;
-        if (!pending || pending.id !== id || pending.turnId !== turnId) return;
-        pendingCommitRef.current = null;
-        void submitAnswerFromTranscript(pending.text).then((ok) => {
-          // Do not fall through to no_answer on paused-session 400s or while
+      // A natural pause is indistinguishable from a completed answer.
+      // The candidate explicitly submits speech from the visible control.
+      return;
           // proctor is latched — that races interrupt and advances ghost turns.
-          if (!ok && !isProcessingRef.current && !proctorPausedRef.current) {
-            emitNoAnswer();
-          }
-        });
-      }, SUBMIT_ABORT_WINDOW_MS);
       return;
     }
     emitNoAnswer();

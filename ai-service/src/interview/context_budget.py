@@ -266,10 +266,10 @@ def clamp_spoken_text(text: str, max_words: int = DEFAULT_MAX_SPOKEN_WORDS) -> s
 
 
 def enforce_single_question(text: str) -> str:
-    """Keep one main trailing interrogative; preserve early '?' in short quotes.
+    """Keep the first question; preserve an early '?' inside a quoted candidate line.
 
-    Double-barreled turns drop earlier bare questions. Bridging that echoes a
-    candidate quote like \"Hả?\" is kept when it contains quote marks.
+    Double-barreled turns stop after the first question. A quoted candidate
+    question is treated as an acknowledgement before the proctor's question.
     Fullwidth `？` / `！` are normalized to ASCII before counting.
     """
     cleaned = re.sub(r"\s+", " ", (text or "").strip())
@@ -279,20 +279,15 @@ def enforce_single_question(text: str) -> str:
     if cleaned.count("?") < 2:
         return cleaned
 
-    last = cleaned.rfind("?")
-    head = cleaned[:last]
-    prev_q = head.rfind("?")
-    if prev_q < 0:
-        return cleaned[: last + 1].strip()
+    first = cleaned.find("?")
 
-    lead = cleaned[: prev_q + 1].strip()
-    tail = cleaned[prev_q + 1 : last + 1].strip()
-    quoted = bool(re.search(r"[\"'“”‘’«»]", lead))
-    # Short quoted / non-question acknowledge may keep an early '?'
-    if quoted or (not lead.endswith("?") and len(lead.split()) <= 12):
-        return f"{lead} {tail}".strip()
-    # Bare earlier question → keep only the final interrogative clause
-    return tail
+    lead = cleaned[:first]
+    quoted = bool(re.search(r"(?:'[^']*|“[^”]*|‘[^’]*|«[^»]*)$", lead))
+    # An echoed question inside an open quote is an acknowledgement.
+    if quoted:
+        return cleaned[: cleaned.rfind("?") + 1].strip()
+    # Drop any additional questions after the first complete question.
+    return cleaned[: first + 1].strip()
 
 
 _COMMA_OUTSIDE_PARENS = re.compile(r",\s*(?![^()]*\))")
