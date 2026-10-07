@@ -34,6 +34,7 @@ import {
 } from './mail-authoring.dto';
 import { MailAiService } from './mail-ai.service';
 import type { MailQueueAction } from './mail.types';
+import { RouteThrottle } from '../rate-limit/route-throttle.guard';
 
 @Controller('mail')
 @UseGuards(RolesGuard)
@@ -223,6 +224,12 @@ export class MailController {
   }
 
   @Post('bulk-send')
+  @RouteThrottle({
+    name: 'mail-bulk-send',
+    limit: 10,
+    windowSeconds: 60,
+    by: 'user',
+  })
   bulkSend(
     @CurrentUser() user: JwtPayload,
     @Body() dto: BulkSendInvitationEmailDto,
@@ -242,6 +249,12 @@ export class MailController {
   }
 
   @Post(':id/resend')
+  @RouteThrottle({
+    name: 'mail-resend',
+    limit: 20,
+    windowSeconds: 60,
+    by: 'user',
+  })
   resend(@CurrentUser() user: JwtPayload, @Param('id') id: string) {
     return this.mail.resend({ userId: user.sub, deliveryId: id });
   }

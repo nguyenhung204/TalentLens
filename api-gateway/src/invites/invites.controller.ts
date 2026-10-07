@@ -20,6 +20,7 @@ import { GenerateInviteDto } from './dto';
 import { SendInvitationEmailDto } from '../mail/dto';
 import { InvitesService, SCOPED_SESSION_TTL_SECONDS } from './invites.service';
 import { MailService } from '../mail/mail.service';
+import { RouteThrottle } from '../rate-limit/route-throttle.guard';
 
 @Controller('invites')
 export class InvitesController {
@@ -32,6 +33,12 @@ export class InvitesController {
   @Post()
   @UseGuards(RolesGuard)
   @Roles(Role.Recruiter)
+  @RouteThrottle({
+    name: 'invite-generate',
+    limit: 60,
+    windowSeconds: 60,
+    by: 'user',
+  })
   generate(@CurrentUser() user: JwtPayload, @Body() dto: GenerateInviteDto) {
     return this.invites.generate(user.sub, dto);
   }
@@ -39,6 +46,12 @@ export class InvitesController {
   @Post('prepare')
   @UseGuards(RolesGuard)
   @Roles(Role.Recruiter)
+  @RouteThrottle({
+    name: 'invite-generate',
+    limit: 60,
+    windowSeconds: 60,
+    by: 'user',
+  })
   prepare(@CurrentUser() user: JwtPayload, @Body() dto: GenerateInviteDto) {
     return this.invites.generate(user.sub, dto);
   }
@@ -56,6 +69,12 @@ export class InvitesController {
   @Post(':id/send')
   @UseGuards(RolesGuard)
   @Roles(Role.Recruiter)
+  @RouteThrottle({
+    name: 'invite-send',
+    limit: 30,
+    windowSeconds: 60,
+    by: 'user',
+  })
   send(
     @CurrentUser() user: JwtPayload,
     @Param('id') id: string,
@@ -80,6 +99,12 @@ export class InvitesController {
    * JWT. The token stays in the httpOnly cookie and never reaches the body.
    */
   @Post(':token/claim')
+  @RouteThrottle({
+    name: 'invite-claim',
+    limit: 20,
+    windowSeconds: 60,
+    by: 'user',
+  })
   async claim(
     @Param('token') token: string,
     @CurrentUser() user: JwtPayload,

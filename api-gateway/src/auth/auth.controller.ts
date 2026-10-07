@@ -20,9 +20,15 @@ import {
   setRefreshTokenCookie,
 } from './auth-cookies';
 import { CurrentUser, Public } from './decorators/index';
-import { ForgotPasswordDto, LoginDto, RegisterDto, ResetPasswordDto } from './dto/index';
+import {
+  ForgotPasswordDto,
+  LoginDto,
+  RegisterDto,
+  ResetPasswordDto,
+} from './dto/index';
 import type { AuthResult, AuthUser, JwtPayload } from './interfaces/index';
 import { JwtService } from './jwt.service';
+import { RouteThrottle } from '../rate-limit/route-throttle.guard';
 
 /**
  * Tokens never reach the response body — they are written as httpOnly cookies
@@ -38,6 +44,12 @@ export class AuthController {
 
   @Public()
   @Post('register')
+  @RouteThrottle({
+    name: 'auth-register',
+    limit: 10,
+    windowSeconds: 60,
+    by: 'ip',
+  })
   @HttpCode(HttpStatus.CREATED)
   async register(
     @Body() registerDto: RegisterDto,
@@ -48,6 +60,12 @@ export class AuthController {
 
   @Public()
   @Post('login')
+  @RouteThrottle({
+    name: 'auth-login',
+    limit: 20,
+    windowSeconds: 60,
+    by: 'ip+email',
+  })
   @HttpCode(HttpStatus.OK)
   async login(
     @Body() loginDto: LoginDto,
@@ -95,6 +113,12 @@ export class AuthController {
 
   @Public()
   @Post('forgot-password')
+  @RouteThrottle({
+    name: 'auth-forgot-password',
+    limit: 5,
+    windowSeconds: 900,
+    by: 'ip+email',
+  })
   @HttpCode(HttpStatus.NO_CONTENT)
   async forgotPassword(@Body() dto: ForgotPasswordDto): Promise<void> {
     await this.authService.requestPasswordReset(dto.email);
@@ -102,6 +126,12 @@ export class AuthController {
 
   @Public()
   @Post('reset-password')
+  @RouteThrottle({
+    name: 'auth-reset-password',
+    limit: 10,
+    windowSeconds: 900,
+    by: 'ip',
+  })
   @HttpCode(HttpStatus.NO_CONTENT)
   async resetPassword(@Body() dto: ResetPasswordDto): Promise<void> {
     await this.authService.resetPassword(dto.token, dto.password);
