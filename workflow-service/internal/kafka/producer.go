@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,6 +44,11 @@ const (
 
 	// defaultRetryBackoff is the initial backoff duration between retries.
 	defaultRetryBackoff = 500 * time.Millisecond
+
+	// defaultBatchTimeout bounds how long a synchronous write waits for more
+	// messages to fill a batch. kafka-go defaults to 1s, which made every
+	// question/receipt emit on the live turn path block for ~1s.
+	defaultBatchTimeout = 5 * time.Millisecond
 
 	// eventSource identifies the originating service in event metadata.
 	eventSource = "workflow-service"
@@ -155,8 +161,11 @@ func DefaultProducerConfig() ProducerConfig {
 // The writer uses the topic set per-message (since we publish to multiple topics).
 func NewProducer(cfg ProducerConfig) *Producer {
 	writer := &kafkago.Writer{
-		Addr:         kafkago.TCP(cfg.Brokers...),
-		Balancer:     &kafkago.LeastBytes{},
+		Addr: kafkago.TCP(cfg.Brokers...),
+		// Hash on the message key (sessionId) so every event of one session lands
+		// on the same partition and consumers observe it in publish order.
+		Balancer:     &kafkago.Hash{},
+		BatchTimeout: defaultBatchTimeout,
 		WriteTimeout: cfg.WriteTimeout,
 		RequiredAcks: kafkago.RequireAll, // Wait for all ISR replicas
 		MaxAttempts:  cfg.MaxRetries,
@@ -199,7 +208,7 @@ func (p *Producer) PublishSessionCompleted(ctx context.Context, sessionID string
 	}
 
 	event := DomainEvent{
-		EventID:   uuid.New().String(),
+		EventID:   deterministicEventID(TopicSessionCompleted, sessionID),
 		EventType: TopicSessionCompleted,
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 		Source:    eventSource,
@@ -244,7 +253,7 @@ func (p *Producer) PublishQuestionGenerated(ctx context.Context, sessionID, user
 	}
 
 	event := DomainEvent{
-		EventID:   uuid.New().String(),
+		EventID:   deterministicEventID(TopicQuestionGenerated, sessionID, turnID, questionID),
 		EventType: TopicQuestionGenerated,
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 		Source:    eventSource,
@@ -279,7 +288,8 @@ func (p *Producer) PublishAnswerProcessed(ctx context.Context, payload AnswerPro
 	defer span.End()
 
 	event := DomainEvent{
-		EventID:   uuid.New().String(),
+		EventID: deterministicEventID(TopicAnswerProcessed,
+			payload.SessionID, payload.SubmissionID, payload.TurnID, payload.Status),
 		EventType: TopicAnswerProcessed,
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 		Source:    eventSource,
@@ -310,7 +320,8 @@ func (p *Producer) PublishEvaluationCompleted(ctx context.Context, payload Evalu
 	defer span.End()
 
 	event := DomainEvent{
-		EventID:   uuid.New().String(),
+		EventID: deterministicEventID(TopicEvaluationCompleted,
+			payload.SessionID, payload.QuestionID, strconv.Itoa(payload.QuestionIndex)),
 		EventType: TopicEvaluationCompleted,
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 		Source:    eventSource,
@@ -420,6 +431,26 @@ func (p *Producer) publishEvent(ctx context.Context, span trace.Span, topic stri
 	}
 
 	return nil
+}
+
+// eventIDNamespace scopes deterministic workflow event IDs (UUIDv5).
+var eventIDNamespace = uuid.NewSHA1(uuid.NameSpaceURL, []byte("urn:ai-interview:workflow-service:event"))
+
+// deterministicEventID derives a stable EventID from the identity of one
+// logical event. Temporal retries an emit activity on timeout even when the
+// first write reached Kafka, so a per-attempt uuid.New() would hand consumers
+// two different IDs for one fact; a stable ID lets them dedupe on event_id.
+// Parts are length-prefixed so ("a:b","c") and ("a","b:c") cannot collide.
+func deterministicEventID(eventType string, parts ...string) string {
+	var b strings.Builder
+	b.WriteString(eventType)
+	for _, part := range parts {
+		b.WriteString("|")
+		b.WriteString(strconv.Itoa(len(part)))
+		b.WriteString(":")
+		b.WriteString(part)
+	}
+	return uuid.NewSHA1(eventIDNamespace, []byte(b.String())).String()
 }
 
 func overallScoreFromSummary(summary interface{}) float32 {

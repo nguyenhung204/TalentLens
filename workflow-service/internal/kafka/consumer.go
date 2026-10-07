@@ -32,6 +32,47 @@ const (
 // ConsumerGroupID is the Kafka consumer group ID for the Workflow Service.
 const ConsumerGroupID = "workflow-service-consumer"
 
+const (
+	// dlqTopicSuffix is appended to a source topic to form its dead-letter topic.
+	dlqTopicSuffix = ".dlq"
+
+	// defaultHandlerMaxAttempts bounds in-place retries of one message before it
+	// is dead-lettered. Retrying in place (instead of skipping) matters because a
+	// later commit on the same partition would silently acknowledge the failed
+	// offset as well.
+	defaultHandlerMaxAttempts = 5
+
+	// defaultHandlerInitialBackoff / defaultHandlerMaxBackoff shape the
+	// exponential backoff between in-place handler retries.
+	defaultHandlerInitialBackoff = 500 * time.Millisecond
+	defaultHandlerMaxBackoff     = 8 * time.Second
+
+	// readerMaxWait caps how long a fetch waits for MinBytes. The kafka-go
+	// default (10s) combined with MinBytes>1 delayed low-volume signals such as
+	// media_ready / stt.offline.ready by seconds.
+	readerMaxWait = 250 * time.Millisecond
+)
+
+// permanentError marks a handler failure that retrying cannot fix (malformed
+// payload, missing required fields). It is dead-lettered without retries.
+type permanentError struct{ err error }
+
+func (e *permanentError) Error() string { return e.err.Error() }
+func (e *permanentError) Unwrap() error { return e.err }
+
+// permanent wraps err so processMessage skips in-place retries.
+func permanent(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &permanentError{err: err}
+}
+
+// messageCommitter is the subset of *kafkago.Reader used by processMessage.
+type messageCommitter interface {
+	CommitMessages(ctx context.Context, msgs ...kafkago.Message) error
+}
+
 // WorkflowStarter is a function type that starts an InterviewWorkflow via Temporal.
 // This abstraction avoids a direct dependency on the workflow package (which would
 // cause an import cycle since workflow already depends on kafka for the producer).
@@ -53,6 +94,15 @@ type ConsumerConfig struct {
 
 	// IdempotentStoreCleanupInterval is how often to run cleanup (default: 5 min).
 	IdempotentStoreCleanupInterval time.Duration
+
+	// HandlerMaxAttempts is how many times one message is handled before it is
+	// dead-lettered (default: 5).
+	HandlerMaxAttempts int
+
+	// HandlerInitialBackoff is the delay before the first in-place retry
+	// (default: 500ms); it doubles up to HandlerMaxBackoff (default: 8s).
+	HandlerInitialBackoff time.Duration
+	HandlerMaxBackoff     time.Duration
 }
 
 // DefaultConsumerConfig returns a ConsumerConfig with sensible defaults,
@@ -77,6 +127,9 @@ func DefaultConsumerConfig() ConsumerConfig {
 		},
 		IdempotentStoreTTL:             DefaultTTL,
 		IdempotentStoreCleanupInterval: DefaultCleanupInterval,
+		HandlerMaxAttempts:             defaultHandlerMaxAttempts,
+		HandlerInitialBackoff:          defaultHandlerInitialBackoff,
+		HandlerMaxBackoff:              defaultHandlerMaxBackoff,
 	}
 }
 
@@ -91,6 +144,11 @@ type Consumer struct {
 	readModel       *ReadModel
 	readers         []*kafkago.Reader
 	cancelFunc      context.CancelFunc
+
+	// dlqWriter publishes messages that exhausted their retries to
+	// "<topic>.dlq". Nil until Start; tests inject publishDLQ directly.
+	dlqWriter  *kafkago.Writer
+	publishDLQ func(ctx context.Context, msg kafkago.Message, cause error) error
 }
 
 // NewConsumer creates a new Kafka consumer for the Workflow Service.
@@ -120,14 +178,28 @@ func (c *Consumer) Start(ctx context.Context) {
 
 	brokers := parseBrokers(c.cfg.Brokers)
 
+	if c.publishDLQ == nil {
+		c.dlqWriter = &kafkago.Writer{
+			Addr:                   kafkago.TCP(brokers...),
+			Balancer:               &kafkago.Hash{},
+			BatchTimeout:           5 * time.Millisecond,
+			RequiredAcks:           kafkago.RequireAll,
+			AllowAutoTopicCreation: true,
+		}
+		c.publishDLQ = c.writeDLQ
+	}
+
 	// Create a reader per topic for concurrent consumption
 	for _, topic := range c.cfg.Topics {
 		reader := kafkago.NewReader(kafkago.ReaderConfig{
-			Brokers:        brokers,
-			Topic:          topic,
-			GroupID:        c.cfg.GroupID,
-			MinBytes:       1e3,  // 1KB
+			Brokers: brokers,
+			Topic:   topic,
+			GroupID: c.cfg.GroupID,
+			// Deliver as soon as any byte is available: these topics are low
+			// volume and latency-sensitive (workflow signals), not bulk.
+			MinBytes:       1,
 			MaxBytes:       10e6, // 10MB
+			MaxWait:        readerMaxWait,
 			CommitInterval: 1 * time.Second,
 			StartOffset:    kafkago.FirstOffset,
 			// A topic created after the group joins (e.g. auto-created on first
@@ -153,6 +225,12 @@ func (c *Consumer) Stop() {
 	for _, reader := range c.readers {
 		if err := reader.Close(); err != nil {
 			log.Printf("Error closing Kafka reader: %v", err)
+		}
+	}
+
+	if c.dlqWriter != nil {
+		if err := c.dlqWriter.Close(); err != nil {
+			log.Printf("Error closing Kafka DLQ writer: %v", err)
 		}
 	}
 
@@ -190,7 +268,12 @@ func (c *Consumer) consumeLoop(ctx context.Context, reader *kafkago.Reader, topi
 }
 
 // processMessage handles a single Kafka message with idempotent processing.
-func (c *Consumer) processMessage(ctx context.Context, reader *kafkago.Reader, msg kafkago.Message) {
+//
+// A failing handler is retried in place with bounded exponential backoff. The
+// offset is committed only once the message is handled, dead-lettered, or
+// known to be moot (target workflow gone). On shutdown mid-retry nothing is
+// committed, so the message is redelivered to the next consumer.
+func (c *Consumer) processMessage(ctx context.Context, reader messageCommitter, msg kafkago.Message) {
 	// Extract event_id from headers for idempotency
 	eventID := extractEventID(msg.Headers)
 	if eventID == "" {
@@ -211,32 +294,69 @@ func (c *Consumer) processMessage(ctx context.Context, reader *kafkago.Reader, m
 	spanCtx, span := tracing.StartKafkaConsumerSpan(ctx, msg, fmt.Sprintf("kafka.consume.%s", msg.Topic), extractSessionID(msg))
 	defer span.End()
 
+	maxAttempts := c.cfg.HandlerMaxAttempts
+	if maxAttempts <= 0 {
+		maxAttempts = defaultHandlerMaxAttempts
+	}
+	backoff := c.cfg.HandlerInitialBackoff
+	if backoff <= 0 {
+		backoff = defaultHandlerInitialBackoff
+	}
+	maxBackoff := c.cfg.HandlerMaxBackoff
+	if maxBackoff <= 0 {
+		maxBackoff = defaultHandlerMaxBackoff
+	}
+
 	var processErr error
-	switch msg.Topic {
-	case TopicSessionCreated:
-		processErr = c.handleSessionCreated(spanCtx, msg)
-	case TopicCVProcessed:
-		processErr = c.handleCVProcessed(spanCtx, msg)
-	case TopicJDAnalyzed:
-		processErr = c.handleJDAnalyzed(spanCtx, msg)
-	case TopicUserProfileChanged:
-		processErr = c.handleUserProfileChanged(spanCtx, msg)
-	case TopicSessionMediaReady:
-		processErr = c.handleSessionMediaReady(spanCtx, msg)
-	case TopicSTTOfflineReady:
-		processErr = c.handleSTTOfflineReady(spanCtx, msg)
-	default:
-		log.Printf("Unknown topic: %s", msg.Topic)
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		processErr = c.dispatch(spanCtx, msg)
+		if processErr != nil && isMootSignalError(processErr) {
+			log.Printf("Event %s from %s targets a missing/closed workflow; acknowledging: %v",
+				eventID, msg.Topic, processErr)
+			processErr = nil
+		}
+		if processErr == nil {
+			break
+		}
+		var perm *permanentError
+		if errors.As(processErr, &perm) || attempt == maxAttempts {
+			break
+		}
+		log.Printf("Error processing event %s from %s (attempt %d/%d, retry in %v): %v",
+			eventID, msg.Topic, attempt, maxAttempts, backoff, processErr)
+		select {
+		case <-ctx.Done():
+			log.Printf("Shutdown while retrying event %s from %s; leaving uncommitted", eventID, msg.Topic)
+			return
+		case <-time.After(backoff):
+		}
+		backoff *= 2
+		if backoff > maxBackoff {
+			backoff = maxBackoff
+		}
 	}
 
 	if processErr != nil {
-		log.Printf("Error processing event %s from %s: %v", eventID, msg.Topic, processErr)
-		// Don't mark as processed or commit — will be retried on next delivery
-		return
+		if ctx.Err() != nil {
+			// The failure may just be the shutdown cancelling the handler.
+			log.Printf("Shutdown while processing event %s from %s; leaving uncommitted: %v",
+				eventID, msg.Topic, processErr)
+			return
+		}
+		// Committing past a failed message is the only way to unblock the
+		// partition, so make sure the payload survives somewhere first.
+		log.Printf("CRITICAL: dead-lettering event %s from %s (partition=%d offset=%d key=%s) after error: %v; payload=%s",
+			eventID, msg.Topic, msg.Partition, msg.Offset, string(msg.Key), processErr, string(msg.Value))
+		if c.publishDLQ != nil {
+			if dlqErr := c.publishDLQ(ctx, msg, processErr); dlqErr != nil {
+				log.Printf("CRITICAL: DLQ publish failed for event %s from %s: %v (payload logged above)",
+					eventID, msg.Topic, dlqErr)
+			}
+		}
+	} else {
+		// Mark as processed after successful handling
+		c.idempotentStore.MarkProcessed(eventID)
 	}
-
-	// Mark as processed after successful handling
-	c.idempotentStore.MarkProcessed(eventID)
 
 	// Commit the message offset
 	if err := reader.CommitMessages(ctx, msg); err != nil {
@@ -244,15 +364,69 @@ func (c *Consumer) processMessage(ctx context.Context, reader *kafkago.Reader, m
 	}
 }
 
+// dispatch routes one message to its topic handler.
+func (c *Consumer) dispatch(ctx context.Context, msg kafkago.Message) error {
+	switch msg.Topic {
+	case TopicSessionCreated:
+		return c.handleSessionCreated(ctx, msg)
+	case TopicCVProcessed:
+		return c.handleCVProcessed(ctx, msg)
+	case TopicJDAnalyzed:
+		return c.handleJDAnalyzed(ctx, msg)
+	case TopicUserProfileChanged:
+		return c.handleUserProfileChanged(ctx, msg)
+	case TopicSessionMediaReady:
+		return c.handleSessionMediaReady(ctx, msg)
+	case TopicSTTOfflineReady:
+		return c.handleSTTOfflineReady(ctx, msg)
+	default:
+		log.Printf("Unknown topic: %s", msg.Topic)
+		return nil
+	}
+}
+
+// isMootSignalError reports whether a signal failed because the target
+// workflow does not exist or already completed (Temporal reports both as
+// NotFound). Retrying cannot succeed and there is nothing left to deliver
+// to, so the message is acknowledged.
+func isMootSignalError(err error) bool {
+	var notFound *serviceerror.NotFound
+	return errors.As(err, &notFound)
+}
+
+// writeDLQ republishes msg unchanged to "<topic>.dlq" with the failure
+// recorded in headers, so it can be inspected and replayed later.
+func (c *Consumer) writeDLQ(ctx context.Context, msg kafkago.Message, cause error) error {
+	if c.dlqWriter == nil {
+		return fmt.Errorf("DLQ writer not configured")
+	}
+	headers := make([]kafkago.Header, 0, len(msg.Headers)+4)
+	headers = append(headers, msg.Headers...)
+	headers = append(headers,
+		kafkago.Header{Key: "dlq_source_topic", Value: []byte(msg.Topic)},
+		kafkago.Header{Key: "dlq_source_partition", Value: []byte(fmt.Sprint(msg.Partition))},
+		kafkago.Header{Key: "dlq_source_offset", Value: []byte(fmt.Sprint(msg.Offset))},
+		kafkago.Header{Key: "dlq_error", Value: []byte(cause.Error())},
+	)
+	writeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return c.dlqWriter.WriteMessages(writeCtx, kafkago.Message{
+		Topic:   msg.Topic + dlqTopicSuffix,
+		Key:     msg.Key,
+		Value:   msg.Value,
+		Headers: headers,
+	})
+}
+
 // handleSessionCreated triggers an InterviewWorkflow via Temporal when a session.created event arrives.
 func (c *Consumer) handleSessionCreated(ctx context.Context, msg kafkago.Message) error {
 	var payload SessionCreatedPayload
 	if err := json.Unmarshal(msg.Value, &payload); err != nil {
-		return fmt.Errorf("failed to unmarshal session.created payload: %w", err)
+		return permanent(fmt.Errorf("failed to unmarshal session.created payload: %w", err))
 	}
 
 	if payload.SessionID == "" {
-		return fmt.Errorf("session.created event missing sessionId")
+		return permanent(fmt.Errorf("session.created event missing sessionId"))
 	}
 
 	if c.temporalClient == nil {
@@ -283,11 +457,11 @@ func (c *Consumer) handleSessionCreated(ctx context.Context, msg kafkago.Message
 func (c *Consumer) handleCVProcessed(ctx context.Context, msg kafkago.Message) error {
 	var payload CVProcessedPayload
 	if err := json.Unmarshal(msg.Value, &payload); err != nil {
-		return fmt.Errorf("failed to unmarshal cv.processed payload: %w", err)
+		return permanent(fmt.Errorf("failed to unmarshal cv.processed payload: %w", err))
 	}
 
 	if payload.UserID == "" || payload.FileID == "" {
-		return fmt.Errorf("cv.processed event missing required fields (userId=%s, fileId=%s)", payload.UserID, payload.FileID)
+		return permanent(fmt.Errorf("cv.processed event missing required fields (userId=%s, fileId=%s)", payload.UserID, payload.FileID))
 	}
 
 	c.readModel.ApplyCVProcessed(payload.UserID, payload.FileID, payload.StructuredData)
@@ -299,11 +473,11 @@ func (c *Consumer) handleCVProcessed(ctx context.Context, msg kafkago.Message) e
 func (c *Consumer) handleJDAnalyzed(ctx context.Context, msg kafkago.Message) error {
 	var payload JDAnalyzedPayload
 	if err := json.Unmarshal(msg.Value, &payload); err != nil {
-		return fmt.Errorf("failed to unmarshal job_description.analyzed payload: %w", err)
+		return permanent(fmt.Errorf("failed to unmarshal job_description.analyzed payload: %w", err))
 	}
 
 	if payload.JDID == "" {
-		return fmt.Errorf("job_description.analyzed event missing jdId")
+		return permanent(fmt.Errorf("job_description.analyzed event missing jdId"))
 	}
 
 	c.readModel.ApplyJDAnalyzed(payload.JDID, payload.Competencies, payload.Skills)
@@ -315,11 +489,11 @@ func (c *Consumer) handleJDAnalyzed(ctx context.Context, msg kafkago.Message) er
 func (c *Consumer) handleUserProfileChanged(ctx context.Context, msg kafkago.Message) error {
 	var payload UserProfileChangedPayload
 	if err := json.Unmarshal(msg.Value, &payload); err != nil {
-		return fmt.Errorf("failed to unmarshal user.profile.changed payload: %w", err)
+		return permanent(fmt.Errorf("failed to unmarshal user.profile.changed payload: %w", err))
 	}
 
 	if payload.UserID == "" {
-		return fmt.Errorf("user.profile.changed event missing userId")
+		return permanent(fmt.Errorf("user.profile.changed event missing userId"))
 	}
 
 	timestamp := time.Now()
@@ -348,13 +522,13 @@ func (c *Consumer) handleSessionMediaReady(ctx context.Context, msg kafkago.Mess
 			Payload MediaReadyPayload `json:"payload"`
 		}
 		if err2 := json.Unmarshal(msg.Value, &envelope); err2 != nil {
-			return fmt.Errorf("failed to unmarshal session.media_ready: %w", err)
+			return permanent(fmt.Errorf("failed to unmarshal session.media_ready: %w", err))
 		}
 		payload = envelope.Payload
 	}
 
 	if payload.SessionID == "" {
-		return fmt.Errorf("session.media_ready missing sessionId")
+		return permanent(fmt.Errorf("session.media_ready missing sessionId"))
 	}
 
 	if c.temporalClient == nil {
@@ -387,7 +561,7 @@ func (c *Consumer) handleSTTOfflineReady(ctx context.Context, msg kafkago.Messag
 			Payload OfflineReadyPayload `json:"payload"`
 		}
 		if err2 := json.Unmarshal(msg.Value, &envelope); err2 != nil {
-			return fmt.Errorf("failed to unmarshal stt.offline.ready: %w", err)
+			return permanent(fmt.Errorf("failed to unmarshal stt.offline.ready: %w", err))
 		}
 		payload = envelope.Payload
 	}
@@ -410,7 +584,7 @@ func (c *Consumer) handleSTTOfflineReady(ctx context.Context, msg kafkago.Messag
 		}
 	}
 	if payload.SessionID == "" {
-		return fmt.Errorf("stt.offline.ready missing sessionId")
+		return permanent(fmt.Errorf("stt.offline.ready missing sessionId"))
 	}
 	if c.temporalClient == nil {
 		log.Printf("Temporal unavailable, cannot signal stt_offline_ready for session %s", payload.SessionID)
