@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"time"
 
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/worker"
@@ -33,6 +34,20 @@ const (
 	// DefaultMaxConcurrentActivityTaskPollers controls the number of goroutines
 	// polling for activity tasks.
 	DefaultMaxConcurrentActivityTaskPollers = 16
+
+	// DefaultWorkerStopTimeout is how long Stop() waits for in-flight
+	// activities (e.g. a Kafka emit or a live-turn AI call) to finish before
+	// the worker exits. The SDK default is 0: activities are cancelled at once
+	// on deploy and must be retried from scratch after a heartbeat/StartToClose
+	// timeout, stalling live interviews.
+	DefaultWorkerStopTimeout = 30 * time.Second
+
+	// DefaultDialTimeout bounds how long NewPool keeps retrying the initial
+	// Temporal connection (TEMPORAL_DIAL_TIMEOUT overrides; "0" = forever).
+	DefaultDialTimeout = 5 * time.Minute
+
+	dialInitialBackoff = 1 * time.Second
+	dialMaxBackoff     = 15 * time.Second
 )
 
 // Pool manages multiple Temporal workers across task queues.
@@ -62,6 +77,12 @@ type PoolConfig struct {
 
 	// MaxConcurrentActivityTaskPollers per worker (default: 16).
 	MaxConcurrentActivityTaskPollers int
+
+	// WorkerStopTimeout is the graceful drain window for in-flight activities (default: 30s).
+	WorkerStopTimeout time.Duration
+
+	// DialTimeout bounds initial connection retries; 0 retries forever (default: 5m).
+	DialTimeout time.Duration
 }
 
 // DefaultPoolConfig returns a PoolConfig with sensible defaults for high-concurrency
@@ -77,11 +98,22 @@ func DefaultPoolConfig() PoolConfig {
 		namespace = "default"
 	}
 
+	dialTimeout := DefaultDialTimeout
+	if raw := os.Getenv("TEMPORAL_DIAL_TIMEOUT"); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d >= 0 {
+			dialTimeout = d
+		} else {
+			log.Printf("invalid TEMPORAL_DIAL_TIMEOUT=%q; using default %s", raw, DefaultDialTimeout)
+		}
+	}
+
 	return PoolConfig{
-		TemporalHost:                    host,
-		Namespace:                       namespace,
-		MaxConcurrentWorkflowExecutions: DefaultMaxConcurrentWorkflowExecutions,
-		MaxConcurrentActivityExecutions: DefaultMaxConcurrentActivityExecutions,
+		WorkerStopTimeout:                DefaultWorkerStopTimeout,
+		DialTimeout:                      dialTimeout,
+		TemporalHost:                     host,
+		Namespace:                        namespace,
+		MaxConcurrentWorkflowExecutions:  DefaultMaxConcurrentWorkflowExecutions,
+		MaxConcurrentActivityExecutions:  DefaultMaxConcurrentActivityExecutions,
 		MaxConcurrentWorkflowTaskPollers: DefaultMaxConcurrentWorkflowTaskPollers,
 		MaxConcurrentActivityTaskPollers: DefaultMaxConcurrentActivityTaskPollers,
 	}
@@ -90,10 +122,7 @@ func DefaultPoolConfig() PoolConfig {
 // NewPool creates a new worker Pool connected to the Temporal server.
 // It initializes workers for both the interview and background task queues.
 func NewPool(ctx context.Context, cfg PoolConfig) (*Pool, error) {
-	c, err := client.Dial(client.Options{
-		HostPort:  cfg.TemporalHost,
-		Namespace: cfg.Namespace,
-	})
+	c, err := dialWithRetry(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to Temporal server at %s: %w", cfg.TemporalHost, err)
 	}
@@ -111,6 +140,7 @@ func NewPool(ctx context.Context, cfg PoolConfig) (*Pool, error) {
 		MaxConcurrentActivityExecutionSize:     cfg.MaxConcurrentActivityExecutions,
 		MaxConcurrentWorkflowTaskPollers:       cfg.MaxConcurrentWorkflowTaskPollers,
 		MaxConcurrentActivityTaskPollers:       cfg.MaxConcurrentActivityTaskPollers,
+		WorkerStopTimeout:                      cfg.WorkerStopTimeout,
 	})
 	pool.workers = append(pool.workers, interviewWorker)
 
@@ -121,6 +151,7 @@ func NewPool(ctx context.Context, cfg PoolConfig) (*Pool, error) {
 		MaxConcurrentActivityExecutionSize:     100,
 		MaxConcurrentWorkflowTaskPollers:       4,
 		MaxConcurrentActivityTaskPollers:       4,
+		WorkerStopTimeout:                      cfg.WorkerStopTimeout,
 	})
 	pool.workers = append(pool.workers, backgroundWorker)
 
@@ -128,6 +159,44 @@ func NewPool(ctx context.Context, cfg PoolConfig) (*Pool, error) {
 		cfg.MaxConcurrentWorkflowExecutions)
 
 	return pool, nil
+}
+
+// dialWithRetry connects to Temporal, retrying with capped exponential backoff.
+// In docker-compose the service only waits for Temporal to *start*, so the
+// frontend is often not accepting connections yet on the first dial; giving up
+// immediately used to leave the process permanently degraded.
+func dialWithRetry(ctx context.Context, cfg PoolConfig) (client.Client, error) {
+	var deadline time.Time
+	if cfg.DialTimeout > 0 {
+		deadline = time.Now().Add(cfg.DialTimeout)
+	}
+	backoff := dialInitialBackoff
+	for attempt := 1; ; attempt++ {
+		c, err := client.Dial(client.Options{
+			HostPort:  cfg.TemporalHost,
+			Namespace: cfg.Namespace,
+		})
+		if err == nil {
+			if attempt > 1 {
+				log.Printf("Connected to Temporal at %s after %d attempts", cfg.TemporalHost, attempt)
+			}
+			return c, nil
+		}
+		if !deadline.IsZero() && time.Now().Add(backoff).After(deadline) {
+			return nil, fmt.Errorf("gave up after %d attempts: %w", attempt, err)
+		}
+		log.Printf("Temporal at %s not reachable (attempt %d): %v; retrying in %s",
+			cfg.TemporalHost, attempt, err, backoff)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(backoff):
+		}
+		backoff *= 2
+		if backoff > dialMaxBackoff {
+			backoff = dialMaxBackoff
+		}
+	}
 }
 
 // RegisterWorkflows registers workflow functions with all workers in the pool.

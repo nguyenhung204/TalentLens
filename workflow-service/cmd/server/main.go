@@ -41,14 +41,16 @@ func main() {
 		}
 	}()
 
-	// Initialize Temporal worker pool
+	// Initialize Temporal worker pool. NewPool retries the dial with backoff
+	// (TEMPORAL_DIAL_TIMEOUT, default 5m). If Temporal is still unreachable we
+	// exit non-zero: nothing re-initialises workers, the Kafka consumer or the
+	// servicer later, so running on would only report NOT_SERVING forever. A
+	// clean exit lets the orchestrator's restart policy recover the service.
 	workerCfg := worker.DefaultPoolConfig()
 	workerPool, err := worker.NewPool(ctx, workerCfg)
 	workerReady := false
 	if err != nil {
-		log.Printf("WARNING: failed to initialize Temporal worker pool: %v (service will run without workflow execution)", err)
-		// Don't fatal - the gRPC server can still serve health checks and
-		// be ready for when Temporal becomes available.
+		log.Fatalf("FATAL: failed to initialize Temporal worker pool: %v", err)
 	} else {
 		var interviewActivities *bgworkflow.InterviewActivities
 		defer func() {
