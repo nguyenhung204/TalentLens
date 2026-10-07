@@ -4,6 +4,7 @@ import {
   NotFoundException,
   BadRequestException,
   Inject,
+  OnModuleDestroy,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Client as MinioClient } from 'minio';
@@ -39,10 +40,27 @@ export interface ReportListItem {
   pip_error: string | null;
 }
 
+const REPORT_LIST_DEFAULT_LIMIT = 500;
+const REPORT_LIST_MAX_LIMIT = 1000;
+
+function clampInt(
+  value: number | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(value)));
+}
+
 @Injectable()
-export class ReportService {
+export class ReportService implements OnModuleDestroy {
   private readonly logger = new Logger(ReportService.name);
   private browser: Browser | null = null;
+  /** Shared launch so concurrent renders never start two browsers. */
+  private launchingBrowser: Promise<Browser> | null = null;
+  /** Renders currently using the browser; recycling waits for them. */
+  private inFlightRenders = 0;
   private exportCount = 0;
   private lastUsedAt = 0;
   private readonly maxExportsBeforeRecycle = 50;
@@ -59,7 +77,21 @@ export class ReportService {
    * HR's report queue is deliberately session-based: candidates and jobs own
    * their own workflows, while this endpoint owns report readiness.
    */
-  async listReports(userId: string): Promise<ReportListItem[]> {
+  async listReports(
+    userId: string,
+    page: { limit?: number; offset?: number } = {},
+  ): Promise<ReportListItem[]> {
+    // Optional pagination keeps the plain-array contract. Callers that send no
+    // params get the newest REPORT_LIST_DEFAULT_LIMIT rows: a memory/latency
+    // cap that is far above any real queue, since the frontend still looks
+    // reports up by session id in this list.
+    const limit = clampInt(
+      page.limit,
+      REPORT_LIST_DEFAULT_LIMIT,
+      1,
+      REPORT_LIST_MAX_LIMIT,
+    );
+    const offset = clampInt(page.offset, 0, 0, Number.MAX_SAFE_INTEGER);
     const result = await this.db.query<ReportListItem>(
       `SELECT s.id AS session_id,
               candidate.id AS candidate_id,
@@ -81,8 +113,9 @@ export class ReportService {
        WHERE membership.user_id = $1
          AND s.status = 'completed'
          AND pip.status = 'ready'
-       ORDER BY s.completed_at DESC NULLS LAST, s.created_at DESC`,
-      [userId],
+       ORDER BY s.completed_at DESC NULLS LAST, s.created_at DESC, s.id
+       LIMIT $2 OFFSET $3`,
+      [userId, limit, offset],
     );
     return result.rows;
   }
@@ -134,7 +167,25 @@ export class ReportService {
     );
   }
 
+  async onModuleDestroy(): Promise<void> {
+    const browser = this.browser;
+    this.browser = null;
+    await browser?.close().catch(() => undefined);
+  }
+
   private async renderPdf(
+    printUrl: string,
+    accessToken: string | undefined,
+  ): Promise<Buffer> {
+    this.inFlightRenders += 1;
+    try {
+      return await this.renderPdfPage(printUrl, accessToken);
+    } finally {
+      this.inFlightRenders -= 1;
+    }
+  }
+
+  private async renderPdfPage(
     printUrl: string,
     accessToken: string | undefined,
   ): Promise<Buffer> {
@@ -175,36 +226,49 @@ export class ReportService {
     const idle =
       this.lastUsedAt > 0 && Date.now() - this.lastUsedAt > this.idleRecycleMs;
     const overQuota = this.exportCount >= this.maxExportsBeforeRecycle;
-    if (this.browser && (idle || overQuota)) {
+    // Only recycle when the caller is the sole in-flight render (pdfLimit may
+    // allow several): closing the browser would kill the other renders' pages.
+    // A deferred recycle simply happens on the next idle-enough call.
+    if (this.browser && (idle || overQuota) && this.inFlightRenders <= 1) {
       this.logger.log(
         `Recycling Puppeteer browser (exports=${this.exportCount}, idle=${idle})`,
       );
+      const retired = this.browser;
+      // Detach first so a render starting during close() launches a new one.
+      this.browser = null;
+      this.exportCount = 0;
       try {
-        await this.browser.close();
+        await retired.close();
       } catch {
         /* ignore */
       }
-      this.browser = null;
-      this.exportCount = 0;
     }
     if (!this.browser || !this.browser.connected) {
-      const executablePath =
-        process.env.PUPPETEER_EXECUTABLE_PATH ||
-        process.env.CHROME_PATH ||
-        undefined;
-      this.browser = await puppeteer.launch({
-        headless: true,
-        ...(executablePath ? { executablePath } : {}),
-        args: [
-          '--no-sandbox',
-          '--disable-setuid-sandbox',
-          '--disable-dev-shm-usage',
-          '--disable-gpu',
-        ],
+      this.launchingBrowser ??= this.launchBrowser().finally(() => {
+        this.launchingBrowser = null;
       });
-      this.lastUsedAt = Date.now();
+      this.browser = await this.launchingBrowser;
     }
     return this.browser;
+  }
+
+  private async launchBrowser(): Promise<Browser> {
+    const executablePath =
+      process.env.PUPPETEER_EXECUTABLE_PATH ||
+      process.env.CHROME_PATH ||
+      undefined;
+    const browser = await puppeteer.launch({
+      headless: true,
+      ...(executablePath ? { executablePath } : {}),
+      args: [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage',
+        '--disable-gpu',
+      ],
+    });
+    this.lastUsedAt = Date.now();
+    return browser;
   }
 
   /**
@@ -299,8 +363,7 @@ export class ReportService {
     }
     if (
       requireReportReady &&
-      (row.status !== 'completed' ||
-        row.pip_status !== 'ready')
+      (row.status !== 'completed' || row.pip_status !== 'ready')
     ) {
       throw new BadRequestException(
         `Report ${sessionId} is still processing rich media and offline STT`,

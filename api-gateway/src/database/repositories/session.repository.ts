@@ -35,6 +35,29 @@ export interface CreateSessionInput {
 /**
  * SessionRepository — single source of truth for interview_sessions table.
  */
+/**
+ * Sessions visible in a user's own history ($1 = user id): sessions they
+ * started, plus sessions of any candidate record linked to them by user_id or
+ * by (case-insensitive) email. Written as UNIONs instead of
+ * `user_id = $1 OR candidate_id IN (...)` so each branch can use its own
+ * index (idx_interview_sessions_user_created, idx_interview_sessions_candidate,
+ * idx_candidates_user, idx_candidates_lower_email); UNION de-duplicates, so the
+ * result set is identical to the former OR form.
+ */
+const OWNED_SESSIONS_CTE = `WITH linked_candidates AS (
+         SELECT cd.id FROM candidates cd WHERE cd.user_id = $1
+         UNION
+         SELECT cd.id FROM candidates cd
+         JOIN users u ON u.id = $1
+         WHERE LOWER(cd.email) = LOWER(u.email)
+       ),
+       owned_sessions AS (
+         SELECT s.id FROM interview_sessions s WHERE s.user_id = $1
+         UNION
+         SELECT s.id FROM interview_sessions s
+         JOIN linked_candidates lc ON lc.id = s.candidate_id
+       )`;
+
 @Injectable()
 export class SessionRepository extends BaseRepository {
   async create(
@@ -292,14 +315,8 @@ export class SessionRepository extends BaseRepository {
   /** Count sessions for a user (for pagination). */
   async countByUser(userId: string): Promise<number> {
     const row = await this.queryOne<{ total: string }>(
-      `SELECT COUNT(*) AS total
-       FROM interview_sessions s
-       WHERE s.user_id = $1
-          OR s.candidate_id IN (
-            SELECT cd.id FROM candidates cd
-            JOIN users u ON u.id = $1
-            WHERE cd.user_id = $1 OR LOWER(cd.email) = LOWER(u.email)
-          )`,
+      `${OWNED_SESSIONS_CTE}
+       SELECT COUNT(*) AS total FROM owned_sessions`,
       [userId],
     );
     return parseInt(row?.total ?? '0', 10);
@@ -312,20 +329,16 @@ export class SessionRepository extends BaseRepository {
     offset: number,
   ): Promise<SessionRow[]> {
     const result = await this.query<SessionRow>(
-      `SELECT s.id, s.job_description_id, s.cv_document_id, s.status,
+      `${OWNED_SESSIONS_CTE}
+       SELECT s.id, s.job_description_id, s.cv_document_id, s.status,
               s.started_at, s.completed_at, s.duration_seconds, s.overall_score, s.created_at,
               COALESCE(c.title, jd.title, 'Interview') AS title,
               COALESCE(o.name, 'TalentLens') AS company_name
-       FROM interview_sessions s
+       FROM owned_sessions owned
+       JOIN interview_sessions s ON s.id = owned.id
        LEFT JOIN campaigns c ON c.id = s.campaign_id
        LEFT JOIN organizations o ON o.id = c.organization_id
        LEFT JOIN job_descriptions jd ON jd.id = s.job_description_id
-       WHERE s.user_id = $1
-          OR s.candidate_id IN (
-            SELECT cd.id FROM candidates cd
-            JOIN users u ON u.id = $1
-            WHERE cd.user_id = $1 OR LOWER(cd.email) = LOWER(u.email)
-          )
        ORDER BY s.created_at DESC
        LIMIT $2 OFFSET $3`,
       [userId, limit, offset],

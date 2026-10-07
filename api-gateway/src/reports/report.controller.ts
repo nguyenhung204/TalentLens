@@ -3,6 +3,7 @@ import {
   Get,
   Headers,
   Param,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -22,8 +23,15 @@ export class ReportController {
 
   @Get()
   @Roles(Role.Recruiter, Role.Admin)
-  listReports(@CurrentUser() user: JwtPayload) {
-    return this.reports.listReports(user.sub);
+  listReports(
+    @CurrentUser() user: JwtPayload,
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string,
+  ) {
+    return this.reports.listReports(user.sub, {
+      limit: limit === undefined ? undefined : Number(limit),
+      offset: offset === undefined ? undefined : Number(offset),
+    });
   }
 
   @Get('export/:sessionId/pdf')

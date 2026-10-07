@@ -13,6 +13,8 @@ import {
   UsePipes,
   ValidationPipe,
   MessageEvent,
+  ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import {
   Observable,
@@ -31,6 +33,19 @@ import { CvAnalysisResult } from './interfaces';
 import { toHrFacingAnalysis } from './hr-facing';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
+
+/**
+ * Errors after which polling can never succeed. "Analysis has not been
+ * performed" is also a 404 but means "not ready yet", so only an unknown CV
+ * document is terminal among 404s.
+ */
+function isTerminalAnalysisError(error: unknown): boolean {
+  if (error instanceof ForbiddenException) return true;
+  return (
+    error instanceof NotFoundException &&
+    /CV document not found/i.test(error.message)
+  );
+}
 
 @Controller('cv')
 export class CvAnalysisController {
@@ -107,7 +122,59 @@ export class CvAnalysisController {
     const maxAttempts = 60; // 2s * 60 = 120s max wait
 
     return new Observable<MessageEvent>((subscriber) => {
-      const poll = setInterval(async () => {
+      // Self-scheduling loop: the next poll is armed only after the previous
+      // one settled, so a slow DB never stacks overlapping polls.
+      let closed = false;
+      let pollTimer: ReturnType<typeof setTimeout> | null = null;
+      let sectionTimer: ReturnType<typeof setInterval> | null = null;
+
+      const finish = (event?: MessageEvent) => {
+        if (closed) return;
+        if (event) subscriber.next(event);
+        closed = true;
+        subscriber.complete();
+      };
+
+      const streamSections = (data: unknown) => {
+        // Emit progress: analysis ready
+        subscriber.next({
+          data: JSON.stringify({
+            status: 'analyzing',
+            progress: 100,
+            message: 'Analysis complete, streaming results...',
+          }),
+          type: 'progress',
+        });
+
+        // Stream each section with a small delay for visual effect
+        let sectionIndex = 0;
+        sectionTimer = setInterval(() => {
+          if (closed) return;
+          if (sectionIndex >= sectionOrder.length) {
+            if (sectionTimer) clearInterval(sectionTimer);
+            sectionTimer = null;
+            // Emit complete event with full data
+            finish({ data: JSON.stringify(data), type: 'complete' });
+            return;
+          }
+
+          const key = sectionOrder[sectionIndex];
+          const sectionData = (data as Record<string, unknown>)[key];
+
+          if (sectionData !== null && sectionData !== undefined) {
+            subscriber.next({
+              data: JSON.stringify({ section: key, data: sectionData }),
+              type: 'section',
+            });
+          }
+
+          sectionIndex++;
+        }, 150); // 150ms between sections for smooth streaming effect
+      };
+
+      const poll = async () => {
+        pollTimer = null;
+        if (closed) return;
         attempts++;
 
         try {
@@ -116,59 +183,29 @@ export class CvAnalysisController {
             fileId,
             language,
           );
-          const data = toHrFacingAnalysis(raw);
-
-          // Analysis is ready — stream sections progressively
-          clearInterval(poll);
-
-          // Emit progress: analysis ready
-          subscriber.next({
-            data: JSON.stringify({
-              status: 'analyzing',
-              progress: 100,
-              message: 'Analysis complete, streaming results...',
-            }),
-            type: 'progress',
-          });
-
-          // Stream each section with a small delay for visual effect
-          let sectionIndex = 0;
-          const streamSections = setInterval(() => {
-            if (sectionIndex >= sectionOrder.length) {
-              clearInterval(streamSections);
-              // Emit complete event with full data
-              subscriber.next({
-                data: JSON.stringify(data),
-                type: 'complete',
-              });
-              subscriber.complete();
-              return;
-            }
-
-            const key = sectionOrder[sectionIndex];
-            const sectionData = (data as unknown as Record<string, unknown>)[
-              key
-            ];
-
-            if (sectionData !== null && sectionData !== undefined) {
-              subscriber.next({
-                data: JSON.stringify({ section: key, data: sectionData }),
-                type: 'section',
-              });
-            }
-
-            sectionIndex++;
-          }, 150); // 150ms between sections for smooth streaming effect
+          if (closed) return;
+          streamSections(toHrFacingAnalysis(raw));
+          return;
         } catch (error) {
+          if (closed) return;
+          if (isTerminalAnalysisError(error)) {
+            // Forbidden / unknown CV will never become ready: stop polling.
+            finish({
+              data: JSON.stringify({
+                error:
+                  error instanceof Error ? error.message : 'Analysis failed.',
+              }),
+              type: 'error',
+            });
+            return;
+          }
           if (attempts >= maxAttempts) {
-            clearInterval(poll);
-            subscriber.next({
+            finish({
               data: JSON.stringify({
                 error: 'Analysis timed out. Please try again.',
               }),
               type: 'error',
             });
-            subscriber.complete();
             return;
           }
 
@@ -196,7 +233,8 @@ export class CvAnalysisController {
             type: 'progress',
           });
         }
-      }, 2000);
+        if (!closed) pollTimer = setTimeout(() => void poll(), 2000);
+      };
 
       // Emit initial progress
       subscriber.next({
@@ -207,10 +245,15 @@ export class CvAnalysisController {
         }),
         type: 'progress',
       });
+      pollTimer = setTimeout(() => void poll(), 2000);
 
-      // Cleanup on unsubscribe
+      // Cleanup on unsubscribe (client disconnect) or completion
       return () => {
-        clearInterval(poll);
+        closed = true;
+        if (pollTimer) clearTimeout(pollTimer);
+        if (sectionTimer) clearInterval(sectionTimer);
+        pollTimer = null;
+        sectionTimer = null;
       };
     });
   }
