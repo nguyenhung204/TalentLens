@@ -9,7 +9,7 @@ import { Card } from '@/components/ui/card';
 import { showToast } from '@/components/toast-stack';
 import { useOrgStore } from '@/stores/org-store';
 import { useCampaignsQuery } from '@/hooks/queries/use-campaigns';
-import { attachCampaignMail, createCustomMailTemplate, generateMailContent, generateMailDesign, getCampaignMailSnapshot, getMailLibrary } from '@/features/mail/api';
+import { attachCampaignMail, createCustomMailTemplate, generateMailContent, generateMailDesign, getCampaignMailSnapshot, getMailAiQuota, getMailLibrary, type MailAiQuota } from '@/features/mail/api';
 import type { MailLibrary } from '@/features/mail/types';
 import { useI18n } from '@/lib/i18n';
 import { MailBodyEditor } from '@/components/mail-body-editor';
@@ -30,49 +30,18 @@ type BusyAction =
   | 'attach'
   | null;
 
-// Convert literal \n sequences (from JSON/DB) to real newlines
-const normalizeBreaks = (value: string) =>
-  value.replaceAll('\\n', '\n').replaceAll('\r\n', '\n');
-
-// Escape body text for safe injection into HTML; newlines → <br />
-const escapeForHtml = (text: string) =>
-  normalizeBreaks(text)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('\n', '<br />');
+import {
+  normalizeBreaks,
+  renderFullMailHtml,
+} from '@/lib/mail-render';
 
 // Sample body used when previewing a design template (no real content written yet).
 // Shows HR exactly where their text will appear without implying any real copy.
 const SAMPLE_BODY =
-  'Hello {{candidate_name}},\n\nWe would like to invite you to interview for the {{campaign_title}} position at {{organization_name}}.\n\nPlease click the button below to start your interview:\n{{interview_url}}\n\nWarm regards,\n{{recruiter_name}}';
+  'Chào {{candidate_name}},\n\n{{organization_name}} trân trọng mời bạn tham gia phỏng vấn cho vị trí {{campaign_title}}.\n\nTrân trọng,\n{{recruiter_name}}';
 
-// Inject content and variables into the design HTML for preview.
-// Any unrecognised {{placeholder}} is stripped so it doesn't confuse the preview.
-const KNOWN_PLACEHOLDERS = new Set([
-  '{{content_body}}', '{{interview_url}}', '{{candidate_name}}',
-  '{{campaign_title}}', '{{organization_name}}', '{{recruiter_name}}', '{{expires_at}}',
-]);
-
-const buildPreview = (html: string, body: string) => {
-  // Strip any unknown {{...}} placeholders AI may have invented
-  const cleaned = html.replaceAll(/\{\{[a-z_]+\}\}/g, (match) =>
-    KNOWN_PLACEHOLDERS.has(match) ? match : '',
-  );
-  let cleanBody = body || SAMPLE_BODY;
-  if (cleaned.includes('{{interview_url}}')) {
-    cleanBody = cleanBody
-      .replace(/(?:(?:Nhấn vào link|Click on the link|Start your interview|Truy cập link)[^\n]*\n+)?{{interview_url}}\n*/gi, '')
-      .trim();
-  }
-  return cleaned
-    .replaceAll('{{content_body}}', escapeForHtml(cleanBody))
-    .replaceAll('{{candidate_name}}', 'Alex Morgan')
-    .replaceAll('{{campaign_title}}', 'Backend Engineer')
-    .replaceAll('{{organization_name}}', 'TalentLens')
-    .replaceAll('{{recruiter_name}}', 'TalentLens Recruitment')
-    .replaceAll('{{interview_url}}', '#')
-    .replaceAll('{{expires_at}}', '2026-09-11');
+const buildPreview = (html: string, bodyText: string, lang: 'vi' | 'en' = 'vi') => {
+  return renderFullMailHtml(html, bodyText || SAMPLE_BODY, { language: lang });
 };
 
 const STEP_COUNT = 4;
@@ -111,6 +80,8 @@ export default function NewMailPage() {
   const newDesignRef = useRef<HTMLDivElement>(null);
   // Show success banner with clear next action after save template
   const [saveSuccess, setSaveSuccess] = useState(false);
+  // AI rate limit / quota state
+  const [aiQuota, setAiQuota] = useState<MailAiQuota | null>(null);
 
   const steps = [
     t('mail.wizard.chooseDesign'),
@@ -125,6 +96,11 @@ export default function NewMailPage() {
       .catch((error: unknown) =>
         showToast(error instanceof Error ? error.message : t('mail.wizard.aiFailed'), 'error'),
       );
+    void getMailAiQuota()
+      .then(setAiQuota)
+      .catch(() => {
+        // Quota fetch failure shouldn't block page load
+      });
   }, [t]);
 
   // The Campaign templates table links here for editing.  Load the immutable
@@ -186,6 +162,10 @@ export default function NewMailPage() {
 
   async function createAiDesign() {
     if (!currentOrgId || !designPrompt.trim() || !designName.trim()) return;
+    if (aiQuota && aiQuota.design.remaining <= 0) {
+      showToast(t('mail.wizard.aiDesignLimitWarning', { limit: aiQuota.design.limit }), 'warning');
+      return;
+    }
     setBusyAction('ai-design');
     try {
       const created = await generateMailDesign({
@@ -194,13 +174,28 @@ export default function NewMailPage() {
         name: designName,
         language,
       });
+      if (typeof created.remaining === 'number') {
+        setAiQuota((prev) =>
+          prev
+            ? {
+                ...prev,
+                design: {
+                  ...prev.design,
+                  remaining: created.remaining!,
+                  used: Math.max(0, prev.design.limit - created.remaining!),
+                },
+              }
+            : prev,
+        );
+      }
       setLibrary((prev) => ({ ...prev, organization_designs: [created, ...prev.organization_designs] }));
       chooseDesign({ html: created.html, organizationDesignId: created.id });
       setAiDesignOpen(false);
       // Open full-screen preview modal so user can review the design immediately
       setPreviewDesignHtml(created.html);
-    } catch {
-      showToast(t('mail.wizard.aiFailed'), 'error');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : t('mail.wizard.aiFailed');
+      showToast(msg, 'error');
     } finally {
       setBusyAction(null);
     }
@@ -209,6 +204,10 @@ export default function NewMailPage() {
   async function applyAi(
     action: 'generate' | 'rewrite' | 'shorten' | 'expand' | 'professional' | 'friendly' | 'improve_cta',
   ) {
+    if (aiQuota && aiQuota.content.remaining <= 0) {
+      showToast(t('mail.wizard.aiContentLimitWarning', { limit: aiQuota.content.limit }), 'warning');
+      return;
+    }
     const fallback: Record<string, string> = {
       rewrite: 'Rewrite the email keeping the same meaning',
       shorten: 'Make the email shorter and more concise',
@@ -233,10 +232,25 @@ export default function NewMailPage() {
         language,
         campaign_id: campaignId || undefined,
       });
+      if (typeof result.remaining === 'number') {
+        setAiQuota((prev) =>
+          prev
+            ? {
+                ...prev,
+                content: {
+                  ...prev.content,
+                  remaining: result.remaining!,
+                  used: Math.max(0, prev.content.limit - result.remaining!),
+                },
+              }
+            : prev,
+        );
+      }
       if (result.subject?.trim()) setSubject(normalizeBreaks(result.subject));
       setBody(normalizeBreaks(result.body));
-    } catch {
-      showToast(t('mail.wizard.aiFailed'), 'error');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : t('mail.wizard.aiFailed');
+      showToast(msg, 'error');
     } finally {
       setBusyAction(null);
     }
@@ -461,18 +475,50 @@ export default function NewMailPage() {
               <button
                 type="button"
                 onClick={() => setAiDesignOpen(true)}
-                className="flex w-full items-center gap-3 rounded-xl border border-dashed border-border px-5 py-4 text-left text-[13px] text-muted transition hover:border-accent hover:text-foreground"
+                className="flex w-full items-center justify-between rounded-xl border border-dashed border-border px-5 py-4 text-left text-[13px] text-muted transition hover:border-accent hover:text-foreground"
               >
-                <MagicWand size={16} className="shrink-0 text-accent" />
-                <span>
-                  <span className="font-medium text-foreground">{t('mail.wizard.createWithAi')}</span>
-                  <span className="ml-2">{t('mail.wizard.designAiHint')}</span>
-                </span>
+                <div className="flex items-center gap-3">
+                  <MagicWand size={16} className="shrink-0 text-accent" />
+                  <span>
+                    <span className="font-medium text-foreground">{t('mail.wizard.createWithAi')}</span>
+                    <span className="ml-2">{t('mail.wizard.designAiHint')}</span>
+                  </span>
+                </div>
+                {aiQuota && (
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                      aiQuota.design.remaining > 0
+                        ? 'bg-accent/10 text-accent border border-accent/20'
+                        : 'bg-warning/15 text-warning border border-warning/30'
+                    }`}
+                  >
+                    {t('mail.wizard.aiQuotaRemaining', {
+                      remaining: aiQuota.design.remaining,
+                      max: aiQuota.design.limit,
+                    })}
+                  </span>
+                )}
               </button>
             ) : (
               <div className="rounded-xl border border-border p-4">
                 <div className="flex items-center justify-between">
-                  <p className="font-medium">{t('mail.wizard.createWithAi')}</p>
+                  <div className="flex items-center gap-2">
+                    <p className="font-medium">{t('mail.wizard.createWithAi')}</p>
+                    {aiQuota && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                          aiQuota.design.remaining > 0
+                            ? 'bg-accent/10 text-accent border border-accent/20'
+                            : 'bg-warning/15 text-warning border border-warning/30'
+                        }`}
+                      >
+                        {t('mail.wizard.aiQuotaRemaining', {
+                          remaining: aiQuota.design.remaining,
+                          max: aiQuota.design.limit,
+                        })}
+                      </span>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={() => setAiDesignOpen(false)}
@@ -483,18 +529,25 @@ export default function NewMailPage() {
                   </button>
                 </div>
                 <p className="mt-1 text-[13px] text-muted">{t('mail.wizard.designAiHint')}</p>
+                {aiQuota && aiQuota.design.remaining <= 0 && (
+                  <div className="mt-3 rounded-lg border border-warning/30 bg-warning/10 p-3 text-[12px] text-warning">
+                    {t('mail.wizard.aiDesignLimitWarning', { limit: aiQuota.design.limit })}
+                  </div>
+                )}
                 <div className="mt-3 grid gap-3">
                   <input
                     className="field-control"
                     value={designName}
                     onChange={(e) => setDesignName(e.target.value)}
                     placeholder={t('mail.wizard.designName')}
+                    disabled={aiQuota !== null && aiQuota.design.remaining <= 0}
                   />
                   <textarea
                     className="field-control min-h-28 resize-none overflow-hidden"
                     value={designPrompt}
                     onChange={(e) => setDesignPrompt(e.target.value)}
                     placeholder={t('mail.wizard.designPrompt')}
+                    disabled={aiQuota !== null && aiQuota.design.remaining <= 0}
                   />
                 </div>
                 <Button
@@ -502,7 +555,12 @@ export default function NewMailPage() {
                   size="sm"
                   variant="secondary"
                   loading={busyAction === 'ai-design'}
-                  disabled={busyAction !== null || !designPrompt.trim() || !designName.trim()}
+                  disabled={
+                    busyAction !== null ||
+                    !designPrompt.trim() ||
+                    !designName.trim() ||
+                    (aiQuota !== null && aiQuota.design.remaining <= 0)
+                  }
                   onClick={() => void createAiDesign()}
                 >
                   <MagicWand size={15} /> {t('mail.wizard.useAi')}
@@ -541,21 +599,47 @@ export default function NewMailPage() {
           </div>
 
           <div className="rounded-xl border border-border p-4">
-            <label className="block text-[13px] font-medium">
-              {t('mail.wizard.aiInstruction')}
-              <textarea
-                className="field-control mt-2 min-h-24 resize-none overflow-hidden"
-                value={instruction}
-                onChange={(e) => setInstruction(e.target.value)}
-                placeholder={t('mail.wizard.contentPrompt')}
-              />
-            </label>
+            <div className="flex items-center justify-between">
+              <label className="block text-[13px] font-medium">
+                {t('mail.wizard.aiInstruction')}
+              </label>
+              {aiQuota && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                    aiQuota.content.remaining > 0
+                      ? 'bg-accent/10 text-accent border border-accent/20'
+                      : 'bg-warning/15 text-warning border border-warning/30'
+                  }`}
+                >
+                  {t('mail.wizard.aiQuotaRemaining', {
+                    remaining: aiQuota.content.remaining,
+                    max: aiQuota.content.limit,
+                  })}
+                </span>
+              )}
+            </div>
+            {aiQuota && aiQuota.content.remaining <= 0 && (
+              <div className="mt-2 rounded-lg border border-warning/30 bg-warning/10 p-3 text-[12px] text-warning">
+                {t('mail.wizard.aiContentLimitWarning', { limit: aiQuota.content.limit })}
+              </div>
+            )}
+            <textarea
+              className="field-control mt-2 min-h-24 resize-none overflow-hidden"
+              value={instruction}
+              onChange={(e) => setInstruction(e.target.value)}
+              placeholder={t('mail.wizard.contentPrompt')}
+              disabled={aiQuota !== null && aiQuota.content.remaining <= 0}
+            />
             <Button
               className="mt-3"
               size="sm"
               variant="secondary"
               loading={busyAction === 'generate'}
-              disabled={busyAction !== null || !instruction.trim()}
+              disabled={
+                busyAction !== null ||
+                !instruction.trim() ||
+                (aiQuota !== null && aiQuota.content.remaining <= 0)
+              }
               onClick={() => void applyAi('generate')}
             >
               <MagicWand size={15} /> {t('mail.wizard.generateDraft')}
@@ -582,6 +666,7 @@ export default function NewMailPage() {
                 onChange={setBody}
                 disabled={busyAction !== null}
                 minHeight="18rem"
+                designHasCtaButton={Boolean(choice?.html?.includes('{{interview_url}}'))}
               />
             </div>
           </label>
@@ -589,7 +674,23 @@ export default function NewMailPage() {
           {/* One-click tone improvements — each tracks its own loading state */}
           {body.trim() && (
             <div className="rounded-xl border border-border p-4">
-              <p className="text-[13px] font-medium">{t('mail.wizard.improveDraft')}</p>
+              <div className="flex items-center justify-between">
+                <p className="text-[13px] font-medium">{t('mail.wizard.improveDraft')}</p>
+                {aiQuota && (
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                      aiQuota.content.remaining > 0
+                        ? 'bg-accent/10 text-accent border border-accent/20'
+                        : 'bg-warning/15 text-warning border border-warning/30'
+                    }`}
+                  >
+                    {t('mail.wizard.aiQuotaRemaining', {
+                      remaining: aiQuota.content.remaining,
+                      max: aiQuota.content.limit,
+                    })}
+                  </span>
+                )}
+              </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 {(
                   [
@@ -607,7 +708,7 @@ export default function NewMailPage() {
                     variant="secondary"
                     // Only THIS button spins; others stay normal
                     loading={busyAction === action}
-                    disabled={busyAction !== null}
+                    disabled={busyAction !== null || (aiQuota !== null && aiQuota.content.remaining <= 0)}
                     onClick={() => void applyAi(action)}
                   >
                     {t(labelKey)}
@@ -654,7 +755,7 @@ export default function NewMailPage() {
                 mobile ? 'w-[375px] max-w-full' : 'w-full max-w-[760px]'
               }`}
               sandbox=""
-              srcDoc={buildPreview(choice.html, body)}
+              srcDoc={buildPreview(choice.html, body, language)}
             />
           </div>
           <div className="flex justify-between">

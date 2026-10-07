@@ -180,6 +180,11 @@ export class MailController {
     });
   }
 
+  @Get('ai/quota')
+  getAiQuota(@CurrentUser() user: JwtPayload) {
+    return this.ai.getAiQuota(user.sub);
+  }
+
   @Post('ai/content-v2')
   generateContent(
     @CurrentUser() user: JwtPayload,

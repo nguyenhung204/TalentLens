@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { RightDrawer, RightDrawerContent } from '@/components/ui/right-drawer';
 import { MailPreview } from '@/components/mail-preview';
+import { MailBodyEditor } from '@/components/mail-body-editor';
 import { listAggregatedCandidates } from '@/features/candidates/api';
 import type { AggregatedCandidate } from '@/features/candidates/types';
 import { bulkSendMail } from '@/features/mail/api';
@@ -82,7 +83,6 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
       setBody(
         'Chào {{candidate_name}},\n\n' +
         '{{organization_name}} trân trọng mời bạn tham gia phỏng vấn cho vị trí {{campaign_title}}.\n\n' +
-        'Nhấn vào link bên dưới để bắt đầu phỏng vấn:\n{{interview_url}}\n\n' +
         'Trân trọng,\n{{recruiter_name}}'
       );
     } else {
@@ -90,7 +90,6 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
       setBody(
         'Hello {{candidate_name}},\n\n' +
         '{{organization_name}} would like to invite you to interview for the {{campaign_title}} position.\n\n' +
-        'Start your interview here:\n{{interview_url}}\n\n' +
         'Best regards,\n{{recruiter_name}}'
       );
     }
@@ -368,21 +367,15 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
               </div>
 
               <div>
-                <label className="block text-[13px] font-medium text-foreground mb-1">
+                <label className="block text-[13px] font-medium text-foreground mb-1.5">
                   Nội dung email
                 </label>
-                <textarea
+                <MailBodyEditor
                   value={body}
-                  onChange={(e) => setBody(e.target.value)}
-                  className="field-control w-full min-h-[12rem] text-[13px] font-mono leading-relaxed"
-                  placeholder="Nội dung thư mời..."
+                  onChange={setBody}
+                  minHeight="14rem"
+                  designHasCtaButton={Boolean(designHtml?.includes('{{interview_url}}'))}
                 />
-                <p className="mt-1.5 text-[11px] text-muted">
-                  Biến tự động: <code className="bg-surface-raised px-1 py-0.5 rounded">{'{{candidate_name}}'}</code>,{' '}
-                  <code className="bg-surface-raised px-1 py-0.5 rounded">{'{{campaign_title}}'}</code>,{' '}
-                  <code className="bg-surface-raised px-1 py-0.5 rounded">{'{{organization_name}}'}</code>,{' '}
-                  <code className="bg-surface-raised px-1 py-0.5 rounded">{'{{interview_url}}'}</code>. Mỗi ứng viên sẽ nhận đúng link phỏng vấn của chính họ.
-                </p>
               </div>
 
               <div className="flex items-center justify-between pt-4 border-t border-border">

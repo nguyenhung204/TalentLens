@@ -168,9 +168,29 @@ export class MailService {
             campaignMail?.design_html_snapshot ||
             null;
 
-          const htmlBody = designHtml
-            ? this.renderMailHtml(designHtml, body, invite)
-            : null;
+          const defaultHtmlTemplate = `<!doctype html>
+<html>
+  <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
+  <body style="margin:0;padding:32px 16px;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1e293b;">
+    <table border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.08);border:1px solid #e2e8f0;">
+      <tr>
+        <td style="padding:32px 40px;text-align:center;">
+          {{content_body}}
+          <p style="margin:28px 0 0;font-size:12px;color:#94a3b8;text-align:center;border-top:1px solid #f1f5f9;padding-top:16px;">
+            {{organization_name}} · TalentLens AI Interview Platform
+          </p>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+
+          const effectiveDesignHtml = designHtml || defaultHtmlTemplate;
+          const htmlBody = this.renderMailHtml(
+            effectiveDesignHtml,
+            rawBody,
+            invite,
+          );
 
           const sender = `${invite.recruiter_name} via TalentLens <${this.config.get<string>('MAIL_FROM_ADDRESS') || DEFAULT_SENDER}>`;
 
@@ -469,23 +489,68 @@ export class MailService {
       expires_at: Date;
     },
   ): string {
+    const inviteUrl = this.publicInviteUrl(invite.token);
     let cleanBody = body;
-    // If the template design already features a CTA using {{interview_url}},
-    // do not render duplicate raw URLs from the body text.
-    if (designHtml.includes('{{interview_url}}')) {
-      cleanBody = cleanBody
-        .replace(
-          /(?:(?:Nhấn vào link|Click on the link|Start your interview|Truy cập link)[^\n]*\n+)?{{interview_url}}\n*/gi,
-          '',
-        )
-        .trim();
+    const designHasButton = designHtml.includes('{{interview_url}}');
+
+    if (designHasButton) {
+      // Outer design already has a CTA button: strip duplicate prompt and URL from body
+      const lines = cleanBody.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
+      const result: string[] = [];
+      const isPrompt = (l: string) => /(link|nút|bấm|click|truy cập|bắt đầu|tham gia|phỏng vấn|interview|below|dưới|here)/i.test(l.trim());
+      const isUrl = (l: string) => l.includes('{{interview_url}}') || (inviteUrl && l.includes(inviteUrl)) || /https?:\/\/[^\s]+/i.test(l);
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (isUrl(line)) {
+          while (result.length > 0 && !result[result.length - 1].trim()) {
+            result.pop();
+          }
+          if (result.length > 0 && isPrompt(result[result.length - 1])) {
+            result.pop();
+          }
+          continue;
+        }
+        result.push(line);
+      }
+      cleanBody = result.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    } else {
+      // Outer design does NOT have a button: ensure a centered CTA button is rendered
+      const buttonHtml = `
+<table border="0" cellpadding="0" cellspacing="0" role="presentation" style="margin: 28px auto; text-align: center;">
+  <tr>
+    <td align="center" style="border-radius: 8px; background: #0d9488; box-shadow: 0 2px 4px rgba(13, 148, 136, 0.25);">
+      <a href="${this.escapeHtml(inviteUrl)}" target="_blank" style="display: inline-block; padding: 13px 32px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 15px; font-weight: 600; color: #ffffff; text-decoration: none; border-radius: 8px; letter-spacing: 0.2px;">
+        Tham gia phỏng vấn
+      </a>
+    </td>
+  </tr>
+</table>`;
+      if (cleanBody.includes('{{interview_url}}')) {
+        cleanBody = cleanBody.replace('{{interview_url}}', `\n\n${buttonHtml}\n\n`);
+      } else if (cleanBody.includes(inviteUrl)) {
+        cleanBody = cleanBody.replace(inviteUrl, `\n\n${buttonHtml}\n\n`);
+      } else {
+        cleanBody = `${cleanBody.trim()}\n\n${buttonHtml}`;
+      }
     }
 
+    // Format paragraphs centered
+    const paragraphs = cleanBody
+      .split(/\n\n+/)
+      .map((para) => para.trim())
+      .filter(Boolean)
+      .map((para) => {
+        if (para.includes('<table') || para.includes('role="presentation"')) {
+          return para;
+        }
+        return `<p style="margin: 0 0 16px; text-align: center; line-height: 1.7; font-size: 15px; color: inherit;">${this.escapeHtml(para).replaceAll('\n', '<br>')}</p>`;
+      });
+
+    const formattedBody = `<div style="text-align: center; margin: 0 auto; max-width: 580px; line-height: 1.7;">${paragraphs.join('')}</div>`;
+
     return designHtml
-      .replaceAll(
-        '{{content_body}}',
-        this.escapeHtml(cleanBody).replaceAll('\n', '<br>'),
-      )
+      .replaceAll('{{content_body}}', formattedBody)
       .replaceAll('{{candidate_name}}', this.escapeHtml(invite.full_name))
       .replaceAll('{{campaign_title}}', this.escapeHtml(invite.campaign_title))
       .replaceAll(
@@ -493,10 +558,7 @@ export class MailService {
         this.escapeHtml(invite.organization_name),
       )
       .replaceAll('{{recruiter_name}}', this.escapeHtml(invite.recruiter_name))
-      .replaceAll(
-        '{{interview_url}}',
-        this.escapeHtml(this.publicInviteUrl(invite.token)),
-      )
+      .replaceAll('{{interview_url}}', this.escapeHtml(inviteUrl))
       .replaceAll(
         '{{expires_at}}',
         this.escapeHtml(new Date(invite.expires_at).toISOString()),

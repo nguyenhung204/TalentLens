@@ -1,8 +1,14 @@
 import {
   BadGatewayException,
+  HttpException,
+  HttpStatus,
+  Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import Redis from 'ioredis';
+import { REDIS_CLIENT } from '../common/redis';
 import { GrpcClientService } from '../grpc-client';
 import { MailAuthoringRepository } from '../database/repositories/mail-authoring.repository';
 import { sanitizeMailDesignHtml, validateMailText } from './html-sanitizer';
@@ -14,6 +20,15 @@ import type {
 
 const AI_TIMEOUT_MS = 12_000;
 
+export const MAIL_CONTENT_AI_LIMIT = 10;
+export const MAIL_DESIGN_AI_LIMIT = 5;
+export const MAIL_AI_WINDOW_SECONDS = 600; // 10 minutes
+
+export interface MailAiQuota {
+  content: { limit: number; used: number; remaining: number; windowSeconds: number };
+  design: { limit: number; used: number; remaining: number; windowSeconds: number };
+}
+
 /** API-facing orchestration only: context is selected server-side and AI cannot write entities. */
 @Injectable()
 export class MailAiService {
@@ -21,7 +36,68 @@ export class MailAiService {
     private readonly grpc: GrpcClientService,
     private readonly repository: MailAuthoringRepository,
     private readonly authoring: MailAuthoringService,
+    @Optional() @Inject(REDIS_CLIENT) private readonly redis?: Redis,
   ) {}
+
+  async getAiQuota(userId: string): Promise<MailAiQuota> {
+    const [contentUsed, designUsed] = await Promise.all([
+      this.getUsage(userId, 'content'),
+      this.getUsage(userId, 'design'),
+    ]);
+    return {
+      content: {
+        limit: MAIL_CONTENT_AI_LIMIT,
+        used: contentUsed,
+        remaining: Math.max(0, MAIL_CONTENT_AI_LIMIT - contentUsed),
+        windowSeconds: MAIL_AI_WINDOW_SECONDS,
+      },
+      design: {
+        limit: MAIL_DESIGN_AI_LIMIT,
+        used: designUsed,
+        remaining: Math.max(0, MAIL_DESIGN_AI_LIMIT - designUsed),
+        windowSeconds: MAIL_AI_WINDOW_SECONDS,
+      },
+    };
+  }
+
+  private async getUsage(userId: string, type: 'content' | 'design'): Promise<number> {
+    if (!this.redis) return 0;
+    try {
+      const key = `mail_ai_quota:${userId}:${type}`;
+      const val = await this.redis.get(key);
+      return val ? parseInt(val, 10) : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  private async checkAndIncrementQuota(userId: string, type: 'content' | 'design'): Promise<number> {
+    const limit = type === 'content' ? MAIL_CONTENT_AI_LIMIT : MAIL_DESIGN_AI_LIMIT;
+    if (!this.redis) return limit - 1;
+    const key = `mail_ai_quota:${userId}:${type}`;
+    const current = await this.getUsage(userId, type);
+    if (current >= limit) {
+      const typeLabel = type === 'content' ? 'tạo/chỉnh sửa nội dung' : 'tạo mẫu thiết kế';
+      throw new HttpException(
+        {
+          statusCode: HttpStatus.TOO_MANY_REQUESTS,
+          message: `Bạn đã đạt giới hạn ${typeLabel} email bằng AI (tối đa ${limit} lần trong 10 phút). Vui lòng thử lại sau.`,
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    try {
+      const pipeline = this.redis.pipeline();
+      pipeline.incr(key);
+      if (current === 0) {
+        pipeline.expire(key, MAIL_AI_WINDOW_SECONDS);
+      }
+      await pipeline.exec();
+    } catch {
+      // Redis error fail-open for quota increment
+    }
+    return Math.max(0, limit - (current + 1));
+  }
 
   async generateContent(userId: string, dto: GenerateMailContentDto) {
     const isNewContent = dto.action === 'generate';
@@ -47,6 +123,7 @@ export class MailAiService {
     const campaignContext = dto.campaign_id
       ? await this.campaignContext(userId, dto.campaign_id)
       : '';
+    const remaining = await this.checkAndIncrementQuota(userId, 'content');
     try {
       const proposal = await this.grpc.callGenerateMailContent(
         {
@@ -64,6 +141,7 @@ export class MailAiService {
       return {
         subject: validateMailText(proposal.subject, 'AI subject', 998),
         body: validateMailText(proposal.body, 'AI body', 100_000),
+        remaining,
       };
     } catch (error) {
       // The caller still has its local draft; a failed proposal is never an update.
@@ -80,6 +158,7 @@ export class MailAiService {
       !(await this.repository.isOrganizationMember(userId, dto.organization_id))
     )
       throw new NotFoundException('Organization not found');
+    const remaining = await this.checkAndIncrementQuota(userId, 'design');
     const prompt = validateMailText(dto.prompt, 'Prompt', 2_000);
     try {
       const result = await this.grpc.callGenerateMailDesign(
@@ -94,7 +173,10 @@ export class MailAiService {
         style: result.style || 'custom',
         source: 'AI_GENERATED',
       });
-      return design;
+      return {
+        ...design,
+        remaining,
+      };
     } catch (error) {
       throw new BadGatewayException(
         error instanceof Error

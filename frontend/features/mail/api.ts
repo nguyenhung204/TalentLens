@@ -80,12 +80,21 @@ export function updateCustomMailTemplate(id: string, input: { name?: string; des
   return apiJson<MailCustomTemplate>(`/mail/custom-templates/${encodeURIComponent(id)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) }, 'Failed to update custom template');
 }
 
+export interface MailAiQuota {
+  content: { limit: number; used: number; remaining: number; windowSeconds: number };
+  design: { limit: number; used: number; remaining: number; windowSeconds: number };
+}
+
+export function getMailAiQuota() {
+  return apiJson<MailAiQuota>('/mail/ai/quota', undefined, 'Failed to get mail AI quota');
+}
+
 export function generateMailContent(input: { action: 'generate' | 'rewrite' | 'shorten' | 'expand' | 'professional' | 'friendly' | 'improve_cta' | 'custom'; instruction: string; subject?: string; body?: string; language: 'en' | 'vi'; campaign_id?: string }) {
-  return apiJson<{ subject: string; body: string }>('/mail/ai/content-v2', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) }, 'AI could not update mail content');
+  return apiJson<{ subject: string; body: string; remaining?: number }>('/mail/ai/content-v2', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) }, 'AI could not update mail content');
 }
 
 export function generateMailDesign(input: { organization_id: string; prompt: string; name: string; language: 'en' | 'vi' }) {
-  return apiJson<OrganizationMailDesign>('/mail/ai/design', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) }, 'AI could not create mail design');
+  return apiJson<OrganizationMailDesign & { remaining?: number }>('/mail/ai/design', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) }, 'AI could not create mail design');
 }
 
 export function listAdminMailDesigns() { return apiJson<MailDesignVersion[]>('/mail/admin/designs', undefined, 'Failed to load mail designs'); }

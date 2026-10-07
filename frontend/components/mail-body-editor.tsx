@@ -1,28 +1,19 @@
 'use client';
 
 /**
- * MailBodyEditor — rich text editor for email body content.
+ * MailBodyEditor — rich-text editor for interview invitation emails.
  *
- * Features:
- *  - Bold, italic, underline, strikethrough
- *  - Text colour (preset palette)
- *  - Ordered / unordered lists
- *  - Hard line breaks (Shift+Enter)
- *
- * The editor stores content as HTML internally. When the parent needs to
- * send it to the AI or save it, call `editorToPlain` to extract plain text
- * while preserving newlines, or use `editor.getHTML()` for HTML mode.
- *
- * Variables like {{interview_url}} are rendered as styled chips so HR can
- * see them clearly but cannot accidentally break them.
+ * Requirements:
+ *  - "Mail text luôn ở center format chỉn chu": text is centered by default.
+ *  - "Cái link gửi vào buổi interview luôn luôn phải ở trong mail và hiển thị dưới dạng nút bấm, không phải link raw":
+ *    {{interview_url}} is rendered as a stylized button inside the editor.
+ *  - Output emits standard plain text containing {{interview_url}} for backend compatibility.
  */
 
-import { useEditor, EditorContent } from '@tiptap/react';
+import { useEditor, EditorContent, Node, Extension, mergeAttributes } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Underline from '@tiptap/extension-underline';
-import { TextStyle } from '@tiptap/extension-text-style';
-import { Color } from '@tiptap/extension-color';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   TextB,
   TextItalic,
@@ -30,110 +21,219 @@ import {
   TextStrikethrough,
   ListBullets,
   ListNumbers,
+  TextAlignLeft,
+  TextAlignCenter,
+  TextAlignRight,
+  LinkSimple,
 } from '@phosphor-icons/react';
+import { escapeHtml, normalizeBreaks } from '@/lib/mail-render';
 
-// ── colour palette ────────────────────────────────────────────────────────────
-const COLOURS = [
-  { label: 'Default', value: '' },
-  { label: 'Black',   value: '#111827' },
-  { label: 'Gray',    value: '#6b7280' },
-  { label: 'Red',     value: '#dc2626' },
-  { label: 'Orange',  value: '#ea580c' },
-  { label: 'Amber',   value: '#d97706' },
-  { label: 'Green',   value: '#16a34a' },
-  { label: 'Teal',    value: '#0d9488' },
-  { label: 'Blue',    value: '#2563eb' },
-  { label: 'Indigo',  value: '#4f46e5' },
-  { label: 'Purple',  value: '#9333ea' },
-];
+declare module '@tiptap/core' {
+  interface Commands<ReturnType> {
+    textAlignCustom: {
+      setTextAlign: (alignment: 'left' | 'center' | 'right') => ReturnType;
+    };
+  }
+}
 
-// ── plain-text ↔ HTML helpers ─────────────────────────────────────────────────
+const CustomTextAlign = Extension.create({
+  name: 'textAlignCustom',
+  addGlobalAttributes() {
+    return [
+      {
+        types: ['paragraph', 'heading'],
+        attributes: {
+          textAlign: {
+            default: 'center',
+            parseHTML: (element) => element.style.textAlign || 'center',
+            renderHTML: (attributes) => ({
+              style: `text-align: ${attributes.textAlign || 'center'}`,
+            }),
+          },
+        },
+      },
+    ];
+  },
+  addCommands() {
+    return {
+      setTextAlign:
+        (alignment: 'left' | 'center' | 'right') =>
+        ({ commands }) => {
+          return commands.updateAttributes('paragraph', { textAlign: alignment });
+        },
+    };
+  },
+});
 
-/** Plain text (with \n) → basic HTML the editor can load. */
+// ── Interview-URL chip (rendered as a sleek button inside editor) ─────────────
+
+export const CHIP_TEXT = '{{interview_url}}';
+const CHIP_HTML = '<span data-interview-url="true"></span>';
+
+const InterviewUrlChip = Node.create({
+  name: 'interviewUrlChip',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+  draggable: false,
+
+  parseHTML() {
+    return [{ tag: 'span[data-interview-url]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return [
+      'span',
+      mergeAttributes(HTMLAttributes, {
+        'data-interview-url': 'true',
+        class:
+          'interview-url-chip my-2 inline-flex items-center justify-center gap-1.5 rounded-lg px-6 py-2.5 text-[13px] font-semibold text-white shadow-sm transition',
+        style:
+          'background-color: #0d9488; font-family: inherit; vertical-align: middle; cursor: default; user-select: none;',
+        contenteditable: 'false',
+      }),
+      '🔗 Nút: Tham gia phỏng vấn',
+    ];
+  },
+
+  addKeyboardShortcuts() {
+    return {
+      Backspace: () => {
+        const { selection } = this.editor.state;
+        const node = this.editor.state.doc.nodeAt(selection.from - 1);
+        return node?.type.name === 'interviewUrlChip';
+      },
+      Delete: () => {
+        const { selection } = this.editor.state;
+        const node = this.editor.state.doc.nodeAt(selection.from);
+        return node?.type.name === 'interviewUrlChip';
+      },
+    };
+  },
+});
+
+// ── Plain text ↔ HTML helpers ─────────────────────────────────────────────────
+
 export function plainToHtml(plain: string): string {
-  if (!plain) return '<p></p>';
-  // Treat consecutive \n\n as paragraph breaks, single \n as <br>
-  return plain
+  const normalized = normalizeBreaks(plain).trim();
+  if (!normalized) return '<p style="text-align: center"></p>';
+
+  const withChip = normalized.replaceAll(CHIP_TEXT, CHIP_HTML);
+
+  return withChip
     .split(/\n\n+/)
-    .map((para) =>
-      `<p>${para
+    .map((para) => {
+      const lineHtml = para
         .split('\n')
-        .map((line) =>
-          line
-            .replaceAll('&', '&amp;')
-            .replaceAll('<', '&lt;')
-            .replaceAll('>', '&gt;'),
-        )
-        .join('<br>')}</p>`,
-    )
+        .map((line) => {
+          const escaped = escapeHtml(line);
+          // Restore chip marker after escaping
+          return escaped.replaceAll(
+            '&lt;span data-interview-url=&quot;true&quot;&gt;&lt;/span&gt;',
+            CHIP_HTML,
+          );
+        })
+        .join('<br>');
+      return `<p style="text-align: center">${lineHtml}</p>`;
+    })
     .join('');
 }
 
-/** HTML → plain text (preserves paragraphs and line breaks as \n). */
 export function htmlToPlain(html: string): string {
   if (typeof window === 'undefined') return html;
   const div = document.createElement('div');
-  // Convert <br> → newline placeholder before stripping tags
-  div.innerHTML = html
+
+  const withPlaceholder = html.replaceAll(
+    /<span[^>]*data-interview-url[^>]*>.*?<\/span>/gi,
+    CHIP_TEXT,
+  );
+
+  div.innerHTML = withPlaceholder
     .replaceAll(/<br\s*\/?>/gi, '\n')
     .replaceAll(/<\/p>/gi, '\n\n')
     .replaceAll(/<\/li>/gi, '\n');
+
   return (div.textContent ?? '').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-// ── component ─────────────────────────────────────────────────────────────────
+function htmlHasChip(html: string): boolean {
+  return html.includes('data-interview-url') || html.includes(CHIP_TEXT);
+}
+
+// ── Component ─────────────────────────────────────────────────────────────────
 
 interface Props {
-  /** Plain text value (with \n line breaks and {{variables}}) */
   value: string;
   onChange: (plain: string) => void;
   disabled?: boolean;
   minHeight?: string;
+  /**
+   * When true, the outer design template already features a CTA button.
+   * If false, the editor ensures the button chip is present.
+   */
+  designHasCtaButton?: boolean;
 }
 
-export function MailBodyEditor({ value, onChange, disabled = false, minHeight = '18rem' }: Props) {
-  const [showColours, setShowColours] = useState(false);
-  const colourRef = useRef<HTMLDivElement>(null);
+export function MailBodyEditor({
+  value,
+  onChange,
+  disabled = false,
+  minHeight = '18rem',
+  designHasCtaButton = false,
+}: Props) {
+  function appendChip(ed: ReturnType<typeof useEditor>) {
+    if (!ed) return;
+    if (htmlHasChip(ed.getHTML())) return; // Avoid duplicate chip in editor
+    ed.chain()
+      .focus('end')
+      .insertContent('<p style="text-align: center"></p>')
+      .insertContent({ type: 'interviewUrlChip' })
+      .run();
+  }
 
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ codeBlock: false, code: false }),
       Underline,
-      TextStyle,
-      Color,
+      CustomTextAlign,
+      InterviewUrlChip,
     ],
     content: plainToHtml(value),
     editable: !disabled,
-    onUpdate({ editor }) {
-      onChange(htmlToPlain(editor.getHTML()));
+    editorProps: {
+      attributes: {
+        class: 'mail-body-editor-content outline-none',
+      },
+    },
+    onUpdate({ editor: ed }) {
+      onChange(htmlToPlain(ed.getHTML()));
+    },
+    onCreate({ editor: ed }) {
+      // Auto-inject chip if missing and design does not have its own CTA
+      if (!designHasCtaButton && !htmlHasChip(ed.getHTML())) {
+        setTimeout(() => appendChip(ed), 0);
+      }
     },
   });
 
-  // Sync external value changes (e.g. AI rewrites) into the editor.
-  // setContent() does not fire onUpdate, so we call onChange manually
-  // to keep the parent state in sync with what the editor now holds.
   const prevValue = useRef(value);
   useEffect(() => {
     if (!editor) return;
     const current = htmlToPlain(editor.getHTML());
     if (value !== current && value !== prevValue.current) {
-      editor.commands.setContent(plainToHtml(value));
-      // Manually propagate so the parent state stays consistent
-      onChange(value);
-    }
-    prevValue.current = value;
-  }, [value, editor, onChange]);
-
-  // Close colour picker on outside click
-  useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (colourRef.current && !colourRef.current.contains(e.target as Node)) {
-        setShowColours(false);
+      editor.commands.setContent(plainToHtml(value), { emitUpdate: false });
+      if (!designHasCtaButton && !htmlHasChip(editor.getHTML())) {
+        setTimeout(() => appendChip(editor), 0);
       }
     }
-    document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
-  }, []);
+    prevValue.current = value;
+  }, [value, editor, designHasCtaButton]);
+
+  useEffect(() => {
+    if (!editor) return;
+    editor.setEditable(!disabled);
+  }, [editor, disabled]);
 
   if (!editor) return null;
 
@@ -143,112 +243,189 @@ export function MailBodyEditor({ value, onChange, disabled = false, minHeight = 
         ? 'bg-accent text-white'
         : 'text-muted hover:bg-surface-raised hover:text-foreground'
     }`;
+  const sep = <span className="mx-0.5 h-4 w-px bg-border" aria-hidden />;
 
   return (
-    <div className={`overflow-hidden rounded-lg border border-border bg-surface ${disabled ? 'opacity-60' : ''}`}>
+    <div
+      className={`overflow-hidden rounded-lg border border-border bg-surface ${
+        disabled ? 'opacity-60' : ''
+      }`}
+    >
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-0.5 border-b border-border bg-surface-raised px-2 py-1.5">
-        <button type="button" className={btn(editor.isActive('bold'))}
-          onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleBold().run(); }}
-          title="Bold" aria-label="Bold">
+      <div className="flex flex-wrap items-center gap-0.5 border-b border-border bg-surface-raised px-2.5 py-1.5">
+        {/* Alignment */}
+        <button
+          type="button"
+          className={btn(editor.isActive({ textAlign: 'center' }))}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            editor.chain().focus().setTextAlign('center').run();
+          }}
+          title="Căn giữa (Mặc định cho thư mời)"
+          aria-label="Align center"
+        >
+          <TextAlignCenter size={15} />
+        </button>
+        <button
+          type="button"
+          className={btn(editor.isActive({ textAlign: 'left' }))}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            editor.chain().focus().setTextAlign('left').run();
+          }}
+          title="Căn trái"
+          aria-label="Align left"
+        >
+          <TextAlignLeft size={15} />
+        </button>
+        <button
+          type="button"
+          className={btn(editor.isActive({ textAlign: 'right' }))}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            editor.chain().focus().setTextAlign('right').run();
+          }}
+          title="Căn phải"
+          aria-label="Align right"
+        >
+          <TextAlignRight size={15} />
+        </button>
+
+        {sep}
+
+        {/* Inline formatting */}
+        <button
+          type="button"
+          className={btn(editor.isActive('bold'))}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            editor.chain().focus().toggleBold().run();
+          }}
+          title="In đậm (Ctrl+B)"
+          aria-label="Bold"
+        >
           <TextB size={15} weight="bold" />
         </button>
-        <button type="button" className={btn(editor.isActive('italic'))}
-          onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleItalic().run(); }}
-          title="Italic" aria-label="Italic">
+        <button
+          type="button"
+          className={btn(editor.isActive('italic'))}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            editor.chain().focus().toggleItalic().run();
+          }}
+          title="In nghiêng (Ctrl+I)"
+          aria-label="Italic"
+        >
           <TextItalic size={15} />
         </button>
-        <button type="button" className={btn(editor.isActive('underline'))}
-          onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleUnderline().run(); }}
-          title="Underline" aria-label="Underline">
+        <button
+          type="button"
+          className={btn(editor.isActive('underline'))}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            editor.chain().focus().toggleUnderline().run();
+          }}
+          title="Gạch chân (Ctrl+U)"
+          aria-label="Underline"
+        >
           <TextUnderline size={15} />
         </button>
-        <button type="button" className={btn(editor.isActive('strike'))}
-          onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleStrike().run(); }}
-          title="Strikethrough" aria-label="Strikethrough">
+        <button
+          type="button"
+          className={btn(editor.isActive('strike'))}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            editor.chain().focus().toggleStrike().run();
+          }}
+          title="Gạch ngang"
+          aria-label="Strikethrough"
+        >
           <TextStrikethrough size={15} />
         </button>
 
-        <span className="mx-1 h-4 w-px bg-border" aria-hidden />
+        {sep}
 
-        <button type="button" className={btn(editor.isActive('bulletList'))}
-          onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleBulletList().run(); }}
-          title="Bullet list" aria-label="Bullet list">
+        {/* Lists */}
+        <button
+          type="button"
+          className={btn(editor.isActive('bulletList'))}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            editor.chain().focus().toggleBulletList().run();
+          }}
+          title="Danh sách gạch đầu dòng"
+          aria-label="Bullet list"
+        >
           <ListBullets size={15} />
         </button>
-        <button type="button" className={btn(editor.isActive('orderedList'))}
-          onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleOrderedList().run(); }}
-          title="Numbered list" aria-label="Numbered list">
+        <button
+          type="button"
+          className={btn(editor.isActive('orderedList'))}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            editor.chain().focus().toggleOrderedList().run();
+          }}
+          title="Danh sách đánh số"
+          aria-label="Numbered list"
+        >
           <ListNumbers size={15} />
         </button>
 
-        <span className="mx-1 h-4 w-px bg-border" aria-hidden />
-
-        {/* Colour picker */}
-        <div className="relative" ref={colourRef}>
+        {/* CTA Button quick-insert */}
+        <div className="ml-auto">
           <button
             type="button"
-            title="Text colour"
-            aria-label="Text colour"
-            className={btn(false) + ' gap-1'}
-            onMouseDown={(e) => { e.preventDefault(); setShowColours((v) => !v); }}
+            className="inline-flex items-center gap-1 rounded bg-teal-50 px-2 py-1 text-[11px] font-medium text-teal-700 hover:bg-teal-100 dark:bg-teal-950/40 dark:text-teal-300 transition"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              appendChip(editor);
+            }}
+            title="Chèn nút Tham gia phỏng vấn"
           >
-            {/* "A" with colour underline */}
-            <span className="relative text-[13px] font-bold leading-none">
-              A
-              <span
-                className="absolute bottom-0 left-0 right-0 h-[3px] rounded-full"
-                style={{ background: editor.getAttributes('textStyle').color || '#111827' }}
-              />
-            </span>
+            <LinkSimple size={13} weight="bold" />
+            <span>Nút phỏng vấn</span>
           </button>
-          {showColours && (
-            <div className="absolute left-0 top-full z-50 mt-1 flex flex-wrap gap-1 rounded-lg border border-border bg-surface p-2 shadow-lg"
-              style={{ width: '160px' }}>
-              {COLOURS.map(({ label, value: colour }) => (
-                <button
-                  key={label}
-                  type="button"
-                  title={label}
-                  aria-label={label}
-                  className="h-6 w-6 rounded-full border border-border transition hover:scale-110"
-                  style={{ background: colour || '#f3f4f6' }}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    if (colour) {
-                      editor.chain().focus().setColor(colour).run();
-                    } else {
-                      editor.chain().focus().unsetColor().run();
-                    }
-                    setShowColours(false);
-                  }}
-                />
-              ))}
-            </div>
-          )}
         </div>
       </div>
 
       {/* Editor area */}
       <EditorContent
         editor={editor}
-        className="mail-body-editor px-3 py-2 text-[14px] leading-relaxed focus-within:outline-none"
+        className="mail-editor-wrap px-5 py-4 text-[14px] leading-relaxed"
         style={{ minHeight }}
       />
 
-      {/* Tiptap editor prose styles */}
+      {/* Scoped styles ensuring centered, clean format */}
       <style>{`
-        .mail-body-editor .tiptap {
+        .mail-editor-wrap .tiptap {
           outline: none;
           min-height: ${minHeight};
-          white-space: pre-wrap;
           word-break: break-word;
+          text-align: center;
         }
-        .mail-body-editor .tiptap p { margin: 0 0 0.6em; }
-        .mail-body-editor .tiptap p:last-child { margin-bottom: 0; }
-        .mail-body-editor .tiptap ul,
-        .mail-body-editor .tiptap ol { padding-left: 1.5em; margin: 0 0 0.6em; }
-        .mail-body-editor .tiptap li { margin: 0.2em 0; }
+        .mail-editor-wrap .tiptap p {
+          margin: 0 0 0.8em;
+          text-align: center;
+          line-height: 1.7;
+        }
+        .mail-editor-wrap .tiptap p:last-child {
+          margin-bottom: 0;
+        }
+        .mail-editor-wrap .tiptap ul,
+        .mail-editor-wrap .tiptap ol {
+          display: inline-block;
+          text-align: left;
+          padding-left: 1.5em;
+          margin: 0 auto 0.8em;
+        }
+        .mail-editor-wrap .tiptap li {
+          margin: 0.2em 0;
+        }
+        .interview-url-chip {
+          user-select: none;
+          cursor: default;
+          display: inline-block;
+        }
       `}</style>
     </div>
   );

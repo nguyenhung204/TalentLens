@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { useI18n } from '@/lib/i18n';
-import { SimpleMarkdown } from '@/lib/simple-markdown';
+import { MarkdownPreview } from '@/components/markdown-preview';
+import { MarkdownEditor } from '@/components/markdown-editor';
 
 interface ExpectedAnswerFieldProps {
   value: string;
@@ -78,13 +79,9 @@ export function ExpectedAnswerField({
           }
         >
           {hasContent ? (
-            <SimpleMarkdown
-              text={value}
-              className={
-                compact
-                  ? 'text-xs leading-relaxed text-foreground/90'
-                  : 'text-sm leading-relaxed text-foreground/90'
-              }
+            <MarkdownPreview
+              content={value}
+              className={compact ? 'text-xs [&_p]:my-1 [&_h1]:text-base [&_h2]:text-sm [&_h3]:text-sm [&_li]:text-xs' : ''}
             />
           ) : (
             <p className="text-xs italic text-muted">
@@ -93,15 +90,12 @@ export function ExpectedAnswerField({
           )}
         </div>
       ) : (
-        <textarea
-          className={
-            textareaClassName ??
-            `field-control ${compact ? 'min-h-[4.5rem] text-xs' : 'min-h-[5.5rem] text-sm'}`
-          }
+        <MarkdownEditor
           value={value}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(md) => onChange?.(md)}
           placeholder={placeholder}
-          aria-label={ariaLabel ?? label}
+          minHeight={compact ? '4.5rem' : '5.5rem'}
+          className={textareaClassName ?? ''}
         />
       )}
 
