@@ -4,6 +4,7 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: interview-postgres
+    restart: unless-stopped
     environment:
       POSTGRES_USER: interview
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
@@ -11,7 +12,7 @@ services:
     ports:
       # Host 5432 is often reserved by Windows Hyper-V (excluded range ~5429-5528).
       # Containers still talk to postgres:5432 on the internal network.
-      - "5432:5432"
+      - "${INFRA_BIND_ADDR:-127.0.0.1}:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./docker/init-db:/docker-entrypoint-initdb.d
@@ -50,8 +51,9 @@ services:
   redis:
     image: redis:7-alpine
     container_name: interview-redis
+    restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "${INFRA_BIND_ADDR:-127.0.0.1}:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -65,6 +67,7 @@ services:
   kafka:
     image: apache/kafka:3.7.0
     container_name: interview-kafka
+    restart: unless-stopped
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -80,7 +83,7 @@ services:
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
       CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
     ports:
-      - "39092:39092"
+      - "${INFRA_BIND_ADDR:-127.0.0.1}:39092:39092"
     volumes:
       - kafka_data:/tmp/kraft-combined-logs
     healthcheck:
@@ -99,14 +102,15 @@ services:
   minio:
     image: firstfinger/minio:latest-amd64
     container_name: minio-server
+    restart: unless-stopped
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin123}
       MINIO_API_CORS_ALLOW_ORIGIN: "*"
     ports:
       - "9000:9000"  # MinIO API
-      - "9001:9001"  # MinIO Console (basic)
-      - "9002:9002"  # MinIO Admin Console (full-featured)
+      - "${INFRA_BIND_ADDR:-127.0.0.1}:9001:9001"  # MinIO Console (basic)
+      - "${INFRA_BIND_ADDR:-127.0.0.1}:9002:9002"  # MinIO Admin Console (full-featured)
     volumes:
       - minio_data:/data
     healthcheck:
@@ -120,6 +124,7 @@ services:
   temporal:
     image: temporalio/auto-setup:1.24.2
     container_name: interview-temporal
+    restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
@@ -135,7 +140,7 @@ services:
     ports:
       # Host 7233 is often reserved by Windows Hyper-V excluded ranges.
       # In-compose clients still use temporal:7233.
-      - "18080:7233"
+      - "${INFRA_BIND_ADDR:-127.0.0.1}:18080:7233"
     healthcheck:
       # temporalio/auto-setup uses BusyBox, whose hostname command supports
       # `-i` but not GNU's `-I`. Temporal listens on the container address.
@@ -150,6 +155,7 @@ services:
   temporal-ui:
     image: temporalio/ui:latest
     container_name: interview-temporal-ui
+    restart: unless-stopped
     depends_on:
       temporal:
         condition: service_started
@@ -157,7 +163,7 @@ services:
       - TEMPORAL_ADDRESS=temporal:7233
       - TEMPORAL_CORS_ORIGINS=http://localhost:3000
     ports:
-      - "8181:8080"
+      - "${INFRA_BIND_ADDR:-127.0.0.1}:8181:8080"
     networks:
       - interview-net
 
@@ -223,6 +229,7 @@ services:
       args:
         INCLUDE_CUDA: ${INCLUDE_CUDA:-1}
     container_name: interview-ai-service
+    restart: unless-stopped
     environment:
       APP_ENV: ${APP_ENV:-development}
       GRPC_PORT: "50051"
@@ -288,7 +295,7 @@ services:
       #   mkdir -p ./data/whisper-ggml && sudo chown -R 10001:10001 ./data/whisper-ggml
       - ./data/whisper-ggml:/opt/app-home/whisper-ggml
     ports:
-      - "50051:50051"
+      - "${INFRA_BIND_ADDR:-127.0.0.1}:50051:50051"
     depends_on:
       postgres:
         condition: service_healthy
@@ -321,6 +328,7 @@ services:
       dockerfile: ai-service/Dockerfile.workers
       target: integrity-worker
     container_name: interview-integrity-worker
+    restart: unless-stopped
     command: ["python", "-m", "audit.integrity.worker"]
     environment:
       KAFKA_BROKERS: kafka:9092
@@ -373,6 +381,7 @@ services:
       args:
         RICH_MEDIA_WHISPER_MODEL: ${RICH_MEDIA_WHISPER_MODEL:-medium}
     container_name: interview-rich-media-worker
+    restart: unless-stopped
     command: ["python", "-m", "audit.rich_media.worker"]
     environment:
       KAFKA_BROKERS: kafka:9092
@@ -424,6 +433,7 @@ services:
       context: .
       dockerfile: workflow-service/Dockerfile
     container_name: interview-workflow-service
+    restart: unless-stopped
     environment:
       APP_ENV: ${APP_ENV:-development}
       GRPC_PORT: "50052"
@@ -438,14 +448,14 @@ services:
       DB_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     ports:
-      - "50052:50052"
+      - "${INFRA_BIND_ADDR:-127.0.0.1}:50052:50052"
     depends_on:
       kafka:
         condition: service_healthy
       kafka-init:
         condition: service_completed_successfully
       temporal:
-        condition: service_started
+        condition: service_healthy
       ai-service:
         condition: service_healthy
       postgres:
