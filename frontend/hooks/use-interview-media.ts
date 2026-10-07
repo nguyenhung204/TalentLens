@@ -9,10 +9,18 @@ import {
   verifyInterviewMediaChunk,
 } from '@/features/interviews/api';
 import type { InterviewMediaType } from '@/features/interviews/types';
+import { MediaUploadQueue } from '@/lib/interview/media-upload-queue';
+import { createIndexedDbSpillStore } from '@/lib/interview/media-spill-store';
 
 const TIMESLICE_MS = 10_000;
-const SCREEN_BITRATE = 4_000_000;
-const CAMERA_BITRATE = 3_500_000;
+/**
+ * Proctoring bitrates. Review playback does not need broadcast quality, and
+ * every byte here competes with the live interview audio on the uplink.
+ * (Previously 4 Mbps screen + 3.5 Mbps camera + 128 kbps audio.)
+ */
+export const SCREEN_BITRATE = 1_500_000;
+export const CAMERA_BITRATE = 1_000_000;
+export const CAMERA_AUDIO_BITRATE = 64_000;
 const MAX_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 400;
 
@@ -40,10 +48,21 @@ interface UseInterviewMediaOptions {
   onError?: (message: string) => void;
 }
 
-interface PendingMediaUpload {
-  blob: Blob;
+interface MediaChunkMeta {
+  sessionId: string;
+  questionIndex: number;
   mediaType: InterviewMediaType;
   chunkIndex: number;
+}
+
+function stopStreamTracks(stream: MediaStream | null): void {
+  stream?.getTracks().forEach((track) => {
+    try {
+      track.stop();
+    } catch {
+      // already stopped
+    }
+  });
 }
 
 function waitForRecorderStop(rec: MediaRecorder | null): Promise<void> {
@@ -69,9 +88,10 @@ export function useInterviewMedia({
 
   const cameraRecorderRef = useRef<MediaRecorder | null>(null);
   const screenRecorderRef = useRef<MediaRecorder | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
   const chunkCounters = useRef({ camera: 0, screen: 0 });
-  const uploadQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const failedUploadsRef = useRef(new Map<string, PendingMediaUpload>());
+  const uploadQueueRef = useRef<MediaUploadQueue<MediaChunkMeta> | null>(null);
   const questionIndexRef = useRef(questionIndex);
   const onErrorRef = useRef(onError);
   const sessionIdRef = useRef(sessionId);
@@ -87,18 +107,12 @@ export function useInterviewMedia({
   // the resumed chunks between the earlier recording.
   useEffect(() => {
     chunkCounters.current = { camera: 0, screen: 0 };
-    uploadQueueRef.current = Promise.resolve();
-    failedUploadsRef.current.clear();
   }, [sessionId]);
 
-  const enqueueUpload = useCallback((task: () => Promise<void>) => {
-    uploadQueueRef.current = uploadQueueRef.current.then(task);
-  }, []);
-
+  /** Returns true once reserve -> PUT -> verify all succeeded. */
   const uploadChunk = useCallback(
-    async (blob: Blob, mediaType: InterviewMediaType, chunkIndex: number) => {
-      const sid = sessionIdRef.current;
-      const qIdx = questionIndexRef.current;
+    async (blob: Blob, meta: MediaChunkMeta): Promise<boolean> => {
+      const { sessionId: sid, questionIndex: qIdx, mediaType, chunkIndex } = meta;
       let attempt = 0;
       while (attempt <= MAX_RETRIES) {
         try {
@@ -119,28 +133,40 @@ export function useInterviewMedia({
             reservationId: reservation.reservation_id,
             byteSize: blob.size,
           });
-          failedUploadsRef.current.delete(`${mediaType}:${chunkIndex}`);
-          return;
+          return true;
         } catch {
           attempt += 1;
           if (attempt > MAX_RETRIES) {
-            const message = `Failed to upload ${mediaType} chunk ${chunkIndex}`;
-            failedUploadsRef.current.set(`${mediaType}:${chunkIndex}`, {
-              blob,
-              mediaType,
-              chunkIndex,
-            });
-            onErrorRef.current?.(message);
-            return;
+            // The queue keeps the bytes (memory or IndexedDB) for a retry.
+            onErrorRef.current?.(
+              `Failed to upload ${mediaType} chunk ${chunkIndex}`,
+            );
+            return false;
           }
           await new Promise<void>((resolve) =>
             window.setTimeout(resolve, RETRY_BASE_DELAY_MS * 2 ** (attempt - 1)),
           );
         }
       }
+      return false;
     },
     [],
   );
+
+  const getUploadQueue = useCallback((): MediaUploadQueue<MediaChunkMeta> => {
+    if (!uploadQueueRef.current) {
+      uploadQueueRef.current = new MediaUploadQueue<MediaChunkMeta>({
+        upload: uploadChunk,
+        spill: createIndexedDbSpillStore(),
+        onDrop: (meta) => {
+          onErrorRef.current?.(
+            `Recording backlog too large: dropped ${meta.mediaType} chunk ${meta.chunkIndex}`,
+          );
+        },
+      });
+    }
+    return uploadQueueRef.current;
+  }, [uploadChunk]);
 
   const handleChunk = useCallback(
     (mediaType: InterviewMediaType) => (event: BlobEvent) => {
@@ -148,9 +174,21 @@ export function useInterviewMedia({
       const key = mediaType === 'video' ? 'camera' : 'screen';
       const idx = chunkCounters.current[key];
       chunkCounters.current[key] = idx + 1;
-      enqueueUpload(() => uploadChunk(event.data, mediaType, idx));
+      const sid = sessionIdRef.current;
+      // Stamp session/question at capture time: with a backlog, upload time
+      // can lag the question the chunk was actually recorded during.
+      getUploadQueue().enqueue(
+        `${sid}:${mediaType}:${idx}`,
+        {
+          sessionId: sid,
+          questionIndex: questionIndexRef.current,
+          mediaType,
+          chunkIndex: idx,
+        },
+        event.data,
+      );
     },
-    [enqueueUpload, uploadChunk],
+    [getUploadQueue],
   );
 
   const startRecording = useCallback(async (): Promise<{
@@ -193,6 +231,8 @@ export function useInterviewMedia({
       // best-effort
     }
 
+    cameraStreamRef.current = camera;
+    screenStreamRef.current = screen;
     setCameraStream(camera);
     setScreenStream(screen);
 
@@ -200,7 +240,7 @@ export function useInterviewMedia({
     const camRec = new MediaRecorder(camera, {
       mimeType,
       videoBitsPerSecond: CAMERA_BITRATE,
-      audioBitsPerSecond: 128_000,
+      audioBitsPerSecond: CAMERA_AUDIO_BITRATE,
     });
     const scrRec = new MediaRecorder(screen, {
       mimeType,
@@ -232,31 +272,63 @@ export function useInterviewMedia({
 
     // Yield so final dataavailable handlers can enqueue uploads.
     await new Promise<void>((r) => setTimeout(r, 0));
-    await uploadQueueRef.current;
 
-    cameraStream?.getTracks().forEach((t) => t.stop());
-    screenStream?.getTracks().forEach((t) => t.stop());
+    // Release camera/screen right away (camera light off); the recorded bytes
+    // are already in the upload queue.
+    stopStreamTracks(cameraStreamRef.current);
+    stopStreamTracks(screenStreamRef.current);
+    cameraStreamRef.current = null;
+    screenStreamRef.current = null;
     setIsRecording(false);
-  }, [cameraStream, screenStream]);
+
+    await uploadQueueRef.current?.drain();
+  }, []);
 
   const finalizeManifest = useCallback(async () => {
-    await uploadQueueRef.current;
-    // Keep failed blobs in memory until the manifest is accepted. A transient
-    // outage after recording therefore retries the original bytes instead of
-    // silently finalizing a recording with holes.
-    for (const failed of [...failedUploadsRef.current.values()]) {
-      await uploadChunk(failed.blob, failed.mediaType, failed.chunkIndex);
-    }
-    if (failedUploadsRef.current.size > 0) {
-      throw new Error(
-        `Cannot finalize interview media: ${failedUploadsRef.current.size} chunk upload(s) failed`,
-      );
+    const queue = uploadQueueRef.current;
+    if (queue) {
+      await queue.drain();
+      // Failed chunks stay in memory/IndexedDB until the manifest is
+      // accepted. A transient outage after recording therefore retries the
+      // original bytes instead of finalizing a recording with holes.
+      if (queue.failedCount > 0) {
+        queue.retryFailed();
+        await queue.drain();
+      }
+      if (queue.failedCount > 0) {
+        throw new Error(
+          `Cannot finalize interview media: ${queue.failedCount} chunk upload(s) failed`,
+        );
+      }
     }
     await finalizeInterviewMedia({
       sessionId: sessionIdRef.current,
       questionIndex: questionIndexRef.current,
     });
-  }, [uploadChunk]);
+  }, []);
+
+  // Unmount (navigation, error boundary): stop both recorders, which flushes
+  // their last timeslice into the upload queue (it keeps draining in the
+  // background), and release every track so the camera light turns off.
+  useEffect(() => {
+    return () => {
+      for (const recorder of [cameraRecorderRef.current, screenRecorderRef.current]) {
+        if (recorder && recorder.state !== 'inactive') {
+          try {
+            recorder.stop();
+          } catch {
+            // ignore
+          }
+        }
+      }
+      cameraRecorderRef.current = null;
+      screenRecorderRef.current = null;
+      stopStreamTracks(cameraStreamRef.current);
+      stopStreamTracks(screenStreamRef.current);
+      cameraStreamRef.current = null;
+      screenStreamRef.current = null;
+    };
+  }, []);
 
   return {
     cameraStream,
