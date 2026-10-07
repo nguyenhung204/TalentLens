@@ -3,6 +3,12 @@
 Exposes ``transcribe(audio_f32, **kwargs) -> (segments, info)`` so
 ``WhisperTranscriptionEngine`` keeps its Partial/Final / language-lock logic.
 A process-wide ``threading.Lock`` serializes C ``whisper_full`` calls (G1).
+
+Priority: finals (utterance commits) always win. A partial decode never blocks
+— it is skipped (``InferenceBusy``) whenever every model context is busy or a
+final is already waiting, so one session's partial cadence can never delay
+another session's committed transcript. Optionally ``K`` model contexts
+(``WHISPER_STREAM_CONTEXTS``, default 1) can serve sessions in parallel.
 """
 
 from __future__ import annotations
@@ -18,6 +24,100 @@ logger = logging.getLogger(__name__)
 
 # Shared across all stream engine copies that reuse one loaded Model.
 _INFER_LOCK = threading.Lock()
+
+PRIORITY_FINAL = "final"
+PRIORITY_PARTIAL = "partial"
+
+
+class InferenceBusy(RuntimeError):
+    """Raised for a partial decode skipped because a final has priority."""
+
+
+class _InferenceGate:
+    """Slot allocator over ``K`` per-context locks with final-first priority.
+
+    * final: registers as waiting (which makes new partials back off), then
+      blocks until any context lock is free.
+    * partial: non-blocking; returns None when a final is waiting or every
+      context is busy.
+
+    With one context and no contention this is exactly the old ``with lock``.
+    """
+
+    def __init__(self, locks: list[threading.Lock]) -> None:
+        if not locks:
+            raise ValueError("at least one inference lock is required")
+        self._locks = locks
+        self._state = threading.Lock()
+        self._finals_waiting = 0
+
+    @property
+    def locks(self) -> list[threading.Lock]:
+        return self._locks
+
+    @property
+    def finals_waiting(self) -> int:
+        with self._state:
+            return self._finals_waiting
+
+    def busy_for_partial(self) -> bool:
+        """Cheap pre-check so callers can skip VAD/feature work for a partial."""
+        with self._state:
+            if self._finals_waiting:
+                return True
+        return all(lock.locked() for lock in self._locks)
+
+    def _try_any(self) -> int | None:
+        for index, lock in enumerate(self._locks):
+            if lock.acquire(blocking=False):
+                return index
+        return None
+
+    def acquire(self, priority: str = PRIORITY_FINAL) -> int | None:
+        if priority == PRIORITY_PARTIAL:
+            with self._state:
+                if self._finals_waiting:
+                    return None
+            return self._try_any()
+
+        with self._state:
+            self._finals_waiting += 1
+        try:
+            if len(self._locks) == 1:
+                self._locks[0].acquire()
+                return 0
+            while True:
+                slot = self._try_any()
+                if slot is not None:
+                    return slot
+                # K > 1: park briefly on one context, then rescan all of them.
+                if self._locks[0].acquire(timeout=0.05):
+                    return 0
+        finally:
+            with self._state:
+                self._finals_waiting -= 1
+
+    def release(self, slot: int) -> None:
+        self._locks[slot].release()
+
+
+# Gates are keyed by their first lock so every backend sharing a lock (all
+# realtime stream copies share _INFER_LOCK; offline backends share theirs)
+# also shares the "final waiting" signal.
+_GATES: dict[int, tuple[threading.Lock, _InferenceGate]] = {}
+_GATES_LOCK = threading.Lock()
+
+
+def _gate_for(locks: list[threading.Lock]) -> _InferenceGate:
+    if len(locks) > 1:
+        return _InferenceGate(locks)
+    lock = locks[0]
+    with _GATES_LOCK:
+        entry = _GATES.get(id(lock))
+        if entry is None or entry[0] is not lock:
+            entry = (lock, _InferenceGate([lock]))
+            _GATES[id(lock)] = entry
+        return entry[1]
 
 
 @dataclass
@@ -60,14 +160,26 @@ class WhisperCppBackend:
         *,
         infer_lock: threading.Lock | None = None,
         device: str = "cpu",
+        extra_models: list[Any] | None = None,
     ) -> None:
         self._model = model
+        self._models: list[Any] = [model, *(extra_models or [])]
         self._infer_lock = infer_lock or _INFER_LOCK
+        locks = [self._infer_lock] + [threading.Lock() for _ in self._models[1:]]
+        self._gate = _gate_for(locks)
         self.device = device
 
     @property
     def infer_lock(self) -> threading.Lock:
         return self._infer_lock
+
+    @property
+    def context_count(self) -> int:
+        return len(self._models)
+
+    def busy_for_partial(self) -> bool:
+        """True when a partial decode would be skipped right now."""
+        return self._gate.busy_for_partial()
 
     def transcribe(
         self,
@@ -84,9 +196,14 @@ class WhisperCppBackend:
         log_prob_threshold: float = -1.0,
         temperature: float = 0.0,  # noqa: ARG002
         initial_prompt: str | None = None,
+        priority: str = PRIORITY_FINAL,
         **_extra: Any,
     ) -> tuple[Iterable[WhisperSegment], WhisperInfo]:
-        """Run whisper.cpp under ``_infer_lock``; return CT2-shaped results."""
+        """Run whisper.cpp on a free model context; return CT2-shaped results.
+
+        ``priority="partial"`` never waits: it raises ``InferenceBusy`` when a
+        final is queued or all contexts are busy.
+        """
         import numpy as np  # type: ignore[import-untyped]
 
         audio = np.asarray(audio_input, dtype=np.float32).reshape(-1)
@@ -146,14 +263,23 @@ class WhisperCppBackend:
             detect = True
 
         lock_wait_start = time.perf_counter()
-        with self._infer_lock:
+        slot = self._gate.acquire(priority)
+        if slot is None:
+            raise InferenceBusy("whisper.cpp busy; partial decode skipped")
+        model = self._models[slot]
+        try:
             lock_wait_ms = (time.perf_counter() - lock_wait_start) * 1000.0
             if lock_wait_ms > 100:
-                logger.info("whisper.cpp infer lock wait: %.0fms", lock_wait_ms)
+                logger.info(
+                    "whisper.cpp infer lock wait: %.0fms (priority=%s slot=%d)",
+                    lock_wait_ms,
+                    priority,
+                    slot,
+                )
             infer_started = time.perf_counter()
             if detect:
                 try:
-                    (lang, prob), all_probs = self._model.auto_detect_language(audio)
+                    (lang, prob), all_probs = model.auto_detect_language(audio)
                     info.language = str(lang) if lang else None
                     info.language_probability = float(prob)
                     if isinstance(all_probs, dict):
@@ -180,12 +306,10 @@ class WhisperCppBackend:
             strategy = params.get("params_sampling_strategy", 0)
             try:
                 # Re-apply sampling strategy on the live model when supported.
-                if hasattr(self._model, "_sampling_strategy") and hasattr(
-                    self._model, "_params"
-                ):
-                    self._apply_sampling_strategy(beam, strategy)
+                if hasattr(model, "_sampling_strategy") and hasattr(model, "_params"):
+                    self._apply_sampling_strategy(beam, strategy, model)
 
-                raw_segments = self._model.transcribe(
+                raw_segments = model.transcribe(
                     audio,
                     extract_probability=True,
                     **run_params,
@@ -218,11 +342,11 @@ class WhisperCppBackend:
                     )
                 }
                 try:
-                    raw_segments = self._model.transcribe(
+                    raw_segments = model.transcribe(
                         audio, extract_probability=True, **slim
                     )
                 except (TypeError, AttributeError):
-                    raw_segments = self._model.transcribe(audio, **slim)
+                    raw_segments = model.transcribe(audio, **slim)
             infer_ms = (time.perf_counter() - infer_started) * 1000.0
             if infer_ms > 1000:
                 logger.info(
@@ -235,25 +359,30 @@ class WhisperCppBackend:
             if not info.language and force_lang in ("vi", "en"):
                 info.language = force_lang
                 info.language_probability = 1.0
+        finally:
+            self._gate.release(slot)
 
         segments = [_map_segment(seg) for seg in (raw_segments or [])]
         return segments, info
 
-    def _apply_sampling_strategy(self, beam: int, strategy: int) -> None:
+    def _apply_sampling_strategy(
+        self, beam: int, strategy: int, model: Any | None = None
+    ) -> None:
         """Best-effort beam/greedy switch on the underlying C params."""
+        model = self._model if model is None else model
         try:
             import _pywhispercpp as pw  # type: ignore[import-untyped]
 
             if strategy == 0:
-                self._model._sampling_strategy = (
+                model._sampling_strategy = (
                     pw.whisper_sampling_strategy.WHISPER_SAMPLING_GREEDY
                 )
             else:
-                self._model._sampling_strategy = (
+                model._sampling_strategy = (
                     pw.whisper_sampling_strategy.WHISPER_SAMPLING_BEAM_SEARCH
                 )
-                if hasattr(self._model._params, "beam_search"):
-                    bs = self._model._params.beam_search
+                if hasattr(model._params, "beam_search"):
+                    bs = model._params.beam_search
                     if hasattr(bs, "beam_size"):
                         bs.beam_size = beam
         except Exception:  # noqa: BLE001

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
 from pathlib import Path
 
 from infrastructure.settings import cfg
@@ -38,6 +39,33 @@ _CPU_HEAVY_ALIASES = CPU_HEAVY_MODELS | frozenset(
         "medium",
     }
 )
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    try:
+        return float(raw) if raw else default
+    except ValueError:
+        return default
+
+
+# Failed loads are retried with exponential backoff instead of on every audio
+# chunk (each retry used to re-run the whole GGML/CUDA init on the hot path).
+LOAD_RETRY_BASE_SECONDS = _env_float("WHISPER_LOAD_RETRY_BASE_SECONDS", 15.0)
+LOAD_RETRY_MAX_SECONDS = _env_float("WHISPER_LOAD_RETRY_MAX_SECONDS", 60.0)
+
+
+def stream_context_count() -> int:
+    """WHISPER_STREAM_CONTEXTS: model contexts for realtime STT (default 1).
+
+    Each context is a full copy of the weights in (V)RAM. Keep 1 unless the GPU
+    has headroom; with >1, finals from different sessions decode in parallel.
+    """
+    raw = os.environ.get("WHISPER_STREAM_CONTEXTS", "").strip()
+    try:
+        return max(1, min(8, int(raw))) if raw else 1
+    except ValueError:
+        return 1
 
 
 def default_model_dir() -> Path:
@@ -125,6 +153,30 @@ class WhisperModelLoader:
         self.model: WhisperCppBackend | None = None
         self.loaded = False
         self.model_path: Path | None = None
+        self.load_failures = 0
+        self._next_retry_at = 0.0
+
+    def retry_allowed(self) -> bool:
+        """False while a previous failed load is still in its backoff window."""
+        return self.loaded or time.monotonic() >= self._next_retry_at
+
+    def record_attempt(self, success: bool) -> None:
+        if success:
+            self.load_failures = 0
+            self._next_retry_at = 0.0
+            return
+        self.load_failures += 1
+        delay = min(
+            LOAD_RETRY_MAX_SECONDS,
+            LOAD_RETRY_BASE_SECONDS * (2 ** min(self.load_failures - 1, 10)),
+        )
+        self._next_retry_at = time.monotonic() + delay
+        logger.warning(
+            "whisper.cpp model '%s' not loaded (failure #%d); next retry in %.0fs",
+            self.model_name,
+            self.load_failures,
+            delay,
+        )
 
     def load(self) -> None:
         """Load whisper.cpp weights; live STT never silently falls back to CPU."""
@@ -195,10 +247,38 @@ class WhisperModelLoader:
             device=self.device,
             n_threads=n_threads or None,
         )
+        extra_models = []
+        # Only the shared realtime backend gets a context pool; offline callers
+        # pass their own lock and stay single-context.
+        contexts = stream_context_count() if self.infer_lock is None else 1
+        for index in range(1, contexts):
+            try:
+                extra_models.append(
+                    load_pywhisper_model(
+                        str(path),
+                        device=self.device,
+                        n_threads=n_threads or None,
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "whisper.cpp extra context %d/%d failed to load (%s); "
+                    "continuing with %d context(s)",
+                    index + 1,
+                    contexts,
+                    exc,
+                    len(extra_models) + 1,
+                )
+                break
+        if extra_models:
+            logger.info(
+                "whisper.cpp realtime context pool: %d contexts", len(extra_models) + 1
+            )
         return WhisperCppBackend(
             raw,
             device=self.device,
             infer_lock=self.infer_lock,
+            extra_models=extra_models,
         )
 
     def _downgrade_to_cpu(self) -> None:

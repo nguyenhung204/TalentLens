@@ -36,6 +36,7 @@ from ..whisper_policy import (
     usable_pcm_bytes,
 )
 from .model_loader import WhisperModelLoader
+from .whisper_cpp import PRIORITY_FINAL, PRIORITY_PARTIAL, InferenceBusy
 
 logger = logging.getLogger(__name__)
 
@@ -106,13 +107,55 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
         self._last_timing_segments: list[dict[str, Any]] = []
         self._last_audio_duration_sec: float = 0.0
 
-    def ensure_loaded(self) -> None:
+    def _adopt_shared_model(self) -> bool:
+        """Reuse the model the shared loader already holds (no second load).
+
+        Stream engines are shallow copies taken possibly *before* the parent's
+        preload finished; they must pick up that one model instead of loading
+        their own copy of the weights.
+        """
+        loader = self._loader
+        if not getattr(loader, "loaded", False) or getattr(loader, "model", None) is None:
+            return False
+        self._model = loader.model
+        self._loaded = True
+        self._model_name = loader.model_name
+        self._device = loader.device
+        self._compute_type = loader.compute_type
+        return True
+
+    def _load_retry_allowed(self) -> bool:
+        retry_allowed = getattr(self._loader, "retry_allowed", None)
+        return bool(retry_allowed()) if callable(retry_allowed) else True
+
+    def ensure_loaded(self, *, blocking: bool = True) -> None:
+        """Load (or adopt) the shared model.
+
+        ``blocking=False`` (audio hot path) returns immediately while another
+        thread is loading or a failed load is in backoff; audio keeps
+        buffering and is decoded once the model is ready. ``finalize`` blocks.
+        """
         if self._loaded:
             return
-        with self._load_lock:
-            if self._loaded:
+        if self._adopt_shared_model() or not self._load_retry_allowed():
+            return
+        if not self._load_lock.acquire(blocking=blocking):
+            return
+        try:
+            if self._loaded or self._adopt_shared_model():
                 return
-            self._try_load_model()
+            if not self._load_retry_allowed():
+                return
+            success = False
+            try:
+                self._try_load_model()
+                success = bool(self._loaded)
+            finally:
+                record_attempt = getattr(self._loader, "record_attempt", None)
+                if callable(record_attempt):
+                    record_attempt(success)
+        finally:
+            self._load_lock.release()
 
     def preload_async(self) -> None:
         thread = threading.Thread(
@@ -247,7 +290,7 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
         )
 
     def feed_chunk(self, audio_data: bytes) -> list[TranscriptionSegment]:
-        self.ensure_loaded()
+        self.ensure_loaded(blocking=False)
         flushed: list[TranscriptionSegment] = []
         if audio_data:
             detected = detect_audio_format(audio_data)
@@ -445,6 +488,10 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
             if window_bytes > 0 and len(infer_pcm) > window_bytes:
                 infer_pcm = infer_pcm[-window_bytes:]
         hypothesis = self._run_whisper(infer_pcm, is_final=utterance_ended)
+        if hypothesis is None:
+            # Partial skipped: a final (any session) holds the decoder. Keep the
+            # last stable partial; the next partial interval retries.
+            return []
         if utterance_ended:
             if hypothesis and self._current_hypothesis:
                 hypothesis = prefer_stable_partial(
@@ -511,10 +558,23 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
             kwargs["vad_parameters"] = cfg.vad_parameters
         return kwargs
 
-    def _run_whisper(self, pcm_data: bytes, *, is_final: bool = False) -> str:
+    def _partial_should_yield(self) -> bool:
+        busy = getattr(self._model, "busy_for_partial", None)
+        if not callable(busy):
+            return False
+        try:
+            return busy() is True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _run_whisper(self, pcm_data: bytes, *, is_final: bool = False) -> str | None:
+        """Decode ``pcm_data``; returns None when a partial was skipped (busy)."""
         import numpy as np  # type: ignore[import-untyped]
 
         cfg = self._config
+        if not is_final and self._partial_should_yield():
+            # Cheap pre-check before trim/VAD work: finals have priority.
+            return None
         try:
             pcm_data = self._energy.trim_silence(pcm_data)
             usable = usable_pcm_bytes(pcm_data, self._bytes_per_sample)
@@ -592,8 +652,10 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
             # else None until auto-detected). Session hint also feeds the
             # initial-prompt prior via _transcribe_kwargs → _initial_prompt.
             language = self._locked_language
+            priority = PRIORITY_FINAL if is_final else PRIORITY_PARTIAL
             segments, info = self._model.transcribe(  # type: ignore[union-attr]
                 audio_input,
+                priority=priority,
                 **self._transcribe_kwargs(language, is_final=is_final),
             )
             segment_list = list(segments)
@@ -628,8 +690,20 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
                     and whisper_language != self._locked_language
                     and segment_list
                 ):
+                    if not is_final:
+                        # Partials never pay for a second decode: the language is
+                        # now locked, so the next partial decodes correctly, and
+                        # wrong-language text must not reach the UI meanwhile.
+                        logger.info(
+                            "Dropping partial decoded as '%s' (locked '%s'); "
+                            "no re-decode for partials",
+                            whisper_language,
+                            self._locked_language,
+                        )
+                        return ""
                     segments, info = self._model.transcribe(  # type: ignore[union-attr]
                         audio_input,
+                        priority=PRIORITY_FINAL,
                         **self._transcribe_kwargs(
                             self._locked_language, is_final=is_final
                         ),
@@ -721,6 +795,9 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
             if is_final and self._vad is not None:
                 self._vad.reset_state()
             return result
+        except InferenceBusy:
+            logger.debug("Partial decode skipped: whisper.cpp busy with a final")
+            return None
         except Exception as exc:
             logger.error("whisper.cpp transcription error: %s", exc)
             return ""

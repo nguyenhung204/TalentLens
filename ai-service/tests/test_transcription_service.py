@@ -360,8 +360,10 @@ class TestLanguageLocking:
         assert segments[0].detected_language == "vi"
 
     def test_detection_locks_to_supported_language(self):
-        """When whisper detects an unsupported language, the engine locks to
-        the best-scoring supported language and re-transcribes with it."""
+        """When whisper detects an unsupported language on a *partial*, the
+        engine locks to the best-scoring supported language but does not pay
+        for a second decode — the wrong-language partial is dropped and the
+        next partial decodes with the locked language."""
         engine = WhisperTranscriptionEngine(model_name="tiny")
         model, info = self._make_fake_model(
             detected="ar",
@@ -381,12 +383,77 @@ class TestLanguageLocking:
 
         segments = engine.feed_chunk(LOUD_PCM_3S)
 
-        # First pass auto-detects, second pass re-runs with the locked lang
+        assert model.transcribe.call_count == 1
+        assert model.transcribe.call_args_list[0].kwargs["language"] is None
+        assert model.transcribe.call_args_list[0].kwargs["priority"] == "partial"
+        assert engine._locked_language == "vi"
+        assert segments == []
+
+    def test_detection_mismatch_on_final_re_transcribes(self):
+        """Finals still re-decode with the newly locked language (accuracy)."""
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        model, info = self._make_fake_model(
+            detected="ar",
+            probability=0.7,
+            all_probs=[("ar", 0.7), ("vi", 0.3), ("en", 0.1)],
+        )
+
+        def _fresh_result(*args, **kwargs):
+            segment = MagicMock()
+            segment.text = "xin chào"
+            segment.no_speech_prob = 0.1
+            segment.avg_logprob = -0.2
+            return (iter([segment]), info)
+
+        model.transcribe.side_effect = _fresh_result
+        engine._model = model
+        engine._loaded = True
+        self._enable_gpu_partials(engine)
+
+        text = engine._run_whisper(LOUD_PCM_3S, is_final=True)
+
         assert model.transcribe.call_count == 2
         assert model.transcribe.call_args_list[0].kwargs["language"] is None
         assert model.transcribe.call_args_list[1].kwargs["language"] == "vi"
+        assert model.transcribe.call_args_list[1].kwargs["priority"] == "final"
         assert engine._locked_language == "vi"
-        assert segments[0].detected_language == "vi"
+        assert text == "xin chào"
+
+    def test_partial_skipped_when_backend_busy_keeps_hypothesis(self):
+        """A partial yields to a pending final: no decode, prior partial kept."""
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        model, _ = self._make_fake_model(detected="vi", probability=0.9)
+        model.busy_for_partial.return_value = True
+        engine._model = model
+        engine._loaded = True
+        self._enable_gpu_partials(engine)
+        engine.set_language_hint("vi")
+        engine._current_hypothesis = "xin chào các"
+
+        segments = engine.feed_chunk(LOUD_PCM_3S)
+
+        assert segments == []
+        model.transcribe.assert_not_called()
+        assert engine._current_hypothesis == "xin chào các"
+
+    def test_partial_skipped_on_inference_busy_from_backend(self):
+        """Race: pre-check passed but the gate refused the partial."""
+        from audio.transcription.engines.whisper_cpp import InferenceBusy
+
+        engine = WhisperTranscriptionEngine(model_name="tiny")
+        model, _ = self._make_fake_model(detected="vi", probability=0.9)
+        model.busy_for_partial.return_value = False
+        model.transcribe.side_effect = InferenceBusy("busy")
+        engine._model = model
+        engine._loaded = True
+        self._enable_gpu_partials(engine)
+        engine.set_language_hint("vi")
+        engine._current_hypothesis = "previous partial"
+
+        segments = engine.feed_chunk(LOUD_PCM_3S)
+
+        assert segments == []
+        assert engine._current_hypothesis == "previous partial"
 
     def test_supported_detection_locks_without_retranscribe(self):
         """A supported detected language is locked with a single pass."""
