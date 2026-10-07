@@ -5,6 +5,14 @@ temporary file, then uploads the complete recording to MinIO when the stream
 ends. Publishes an 'audio.assembled' Kafka event on success, or an
 'audio_assembly_failed' event on permanent failure (after 3 retry attempts).
 
+The best-effort offline re-transcription (CPU Whisper, beam=5, often tens of
+seconds) runs on a bounded single-worker background executor, so the StreamAudio
+thread returns as soon as the upload is done. The background job owns the temp
+files, attaches the offline transcript + clip stats to 'audio.assembled' (the
+gateway's report write-back reads it there) and publishes it. When the queue is
+full or offline STT is disabled the event is published immediately without a
+transcript — the rich-media worker re-transcribes later anyway.
+
 The service is registered in ServiceRegistry as 'audio_assembler_service'.
 
 Requirements validated: 5.2, 15.3
@@ -15,7 +23,9 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
+import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -31,6 +41,19 @@ RETRY_BASE_DELAY_SECONDS = 1.0
 # Kafka topics
 AUDIO_ASSEMBLED_TOPIC = "audio.assembled"
 AUDIO_ASSEMBLY_FAILED_TOPIC = "audio_assembly_failed"
+
+# Background offline STT: one CPU worker; pending jobs beyond the bound are
+# skipped (event published without transcript) instead of piling up.
+OFFLINE_STT_QUEUE_MAX = int(os.environ.get("ASSEMBLE_OFFLINE_STT_QUEUE_MAX", "16"))
+
+
+def _offline_stt_enabled() -> bool:
+    return os.environ.get("ASSEMBLE_OFFLINE_STT", "true").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+
 
 # MinIO bucket and path pattern
 DEFAULT_BUCKET = "interview-platform"
@@ -84,7 +107,11 @@ class AudioAssemblyResult:
         duration_ms: Time taken for the assembly process in milliseconds.
         file_size_bytes: Size of the uploaded audio file in bytes.
         kafka_published: True when audio.assembled was published (or no producer).
+            While ``publish_future`` is pending this is provisional (False).
         offline_transcript: Best-effort full-utterance offline STT for report write-back.
+            Filled in by the background job (not available on return).
+        publish_future: Set when offline STT + the audio.assembled publish were
+            handed to the background executor; resolves to ``kafka_published``.
     """
 
     session_id: str
@@ -94,6 +121,7 @@ class AudioAssemblyResult:
     file_size_bytes: int
     kafka_published: bool = False
     offline_transcript: str | None = None
+    publish_future: Future | None = None
 
 
 class AudioAssemblyError(Exception):
@@ -130,6 +158,10 @@ class AudioAssemblerService:
         self._minio_client = minio_client
         self._kafka_producer = kafka_producer
         self._bucket_name = bucket_name
+        self._offline_executor: ThreadPoolExecutor | None = None
+        self._offline_slots = threading.BoundedSemaphore(max(1, OFFLINE_STT_QUEUE_MAX))
+        self._offline_lock = threading.Lock()
+        self._shutting_down = False
 
     def begin_assembly(
         self,
@@ -290,8 +322,6 @@ class AudioAssemblerService:
         state.completed = True
         state.minio_path = minio_path
 
-        offline_transcript = self._offline_transcribe_best_effort(state, upload_path)
-
         # Build result
         result = AudioAssemblyResult(
             session_id=state.session_id,
@@ -300,8 +330,21 @@ class AudioAssemblerService:
             duration_ms=duration_ms,
             file_size_bytes=file_size,
             kafka_published=False,
-            offline_transcript=offline_transcript,
         )
+
+        # Offline STT off the live path: the background job now owns both temp
+        # files and publishes audio.assembled (with transcript) when done.
+        if _offline_stt_enabled():
+            future = self._submit_offline_job(state, result, upload_path)
+            if future is not None:
+                result.publish_future = future
+                logger.info(
+                    f"Audio assembly uploaded: session={state.session_id}, "
+                    f"question={state.question_id}, minio_path={minio_path}, "
+                    f"size={file_size} bytes, duration={duration_ms}ms, "
+                    f"offline_stt=queued"
+                )
+                return result
 
         # Publish success event — verbal nudge gate depends on this succeeding.
         result.kafka_published = self._publish_assembled_event(state, result)
@@ -318,6 +361,85 @@ class AudioAssemblerService:
         )
 
         return result
+
+    def _submit_offline_job(
+        self,
+        state: AudioAssemblyState,
+        result: AudioAssemblyResult,
+        upload_path: str,
+    ) -> Future | None:
+        """Queue offline STT + publish; None when the bounded queue is full."""
+        if self._shutting_down or not self._offline_slots.acquire(blocking=False):
+            logger.warning(
+                "Offline assemble STT skipped (queue full or shutting down, max=%d) "
+                "session=%s question=%s — rich-media worker will re-transcribe",
+                OFFLINE_STT_QUEUE_MAX,
+                state.session_id,
+                state.question_id,
+            )
+            return None
+        try:
+            with self._offline_lock:
+                if self._offline_executor is None:
+                    self._offline_executor = ThreadPoolExecutor(
+                        max_workers=1,
+                        thread_name_prefix="assemble-offline-stt",
+                    )
+                future = self._offline_executor.submit(
+                    self._run_offline_job, state, result, upload_path
+                )
+        except Exception as exc:  # noqa: BLE001 — e.g. executor already shut down
+            self._offline_slots.release()
+            logger.warning("Offline assemble STT not queued: %s", exc)
+            return None
+        future.add_done_callback(lambda _f: self._offline_slots.release())
+        return future
+
+    def _run_offline_job(
+        self,
+        state: AudioAssemblyState,
+        result: AudioAssemblyResult,
+        upload_path: str,
+    ) -> bool:
+        """Background: offline STT → publish audio.assembled → remove temp files.
+
+        Never raises; the event is always published (with or without the
+        transcript) so the gateway still attaches the answer audio.
+        """
+        try:
+            if not self._shutting_down:
+                result.offline_transcript = self._offline_transcribe_best_effort(
+                    state, upload_path
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Offline assemble STT failed session=%s question=%s: %s",
+                state.session_id,
+                state.question_id,
+                exc,
+            )
+        try:
+            result.kafka_published = self._publish_assembled_event(state, result)
+        finally:
+            self._cleanup_temp_file(upload_path)
+            self._cleanup_temp_file(state.temp_file_path)
+        logger.info(
+            "Audio assembly complete (offline STT done): session=%s question=%s "
+            "transcript_chars=%d kafka_published=%s",
+            state.session_id,
+            state.question_id,
+            len(result.offline_transcript or ""),
+            result.kafka_published,
+        )
+        return result.kafka_published
+
+    def shutdown(self) -> None:
+        """Drain queued jobs: remaining ones skip STT but still publish."""
+        self._shutting_down = True
+        with self._offline_lock:
+            executor, self._offline_executor = self._offline_executor, None
+        if executor is not None:
+            executor.shutdown(wait=True)
 
     def _upload_to_minio(self, file_path: str, object_key: str) -> None:
         """Upload a file to MinIO.
@@ -401,12 +523,7 @@ class AudioAssemblerService:
         path can read. Disabled when ``ASSEMBLE_OFFLINE_STT=0``. Never raises —
         live assembly must not fail because offline STT is unavailable.
         """
-        enabled = os.environ.get("ASSEMBLE_OFFLINE_STT", "true").strip().lower() in (
-            "1",
-            "true",
-            "yes",
-        )
-        if not enabled:
+        if not _offline_stt_enabled():
             return None
         path = source_path or state.temp_file_path
         if not path or not os.path.exists(path):

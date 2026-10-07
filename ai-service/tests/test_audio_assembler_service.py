@@ -30,6 +30,15 @@ from audio.assembler import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _synchronous_assembly(monkeypatch):
+    """Default: offline STT off, so finish_assembly publishes synchronously.
+
+    Background offline STT is covered explicitly in TestBackgroundOfflineStt.
+    """
+    monkeypatch.setenv("ASSEMBLE_OFFLINE_STT", "0")
+
+
 @pytest.fixture
 def mock_minio():
     """Create a mock MinIO client."""
@@ -464,3 +473,144 @@ class TestKafkaPublishError:
         result = assembler.finish_assembly(state)
         assert result.minio_path == "s3://interview-platform/users/user-1/audio/sess-1/q-1.wav"
         assert result.kafka_published is False
+
+
+class TestBackgroundOfflineStt:
+    """Offline STT runs after finish_assembly returns (off the StreamAudio thread)."""
+
+    @pytest.fixture(autouse=True)
+    def _enable_offline_stt(self, monkeypatch):
+        monkeypatch.setenv("ASSEMBLE_OFFLINE_STT", "1")
+
+    def test_returns_before_offline_stt_and_publishes_transcript_later(
+        self, monkeypatch, assembler, mock_kafka_producer
+    ):
+        import threading
+
+        started = threading.Event()
+        release = threading.Event()
+        seen_paths: list[str] = []
+
+        def slow_transcribe(path, *, language=None):
+            seen_paths.append(str(path))
+            # The WAV must still exist while the background job uses it.
+            assert os.path.exists(path)
+            started.set()
+            assert release.wait(5.0)
+            return "offline answer text"
+
+        monkeypatch.setattr(
+            "audit.rich_media.chapters.transcribe_answer_text_offline",
+            slow_transcribe,
+        )
+        state = assembler.begin_assembly("sess-1", "q-1", "user-1", language="vi")
+        assembler.append_chunk(state, b"\x01\x00" * 1600)
+        temp_path = state.temp_file_path
+
+        result = assembler.finish_assembly(state)
+
+        # Upload done and result returned while offline STT is still running.
+        assert result.minio_path.endswith("/q-1.wav")
+        assert result.publish_future is not None
+        assert started.wait(5.0)
+        assert not result.publish_future.done()
+        mock_kafka_producer.publish.assert_not_called()
+        assert os.path.exists(temp_path)
+
+        release.set()
+        assert result.publish_future.result(timeout=5.0) is True
+
+        mock_kafka_producer.publish.assert_called_once()
+        payload = mock_kafka_producer.publish.call_args[1]["payload"]
+        assert payload["offline_transcript"] == "offline answer text"
+        assert payload["minio_path"] == result.minio_path
+        assert result.kafka_published is True
+        # Background job owned and removed the temp files.
+        assert not os.path.exists(temp_path)
+        assert not any(os.path.exists(p) for p in seen_paths)
+        assembler.shutdown()
+
+    def test_queue_full_publishes_immediately_without_transcript(
+        self, monkeypatch, assembler, mock_kafka_producer
+    ):
+        import audio.assembler as assembler_module
+
+        monkeypatch.setattr(
+            "audit.rich_media.chapters.transcribe_answer_text_offline",
+            lambda *_a, **_k: "never",
+        )
+        # Exhaust the bounded queue.
+        slots = assembler._offline_slots
+        taken = 0
+        while slots.acquire(blocking=False):
+            taken += 1
+        try:
+            state = assembler.begin_assembly("sess-1", "q-1", "user-1")
+            assembler.append_chunk(state, b"audio data")
+            temp_path = state.temp_file_path
+
+            result = assembler.finish_assembly(state)
+        finally:
+            for _ in range(taken):
+                slots.release()
+
+        assert result.publish_future is None
+        assert result.kafka_published is True
+        payload = mock_kafka_producer.publish.call_args[1]["payload"]
+        assert "offline_transcript" not in payload
+        assert not os.path.exists(temp_path)
+        assert assembler_module.OFFLINE_STT_QUEUE_MAX >= 1
+
+    def test_offline_failure_still_publishes_event(
+        self, monkeypatch, assembler, mock_kafka_producer
+    ):
+        def boom(*_a, **_k):
+            raise RuntimeError("whisper missing")
+
+        monkeypatch.setattr(
+            "audit.rich_media.chapters.transcribe_answer_text_offline", boom
+        )
+        state = assembler.begin_assembly("sess-1", "q-1", "user-1")
+        assembler.append_chunk(state, b"audio data")
+
+        result = assembler.finish_assembly(state)
+
+        assert result.publish_future.result(timeout=5.0) is True
+        mock_kafka_producer.publish.assert_called_once()
+        assembler.shutdown()
+
+
+class TestNudgeGateWithBackgroundPublish:
+    """The scripted-reading nudge is disarmed if the deferred publish fails."""
+
+    def test_failed_background_publish_clears_nudge(self):
+        from concurrent.futures import Future
+
+        from audio.recording.stream import _disarm_nudge_on_publish_failure
+
+        calls: list[tuple[str, bool]] = []
+        future: Future = Future()
+        _disarm_nudge_on_publish_failure(
+            future,
+            session_id="sess-1",
+            question_id="q-1",
+            set_last_turn_scripted=lambda sid, flag: calls.append((sid, flag)),
+        )
+        future.set_result(False)
+        assert calls == [("sess-1", False)]
+
+    def test_successful_background_publish_keeps_nudge(self):
+        from concurrent.futures import Future
+
+        from audio.recording.stream import _disarm_nudge_on_publish_failure
+
+        calls: list[tuple[str, bool]] = []
+        future: Future = Future()
+        _disarm_nudge_on_publish_failure(
+            future,
+            session_id="sess-1",
+            question_id="q-1",
+            set_last_turn_scripted=lambda sid, flag: calls.append((sid, flag)),
+        )
+        future.set_result(True)
+        assert calls == []

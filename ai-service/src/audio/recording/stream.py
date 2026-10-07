@@ -71,6 +71,29 @@ class StreamAudioAssemblerGuard:
             raise
 
 
+def _disarm_nudge_on_publish_failure(
+    publish_future: Any,
+    *,
+    session_id: str,
+    question_id: str,
+    set_last_turn_scripted: Callable[[str, bool], None],
+) -> None:
+    def _on_done(future: Any) -> None:
+        try:
+            published = bool(future.result())
+        except Exception:  # noqa: BLE001
+            published = False
+        if not published:
+            logger.error(
+                "[Assembly Publish] Kafka publish failed for %s. "
+                "Clearing verbal nudge to keep UX sync with DB.",
+                question_id,
+            )
+            set_last_turn_scripted(session_id, False)
+
+    publish_future.add_done_callback(_on_done)
+
+
 def iter_stream_audio(
     *,
     request_iterator: Iterator[pb2.AudioChunk],
@@ -151,16 +174,10 @@ def iter_stream_audio(
                 except Exception as exc:  # noqa: BLE001
                     logger.warning(f"Audio assembly error: {exc}")
 
-            if flow_controller is not None:
-                try:
-                    should_wait = False
-                    if hasattr(flow_controller, "should_wait"):
-                        should_wait = bool(flow_controller.should_wait())
-                    if should_wait:
-                        pass
-                except Exception:  # noqa: BLE001
-                    pass
-
+            # No server-side throttling here on purpose: the registry's
+            # FlowController is one process-wide buffer (not per stream) and has
+            # no should_wait(); gRPC HTTP/2 flow control already back-pressures
+            # the sender, and dropping/delaying answer audio would lose data.
             yield chunk
 
     yield from transcription_service.process_stream(
@@ -191,7 +208,28 @@ def iter_stream_audio(
                 logger.info("StreamAudio stream closed")
                 return
             if cadence_out:
-                if getattr(result, "kafka_published", False):
+                publish_future = getattr(result, "publish_future", None)
+                if publish_future is not None:
+                    # audio.assembled is published by the background offline-STT
+                    # job; arm the nudge now (RouteNextTurn will not wait for
+                    # offline STT) and disarm it if that publish fails.
+                    is_scripted = bool(cadence_out.get("is_scripted_flag"))
+                    set_last_turn_scripted(result.session_id, is_scripted)
+                    logger.info(
+                        "[Cadence Gate] Set last_turn_scripted=%s session=%s wpm=%s "
+                        "(audio.assembled publish pending)",
+                        is_scripted,
+                        result.session_id,
+                        cadence_out.get("wpm"),
+                    )
+                    if is_scripted:
+                        _disarm_nudge_on_publish_failure(
+                            publish_future,
+                            session_id=result.session_id,
+                            question_id=assembly_state.question_id,
+                            set_last_turn_scripted=set_last_turn_scripted,
+                        )
+                elif getattr(result, "kafka_published", False):
                     is_scripted = bool(cadence_out.get("is_scripted_flag"))
                     set_last_turn_scripted(result.session_id, is_scripted)
                     logger.info(

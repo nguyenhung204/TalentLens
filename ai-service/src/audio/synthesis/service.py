@@ -297,10 +297,29 @@ class TTSService:
         )
 
         if use_vi and self._vieneu is not None:
+            emitted = 0
             try:
-                yield from self._generate_with_vieneu(text, voice_id, session_id)
+                for chunk in self._generate_with_vieneu(text, voice_id, session_id):
+                    emitted += 1
+                    yield chunk
                 return
             except Exception as exc:  # noqa: BLE001
+                if emitted:
+                    # The client already played part of the utterance; a Piper
+                    # re-synthesis would restart the whole text at sequence 0
+                    # and the candidate would hear it twice. End the stream with
+                    # an error instead (the UI keeps the full question text).
+                    logger.error(
+                        "[Hybrid-TTS] VieNeu failed after %d chunk(s) (%s); "
+                        "ending stream without Piper re-synthesis",
+                        emitted,
+                        exc,
+                        exc_info=True,
+                    )
+                    raise TTSError(
+                        f"VieNeu synthesis failed mid-stream after {emitted} chunk(s): {exc}",
+                        session_id=session_id,
+                    ) from exc
                 logger.error(
                     "[Hybrid-TTS] VieNeu failed (%s). Fallback to Piper!",
                     exc,

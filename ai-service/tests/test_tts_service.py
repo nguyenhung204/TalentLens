@@ -102,3 +102,30 @@ class TestTTSServiceGenerate:
         ):
             chunks = list(TTSService().generate(request("Xin chào", "vi")))
         assert [chunk.data for chunk in chunks] == [b"FALLBACK"]
+
+    def test_vieneu_failure_mid_stream_does_not_replay_audio(self, monkeypatch):
+        """After audio was streamed, a VieNeu failure must not trigger a full
+        Piper re-synthesis (sequence reset => the candidate hears it twice)."""
+        from tts_service import TTSError
+
+        settings(monkeypatch)
+
+        def partial_then_boom(*_args, **_kwargs):
+            yield b"VI-1"
+            yield b"VI-2"
+            raise RuntimeError("onnx boom mid-stream")
+
+        vieneu = MagicMock(warmed=True)
+        vieneu.synthesize_stream.side_effect = partial_then_boom
+        piper = MagicMock()
+        piper.synthesize_stream.return_value = iter([b"FALLBACK"])
+        received = []
+        with (
+            patch.object(TTSService, "_try_init_vieneu_lazy", lambda self: setattr(self, "_vieneu", vieneu)),
+            patch.object(TTSService, "_try_init_piper", return_value=piper),
+        ):
+            with pytest.raises(TTSError):
+                for chunk in TTSService().generate(request("Xin chào. Bạn khỏe không?", "vi")):
+                    received.append((chunk.sequence_number, chunk.data))
+        assert received == [(0, b"VI-1"), (1, b"VI-2")]
+        piper.synthesize_stream.assert_not_called()
