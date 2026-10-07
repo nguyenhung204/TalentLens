@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useI18n } from '@/lib/i18n';
 import { showToast } from '@/components/toast-stack';
+import { confirmModal } from '@/components/confirm-dialog';
 import { MAX_BULK_CV_FILES } from '@/lib/cv-import';
 import {
   confirmCampaignImportItem,
@@ -146,10 +147,18 @@ export function useCampaignCvImport({
 
   async function removeImportItem(item: CampaignImportItem) {
     if (!campaignId) return;
-    if (!window.confirm(`${t('common.delete')} ${item.original_filename ?? 'CV'}?`)) return;
+    const ok = await confirmModal({
+      title: `${t('common.delete')} ${item.original_filename ?? 'CV'}`,
+      description: t('common.deletePrompt'),
+      confirmText: t('common.delete'),
+      cancelText: t('common.cancel'),
+      variant: 'destructive',
+    });
+    if (!ok) return;
     setDeletingItemId(item.id);
     try {
       await deleteCampaignImportItem(campaignId, item.id);
+      showToast(t('common.saved'), 'success');
       if (editItem?.id === item.id) setEditItem(null);
       await loadImportItems(campaignId);
     } catch (err) {

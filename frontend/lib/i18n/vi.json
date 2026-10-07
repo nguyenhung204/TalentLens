@@ -10,7 +10,6 @@
   "login.createAccount": "Tạo tài khoản",
   "login.brandHeadline": "Tuyển dụng thông minh hơn với phỏng vấn AI",
   "login.brandSubtext": "Phỏng vấn có cấu trúc, đánh giá theo thời gian thực và chấm điểm khách quan giúp đội ngũ của bạn ra quyết định tuyển dụng tốt hơn.",
-
   "register.title": "Tạo Tài Khoản",
   "register.subtitle": "Đăng ký để bắt đầu sử dụng nền tảng phỏng vấn",
   "register.email": "Email",
@@ -32,13 +31,20 @@
   "register.companyName": "Tên công ty",
   "register.corporateEmailHint": "Dùng email công ty (không dùng Gmail, Yahoo, Outlook cho HR).",
   "register.error.corporateEmail": "Tài khoản HR phải dùng email công ty",
-
   "forgotPassword.title": "Quên Mật Khẩu",
   "forgotPassword.email": "Email",
   "forgotPassword.submit": "Gửi Liên Kết Đặt Lại",
-  "forgotPassword.success": "Liên kết đặt lại mật khẩu đã được gửi đến email của bạn.",
+  "forgotPassword.success": "Nếu email này có tài khoản, liên kết đặt lại mật khẩu đã được gửi.",
   "forgotPassword.error": "Gửi liên kết đặt lại thất bại",
-
+  "resetPassword.title": "Đặt mật khẩu mới",
+  "resetPassword.newPassword": "Mật khẩu mới",
+  "resetPassword.confirmPassword": "Xác nhận mật khẩu mới",
+  "resetPassword.submit": "Cập nhật mật khẩu",
+  "resetPassword.passwordHint": "Mật khẩu cần có ít nhất 8 ký tự.",
+  "resetPassword.passwordMismatch": "Hai mật khẩu không khớp.",
+  "resetPassword.invalidLink": "Liên kết đặt lại không hợp lệ hoặc đã hết hạn.",
+  "resetPassword.success": "Mật khẩu đã được cập nhật. Hãy đăng nhập lại.",
+  "resetPassword.error": "Không thể đặt lại mật khẩu.",
   "nav.home": "Trang chủ",
   "nav.dashboard": "Tổng quan",
   "nav.analytics": "Phân Tích",
@@ -55,7 +61,6 @@
   "nav.interviews": "Phỏng vấn",
   "nav.reports": "Báo cáo",
   "nav.settings": "Cài đặt",
-
   "campaigns.title": "Chiến dịch",
   "campaigns.create": "Tạo chiến dịch mới",
   "campaigns.createHint": "Nhập JD và bối cảnh công ty. Hệ thống sẽ dùng để tạo và chấm câu hỏi phỏng vấn.",
@@ -129,6 +134,21 @@
   "campaigns.expectedAnswerEmpty": "chưa có",
   "campaigns.expectedAnswerPlaceholder": "Nội dung đáp án mong muốn…",
   "campaigns.wizardAddCustom": "Thêm vào danh sách",
+  "campaigns.aiProposeTitle": "AI đề xuất câu hỏi từ JD",
+  "campaigns.aiProposeSubtitle": "AI tự động phân tích Job Description để gợi ý 3 câu hỏi phỏng vấn đặc thù cho vị trí này.",
+  "campaigns.aiProposeAction": "Đề xuất câu hỏi",
+  "campaigns.aiProposeRegenerate": "Đổi đề xuất khác",
+  "campaigns.aiProposeRemaining": "Còn {remaining}/{max} lượt đổi",
+  "campaigns.aiProposeExhausted": "Đã dùng hết {max}/{max} lượt đổi",
+  "campaigns.aiProposeOption": "Lựa chọn {index}",
+  "campaigns.aiProposeUseAndEdit": "Chỉnh sửa & sử dụng",
+  "campaigns.aiProposeAddDirect": "+ Thêm trực tiếp vào bộ đề",
+  "campaigns.aiProposeLimitReached": "Đã đạt giới hạn số lần đề xuất câu hỏi AI cho chiến dịch này.",
+  "campaigns.aiProposeSuccess": "Đã tạo các câu hỏi đề xuất mới từ JD thành công!",
+  "campaigns.aiProposeError": "Không thể tạo câu hỏi đề xuất từ AI.",
+  "campaigns.aiProposeApplied": "Đã điền câu hỏi vào form để bạn tùy chỉnh.",
+  "campaigns.aiProposeAdded": "Đã thêm câu hỏi vào bộ đề.",
+  "campaigns.expectedAnswerCampaign": "Đáp án mong muốn",
   "campaigns.wizardMoveUp": "Lên",
   "campaigns.wizardMoveDown": "Xuống",
   "campaigns.wizardRemove": "Xóa",
@@ -179,7 +199,6 @@
   "campaigns.deleteConfirm": "Xóa chiến dịch này? Ứng viên, link mời và bản nháp import liên quan sẽ bị gỡ. Lịch sử phỏng vấn được giữ nhưng mất liên kết chiến dịch.",
   "campaigns.removeCandidate": "Gỡ ứng viên",
   "campaigns.removeCandidateConfirm": "Gỡ ứng viên khỏi chiến dịch? Link mời sẽ không còn dùng được.",
-
   "questionBank.title": "Ngân hàng câu hỏi",
   "questionBank.create": "Thêm câu hỏi",
   "questionBank.empty": "Chưa có câu hỏi. Thêm câu hỏi song ngữ kèm đáp án mong muốn.",
@@ -211,12 +230,10 @@
   "questionBank.scopeSystem": "Catalog hệ thống",
   "questionBank.scopeOrganization": "Catalog tổ chức",
   "questionBank.scope": "Phạm vi",
-
   "organization.title": "Tổ chức",
   "organization.create": "Tạo workspace",
   "organization.members": "Thành viên",
   "organization.inviteMember": "Mời HR",
-
   "settings.title": "Cài đặt",
   "settings.description": "Hồ sơ tổ chức, thông tin liên hệ HR, thành viên nhóm và cấu hình quyền truy cập.",
   "settings.workspace": "Workspace",
@@ -231,7 +248,6 @@
   "settings.inviteSuccess": "{email} đã được thêm làm HR.",
   "settings.inviteError": "Mời thành viên thất bại",
   "settings.loadError": "Không thể tải thông tin tổ chức",
-
   "invite.landing": "Lời mời phỏng vấn",
   "invite.loginRequired": "Đăng nhập bằng email nhận lời mời để tiếp tục.",
   "invite.expired": "Lời mời đã hết hạn.",
@@ -289,7 +305,6 @@
   "invite.screenMacStep4": "Quay lại đây và bấm Test chia sẻ màn hình lần nữa",
   "invite.screenWrongSurfaceTitle": "Chọn toàn màn hình",
   "invite.screenWrongSurfaceDetail": "Bạn đã chia sẻ tab hoặc cửa sổ. Hãy chọn Entire Screen khi được hỏi.",
-
   "interview.pausedTitle": "Phỏng vấn tạm dừng",
   "interview.pausedDetail": "Một quy tắc giám sát đã bị kích hoạt. Bạn còn {count} lượt.",
   "interview.forfeitedTitle": "Phỏng vấn đã kết thúc",
@@ -308,10 +323,8 @@
   "interview.reason.screen_share_stopped": "Dừng chia sẻ màn hình",
   "interview.reason.camera_stopped": "Camera bị dừng",
   "interview.reason.page_hide": "Trang bị ẩn hoặc đóng",
-
   "cvAnalysis.title": "Phân tích CV",
   "cvAnalysis.subtitle": "Insight dành cho nhà tuyển dụng: độ fit JD, năm kinh nghiệm, layout, và câu hỏi đào sâu.",
-
   "cvBriefing.eyebrow": "Hỗ trợ tuyển dụng",
   "cvBriefing.title": "CV so với JD",
   "cvBriefing.subtitle": "Dẫn chứng được map với JD chiến dịch. Hệ thống gợi ý tín hiệu; HR quyết định.",
@@ -424,7 +437,6 @@
   "cvAnalysis.matchedSkills": "Skill khớp",
   "cvAnalysis.criticalGaps": "Thiếu quan trọng so với JD",
   "cvAnalysis.screeningNotes": "Gợi ý sàng lọc",
-
   "review.title": "Đánh giá ứng viên",
   "review.transcript": "Bản ghi lời",
   "review.summary": "Tóm tắt câu trả lời",
@@ -474,8 +486,8 @@
   "review.fit.weak_match": "Khớp yếu",
   "review.fit.no_match": "Không khớp",
   "review.pipPlayback": "Bản ghi phỏng vấn (PiP)",
-    "review.pipPending": "Video PiP đang được xử lý sau khi buổi phỏng vấn kết thúc.",
-    "review.pipUnavailable": "Không thể chuẩn bị bản ghi. Báo cáo phỏng vấn vẫn có thể xem được.",
+  "review.pipPending": "Video PiP đang được xử lý sau khi buổi phỏng vấn kết thúc.",
+  "review.pipUnavailable": "Không thể chuẩn bị bản ghi. Báo cáo phỏng vấn vẫn có thể xem được.",
   "review.chapters": "Các chương",
   "review.chaptersHint": "Bấm một câu để nhảy đến đoạn tương ứng trong video.",
   "review.chaptersPending": "Các câu/chương sẽ hiện sau khi phiên âm offline hoàn tất.",
@@ -488,6 +500,8 @@
   "review.reportTitle": "Báo cáo phỏng vấn AI",
   "review.generatedAt": "Tạo lúc {timestamp}",
   "review.loadFailed": "Không tải được báo cáo này.",
+  "review.reportPreparingTitle": "Buổi phỏng vấn đã hoàn tất",
+  "review.reportPreparingDescription": "Chúng tôi đang hoàn thiện báo cáo để bạn có thể xem đầy đủ nội dung và đánh giá. Trang này sẽ tự cập nhật trong giây lát.",
   "review.exportFailed": "Xuất PDF thất bại.",
   "review.noSession": "Ứng viên này chưa hoàn thành buổi phỏng vấn.",
   "review.tabOverview": "Tổng quan",
@@ -639,18 +653,44 @@
   "review.statusSystemFailed": "Phỏng vấn bị dừng do lỗi hệ thống (không phải lần hoàn thành)",
   "review.sidebarReviewHint": "Một phần của đánh giá này cần người xem lại.",
   "review.decisionDisclaimer": "Báo cáo này hỗ trợ quyết định tuyển dụng, không thay thế quyết định. Phần giám sát kỹ thuật chỉ ghi nhận sự kiện quan sát được, không phải bằng chứng gian lận hay đánh giá tính cách.",
-
   "candidateHome.title": "Chào mừng bạn",
+  "candidateHome.greeting": "Xin chào, {name}",
+  "candidateHome.tabInterviews": "Cuộc phỏng vấn",
+  "candidateHome.tabProfile": "Hồ sơ cá nhân",
+  "candidateHome.tabGuide": "Hướng dẫn tham gia",
   "candidateHome.intro": "Bạn phỏng vấn qua link mời do nhà tuyển dụng gửi. Không cần thiết lập gì thêm, chỉ cần làm theo các bước sau:",
   "candidateHome.step1": "Kiểm tra email để nhận link mời phỏng vấn từ nhà tuyển dụng.",
   "candidateHome.step2": "Mở link mời. Hệ thống sẽ hướng dẫn kiểm tra thiết bị và xác nhận đồng ý ghi hình.",
   "candidateHome.step3": "Hoàn thành buổi phỏng vấn với AI. Kết quả sẽ được nhà tuyển dụng xem xét.",
   "candidateHome.note": "Nếu link mời hết hạn hoặc không hoạt động, hãy liên hệ nhà tuyển dụng đã gửi lời mời.",
-
+  "candidateHome.historyTitle": "Các cuộc phỏng vấn của bạn",
+  "candidateHome.historyDescription": "Các cuộc phỏng vấn trước đây được lưu tại đây để bạn tham khảo.",
+  "candidateHome.historyLoading": "Đang tải các cuộc phỏng vấn…",
+  "candidateHome.historyEmpty": "Bạn chưa hoàn thành cuộc phỏng vấn nào.",
+  "candidateHome.historyError": "Không thể tải lịch sử phỏng vấn.",
+  "candidateHome.statusCompleted": "Đã hoàn thành — đang được xem xét",
+  "candidateHome.statusInProgress": "Đang diễn ra",
+  "candidateHome.statusProcessing": "Đang xử lý",
+  "candidateHome.statusUnavailable": "Không khả dụng",
+  "candidateHome.duration": "Thời lượng {duration}",
+  "candidateHome.company": "Công ty: {company}",
+  "candidateHome.profileTitle": "Hồ sơ cá nhân",
+  "candidateHome.profileDescription": "Thông tin tài khoản ứng viên của bạn.",
+  "candidateHome.fullName": "Họ và tên",
+  "candidateHome.email": "Email",
+  "candidateHome.phone": "Số điện thoại",
+  "candidateHome.bio": "Giới thiệu bản thân",
+  "candidateHome.editProfile": "Chỉnh sửa hồ sơ",
+  "candidateHome.cancelEdit": "Hủy",
+  "candidateHome.saveProfile": "Lưu thay đổi",
+  "candidateHome.savingProfile": "Đang lưu...",
+  "candidateHome.profileSaved": "Đã cập nhật hồ sơ thành công.",
+  "candidateHome.profileError": "Không thể cập nhật hồ sơ.",
+  "candidateHome.notSet": "Chưa thiết lập",
+  "candidateHome.roleCandidate": "Tài khoản ứng viên",
   "interviewComplete.title": "Phỏng vấn hoàn tất",
   "interviewComplete.body": "Cảm ơn bạn đã tham gia. Câu trả lời của bạn đã được ghi lại và gửi tới nhà tuyển dụng để xem xét.",
   "interviewComplete.closeHint": "Bạn có thể đóng cửa sổ này.",
-
   "analytics.title": "Phân Tích",
   "analytics.totalSessions": "Tổng Số Buổi",
   "analytics.completedSessions": "Buổi Hoàn Thành",
@@ -659,7 +699,6 @@
   "analytics.periodStart": "Ngày Bắt Đầu",
   "analytics.periodEnd": "Ngày Kết Thúc",
   "analytics.granularity": "Độ Chi Tiết",
-
   "adminSettings.title": "Cài đặt nền tảng",
   "adminSettings.subtitle": "Cấu hình giọng nói AI (TTS) và nhận dạng giọng nói (STT). Thay đổi áp dụng cho mọi phiên phỏng vấn mới trong vòng ~60 giây.",
   "adminSettings.saveAll": "Lưu thay đổi",
@@ -676,7 +715,6 @@
   "adminSettings.group.stt_quality": "Nhận dạng giọng nói — Chất lượng",
   "adminSettings.updatedAt": "Cập nhật lúc {date}",
   "adminSettings.restartNote": "Thay đổi giọng TTS có hiệu lực ngay lập tức. Thay đổi STT áp dụng cho phiên bắt đầu sau khi làm mới (tối đa 60 giây).",
-
   "common.loading": "Đang tải...",
   "common.error": "Đã có lỗi xảy ra",
   "common.retry": "Thử lại",
@@ -695,21 +733,22 @@
   "common.accessDenied": "Truy cập bị từ chối",
   "common.close": "Đóng",
   "common.copy": "Bản sao",
-
   "campaigns.jd": "Bản mô tả công việc (JD)",
   "campaigns.wizardJd": "Bản mô tả công việc (JD)",
   "campaigns.wizardJdHint": "Dán bản mô tả công việc tại đây...",
   "campaigns.jdSaved": "Đã cập nhật bản mô tả công việc thành công",
+  "campaigns.jdWrite": "Soạn thảo",
+  "campaigns.jdPreview": "Xem trước",
+  "campaigns.jdEmpty": "Chưa có nội dung mô tả công việc",
+  "campaigns.jdMarkdownHint": "Hỗ trợ định dạng Markdown (tiêu đề, in đậm, danh sách, bảng, code)",
+  "campaigns.jdRaw": "Văn bản gốc",
   "campaigns.generateInviteSuccess": "Đã tạo thư mời thành công",
   "campaigns.nextStepInvitations": "Bước tiếp theo: Tới trang Thư mời",
-
   "language.en": "English",
   "language.vi": "Tiếng Việt",
-
   "common.create": "Tạo",
   "common.actions": "Thao tác",
   "common.search": "Tìm kiếm…",
-
   "device.test": "Kiểm tra",
   "device.stop": "Dừng",
   "device.microphone": "Micro",
@@ -721,7 +760,6 @@
   "device.cameraUnavailable": "Không dùng được camera. Hãy cấp quyền camera trong cài đặt trình duyệt và thử lại.",
   "device.looksGood": "Ổn rồi",
   "mic.clipping": "Micro của bạn quá to và bị méo tiếng. Hãy giảm âm lượng micro hoặc để xa hơn để câu trả lời được ghi chính xác.",
-
   "orb.speaking": "Đang nói",
   "orb.listening": "Đang lắng nghe",
   "orb.thinking": "Đang suy nghĩ",
@@ -732,7 +770,6 @@
   "orb.thinkingHint": "Đang xử lý câu trả lời của bạn",
   "orb.processingHint": "Phỏng vấn viên sẽ nói ngay",
   "orb.idleHint": "Sẵn sàng khi bạn bắt đầu",
-
   "room.welcome": "Chào mừng",
   "room.question": "Câu hỏi {index}",
   "room.imReady": "Tôi đã sẵn sàng",
@@ -743,7 +780,6 @@
   "room.speakPrompt": "Hãy nói khi bạn sẵn sàng…",
   "room.leaveEarly": "Rời sớm",
   "room.leaveEarlyConfirm": "Rời sớm? Chỉ các câu hỏi đã trả lời mới được chấm điểm.",
-
   "connection.connected": "Đã kết nối",
   "connection.buffering": "Đang đệm",
   "connection.checkingMicrophone": "Đang kiểm tra micro…",
@@ -751,7 +787,6 @@
   "connection.reconnecting": "Đang kết nối lại…",
   "connection.connecting": "Đang kết nối…",
   "connection.idle": "Chờ",
-
   "toast.interviewerSlow": "Người phỏng vấn đang mất nhiều thời gian hơn dự kiến. Vui lòng nhắc lại câu trả lời của bạn.",
   "toast.reconnecting": "Đang kết nối lại với người phỏng vấn…",
   "toast.shareEntireScreen": "Vui lòng chia sẻ toàn bộ màn hình, không phải một tab hay cửa sổ.",
@@ -761,17 +796,14 @@
   "toast.leavingInterview": "Đang rời buổi phỏng vấn…",
   "toast.couldNotLeave": "Không thể rời buổi phỏng vấn.",
   "toast.audioDataLoss": "Một phần âm thanh có thể chưa được ghi lại ({bytes} byte bị mất)",
-
   "invite.noAccount": "Chưa có tài khoản?",
   "invite.notFound": "Không tìm thấy lời mời",
   "invite.claimFailed": "Không thể nhận lời mời",
   "invite.consentFailed": "Không thể ghi nhận đồng ý",
-
   "interviewComplete.nextTitle": "Bước tiếp theo",
   "interviewComplete.next1": "Câu trả lời của bạn đã được ghi lại an toàn.",
   "interviewComplete.next2": "Đội tuyển dụng sẽ xem lại buổi phỏng vấn của bạn.",
   "interviewComplete.next3": "Bạn sẽ nhận được phản hồi qua nhà tuyển dụng.",
-
   "table.previous": "Trước",
   "table.next": "Tiếp",
   "table.showing": "{from}–{to} trên {count}",
@@ -779,7 +811,6 @@
   "table.pageSize": "Số dòng mỗi trang",
   "table.page": "Trang",
   "table.noResults": "Không có kết quả.",
-
   "campaigns.subtitle": "Nhập CV, thiết lập câu hỏi và chia sẻ link mời cho ứng viên.",
   "campaigns.colTitle": "Tiêu đề",
   "campaigns.colLanguage": "Ngôn ngữ",
@@ -787,7 +818,6 @@
   "campaigns.noMatch": "Không có chiến dịch nào khớp.",
   "campaigns.companyName": "Tên công ty",
   "campaigns.slugPlaceholder": "slug",
-
   "candidates.subtitle": "Tất cả ứng viên trong các chiến dịch của bạn.",
   "candidates.colCandidate": "Ứng viên",
   "candidates.colCampaign": "Chiến dịch",
@@ -810,21 +840,19 @@
   "candidates.clearFilter": "Xem tất cả",
   "candidates.expired": "đã hết hạn",
   "candidates.campaignExpired": "Chiến dịch này đã hết hạn. Không thể thêm ứng viên hoặc tạo link mời mới.",
-
   "campaigns.candidatesSummary": "{count} ứng viên trong chiến dịch này.",
   "campaigns.candidatesManageHint": "Thêm người, tạo link mời và xem kết quả phỏng vấn ở màn Ứng viên.",
   "campaigns.openCandidates": "Mở danh sách ứng viên",
-
   "reports.eyebrow": "Bằng chứng tuyển dụng",
   "reports.title": "Báo cáo",
   "reports.description": "Xem lại các buổi phỏng vấn đã hoàn thành, bản ghi, độ phù hợp CV và phân tích cho từng ứng viên.",
   "reports.totalReports": "Báo cáo đã hoàn thành",
-    "reports.pendingReviews": "Đánh giá đang chờ",
-    "reports.processing": "Đang xử lý bản ghi",
-    "reports.needsAttention": "Cần kiểm tra",
-    "reports.status.ready": "Sẵn sàng",
-    "reports.status.processing": "Đang xử lý",
-    "reports.status.attention": "Cần kiểm tra",
+  "reports.pendingReviews": "Đánh giá đang chờ",
+  "reports.processing": "Đang xử lý bản ghi",
+  "reports.needsAttention": "Cần kiểm tra",
+  "reports.status.ready": "Sẵn sàng",
+  "reports.status.processing": "Đang xử lý",
+  "reports.status.attention": "Cần kiểm tra",
   "reports.reviewCompletion": "Tỷ lệ đánh giá",
   "reports.view": "Xem báo cáo",
   "reports.emptyTitle": "Chưa có báo cáo",
@@ -837,7 +865,6 @@
   "reports.colStatus": "Trạng thái",
   "reports.colSessionId": "Session ID",
   "reports.colActions": "Thao tác",
-
   "interviews.title": "Phỏng vấn",
   "interviews.eyebrow": "Vận hành phỏng vấn",
   "interviews.description": "Theo dõi các buổi phỏng vấn đã lên lịch, đang diễn ra, đã hoàn thành và thất bại.",
@@ -856,7 +883,6 @@
   "interviews.colStatus": "Trạng thái",
   "interviews.colSessionId": "Session ID",
   "interviews.colActions": "Thao tác",
-
   "questionBank.colQuestion": "Câu hỏi",
   "questionBank.colTags": "Thẻ",
   "questionBank.questionEnPlaceholder": "Câu hỏi (EN)",
@@ -864,7 +890,6 @@
   "questionBank.answerEnPlaceholder": "Đáp án mong muốn (EN)",
   "questionBank.answerViPlaceholder": "Đáp án mong muốn (VI)",
   "questionBank.tagsPlaceholder": "Thẻ (phân tách bằng dấu phẩy)",
-
   "mail.editor.designTitle": "Chỉnh giao diện email",
   "mail.editor.contentTitle": "Soạn nội dung email",
   "mail.editor.designHint": "Chỉ dùng phần này khi đội ngũ của bạn quản lý giao diện email. HR thường chỉ cần chỉnh nội dung email.",
@@ -905,16 +930,16 @@
   "mail.wizard.chooseDesign": "Chọn thiết kế",
   "mail.wizard.createContent": "Tạo nội dung",
   "mail.wizard.editContent": "Chỉnh nội dung",
-    "mail.wizard.preview": "Xem trước cuối",
-    "mail.wizard.attach": "Gắn vào chiến dịch",
-    "mail.wizard.saveOrAttach": "Lưu hoặc gắn chiến dịch",
-    "mail.wizard.saveOrAttachHint": "Lưu email này để dùng lại ngay, hoặc chọn chiến dịch để gắn phiên bản cố định.",
+  "mail.wizard.preview": "Xem trước cuối",
+  "mail.wizard.attach": "Gắn vào chiến dịch",
+  "mail.wizard.saveOrAttach": "Lưu hoặc gắn chiến dịch",
+  "mail.wizard.saveOrAttachHint": "Lưu email này để dùng lại ngay, hoặc chọn chiến dịch để gắn phiên bản cố định.",
   "mail.wizard.continue": "Tiếp tục",
   "mail.wizard.back": "Quay lại",
   "mail.wizard.viewPreview": "Xem trước",
   "mail.wizard.hidePreview": "Ẩn xem trước",
-    "mail.wizard.systemDesigns": "Thiết kế hệ thống",
-    "mail.wizard.systemTemplates": "Mẫu email hệ thống",
+  "mail.wizard.systemDesigns": "Thiết kế hệ thống",
+  "mail.wizard.systemTemplates": "Mẫu email hệ thống",
   "mail.wizard.customTemplates": "Mẫu riêng của bạn",
   "mail.wizard.myDesigns": "Thiết kế AI của tôi",
   "mail.wizard.createWithAi": "Tạo thiết kế riêng bằng AI",
@@ -924,22 +949,22 @@
   "mail.wizard.subject": "Tiêu đề",
   "mail.wizard.body": "Nội dung email",
   "mail.wizard.useAi": "Tạo bằng AI",
-    "mail.wizard.aiInstruction": "AI nên hỗ trợ điều gì?",
-    "mail.wizard.contentAiHint": "Đưa cho AI một brief sáng tạo — giọng điệu, cảm xúc, khoảnh khắc — để nó viết thứ gì đó thực sự đáng đọc.",
-    "mail.wizard.contentPrompt": "VD: \"Chân thành và trực tiếp — làm ứng viên cảm thấy được chọn thực sự, không phải email hàng loạt. Kết thúc với cảm giác sẵn sàng tiến bước.\"",
-    "mail.wizard.generateDraft": "Tạo bằng AI",
-    "mail.wizard.improveDraft": "Cải thiện bản nháp này",
-    "mail.wizard.previewContent": "Nội dung email sẽ xuất hiện ở đây.",
+  "mail.wizard.aiInstruction": "AI nên hỗ trợ điều gì?",
+  "mail.wizard.contentAiHint": "Đưa cho AI một brief sáng tạo — giọng điệu, cảm xúc, khoảnh khắc — để nó viết thứ gì đó thực sự đáng đọc.",
+  "mail.wizard.contentPrompt": "VD: \"Chân thành và trực tiếp — làm ứng viên cảm thấy được chọn thực sự, không phải email hàng loạt. Kết thúc với cảm giác sẵn sàng tiến bước.\"",
+  "mail.wizard.generateDraft": "Tạo bằng AI",
+  "mail.wizard.improveDraft": "Cải thiện bản nháp này",
+  "mail.wizard.previewContent": "Nội dung email sẽ xuất hiện ở đây.",
   "mail.wizard.saveTemplate": "Lưu thành mẫu tái sử dụng",
   "mail.wizard.templateName": "Tên mẫu",
   "mail.wizard.selectCampaign": "Chọn chiến dịch",
   "mail.wizard.attachMail": "Gắn email",
-    "mail.wizard.attached": "Email đã được gắn vào chiến dịch",
-    "mail.wizard.templateSaved": "Đã lưu mẫu email dùng lại",
-    "mail.wizard.saveTemplateOnly": "Lưu mẫu dùng lại",
-    "mail.wizard.nextSteps": "Bạn muốn làm gì tiếp theo?",
-    "mail.wizard.createAnother": "Tạo mẫu khác",
-    "mail.wizard.goToCampaigns": "Đến Chiến dịch",
+  "mail.wizard.attached": "Email đã được gắn vào chiến dịch",
+  "mail.wizard.templateSaved": "Đã lưu mẫu email dùng lại",
+  "mail.wizard.saveTemplateOnly": "Lưu mẫu dùng lại",
+  "mail.wizard.nextSteps": "Bạn muốn làm gì tiếp theo?",
+  "mail.wizard.createAnother": "Tạo mẫu khác",
+  "mail.wizard.goToCampaigns": "Đến Chiến dịch",
   "mail.wizard.aiFailed": "AI chưa tạo được đề xuất. Bản nháp của bạn không thay đổi.",
   "mail.wizard.language": "Ngôn ngữ",
   "mail.wizard.languageEn": "Tiếng Anh",
@@ -956,92 +981,109 @@
   "mail.wizard.friendly": "Thân thiện",
   "mail.wizard.improveCta": "Cải thiện CTA",
   "mail.wizard.aiVariableNote": "AI chỉ thay đổi phong cách và giọng điệu. Các biến như {{interview_url}}, {{candidate_name}} luôn được giữ nguyên.",
+  "mail.wizard.aiQuotaRemaining": "Còn {remaining}/{max} lượt trong 10 phút",
+  "mail.wizard.aiQuotaExhausted": "Đã hết hạn mức AI trong 10 phút. Vui lòng thử lại sau.",
+  "mail.wizard.aiContentLimitWarning": "Bạn đã dùng hết {limit} lượt tạo/sửa nội dung email bằng AI trong 10 phút.",
+  "mail.wizard.aiDesignLimitWarning": "Bạn đã dùng hết {limit} lượt tạo template thiết kế email bằng AI trong 10 phút.",
   "mail.admin.title": "Thiết kế email",
   "mail.admin.newDraft": "Bản nháp mới",
   "mail.admin.release": "Phát hành",
   "mail.admin.newVersion": "Phiên bản mới",
   "mail.admin.draft": "Bản nháp",
-  "mail.admin.released": "Đã phát hành"
-  ,"mail.delivery.candidate": "Ứng viên"
-  ,"mail.delivery.campaign": "Chiến dịch"
-  ,"mail.delivery.status": "Trạng thái"
-  ,"mail.delivery.sentAt": "Gửi lúc"
-  ,"mail.delivery.preview": "Xem trước"
-  ,"mail.delivery.resend": "Gửi lại"
-  ,"mail.delivery.loading": "Đang tải email…"
-  ,"mail.delivery.delivered": "Đã gửi thành công"
-  ,"mail.delivery.failed": "Lỗi"
-  ,"mail.delivery.queued": "Đã xếp hàng"
-  ,"mail.delivery.processing": "Đang gửi"
-  ,"mail.delivery.retry": "Đang thử lại"
-  ,"mail.delivery.bounced": "Bị trả lại"
-  ,"mail.delivery.complained": "Khiếu nại"
-  ,"mail.invitation.eyebrow": "Quyền truy cập phỏng vấn"
-  ,"mail.invitation.title": "Lời mời"
-  ,"mail.invitation.description": "Quản lý link phỏng vấn, thời hạn, lượt sử dụng và quyền truy cập. Trạng thái gửi và nội dung email nằm trong Mail."
-  ,"mail.invitation.addCandidates": "Thêm ứng viên"
-  ,"mail.invitation.totalLinks": "Tổng số link"
-  ,"mail.invitation.waiting": "Đang chờ sử dụng"
-  ,"mail.invitation.used": "Đã sử dụng"
-  ,"mail.invitation.emptyTitle": "Chưa có lời mời"
-  ,"mail.invitation.emptyDescription": "Tạo link phỏng vấn từ hồ sơ ứng viên khi vị trí đã sẵn sàng."
-  ,"mail.invitation.openCandidates": "Mở danh sách ứng viên"
-  ,"mail.invitation.candidate": "Ứng viên"
-  ,"mail.invitation.job": "Vị trí"
-  ,"mail.invitation.linkStatus": "Trạng thái link"
-  ,"mail.invitation.expires": "Hết hạn"
-  ,"mail.invitation.interview": "Phỏng vấn"
-  ,"mail.invitation.action": "Thao tác"
-  ,"mail.invitation.reviewSession": "Xem buổi phỏng vấn"
-  ,"mail.invitation.notStarted": "Chưa bắt đầu"
-  ,"mail.invitation.openLink": "Mở link"
-  ,"mail.invitation.send": "Gửi lời mời"
-  ,"mail.invitation.createNewLink": "Tạo link mới"
-  ,"mail.invitation.createLink": "Tạo link"
-  ,"mail.invitation.emailTitle": "Email mời phỏng vấn"
-  ,"mail.invitation.emailDescription": "Chọn bản nháp AI, chỉnh sửa rồi xem trước trước khi đưa vào hàng đợi gửi."
-  ,"mail.invitation.design": "Thiết kế"
-  ,"mail.invitation.content": "Nội dung"
-  ,"mail.invitation.aiDraft": "Bản nháp AI {number}"
-  ,"mail.invitation.emailSubject": "Tiêu đề email"
-  ,"mail.invitation.emailBody": "Nội dung email"
-  ,"mail.invitation.savePreset": "Lưu mẫu nội dung"
-  ,"mail.invitation.edit": "Chỉnh sửa"
-  ,"mail.invitation.preview": "Xem trước"
-  ,"mail.invitation.confirmQueue": "Xác nhận và xếp hàng"
-  ,"mail.invitation.templateName": "Tên mẫu"
-  ,"mail.invitation.revokeConfirm": "Thu hồi link phỏng vấn này? Ứng viên sẽ không thể sử dụng link nữa."
-  ,"mail.invitation.failedCreate": "Không thể tạo lời mời"
-  ,"mail.invitation.failedDrafts": "Không thể tạo bản nháp email"
-  ,"mail.invitation.saved": "Đã lưu mẫu nội dung email"
-  ,"mail.invitation.failedSave": "Không thể lưu mẫu"
-  ,"mail.invitation.queued": "Email đã được xếp hàng gửi"
-  ,"mail.invitation.failedQueue": "Không thể xếp hàng gửi email"
-  ,"mail.invitation.revoked": "Đã thu hồi link lời mời"
-  ,"mail.invitation.failedRevoke": "Không thể thu hồi link lời mời"
-  ,"mail.invitation.editTemplate": "Chỉnh mẫu email"
-  ,"mail.invitation.noTemplate": "Chiến dịch này chưa có mẫu email. Vui lòng tạo mẫu trước."
-
-  ,"mail.customTemplates.title": "Mẫu tùy chỉnh"
-  ,"mail.customTemplates.emptyTitle": "Chưa có mẫu tùy chỉnh"
-  ,"mail.customTemplates.emptyDescription": "Lưu một mẫu tái sử dụng từ mail wizard để dùng lại cho nhiều chiến dịch."
-  ,"mail.customTemplates.emptySearch": "Không có mẫu nào khớp tìm kiếm."
-  ,"mail.customTemplates.search": "Tìm mẫu tùy chỉnh…"
-  ,"mail.customTemplates.colName": "Tên"
-  ,"mail.customTemplates.colLanguage": "Ngôn ngữ"
-  ,"mail.customTemplates.preview": "Xem trước"
-  ,"mail.customTemplates.noDesigns": "Chưa có thiết kế nào."
-  ,"mail.customTemplates.saveSuccess": "Đã lưu mẫu"
-  ,"mail.customTemplates.saveError": "Không thể lưu mẫu"
-  ,"mail.customTemplateActions.editContent": "Sửa nội dung"
-  ,"mail.customTemplateActions.changeDesign": "Đổi thiết kế"
-  ,"mail.customTemplateActions.changeLanguage": "Đổi ngôn ngữ"
-  ,"mail.customTemplateActions.rename": "Đổi tên"
-  ,"mail.customTemplateActions.duplicate": "Nhân bản"
-  ,"mail.customTemplateDrawer.editContentTitle": "Sửa nội dung mẫu"
-  ,"mail.customTemplateDrawer.changeDesignTitle": "Đổi thiết kế mẫu"
-  ,"mail.customTemplateDrawer.changeLanguageTitle": "Đổi ngôn ngữ mẫu"
-  ,"mail.customTemplateDrawer.renameTitle": "Đổi tên mẫu"
-  ,"mail.customTemplateDrawer.save": "Lưu thay đổi"
-  ,"mail.customTemplateDrawer.cancel": "Hủy"
+  "mail.admin.released": "Đã phát hành",
+  "mail.delivery.candidate": "Ứng viên",
+  "mail.delivery.campaign": "Chiến dịch",
+  "mail.delivery.status": "Trạng thái",
+  "mail.delivery.sentAt": "Gửi lúc",
+  "mail.delivery.preview": "Xem trước",
+  "mail.delivery.resend": "Gửi lại",
+  "mail.delivery.loading": "Đang tải email…",
+  "mail.delivery.delivered": "Đã gửi thành công",
+  "mail.delivery.failed": "Lỗi",
+  "mail.delivery.queued": "Đã xếp hàng",
+  "mail.delivery.processing": "Đang gửi",
+  "mail.delivery.retry": "Đang thử lại",
+  "mail.delivery.bounced": "Bị trả lại",
+  "mail.delivery.complained": "Khiếu nại",
+  "mail.invitation.eyebrow": "Quyền truy cập phỏng vấn",
+  "mail.invitation.title": "Lời mời",
+  "mail.invitation.description": "Quản lý link phỏng vấn, thời hạn, lượt sử dụng và quyền truy cập. Trạng thái gửi và nội dung email nằm trong Mail.",
+  "mail.invitation.addCandidates": "Thêm ứng viên",
+  "mail.invitation.totalLinks": "Tổng số link",
+  "mail.invitation.waiting": "Đang chờ sử dụng",
+  "mail.invitation.used": "Đã sử dụng",
+  "mail.invitation.emptyTitle": "Chưa có lời mời",
+  "mail.invitation.emptyDescription": "Tạo link phỏng vấn từ hồ sơ ứng viên khi vị trí đã sẵn sàng.",
+  "mail.invitation.openCandidates": "Mở danh sách ứng viên",
+  "mail.invitation.candidate": "Ứng viên",
+  "mail.invitation.job": "Vị trí",
+  "mail.invitation.linkStatus": "Trạng thái link",
+  "mail.invitation.expires": "Hết hạn",
+  "mail.invitation.interview": "Phỏng vấn",
+  "mail.invitation.action": "Thao tác",
+  "mail.invitation.reviewSession": "Xem buổi phỏng vấn",
+  "mail.invitation.notStarted": "Chưa bắt đầu",
+  "mail.invitation.openLink": "Mở link",
+  "mail.invitation.send": "Gửi lời mời",
+  "mail.invitation.createNewLink": "Tạo link mới",
+  "mail.invitation.createLink": "Tạo link",
+  "mail.invitation.emailTitle": "Email mời phỏng vấn",
+  "mail.invitation.emailDescription": "Chọn bản nháp AI, chỉnh sửa rồi xem trước trước khi đưa vào hàng đợi gửi.",
+  "mail.invitation.design": "Thiết kế",
+  "mail.invitation.content": "Nội dung",
+  "mail.invitation.aiDraft": "Bản nháp AI {number}",
+  "mail.invitation.emailSubject": "Tiêu đề email",
+  "mail.invitation.emailBody": "Nội dung email",
+  "mail.invitation.savePreset": "Lưu mẫu nội dung",
+  "mail.invitation.edit": "Chỉnh sửa",
+  "mail.invitation.preview": "Xem trước",
+  "mail.invitation.confirmQueue": "Xác nhận và xếp hàng",
+  "mail.invitation.templateName": "Tên mẫu",
+  "mail.invitation.revokeConfirm": "Thu hồi link phỏng vấn này? Ứng viên sẽ không thể sử dụng link nữa.",
+  "mail.invitation.failedCreate": "Không thể tạo lời mời",
+  "mail.invitation.failedDrafts": "Không thể tạo bản nháp email",
+  "mail.invitation.saved": "Đã lưu mẫu nội dung email",
+  "mail.invitation.failedSave": "Không thể lưu mẫu",
+  "mail.invitation.queued": "Email đã được xếp hàng gửi",
+  "mail.invitation.failedQueue": "Không thể xếp hàng gửi email",
+  "mail.invitation.revoked": "Đã thu hồi link lời mời",
+  "mail.invitation.failedRevoke": "Không thể thu hồi link lời mời",
+  "mail.invitation.editTemplate": "Chỉnh mẫu email",
+  "mail.invitation.noTemplate": "Chiến dịch này chưa có mẫu email. Vui lòng tạo mẫu trước.",
+  "mail.customTemplates.title": "Mẫu tùy chỉnh",
+  "mail.customTemplates.emptyTitle": "Chưa có mẫu tùy chỉnh",
+  "mail.customTemplates.emptyDescription": "Lưu một mẫu tái sử dụng từ mail wizard để dùng lại cho nhiều chiến dịch.",
+  "mail.customTemplates.emptySearch": "Không có mẫu nào khớp tìm kiếm.",
+  "mail.customTemplates.search": "Tìm mẫu tùy chỉnh…",
+  "mail.customTemplates.colName": "Tên",
+  "mail.customTemplates.colLanguage": "Ngôn ngữ",
+  "mail.customTemplates.preview": "Xem trước",
+  "mail.customTemplates.noDesigns": "Chưa có thiết kế nào.",
+  "mail.customTemplates.saveSuccess": "Đã lưu mẫu",
+  "mail.customTemplates.saveError": "Không thể lưu mẫu",
+  "mail.customTemplateActions.editContent": "Sửa nội dung",
+  "mail.customTemplateActions.changeDesign": "Đổi thiết kế",
+  "mail.customTemplateActions.changeLanguage": "Đổi ngôn ngữ",
+  "mail.customTemplateActions.rename": "Đổi tên",
+  "mail.customTemplateActions.duplicate": "Nhân bản",
+  "mail.customTemplateDrawer.editContentTitle": "Sửa nội dung mẫu",
+  "mail.customTemplateDrawer.changeDesignTitle": "Đổi thiết kế mẫu",
+  "mail.customTemplateDrawer.changeLanguageTitle": "Đổi ngôn ngữ mẫu",
+  "mail.customTemplateDrawer.renameTitle": "Đổi tên mẫu",
+  "mail.customTemplateDrawer.save": "Lưu thay đổi",
+  "mail.customTemplateDrawer.cancel": "Hủy",
+  "forgotPassword.subtitle": "Nhập email đã đăng ký để nhận liên kết đặt lại mật khẩu an toàn.",
+  "forgotPassword.brandHeadline": "Khôi phục tài khoản TalentLens.",
+  "forgotPassword.brandSubtext": "Chúng tôi sẽ gửi liên kết bảo mật để giúp bạn lấy lại quyền truy cập vào nền tảng phỏng vấn nhanh chóng.",
+  "forgotPassword.backToLogin": "Quay lại đăng nhập",
+  "resetPassword.subtitle": "Thiết lập mật khẩu mới an toàn cho tài khoản của bạn.",
+  "resetPassword.brandHeadline": "Bảo mật tài khoản của bạn.",
+  "resetPassword.brandSubtext": "Thiết lập mật khẩu mạnh mới để tiếp tục sử dụng TalentLens.",
+  "common.confirm": "Xác nhận",
+  "common.confirmTitle": "Xác nhận thao tác",
+  "common.confirmPrompt": "Bạn có chắc chắn muốn thực hiện thao tác này không?",
+  "common.deletePrompt": "Bạn có chắc chắn muốn xóa không? Thao tác này không thể hoàn tác.",
+  "common.leaveRoomPrompt": "Bạn có chắc chắn muốn rời buổi phỏng vấn sớm? Tiến trình chưa hoàn tất có thể không được tính điểm đầy đủ.",
+  "campaigns.removeCandidateHint": "Ứng viên này sẽ bị xóa khỏi chiến dịch phỏng vấn.",
+  "mail.invitation.revokeHint": "Link mời đã gửi sẽ bị hủy hiệu lực ngay lập tức."
 }

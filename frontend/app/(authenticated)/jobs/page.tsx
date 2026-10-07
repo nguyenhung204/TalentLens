@@ -11,6 +11,7 @@ import { refreshSession } from '@/lib/api-client';
 import { useAuthStore } from '@/stores/auth-store';
 import { RowActionsMenu } from '@/components/row-actions-menu';
 import { showToast } from '@/components/toast-stack';
+import { confirmModal } from '@/components/confirm-dialog';
 import { DataTable } from '@/components/data-table';
 import { Button } from '@/components/ui/button';
 import { Badge, type BadgeVariant } from '@/components/ui/badge';
@@ -62,9 +63,17 @@ export default function CampaignsPage() {
   }, [fetchOrgs]);
 
   async function handleDeleteCampaign(campaign: Campaign) {
-    if (!window.confirm(t('campaigns.deleteConfirm'))) return;
+    const ok = await confirmModal({
+      title: t('campaigns.deleteConfirm'),
+      description: t('common.deletePrompt'),
+      confirmText: t('common.delete'),
+      cancelText: t('common.cancel'),
+      variant: 'destructive',
+    });
+    if (!ok) return;
     try {
       await deleteCampaign.mutateAsync(campaign.id);
+      showToast(t('common.saved'), 'success');
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : 'Failed to delete campaign',

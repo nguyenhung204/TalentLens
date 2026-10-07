@@ -10,7 +10,6 @@
   "login.createAccount": "Create account",
   "login.brandHeadline": "Hire smarter with AI-powered interviews",
   "login.brandSubtext": "Structured interviews, real-time evaluation, and objective scoring to help your team make better hiring decisions.",
-
   "register.title": "Create Account",
   "register.subtitle": "Sign up to start using the interview platform",
   "register.email": "Email",
@@ -32,13 +31,20 @@
   "register.companyName": "Company name",
   "register.corporateEmailHint": "Use your company email (Gmail, Yahoo, Outlook are not allowed for HR).",
   "register.error.corporateEmail": "HR accounts must use a company email address",
-
   "forgotPassword.title": "Forgot Password",
   "forgotPassword.email": "Email",
   "forgotPassword.submit": "Send Reset Link",
-  "forgotPassword.success": "A password reset link has been sent to your email.",
+  "forgotPassword.success": "If an account exists for this email, a reset link has been sent.",
   "forgotPassword.error": "Failed to send reset link",
-
+  "resetPassword.title": "Choose a new password",
+  "resetPassword.newPassword": "New password",
+  "resetPassword.confirmPassword": "Confirm new password",
+  "resetPassword.submit": "Update password",
+  "resetPassword.passwordHint": "Use at least 8 characters.",
+  "resetPassword.passwordMismatch": "The passwords do not match.",
+  "resetPassword.invalidLink": "This reset link is invalid or has expired.",
+  "resetPassword.success": "Your password has been updated. Please sign in.",
+  "resetPassword.error": "Unable to reset your password.",
   "nav.home": "Home",
   "nav.dashboard": "Dashboard",
   "nav.analytics": "Analytics",
@@ -55,7 +61,6 @@
   "nav.interviews": "Interviews",
   "nav.reports": "Reports",
   "nav.settings": "Settings",
-
   "campaigns.title": "Campaigns",
   "campaigns.create": "New campaign",
   "campaigns.createHint": "Enter the JD and company context. The system uses them to generate and score interview questions.",
@@ -129,6 +134,21 @@
   "campaigns.expectedAnswerEmpty": "not set",
   "campaigns.expectedAnswerPlaceholder": "What a strong answer should cover…",
   "campaigns.wizardAddCustom": "Add to list",
+  "campaigns.aiProposeTitle": "AI-suggested questions from JD",
+  "campaigns.aiProposeSubtitle": "AI analyzes the Job Description to propose 3 tailored interview questions for this role.",
+  "campaigns.aiProposeAction": "Suggest questions",
+  "campaigns.aiProposeRegenerate": "Regenerate options",
+  "campaigns.aiProposeRemaining": "{remaining}/{max} changes remaining",
+  "campaigns.aiProposeExhausted": "Exhausted ({max}/{max} changes used)",
+  "campaigns.aiProposeOption": "Option {index}",
+  "campaigns.aiProposeUseAndEdit": "Use & customize",
+  "campaigns.aiProposeAddDirect": "+ Add directly to interview set",
+  "campaigns.aiProposeLimitReached": "You have reached the maximum AI question proposal limit for this campaign.",
+  "campaigns.aiProposeSuccess": "Generated new tailored question proposals from JD successfully!",
+  "campaigns.aiProposeError": "Could not generate question proposals from AI.",
+  "campaigns.aiProposeApplied": "Filled question into form for customization.",
+  "campaigns.aiProposeAdded": "Added question directly to interview set.",
+  "campaigns.expectedAnswerCampaign": "Expected answer",
   "campaigns.wizardMoveUp": "Up",
   "campaigns.wizardMoveDown": "Down",
   "campaigns.wizardRemove": "Remove",
@@ -179,7 +199,6 @@
   "campaigns.deleteConfirm": "Delete this campaign? Candidates, invites, and import drafts for it will be removed. Interview history stays but is unlinked.",
   "campaigns.removeCandidate": "Remove candidate",
   "campaigns.removeCandidateConfirm": "Remove this candidate from the campaign? Their invite link will stop working.",
-
   "questionBank.title": "Question Bank",
   "questionBank.create": "Add question",
   "questionBank.empty": "No questions yet. Add bilingual questions with expected answers.",
@@ -211,12 +230,10 @@
   "questionBank.scopeSystem": "System catalog",
   "questionBank.scopeOrganization": "Organization catalog",
   "questionBank.scope": "Scope",
-
   "organization.title": "Organization",
   "organization.create": "Create workspace",
   "organization.members": "Members",
   "organization.inviteMember": "Invite HR member",
-
   "settings.title": "Settings",
   "settings.description": "Organization profile, HR reply-to details, team members, and access configuration.",
   "settings.workspace": "Workspace",
@@ -231,7 +248,6 @@
   "settings.inviteSuccess": "{email} added as HR member.",
   "settings.inviteError": "Failed to invite member",
   "settings.loadError": "Failed to load organization",
-
   "invite.landing": "Interview invitation",
   "invite.loginRequired": "Sign in with the email this invite was sent to continue.",
   "invite.expired": "This invite has expired.",
@@ -289,7 +305,6 @@
   "invite.screenMacStep4": "Return here and press Test share screen again",
   "invite.screenWrongSurfaceTitle": "Select entire screen",
   "invite.screenWrongSurfaceDetail": "You shared a tab or window. Please choose Entire Screen when prompted.",
-
   "interview.pausedTitle": "Interview paused",
   "interview.pausedDetail": "A proctoring rule was triggered. You have {count} attempt(s) remaining.",
   "interview.forfeitedTitle": "Interview ended",
@@ -308,10 +323,8 @@
   "interview.reason.screen_share_stopped": "Screen sharing stopped",
   "interview.reason.camera_stopped": "Camera stopped",
   "interview.reason.page_hide": "Page was hidden or closed",
-
   "cvAnalysis.title": "CV analysis",
   "cvAnalysis.subtitle": "Hiring insights for recruiters: JD fit, experience years, layout, and interview probes.",
-
   "cvBriefing.eyebrow": "Recruiter assist",
   "cvBriefing.title": "CV vs job description",
   "cvBriefing.subtitle": "Evidence mapped to this campaign’s JD. The system highlights signals; you decide.",
@@ -424,7 +437,6 @@
   "cvAnalysis.matchedSkills": "Matched skills",
   "cvAnalysis.criticalGaps": "Critical gaps vs JD",
   "cvAnalysis.screeningNotes": "Screening notes",
-
   "review.title": "Candidate review",
   "review.transcript": "Transcript",
   "review.summary": "Answer summary",
@@ -474,8 +486,8 @@
   "review.fit.weak_match": "Weak match",
   "review.fit.no_match": "No match",
   "review.pipPlayback": "Interview recording (PiP)",
-    "review.pipPending": "PiP video is being prepared after the interview completes.",
-    "review.pipUnavailable": "The recording could not be prepared. The interview report is still available.",
+  "review.pipPending": "PiP video is being prepared after the interview completes.",
+  "review.pipUnavailable": "The recording could not be prepared. The interview report is still available.",
   "review.chapters": "Chapters",
   "review.chaptersHint": "Click a sentence to jump in the recording.",
   "review.chaptersPending": "Sentence chapters will appear after offline transcription finishes.",
@@ -488,6 +500,8 @@
   "review.reportTitle": "AI Interview Report",
   "review.generatedAt": "Generated {timestamp}",
   "review.loadFailed": "Could not load this report.",
+  "review.reportPreparingTitle": "The interview is complete",
+  "review.reportPreparingDescription": "We are preparing the full report, including the transcript and evaluation. This page will refresh shortly.",
   "review.exportFailed": "PDF export failed.",
   "review.noSession": "This candidate has not completed an interview yet.",
   "review.tabOverview": "Overview",
@@ -639,18 +653,44 @@
   "review.statusSystemFailed": "Interview aborted by system error (not a completed attempt)",
   "review.sidebarReviewHint": "Part of this evaluation is flagged for human review.",
   "review.decisionDisclaimer": "This report supports a hiring decision; it does not make one. Technical monitoring records observable events only and is not evidence of cheating or a judgement of personality.",
-
   "candidateHome.title": "Welcome",
+  "candidateHome.greeting": "Hello, {name}",
+  "candidateHome.tabInterviews": "Interviews",
+  "candidateHome.tabProfile": "Personal Profile",
+  "candidateHome.tabGuide": "Interview Guide",
   "candidateHome.intro": "You interview through an invite link sent by the recruiter. No setup needed. Just follow these steps:",
   "candidateHome.step1": "Check your email for the interview invite link from the recruiter.",
   "candidateHome.step2": "Open the invite link. You'll be guided through a device check and recording consent.",
   "candidateHome.step3": "Complete the AI interview. Results are reviewed by the recruiter.",
   "candidateHome.note": "If your invite link expired or doesn't work, contact the recruiter who sent it.",
-
+  "candidateHome.historyTitle": "Your interviews",
+  "candidateHome.historyDescription": "Previous interviews are kept here for your reference.",
+  "candidateHome.historyLoading": "Loading interviews…",
+  "candidateHome.historyEmpty": "You have not completed an interview yet.",
+  "candidateHome.historyError": "Could not load your interview history.",
+  "candidateHome.statusCompleted": "Completed — under review",
+  "candidateHome.statusInProgress": "In progress",
+  "candidateHome.statusProcessing": "Processing",
+  "candidateHome.statusUnavailable": "Unavailable",
+  "candidateHome.duration": "Duration {duration}",
+  "candidateHome.company": "Company: {company}",
+  "candidateHome.profileTitle": "Personal Profile",
+  "candidateHome.profileDescription": "Your candidate account details.",
+  "candidateHome.fullName": "Full Name",
+  "candidateHome.email": "Email",
+  "candidateHome.phone": "Phone Number",
+  "candidateHome.bio": "Bio",
+  "candidateHome.editProfile": "Edit Profile",
+  "candidateHome.cancelEdit": "Cancel",
+  "candidateHome.saveProfile": "Save Changes",
+  "candidateHome.savingProfile": "Saving...",
+  "candidateHome.profileSaved": "Profile updated successfully.",
+  "candidateHome.profileError": "Could not update profile.",
+  "candidateHome.notSet": "Not set",
+  "candidateHome.roleCandidate": "Candidate Account",
   "interviewComplete.title": "Interview complete",
   "interviewComplete.body": "Thank you for participating. Your answers have been recorded and sent to the recruiter for review.",
   "interviewComplete.closeHint": "You can close this window now.",
-
   "analytics.title": "Analytics",
   "analytics.totalSessions": "Total Sessions",
   "analytics.completedSessions": "Completed Sessions",
@@ -659,7 +699,6 @@
   "analytics.periodStart": "Start Date",
   "analytics.periodEnd": "End Date",
   "analytics.granularity": "Granularity",
-
   "adminSettings.title": "Platform Settings",
   "adminSettings.subtitle": "Configure AI voice (TTS) and speech recognition (STT) parameters. Changes apply to all new interview sessions within ~60 seconds.",
   "adminSettings.saveAll": "Save changes",
@@ -676,7 +715,6 @@
   "adminSettings.group.stt_quality": "Speech Recognition — Quality",
   "adminSettings.updatedAt": "Last updated {date}",
   "adminSettings.restartNote": "TTS voice changes take effect immediately. STT changes apply to sessions started after the refresh (up to 60 s).",
-
   "common.loading": "Loading...",
   "common.error": "Something went wrong",
   "common.retry": "Retry",
@@ -695,21 +733,22 @@
   "common.accessDenied": "Access Denied",
   "common.close": "Close",
   "common.copy": "Copy",
-
   "campaigns.jd": "Job Description",
   "campaigns.wizardJd": "Job Description",
   "campaigns.wizardJdHint": "Paste job description here...",
   "campaigns.jdSaved": "Job description updated successfully",
+  "campaigns.jdWrite": "Write",
+  "campaigns.jdPreview": "Preview",
+  "campaigns.jdEmpty": "No job description content provided",
+  "campaigns.jdMarkdownHint": "Supports Markdown formatting (headings, bold, lists, tables, code)",
+  "campaigns.jdRaw": "Raw text",
   "campaigns.generateInviteSuccess": "Invitation generated",
   "campaigns.nextStepInvitations": "Next step: Go to Invitations",
-
   "language.en": "English",
   "language.vi": "Tiếng Việt",
-
   "common.create": "Create",
   "common.actions": "Actions",
   "common.search": "Search…",
-
   "device.test": "Test",
   "device.stop": "Stop",
   "device.microphone": "Microphone",
@@ -721,7 +760,6 @@
   "device.cameraUnavailable": "Camera unavailable. Allow camera access in your browser settings and try again.",
   "device.looksGood": "Looks good",
   "mic.clipping": "Your microphone is too loud and distorting. Lower the mic volume or move it away to keep answers accurate.",
-
   "orb.speaking": "Speaking",
   "orb.listening": "Listening",
   "orb.thinking": "Thinking",
@@ -732,7 +770,6 @@
   "orb.thinkingHint": "Processing your answer",
   "orb.processingHint": "The interviewer will speak in a moment",
   "orb.idleHint": "Ready when you are",
-
   "room.welcome": "Welcome",
   "room.question": "Question {index}",
   "room.imReady": "I'm ready",
@@ -743,7 +780,6 @@
   "room.speakPrompt": "Speak when you are ready…",
   "room.leaveEarly": "Leave early",
   "room.leaveEarlyConfirm": "Leave early? Only answered questions will be scored.",
-
   "connection.connected": "Connected",
   "connection.buffering": "Buffering",
   "connection.checkingMicrophone": "Checking microphone…",
@@ -751,7 +787,6 @@
   "connection.reconnecting": "Reconnecting…",
   "connection.connecting": "Connecting…",
   "connection.idle": "Idle",
-
   "toast.interviewerSlow": "The interviewer is taking longer than expected. Please repeat your answer.",
   "toast.reconnecting": "Reconnecting to the interviewer…",
   "toast.shareEntireScreen": "Please share your entire screen, not a tab or window.",
@@ -761,17 +796,14 @@
   "toast.leavingInterview": "Leaving interview…",
   "toast.couldNotLeave": "Could not leave interview.",
   "toast.audioDataLoss": "Some audio may not have been captured ({bytes} bytes dropped)",
-
   "invite.noAccount": "No account yet?",
   "invite.notFound": "Invite not found",
   "invite.claimFailed": "Could not claim invite",
   "invite.consentFailed": "Failed to record consent",
-
   "interviewComplete.nextTitle": "What happens next",
   "interviewComplete.next1": "Your responses have been securely recorded.",
   "interviewComplete.next2": "The hiring team reviews your interview.",
   "interviewComplete.next3": "You will hear back through your recruiter.",
-
   "table.previous": "Previous",
   "table.next": "Next",
   "table.showing": "{from}–{to} of {count}",
@@ -779,7 +811,6 @@
   "table.pageSize": "Rows per page",
   "table.page": "Page",
   "table.noResults": "No results.",
-
   "campaigns.subtitle": "Import CVs, set questions, and share invite links with candidates.",
   "campaigns.colTitle": "Title",
   "campaigns.colLanguage": "Language",
@@ -787,7 +818,6 @@
   "campaigns.noMatch": "No campaigns match your search.",
   "campaigns.companyName": "Company name",
   "campaigns.slugPlaceholder": "slug",
-
   "candidates.subtitle": "All candidates across your campaigns.",
   "candidates.colCandidate": "Candidate",
   "candidates.colCampaign": "Campaign",
@@ -810,21 +840,19 @@
   "candidates.clearFilter": "Show all",
   "candidates.expired": "expired",
   "candidates.campaignExpired": "This campaign has expired. Candidates and invite links can no longer be added.",
-
   "campaigns.candidatesSummary": "{count} candidate(s) in this campaign.",
   "campaigns.candidatesManageHint": "Add people, generate invite links, and review interviews on the Candidates screen.",
   "campaigns.openCandidates": "Open candidates",
-
   "reports.eyebrow": "Hiring evidence",
   "reports.title": "Reports",
   "reports.description": "Review completed interviews, transcripts, CV fit, and analysis for each candidate.",
   "reports.totalReports": "Completed reports",
-    "reports.pendingReviews": "Pending reviews",
-    "reports.processing": "Recording processing",
-    "reports.needsAttention": "Needs attention",
-    "reports.status.ready": "Ready",
-    "reports.status.processing": "Processing",
-    "reports.status.attention": "Needs attention",
+  "reports.pendingReviews": "Pending reviews",
+  "reports.processing": "Recording processing",
+  "reports.needsAttention": "Needs attention",
+  "reports.status.ready": "Ready",
+  "reports.status.processing": "Processing",
+  "reports.status.attention": "Needs attention",
   "reports.reviewCompletion": "Review completion",
   "reports.view": "View report",
   "reports.emptyTitle": "No reports yet",
@@ -837,7 +865,6 @@
   "reports.colStatus": "Status",
   "reports.colSessionId": "Session ID",
   "reports.colActions": "Actions",
-
   "interviews.title": "Interviews",
   "interviews.eyebrow": "Interview operations",
   "interviews.description": "Track scheduled, active, completed, and failed interview sessions.",
@@ -856,7 +883,6 @@
   "interviews.colStatus": "Status",
   "interviews.colSessionId": "Session ID",
   "interviews.colActions": "Actions",
-
   "questionBank.colQuestion": "Question",
   "questionBank.colTags": "Tags",
   "questionBank.questionEnPlaceholder": "Question (EN)",
@@ -864,7 +890,6 @@
   "questionBank.answerEnPlaceholder": "Expected answer (EN)",
   "questionBank.answerViPlaceholder": "Expected answer (VI)",
   "questionBank.tagsPlaceholder": "Tags (comma-separated)",
-
   "mail.editor.designTitle": "Email design editor",
   "mail.editor.contentTitle": "Email content editor",
   "mail.editor.designHint": "Use this only when your team maintains the email design. Most recruiters only need to edit the email content.",
@@ -905,16 +930,16 @@
   "mail.wizard.chooseDesign": "Choose design",
   "mail.wizard.createContent": "Create content",
   "mail.wizard.editContent": "Edit content",
-    "mail.wizard.preview": "Final preview",
-    "mail.wizard.attach": "Attach to campaign",
-    "mail.wizard.saveOrAttach": "Save or attach",
-    "mail.wizard.saveOrAttachHint": "Save this mail for reuse now, or choose a campaign to attach its immutable version.",
+  "mail.wizard.preview": "Final preview",
+  "mail.wizard.attach": "Attach to campaign",
+  "mail.wizard.saveOrAttach": "Save or attach",
+  "mail.wizard.saveOrAttachHint": "Save this mail for reuse now, or choose a campaign to attach its immutable version.",
   "mail.wizard.continue": "Continue",
   "mail.wizard.back": "Back",
   "mail.wizard.viewPreview": "Preview",
   "mail.wizard.hidePreview": "Hide preview",
-    "mail.wizard.systemDesigns": "System designs",
-    "mail.wizard.systemTemplates": "System templates",
+  "mail.wizard.systemDesigns": "System designs",
+  "mail.wizard.systemTemplates": "System templates",
   "mail.wizard.customTemplates": "Your custom templates",
   "mail.wizard.myDesigns": "My AI designs",
   "mail.wizard.createWithAi": "Create a custom design with AI",
@@ -924,22 +949,22 @@
   "mail.wizard.subject": "Subject",
   "mail.wizard.body": "Email content",
   "mail.wizard.useAi": "Generate with AI",
-    "mail.wizard.aiInstruction": "What should AI help with?",
-    "mail.wizard.contentAiHint": "Give AI a creative brief — a tone, a feeling, a moment — and it will write something worth reading.",
-    "mail.wizard.contentPrompt": "e.g. \"Warm and direct — make the candidate feel genuinely chosen, not mass-emailed. Close with a sense of momentum.\"",
-    "mail.wizard.generateDraft": "Generate with AI",
-    "mail.wizard.improveDraft": "Improve this draft",
-    "mail.wizard.previewContent": "Your message will appear here.",
+  "mail.wizard.aiInstruction": "What should AI help with?",
+  "mail.wizard.contentAiHint": "Give AI a creative brief — a tone, a feeling, a moment — and it will write something worth reading.",
+  "mail.wizard.contentPrompt": "e.g. \"Warm and direct — make the candidate feel genuinely chosen, not mass-emailed. Close with a sense of momentum.\"",
+  "mail.wizard.generateDraft": "Generate with AI",
+  "mail.wizard.improveDraft": "Improve this draft",
+  "mail.wizard.previewContent": "Your message will appear here.",
   "mail.wizard.saveTemplate": "Save as a reusable template",
   "mail.wizard.templateName": "Template name",
   "mail.wizard.selectCampaign": "Select a campaign",
   "mail.wizard.attachMail": "Attach mail",
-    "mail.wizard.attached": "Mail has been attached to the campaign",
-    "mail.wizard.templateSaved": "Reusable mail template saved",
-    "mail.wizard.saveTemplateOnly": "Save reusable template",
-    "mail.wizard.nextSteps": "What would you like to do next?",
-    "mail.wizard.createAnother": "Create another template",
-    "mail.wizard.goToCampaigns": "Go to Campaigns",
+  "mail.wizard.attached": "Mail has been attached to the campaign",
+  "mail.wizard.templateSaved": "Reusable mail template saved",
+  "mail.wizard.saveTemplateOnly": "Save reusable template",
+  "mail.wizard.nextSteps": "What would you like to do next?",
+  "mail.wizard.createAnother": "Create another template",
+  "mail.wizard.goToCampaigns": "Go to Campaigns",
   "mail.wizard.aiFailed": "AI could not create a proposal. Your draft is unchanged.",
   "mail.wizard.language": "Language",
   "mail.wizard.languageEn": "English",
@@ -956,92 +981,109 @@
   "mail.wizard.friendly": "Friendly",
   "mail.wizard.improveCta": "Improve CTA",
   "mail.wizard.aiVariableNote": "AI only changes style and tone. Variables like {{interview_url}} and {{candidate_name}} are always preserved.",
+  "mail.wizard.aiQuotaRemaining": "{remaining}/{max} requests left (10m window)",
+  "mail.wizard.aiQuotaExhausted": "AI quota exhausted for this 10-minute window. Please try again later.",
+  "mail.wizard.aiContentLimitWarning": "You have used all {limit} AI email content generation requests in the last 10 minutes.",
+  "mail.wizard.aiDesignLimitWarning": "You have used all {limit} AI email template design requests in the last 10 minutes.",
   "mail.admin.title": "Mail designs",
   "mail.admin.newDraft": "New draft",
   "mail.admin.release": "Release",
   "mail.admin.newVersion": "New version",
   "mail.admin.draft": "Draft",
-  "mail.admin.released": "Released"
-  ,"mail.delivery.candidate": "Candidate"
-  ,"mail.delivery.campaign": "Campaign"
-  ,"mail.delivery.status": "Status"
-  ,"mail.delivery.sentAt": "Sent at"
-  ,"mail.delivery.preview": "Preview"
-  ,"mail.delivery.resend": "Resend"
-  ,"mail.delivery.loading": "Loading mail…"
-  ,"mail.delivery.delivered": "Delivered"
-  ,"mail.delivery.failed": "Failed"
-  ,"mail.delivery.queued": "Queued"
-  ,"mail.delivery.processing": "Sending"
-  ,"mail.delivery.retry": "Retrying"
-  ,"mail.delivery.bounced": "Bounced"
-  ,"mail.delivery.complained": "Complaint"
-  ,"mail.invitation.eyebrow": "Interview access"
-  ,"mail.invitation.title": "Invitations"
-  ,"mail.invitation.description": "Manage interview links, expiry, usage, and access. Delivery status and email content live in Mail."
-  ,"mail.invitation.addCandidates": "Add candidates"
-  ,"mail.invitation.totalLinks": "Total links"
-  ,"mail.invitation.waiting": "Waiting to be used"
-  ,"mail.invitation.used": "Used"
-  ,"mail.invitation.emptyTitle": "No invitations yet"
-  ,"mail.invitation.emptyDescription": "Generate an interview link from a candidate record when a job is ready."
-  ,"mail.invitation.openCandidates": "Open candidates"
-  ,"mail.invitation.candidate": "Candidate"
-  ,"mail.invitation.job": "Job"
-  ,"mail.invitation.linkStatus": "Link status"
-  ,"mail.invitation.expires": "Expires"
-  ,"mail.invitation.interview": "Interview"
-  ,"mail.invitation.action": "Action"
-  ,"mail.invitation.reviewSession": "Review session"
-  ,"mail.invitation.notStarted": "Not started"
-  ,"mail.invitation.openLink": "Open link"
-  ,"mail.invitation.send": "Send invitation"
-  ,"mail.invitation.createNewLink": "Create new link"
-  ,"mail.invitation.createLink": "Create link"
-  ,"mail.invitation.emailTitle": "Invitation email"
-  ,"mail.invitation.emailDescription": "Choose an AI draft, edit it, then preview before it enters the delivery queue."
-  ,"mail.invitation.design": "Design"
-  ,"mail.invitation.content": "Content"
-  ,"mail.invitation.aiDraft": "AI draft {number}"
-  ,"mail.invitation.emailSubject": "Email subject"
-  ,"mail.invitation.emailBody": "Email body"
-  ,"mail.invitation.savePreset": "Save content preset"
-  ,"mail.invitation.edit": "Edit"
-  ,"mail.invitation.preview": "Preview"
-  ,"mail.invitation.confirmQueue": "Confirm and queue"
-  ,"mail.invitation.templateName": "Template name"
-  ,"mail.invitation.revokeConfirm": "Revoke this interview link? The candidate will no longer be able to use it."
-  ,"mail.invitation.failedCreate": "Failed to create invitation"
-  ,"mail.invitation.failedDrafts": "Failed to generate email drafts"
-  ,"mail.invitation.saved": "Mail content preset saved"
-  ,"mail.invitation.failedSave": "Failed to save template"
-  ,"mail.invitation.queued": "Mail queued for delivery"
-  ,"mail.invitation.failedQueue": "Failed to queue mail"
-  ,"mail.invitation.revoked": "Invitation link revoked"
-  ,"mail.invitation.failedRevoke": "Failed to revoke invitation link"
-  ,"mail.invitation.editTemplate": "Edit template"
-  ,"mail.invitation.noTemplate": "No mail template is set for this campaign. Set one up first."
-
-  ,"mail.customTemplates.title": "Custom templates"
-  ,"mail.customTemplates.emptyTitle": "No custom templates yet"
-  ,"mail.customTemplates.emptyDescription": "Save a reusable template from the mail wizard to reuse it across campaigns."
-  ,"mail.customTemplates.emptySearch": "No custom templates match your search."
-  ,"mail.customTemplates.search": "Search custom templates…"
-  ,"mail.customTemplates.colName": "Name"
-  ,"mail.customTemplates.colLanguage": "Language"
-  ,"mail.customTemplates.preview": "Preview"
-  ,"mail.customTemplates.noDesigns": "No designs available."
-  ,"mail.customTemplates.saveSuccess": "Template saved"
-  ,"mail.customTemplates.saveError": "Failed to save template"
-  ,"mail.customTemplateActions.editContent": "Edit content"
-  ,"mail.customTemplateActions.changeDesign": "Change design"
-  ,"mail.customTemplateActions.changeLanguage": "Change language"
-  ,"mail.customTemplateActions.rename": "Rename"
-  ,"mail.customTemplateActions.duplicate": "Duplicate"
-  ,"mail.customTemplateDrawer.editContentTitle": "Edit template content"
-  ,"mail.customTemplateDrawer.changeDesignTitle": "Change template design"
-  ,"mail.customTemplateDrawer.changeLanguageTitle": "Change template language"
-  ,"mail.customTemplateDrawer.renameTitle": "Rename template"
-  ,"mail.customTemplateDrawer.save": "Save changes"
-  ,"mail.customTemplateDrawer.cancel": "Cancel"
+  "mail.admin.released": "Released",
+  "mail.delivery.candidate": "Candidate",
+  "mail.delivery.campaign": "Campaign",
+  "mail.delivery.status": "Status",
+  "mail.delivery.sentAt": "Sent at",
+  "mail.delivery.preview": "Preview",
+  "mail.delivery.resend": "Resend",
+  "mail.delivery.loading": "Loading mail…",
+  "mail.delivery.delivered": "Delivered",
+  "mail.delivery.failed": "Failed",
+  "mail.delivery.queued": "Queued",
+  "mail.delivery.processing": "Sending",
+  "mail.delivery.retry": "Retrying",
+  "mail.delivery.bounced": "Bounced",
+  "mail.delivery.complained": "Complaint",
+  "mail.invitation.eyebrow": "Interview access",
+  "mail.invitation.title": "Invitations",
+  "mail.invitation.description": "Manage interview links, expiry, usage, and access. Delivery status and email content live in Mail.",
+  "mail.invitation.addCandidates": "Add candidates",
+  "mail.invitation.totalLinks": "Total links",
+  "mail.invitation.waiting": "Waiting to be used",
+  "mail.invitation.used": "Used",
+  "mail.invitation.emptyTitle": "No invitations yet",
+  "mail.invitation.emptyDescription": "Generate an interview link from a candidate record when a job is ready.",
+  "mail.invitation.openCandidates": "Open candidates",
+  "mail.invitation.candidate": "Candidate",
+  "mail.invitation.job": "Job",
+  "mail.invitation.linkStatus": "Link status",
+  "mail.invitation.expires": "Expires",
+  "mail.invitation.interview": "Interview",
+  "mail.invitation.action": "Action",
+  "mail.invitation.reviewSession": "Review session",
+  "mail.invitation.notStarted": "Not started",
+  "mail.invitation.openLink": "Open link",
+  "mail.invitation.send": "Send invitation",
+  "mail.invitation.createNewLink": "Create new link",
+  "mail.invitation.createLink": "Create link",
+  "mail.invitation.emailTitle": "Invitation email",
+  "mail.invitation.emailDescription": "Choose an AI draft, edit it, then preview before it enters the delivery queue.",
+  "mail.invitation.design": "Design",
+  "mail.invitation.content": "Content",
+  "mail.invitation.aiDraft": "AI draft {number}",
+  "mail.invitation.emailSubject": "Email subject",
+  "mail.invitation.emailBody": "Email body",
+  "mail.invitation.savePreset": "Save content preset",
+  "mail.invitation.edit": "Edit",
+  "mail.invitation.preview": "Preview",
+  "mail.invitation.confirmQueue": "Confirm and queue",
+  "mail.invitation.templateName": "Template name",
+  "mail.invitation.revokeConfirm": "Revoke this interview link? The candidate will no longer be able to use it.",
+  "mail.invitation.failedCreate": "Failed to create invitation",
+  "mail.invitation.failedDrafts": "Failed to generate email drafts",
+  "mail.invitation.saved": "Mail content preset saved",
+  "mail.invitation.failedSave": "Failed to save template",
+  "mail.invitation.queued": "Mail queued for delivery",
+  "mail.invitation.failedQueue": "Failed to queue mail",
+  "mail.invitation.revoked": "Invitation link revoked",
+  "mail.invitation.failedRevoke": "Failed to revoke invitation link",
+  "mail.invitation.editTemplate": "Edit template",
+  "mail.invitation.noTemplate": "No mail template is set for this campaign. Set one up first.",
+  "mail.customTemplates.title": "Custom templates",
+  "mail.customTemplates.emptyTitle": "No custom templates yet",
+  "mail.customTemplates.emptyDescription": "Save a reusable template from the mail wizard to reuse it across campaigns.",
+  "mail.customTemplates.emptySearch": "No custom templates match your search.",
+  "mail.customTemplates.search": "Search custom templates…",
+  "mail.customTemplates.colName": "Name",
+  "mail.customTemplates.colLanguage": "Language",
+  "mail.customTemplates.preview": "Preview",
+  "mail.customTemplates.noDesigns": "No designs available.",
+  "mail.customTemplates.saveSuccess": "Template saved",
+  "mail.customTemplates.saveError": "Failed to save template",
+  "mail.customTemplateActions.editContent": "Edit content",
+  "mail.customTemplateActions.changeDesign": "Change design",
+  "mail.customTemplateActions.changeLanguage": "Change language",
+  "mail.customTemplateActions.rename": "Rename",
+  "mail.customTemplateActions.duplicate": "Duplicate",
+  "mail.customTemplateDrawer.editContentTitle": "Edit template content",
+  "mail.customTemplateDrawer.changeDesignTitle": "Change template design",
+  "mail.customTemplateDrawer.changeLanguageTitle": "Change template language",
+  "mail.customTemplateDrawer.renameTitle": "Rename template",
+  "mail.customTemplateDrawer.save": "Save changes",
+  "mail.customTemplateDrawer.cancel": "Cancel",
+  "forgotPassword.subtitle": "Enter your registered email to receive a secure password reset link.",
+  "forgotPassword.brandHeadline": "Recover your TalentLens account.",
+  "forgotPassword.brandSubtext": "We will send a secure link to help you regain access to the interview platform quickly.",
+  "forgotPassword.backToLogin": "Back to log in",
+  "resetPassword.subtitle": "Set a new secure password for your account.",
+  "resetPassword.brandHeadline": "Secure your account.",
+  "resetPassword.brandSubtext": "Set a strong new password to continue using TalentLens.",
+  "common.confirm": "Confirm",
+  "common.confirmTitle": "Confirm action",
+  "common.confirmPrompt": "Are you sure you want to proceed?",
+  "common.deletePrompt": "Are you sure you want to delete this? This action cannot be undone.",
+  "common.leaveRoomPrompt": "Are you sure you want to leave the interview early? Incomplete progress may not be fully evaluated.",
+  "campaigns.removeCandidateHint": "This candidate will be removed from the interview campaign.",
+  "mail.invitation.revokeHint": "The invitation link will be revoked immediately."
 }

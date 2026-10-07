@@ -1,6 +1,7 @@
 'use client';
 
 import { showToast } from '@/components/toast-stack';
+import { confirmModal } from '@/components/confirm-dialog';
 import { Badge, type BadgeVariant } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -99,7 +100,14 @@ export default function InvitationsPage() {
   }
 
   async function handleRevoke(token: string) {
-    if (!window.confirm(t('mail.invitation.revokeConfirm'))) return;
+    const ok = await confirmModal({
+      title: t('mail.invitation.revokeConfirm'),
+      description: t('mail.invitation.revokeHint'),
+      confirmText: t('common.confirm'),
+      cancelText: t('common.cancel'),
+      variant: 'destructive',
+    });
+    if (!ok) return;
     try {
       await revokeInvite.mutateAsync(token);
       showToast(t('mail.invitation.revoked'), 'success');

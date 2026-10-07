@@ -6,6 +6,7 @@ import { useI18n } from '@/lib/i18n';
 import { useOrgStore } from '@/stores/org-store';
 import { RowActionsMenu } from '@/components/row-actions-menu';
 import { showToast } from '@/components/toast-stack';
+import { confirmModal } from '@/components/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { ArrowRight } from '@phosphor-icons/react';
 import { useDeleteCandidateCvMutation,
@@ -82,18 +83,34 @@ export function CandidateRowActions({ candidate, origin }: CandidateRowActionsPr
   }
 
   async function handleDeleteCv() {
-    if (!window.confirm(`Delete ${candidate.cv_filename ?? 'this CV'}?`)) return;
+    const ok = await confirmModal({
+      title: `${t('common.delete')} ${candidate.cv_filename ?? 'CV'}`,
+      description: t('common.deletePrompt'),
+      confirmText: t('common.delete'),
+      cancelText: t('common.cancel'),
+      variant: 'destructive',
+    });
+    if (!ok) return;
     try {
       await deleteCv.mutateAsync(candidate);
+      showToast(t('common.saved'), 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to delete CV', 'error');
     }
   }
 
   async function handleRemove() {
-    if (!window.confirm(t('campaigns.removeCandidateConfirm'))) return;
+    const ok = await confirmModal({
+      title: t('campaigns.removeCandidateConfirm'),
+      description: t('campaigns.removeCandidateHint'),
+      confirmText: t('common.delete'),
+      cancelText: t('common.cancel'),
+      variant: 'destructive',
+    });
+    if (!ok) return;
     try {
       await removeCandidate.mutateAsync(candidate);
+      showToast(t('common.saved'), 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to remove candidate', 'error');
     }

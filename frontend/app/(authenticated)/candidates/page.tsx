@@ -9,6 +9,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useI18n } from '@/lib/i18n';
 import { useOrgStore } from '@/stores/org-store';
 import { showToast } from '@/components/toast-stack';
+import { confirmModal } from '@/components/confirm-dialog';
 import { DataTable } from '@/components/data-table';
 import { Button } from '@/components/ui/button';
 import { Badge, type BadgeVariant } from '@/components/ui/badge';
@@ -98,9 +99,17 @@ function CandidatesPageInner() {
   );
 
   async function handleRemove(row: AggregatedCandidate) {
-    if (!window.confirm(t('campaigns.removeCandidateConfirm'))) return;
+    const ok = await confirmModal({
+      title: t('campaigns.removeCandidateConfirm'),
+      description: t('campaigns.removeCandidateHint'),
+      confirmText: t('common.delete'),
+      cancelText: t('common.cancel'),
+      variant: 'destructive',
+    });
+    if (!ok) return;
     try {
       await removeCandidate.mutateAsync(row);
+      showToast(t('common.saved'), 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to remove candidate', 'error');
     }
