@@ -181,7 +181,22 @@ def persist_tts_clip(
 
 
 def default_db_connect():
-    """Same env as rich-media / integrity workers."""
+    """Same env as rich-media / integrity workers.
+
+    In the ai-service process this borrows from the shared connection pool
+    (``close()`` returns it) instead of opening a new connection per TTS clip;
+    the slim worker images without ``infrastructure.db_pool`` connect directly.
+    """
+    try:
+        from infrastructure.db_pool import connect_pooled
+    except ImportError:
+        connect_pooled = None  # type: ignore[assignment]
+    if connect_pooled is not None:
+        try:
+            return connect_pooled()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Pooled DB connect unavailable (%s); connecting directly", exc)
+
     import psycopg2
 
     return psycopg2.connect(

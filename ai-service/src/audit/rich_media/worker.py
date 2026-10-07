@@ -98,6 +98,8 @@ MIN_PIP_DURATION_RATIO = float(os.environ.get("RICH_MEDIA_MIN_PIP_DURATION_RATIO
 RECONCILE_INTERVAL_SECONDS = float(os.environ.get("RICH_MEDIA_RECONCILE_INTERVAL_SECONDS", "30"))
 RECONCILE_BATCH_SIZE = int(os.environ.get("RICH_MEDIA_RECONCILE_BATCH_SIZE", "20"))
 JOBS_PER_PASS = int(os.environ.get("RICH_MEDIA_JOBS_PER_PASS", "1"))
+JOB_LOOP_TICK_SECONDS = 1.0
+JOB_THREAD_JOIN_SECONDS = float(os.environ.get("RICH_MEDIA_JOB_JOIN_SECONDS", "20"))
 
 
 @dataclass(frozen=True)
@@ -513,10 +515,20 @@ def process_session(
 
 
 class RichMediaWorker:
+    """Kafka intake + a separate job runner thread.
+
+    The consumer thread only polls and durably enqueues (``rich_media_jobs``),
+    committing each record right after. Heavy ``process_session`` work (PiP
+    stitch + offline STT, often many minutes) runs on the job thread against
+    lease-based DB claims, so polling never stalls behind a job and the group
+    member is never evicted for exceeding ``max_poll_interval_ms``.
+    """
+
     def __init__(self) -> None:
         self._stop = threading.Event()
         self._consumer: KafkaConsumerClient | None = None
         self._last_reconcile_at = 0.0
+        self._job_thread: threading.Thread | None = None
         self._brokers = os.environ.get("KAFKA_BROKERS", "kafka:9092")
         self._bucket = os.environ.get("MINIO_BUCKET", "interview-platform")
         self._minio = Minio(
@@ -540,10 +552,35 @@ class RichMediaWorker:
         logger.info("Rich media worker starting (topics=%s group=%s)", TOPICS, GROUP_ID)
         health = WorkerHealthServer(int(os.environ.get("WORKER_HEALTH_PORT", "8092")))
         health.start()
+        self._start_job_thread()
         try:
             self._run_forever()
         finally:
+            self._stop.set()
+            if self._job_thread is not None:
+                # A running job keeps its DB lease; if we exit first the lease
+                # simply expires and another replica / restart reclaims it.
+                self._job_thread.join(timeout=JOB_THREAD_JOIN_SECONDS)
             health.stop()
+
+    def _start_job_thread(self) -> None:
+        if self._job_thread is not None and self._job_thread.is_alive():
+            return
+        self._job_thread = threading.Thread(
+            target=self._job_loop,
+            name="rich-media-jobs",
+            daemon=True,
+        )
+        self._job_thread.start()
+
+    def _job_loop(self) -> None:
+        """Reconcile + drain due jobs, independent of the Kafka poll loop."""
+        while not self._stop.is_set():
+            try:
+                self._reconcile_if_due()
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Rich media job loop error: %s", exc, exc_info=True)
+            self._stop.wait(JOB_LOOP_TICK_SECONDS)
 
     def _run_forever(self) -> None:
         while not self._stop.is_set():
@@ -568,7 +605,6 @@ class RichMediaWorker:
         )
         try:
             while not self._stop.is_set():
-                self._reconcile_if_due()
                 polled = self._consumer.poll(timeout_ms=1000, max_records=1)
                 if not polled:
                     continue
