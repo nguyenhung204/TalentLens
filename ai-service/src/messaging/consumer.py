@@ -11,17 +11,28 @@ Event flow:
     - job_description.created → analyze text → publish job_description.analyzed
     - cv.processed → validate payload → trigger CV analysis → publish cv.analysis.completed
     - cv.jd_match.requested → match CV to JD → publish cv.jd_match.completed
+
+Delivery guarantees:
+    - max_poll_records=1 and an explicit per-message offset commit, so a commit
+      after one success can never also commit later (unprocessed) records.
+    - A handler failure seeks the partition back to the failed offset and
+      retries with exponential backoff; after KAFKA_MAX_HANDLER_ATTEMPTS the
+      record goes to ``<topic>.dlq`` (or is logged in full if that publish
+      fails) and only then is its offset committed.
 """
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import threading
 import time
 from typing import Any, Optional
 
 from kafka import KafkaConsumer as KafkaConsumerClient
 from kafka.errors import KafkaError
+from kafka.structs import OffsetAndMetadata, TopicPartition
 
 from infrastructure.idempotent_store import IdempotentStore
 from messaging.handlers import (
@@ -40,6 +51,23 @@ TOPICS = ["cv.uploaded", "job_description.created", "job_description.updated", "
 
 # Consumer group ID
 CONSUMER_GROUP_ID = "ai-service-consumer"
+
+DLQ_SUFFIX = ".dlq"
+MAX_HANDLER_ATTEMPTS = max(1, int(os.environ.get("KAFKA_MAX_HANDLER_ATTEMPTS", "5")))
+RETRY_BACKOFF_BASE_SECONDS = float(os.environ.get("KAFKA_RETRY_BACKOFF_SECONDS", "2"))
+RETRY_BACKOFF_MAX_SECONDS = float(os.environ.get("KAFKA_RETRY_BACKOFF_MAX_SECONDS", "60"))
+# CV analysis / JD match handlers make several LLM calls (minutes under Groq
+# rate limits). Must exceed worst-case handler time + retry backoff or the
+# broker evicts the consumer mid-job and the record is redelivered elsewhere.
+MAX_POLL_INTERVAL_MS = int(os.environ.get("KAFKA_MAX_POLL_INTERVAL_MS", str(15 * 60 * 1000)))
+MAX_POLL_RECORDS = max(1, int(os.environ.get("KAFKA_MAX_POLL_RECORDS", "1")))
+
+
+def _offset_and_metadata(offset: int) -> OffsetAndMetadata:
+    # kafka-python >= 2.1 added leader_epoch; 2.0.x takes (offset, metadata).
+    if len(getattr(OffsetAndMetadata, "_fields", ())) >= 3:
+        return OffsetAndMetadata(offset, None, -1)
+    return OffsetAndMetadata(offset, None)  # type: ignore[call-arg]
 
 
 class AIKafkaConsumer:
@@ -86,6 +114,11 @@ class AIKafkaConsumer:
         self._consumer: Optional[KafkaConsumerClient] = None
         self._thread: Optional[threading.Thread] = None
         self._running = False
+        self._stop_event = threading.Event()
+        # (topic, partition, offset) -> failed attempts; only the record at the
+        # head of a rewound partition can be here, so this stays tiny.
+        self._attempts: dict[tuple[str, int, int], int] = {}
+        self._retry_backoff = 0.0
 
     def start(self) -> None:
         """Start the Kafka consumer in a background thread."""
@@ -94,6 +127,7 @@ class AIKafkaConsumer:
 
         self._idempotent_store.start()
         self._running = True
+        self._stop_event.clear()
         self._thread = threading.Thread(
             target=self._consume_loop,
             daemon=True,
@@ -107,6 +141,7 @@ class AIKafkaConsumer:
     def stop(self) -> None:
         """Stop the Kafka consumer and background thread."""
         self._running = False
+        self._stop_event.set()
         if self._consumer:
             self._consumer.close()
             self._consumer = None
@@ -132,6 +167,8 @@ class AIKafkaConsumer:
             enable_auto_commit=False,
             value_deserializer=JsonValueDeserializer(),
             consumer_timeout_ms=1000,
+            max_poll_records=MAX_POLL_RECORDS,
+            max_poll_interval_ms=MAX_POLL_INTERVAL_MS,
         )
 
     def _consume_loop(self) -> None:
@@ -148,7 +185,12 @@ class AIKafkaConsumer:
                         for message in messages:
                             if not self._running:
                                 break
-                            self._process_message(message)
+                            if not self._process_message(message):
+                                # Partition rewound to the failed record; the
+                                # rest of this batch is re-fetched after it.
+                                # Interruptible so shutdown is not held up.
+                                self._stop_event.wait(self._retry_backoff)
+                                break
 
             except KafkaError as e:
                 logger.error(f"Kafka consumer error: {e}")
@@ -167,8 +209,17 @@ class AIKafkaConsumer:
                         pass
                     self._consumer = None
 
-    def _commit_offset(self, reason: str) -> None:
-        """Advance the consumer offset. Safe to call on skip paths.
+    @staticmethod
+    def _record_position(message: Any) -> tuple[str, int, int] | None:
+        topic = getattr(message, "topic", None)
+        partition = getattr(message, "partition", None)
+        offset = getattr(message, "offset", None)
+        if not isinstance(topic, str) or not isinstance(partition, int) or not isinstance(offset, int):
+            return None
+        return topic, partition, offset
+
+    def _commit_offset(self, reason: str, message: Any = None) -> None:
+        """Commit exactly past ``message`` (never the whole polled batch).
 
         Skip paths (missing event_id / already-processed) must still commit,
         otherwise a mark_processed-without-commit race leaves the partition
@@ -176,12 +227,101 @@ class AIKafkaConsumer:
         """
         if self._consumer is None:
             return
+        position = self._record_position(message) if message is not None else None
         try:
-            self._consumer.commit()
+            if position is None:
+                self._consumer.commit()
+            else:
+                topic, partition, offset = position
+                self._consumer.commit(
+                    {TopicPartition(topic, partition): _offset_and_metadata(offset + 1)}
+                )
         except Exception as commit_err:
             logger.warning("Kafka commit failed (%s): %s", reason, commit_err)
 
-    def _process_message(self, message: Any) -> None:
+    def _retry_backoff_seconds(self, attempt: int) -> float:
+        return min(
+            RETRY_BACKOFF_MAX_SECONDS,
+            RETRY_BACKOFF_BASE_SECONDS * (2 ** max(0, attempt - 1)),
+        )
+
+    def _handle_failure(self, message: Any, event_id: str, error: Exception) -> bool:
+        """Rewind for retry, or dead-letter after MAX_HANDLER_ATTEMPTS.
+
+        Returns True when the record is settled (dead-lettered + committed),
+        False when the partition was rewound for another attempt.
+        """
+        position = self._record_position(message)
+        key = position or (str(getattr(message, "topic", "")), -1, -1)
+        attempt = self._attempts.get(key, 0) + 1
+        self._attempts[key] = attempt
+
+        if attempt >= MAX_HANDLER_ATTEMPTS:
+            self._attempts.pop(key, None)
+            self._dead_letter(message, event_id, error, attempt)
+            self._commit_offset(f"dead-lettered:{event_id}", message)
+            return True
+
+        delay = self._retry_backoff_seconds(attempt)
+        logger.warning(
+            "Retrying event %s from %s in %.1fs (attempt %d/%d)",
+            event_id,
+            getattr(message, "topic", "?"),
+            delay,
+            attempt,
+            MAX_HANDLER_ATTEMPTS,
+        )
+        if self._consumer is not None and position is not None:
+            topic, partition, offset = position
+            try:
+                self._consumer.seek(TopicPartition(topic, partition), offset)
+            except Exception as seek_err:  # noqa: BLE001
+                logger.warning("Kafka seek failed for %s: %s", event_id, seek_err)
+        # The poll loop waits this out (interruptibly) before polling again.
+        self._retry_backoff = delay
+        return False
+
+    def _dead_letter(
+        self, message: Any, event_id: str, error: Exception, attempts: int
+    ) -> None:
+        topic = str(getattr(message, "topic", "") or "unknown")
+        dlq_topic = f"{topic}{DLQ_SUFFIX}"
+        position = self._record_position(message)
+        dlq_payload = {
+            "original_topic": topic,
+            "original_partition": position[1] if position else None,
+            "original_offset": position[2] if position else None,
+            "original_event_id": event_id,
+            "attempts": attempts,
+            "error": f"{type(error).__name__}: {error}",
+            "payload": getattr(message, "value", None),
+        }
+        if self._kafka_producer is not None:
+            try:
+                self._kafka_producer.publish(
+                    topic=dlq_topic,
+                    payload=dlq_payload,
+                    key=event_id,
+                )
+                logger.error(
+                    "Event %s from %s dead-lettered to %s after %d attempts: %s",
+                    event_id,
+                    topic,
+                    dlq_topic,
+                    attempts,
+                    error,
+                )
+                return
+            except Exception as publish_err:  # noqa: BLE001
+                logger.error("DLQ publish to %s failed: %s", dlq_topic, publish_err)
+        # Last resort: the full record in the log so it can be replayed by hand.
+        logger.error(
+            "DEAD-LETTER (not published) event %s: %s",
+            event_id,
+            json.dumps(dlq_payload, default=str, ensure_ascii=False),
+        )
+
+    def _process_message(self, message: Any) -> bool:
         """Process a single Kafka message with idempotent handling.
 
         Extracts the event_id from message headers, checks the idempotent store,
@@ -189,20 +329,24 @@ class AIKafkaConsumer:
 
         Args:
             message: The Kafka consumer record.
+
+        Returns:
+            True when the record is settled (handled, skipped or dead-lettered
+            and committed); False when the partition was rewound for a retry.
         """
         # Extract event_id from headers
         event_id = self._extract_event_id(message)
         if event_id is None:
             logger.warning(f"Message on {message.topic} missing event_id header, skipping")
             # Poison / malformed — advance past it so the partition does not stall.
-            self._commit_offset("missing-event-id")
-            return
+            self._commit_offset("missing-event-id", message)
+            return True
 
         # Idempotent check: skip if already processed
         if self._idempotent_store.contains(event_id):
             logger.debug(f"Skipping duplicate event: {event_id}")
-            self._commit_offset(f"duplicate:{event_id}")
-            return
+            self._commit_offset(f"duplicate:{event_id}", message)
+            return True
 
         # Extract trace context from Kafka headers for distributed tracing
         headers = message.headers or []
@@ -231,16 +375,21 @@ class AIKafkaConsumer:
                 self._route_message(topic, payload, event_id)
 
             # Mark as processed after successful handling
-            self._idempotent_store.mark_processed(event_id)
+            self._idempotent_store.mark_processed(event_id, topic)
+            position = self._record_position(message)
+            if position is not None:
+                self._attempts.pop(position, None)
             # Commit offset only after success so infra failures can redeliver.
-            self._commit_offset(f"processed:{event_id}")
+            self._commit_offset(f"processed:{event_id}", message)
+            return True
 
         except Exception as e:
             logger.error(
                 f"Error processing event {event_id} from {topic}: {e}",
                 exc_info=True,
             )
-            # Don't mark as processed and don't commit — will be retried on redelivery
+            # Don't mark as processed; rewind and retry (DLQ after N attempts).
+            return self._handle_failure(message, event_id, e)
 
     def _route_message(self, topic: str, payload: dict[str, Any], event_id: str) -> None:
         """Dispatch a validated message to the topic handler."""
