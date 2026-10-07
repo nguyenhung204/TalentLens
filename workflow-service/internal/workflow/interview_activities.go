@@ -1,16 +1,19 @@
 package workflow
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"hash/fnv"
 	"log"
-	"math"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	pb "github.com/ai-interview/generated"
 	"github.com/ai-interview/workflow-service/internal/kafka"
@@ -19,27 +22,51 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/temporal"
 	"google.golang.org/grpc"
+	grpccodes "google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 const (
 	// defaultAIServiceURL is the default address for the AI Service gRPC endpoint.
 	defaultAIServiceURL = "ai-service:50051"
 
-	// grpcDeadline is the per-call deadline for gRPC calls to the AI Service.
-	// EvaluateAnswer / summary can wait on slower LLM providers; keep above
-	// typical Flash latency but under Temporal StartToClose for those activities.
-	grpcDeadline = 90 * time.Second
+	// liveCallDeadline is the per-call deadline for latency-critical live-turn
+	// calls (RouteNextTurn, GenerateQuestion). It sits under the 20s
+	// StartToClose of those activities so a hung AI Service surfaces as a
+	// classified error and Temporal retries (ScheduleToClose 60s) instead of
+	// the candidate waiting minutes.
+	liveCallDeadline = 15 * time.Second
 
-	// maxRetryAttempts is the maximum number of retry attempts for transient gRPC errors.
-	maxRetryAttempts = 3
+	// evalCallDeadline is the per-call deadline for post-session evaluation /
+	// summary calls, which may wait on slower LLM providers. It stays under the
+	// 120s StartToClose of evalCtx.
+	evalCallDeadline = 110 * time.Second
 
-	// initialRetryInterval is the base interval for exponential backoff.
-	initialRetryInterval = 1 * time.Second
+	// callDeadlineHeadroom is reserved before the activity deadline so the call
+	// returns (and is classified) before Temporal times the attempt out.
+	callDeadlineHeadroom = 1 * time.Second
 
-	// backoffCoefficient is the multiplier for exponential backoff.
-	backoffCoefficient = 2.0
+	// minCallDeadline keeps a call meaningful when the activity is nearly out of time.
+	minCallDeadline = 1 * time.Second
+
+	// heartbeatInterval is how often a long AI call heartbeats while in flight.
+	// Must be well under the activity HeartbeatTimeout (30s on evalCtx).
+	heartbeatInterval = 10 * time.Second
+
+	// hrFallbackAttempt is the Temporal attempt from which GenerateQuestion
+	// serves an HR-prescribed question locally instead of failing: the first
+	// transient failure is retried once so the AI rubric is usually kept.
+	hrFallbackAttempt = 2
+
+	// defaultMetadataHistoryEntries / metadataHistoryByteBudget bound the
+	// x-conversation-history header. gRPC servers reject header lists above
+	// ~8-16KB (ResourceExhausted), and the escaped history otherwise grows
+	// without bound over a long interview.
+	defaultMetadataHistoryEntries = 12
+	metadataHistoryByteBudget     = 6 * 1024
 )
 
 // InterviewActivities holds the dependencies for Temporal activity implementations
@@ -160,13 +187,13 @@ func (a *InterviewActivities) GenerateQuestion(ctx context.Context, input Genera
 	// Attach bilingual interview flow metadata to gRPC context
 	md := buildBilingualMetadata(input.LanguagePreference, input.InterviewPhase, input.HasCV, input.ConversationHistory)
 
-	resp, err := retryGRPCCall(ctx, span, "GenerateQuestion", func(callCtx context.Context) (*pb.QuestionResponse, error) {
+	resp, err := callAIService(ctx, span, "GenerateQuestion", liveCallDeadline, func(callCtx context.Context) (*pb.QuestionResponse, error) {
 		callCtx = metadata.NewOutgoingContext(callCtx, md)
 		return a.aiClient.GenerateQuestion(callCtx, req)
 	})
 	if err != nil {
 		// HR bank must not depend on AI availability — return prescribed text.
-		if hrPrescribed && hydrated != nil && hydrated.QuestionText != "" {
+		if hrPrescribed && hydrated != nil && hydrated.QuestionText != "" && useHRFallback(ctx, err) {
 			span.RecordError(err)
 			span.SetStatus(codes.Ok, "hr-question-bank-local-fallback")
 			rec := &QuestionRecord{
@@ -181,8 +208,8 @@ func (a *InterviewActivities) GenerateQuestion(ctx context.Context, input Genera
 			return rec, nil
 		}
 		span.RecordError(err)
-		span.SetStatus(codes.Error, "GenerateQuestion failed after retries")
-		return nil, fmt.Errorf("GenerateQuestion failed: %w", err)
+		span.SetStatus(codes.Error, "GenerateQuestion failed")
+		return nil, err
 	}
 
 	questionID := resp.GetQuestionId()
@@ -283,7 +310,7 @@ func (a *InterviewActivities) RouteNextTurn(ctx context.Context, input RouteNext
 	}
 
 	historyInput := input.ConversationHistory
-	historyInput, jdText, cvSummary = PrepareRouteContext(input.SessionID, historyInput, jdText, cvSummary)
+	historyInput, jdText, cvSummary = prepareRouteContextCached(input.SessionID, historyInput, jdText, cvSummary)
 
 	history := make([]*pb.ConversationTurn, 0, len(historyInput))
 	for _, entry := range historyInput {
@@ -368,19 +395,24 @@ func (a *InterviewActivities) RouteNextTurn(ctx context.Context, input RouteNext
 		}
 	}
 
-	resp, err := retryGRPCCall(ctx, span, "RouteNextTurn", func(callCtx context.Context) (*pb.RouteNextTurnResponse, error) {
+	resp, err := callAIService(ctx, span, "RouteNextTurn", liveCallDeadline, func(callCtx context.Context) (*pb.RouteNextTurnResponse, error) {
 		return a.aiClient.RouteNextTurn(callCtx, req)
 	})
 	if err != nil {
 		span.RecordError(err)
-		span.SetStatus(codes.Error, "RouteNextTurn failed after retries")
-		return nil, fmt.Errorf("RouteNextTurn failed after retries: %w", err)
+		span.SetStatus(codes.Error, "RouteNextTurn failed")
+		return nil, err
 	}
 
 	action := strings.ToLower(strings.TrimSpace(resp.GetAction()))
 	spoken := strings.TrimSpace(resp.GetSpokenText())
 	if !isLiveRouteAction(action) {
-		return nil, fmt.Errorf("RouteNextTurn returned invalid action %q", resp.GetAction())
+		// Protocol violation (unknown FSM action): retrying the same request
+		// cannot fix a contract mismatch, so fail fast instead of burning the
+		// live turn's retry budget.
+		return nil, temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("RouteNextTurn returned invalid action %q", resp.GetAction()),
+			"InvalidRouteAction", nil)
 	}
 	if spoken == "" {
 		if action == "confirm" {
@@ -434,6 +466,28 @@ func (a *InterviewActivities) RouteNextTurn(ctx context.Context, input RouteNext
 		Relevance:            resp.GetRelevance(),
 		MissingConcepts:      append([]string(nil), resp.GetMissingConcepts()...),
 	}, nil
+}
+
+// routeContextCache memoises the keyword-ized JD / CV strings PrepareRouteContext
+// derives for RouteNextTurn, keyed by session and a hash of the raw inputs, so
+// the regex extraction runs once per session instead of on every turn.
+var routeContextCache = newTTLCache[[2]string](
+	envInt("HYDRATE_CACHE_SIZE", 2048),
+	envDuration("HYDRATE_CACHE_TTL", 10*time.Minute),
+)
+
+func prepareRouteContextCached(sessionID string, history []ConversationEntry, jdText, cvSummary string) ([]ConversationEntry, string, string) {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(jdText))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(cvSummary))
+	key := fmt.Sprintf("%s|%x|%d|%d", sessionID, h.Sum64(), len(jdText), len(cvSummary))
+	if cached, ok := routeContextCache.get(key); ok {
+		return history, cached[0], cached[1]
+	}
+	outHistory, jdOut, cvOut := PrepareRouteContext(sessionID, history, jdText, cvSummary)
+	routeContextCache.put(key, [2]string{jdOut, cvOut})
+	return outHistory, jdOut, cvOut
 }
 
 func isLiveRouteAction(action string) bool {
@@ -491,14 +545,14 @@ func (a *InterviewActivities) EvaluateAnswer(ctx context.Context, input Evaluate
 	// Attach language preference metadata to gRPC context
 	md := buildBilingualMetadata(input.LanguagePreference, "", false, nil)
 
-	resp, err := retryGRPCCall(ctx, span, "EvaluateAnswer", func(callCtx context.Context) (*pb.EvaluationResponse, error) {
+	resp, err := callAIService(ctx, span, "EvaluateAnswer", evalCallDeadline, func(callCtx context.Context) (*pb.EvaluationResponse, error) {
 		callCtx = metadata.NewOutgoingContext(callCtx, md)
 		return a.aiClient.EvaluateAnswer(callCtx, req)
 	})
 	if err != nil {
 		span.RecordError(err)
-		span.SetStatus(codes.Error, "EvaluateAnswer failed after retries")
-		return nil, fmt.Errorf("EvaluateAnswer failed: %w", err)
+		span.SetStatus(codes.Error, "EvaluateAnswer failed")
+		return nil, err
 	}
 
 	span.SetAttributes(
@@ -566,14 +620,14 @@ func (a *InterviewActivities) GenerateSessionSummary(ctx context.Context, input 
 	// Attach language preference metadata to gRPC context
 	md := buildBilingualMetadata(input.LanguagePreference, "", false, nil)
 
-	resp, err := retryGRPCCall(ctx, span, "GenerateSessionSummary", func(callCtx context.Context) (*pb.SessionSummaryResponse, error) {
+	resp, err := callAIService(ctx, span, "GenerateSessionSummary", evalCallDeadline, func(callCtx context.Context) (*pb.SessionSummaryResponse, error) {
 		callCtx = metadata.NewOutgoingContext(callCtx, md)
 		return a.aiClient.GenerateSessionSummary(callCtx, req)
 	})
 	if err != nil {
 		span.RecordError(err)
-		span.SetStatus(codes.Error, "GenerateSessionSummary failed after retries")
-		return nil, fmt.Errorf("GenerateSessionSummary failed: %w", err)
+		span.SetStatus(codes.Error, "GenerateSessionSummary failed")
+		return nil, err
 	}
 
 	span.SetAttributes(
@@ -707,16 +761,89 @@ func buildBilingualMetadata(languagePreference, interviewPhase string, hasCV boo
 	}
 
 	if len(conversationHistory) > 0 {
-		historyJSON, err := json.Marshal(conversationHistory)
-		if err == nil {
-			// gRPC metadata values must be printable ASCII (0x20-0x7E).
-			// json.Marshal emits raw UTF-8 for non-ASCII (ellipsis, smart quotes,
-			// Vietnamese, etc.) which crashes GenerateQuestion mid-interview.
-			md.Set("x-conversation-history", escapeJSONToPrintableASCII(string(historyJSON)))
+		if encoded := encodeHistoryMetadata(conversationHistory, metadataHistoryMaxEntries(), metadataHistoryByteBudget); encoded != "" {
+			md.Set("x-conversation-history", encoded)
 		}
 	}
 
 	return md
+}
+
+// metadataHistoryEntry is the wire shape of one x-conversation-history item.
+// The AI Service reads only role and text, so source/confidence are dropped
+// to save header bytes.
+type metadataHistoryEntry struct {
+	Role string `json:"role"`
+	Text string `json:"text"`
+}
+
+func metadataHistoryMaxEntries() int {
+	return envInt("METADATA_HISTORY_MAX_ENTRIES", defaultMetadataHistoryEntries)
+}
+
+// encodeHistoryMetadata renders the most recent history entries as a JSON
+// array that is legal gRPC metadata and at most budget bytes.
+//
+// gRPC metadata values must be printable ASCII (0x20-0x7E), so non-ASCII text
+// is \u-escaped (6 bytes per Vietnamese letter instead of 2-3) — that, plus
+// HTML escaping of <>& and per-entry source/confidence fields, is what
+// inflated the header. Entries are kept newest-first until the budget is hit;
+// a single oversized newest entry keeps the tail of its text.
+func encodeHistoryMetadata(history []ConversationEntry, maxEntries, budget int) string {
+	if maxEntries > 0 && len(history) > maxEntries {
+		history = history[len(history)-maxEntries:]
+	}
+	// Encode each entry once; "[" + "]" + commas are accounted separately.
+	encoded := make([]string, len(history))
+	for i, entry := range history {
+		encoded[i] = encodeMetadataEntry(entry)
+	}
+	total := 2 // brackets
+	start := len(encoded)
+	for i := len(encoded) - 1; i >= 0; i-- {
+		cost := len(encoded[i])
+		if start < len(encoded) {
+			cost++ // comma
+		}
+		if total+cost > budget {
+			break
+		}
+		total += cost
+		start = i
+	}
+	if start == len(encoded) {
+		if len(history) == 0 {
+			return ""
+		}
+		// Newest entry alone exceeds the budget: keep the end of its text.
+		last := history[len(history)-1]
+		text := last.Text
+		for len(text) > 0 {
+			cut := len(text) / 2
+			for cut < len(text) && !utf8.RuneStart(text[cut]) {
+				cut++
+			}
+			text = text[cut:]
+			candidate := encodeMetadataEntry(ConversationEntry{Role: last.Role, Text: "…" + text})
+			if len(candidate)+2 <= budget {
+				return "[" + candidate + "]"
+			}
+		}
+		return ""
+	}
+	return "[" + strings.Join(encoded[start:], ",") + "]"
+}
+
+// encodeMetadataEntry marshals one entry without HTML escaping and then
+// escapes non-ASCII so the result is valid JSON and legal gRPC metadata.
+func encodeMetadataEntry(entry ConversationEntry) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(metadataHistoryEntry{Role: entry.Role, Text: entry.Text}); err != nil {
+		return `{"role":"","text":""}`
+	}
+	return escapeJSONToPrintableASCII(strings.TrimRight(buf.String(), "\n"))
 }
 
 // escapeJSONToPrintableASCII rewrites non-ASCII runes as JSON \uXXXX escapes so
@@ -749,91 +876,116 @@ func getQuestionTextByID(questions []QuestionRecord, questionID string) string {
 	return ""
 }
 
-// retryGRPCCall executes a gRPC call with retry logic and exponential backoff.
-// It retries up to maxRetryAttempts (3) times for transient errors with a
-// 30-second deadline per attempt. Each successive retry delay is at least double
-// the previous (exponential backoff with coefficient 2.0).
-func retryGRPCCall[T any](ctx context.Context, parentSpan trace.Span, methodName string, call func(ctx context.Context) (T, error)) (T, error) {
-	var lastErr error
+// callAIService performs exactly ONE gRPC attempt against the AI Service.
+//
+// Retries live in a single layer: the Temporal activity RetryPolicy. Retrying
+// here as well multiplied attempts (3 in-activity x 3 Temporal) and, with a
+// per-call deadline above StartToClose, made a hung AI Service take minutes to
+// fail over. The per-call deadline is min(budget, activity deadline - headroom).
+//
+// Errors are classified for Temporal: permanent gRPC failures become
+// non-retryable application errors; everything else is returned as-is so the
+// activity RetryPolicy retries it. While the call is in flight the activity
+// heartbeats when a HeartbeatTimeout is configured (long evaluation calls).
+func callAIService[T any](ctx context.Context, parentSpan trace.Span, methodName string, budget time.Duration, call func(ctx context.Context) (T, error)) (T, error) {
 	var zero T
 
-	for attempt := 0; attempt < maxRetryAttempts; attempt++ {
-		// Wait before retry (no wait on first attempt)
-		if attempt > 0 {
-			delay := computeBackoffDelay(attempt)
-			parentSpan.AddEvent("retry_attempt", trace.WithAttributes(
-				attribute.Int("attempt", attempt+1),
-				attribute.String("delay", delay.String()),
-			))
-			log.Printf("gRPC %s: retry attempt %d/%d after %v delay", methodName, attempt+1, maxRetryAttempts, delay)
+	callBudget := budget
+	if deadline, ok := ctx.Deadline(); ok {
+		if remaining := time.Until(deadline) - callDeadlineHeadroom; remaining < callBudget {
+			callBudget = remaining
+		}
+	}
+	if callBudget < minCallDeadline {
+		callBudget = minCallDeadline
+	}
+	callCtx, cancel := context.WithTimeout(ctx, callBudget)
+	defer cancel()
 
+	// Inject trace context into outgoing gRPC metadata
+	callCtx = tracing.InjectTraceContextToGRPC(callCtx)
+
+	stopHeartbeat := startActivityHeartbeat(ctx, methodName)
+	result, err := call(callCtx)
+	stopHeartbeat()
+	if err == nil {
+		return result, nil
+	}
+
+	if isPermanentGRPCError(err) {
+		parentSpan.AddEvent("non_transient_error", trace.WithAttributes(
+			attribute.String("error", err.Error()),
+		))
+		return zero, temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("%s failed with non-transient error: %v", methodName, err),
+			"AIServicePermanentError", err)
+	}
+	parentSpan.AddEvent("transient_error", trace.WithAttributes(
+		attribute.String("error", err.Error()),
+	))
+	return zero, fmt.Errorf("%s failed: %w", methodName, err)
+}
+
+// startActivityHeartbeat heartbeats every heartbeatInterval until the returned
+// stop func is called. It is a no-op outside an activity or when the activity
+// has no HeartbeatTimeout (live-turn activities).
+func startActivityHeartbeat(ctx context.Context, methodName string) func() {
+	if !activity.IsActivity(ctx) || activity.GetInfo(ctx).HeartbeatTimeout <= 0 {
+		return func() {}
+	}
+	done := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(heartbeatInterval)
+		defer ticker.Stop()
+		for {
 			select {
+			case <-done:
+				return
 			case <-ctx.Done():
-				return zero, fmt.Errorf("context cancelled during retry backoff: %w", ctx.Err())
-			case <-time.After(delay):
+				return
+			case <-ticker.C:
+				activity.RecordHeartbeat(ctx, methodName)
 			}
 		}
-
-		// Create a deadline context for this individual call (30 seconds)
-		callCtx, cancel := context.WithTimeout(ctx, grpcDeadline)
-
-		// Inject trace context into outgoing gRPC metadata
-		callCtx = tracing.InjectTraceContextToGRPC(callCtx)
-
-		result, err := call(callCtx)
-		cancel()
-
-		if err == nil {
-			if attempt > 0 {
-				parentSpan.AddEvent("retry_succeeded", trace.WithAttributes(
-					attribute.Int("total_attempts", attempt+1),
-				))
-			}
-			return result, nil
-		}
-
-		lastErr = err
-
-		// Only retry on transient errors
-		if !isRetryableError(err) {
-			parentSpan.AddEvent("non_transient_error", trace.WithAttributes(
-				attribute.String("error", err.Error()),
-			))
-			return zero, fmt.Errorf("%s failed with non-transient error: %w", methodName, err)
-		}
-
-		log.Printf("gRPC %s: transient error on attempt %d/%d: %v", methodName, attempt+1, maxRetryAttempts, err)
-	}
-
-	return zero, fmt.Errorf("%s failed after %d attempts: %w", methodName, maxRetryAttempts, lastErr)
+	}()
+	return func() { close(done) }
 }
 
-// computeBackoffDelay calculates the delay for a given retry attempt using
-// exponential backoff: initialInterval * backoffCoefficient^(attempt-1).
-// The maximum delay is capped at 30 seconds.
-func computeBackoffDelay(attempt int) time.Duration {
-	multiplier := math.Pow(backoffCoefficient, float64(attempt-1))
-	delay := time.Duration(float64(initialRetryInterval) * multiplier)
-	maxDelay := 30 * time.Second
-	if delay > maxDelay {
-		delay = maxDelay
-	}
-	return delay
-}
-
-// isRetryableError determines if a gRPC error is transient and worth retrying.
-// Transient errors include: Unavailable, DeadlineExceeded, ResourceExhausted, Aborted.
-// This supplements the isTransientError in retry.go with additional context handling.
-func isRetryableError(err error) bool {
+// isPermanentGRPCError reports gRPC failures that retrying the same request
+// cannot fix. Internal/Unknown stay retryable: the AI Service maps LLM provider
+// hiccups to those codes.
+func isPermanentGRPCError(err error) bool {
 	if err == nil {
 		return false
 	}
-	// Context deadline exceeded is transient (may not parse as gRPC status)
-	if err == context.DeadlineExceeded {
+	st, ok := status.FromError(err)
+	if !ok {
+		return false
+	}
+	switch st.Code() {
+	case grpccodes.InvalidArgument, grpccodes.FailedPrecondition, grpccodes.Unimplemented,
+		grpccodes.PermissionDenied, grpccodes.Unauthenticated, grpccodes.OutOfRange:
+		return true
+	case grpccodes.ResourceExhausted:
+		return isMessageSizeLimitError(st.Message())
+	default:
+		return false
+	}
+}
+
+// useHRFallback decides whether GenerateQuestion should serve the prescribed
+// HR question locally after an AI failure. A permanent error, a direct
+// (non-Temporal) call, or a retried attempt falls back; the first transient
+// failure is left to Temporal so the AI-extracted rubric is usually kept.
+func useHRFallback(ctx context.Context, err error) bool {
+	var appErr *temporal.ApplicationError
+	if errors.As(err, &appErr) && appErr.NonRetryable() {
 		return true
 	}
-	// Delegate to the shared transient error check
-	return isTransientError(err)
+	if !activity.IsActivity(ctx) {
+		return true
+	}
+	return activity.GetInfo(ctx).Attempt >= hrFallbackAttempt
 }
 
 // parseCVDataJSON maps stored CV structured JSON into the AI Service CVData proto.
@@ -943,14 +1095,14 @@ func (a *InterviewActivities) EvaluateSession(ctx context.Context, input Evaluat
 		LanguagePreference: input.LanguagePreference,
 	}
 	md := buildBilingualMetadata(input.LanguagePreference, "", false, nil)
-	resp, err := retryGRPCCall(ctx, span, "EvaluateSession", func(callCtx context.Context) (*pb.SessionEvaluationResponse, error) {
+	resp, err := callAIService(ctx, span, "EvaluateSession", evalCallDeadline, func(callCtx context.Context) (*pb.SessionEvaluationResponse, error) {
 		callCtx = metadata.NewOutgoingContext(callCtx, md)
 		return a.aiClient.EvaluateSession(callCtx, req)
 	})
 	if err != nil {
 		span.RecordError(err)
-		span.SetStatus(codes.Error, "EvaluateSession failed after retries")
-		return nil, fmt.Errorf("EvaluateSession failed: %w", err)
+		span.SetStatus(codes.Error, "EvaluateSession failed")
+		return nil, err
 	}
 
 	coverage := make([]CoverageItem, 0, len(resp.GetCoverage()))

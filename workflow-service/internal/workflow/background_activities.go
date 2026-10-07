@@ -2,14 +2,13 @@ package workflow
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
-	"os"
 	"time"
 
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
@@ -149,8 +148,19 @@ func (a *BackgroundActivities) WriteAuditLog(ctx context.Context, payload AuditL
 	}
 
 	detailsJSON, _ := json.Marshal(payload.Details)
-	if err := persistAuditLog(ctx, payload, string(detailsJSON), timestamp); err != nil {
-		log.Printf("[WriteAuditLog] DB persist failed (falling back to log): %v", err)
+	if !dbConfigured() {
+		// Local/dev runs without Postgres keep the previous log-only behaviour.
+		log.Printf("[WriteAuditLog] no DATABASE_URL / DB_HOST configured; audit entry is log-only")
+	} else if err := persistAuditLog(ctx, payload, string(detailsJSON), timestamp); err != nil {
+		// Surface the failure so Temporal retries instead of silently dropping
+		// the audit row. Bad data (invalid uuid, constraint violation) cannot
+		// succeed on retry and fails the workflow immediately.
+		log.Printf("[WriteAuditLog] DB persist failed: %v", err)
+		if isPermanentPGError(err) {
+			return temporal.NewNonRetryableApplicationError(
+				fmt.Sprintf("audit log rejected by database: %v", err), "AuditLogInvalid", err)
+		}
+		return fmt.Errorf("persist audit log: %w", err)
 	}
 
 	log.Printf("[WriteAuditLog] Audit entry recorded: action=%s, userId=%s, resource=%s, resourceId=%s, timestamp=%s",
@@ -160,35 +170,12 @@ func (a *BackgroundActivities) WriteAuditLog(ctx context.Context, payload AuditL
 }
 
 func persistAuditLog(ctx context.Context, payload AuditLogPayload, detailsJSON, timestamp string) error {
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		host := os.Getenv("DB_HOST")
-		if host == "" {
-			return fmt.Errorf("no DATABASE_URL / DB_HOST configured")
-		}
-		port := os.Getenv("DB_PORT")
-		if port == "" {
-			port = "5432"
-		}
-		user := os.Getenv("DB_USER")
-		if user == "" {
-			user = "interview"
-		}
-		pass := os.Getenv("DB_PASSWORD")
-		if pass == "" {
-			pass = "interview_secret"
-		}
-		name := os.Getenv("DB_NAME")
-		if name == "" {
-			name = "interview_platform"
-		}
-		dsn = fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable", user, pass, host, port, name)
-	}
-	db, err := sql.Open("postgres", dsn)
+	// Reuse the process-wide pool: opening a pool per audit write paid a TCP +
+	// auth handshake every call and could exhaust Postgres connections.
+	db, err := getHydrateDB()
 	if err != nil {
 		return err
 	}
-	defer db.Close()
 
 	var resourceID interface{}
 	if payload.ResourceID != "" {
@@ -199,4 +186,15 @@ func persistAuditLog(ctx context.Context, payload AuditLogPayload, detailsJSON, 
 		VALUES ($1::uuid, $2, $3, $4::uuid, $5::jsonb, $6::timestamptz)
 	`, payload.UserID, payload.Action, payload.Resource, resourceID, detailsJSON, timestamp)
 	return err
+}
+
+// isPermanentPGError reports Postgres errors that a retry cannot fix:
+// class 22 (data exception, e.g. invalid uuid) and 23 (integrity violation).
+func isPermanentPGError(err error) bool {
+	var pqErr *pq.Error
+	if !errors.As(err, &pqErr) {
+		return false
+	}
+	class := pqErr.Code.Class()
+	return class == "22" || class == "23"
 }

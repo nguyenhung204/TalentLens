@@ -2,11 +2,13 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	pb "github.com/ai-interview/generated"
+	"go.temporal.io/sdk/temporal"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -122,47 +124,41 @@ func TestGenerateQuestion_Success(t *testing.T) {
 	}
 }
 
-func TestGenerateQuestion_RetriesOnTransientError(t *testing.T) {
+// Transient AI failures are attempted once per activity attempt and returned
+// as retryable errors: Temporal's RetryPolicy is the single retry layer.
+func TestGenerateQuestion_TransientErrorLeftToTemporalRetry(t *testing.T) {
 	callCount := 0
 	mock := &mockAIServiceClient{
 		generateQuestionFunc: func(ctx context.Context, in *pb.QuestionRequest, opts ...grpc.CallOption) (*pb.QuestionResponse, error) {
 			callCount++
-			if callCount < 3 {
-				return nil, status.Error(codes.Unavailable, "service temporarily unavailable")
-			}
-			return &pb.QuestionResponse{
-				QuestionId:   "q-retry",
-				QuestionText: "Recovered question",
-				Topic:        "retry-test",
-			}, nil
+			return nil, status.Error(codes.Unavailable, "service temporarily unavailable")
 		},
 	}
 
 	activities := NewInterviewActivitiesWithClient(mock, nil)
 
-	result, err := activities.GenerateQuestion(context.Background(), GenerateQuestionInput{
+	_, err := activities.GenerateQuestion(context.Background(), GenerateQuestionInput{
 		SessionID:     "session-retry",
 		JDID:          "jd-456",
-		QuestionIndex: 1,
+		QuestionIndex: 0,
 	})
 
-	if err != nil {
-		t.Fatalf("expected success after retries, got: %v", err)
+	if err == nil {
+		t.Fatal("expected transient error to surface for Temporal retry")
 	}
-	if callCount != 3 {
-		t.Errorf("expected 3 calls (2 failures + 1 success), got %d", callCount)
+	if callCount != 1 {
+		t.Errorf("expected exactly 1 in-activity attempt, got %d", callCount)
 	}
-	if result.QuestionID != "q-retry" {
-		t.Errorf("expected QuestionID 'q-retry', got '%s'", result.QuestionID)
+	var appErr *temporal.ApplicationError
+	if errors.As(err, &appErr) && appErr.NonRetryable() {
+		t.Fatalf("transient error must stay retryable, got non-retryable: %v", err)
 	}
 }
 
-func TestGenerateQuestion_FailsAfterMaxRetries(t *testing.T) {
-	callCount := 0
+func TestGenerateQuestion_ResourceExhaustedSizeLimitIsPermanent(t *testing.T) {
 	mock := &mockAIServiceClient{
 		generateQuestionFunc: func(ctx context.Context, in *pb.QuestionRequest, opts ...grpc.CallOption) (*pb.QuestionResponse, error) {
-			callCount++
-			return nil, status.Error(codes.Unavailable, "persistent failure")
+			return nil, status.Error(codes.ResourceExhausted, "grpc: received message larger than max (9000 vs. 8192)")
 		},
 	}
 
@@ -174,11 +170,9 @@ func TestGenerateQuestion_FailsAfterMaxRetries(t *testing.T) {
 		QuestionIndex: 0,
 	})
 
-	if err == nil {
-		t.Fatal("expected error after max retries, got nil")
-	}
-	if callCount != maxRetryAttempts {
-		t.Errorf("expected %d total attempts, got %d", maxRetryAttempts, callCount)
+	var appErr *temporal.ApplicationError
+	if !errors.As(err, &appErr) || !appErr.NonRetryable() {
+		t.Fatalf("size-limit ResourceExhausted must be non-retryable, got %v", err)
 	}
 }
 
@@ -204,6 +198,10 @@ func TestGenerateQuestion_NoRetryOnNonTransientError(t *testing.T) {
 	}
 	if callCount != 1 {
 		t.Errorf("expected 1 attempt (no retry for non-transient), got %d", callCount)
+	}
+	var appErr *temporal.ApplicationError
+	if !errors.As(err, &appErr) || !appErr.NonRetryable() {
+		t.Fatalf("expected non-retryable application error, got %v", err)
 	}
 }
 
@@ -344,10 +342,10 @@ func TestGRPCDeadline_EnforcedPerCall(t *testing.T) {
 			if !ok {
 				t.Error("expected deadline to be set on call context")
 			} else {
-				// Deadline should match grpcDeadline (~90s) from now
+				// Live-turn calls use liveCallDeadline (~15s) from now
 				remaining := time.Until(deadline)
-				if remaining > 91*time.Second || remaining < 88*time.Second {
-					t.Errorf("expected ~90s deadline, got remaining: %v", remaining)
+				if remaining > liveCallDeadline+time.Second || remaining < liveCallDeadline-2*time.Second {
+					t.Errorf("expected ~%v deadline, got remaining: %v", liveCallDeadline, remaining)
 				}
 			}
 			return &pb.QuestionResponse{
@@ -373,49 +371,52 @@ func TestGRPCDeadline_EnforcedPerCall(t *testing.T) {
 	}
 }
 
-func TestComputeBackoffDelay(t *testing.T) {
-	// Attempt 1 (first retry): 1s * 2^0 = 1s
-	delay1 := computeBackoffDelay(1)
-	if delay1 != 1*time.Second {
-		t.Errorf("attempt 1 delay: expected 1s, got %v", delay1)
+// The per-call deadline never outlives the caller's (activity) deadline.
+func TestGRPCDeadline_CappedByActivityDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var remaining time.Duration
+	mock := &mockAIServiceClient{
+		routeNextTurnFunc: func(ctx context.Context, in *pb.RouteNextTurnRequest, opts ...grpc.CallOption) (*pb.RouteNextTurnResponse, error) {
+			deadline, _ := ctx.Deadline()
+			remaining = time.Until(deadline)
+			return &pb.RouteNextTurnResponse{Action: "next", SpokenText: "ok"}, nil
+		},
 	}
-
-	// Attempt 2 (second retry): 1s * 2^1 = 2s
-	delay2 := computeBackoffDelay(2)
-	if delay2 != 2*time.Second {
-		t.Errorf("attempt 2 delay: expected 2s, got %v", delay2)
+	activities := NewInterviewActivitiesWithClient(mock, nil)
+	if _, err := activities.RouteNextTurn(ctx, RouteNextTurnInput{SessionID: "s", LanguagePreference: "en", AnswerText: "hi"}); err != nil {
+		t.Fatalf("RouteNextTurn: %v", err)
 	}
-
-	// Attempt 3 (third retry): 1s * 2^2 = 4s
-	delay3 := computeBackoffDelay(3)
-	if delay3 != 4*time.Second {
-		t.Errorf("attempt 3 delay: expected 4s, got %v", delay3)
+	if remaining > 4*time.Second+100*time.Millisecond {
+		t.Fatalf("call deadline %v should leave headroom under the 5s caller deadline", remaining)
 	}
 }
 
-func TestIsRetryableError(t *testing.T) {
+func TestIsPermanentGRPCError(t *testing.T) {
 	tests := []struct {
 		name     string
 		err      error
 		expected bool
 	}{
 		{"nil error", nil, false},
-		{"Unavailable", status.Error(codes.Unavailable, "down"), true},
-		{"DeadlineExceeded", status.Error(codes.DeadlineExceeded, "timeout"), true},
-		{"ResourceExhausted", status.Error(codes.ResourceExhausted, "throttled"), true},
-		{"Aborted", status.Error(codes.Aborted, "aborted"), true},
-		{"InvalidArgument", status.Error(codes.InvalidArgument, "bad input"), false},
-		{"NotFound", status.Error(codes.NotFound, "not found"), false},
-		{"PermissionDenied", status.Error(codes.PermissionDenied, "denied"), false},
+		{"Unavailable", status.Error(codes.Unavailable, "down"), false},
+		{"DeadlineExceeded", status.Error(codes.DeadlineExceeded, "timeout"), false},
+		{"ResourceExhausted throttled", status.Error(codes.ResourceExhausted, "throttled"), false},
+		{"ResourceExhausted size", status.Error(codes.ResourceExhausted, "trying to send message larger than max"), true},
+		{"Aborted", status.Error(codes.Aborted, "aborted"), false},
 		{"Internal", status.Error(codes.Internal, "internal"), false},
-		{"context.DeadlineExceeded", context.DeadlineExceeded, true},
+		{"InvalidArgument", status.Error(codes.InvalidArgument, "bad input"), true},
+		{"FailedPrecondition", status.Error(codes.FailedPrecondition, "no"), true},
+		{"Unimplemented", status.Error(codes.Unimplemented, "no"), true},
+		{"PermissionDenied", status.Error(codes.PermissionDenied, "denied"), true},
+		{"context.DeadlineExceeded", context.DeadlineExceeded, false},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := isRetryableError(tt.err)
+			result := isPermanentGRPCError(tt.err)
 			if result != tt.expected {
-				t.Errorf("isRetryableError(%v) = %v, expected %v", tt.err, result, tt.expected)
+				t.Errorf("isPermanentGRPCError(%v) = %v, expected %v", tt.err, result, tt.expected)
 			}
 		})
 	}
@@ -498,6 +499,10 @@ func TestRouteNextTurn_InvalidActionFails(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("invalid action should fail the activity")
+	}
+	var appErr *temporal.ApplicationError
+	if !errors.As(err, &appErr) || !appErr.NonRetryable() {
+		t.Fatalf("invalid action should be non-retryable, got %v", err)
 	}
 }
 

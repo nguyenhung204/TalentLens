@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -64,11 +65,27 @@ func isTransientError(err error) bool {
 		return false
 	}
 	switch st.Code() {
-	case codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted, codes.Aborted:
+	case codes.Unavailable, codes.DeadlineExceeded, codes.Aborted:
 		return true
+	case codes.ResourceExhausted:
+		// Rate limiting / quota is transient, but a message or header list
+		// over the size limit fails identically on every retry.
+		return !isMessageSizeLimitError(st.Message())
 	default:
 		return false
 	}
+}
+
+// isMessageSizeLimitError recognises grpc-go / grpcio ResourceExhausted
+// messages caused by an oversized message or metadata rather than load.
+func isMessageSizeLimitError(msg string) bool {
+	m := strings.ToLower(msg)
+	return strings.Contains(m, "larger than max") ||
+		strings.Contains(m, "message too large") ||
+		strings.Contains(m, "header list size") ||
+		strings.Contains(m, "metadata size") ||
+		strings.Contains(m, "exceeds limit") ||
+		strings.Contains(m, "exceeds the limit")
 }
 
 // RetryGRPCCall executes a gRPC call with exponential backoff retry logic.
