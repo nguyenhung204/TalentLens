@@ -122,12 +122,10 @@ def test_canary_bucket_matches_shared_fixture():
         assert canary_bucket(row["session_id"], row["salt"]) == row["bucket"]
 
 
-def test_enforce_single_question_truncates_after_first_mark():
+def test_enforce_single_question_keeps_only_the_first_question():
     text = "Tell me about Docker? And also, how do you use Kubernetes?"
     out = enforce_single_question(text)
-    assert out.count("?") == 1
-    assert "Kubernetes" in out
-    assert "Docker?" not in out
+    assert out == "Tell me about Docker?"
 
 
 def test_enforce_single_question_keeps_early_quoted_question_in_bridge():

@@ -661,7 +661,7 @@ class TestLanguageLocking:
         self._enable_gpu_partials(engine)
 
         speech = b"\x00\x40" * 32_000  # 2s of speech
-        pause = b"\x00" * 44_800  # 1.4s trailing silence ends the utterance
+        pause = b"\x00" * 57_600  # 1.8s > 1.5s trailing silence ends the utterance
         segments = engine.feed_chunk(speech + pause)
 
         assert len(segments) == 1
