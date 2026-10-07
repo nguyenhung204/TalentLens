@@ -238,20 +238,27 @@ class AudioAssemblerService:
         object_key = path_template.format(**path_values)
         minio_path = f"s3://{self._bucket_name}/{object_key}"
 
-        # Get file size
+        # Browser chunks are raw PCM16, not a WAV file. Wrap them before
+        # storage so every object advertised as audio/wav is decodable later.
+        upload_path = f"{state.temp_file_path}.upload.wav"
         try:
-            file_size = os.path.getsize(state.temp_file_path)
-        except OSError as e:
+            from audio.clip_guard import read_pcm16, write_wav16k_mono
+
+            write_wav16k_mono(Path(upload_path), read_pcm16(Path(state.temp_file_path)))
+            file_size = os.path.getsize(upload_path)
+        except (OSError, ValueError) as e:
             self._publish_failure_event(state, str(e))
+            self._cleanup_temp_file(upload_path)
+            self._cleanup_temp_file(state.temp_file_path)
             raise AudioAssemblyError(
-                f"Cannot read temp file size: {e}"
+                f"Cannot prepare WAV upload: {e}"
             ) from e
 
         # Upload to MinIO with retry
         upload_error: Exception | None = None
         for attempt in range(1, MAX_UPLOAD_RETRIES + 1):
             try:
-                self._upload_to_minio(state.temp_file_path, object_key)
+                self._upload_to_minio(upload_path, object_key)
                 upload_error = None
                 break
             except Exception as e:
@@ -275,6 +282,7 @@ class AudioAssemblerService:
                 f"question={state.question_id}, error={error_msg}"
             )
             self._publish_failure_event(state, error_msg)
+            self._cleanup_temp_file(upload_path)
             self._cleanup_temp_file(state.temp_file_path)
             raise AudioAssemblyError(error_msg)
 
@@ -282,7 +290,7 @@ class AudioAssemblerService:
         state.completed = True
         state.minio_path = minio_path
 
-        offline_transcript = self._offline_transcribe_best_effort(state)
+        offline_transcript = self._offline_transcribe_best_effort(state, upload_path)
 
         # Build result
         result = AudioAssemblyResult(
@@ -299,6 +307,7 @@ class AudioAssemblerService:
         result.kafka_published = self._publish_assembled_event(state, result)
 
         # Clean up temp file
+        self._cleanup_temp_file(upload_path)
         self._cleanup_temp_file(state.temp_file_path)
 
         logger.info(
@@ -379,7 +388,11 @@ class AudioAssemblerService:
             )
             return False
 
-    def _offline_transcribe_best_effort(self, state: AudioAssemblyState) -> str | None:
+    def _offline_transcribe_best_effort(
+        self,
+        state: AudioAssemblyState,
+        source_path: str | None = None,
+    ) -> str | None:
         """Re-transcribe assembled WAV for report write-back (best-effort).
 
         The assembled temp file is headerless raw PCM16; we first run it through
@@ -395,7 +408,7 @@ class AudioAssemblerService:
         )
         if not enabled:
             return None
-        path = state.temp_file_path
+        path = source_path or state.temp_file_path
         if not path or not os.path.exists(path):
             return None
 

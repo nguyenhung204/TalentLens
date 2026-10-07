@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+import uuid
 from typing import Any
 
 from kafka.serializer import Serializer
@@ -44,12 +45,17 @@ def token_count(text: str) -> int:
 def should_prefer_offline(live: str, offline: str) -> bool:
     """Prefer full-WAV offline when non-empty and at least as informative as live."""
     o = (offline or "").strip()
-    if not o:
+    if not o or re.search(r"\b(?:subscribe|video|like\s*(?:and|&)\s*share)\b", o, re.I):
         return False
     live_text = (live or "").strip()
     if not live_text:
         return True
     offline_tokens, live_tokens = token_count(o), token_count(live_text)
+    shared_tokens = set(filter(None, _TOKEN.split(normalize_transcript(o)))) & set(
+        filter(None, _TOKEN.split(normalize_transcript(live_text)))
+    )
+    if live_tokens >= 3 and not shared_tokens:
+        return False
     if offline_tokens >= live_tokens:
         return True
     # Offline may be cleaner/shorter but still usable.
@@ -70,8 +76,16 @@ def write_back_answer_text(
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT id, answer_text, feedback
-              FROM interview_qa
+            SELECT qa.id, qa.answer_text, qa.feedback, qa.question_text,
+                   COALESCE(candidate.full_name, ''),
+                   COALESCE(cv.structured_data::text, ''),
+                   COALESCE(jd.description_text, ''),
+                   COALESCE(jd.competencies::text, '')
+              FROM interview_qa AS qa
+              JOIN interview_sessions AS session ON session.id = qa.session_id
+              LEFT JOIN candidates AS candidate ON candidate.id = session.candidate_id
+              LEFT JOIN cv_documents AS cv ON cv.id = session.cv_document_id
+              LEFT JOIN job_descriptions AS jd ON jd.id = session.job_description_id
              WHERE session_id = %s AND question_index = %s
              LIMIT 1
             """,
@@ -81,7 +95,31 @@ def write_back_answer_text(
         if not row:
             return False
         qa_id, live_text, feedback = row[0], row[1] or "", row[2]
+        question, candidate_name, cv_data, jd_text, competencies = row[3:]
+        candidate = offline
+        source = "offline"
+        confidence: float | None = None
         if not should_prefer_offline(str(live_text), offline):
+            from .transcript_adjudication import adjudicate_transcript
+
+            decision = adjudicate_transcript(
+                live=str(live_text),
+                offline=offline,
+                question=str(question or ""),
+                candidate_name=str(candidate_name or ""),
+                cv_and_jd_context="\n".join(
+                    str(value or "") for value in (cv_data, jd_text, competencies)
+                ),
+            )
+            if decision and decision.source in {"offline", "llm_adjudicated"}:
+                candidate, source, confidence = (
+                    decision.text,
+                    decision.source,
+                    decision.confidence,
+                )
+            else:
+                candidate = ""
+        if not candidate:
             cur.execute(
                 """
                 UPDATE interview_qa
@@ -108,7 +146,13 @@ def write_back_answer_text(
             except json.JSONDecodeError:
                 fb = {}
         fb["answer_text_live"] = str(live_text or "")
-        fb["transcript_source"] = "offline"
+        fb["answer_text_offline"] = offline
+        fb["transcript_source"] = source
+        if confidence is not None:
+            fb["transcript_adjudication"] = {
+                "confidence": confidence,
+                "mode": "bounded_glossary_repair",
+            }
         cur.execute(
             """
             UPDATE interview_qa
@@ -116,7 +160,7 @@ def write_back_answer_text(
                    feedback = COALESCE(feedback, '{}'::jsonb) || %s::jsonb
              WHERE id = %s
             """,
-            (offline, json.dumps(fb), qa_id),
+            (candidate, json.dumps(fb), qa_id),
         )
     conn.commit()
     logger.info(
@@ -191,7 +235,14 @@ def publish_offline_ready(session_id: str) -> None:
             "sessionId": session_id,
             "session_id": session_id,
         }
-        producer.send(_OFFLINE_READY_TOPIC, key=session_id.encode("utf-8"), value=payload)
+        event_id = str(uuid.uuid4())
+        payload["event_id"] = event_id
+        producer.send(
+            _OFFLINE_READY_TOPIC,
+            key=session_id.encode("utf-8"),
+            value=payload,
+            headers=[("event_id", event_id.encode("utf-8"))],
+        )
         producer.flush(timeout=5)
         producer.close(timeout=5)
         logger.info("Published %s for session=%s", _OFFLINE_READY_TOPIC, session_id)

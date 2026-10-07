@@ -62,7 +62,6 @@ from .repository import (
     _fetch_media_start_by_question,
     _persist_probed_chunk_timeline,
     _session_language,
-    _session_stt_context,
     _replace_chapters,
     _upsert_pip,
 )
@@ -189,7 +188,6 @@ def process_session(
     wait_for_media: bool = True,
 ) -> RichMediaResult:
     lang = _session_language(conn, session_id)
-    stt_context = _session_stt_context(conn, session_id)
     qa_rows = _fetch_qa_audio(conn, session_id)
     media = (
         _wait_for_media_chunks(conn, session_id)
@@ -336,20 +334,13 @@ def process_session(
                     question_index=qi,
                     timeline_offset_ms=offsets.get(qi, 0),
                     language=lang,
-                    initial_prompt=stt_context,
                 )
                 all_chapters.extend(chapters)
                 # Backup write-back for report/eval when assemble-time STT skipped.
                 try:
-                    offline_text = " ".join(
-                        str(ch.get("sentence_text") or "").strip()
-                        for ch in chapters
-                        if str(ch.get("sentence_text") or "").strip()
-                    ).strip()
-                    if not offline_text:
-                        offline_text = transcribe_answer_text_offline(
-                            dest, language=lang, initial_prompt=stt_context
-                        )
+                    offline_text = transcribe_answer_text_offline(
+                        dest, language=lang, retain_rejected=True
+                    )
                     if offline_text:
                         write_back_answer_text(
                             conn,
@@ -489,7 +480,6 @@ def process_session(
                     question_index=fallback_qi,
                     timeline_offset_ms=0,
                     language=lang,
-                    initial_prompt=stt_context,
                 )
                 all_chapters = remap_chapters_to_questions(raw_chapters, media_start_by_q)
                 if all_chapters:
@@ -572,6 +562,8 @@ class RichMediaWorker:
             auto_offset_reset="earliest",
             value_deserializer=JsonValueDeserializer(),
             max_poll_records=1,
+            # Rich-media/STT jobs can exceed Kafka's five-minute default.
+            max_poll_interval_ms=1_200_000,
             consumer_timeout_ms=1000,
         )
         try:

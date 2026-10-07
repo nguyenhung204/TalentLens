@@ -76,8 +76,13 @@ func (r *interviewRun) awaitOfflineSTT() bool {
 		offlineDone = true
 	}
 
-	offlineTimeout := workflow.NewTimer(r.ctx, OfflineSTTTimeout)
+	var offlineTimeout workflow.Future
+	hasTimeout := workflow.GetVersion(r.ctx, "awaitOfflineSTT-timeout", workflow.DefaultVersion, 1) == 1
+	if hasTimeout {
+		offlineTimeout = workflow.NewTimer(r.ctx, OfflineSTTTimeout)
+	}
 	for !offlineDone {
+		offlinePoll := workflow.NewTimer(r.ctx, OfflineSTTPollInterval)
 		selector := workflow.NewSelector(r.ctx)
 		selector.AddReceive(r.offlineReadyCh, func(c workflow.ReceiveChannel, more bool) {
 			var sig OfflineReadySignal
@@ -97,12 +102,31 @@ func (r *interviewRun) awaitOfflineSTT() bool {
 					"withAudio", status.WithAudio, "decided", status.Decided)
 			}
 		})
-		selector.AddFuture(offlineTimeout, func(f workflow.Future) {
+		// Safety timeout: do not block evaluation indefinitely if media/offline STT is delayed or missing.
+		if hasTimeout && offlineTimeout != nil {
+			selector.AddFuture(offlineTimeout, func(f workflow.Future) {
+				err := f.Get(r.ctx, nil)
+				if err == nil {
+					r.logger.Warn("Offline STT timeout reached — evaluating with best available text",
+						"sessionId", r.state.SessionID)
+					offlineDone = true
+				}
+			})
+		}
+		// Kafka delivery is best-effort, so poll as a periodic check.
+		selector.AddFuture(offlinePoll, func(f workflow.Future) {
 			err := f.Get(r.ctx, nil)
 			if err == nil {
-				r.logger.Warn("Offline STT timeout — evaluating with best available text",
+				r.logger.Info("Offline STT is still processing",
 					"sessionId", r.state.SessionID)
-				offlineDone = true
+				var status OfflineReadyStatus
+				if checkErr := workflow.ExecuteActivity(checkCtx, CheckOfflineReadyActivityName, CheckOfflineReadyInput{
+					SessionID: r.state.SessionID,
+				}).Get(r.ctx, &status); checkErr != nil {
+					r.logger.Warn("CheckOfflineReady poll failed", "error", checkErr)
+					return
+				}
+				offlineDone = status.Ready
 			}
 		})
 		selector.Select(r.ctx)

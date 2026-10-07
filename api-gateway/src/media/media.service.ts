@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { Client as MinioClient } from 'minio';
 import { randomUUID } from 'crypto';
-import { DatabaseService } from '../database';
+import { DatabaseService, InterviewLifecycleRepository } from '../database';
 import { OutboxService } from '../outbox/outbox.service';
 import { MINIO_CLIENT, MINIO_PRESIGN_CLIENT } from '../files/minio.provider';
 import {
@@ -38,6 +38,7 @@ const BLOCKED_SIGNAL_TYPES = new Set([
 export class MediaService {
   constructor(
     private readonly db: DatabaseService,
+    private readonly lifecycle: InterviewLifecycleRepository,
     private readonly outbox: OutboxService,
     @Inject(MINIO_CLIENT) private readonly minio: MinioClient,
     @Inject(MINIO_PRESIGN_CLIENT)
@@ -252,6 +253,10 @@ export class MediaService {
          WHERE id = $2`,
         [revision, sessionId],
       );
+
+      // The interview itself is over once the complete recording is durable.
+      // Report generation continues independently in the rich-media worker.
+      await this.lifecycle.markCampaignCompleted(client, sessionId);
 
       // Ordering placeholders only: MediaRecorder timeslice is ~10s, but the
       // last chunk is usually shorter. rich-media-worker ffprobes each file

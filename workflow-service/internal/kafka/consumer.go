@@ -130,6 +130,10 @@ func (c *Consumer) Start(ctx context.Context) {
 			MaxBytes:       10e6, // 10MB
 			CommitInterval: 1 * time.Second,
 			StartOffset:    kafkago.FirstOffset,
+			// A topic created after the group joins (e.g. auto-created on first
+			// publish) must trigger a rebalance; otherwise kafka-go leaves every
+			// reader in the group with zero assigned partitions.
+			WatchPartitionChanges: true,
 		})
 		c.readers = append(c.readers, reader)
 

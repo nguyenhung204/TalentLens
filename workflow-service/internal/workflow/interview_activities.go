@@ -592,8 +592,8 @@ func (a *InterviewActivities) GenerateSessionSummary(ctx context.Context, input 
 	}, nil
 }
 
-// CheckOfflineReady reports whether every interview_qa row with audio has an
-// offline transcript decision (write-back, live_kept, or offline_failed).
+// CheckOfflineReady reports whether rich media is ready and every interview_qa
+// row with audio has an offline transcript decision.
 func (a *InterviewActivities) CheckOfflineReady(ctx context.Context, input CheckOfflineReadyInput) (*OfflineReadyStatus, error) {
 	if input.SessionID == "" {
 		return &OfflineReadyStatus{Ready: true}, nil
@@ -603,6 +603,7 @@ func (a *InterviewActivities) CheckOfflineReady(ctx context.Context, input Check
 		return nil, fmt.Errorf("CheckOfflineReady db: %w", err)
 	}
 	var withAudio, decided int
+	var richMediaReady bool
 	err = db.QueryRowContext(ctx, `
 		SELECT
 		  COUNT(*) FILTER (
@@ -610,19 +611,24 @@ func (a *InterviewActivities) CheckOfflineReady(ctx context.Context, input Check
 		  ),
 		  COUNT(*) FILTER (
 		    WHERE NULLIF(BTRIM(answer_audio_path), '') IS NOT NULL
-		      AND COALESCE(feedback->>'transcript_source', '') <> ''
-		  )
+		      AND COALESCE(feedback->>'transcript_source', '') IN ('offline', 'live_kept', 'offline_failed', 'llm_adjudicated')
+		  ),
+			EXISTS (
+				SELECT 1 FROM interview_pip_media
+				WHERE session_id = $1 AND status = 'ready'
+			)
 		FROM interview_qa
 		WHERE session_id = $1
-	`, input.SessionID).Scan(&withAudio, &decided)
+	`, input.SessionID).Scan(&withAudio, &decided, &richMediaReady)
 	if err != nil {
 		return nil, fmt.Errorf("CheckOfflineReady query: %w", err)
 	}
-	ready := withAudio == 0 || decided >= withAudio
+	ready := richMediaReady && (withAudio == 0 || decided >= withAudio)
 	return &OfflineReadyStatus{
-		Ready:     ready,
-		WithAudio: withAudio,
-		Decided:   decided,
+		Ready:          ready,
+		WithAudio:      withAudio,
+		Decided:        decided,
+		RichMediaReady: richMediaReady,
 	}, nil
 }
 

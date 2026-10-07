@@ -13,6 +13,7 @@ const (
 	CandidateJoinedTimeout = 2 * time.Minute
 	CandidateReadyTimeout  = 5 * time.Minute
 	OfflineSTTTimeout      = 2 * time.Minute
+	OfflineSTTPollInterval = 30 * time.Second
 	DefaultSessionTimeout  = 30 * time.Minute
 	DefaultMaxQuestions    = 5
 	mediaReadyTimeout      = 15 * time.Minute
@@ -55,23 +56,23 @@ type ConversationEntry struct {
 
 // WorkflowState holds the mutable state of an interview workflow execution.
 type WorkflowState struct {
-	WorkflowID    string             `json:"workflowId"`
-	SessionID     string             `json:"sessionId"`
-	UserID        string             `json:"userId"`
-	JDID          string             `json:"jdId"`
-	CVID          string             `json:"cvId"`
-	CurrentPhase  InterviewPhase     `json:"currentPhase"`
-	QuestionIndex int                `json:"questionIndex"`
+	WorkflowID    string         `json:"workflowId"`
+	SessionID     string         `json:"sessionId"`
+	UserID        string         `json:"userId"`
+	JDID          string         `json:"jdId"`
+	CVID          string         `json:"cvId"`
+	CurrentPhase  InterviewPhase `json:"currentPhase"`
+	QuestionIndex int            `json:"questionIndex"`
 	// TurnSequence and ActiveTurnID are Temporal-owned. A response can mutate
 	// this workflow only when its turnId matches ActiveTurnID.
-	TurnSequence  int                `json:"turnSequence"`
-	ActiveTurnID  string             `json:"activeTurnId"`
-	Questions     []QuestionRecord   `json:"questions"`
-	Evaluations   []EvaluationRecord `json:"evaluations"`
-	StartedAt     time.Time          `json:"startedAt"`
-	CompletedAt   *time.Time         `json:"completedAt"`
-	ErrorMessage  string             `json:"errorMessage,omitempty"`
-	MaxQuestions  int                `json:"maxQuestions"`
+	TurnSequence int                `json:"turnSequence"`
+	ActiveTurnID string             `json:"activeTurnId"`
+	Questions    []QuestionRecord   `json:"questions"`
+	Evaluations  []EvaluationRecord `json:"evaluations"`
+	StartedAt    time.Time          `json:"startedAt"`
+	CompletedAt  *time.Time         `json:"completedAt"`
+	ErrorMessage string             `json:"errorMessage,omitempty"`
+	MaxQuestions int                `json:"maxQuestions"`
 
 	LanguagePreference  string              `json:"languagePreference"`
 	HasCV               bool                `json:"hasCv"`

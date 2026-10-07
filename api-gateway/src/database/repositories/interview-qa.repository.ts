@@ -262,7 +262,7 @@ export class InterviewQARepository extends BaseRepository {
     feedback: unknown,
     client?: PoolClient,
   ): Promise<void> {
-    const sql = `UPDATE interview_qa SET score = $2, feedback = $3 WHERE id = $1`;
+    const sql = `UPDATE interview_qa SET score = $2, feedback = COALESCE(feedback, '{}'::jsonb) || $3::jsonb WHERE id = $1`;
     const values = [qaId, score, JSON.stringify(feedback)];
     if (client) {
       await this.queryWith(client, sql, values);
@@ -294,7 +294,7 @@ export class InterviewQARepository extends BaseRepository {
        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb)
        ON CONFLICT (session_id, question_index) DO UPDATE SET
          score = EXCLUDED.score,
-         feedback = EXCLUDED.feedback,
+         feedback = COALESCE(interview_qa.feedback, '{}'::jsonb) || EXCLUDED.feedback,
          answer_text = COALESCE(NULLIF(EXCLUDED.answer_text, ''), interview_qa.answer_text),
          question_text = COALESCE(NULLIF(EXCLUDED.question_text, ''), interview_qa.question_text),
          answer_summary = COALESCE(EXCLUDED.answer_summary, interview_qa.answer_summary),

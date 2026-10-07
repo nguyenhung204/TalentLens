@@ -70,11 +70,7 @@ export class ReportService {
               s.completed_at,
               pip.status AS pip_status,
               COALESCE(pip.error_message, job.last_error) AS pip_error,
-              CASE
-                WHEN pip.status = 'ready' THEN 'ready'
-                WHEN pip.status = 'failed' OR job.status = 'failed' THEN 'attention'
-                ELSE 'processing'
-              END AS report_status
+              'ready' AS report_status
        FROM interview_sessions AS s
        JOIN campaigns AS campaign ON campaign.id = s.campaign_id
        JOIN candidates AS candidate ON candidate.id = s.candidate_id
@@ -82,7 +78,9 @@ export class ReportService {
          ON membership.org_id = campaign.organization_id
        LEFT JOIN interview_pip_media AS pip ON pip.session_id = s.id
        LEFT JOIN rich_media_jobs AS job ON job.session_id = s.id
-       WHERE membership.user_id = $1 AND s.status = 'completed'
+       WHERE membership.user_id = $1
+         AND s.status = 'completed'
+         AND pip.status = 'ready'
        ORDER BY s.completed_at DESC NULLS LAST, s.created_at DESC`,
       [userId],
     );
@@ -218,7 +216,7 @@ export class ReportService {
     userId: string,
     sessionId: string,
   ): Promise<{ entries: AuditEntry[] }> {
-    const organizationId = await this.assertHrAccess(userId, sessionId);
+    const organizationId = await this.assertHrAccess(userId, sessionId, true);
     await this.recordReportViewed(organizationId, userId, sessionId);
 
     const result = await this.db.query(
@@ -275,18 +273,22 @@ export class ReportService {
   private async assertHrAccess(
     userId: string,
     sessionId: string,
-    requireCompleted = false,
+    requireReportReady = false,
   ): Promise<string | null> {
     const result = await this.db.query<{
       id: string;
       organization_id: string | null;
       status: string;
+      pip_status: string | null;
     }>(
-      `SELECT s.id, c.organization_id, s.status
+      `SELECT s.id, c.organization_id, s.status,
+              pip.status AS pip_status
        FROM interview_sessions s
        JOIN campaigns c ON c.id = s.campaign_id
        JOIN organization_members om ON om.org_id = c.organization_id
-       WHERE s.id = $1 AND om.user_id = $2`,
+       LEFT JOIN interview_pip_media pip ON pip.session_id = s.id
+       WHERE s.id = $1 AND om.user_id = $2
+       GROUP BY s.id, c.organization_id, s.status, pip.status`,
       [sessionId, userId],
     );
     const row = result.rows[0];
@@ -295,9 +297,13 @@ export class ReportService {
         `Session ${sessionId} not found or forbidden`,
       );
     }
-    if (requireCompleted && row.status !== 'completed') {
+    if (
+      requireReportReady &&
+      (row.status !== 'completed' ||
+        row.pip_status !== 'ready')
+    ) {
       throw new BadRequestException(
-        `Cannot export report PDF: session ${sessionId} is not completed (current status: ${row.status})`,
+        `Report ${sessionId} is still processing rich media and offline STT`,
       );
     }
     return row.organization_id ?? null;

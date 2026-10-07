@@ -6,7 +6,6 @@ SQL and schema compatibility live here; rendering and Kafka polling do not.
 from __future__ import annotations
 
 import os
-import json
 from typing import Any
 
 import psycopg2
@@ -239,49 +238,6 @@ def _session_language(conn, session_id: str) -> str | None:
         lang = (row[0] or "").strip().lower()
         return lang if lang in ("vi", "en") else None
 
-
-def _session_stt_context(conn, session_id: str) -> str:
-    """Return a compact, auditable decoder hint from the candidate's own CV.
-
-    This is only a recognition prior, never a replacement rule: the decoded
-    words remain the transcript unless a reviewer explicitly corrects them.
-    """
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT candidate.full_name, cv.structured_data
-            FROM interview_sessions AS session
-            LEFT JOIN candidates AS candidate ON candidate.id = session.candidate_id
-            LEFT JOIN cv_documents AS cv ON cv.id = session.cv_document_id
-            WHERE session.id = %s
-            """,
-            (session_id,),
-        )
-        row = cur.fetchone()
-    if not row:
-        return ""
-    name, structured = row
-    if isinstance(structured, str):
-        try:
-            structured = json.loads(structured)
-        except json.JSONDecodeError:
-            structured = {}
-    values: list[str] = []
-    if isinstance(name, str) and name.strip():
-        values.append(name.strip())
-    if isinstance(structured, dict):
-        for key in ("education", "experience"):
-            raw = structured.get(key)
-            if isinstance(raw, list):
-                values.extend(str(item).strip() for item in raw[:2] if str(item).strip())
-    unique: list[str] = []
-    for value in values:
-        value = " ".join(value.split())
-        if value and len(value) <= 180 and value.casefold() not in {
-            item.casefold() for item in unique
-        }:
-            unique.append(value)
-    return "Candidate entities: " + "; ".join(unique[:3]) if unique else ""
 
 def _replace_chapters(conn, session_id: str, chapters: list[dict[str, Any]]) -> None:
     with conn.cursor() as cur:

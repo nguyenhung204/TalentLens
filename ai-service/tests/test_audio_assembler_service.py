@@ -190,7 +190,7 @@ class TestFinishAssembly:
         assert result.session_id == "sess-1"
         assert result.question_id == "q-1"
         assert result.minio_path == "s3://interview-platform/users/user-1/audio/sess-1/q-1.wav"
-        assert result.file_size_bytes == 15  # len(b"audio data here")
+        assert result.file_size_bytes == 58  # 44-byte WAV header + 14 PCM bytes
         assert result.duration_ms >= 0
         assert result.kafka_published is True
 
@@ -205,7 +205,7 @@ class TestFinishAssembly:
         call_kwargs = mock_minio.put_object.call_args
         assert call_kwargs[1]["bucket_name"] == "interview-platform"
         assert call_kwargs[1]["object_name"] == "users/user-1/audio/sess-1/q-1.wav"
-        assert call_kwargs[1]["length"] == 10
+        assert call_kwargs[1]["length"] == 54
         assert call_kwargs[1]["content_type"] == "audio/wav"
 
     def test_marks_state_completed(self, assembler, mock_minio):
@@ -236,7 +236,24 @@ class TestFinishAssembly:
         assert payload["question_id"] == "q-1"
         assert payload["user_id"] == "user-1"
         assert payload["minio_path"] == "s3://interview-platform/users/user-1/audio/sess-1/q-1.wav"
-        assert payload["file_size_bytes"] == 11
+        assert payload["file_size_bytes"] == 54
+
+    def test_uploads_a_decodable_wav(self, assembler, mock_minio):
+        """Stored audio has the RIFF header implied by its audio/wav type."""
+        captured: dict[str, bytes] = {}
+
+        def capture_upload(**kwargs):
+            captured["data"] = kwargs["data"].read()
+
+        mock_minio.put_object.side_effect = capture_upload
+        state = assembler.begin_assembly("sess-1", "q-1", "user-1")
+        assembler.append_chunk(state, b"\x01\x00" * 3)
+
+        result = assembler.finish_assembly(state)
+
+        assert captured["data"][:4] == b"RIFF"
+        assert captured["data"][8:12] == b"WAVE"
+        assert result.file_size_bytes == len(captured["data"]) == 50
 
     def test_cleans_up_temp_file(self, assembler, mock_minio):
         """finish_assembly removes the temp file after successful upload."""

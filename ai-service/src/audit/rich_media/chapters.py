@@ -424,27 +424,31 @@ def transcribe_answer_text_offline(
     wav_path: Path,
     *,
     language: str | None = None,
-    initial_prompt: str = "",
+    retain_rejected: bool = False,
 ) -> str:
-    """Full-utterance offline transcript for report write-back (CPU whisper).
-
-    Joins non-noise sentence chapters from the same offline path as PiP chapters.
-    """
+    """Full-utterance offline transcript for evaluation, independent of chapters."""
     from audio.transcription.hypothesis import is_degenerate_hypothesis
 
-    chapters = build_chapters_for_qa(
-        wav_path,
-        question_index=0,
-        timeline_offset_ms=0,
-        language=language,
-        initial_prompt=initial_prompt,
-    )
-    parts = [
-        str(ch.get("sentence_text") or "").strip()
-        for ch in chapters
-        if str(ch.get("sentence_text") or "").strip()
-    ]
-    joined = re.sub(r"\s+", " ", " ".join(parts)).strip()
+    backend = get_offline_whisper_backend()
+    if backend is None:
+        return ""
+    audio = load_wav_f32_mono_16k(wav_path)
+    if audio.size == 0:
+        return ""
+    try:
+        segments, _info = backend.transcribe(
+            audio,
+            language=language if language in ("vi", "en") else None,
+            beam_size=5,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Offline answer transcribe failed: %s", exc)
+        return ""
+    joined = re.sub(
+        r"\s+",
+        " ",
+        " ".join(str(getattr(seg, "text", "") or "") for seg in segments or []),
+    ).strip()
     # Final safety net: a loop split across single-word chapters ("đi nào" ×N)
     # survives per-chapter checks but is caught once re-joined. Never write back
     # a degenerate loop as the candidate's answer.
@@ -453,7 +457,7 @@ def transcribe_answer_text_offline(
             "Offline answer text rejected (degenerate/loop): %s",
             joined[:120],
         )
-        return ""
+        return joined if retain_rejected else ""
     return joined
 
 

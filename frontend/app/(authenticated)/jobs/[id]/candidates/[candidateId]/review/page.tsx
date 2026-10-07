@@ -6,12 +6,14 @@ import { useParams } from 'next/navigation';
 import {
   ArrowLeft,
   DownloadSimple,
+  Hourglass,
   ShieldCheck,
 } from '@phosphor-icons/react';
 import { useI18n } from '@/lib/i18n';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
+	listReports,
   loadCandidateReview,
   requestCandidateReportPdf,
 } from '@/features/reports/api';
@@ -119,17 +121,35 @@ export function CandidateReviewContent({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [reportPending, setReportPending] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    let retryTimer: number | undefined;
 
     (async () => {
       try {
-        const resources = await loadCandidateReview(campaignId, candidateId);
+        const [readyReports, resources] = await Promise.all([
+          listReports(),
+          loadCandidateReview(campaignId, candidateId),
+        ]);
         if (cancelled) return;
 
         if (!resources.candidate) {
           setError(t('review.loadFailed'));
+          return;
+        }
+        if (
+          resources.candidate.session_id &&
+          !readyReports.some(
+            (report) => report.session_id === resources.candidate?.session_id,
+          )
+        ) {
+          setReportPending(true);
+          retryTimer = window.setTimeout(() => {
+            if (!cancelled) setRefreshKey((value) => value + 1);
+          }, 5_000);
           return;
         }
 
@@ -155,6 +175,7 @@ export function CandidateReviewContent({
           auditEntries: resources.audit.data?.entries ?? [],
           auditUnavailable: resources.audit.unavailable,
         });
+        setReportPending(false);
         setError(null);
       } catch (e) {
         if (!cancelled) {
@@ -165,8 +186,11 @@ export function CandidateReviewContent({
       }
     })();
 
-    return () => { cancelled = true; };
-  }, [campaignId, candidateId, t]);
+    return () => {
+      cancelled = true;
+      if (retryTimer) window.clearTimeout(retryTimer);
+    };
+  }, [campaignId, candidateId, refreshKey, t]);
 
   const reviewQuestions = useMemo(
     () => (state.session?.questions ?? []).filter(qaNeedsReview),
@@ -253,6 +277,25 @@ export function CandidateReviewContent({
           <Skeleton className="h-72 w-full" />
         </div>
         <p className="sr-only" aria-live="polite">{t('common.loading')}</p>
+      </div>
+    );
+  }
+
+  if (reportPending) {
+    return (
+      <div className="mx-auto flex min-h-[420px] max-w-md flex-col items-center justify-center text-center">
+        <span className="flex h-12 w-12 items-center justify-center rounded-full bg-accent/10 text-accent" aria-hidden>
+          <Hourglass size={22} weight="duotone" />
+        </span>
+        <h1 className="mt-5 text-[20px] font-semibold tracking-tight text-foreground">
+          {t('review.reportPreparingTitle')}
+        </h1>
+        <p className="mt-2 text-[13px] leading-6 text-muted">
+          {t('review.reportPreparingDescription')}
+        </p>
+        <Link href={backHref} className="mt-6 text-[13px] font-medium text-accent hover:underline">
+          {t('common.back')}
+        </Link>
       </div>
     );
   }

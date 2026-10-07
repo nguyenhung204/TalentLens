@@ -208,6 +208,8 @@ services:
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic user.profile.changed --partitions 1 --replication-factor 1 &&
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic audio.assembled --partitions 1 --replication-factor 1 &&
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic session.media_ready --partitions 1 --replication-factor 1 &&
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic stt.offline.ready --partitions 1 --replication-factor 1 &&
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic job_description.updated --partitions 1 --replication-factor 1 &&
         echo "Kafka topics created"
     networks:
       - interview-net
@@ -368,6 +370,8 @@ services:
       context: .
       dockerfile: ai-service/Dockerfile.workers
       target: rich-media-worker
+      args:
+        RICH_MEDIA_WHISPER_MODEL: ${RICH_MEDIA_WHISPER_MODEL:-medium}
     container_name: interview-rich-media-worker
     command: ["python", "-m", "audit.rich_media.worker"]
     environment:
@@ -383,9 +387,12 @@ services:
       DB_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
       WHISPER_MODEL_DIR: /opt/baked-whisper-ggml
       BAKED_WHISPER_HOME: /opt/baked-whisper-ggml
-      WHISPER_MODEL: large-v3
-      RICH_MEDIA_WHISPER_MODEL: large-v3
+      WHISPER_MODEL: ${RICH_MEDIA_WHISPER_MODEL:-medium}
+      RICH_MEDIA_WHISPER_MODEL: ${RICH_MEDIA_WHISPER_MODEL:-medium}
       RICH_MEDIA_WHISPER_DEVICE: auto
+      GROQ_API_KEY: ${GROQ_API_KEY}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      RICH_MEDIA_LLM_ADJUDICATION: "true"
       WHISPER_N_THREADS: "1"
       OMP_NUM_THREADS: "1"
       RICH_MEDIA_LATCH_SEC: ${RICH_MEDIA_LATCH_SEC:-8}
@@ -498,6 +505,7 @@ services:
       PDF_FRONTEND_URL: ${PDF_FRONTEND_URL:-http://frontend:3000}
       PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:3000}
       JD_PREFILTER_LIMIT: ${JD_PREFILTER_LIMIT:-300}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_WEBHOOK_SECRET: ${RESEND_WEBHOOK_SECRET:-}
       MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-interviews@bcn.id.vn}
       MAIL_QUEUE_NAME: ${MAIL_QUEUE_NAME:-mail}

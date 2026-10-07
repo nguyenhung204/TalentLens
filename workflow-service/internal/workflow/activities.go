@@ -71,28 +71,28 @@ type GenerateQuestionInput struct {
 // RouteNextTurnInput is the input for the RouteNextTurn activity (pure I/O).
 // Counters are read-only hints; the workflow owns caps and mutation.
 type RouteNextTurnInput struct {
-	SessionID            string              `json:"sessionId"`
-	LanguagePreference   string              `json:"languagePreference"`
-	CurrentQuestionText  string              `json:"currentQuestionText"`
-	AnswerText           string              `json:"answerText"`
+	SessionID             string              `json:"sessionId"`
+	LanguagePreference    string              `json:"languagePreference"`
+	CurrentQuestionText   string              `json:"currentQuestionText"`
+	AnswerText            string              `json:"answerText"`
 	ConversationalContext string              `json:"conversationalContext,omitempty"`
 	ContextSource         string              `json:"contextSource,omitempty"`
 	ContextConfidence     float32             `json:"contextConfidence,omitempty"`
-	ConversationHistory  []ConversationEntry `json:"conversationHistory,omitempty"`
-	JobDescriptionText   string              `json:"jobDescriptionText,omitempty"`
-	CvSummary            string              `json:"cvSummary,omitempty"`
-	EncourageCount       int                 `json:"encourageCount"`
-	ClarifyCount         int                 `json:"clarifyCount"`
-	ConsecutiveRedirects int                 `json:"consecutiveRedirects"`
-	JDID                 string              `json:"jdId,omitempty"`
-	CVID                 string              `json:"cvId,omitempty"`
-	ExpectedConcepts     []string            `json:"expectedConcepts,omitempty"`
-	PreviousTopics       []PreviousTopic     `json:"previousTopics,omitempty"`
-	FollowUpDepth        int                 `json:"followUpDepth,omitempty"`
-	MaxFollowUpDepth     int                 `json:"maxFollowUpDepth,omitempty"`
-	ExploredTopics       []string            `json:"exploredTopics,omitempty"`
-	ConceptsCovered      []string            `json:"conceptsCovered,omitempty"`
-	PendingConfirmTopic  string              `json:"pendingConfirmTopic,omitempty"`
+	ConversationHistory   []ConversationEntry `json:"conversationHistory,omitempty"`
+	JobDescriptionText    string              `json:"jobDescriptionText,omitempty"`
+	CvSummary             string              `json:"cvSummary,omitempty"`
+	EncourageCount        int                 `json:"encourageCount"`
+	ClarifyCount          int                 `json:"clarifyCount"`
+	ConsecutiveRedirects  int                 `json:"consecutiveRedirects"`
+	JDID                  string              `json:"jdId,omitempty"`
+	CVID                  string              `json:"cvId,omitempty"`
+	ExpectedConcepts      []string            `json:"expectedConcepts,omitempty"`
+	PreviousTopics        []PreviousTopic     `json:"previousTopics,omitempty"`
+	FollowUpDepth         int                 `json:"followUpDepth,omitempty"`
+	MaxFollowUpDepth      int                 `json:"maxFollowUpDepth,omitempty"`
+	ExploredTopics        []string            `json:"exploredTopics,omitempty"`
+	ConceptsCovered       []string            `json:"conceptsCovered,omitempty"`
+	PendingConfirmTopic   string              `json:"pendingConfirmTopic,omitempty"`
 }
 
 // RouteNextTurnResult is the validated action returned by RouteNextTurn.
@@ -186,11 +186,12 @@ type CheckOfflineReadyInput struct {
 	SessionID string `json:"sessionId"`
 }
 
-// OfflineReadyStatus reports whether every QA with audio has an offline decision.
+// OfflineReadyStatus reports whether offline STT and rich media are ready.
 type OfflineReadyStatus struct {
-	Ready     bool `json:"ready"`
-	WithAudio int  `json:"withAudio"`
-	Decided   int  `json:"decided"`
+	Ready          bool `json:"ready"`
+	WithAudio      int  `json:"withAudio"`
+	Decided        int  `json:"decided"`
+	RichMediaReady bool `json:"richMediaReady"`
 }
 
 // SyncPendingAnswersInput refreshes pending answer text from Postgres.

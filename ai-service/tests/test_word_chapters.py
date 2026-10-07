@@ -6,6 +6,8 @@ import os
 import sys
 from pathlib import Path
 
+import numpy as np
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from audit.word_chapters import (
@@ -132,3 +134,24 @@ def test_scrub_strips_leading_cricket_wrapper():
     )
     assert out.startswith("I am Winlach")
     assert "crickets" not in out.casefold()
+
+
+def test_offline_answer_pass_uses_full_decode_without_prompt(monkeypatch, tmp_path: Path):
+    from audit.rich_media import chapters
+
+    class Segment:
+        text = "Tôi xây dựng API bằng NestJS."
+
+    class Backend:
+        kwargs: dict = {}
+
+        def transcribe(self, _audio, **kwargs):
+            self.kwargs = kwargs
+            return [Segment()], object()
+
+    backend = Backend()
+    monkeypatch.setattr(chapters, "get_offline_whisper_backend", lambda: backend)
+    monkeypatch.setattr(chapters, "load_wav_f32_mono_16k", lambda _path: np.ones(1))
+
+    assert chapters.transcribe_answer_text_offline(tmp_path / "answer.wav", language="vi") == Segment.text
+    assert backend.kwargs == {"language": "vi", "beam_size": 5}

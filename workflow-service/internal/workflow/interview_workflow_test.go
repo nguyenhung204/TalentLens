@@ -591,3 +591,85 @@ func TestInterviewWorkflow_ForfeitedCommand(t *testing.T) {
 	assert.Equal(t, PhaseCompleted, result.FinalPhase)
 	assert.Equal(t, "session-forfeited-test", result.SessionID)
 }
+
+// TestInterviewWorkflow_AwaitOfflineSTT_TimeoutFallsBack verifies that when offline STT
+// or rich media never becomes ready, the workflow does not deadlock in an infinite loop.
+// Instead, it times out gracefully and proceeds with evaluation using the best available text.
+func TestInterviewWorkflow_AwaitOfflineSTT_TimeoutFallsBack(t *testing.T) {
+	testSuite := &testsuite.WorkflowTestSuite{}
+	env := testSuite.NewTestWorkflowEnvironment()
+	registerTestActivities(env)
+
+	env.OnActivity(GenerateQuestionActivityName, mock.Anything, mock.Anything).Return(
+		&QuestionRecord{
+			QuestionID:      "q-stt-timeout",
+			QuestionText:    "What are Goroutines?",
+			Topic:           "go",
+			DifficultyLevel: "medium",
+		}, nil,
+	)
+	env.OnActivity(EvaluateAnswerActivityName, mock.Anything, mock.Anything).Return(
+		&EvaluationRecord{
+			Score:                  9.0,
+			Strengths:              []string{"accurate"},
+			Weaknesses:             []string{},
+			ImprovementSuggestions: []string{},
+		}, nil,
+	)
+	env.OnActivity(GenerateSessionSummaryActivityName, mock.Anything, mock.Anything).Return(
+		&SessionSummary{
+			OverallScore:      9.0,
+			PerformanceRating: "excellent",
+			SummaryText:       "Great understanding of concurrency.",
+		}, nil,
+	)
+	env.OnActivity(EmitSessionCompletedActivityName, mock.Anything, mock.Anything).Return(nil)
+	env.OnActivity(EmitQuestionGeneratedActivityName, mock.Anything, mock.Anything).Return(nil)
+	env.OnActivity(RouteNextTurnActivityName, mock.Anything, mock.Anything).Return(
+		&RouteNextTurnResult{Action: "next", SpokenText: "Thanks."}, nil,
+	)
+
+	// Simulate offline STT never becoming ready (Ready: false)
+	env.OnActivity(CheckOfflineReadyActivityName, mock.Anything, mock.Anything).Return(
+		&OfflineReadyStatus{
+			Ready:          false,
+			WithAudio:      1,
+			Decided:        0,
+			RichMediaReady: false,
+		}, nil,
+	)
+
+	signalCandidateGates(env)
+
+	// Candidate submits answer
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(SubmitAnswerSignalName, SubmitAnswerSignal{
+			QuestionID: "q-stt-timeout",
+			TurnID:     "session-stt-timeout:T2",
+			AnswerText: "Goroutines are lightweight threads managed by the Go runtime.",
+		})
+	}, time.Millisecond*100)
+
+	// Candidate ends session
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(CommandSignalName, CommandSignal{Command: "end"})
+	}, time.Millisecond*200)
+
+	env.ExecuteWorkflow(InterviewWorkflow, WorkflowInput{
+		SessionID:    "session-stt-timeout",
+		UserID:       "user-stt",
+		JDID:         "jd-stt",
+		CVID:         "cv-stt",
+		MaxQuestions: 1,
+	})
+
+	assert.True(t, env.IsWorkflowCompleted(), "Workflow should complete even if offline STT never finishes")
+	assert.NoError(t, env.GetWorkflowError())
+
+	var result WorkflowResult
+	assert.NoError(t, env.GetWorkflowResult(&result))
+	assert.Equal(t, PhaseCompleted, result.FinalPhase)
+	assert.Equal(t, "session-stt-timeout", result.SessionID)
+	assert.Len(t, result.Evaluations, 1)
+}
+

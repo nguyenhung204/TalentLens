@@ -59,7 +59,7 @@ CMD ["python", "-m", "audit.integrity.worker"]
 # ── rich-media-worker ─────────────────────────────────────────────────────────
 FROM worker-base AS rich-media-worker
 
-ARG RICH_MEDIA_WHISPER_MODEL=large-v3
+ARG RICH_MEDIA_WHISPER_MODEL=medium
 
 ENV BAKED_WHISPER_HOME=/opt/baked-whisper-ggml \
     WHISPER_MODEL_DIR=/opt/baked-whisper-ggml \
@@ -108,6 +108,7 @@ COPY --chown=app:app ai-service/src/audio/transcription/engines/ ./src/audio/tra
 # Explicit operational entrypoint for safe, one-session recovery of a failed
 # PiP/chapter job. It shares this image's exact FFmpeg and Whisper runtime.
 COPY --chown=app:app ai-service/scripts/reprocess_rich_media.py ./scripts/
+COPY --chown=app:app ai-service/scripts/benchmark_offline_stt.py ./scripts/
 
 USER app
 WORKDIR /app/src
