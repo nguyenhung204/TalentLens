@@ -12,6 +12,7 @@ import type { Producer } from 'kafkajs';
 import { AnswerSubmissionRepository, InterviewQARepository } from '../database';
 import { IdempotentConsumerService } from '../kafka';
 import { KAFKA_PRODUCER } from '../outbox';
+import { withTimeout } from '../common/async-utils';
 import {
   isNonAnswerListeningId,
   toMainListeningQuestionId,
@@ -19,6 +20,7 @@ import {
 
 const TOPIC = 'audio.assembled';
 const OFFLINE_READY_TOPIC = 'stt.offline.ready';
+const OFFLINE_READY_PUBLISH_TIMEOUT_MS = 10_000;
 const GROUP_ID = 'api-gateway-audio-assembled';
 
 const UUID_REGEX =
@@ -384,7 +386,10 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
       return;
     }
     try {
-      await this.kafkaProducer.send({
+      // Bounded: the shared idempotent producer retries indefinitely during a
+      // broker outage, and this runs inside the consumer's message handler.
+      // Temporal's timer is the fallback when this signal is missed.
+      const send = this.kafkaProducer.send({
         topic: OFFLINE_READY_TOPIC,
         messages: [
           {
@@ -397,6 +402,11 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
           },
         ],
       });
+      await withTimeout(
+        send,
+        OFFLINE_READY_PUBLISH_TIMEOUT_MS,
+        'Kafka publish',
+      );
       this.logger.log(
         `Published ${OFFLINE_READY_TOPIC} for session ${sessionId}`,
       );
