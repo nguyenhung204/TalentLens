@@ -292,7 +292,14 @@ export class SessionRepository extends BaseRepository {
   /** Count sessions for a user (for pagination). */
   async countByUser(userId: string): Promise<number> {
     const row = await this.queryOne<{ total: string }>(
-      'SELECT COUNT(*) AS total FROM interview_sessions WHERE user_id = $1',
+      `SELECT COUNT(*) AS total
+       FROM interview_sessions s
+       WHERE s.user_id = $1
+          OR s.candidate_id IN (
+            SELECT cd.id FROM candidates cd
+            JOIN users u ON u.id = $1
+            WHERE cd.user_id = $1 OR LOWER(cd.email) = LOWER(u.email)
+          )`,
       [userId],
     );
     return parseInt(row?.total ?? '0', 10);
@@ -305,11 +312,21 @@ export class SessionRepository extends BaseRepository {
     offset: number,
   ): Promise<SessionRow[]> {
     const result = await this.query<SessionRow>(
-      `SELECT id, job_description_id, cv_document_id, status,
-              started_at, completed_at, duration_seconds, overall_score, created_at
-       FROM interview_sessions
-       WHERE user_id = $1
-       ORDER BY created_at DESC
+      `SELECT s.id, s.job_description_id, s.cv_document_id, s.status,
+              s.started_at, s.completed_at, s.duration_seconds, s.overall_score, s.created_at,
+              COALESCE(c.title, jd.title, 'Interview') AS title,
+              COALESCE(o.name, 'TalentLens') AS company_name
+       FROM interview_sessions s
+       LEFT JOIN campaigns c ON c.id = s.campaign_id
+       LEFT JOIN organizations o ON o.id = c.organization_id
+       LEFT JOIN job_descriptions jd ON jd.id = s.job_description_id
+       WHERE s.user_id = $1
+          OR s.candidate_id IN (
+            SELECT cd.id FROM candidates cd
+            JOIN users u ON u.id = $1
+            WHERE cd.user_id = $1 OR LOWER(cd.email) = LOWER(u.email)
+          )
+       ORDER BY s.created_at DESC
        LIMIT $2 OFFSET $3`,
       [userId, limit, offset],
     );

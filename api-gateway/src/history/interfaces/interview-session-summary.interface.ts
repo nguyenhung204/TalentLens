@@ -8,4 +8,6 @@ export interface InterviewSessionSummary {
   duration_seconds: number | null;
   overall_score: number | null;
   created_at: Date;
+  title: string;
+  company_name: string;
 }

@@ -7,7 +7,6 @@ import { motion, AnimatePresence } from 'motion/react';
 import { useUiStore } from '@/stores/ui-store';
 import { useI18n } from '@/lib/i18n';
 import { useVisibleNavItems, isNavItemActive } from '@/lib/nav-items';
-import { BrandMark } from './brand-mark';
 
 const SIDEBAR_WIDTH_COLLAPSED = 52;
 const SIDEBAR_WIDTH_EXPANDED  = 224;
@@ -45,36 +44,6 @@ export function Sidebar() {
     >
 
       {/* ── Brand lockup ─────────────────────────────────────────────── */}
-      <div
-        className={`flex h-14 shrink-0 items-center border-b border-border ${
-          sidebarExpanded ? 'px-4' : 'justify-center px-0'
-        }`}
-      >
-        <AnimatePresence initial={false} mode="wait">
-          {sidebarExpanded ? (
-            <motion.div
-              key="expanded-brand"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
-            >
-              <BrandMark size="sm" />
-            </motion.div>
-          ) : (
-            <motion.div
-              key="collapsed-brand"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
-            >
-              <BrandMark size="sm" compact />
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
-
       {/* ── Nav items ────────────────────────────────────────────────── */}
       <nav className="flex flex-1 flex-col gap-0.5 px-2 py-3" aria-label="App navigation">
         {visibleItems.map((item) => {
