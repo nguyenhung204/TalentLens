@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import {
@@ -10,6 +10,7 @@ import {
   ShieldCheck,
 } from '@phosphor-icons/react';
 import { useI18n } from '@/lib/i18n';
+import { backoffDelay, scheduleWhenVisible } from '@/lib/visibility-poll';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -46,6 +47,9 @@ import type {
   TechnicalReport,
 } from '@/types/report';
 import type { CampaignSummary } from '@/features/campaigns/types';
+
+const REPORT_RETRY_INITIAL_MS = 5_000;
+const REPORT_RETRY_MAX_MS = 60_000;
 
 const TAB_IDS: ReportTabId[] = [
   'overview',
@@ -123,10 +127,15 @@ export function CandidateReviewContent({
   const [exportingPdf, setExportingPdf] = useState(false);
   const [reportPending, setReportPending] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const reportRetryAttemptRef = useRef(0);
+
+  useEffect(() => {
+    reportRetryAttemptRef.current = 0;
+  }, [campaignId, candidateId]);
 
   useEffect(() => {
     let cancelled = false;
-    let retryTimer: number | undefined;
+    let cancelRetry: (() => void) | undefined;
 
     (async () => {
       try {
@@ -147,9 +156,15 @@ export function CandidateReviewContent({
           )
         ) {
           setReportPending(true);
-          retryTimer = window.setTimeout(() => {
+          // Back off (5s → 60s) and never refetch from a background tab.
+          const delay = backoffDelay(reportRetryAttemptRef.current, {
+            initialMs: REPORT_RETRY_INITIAL_MS,
+            maxMs: REPORT_RETRY_MAX_MS,
+          });
+          reportRetryAttemptRef.current += 1;
+          cancelRetry = scheduleWhenVisible(() => {
             if (!cancelled) setRefreshKey((value) => value + 1);
-          }, 5_000);
+          }, delay);
           return;
         }
 
@@ -175,6 +190,7 @@ export function CandidateReviewContent({
           auditEntries: resources.audit.data?.entries ?? [],
           auditUnavailable: resources.audit.unavailable,
         });
+        reportRetryAttemptRef.current = 0;
         setReportPending(false);
         setError(null);
       } catch (e) {
@@ -188,7 +204,7 @@ export function CandidateReviewContent({
 
     return () => {
       cancelled = true;
-      if (retryTimer) window.clearTimeout(retryTimer);
+      cancelRetry?.();
     };
   }, [campaignId, candidateId, refreshKey, t]);
 

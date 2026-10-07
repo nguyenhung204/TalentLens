@@ -16,7 +16,13 @@ import { MarkdownPreview } from '@/components/markdown-preview';
 import { Code, Eye, PencilSimple } from '@phosphor-icons/react';
 import type { QuestionBankItem } from '@/features/question-bank/types';
 import { answerForLanguage } from '@/lib/expected-answer';
-import { MAX_BULK_CV_FILES } from '@/lib/cv-import';
+import {
+  CV_IMPORT_POLL_INITIAL_MS,
+  CV_IMPORT_POLL_MAX_MS,
+  MAX_BULK_CV_FILES,
+  hasInFlightCvImports,
+} from '@/lib/cv-import';
+import { useBackoffPoll } from '@/lib/visibility-poll';
 import { Button } from '@/components/ui/button';
 import { Badge, type BadgeVariant } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -200,15 +206,28 @@ export default function CampaignDetailPage() {
     if (!loading && questions.length === 0) setShowQuestionEditor(true);
   }, [loading, questions.length]);
 
-  useEffect(() => {
-    if (campaign?.status !== 'draft' && campaign?.status !== 'published') return;
-    const hasPending = importItems.some((i) =>
-      ['pending', 'uploading', 'extracting'].includes(i.status),
-    );
-    if (!hasPending) return;
-    const timer = setInterval(() => void loadAll(), 5000);
-    return () => clearInterval(timer);
-  }, [campaign?.status, importItems, loadAll]);
+  // While CVs are still extracting, poll ONLY the import list (with backoff,
+  // paused in background tabs). The heavier campaign/candidate/question/JD
+  // endpoints are refetched once when the last in-flight import settles.
+  const importsInFlight = useMemo(
+    () => hasInFlightCvImports(importItems),
+    [importItems],
+  );
+  const pollImportStatus = useCallback(async () => {
+    const items = await listCampaignImportItems(id);
+    setImportItems(items);
+    if (hasInFlightCvImports(items)) return true;
+    void loadAll();
+    return false;
+  }, [id, loadAll]);
+  useBackoffPoll({
+    enabled:
+      (campaign?.status === 'draft' || campaign?.status === 'published') &&
+      importsInFlight,
+    poll: pollImportStatus,
+    initialMs: CV_IMPORT_POLL_INITIAL_MS,
+    maxMs: CV_IMPORT_POLL_MAX_MS,
+  });
 
   async function ensureBatch(): Promise<string> {
     if (batchId) return batchId;

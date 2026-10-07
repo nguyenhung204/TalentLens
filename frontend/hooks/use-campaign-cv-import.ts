@@ -1,10 +1,16 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useI18n } from '@/lib/i18n';
 import { showToast } from '@/components/toast-stack';
 import { confirmModal } from '@/components/confirm-dialog';
-import { MAX_BULK_CV_FILES } from '@/lib/cv-import';
+import {
+  CV_IMPORT_POLL_INITIAL_MS,
+  CV_IMPORT_POLL_MAX_MS,
+  MAX_BULK_CV_FILES,
+  hasInFlightCvImports,
+} from '@/lib/cv-import';
+import { useBackoffPoll } from '@/lib/visibility-poll';
 import {
   confirmCampaignImportItem,
   deleteCampaignImportItem,
@@ -38,21 +44,43 @@ export function useCampaignCvImport({
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
 
-  const loadImportItems = useCallback(async (id: string) => {
-    try {
-      setImportItems(await listCampaignImportItems(id));
-    } catch {
-      // Polling is best-effort. Preserve the last successful list rather than
-      // clearing the recruiter's in-progress review on a transient failure.
-    }
-  }, []);
+  const loadImportItems = useCallback(
+    async (id: string): Promise<CampaignImportItem[] | null> => {
+      try {
+        const items = await listCampaignImportItems(id);
+        setImportItems(items);
+        return items;
+      } catch {
+        // Polling is best-effort. Preserve the last successful list rather than
+        // clearing the recruiter's in-progress review on a transient failure.
+        return null;
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!enabled || !campaignId) return;
     void loadImportItems(campaignId);
-    const timer = setInterval(() => void loadImportItems(campaignId), 4000);
-    return () => clearInterval(timer);
   }, [enabled, campaignId, loadImportItems]);
+
+  // Poll only while something is still extracting; back off and pause in
+  // background tabs. Uploads/edits reload explicitly, which re-enables this.
+  const importsInFlight = useMemo(
+    () => hasInFlightCvImports(importItems),
+    [importItems],
+  );
+  const pollImportItems = useCallback(async () => {
+    if (!campaignId) return false;
+    const items = await loadImportItems(campaignId);
+    return items ? hasInFlightCvImports(items) : true;
+  }, [campaignId, loadImportItems]);
+  useBackoffPoll({
+    enabled: enabled && !!campaignId && importsInFlight,
+    poll: pollImportItems,
+    initialMs: CV_IMPORT_POLL_INITIAL_MS,
+    maxMs: CV_IMPORT_POLL_MAX_MS,
+  });
 
   async function uploadFiles(files: FileList | File[]) {
     if (!campaignId) {
