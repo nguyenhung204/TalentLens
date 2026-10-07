@@ -30,7 +30,13 @@ from typing import Any
 
 import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
-from cv_analysis.groq_client import GroqLLMClient, GroqLLMClientError
+from cv_analysis.groq_client import (
+    LANE_LIVE,
+    GroqLLMClient,
+    GroqLLMClientError,
+    llm_call_budget,
+    remaining_llm_budget,
+)
 from cv_analysis.llm_provider import LLMClient
 from ..canary import context_budget_enabled_for_session
 from ..context_budget import (
@@ -113,6 +119,27 @@ QUESTION_GENERATION_TIMEOUT = 120.0  # Increased from 10s for CPU inference
 ANSWER_EVALUATION_TIMEOUT = 120.0  # Increased from 15s for CPU inference
 SESSION_SUMMARY_TIMEOUT = 180.0  # Increased from 20s for CPU inference
 
+# Live interview turns (greeting / question / RouteNextTurn) run while the
+# candidate waits in silence. One overall budget covers the whole model
+# fallback chain + OpenAI fallback + duplicate-question regen; on expiry the
+# caller's deterministic fallback takes over. Summary/eval keep the long
+# client timeout (they run in background workflow activities).
+DEFAULT_INTERVIEW_LLM_TIMEOUT = 12.0
+# Skip the optional duplicate-question regen when less than this remains.
+DUPLICATE_REGEN_MIN_SECONDS = 3.0
+
+
+def _env_seconds(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        logger.warning("Invalid %s=%r; using %.0fs", name, raw, default)
+        return default
+    return value if value > 0 else default
+
 # Default Groq free-tier model. GroqLLMClient automatically tries its
 # FREE_MODELS chain on rate limits or unavailable models.
 DEFAULT_MODEL = "openai/gpt-oss-120b"
@@ -141,7 +168,6 @@ class LLMService:
             )
             fallback_models: list[str] | None = []
             use_json = True
-            timeout = float(os.environ.get("INTERVIEW_LLM_TIMEOUT", "45"))
             provider = "openai"
         else:
             interview_key = os.environ.get("GROQ_API_KEY", "")
@@ -159,8 +185,18 @@ class LLMService:
                 else None
             )
             use_json = True
-            timeout = SESSION_SUMMARY_TIMEOUT
             provider = "groq"
+
+        # Per-request client timeout is the long (summary/eval) bound; live
+        # calls are additionally capped by ``self._live_timeout`` via
+        # llm_call_budget so a slow provider can never stall a live turn.
+        self._live_timeout = _env_seconds(
+            "INTERVIEW_LLM_TIMEOUT", DEFAULT_INTERVIEW_LLM_TIMEOUT
+        )
+        timeout = max(
+            self._live_timeout,
+            _env_seconds("INTERVIEW_LLM_LONG_TIMEOUT", SESSION_SUMMARY_TIMEOUT),
+        )
 
         self._llm_client = llm_client or GroqLLMClient(
             api_key=interview_key,
@@ -172,14 +208,24 @@ class LLMService:
         )
         logger.info(
             "LLMService initialized: provider=%s model=%s base_url=%s "
-            "timeout=%.0fs fallback_count=%s has_key=%s",
+            "timeout=%.0fs live_timeout=%.0fs fallback_count=%s has_key=%s",
             provider,
             model,
             interview_base,
             timeout,
+            self._live_timeout,
             len(fallback_models) if fallback_models is not None else "default",
             bool(interview_key),
         )
+
+    @property
+    def live_timeout(self) -> float:
+        """Overall budget (seconds) for one live interview LLM turn."""
+        return getattr(self, "_live_timeout", DEFAULT_INTERVIEW_LLM_TIMEOUT)
+
+    def _live_budget(self):
+        """Live lane + INTERVIEW_LLM_TIMEOUT; nests inside any gRPC-deadline budget."""
+        return llm_call_budget(self.live_timeout, lane=LANE_LIVE)
 
     def generate_greeting(
         self,
@@ -190,6 +236,14 @@ class LLMService:
 
         Falls back to a static bilingual script if the LLM fails.
         """
+        with self._live_budget():
+            return self._generate_greeting(request, language_preference)
+
+    def _generate_greeting(
+        self,
+        request: pb2.QuestionRequest,
+        language_preference: str = "en",
+    ) -> pb2.QuestionResponse:
         start_time = time.monotonic()
         lang = language_preference if language_preference in ("en", "vi") else "en"
         jd_snippet = (request.job_description_text or "").strip()
@@ -264,6 +318,21 @@ class LLMService:
         Raises:
             LLMServiceError: If generation fails (timeout, LLM error, parse error).
         """
+        with self._live_budget():
+            return self._generate_question(
+                request,
+                language_preference=language_preference,
+                interview_phase=interview_phase,
+                conversation_history=conversation_history,
+            )
+
+    def _generate_question(
+        self,
+        request: pb2.QuestionRequest,
+        language_preference: str = "en",
+        interview_phase: str = "structured",
+        conversation_history: list[ConversationEntry] | None = None,
+    ) -> pb2.QuestionResponse:
         start_time = time.monotonic()
         if conversation_history is None:
             conversation_history = []
@@ -339,6 +408,10 @@ class LLMService:
                 question_text = str(question_text or "")
 
             accepted_dup = False
+            remaining = remaining_llm_budget()
+            regen_affordable = (
+                remaining is None or remaining >= DUPLICATE_REGEN_MIN_SECONDS
+            )
             if (
                 use_budget
                 and duplicate_question_guard_enabled()
@@ -348,6 +421,13 @@ class LLMService:
                     compressed_summary=compressed_summary,
                 )
             ):
+                if not regen_affordable:
+                    logger.info(
+                        "interview.duplicate_regen_skipped session_id=%s "
+                        "remaining_budget=%.1fs",
+                        request.session_id,
+                        remaining or 0.0,
+                    )
                 regen_prompt = (
                     user_prompt
                     + "\n\nIMPORTANT: Avoid repeating topics already covered. "
@@ -355,16 +435,17 @@ class LLMService:
                     + (covered_hint or question_text[:120])
                 )
                 try:
-                    parsed2 = self._llm_client.generate_json(
-                        system_prompt=system_prompt,
-                        user_prompt=regen_prompt,
-                        temperature=0.5,
-                        max_tokens=2048,
-                    )
-                    q2 = parsed2.get("question_text") or question_text
-                    if isinstance(q2, str) and q2.strip():
-                        question_text = q2
-                        parsed = {**parsed, **parsed2, "question_text": question_text}
+                    if regen_affordable:
+                        parsed2 = self._llm_client.generate_json(
+                            system_prompt=system_prompt,
+                            user_prompt=regen_prompt,
+                            temperature=0.5,
+                            max_tokens=2048,
+                        )
+                        q2 = parsed2.get("question_text") or question_text
+                        if isinstance(q2, str) and q2.strip():
+                            question_text = q2
+                            parsed = {**parsed, **parsed2, "question_text": question_text}
                 except Exception:  # noqa: BLE001
                     pass
                 if is_duplicate_question(
@@ -793,13 +874,14 @@ class LLMService:
         On any parse/validation failure returns a safe fallback: action=next
         with a language-correct spoken bridge.
         """
-        return execute_route_next_turn(
-            self._llm_client,
-            request,
-            consecutive_redirects=consecutive_redirects,
-            scripted_reading_nudge=scripted_reading_nudge,
-            validate_language=self._validate_language,
-        )
+        with self._live_budget():
+            return execute_route_next_turn(
+                self._llm_client,
+                request,
+                consecutive_redirects=consecutive_redirects,
+                scripted_reading_nudge=scripted_reading_nudge,
+                validate_language=self._validate_language,
+            )
 
     @staticmethod
     def _route_next_turn_fallback(

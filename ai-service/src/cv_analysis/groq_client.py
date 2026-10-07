@@ -11,6 +11,9 @@ live interview — without shrinking prompts.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
+from dataclasses import dataclass
 from enum import Enum
 import json
 import logging
@@ -18,7 +21,7 @@ import os
 import random
 import threading
 import time
-from typing import Any
+from typing import Any, Callable, Iterator
 
 import httpx
 
@@ -35,6 +38,8 @@ class FailureClassification(str, Enum):
     CLIENT_ERROR = "client_error"                  # 400 (except json_validate), 422
     INVALID_RESPONSE = "invalid_response"          # JSON parse failed, empty tool call
     CHAIN_EXHAUSTED = "chain_exhausted"            # All models in chain exhausted
+    BUDGET_EXHAUSTED = "budget_exhausted"          # Caller deadline spent / client gone
+    LANE_SATURATED = "lane_saturated"              # Concurrency lane full past acquire timeout
 
 
 class GroqLLMClientError(Exception):
@@ -148,9 +153,97 @@ class ModelHealthRegistry:
 
 model_health_registry = ModelHealthRegistry()
 
-# Concurrency limit to prevent concurrent CV/JD requests from saturating Groq TPM
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    try:
+        return float(raw) if raw else default
+    except ValueError:
+        return default
+
+
+# Two independent concurrency lanes so Kafka CV/JD batch jobs can never queue
+# live interview turns (RouteNextTurn / GenerateQuestion) behind them.
+#   batch: CV analysis, JD analysis, evaluation/summary — protects Groq TPM.
+#   live:  realtime interview calls — sized for concurrent sessions.
+# Acquires are bounded: a saturated lane fails fast with a GroqLLMClientError
+# (callers already have deterministic fallbacks) instead of blocking forever.
 _GROQ_MAX_CONCURRENT = int(os.environ.get("GROQ_MAX_CONCURRENT_CALLS", "3"))
-_GROQ_SEMAPHORE = threading.Semaphore(_GROQ_MAX_CONCURRENT)
+_GROQ_SEMAPHORE = threading.Semaphore(_GROQ_MAX_CONCURRENT)  # batch lane
+_GROQ_LIVE_MAX_CONCURRENT = int(os.environ.get("GROQ_LIVE_MAX_CONCURRENT_CALLS", "8"))
+_GROQ_LIVE_SEMAPHORE = threading.Semaphore(_GROQ_LIVE_MAX_CONCURRENT)
+_BATCH_ACQUIRE_TIMEOUT = _env_float("GROQ_BATCH_ACQUIRE_TIMEOUT_SECONDS", 300.0)
+_LIVE_ACQUIRE_TIMEOUT = _env_float("GROQ_LIVE_ACQUIRE_TIMEOUT_SECONDS", 3.0)
+# Below this remaining budget a new upstream attempt cannot realistically finish.
+MIN_ATTEMPT_SECONDS = _env_float("LLM_MIN_ATTEMPT_SECONDS", 1.0)
+
+LANE_LIVE = "live"
+LANE_BATCH = "batch"
+
+
+@dataclass(frozen=True)
+class LLMCallBudget:
+    """Deadline + lane for the LLM calls made inside ``llm_call_budget``."""
+
+    deadline: float | None  # time.monotonic() absolute; None = client default
+    lane: str = LANE_BATCH
+    is_active: Callable[[], bool] | None = None
+
+    def remaining(self) -> float | None:
+        if self.deadline is None:
+            return None
+        return self.deadline - time.monotonic()
+
+    def cancelled(self) -> bool:
+        if self.is_active is None:
+            return False
+        try:
+            return not bool(self.is_active())
+        except Exception:  # noqa: BLE001
+            return False
+
+
+_CURRENT_BUDGET: contextvars.ContextVar[LLMCallBudget | None] = contextvars.ContextVar(
+    "llm_call_budget", default=None
+)
+
+
+@contextlib.contextmanager
+def llm_call_budget(
+    seconds: float | None,
+    *,
+    lane: str = LANE_BATCH,
+    is_active: Callable[[], bool] | None = None,
+) -> Iterator[LLMCallBudget]:
+    """Bound every LLM call in this block by one overall deadline.
+
+    The deadline covers the whole model fallback chain, retry sleeps, the
+    OpenAI fallback and any follow-up call (e.g. duplicate-question regen).
+    ``is_active`` (typically ``grpc.ServicerContext.is_active``) stops further
+    upstream attempts once the client has gone away. A nested budget can only
+    tighten the outer deadline, never extend it. Context-local, so it follows
+    ``asyncio.to_thread`` but never leaks across gRPC worker threads.
+    """
+    outer = _CURRENT_BUDGET.get()
+    deadline = time.monotonic() + max(0.0, float(seconds)) if seconds is not None else None
+    if outer is not None and outer.deadline is not None:
+        deadline = outer.deadline if deadline is None else min(deadline, outer.deadline)
+    budget = LLMCallBudget(deadline=deadline, lane=lane, is_active=is_active)
+    token = _CURRENT_BUDGET.set(budget)
+    try:
+        yield budget
+    finally:
+        _CURRENT_BUDGET.reset(token)
+
+
+def current_llm_budget() -> LLMCallBudget | None:
+    return _CURRENT_BUDGET.get()
+
+
+def remaining_llm_budget() -> float | None:
+    """Seconds left in the active budget (None when unbounded)."""
+    budget = _CURRENT_BUDGET.get()
+    return budget.remaining() if budget is not None else None
 
 
 class GroqLLMClient:
@@ -369,16 +462,17 @@ class GroqLLMClient:
                 )
                 continue
 
+            lane_slot, attempt_timeout = self._begin_attempt(use_model)
             start_time = time.monotonic()
             try:
-                with _GROQ_SEMAPHORE:
-                    result = self._call_chat_completions(
-                        model=use_model,
-                        system_prompt=system_prompt,
-                        user_prompt=user_prompt,
-                        temperature=temperature,
-                        max_tokens=max_tokens,
-                    )
+                result = self._call_chat_completions(
+                    model=use_model,
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    timeout=attempt_timeout,
+                )
                 elapsed_ms = (time.monotonic() - start_time) * 1000
                 self._health_registry.record_success(use_model)
                 logger.info(
@@ -504,6 +598,8 @@ class GroqLLMClient:
                     groq_exhausted_retryable = True
                     continue
                 raise
+            finally:
+                lane_slot.release()
 
         if groq_exhausted_retryable and self._openai_api_key:
             fallback_reason = (
@@ -558,6 +654,7 @@ class GroqLLMClient:
         fallback_reason: str,
     ) -> dict:
         """Execute OpenAI fallback chat completion with full observability."""
+        attempt_timeout = self._attempt_timeout(self._openai_model)
         fallback_start = time.monotonic()
         classification_str = last_classification.value if last_classification else "unknown"
 
@@ -575,6 +672,7 @@ class GroqLLMClient:
                 user_prompt=user_prompt,
                 temperature=temperature,
                 max_tokens=max_tokens,
+                timeout=attempt_timeout,
             )
             elapsed_ms = (time.monotonic() - fallback_start) * 1000
             logger.info(
@@ -719,18 +817,19 @@ class GroqLLMClient:
                 logger.info("Skipping tool-call model=%s in cooldown (%.1fs remaining)", use_model, remaining)
                 continue
 
+            lane_slot, attempt_timeout = self._begin_attempt(use_model)
             start_time = time.monotonic()
             try:
-                with _GROQ_SEMAPHORE:
-                    result = self._call_tool_completions(
-                        model=use_model,
-                        system_prompt=system_prompt,
-                        user_prompt=user_prompt,
-                        tools=tools,
-                        temperature=temperature,
-                        max_tokens=max_tokens,
-                        tool_choice=tool_choice,
-                    )
+                result = self._call_tool_completions(
+                    model=use_model,
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    tools=tools,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    tool_choice=tool_choice,
+                    timeout=attempt_timeout,
+                )
                 elapsed_ms = (time.monotonic() - start_time) * 1000
                 self._health_registry.record_success(use_model)
                 logger.info("Tool-call succeeded: provider=groq, model=%s, latency_ms=%.1f", use_model, elapsed_ms)
@@ -751,7 +850,7 @@ class GroqLLMClient:
                         wait = None
                     cooldown = self._health_registry.record_429(use_model, wait)
                     if wait is not None and 0 < wait <= 2.0:
-                        time.sleep(wait)
+                        self._sleep_within_budget(wait)
                     groq_exhausted_retryable = True
                     logger.warning("HTTP %s rate limit on tool-call model=%s, cooldown=%.1fs", status, use_model, cooldown)
                     continue
@@ -796,6 +895,8 @@ class GroqLLMClient:
                 groq_exhausted_retryable = True
                 logger.warning("Tool-call failed on model=%s (%s), trying next", use_model, e)
                 continue
+            finally:
+                lane_slot.release()
 
         if groq_exhausted_retryable and self._openai_api_key:
             fallback_reason = (
@@ -853,6 +954,7 @@ class GroqLLMClient:
         fallback_reason: str,
     ) -> dict[str, Any]:
         """Execute OpenAI tool-call fallback with full observability."""
+        attempt_timeout = self._attempt_timeout(self._openai_model)
         fallback_start = time.monotonic()
         classification_str = last_classification.value if last_classification else "unknown"
 
@@ -872,6 +974,7 @@ class GroqLLMClient:
                 temperature=temperature,
                 max_tokens=max_tokens,
                 tool_choice=tool_choice,
+                timeout=attempt_timeout,
             )
             elapsed_ms = (time.monotonic() - fallback_start) * 1000
             logger.info(
@@ -965,6 +1068,82 @@ class GroqLLMClient:
                 chain.append(model)
         return self._health_registry.filter_active_chain(chain)
 
+    def _attempt_timeout(self, model: str) -> float | None:
+        """Per-request timeout for the next upstream attempt under the active budget.
+
+        Returns None when no budget is active or the client timeout is already
+        tighter (requests then use the client's configured timeout). Raises
+        BUDGET_EXHAUSTED when the caller is gone or too little time is left
+        for a meaningful attempt, so the chain stops instead of overrunning
+        the caller's deadline.
+        """
+        budget = current_llm_budget()
+        if budget is None:
+            return None
+        if budget.cancelled():
+            raise GroqLLMClientError(
+                f"LLM call abandoned before model={model}: caller is no longer active",
+                model=model,
+                classification=FailureClassification.BUDGET_EXHAUSTED,
+            )
+        remaining = budget.remaining()
+        if remaining is None:
+            return None
+        if remaining < MIN_ATTEMPT_SECONDS:
+            raise GroqLLMClientError(
+                f"LLM budget exhausted before model={model} "
+                f"(remaining={max(remaining, 0.0):.2f}s)",
+                model=model,
+                classification=FailureClassification.BUDGET_EXHAUSTED,
+            )
+        if remaining >= self._timeout:
+            return None
+        return remaining
+
+    def _acquire_lane_slot(self, model: str) -> threading.Semaphore:
+        """Acquire a concurrency slot for the active lane; fail fast when saturated."""
+        budget = current_llm_budget()
+        lane = budget.lane if budget is not None else LANE_BATCH
+        if lane == LANE_LIVE:
+            semaphore, wait = _GROQ_LIVE_SEMAPHORE, _LIVE_ACQUIRE_TIMEOUT
+        else:
+            semaphore, wait = _GROQ_SEMAPHORE, _BATCH_ACQUIRE_TIMEOUT
+        remaining = budget.remaining() if budget is not None else None
+        if remaining is not None:
+            wait = max(0.0, min(wait, remaining - MIN_ATTEMPT_SECONDS))
+        if not semaphore.acquire(timeout=wait):
+            raise GroqLLMClientError(
+                f"LLM {lane} lane saturated (waited {wait:.1f}s) for model={model}",
+                model=model,
+                classification=FailureClassification.LANE_SATURATED,
+            )
+        return semaphore
+
+    def _begin_attempt(self, model: str) -> tuple[threading.Semaphore, float | None]:
+        """Budget pre-check, lane slot, then the timeout left *after* queueing."""
+        self._attempt_timeout(model)
+        slot = self._acquire_lane_slot(model)
+        try:
+            return slot, self._attempt_timeout(model)
+        except BaseException:
+            slot.release()
+            raise
+
+    @staticmethod
+    def _sleep_within_budget(seconds: float) -> None:
+        """Retry backoff that never sleeps past the caller's deadline."""
+        remaining = remaining_llm_budget()
+        if remaining is not None:
+            seconds = min(seconds, remaining - MIN_ATTEMPT_SECONDS)
+        if seconds > 0:
+            time.sleep(seconds)
+
+    @staticmethod
+    def _timeout_kwargs(timeout: float | None) -> dict[str, Any]:
+        if timeout is None:
+            return {}
+        return {"timeout": httpx.Timeout(timeout, connect=min(10.0, timeout))}
+
     def _openai_headers(self) -> dict[str, str]:
         return {
             "Content-Type": "application/json",
@@ -978,6 +1157,7 @@ class GroqLLMClient:
         user_prompt: str,
         temperature: float,
         max_tokens: int = 4096,
+        timeout: float | None = None,
     ) -> dict:
         """Call the Groq chat completions endpoint with JSON mode."""
         url = f"{self._base_url}/chat/completions"
@@ -995,7 +1175,7 @@ class GroqLLMClient:
 
         logger.debug(f"Calling Groq API: model={model}, url={url}")
 
-        response = self._client.post(url, json=payload)
+        response = self._client.post(url, json=payload, **self._timeout_kwargs(timeout))
         response.raise_for_status()
 
         response_data = response.json()
@@ -1010,6 +1190,7 @@ class GroqLLMClient:
         user_prompt: str,
         temperature: float,
         max_tokens: int = 4096,
+        timeout: float | None = None,
     ) -> dict:
         """Same prompt as Groq, via OpenAI ChatGPT (interview OPENAI_API_KEY)."""
         model = self._openai_model
@@ -1027,7 +1208,12 @@ class GroqLLMClient:
             payload["response_format"] = {"type": "json_object"}
 
         logger.info("Calling OpenAI fallback: model=%s url=%s", model, url)
-        response = self._client.post(url, json=payload, headers=self._openai_headers())
+        response = self._client.post(
+            url,
+            json=payload,
+            headers=self._openai_headers(),
+            **self._timeout_kwargs(timeout),
+        )
         response.raise_for_status()
         content = response.json()["choices"][0]["message"]["content"]
         return self._parse_json_content(content, model)
@@ -1041,6 +1227,7 @@ class GroqLLMClient:
         temperature: float,
         max_tokens: int,
         tool_choice: str | dict[str, Any],
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         url = f"{self._base_url}/chat/completions"
         payload: dict[str, Any] = {
@@ -1054,7 +1241,7 @@ class GroqLLMClient:
             "tools": tools,
             "tool_choice": tool_choice,
         }
-        response = self._client.post(url, json=payload)
+        response = self._client.post(url, json=payload, **self._timeout_kwargs(timeout))
         response.raise_for_status()
         return self._parse_tool_message(response.json()["choices"][0]["message"], model)
 
@@ -1066,6 +1253,7 @@ class GroqLLMClient:
         temperature: float,
         max_tokens: int,
         tool_choice: str | dict[str, Any],
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         model = self._openai_model
         url = f"{self._openai_base_url}/chat/completions"
@@ -1080,7 +1268,12 @@ class GroqLLMClient:
             "tools": tools,
             "tool_choice": tool_choice,
         }
-        response = self._client.post(url, json=payload, headers=self._openai_headers())
+        response = self._client.post(
+            url,
+            json=payload,
+            headers=self._openai_headers(),
+            **self._timeout_kwargs(timeout),
+        )
         response.raise_for_status()
         return self._parse_tool_message(response.json()["choices"][0]["message"], model)
 

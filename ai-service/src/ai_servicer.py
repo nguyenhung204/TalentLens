@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
+import time
 import uuid
-from typing import TYPE_CHECKING, Iterator
+from collections import OrderedDict
+from typing import TYPE_CHECKING, Any, Iterator
 
 import grpc
 
@@ -26,6 +29,7 @@ from audio.recording import (
     iter_stream_audio,
 )
 from mail_ai import MailAICapabilities
+from cv_analysis.groq_client import LANE_BATCH, LANE_LIVE, llm_call_budget
 
 if TYPE_CHECKING:
     from infrastructure.service_registry import ServiceRegistry
@@ -45,6 +49,100 @@ METADATA_TURN_ID = "x-turn-id"
 DEFAULT_LANGUAGE_PREFERENCE = "en"
 DEFAULT_INTERVIEW_PHASE = "structured"
 DEFAULT_HAS_CV = False
+
+
+# Leave the caller a little slack to receive our (fallback) answer before its
+# own deadline fires.
+_RPC_DEADLINE_SAFETY_SECONDS = 0.25
+
+# In-memory per-session maps (turn counter, scripted-reading nudge) are cleared
+# by GenerateSessionSummary, but abandoned sessions never reach it. Bound them.
+_SESSION_STATE_MAX_ENTRIES = int(os.environ.get("AI_SESSION_STATE_MAX_ENTRIES", "5000"))
+_SESSION_STATE_TTL_SECONDS = float(
+    os.environ.get("AI_SESSION_STATE_TTL_SECONDS", str(12 * 3600))
+)
+
+
+class _ExpiringSessionMap:
+    """LRU + TTL bounded ``session_id -> value`` map (caller provides locking).
+
+    Entries expire ``ttl_seconds`` after their last write and the least
+    recently written entries are evicted beyond ``max_entries``. The TTL is far
+    longer than any interview so live sessions never lose their turn counter.
+    """
+
+    def __init__(self, *, max_entries: int, ttl_seconds: float) -> None:
+        self._max_entries = max(1, int(max_entries))
+        self._ttl_seconds = float(ttl_seconds)
+        self._items: OrderedDict[str, tuple[float, Any]] = OrderedDict()
+
+    def _expire(self, now: float) -> None:
+        while self._items:
+            key, (written_at, _value) = next(iter(self._items.items()))
+            if now - written_at <= self._ttl_seconds:
+                break
+            self._items.pop(key, None)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        now = time.monotonic()
+        self._expire(now)
+        item = self._items.get(key)
+        return default if item is None else item[1]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        now = time.monotonic()
+        self._items.pop(key, None)
+        self._items[key] = (now, value)
+        self._expire(now)
+        while len(self._items) > self._max_entries:
+            self._items.popitem(last=False)
+
+    def pop(self, key: str, default: Any = None) -> Any:
+        item = self._items.pop(key, None)
+        return default if item is None else item[1]
+
+    def __contains__(self, key: object) -> bool:
+        return self.get(key) is not None  # type: ignore[arg-type]
+
+    def __len__(self) -> int:
+        self._expire(time.monotonic())
+        return len(self._items)
+
+
+def _rpc_llm_budget(
+    context: grpc.ServicerContext,
+    *,
+    lane: str,
+    cap_seconds: float | None = None,
+):
+    """LLM budget bound to the caller's gRPC deadline and liveness.
+
+    Every model attempt inside the block is capped by ``context.time_remaining()``
+    (minus a small safety margin) and skipped once ``context.is_active()`` turns
+    False, so a cancelled / timed-out RPC stops burning provider quota and
+    worker threads.
+    """
+    seconds = cap_seconds
+    try:
+        remaining = context.time_remaining()
+    except Exception:  # noqa: BLE001
+        remaining = None
+    if isinstance(remaining, (int, float)) and remaining < 1e7:
+        bounded = max(0.0, float(remaining) - _RPC_DEADLINE_SAFETY_SECONDS)
+        seconds = bounded if seconds is None else min(seconds, bounded)
+    is_active = getattr(context, "is_active", None)
+    return llm_call_budget(
+        seconds,
+        lane=lane,
+        is_active=is_active if callable(is_active) else None,
+    )
+
+
+def _rpc_cancelled(context: grpc.ServicerContext) -> bool:
+    try:
+        return context.is_active() is False
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _extract_metadata_value(context: grpc.ServicerContext, key: str) -> str | None:
@@ -139,10 +237,16 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
         self._flow_manager = InterviewFlowManager()
         self._assembly_guard = StreamAudioAssemblerGuard()
         self._turn_counter_lock = threading.Lock()
-        self._turn_counter_by_session: dict[str, int] = {}
+        self._turn_counter_by_session = _ExpiringSessionMap(
+            max_entries=_SESSION_STATE_MAX_ENTRIES,
+            ttl_seconds=_SESSION_STATE_TTL_SECONDS,
+        )
         # Soft integrity: last turn flagged as scripted reading (verbal nudge once).
         self._scripted_lock = threading.Lock()
-        self._last_turn_scripted: dict[str, bool] = {}
+        self._last_turn_scripted = _ExpiringSessionMap(
+            max_entries=_SESSION_STATE_MAX_ENTRIES,
+            ttl_seconds=_SESSION_STATE_TTL_SECONDS,
+        )
 
     def _set_last_turn_scripted(self, session_id: str, is_scripted: bool) -> None:
         if not session_id:
@@ -185,10 +289,11 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
         """Return three editable invitation-email drafts and never send mail."""
         language = request.language if request.language in ("en", "vi") else "en"
         if request.invite_id == "mail-content-assist":
-            return self._generate_mail_content_assistance(request, language)
+            with _rpc_llm_budget(context, lane=LANE_BATCH):
+                return self._generate_mail_content_assistance(request, language)
         fallback = self._invitation_email_fallbacks(request, language)
         llm_service = self._registry.llm_service
-        if llm_service is None:
+        if llm_service is None or _rpc_cancelled(context):
             return pb2.InvitationEmailDraftResponse(drafts=fallback)
 
         system_prompt = (
@@ -209,12 +314,13 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
             }
         )
         try:
-            payload = llm_service._llm_client.generate_json(
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
-                temperature=0.55,
-                max_tokens=1200,
-            )
+            with _rpc_llm_budget(context, lane=LANE_BATCH):
+                payload = llm_service._llm_client.generate_json(
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    temperature=0.55,
+                    max_tokens=1200,
+                )
             raw_drafts = payload.get("drafts", []) if isinstance(payload, dict) else []
             drafts = [
                 pb2.InvitationEmailDraft(subject=item["subject"].strip(), body=item["body"].strip())
@@ -289,14 +395,15 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
     ) -> pb2.MailContentResponse:
         """Generate a proposal only. Failed calls never return blank content."""
         try:
-            result = self._mail_ai.generate_content(
-                action=request.action,
-                instruction=request.instruction,
-                subject=request.subject,
-                body=request.body,
-                language=request.language,
-                campaign_context=request.campaign_context,
-            )
+            with _rpc_llm_budget(context, lane=LANE_BATCH):
+                result = self._mail_ai.generate_content(
+                    action=request.action,
+                    instruction=request.instruction,
+                    subject=request.subject,
+                    body=request.body,
+                    language=request.language,
+                    campaign_context=request.campaign_context,
+                )
             logger.info(
                 "GenerateMailContent action=%s | subject_changed=%s | in=%r | out=%r",
                 request.action,
@@ -318,7 +425,10 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
     ) -> pb2.MailDesignResponse:
         """Generate validated layout markup; organization scoping happens upstream."""
         try:
-            result = self._mail_ai.generate_design(prompt=request.prompt, language=request.language)
+            with _rpc_llm_budget(context, lane=LANE_BATCH):
+                result = self._mail_ai.generate_design(
+                    prompt=request.prompt, language=request.language
+                )
             return pb2.MailDesignResponse(html=result.html, style=result.style)
         except ValueError as exc:
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
@@ -380,11 +490,12 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
 
         # Greeting turn: skip flow manager / technical question generation
         if getattr(request, "is_greeting", False):
-            if llm_service is not None:
-                return llm_service.generate_greeting(
-                    request,
-                    language_preference=language_preference,
-                )
+            if llm_service is not None and not _rpc_cancelled(context):
+                with _rpc_llm_budget(context, lane=LANE_LIVE):
+                    return llm_service.generate_greeting(
+                        request,
+                        language_preference=language_preference,
+                    )
             fallback = (
                 "Xin chào và chào mừng bạn đến buổi phỏng vấn trên TalentLens. "
                 "Tôi là AI Proctor. Khi bạn sẵn sàng, hãy nhấn nút Tôi đã sẵn sàng."
@@ -440,12 +551,13 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
         )
 
         if llm_service is not None:
-            return llm_service.generate_question(
-                request,
-                language_preference=language_preference,
-                interview_phase=determined_phase,
-                conversation_history=conversation_history,
-            )
+            with _rpc_llm_budget(context, lane=LANE_LIVE):
+                return llm_service.generate_question(
+                    request,
+                    language_preference=language_preference,
+                    interview_phase=determined_phase,
+                    conversation_history=conversation_history,
+                )
 
         # Stub response
         return pb2.QuestionResponse(
@@ -480,10 +592,11 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
 
         llm_service = self._registry.llm_service
         if llm_service is not None:
-            return llm_service.evaluate_answer(
-                request,
-                language_preference=language_preference,
-            )
+            with _rpc_llm_budget(context, lane=LANE_BATCH):
+                return llm_service.evaluate_answer(
+                    request,
+                    language_preference=language_preference,
+                )
 
         # Stub response
         return pb2.EvaluationResponse(
@@ -512,10 +625,11 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
         llm_service = self._registry.llm_service
         if llm_service is not None:
             scripted_nudge = self._consume_last_turn_scripted(request.session_id)
-            return llm_service.route_next_turn(
-                request,
-                scripted_reading_nudge=scripted_nudge,
-            )
+            with _rpc_llm_budget(context, lane=LANE_LIVE):
+                return llm_service.route_next_turn(
+                    request,
+                    scripted_reading_nudge=scripted_nudge,
+                )
 
         lang = (
             request.language_preference
@@ -691,10 +805,11 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
         language_preference = metadata["language_preference"]
         llm_service = self._registry.llm_service
         if llm_service is not None:
-            return llm_service.evaluate_session(
-                request,
-                language_preference=language_preference,
-            )
+            with _rpc_llm_budget(context, lane=LANE_BATCH):
+                return llm_service.evaluate_session(
+                    request,
+                    language_preference=language_preference,
+                )
         return pb2.SessionEvaluationResponse(
             overall_score=5.0,
             performance_rating="average",
@@ -726,10 +841,11 @@ class AIServiceServicer(pb2_grpc.AIServiceServicer):
 
         llm_service = self._registry.llm_service
         if llm_service is not None:
-            response = llm_service.generate_session_summary(
-                request,
-                language_preference=language_preference,
-            )
+            with _rpc_llm_budget(context, lane=LANE_BATCH):
+                response = llm_service.generate_session_summary(
+                    request,
+                    language_preference=language_preference,
+                )
             self._clear_session_ephemera(request.session_id)
             return response
 

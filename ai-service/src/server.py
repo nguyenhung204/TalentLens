@@ -213,7 +213,7 @@ def start_kafka_consumer(registry: ServiceRegistry) -> None:
     Args:
         registry: The ServiceRegistry instance.
     """
-    from infrastructure.idempotent_store import IdempotentStore
+    from infrastructure.idempotent_store import create_idempotent_store
     from messaging.consumer import AIKafkaConsumer
     from messaging.producer import AIKafkaProducer
 
@@ -228,8 +228,8 @@ def start_kafka_consumer(registry: ServiceRegistry) -> None:
     if registry.audio_assembler_service is not None:
         registry.audio_assembler_service._kafka_producer = producer
 
-    # Initialize idempotent store
-    idempotent_store = IdempotentStore()
+    # Initialize idempotent store (memory + durable processed_events layer)
+    idempotent_store = create_idempotent_store()
 
     # Initialize Kafka consumer
     consumer = AIKafkaConsumer(
@@ -246,16 +246,69 @@ def start_kafka_consumer(registry: ServiceRegistry) -> None:
     logger.info("Kafka consumer infrastructure started")
 
 
+# The sync gRPC server dedicates one pool thread to every in-flight RPC for its
+# whole lifetime. A live interview holds a StreamAudio stream (minutes) and
+# GenerateTTS streams in parallel with unary LLM calls, so the old default of
+# 10 threads let ~3 concurrent interviews starve everything else — including
+# grpc.health.v1 checks, which queued behind them indefinitely.
+DEFAULT_MAX_WORKERS = 64
+# Conversation history travels in the x-conversation-history metadata header
+# (see ai_servicer._extract_bilingual_metadata); gRPC's 8 KiB default metadata
+# limit rejects long interviews with RESOURCE_EXHAUSTED.
+DEFAULT_MAX_METADATA_BYTES = 64 * 1024
+DEFAULT_MAX_MESSAGE_BYTES = 16 * 1024 * 1024
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        logger.warning("Invalid %s=%r; using default %d", name, raw, default)
+        return default
+
+
+def default_max_workers() -> int:
+    """GRPC_MAX_WORKERS (default 64)."""
+    return max(1, _env_int("GRPC_MAX_WORKERS", DEFAULT_MAX_WORKERS))
+
+
+def _server_options() -> list[tuple[str, int]]:
+    max_metadata = _env_int("GRPC_MAX_METADATA_BYTES", DEFAULT_MAX_METADATA_BYTES)
+    max_message = _env_int("GRPC_MAX_MESSAGE_BYTES", DEFAULT_MAX_MESSAGE_BYTES)
+    return [
+        ("grpc.max_metadata_size", max_metadata),
+        ("grpc.max_receive_message_length", max_message),
+        ("grpc.max_send_message_length", max_message),
+    ]
+
+
+def _max_concurrent_rpcs(max_workers: int) -> int:
+    """Admission limit: never accept more RPCs than there are pool threads.
+
+    With ``maximum_concurrent_rpcs <= max_workers`` every accepted RPC gets a
+    thread immediately, so nothing (health checks included) sits in the
+    executor queue behind long-lived streams; excess RPCs fail fast with
+    RESOURCE_EXHAUSTED and the caller's retry/backoff kicks in instead of
+    hanging until its deadline.
+    """
+    configured = _env_int("GRPC_MAX_CONCURRENT_RPCS", max_workers)
+    return max(1, min(configured, max_workers))
+
+
 def create_server(
     port: int = 50051,
-    max_workers: int = 10,
+    max_workers: int | None = None,
     registry: ServiceRegistry | None = None,
 ) -> tuple[grpc.Server, ServiceRegistry]:
     """Create and configure the gRPC server with all services registered.
 
     Args:
         port: The port number to listen on.
-        max_workers: Maximum number of thread pool workers.
+        max_workers: Maximum number of thread pool workers
+            (default: GRPC_MAX_WORKERS or 64).
         registry: Optional pre-configured ServiceRegistry. If None, creates a new one.
 
     Returns:
@@ -264,7 +317,16 @@ def create_server(
     if registry is None:
         registry = create_registry()
 
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=max_workers))
+    if max_workers is None:
+        max_workers = default_max_workers()
+    server = grpc.server(
+        futures.ThreadPoolExecutor(
+            max_workers=max_workers,
+            thread_name_prefix="grpc-worker",
+        ),
+        options=_server_options(),
+        maximum_concurrent_rpcs=_max_concurrent_rpcs(max_workers),
+    )
 
     # Register AI Service servicer
     ai_servicer = AIServiceServicer(registry)
@@ -347,7 +409,7 @@ def _setup_graceful_shutdown(
     return shutdown_event
 
 
-def serve(port: int = 50051, max_workers: int = 10) -> None:
+def serve(port: int = 50051, max_workers: int | None = None) -> None:
     """Start the gRPC server with tracing, health check, and graceful shutdown.
 
     Args:
@@ -361,6 +423,9 @@ def serve(port: int = 50051, max_workers: int = 10) -> None:
 
     # Initialize OpenTelemetry tracing
     init_tracing()
+
+    if max_workers is None:
+        max_workers = default_max_workers()
 
     # Create server with service registry
     server, registry = create_server(port=port, max_workers=max_workers)
@@ -385,7 +450,10 @@ def serve(port: int = 50051, max_workers: int = 10) -> None:
     logger.info(f"AI Service gRPC server started on port {port}")
     logger.info("  - Reflection enabled")
     logger.info(f"  - Health check: {SERVICE_NAME}")
-    logger.info(f"  - Max workers: {max_workers}")
+    logger.info(
+        f"  - Max workers: {max_workers} "
+        f"(max concurrent RPCs: {_max_concurrent_rpcs(max_workers)})"
+    )
 
     # Wait for shutdown signal
     shutdown_event.wait()
@@ -393,5 +461,4 @@ def serve(port: int = 50051, max_workers: int = 10) -> None:
 
 if __name__ == "__main__":
     port = int(os.environ.get("GRPC_PORT", "50051"))
-    max_workers = int(os.environ.get("GRPC_MAX_WORKERS", "10"))
-    serve(port=port, max_workers=max_workers)
+    serve(port=port, max_workers=default_max_workers())
