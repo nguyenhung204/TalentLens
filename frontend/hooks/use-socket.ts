@@ -24,10 +24,21 @@ export function getReconnectDelay(attempt: number): number {
 
 interface UseSocketOptions {
   sessionId: string;
+  /** `session:join` was acknowledged on the current connection. */
+  onJoined?: () => void;
+  /** The transport dropped (fires before socket.io starts reconnecting). */
+  onDisconnected?: () => void;
 }
 
 interface UseSocketReturn {
   emit: (event: string, ...args: unknown[]) => void;
+  /**
+   * Send one mic chunk only if the socket is connected AND the session join
+   * was acknowledged. Returns false instead of letting socket.io queue it:
+   * queued chunks are flushed before `session:join` on reconnect and the
+   * gateway rejects them.
+   */
+  emitAudio: (buffer: ArrayBuffer) => boolean;
   emitWithAck: (event: string, ...args: unknown[]) => Promise<unknown>;
   on: (event: string, handler: (...args: unknown[]) => void) => void;
   off: (event: string, handler: (...args: unknown[]) => void) => void;
@@ -40,11 +51,23 @@ interface UseSocketReturn {
  * reconnection with exponential backoff, and updates the Zustand store with
  * connection status changes.
  */
-export function useSocket({ sessionId }: UseSocketOptions): UseSocketReturn {
+export function useSocket({
+  sessionId,
+  onJoined,
+  onDisconnected,
+}: UseSocketOptions): UseSocketReturn {
   const socketRef = useRef<Socket | null>(null);
+  const joinedRef = useRef(false);
+  const onJoinedRef = useRef(onJoined);
+  const onDisconnectedRef = useRef(onDisconnected);
   const setConnectionStatus = useInterviewSessionStore(
     (state) => state.setConnectionStatus
   );
+
+  useEffect(() => {
+    onJoinedRef.current = onJoined;
+    onDisconnectedRef.current = onDisconnected;
+  }, [onJoined, onDisconnected]);
 
   useEffect(() => {
     const apiBase = getApiBaseUrl();
@@ -60,24 +83,69 @@ export function useSocket({ sessionId }: UseSocketOptions): UseSocketReturn {
     });
 
     socketRef.current = socket;
+    joinedRef.current = false;
+    let disposed = false;
+    /** Bumped per connection so a late ack from an old one is ignored. */
+    let connectionSeq = 0;
+    let rejoinTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const rejoinSession = () => {
+    const clearRejoinTimer = () => {
+      if (rejoinTimer) {
+        clearTimeout(rejoinTimer);
+        rejoinTimer = null;
+      }
+    };
+
+    const rejoinSession = (seq: number, attempt: number) => {
+      if (disposed || seq !== connectionSeq || !socket.connected) return;
       const state = useInterviewSessionStore.getState();
       const recoverTurnId = state.isProcessing
         ? undefined
         : state.currentQuestion?.turnId;
-      socket.emit('session:join', { sessionId, recoverTurnId });
+      socket
+        .timeout(ACK_TIMEOUT_MS)
+        .emitWithAck('session:join', { sessionId, recoverTurnId })
+        .then((ack: unknown) => {
+          if (disposed || seq !== connectionSeq || !socket.connected) return;
+          if (
+            typeof ack === 'object' &&
+            ack !== null &&
+            (ack as { acknowledged?: unknown }).acknowledged === false
+          ) {
+            throw new Error('session:join not acknowledged');
+          }
+          joinedRef.current = true;
+          onJoinedRef.current?.();
+        })
+        .catch(() => {
+          if (disposed || seq !== connectionSeq || !socket.connected) return;
+          // Join is idempotent server-side; keep trying on this connection so
+          // audio is never stuck behind a lost ack.
+          clearRejoinTimer();
+          rejoinTimer = setTimeout(
+            () => rejoinSession(seq, attempt + 1),
+            getReconnectDelay(Math.min(attempt, 4)),
+          );
+        });
     };
 
     // Connection established
     socket.on('connect', () => {
+      connectionSeq += 1;
+      joinedRef.current = false;
+      clearRejoinTimer();
       setConnectionStatus('connected');
-      rejoinSession();
+      rejoinSession(connectionSeq, 0);
     });
 
     // Disconnected
     socket.on('disconnect', () => {
+      connectionSeq += 1;
+      clearRejoinTimer();
+      const wasJoined = joinedRef.current;
+      joinedRef.current = false;
       setConnectionStatus('disconnected');
+      if (wasJoined) onDisconnectedRef.current?.();
     });
 
     // Reconnect attempt in progress
@@ -92,6 +160,9 @@ export function useSocket({ sessionId }: UseSocketOptions): UseSocketReturn {
 
     // Cleanup on unmount
     return () => {
+      disposed = true;
+      clearRejoinTimer();
+      joinedRef.current = false;
       socket.removeAllListeners();
       socket.io.removeAllListeners();
       socket.disconnect();
@@ -101,6 +172,13 @@ export function useSocket({ sessionId }: UseSocketOptions): UseSocketReturn {
 
   const emit = useCallback((event: string, ...args: unknown[]) => {
     socketRef.current?.emit(event, ...args);
+  }, []);
+
+  const emitAudio = useCallback((buffer: ArrayBuffer): boolean => {
+    const socket = socketRef.current;
+    if (!socket || !socket.connected || !joinedRef.current) return false;
+    socket.emit('audio:chunk', buffer);
+    return true;
   }, []);
 
   /**
@@ -130,7 +208,7 @@ export function useSocket({ sessionId }: UseSocketOptions): UseSocketReturn {
   // Stable identity — a fresh object each render rebinds interview session
   // listeners and was clearing Dual-Timer commit timers mid-grace (AI "freeze").
   return useMemo(
-    () => ({ emit, emitWithAck, on, off }),
-    [emit, emitWithAck, on, off],
+    () => ({ emit, emitAudio, emitWithAck, on, off }),
+    [emit, emitAudio, emitWithAck, on, off],
   );
 }

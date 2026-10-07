@@ -15,6 +15,15 @@ export const NOISE_GATE_RELEASE_MS = 200;
 export const NOISE_GATE_THRESHOLD = 0.02;
 /** Closed-gate residual gain (not hard mute — avoids zipper artifacts). */
 export const NOISE_GATE_CLOSED_GAIN = 0.02;
+/** Analyser window (samples) for the gate RMS / clip detector. */
+export const NOISE_GATE_ANALYSER_FFT_SIZE = 1024;
+/** Scheduler period while the tab is hidden (rAF does not run there). */
+export const NOISE_GATE_HIDDEN_INTERVAL_MS = 50;
+/**
+ * If two evaluations are further apart than this (timer throttling, busy main
+ * thread), the gate cannot judge silence reliably and is held open.
+ */
+export const NOISE_GATE_MAX_EVAL_GAP_MS = 250;
 
 /**
  * Brick-wall limiter (DynamicsCompressor) applied AFTER the gate so a hot mic /
@@ -104,6 +113,10 @@ export interface NoiseGatedStream {
 
 type AudioContextCtor = typeof AudioContext;
 
+function isDocumentHidden(): boolean {
+  return typeof document !== 'undefined' && document.hidden === true;
+}
+
 function getAudioContextCtor(): AudioContextCtor | null {
   if (typeof window === 'undefined') return null;
   const w = window as unknown as {
@@ -144,7 +157,9 @@ export async function createNoiseGatedStream(
   limiter.release.value = LIMITER_RELEASE_S;
 
   const analyser = audioContext.createAnalyser();
-  analyser.fftSize = 256;
+  // ~21ms window @48kHz: a 256-sample (~5ms) snapshot is too short to be a
+  // representative RMS for speech onsets and made the gate twitchy.
+  analyser.fftSize = NOISE_GATE_ANALYSER_FFT_SIZE;
 
   const destination = audioContext.createMediaStreamDestination();
 
@@ -163,28 +178,55 @@ export async function createNoiseGatedStream(
   let clipping = false;
   let clipCandidateStartedAt: number | null = null;
   let rafId = 0;
+  let intervalId: ReturnType<typeof setInterval> | null = null;
   let disposed = false;
   let lastFrameMs = performance.now();
 
   const applyGateTarget = (nextOpen: boolean) => {
-    const target = nextOpen ? 1 : NOISE_GATE_CLOSED_GAIN;
-    const now = audioContext.currentTime;
-    const current = gateGain.gain.value;
-    gateGain.gain.cancelScheduledValues(now);
-    gateGain.gain.setValueAtTime(current, now);
-    const durationSec = nextOpen
-      ? NOISE_GATE_ATTACK_MS / 1000
-      : NOISE_GATE_RELEASE_MS / 1000;
-    gateGain.gain.linearRampToValueAtTime(target, now + durationSec);
+    try {
+      const target = nextOpen ? 1 : NOISE_GATE_CLOSED_GAIN;
+      const now = audioContext.currentTime;
+      const current = gateGain.gain.value;
+      gateGain.gain.cancelScheduledValues(now);
+      gateGain.gain.setValueAtTime(current, now);
+      const durationSec = nextOpen
+        ? NOISE_GATE_ATTACK_MS / 1000
+        : NOISE_GATE_RELEASE_MS / 1000;
+      gateGain.gain.linearRampToValueAtTime(target, now + durationSec);
+    } catch {
+      // Automation unavailable (context closing) — opening still must win.
+      if (nextOpen) {
+        try {
+          gateGain.gain.value = 1;
+        } catch {
+          // ignore
+        }
+      }
+    }
   };
 
-  const tick = () => {
+  /** Fail-open: whenever we cannot evaluate reliably, let audio through. */
+  const forceOpen = () => {
+    msBelow = 0;
+    if (!open) {
+      open = true;
+      applyGateTarget(true);
+    }
+  };
+
+  const evaluate = () => {
     if (disposed) return;
     const nowMs = performance.now();
-    const deltaMs = Math.min(48, Math.max(0, nowMs - lastFrameMs));
+    const rawDeltaMs = Math.max(0, nowMs - lastFrameMs);
+    const deltaMs = Math.min(48, rawDeltaMs);
     lastFrameMs = nowMs;
 
-    analyser.getByteTimeDomainData(timeData);
+    try {
+      analyser.getByteTimeDomainData(timeData);
+    } catch {
+      forceOpen();
+      return;
+    }
     const rms = computeRmsFromTimeDomain(timeData);
     lastLevel = Math.min(1, rms * 4);
 
@@ -209,6 +251,13 @@ export async function createNoiseGatedStream(
       clipping = false;
     }
 
+    // Background tabs throttle timers (≥1s in Chrome). A sparse snapshot cannot
+    // tell silence from speech, so never close the gate from one — fail open.
+    if (isDocumentHidden() || rawDeltaMs > NOISE_GATE_MAX_EVAL_GAP_MS) {
+      forceOpen();
+      return;
+    }
+
     const previouslyOpen = open;
     // Drive hold with real frame delta instead of a fixed 16ms assumption.
     if (rms >= NOISE_GATE_THRESHOLD) {
@@ -222,10 +271,43 @@ export async function createNoiseGatedStream(
     if (open !== previouslyOpen) {
       applyGateTarget(open);
     }
-
-    rafId = requestAnimationFrame(tick);
   };
-  rafId = requestAnimationFrame(tick);
+
+  const stopScheduling = () => {
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = 0;
+    if (intervalId) clearInterval(intervalId);
+    intervalId = null;
+  };
+
+  const rafTick = () => {
+    rafId = 0;
+    if (disposed) return;
+    evaluate();
+    rafId = requestAnimationFrame(rafTick);
+  };
+
+  /**
+   * rAF stops entirely in hidden tabs, which used to freeze the gate CLOSED
+   * (near-silent audio to STT). Hidden → interval scheduler + fail-open.
+   */
+  const startScheduling = () => {
+    stopScheduling();
+    if (disposed) return;
+    lastFrameMs = performance.now();
+    if (isDocumentHidden() || typeof requestAnimationFrame !== 'function') {
+      forceOpen();
+      intervalId = setInterval(evaluate, NOISE_GATE_HIDDEN_INTERVAL_MS);
+    } else {
+      rafId = requestAnimationFrame(rafTick);
+    }
+  };
+
+  const onVisibilityChange = () => startScheduling();
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
+  startScheduling();
 
   return {
     processedStream: destination.stream,
@@ -234,7 +316,10 @@ export async function createNoiseGatedStream(
     getClipping: () => clipping,
     dispose: () => {
       disposed = true;
-      cancelAnimationFrame(rafId);
+      stopScheduling();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
       try {
         source.disconnect();
         gateGain.disconnect();

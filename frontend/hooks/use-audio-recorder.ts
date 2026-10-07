@@ -5,6 +5,10 @@ import { useInterviewSessionStore } from '@/stores/interview-session-store';
 import { acquireInterviewMicrophone } from '@/lib/media-constraints';
 import { createNoiseGatedStream, type NoiseGatedStream } from '@/lib/audio-noise-gate';
 import {
+  createAudioLevelStore,
+  type AudioLevelSource,
+} from '@/lib/audio/audio-level-store';
+import {
   listAudioInputDevices,
   readPreferredAudioInputId,
   resolvePreferredAudioInputId,
@@ -41,11 +45,21 @@ interface UseAudioRecorderReturn {
   pauseSending: () => void;
   /** Start a fresh MediaRecorder on the existing mic stream (new WebM header). */
   resumeSending: () => void;
+  /**
+   * If chunks are currently being produced, close the current WebM segment and
+   * start a new one so the next chunk carries a container header (e.g. after
+   * a socket reconnect). No-op while paused — resumeSending starts fresh anyway.
+   */
+  restartSegment: () => void;
   /** Hotswap capture device: dispose gate, new stream, new MediaRecorder. */
   setAudioInputDevice: (deviceId: string) => Promise<boolean>;
   isRecording: boolean;
   permissionDenied: boolean;
-  audioLevel: number;
+  /**
+   * Live 0..1 mic level as an external store. Subscribe only where it is
+   * drawn (useAudioLevel) so the meter does not re-render the whole room.
+   */
+  audioLevelSource: AudioLevelSource;
   /** True while the mic input is clipping (too hot) — driven by the noise gate. */
   isClipping: boolean;
   audioInputs: AudioInputDevice[];
@@ -75,8 +89,9 @@ export function useAudioRecorder({
 }: UseAudioRecorderOptions): UseAudioRecorderReturn {
   const [isRecording, setIsRecording] = useState(false);
   const [permissionDenied, setPermissionDenied] = useState(false);
-  const [audioLevel, setAudioLevel] = useState(0);
+  const [audioLevelStore] = useState(createAudioLevelStore);
   const [isClipping, setIsClipping] = useState(false);
+  const isClippingRef = useRef(false);
   const [audioInputs, setAudioInputs] = useState<AudioInputDevice[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(
     () => readPreferredAudioInputId(),
@@ -121,9 +136,10 @@ export function useAudioRecorder({
       animationFrameRef.current = null;
     }
     lastMeterUpdateAtRef.current = 0;
-    setAudioLevel(0);
+    audioLevelStore.setLevel(0);
+    isClippingRef.current = false;
     setIsClipping(false);
-  }, []);
+  }, [audioLevelStore]);
 
   const startLevelLoop = useCallback(() => {
     stopLevelLoop();
@@ -132,13 +148,17 @@ export function useAudioRecorder({
       if (!gate) return;
       if (timestamp - lastMeterUpdateAtRef.current >= METER_UPDATE_INTERVAL_MS) {
         lastMeterUpdateAtRef.current = timestamp;
-        setAudioLevel(gate.getLevel());
-        setIsClipping(gate.getClipping());
+        audioLevelStore.setLevel(gate.getLevel());
+        const clipping = gate.getClipping();
+        if (clipping !== isClippingRef.current) {
+          isClippingRef.current = clipping;
+          setIsClipping(clipping);
+        }
       }
       animationFrameRef.current = requestAnimationFrame(tick);
     };
     animationFrameRef.current = requestAnimationFrame(tick);
-  }, [stopLevelLoop]);
+  }, [audioLevelStore, stopLevelLoop]);
 
   const attachDataHandler = useCallback((recorder: MediaRecorder) => {
     recorder.ondataavailable = (event: BlobEvent) => {
@@ -276,6 +296,23 @@ export function useAudioRecorder({
     }
   }, [attachDataHandler]);
 
+  const restartSegment = useCallback(() => {
+    if (sendingPausedRef.current || !gateRef.current) return;
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      // The tail of the old segment is a header-less continuation the new
+      // gateway stream cannot decode — drop it rather than send garbage.
+      recorder.ondataavailable = null;
+      try {
+        recorder.stop();
+      } catch {
+        // ignore
+      }
+    }
+    mediaRecorderRef.current = null;
+    resumeSending();
+  }, [resumeSending]);
+
   const setAudioInputDevice = useCallback(
     async (deviceId: string): Promise<boolean> => {
       if (!deviceId || swapLockRef.current) return false;
@@ -361,10 +398,11 @@ export function useAudioRecorder({
     stopRecording,
     pauseSending,
     resumeSending,
+    restartSegment,
     setAudioInputDevice,
     isRecording,
     permissionDenied,
-    audioLevel,
+    audioLevelSource: audioLevelStore,
     isClipping,
     audioInputs,
     selectedDeviceId,

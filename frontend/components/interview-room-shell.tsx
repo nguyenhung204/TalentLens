@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { memo, useEffect, useRef, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useInterviewSession } from '@/hooks/use-interview-session';
 import { useInterviewMedia } from '@/hooks/use-interview-media';
@@ -17,7 +17,7 @@ import type { ResumeInterviewCheckpoint } from '@/features/interviews/types';
 import { useI18n } from '@/lib/i18n';
 import { deriveTurnPhase, orbStateForPhase } from '@/lib/interview/turn-state-machine';
 import { AiOrb } from './ai-orb';
-import { TranscriptSubtitle } from './transcript-subtitle';
+import { LiveTranscriptSubtitle } from './transcript-subtitle';
 import { InterviewPausedOverlay } from './interview-paused-overlay';
 import { ConnectionStatus } from './connection-status';
 import { AudioInputSelect } from './audio-input-select';
@@ -45,8 +45,8 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const connectionStatus = useInterviewSessionStore((s) => s.connectionStatus);
   const currentQuestion = useInterviewSessionStore((s) => s.currentQuestion);
   const currentQuestionIndex = useInterviewSessionStore((s) => s.currentQuestionIndex);
-  const partialTranscript = useInterviewSessionStore((s) => s.partialTranscript);
-  const transcriptHistory = useInterviewSessionStore((s) => s.transcriptHistory);
+  // partialTranscript / transcriptHistory are read inside LiveTranscriptSubtitle
+  // so STT partials do not re-render this whole room.
   const phase = useInterviewSessionStore((s) => s.phase);
 
   const [roomGate, setRoomGate] = useState<RoomGate>('idle');
@@ -63,11 +63,6 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const gateStartedRef = useRef(false);
   const joinedSentRef = useRef(false);
   const mediaFinalizingRef = useRef(false);
-
-  const lastFinal =
-    transcriptHistory.length > 0
-      ? transcriptHistory[transcriptHistory.length - 1].text
-      : undefined;
 
   const recordingOriginRef = useRef<number | null>(null);
   const pausedAccumRef = useRef(0);
@@ -95,7 +90,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const {
     isPlaying,
     isRecording: micRecording,
-    audioLevel,
+    audioLevelSource,
     isClipping,
     audioInputs,
     selectedDeviceId,
@@ -627,19 +622,6 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     }
   }, [phase, stopMedia, stopMic]);
 
-  // Callback ref: the <video> element only mounts once roomGate becomes
-  // 'active', which happens after cameraStream is set — so a plain useEffect
-  // keyed on cameraStream would run before the element exists and never
-  // attach the stream.
-  const attachCameraVideo = useCallback(
-    (el: HTMLVideoElement | null) => {
-      if (el && cameraStream && el.srcObject !== cameraStream) {
-        el.srcObject = cameraStream;
-      }
-    },
-    [cameraStream],
-  );
-
   return (
     <div className="relative flex h-[calc(100vh-3.5rem)] flex-col overflow-hidden bg-background">
       {/* Ambient depth for the interview stage (not the HR product shell). */}
@@ -695,7 +677,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
 
       {/* Interview center stage */}
       <div className="flex flex-1 flex-col items-center justify-center gap-8 px-4">
-        <AiOrb state={aiState} audioLevel={audioLevel} />
+        <AiOrb state={aiState} levelSource={audioLevelSource} />
 
         {currentQuestion && (
           <div
@@ -728,9 +710,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
           </button>
         )}
 
-        <TranscriptSubtitle
-          partialTranscript={partialTranscript}
-          lastFinal={lastFinal}
+        <LiveTranscriptSubtitle
           thinking={isProcessing && !isPlaying}
           listening={showListeningChrome}
         />
@@ -747,16 +727,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
 
       {/* Camera PiP */}
       {cameraStream && roomGate === 'active' && (
-        <div className="pointer-events-none fixed bottom-6 right-6 z-40 overflow-hidden rounded-lg border-2 border-accent/30 shadow-lg">
-          <video
-            ref={attachCameraVideo}
-            autoPlay
-            muted
-            playsInline
-            className="h-56 w-80 object-cover mirror"
-            style={{ transform: 'scaleX(-1)' }}
-          />
-        </div>
+        <CameraPip stream={cameraStream} />
       )}
 
       {/* Start gate */}
@@ -839,3 +810,36 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     </div>
   );
 }
+
+const CAMERA_PIP_STYLE = { transform: 'scaleX(-1)' } as const;
+
+/**
+ * Memoised camera picture-in-picture: re-renders only when the stream object
+ * changes, never on room state churn.
+ */
+const CameraPip = memo(function CameraPip({ stream }: { stream: MediaStream }) {
+  // Callback ref: the <video> element only mounts once roomGate becomes
+  // 'active', which happens after cameraStream is set — so a plain useEffect
+  // keyed on cameraStream would run before the element exists and never
+  // attach the stream.
+  const attachCameraVideo = useCallback(
+    (el: HTMLVideoElement | null) => {
+      if (el && el.srcObject !== stream) {
+        el.srcObject = stream;
+      }
+    },
+    [stream],
+  );
+  return (
+    <div className="pointer-events-none fixed bottom-6 right-6 z-40 overflow-hidden rounded-lg border-2 border-accent/30 shadow-lg">
+      <video
+        ref={attachCameraVideo}
+        autoPlay
+        muted
+        playsInline
+        className="h-56 w-80 object-cover mirror"
+        style={CAMERA_PIP_STYLE}
+      />
+    </div>
+  );
+});

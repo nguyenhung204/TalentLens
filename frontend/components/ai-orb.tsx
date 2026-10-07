@@ -1,7 +1,9 @@
 'use client';
 
+import { memo } from 'react';
 import { motion } from 'motion/react';
 import { useI18n } from '@/lib/i18n';
+import { useAudioLevel, type AudioLevelSource } from '@/lib/audio/audio-level-store';
 
 type OrbState = 'speaking' | 'listening' | 'thinking' | 'processing' | 'idle';
 
@@ -9,6 +11,11 @@ interface AiOrbProps {
   state: OrbState;
   /** 0..1 mic level — scales the orb while listening. */
   audioLevel?: number;
+  /**
+   * Live mic level store. Preferred over `audioLevel`: the orb subscribes on
+   * its own, so 10 Hz meter ticks never re-render the parent room.
+   */
+  levelSource?: AudioLevelSource;
 }
 
 const ORB_KEYS: Record<OrbState, { title: string; hint: string }> = {
@@ -25,10 +32,19 @@ const ORB_KEYS: Record<OrbState, { title: string; hint: string }> = {
  * This is the fullscreen interview experience, intentionally more expressive
  * than the restrained HR product shell.
  */
-export function AiOrb({ state, audioLevel = 0 }: AiOrbProps) {
+export const AiOrb = memo(function AiOrb({
+  state,
+  audioLevel = 0,
+  levelSource,
+}: AiOrbProps) {
   const { t } = useI18n();
   const keys = ORB_KEYS[state];
-  const level = Math.max(0, Math.min(1, audioLevel));
+  const liveLevel = useAudioLevel(levelSource);
+  // Only listening tracks the mic; other states ignore the live value.
+  const level =
+    state === 'listening'
+      ? Math.max(0, Math.min(1, levelSource ? liveLevel : audioLevel))
+      : 0;
 
   const active = state === 'speaking' || state === 'listening' || state === 'thinking';
   // Listening tracks the mic; speaking/thinking use a gentle autonomous breathe.
@@ -99,4 +115,4 @@ export function AiOrb({ state, audioLevel = 0 }: AiOrbProps) {
       </div>
     </div>
   );
-}
+});

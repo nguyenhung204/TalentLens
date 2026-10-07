@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useCallback, useRef, useMemo } from 'react';
+import { useEffect, useCallback, useRef, useMemo, useState } from 'react';
 import { useSocket } from './use-socket';
 import { useAudioRecorder } from './use-audio-recorder';
 import { useTTSPlayer } from './use-tts-player';
@@ -13,6 +13,8 @@ import { emitInterviewSlo } from '@/lib/interview-slo';
 import { showToast } from '@/components/toast-stack';
 import { useI18n } from '@/lib/i18n';
 import type { AudioInputDevice } from '@/lib/audio-devices';
+import type { AudioLevelSource } from '@/lib/audio/audio-level-store';
+import { AudioUplink } from '@/lib/interview/audio-uplink';
 import type {
   SessionQuestionPayload,
   SessionTurnProcessedPayload,
@@ -129,7 +131,8 @@ interface UseInterviewSessionReturn {
   setAudioInputDevice: (deviceId: string) => Promise<boolean>;
   isRecording: boolean;
   permissionDenied: boolean;
-  audioLevel: number;
+  /** Live mic level store — subscribe with useAudioLevel where it is drawn. */
+  audioLevelSource: AudioLevelSource;
   isClipping: boolean;
   audioInputs: AudioInputDevice[];
   selectedDeviceId: string | null;
@@ -159,14 +162,38 @@ export function useInterviewSession({
   const failSession = useInterviewSessionStore((s) => s.failSession);
   const setConcluding = useInterviewSessionStore((s) => s.setConcluding);
 
+  // Reconnect-safe mic uplink. The socket and recorder are created by sibling
+  // hooks, so they are late-bound with uplink.configure() below.
+  const [uplink] = useState(
+    () =>
+      new AudioUplink({
+        canForward: () => {
+          const state = useInterviewSessionStore.getState();
+          return !state.isTTSPlaying && !state.isProcessing;
+        },
+      }),
+  );
+  const handleSocketJoined = useCallback(() => uplink.onJoined(), [uplink]);
+  const handleSocketDisconnected = useCallback(
+    () => uplink.onDisconnected(),
+    [uplink],
+  );
+
   const {
     emit: socketEmit,
+    emitAudio: socketEmitAudio,
     emitWithAck: socketEmitWithAck,
     on: socketOn,
     off: socketOff,
   } = useSocket({
     sessionId,
+    onJoined: handleSocketJoined,
+    onDisconnected: handleSocketDisconnected,
   });
+
+  useEffect(() => {
+    uplink.configure({ send: socketEmitAudio });
+  }, [uplink, socketEmitAudio]);
 
   // An acknowledged question must survive a same-tab refresh. Without this,
   // Redis would correctly consider it delivered while the freshly loaded UI no
@@ -180,17 +207,25 @@ export function useInterviewSession({
     }
   }, [addQuestion, sessionId]);
 
+  /** Serialises Blob→ArrayBuffer reads so chunks always leave in order. */
+  const chunkChainRef = useRef<Promise<void>>(Promise.resolve());
   const onChunk = useCallback(
     (chunk: Blob) => {
       const state = useInterviewSessionStore.getState();
       if (state.isTTSPlaying || state.isProcessing) return;
-      chunk.arrayBuffer().then((buffer) => {
-        const latest = useInterviewSessionStore.getState();
-        if (latest.isTTSPlaying || latest.isProcessing) return;
-        socketEmit('audio:chunk', buffer);
-      });
+      // Segment identity is captured synchronously, before any reconnect can
+      // restart the recorder underneath this chunk.
+      const epoch = uplink.epoch;
+      chunkChainRef.current = chunkChainRef.current
+        .then(() => chunk.arrayBuffer())
+        .then((buffer) => {
+          const latest = useInterviewSessionStore.getState();
+          if (latest.isTTSPlaying || latest.isProcessing) return;
+          uplink.push(buffer, epoch);
+        })
+        .catch(() => undefined);
     },
-    [socketEmit],
+    [uplink],
   );
 
   const { t } = useI18n();
@@ -210,14 +245,19 @@ export function useInterviewSession({
     stopRecording,
     pauseSending,
     resumeSending,
+    restartSegment,
     setAudioInputDevice,
     isRecording,
     permissionDenied,
-    audioLevel,
+    audioLevelSource,
     isClipping,
     audioInputs,
     selectedDeviceId,
   } = useAudioRecorder({ onChunk, onDeviceLost });
+
+  useEffect(() => {
+    uplink.configure({ restartSegment });
+  }, [uplink, restartSegment]);
 
   const getRecordingElapsedMsRef = useRef(getRecordingElapsedMs);
 
@@ -1013,7 +1053,7 @@ export function useInterviewSession({
     syncRecordingClock,
     isRecording,
     permissionDenied,
-    audioLevel,
+    audioLevelSource,
     isClipping,
     audioInputs,
     selectedDeviceId,

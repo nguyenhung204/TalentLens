@@ -1,6 +1,8 @@
 'use client';
 
+import { memo } from 'react';
 import { useI18n } from '@/lib/i18n';
+import { useInterviewSessionStore } from '@/stores/interview-session-store';
 
 interface TranscriptSubtitleProps {
   partialTranscript: string;
@@ -73,3 +75,33 @@ export function TranscriptSubtitle({
     </div>
   );
 }
+
+interface LiveTranscriptSubtitleProps {
+  thinking?: boolean;
+  listening?: boolean;
+}
+
+/**
+ * Store-connected subtitle. STT partials arrive several times per second; by
+ * subscribing here (narrow selectors) only this strip re-renders, not the
+ * whole interview room.
+ */
+export const LiveTranscriptSubtitle = memo(function LiveTranscriptSubtitle({
+  thinking = false,
+  listening = false,
+}: LiveTranscriptSubtitleProps) {
+  const partialTranscript = useInterviewSessionStore((s) => s.partialTranscript);
+  const lastFinal = useInterviewSessionStore((s) =>
+    s.transcriptHistory.length > 0
+      ? s.transcriptHistory[s.transcriptHistory.length - 1].text
+      : undefined,
+  );
+  return (
+    <TranscriptSubtitle
+      partialTranscript={partialTranscript}
+      lastFinal={lastFinal}
+      thinking={thinking}
+      listening={listening}
+    />
+  );
+});
