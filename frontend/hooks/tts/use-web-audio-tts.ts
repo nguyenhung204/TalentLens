@@ -7,11 +7,14 @@ import {
   type MutableRefObject,
 } from 'react';
 import type { PcmAudioChunk } from '@/lib/audio/tts-chunk';
-import { computeGaplessStart } from '@/lib/tts-gapless-schedule';
+import {
+  TTS_PREBUFFER_BASE_SEC,
+  adaptPrebufferTarget,
+  computeGaplessStart,
+} from '@/lib/tts-gapless-schedule';
 
 const MAX_TTS_MS = 90_000;
 const SUSPEND_WATCHDOG_MS = 2_500;
-const BASE_PREBUFFER_SEC = 0.6;
 const PRIME_WAIT_FACTOR = 1.4;
 const MIN_PRIME_WAIT_MS = 400;
 const TTS_GAIN = 1.35;
@@ -67,7 +70,8 @@ export function useWebAudioTts({
   const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const pendingPcmRef = useRef<PcmAudioChunk[]>([]);
   const primedRef = useRef(false);
-  const prebufferTargetRef = useRef(BASE_PREBUFFER_SEC);
+  /** Survives stop()/barge-in: it describes the network, not one stream. */
+  const prebufferTargetRef = useRef(TTS_PREBUFFER_BASE_SEC);
   const primeDeadlineRef = useRef(0);
   const metricsRef = useRef({
     chunks: 0,
@@ -79,6 +83,9 @@ export function useWebAudioTts({
   const endWatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suspendWatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const maxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Last time a packet was scheduled — MAX_TTS_MS counts from here. */
+  const lastScheduledAtRef = useRef(0);
+  const pumpPendingRef = useRef<(generation: number) => boolean>(() => true);
 
   const clearMaxTimer = useCallback(() => {
     if (maxTimerRef.current) {
@@ -133,8 +140,8 @@ export function useWebAudioTts({
     nextPlayTimeRef.current = 0;
     pendingPcmRef.current = [];
     primedRef.current = false;
-    prebufferTargetRef.current = BASE_PREBUFFER_SEC;
     primeDeadlineRef.current = 0;
+    lastScheduledAtRef.current = 0;
     metricsRef.current = {
       chunks: 0,
       audioSeconds: 0,
@@ -171,24 +178,36 @@ export function useWebAudioTts({
     return audioContextRef.current;
   }, []);
 
+  /**
+   * Fires MAX_TTS_MS after the LAST scheduled packet. One timer per stream:
+   * on expiry it re-arms for the remainder instead of being torn down and
+   * recreated for every packet.
+   */
   const armMaxTimer = useCallback(
     (generation: number) => {
-      clearMaxTimer();
-      maxTimerRef.current = setTimeout(() => {
+      if (maxTimerRef.current) return;
+      const fire = () => {
         maxTimerRef.current = null;
         if (generation !== generationRef.current) return;
+        const idleMs = Date.now() - lastScheduledAtRef.current;
+        if (idleMs < MAX_TTS_MS) {
+          maxTimerRef.current = setTimeout(fire, MAX_TTS_MS - idleMs);
+          return;
+        }
         console.warn('[TTS Web Audio] MAX_TTS_MS reached — forcing idle');
         generationRef.current += 1;
         stop();
         setPlaying(false);
-      }, MAX_TTS_MS);
+      };
+      maxTimerRef.current = setTimeout(fire, MAX_TTS_MS);
     },
-    [clearMaxTimer, generationRef, setPlaying, stop],
+    [generationRef, setPlaying, stop],
   );
 
   const armSuspendWatch = useCallback(
     (generation: number) => {
-      clearSuspendWatch();
+      // Already watching: the pending check reads context.state when it fires.
+      if (suspendWatchTimerRef.current) return;
       const context = audioContextRef.current;
       if (!context) return;
       suspendWatchTimerRef.current = setTimeout(() => {
@@ -201,7 +220,7 @@ export function useWebAudioTts({
         setPlaying(false);
       }, SUSPEND_WATCHDOG_MS);
     },
-    [clearSuspendWatch, generationRef, playingRef, setPlaying, stop],
+    [generationRef, playingRef, setPlaying, stop],
   );
 
   const schedulePcmBuffer = useCallback(
@@ -259,7 +278,9 @@ export function useWebAudioTts({
         }, END_GRACE_MS);
       };
 
-      setPlaying(true);
+      lastScheduledAtRef.current = Date.now();
+      // beginStream() usually already flipped this; avoid a store write per packet.
+      if (!playingRef.current) setPlaying(true);
       armMaxTimer(generation);
       armSuspendWatch(generation);
       return 'scheduled';
@@ -274,9 +295,34 @@ export function useWebAudioTts({
       explicitStreamLifecycleRef,
       generationRef,
       onFirstAudible,
+      playingRef,
       setPlaying,
       streamOpenRef,
     ],
+  );
+
+  const armPrimeTimer = useCallback((generation: number) => {
+    if (primeTimerRef.current) return;
+    const waitMs = Math.max(0, primeDeadlineRef.current - Date.now());
+    primeTimerRef.current = setTimeout(() => {
+      primeTimerRef.current = null;
+      void pumpPendingRef.current(generation);
+    }, waitMs);
+  }, []);
+
+  /** (Re)start priming with a deadline proportional to the current target. */
+  const beginPriming = useCallback(
+    (generation: number) => {
+      primedRef.current = false;
+      primeDeadlineRef.current =
+        Date.now() +
+        Math.max(
+          MIN_PRIME_WAIT_MS,
+          prebufferTargetRef.current * PRIME_WAIT_FACTOR * 1000,
+        );
+      armPrimeTimer(generation);
+    },
+    [armPrimeTimer],
   );
 
   const pumpPending = useCallback(
@@ -284,6 +330,24 @@ export function useWebAudioTts({
       if (generation !== generationRef.current) return true;
       const pending = pendingPcmRef.current;
       if (pending.length === 0) return true;
+
+      // Underrun: everything scheduled has already played out while the
+      // stream is still open. Grow the jitter buffer and re-prime, otherwise
+      // each late packet would play alone and stutter packet-by-packet.
+      const context = audioContextRef.current;
+      if (
+        primedRef.current &&
+        streamOpenRef.current &&
+        context &&
+        nextPlayTimeRef.current > 0 &&
+        context.currentTime - nextPlayTimeRef.current > CLOCK_DRIFT_EPSILON
+      ) {
+        prebufferTargetRef.current = adaptPrebufferTarget(
+          prebufferTargetRef.current,
+          'underrun',
+        );
+        beginPriming(generation);
+      }
 
       if (!primedRef.current) {
         const bufferedSeconds = pending.reduce(
@@ -311,30 +375,34 @@ export function useWebAudioTts({
       }
       return true;
     },
-    [clearPrimeTimer, generationRef, schedulePcmBuffer, streamOpenRef],
+    [
+      beginPriming,
+      clearPrimeTimer,
+      generationRef,
+      schedulePcmBuffer,
+      streamOpenRef,
+    ],
   );
+
+  useEffect(() => {
+    pumpPendingRef.current = pumpPending;
+  }, [pumpPending]);
 
   const enqueue = useCallback(
     (packet: PcmAudioChunk, generation: number): boolean => {
       pendingPcmRef.current.push(packet);
-      if (primeDeadlineRef.current === 0) {
-        primeDeadlineRef.current =
-          Date.now() +
-          Math.max(
-            MIN_PRIME_WAIT_MS,
-            prebufferTargetRef.current * PRIME_WAIT_FACTOR * 1000,
-          );
-      }
-      if (!primeTimerRef.current) {
-        const waitMs = Math.max(0, primeDeadlineRef.current - Date.now());
-        primeTimerRef.current = setTimeout(() => {
-          primeTimerRef.current = null;
-          void pumpPending(generation);
-        }, waitMs);
+      // Only the priming phase needs a deadline timer; once primed, packets
+      // are scheduled inline (no per-packet timer churn).
+      if (!primedRef.current) {
+        if (primeDeadlineRef.current === 0) {
+          beginPriming(generation);
+        } else {
+          armPrimeTimer(generation);
+        }
       }
       return pumpPending(generation);
     },
-    [pumpPending],
+    [armPrimeTimer, beginPriming, pumpPending],
   );
 
   const markStreamEnded = useCallback(() => {
@@ -345,11 +413,18 @@ export function useWebAudioTts({
       void pumpPending(generation);
     }
     const metrics = metricsRef.current;
+    if (metrics.chunks > 0 && metrics.underruns === 0) {
+      prebufferTargetRef.current = adaptPrebufferTarget(
+        prebufferTargetRef.current,
+        'clean_stream',
+      );
+    }
     console.info('[TTS Web Audio] stream completed', {
       chunks: metrics.chunks,
       audioSeconds: Number(metrics.audioSeconds.toFixed(2)),
       underruns: metrics.underruns,
       maxGapMs: metrics.maxGapMs,
+      prebufferTargetSec: prebufferTargetRef.current,
     });
     if (pendingPcmRef.current.length > 0) return;
     if (activeSourcesRef.current.length === 0) {
