@@ -10,6 +10,7 @@ import Redis from 'ioredis';
 import { REDIS_CLIENT } from '../common/redis';
 import { SessionRepository } from '../database';
 import { GrpcClientService } from '../grpc-client';
+import { runDetached } from '../common/async-utils';
 
 const LOCK_KEY = 'interview:workflow-start-reconciliation:lock';
 const DEFAULT_INTERVAL_MS = 5 * 60_000;
@@ -51,7 +52,13 @@ export class WorkflowStartReconciliationService
   }
 
   onModuleInit(): void {
-    this.timer = setInterval(() => void this.reconcile(), this.intervalMs);
+    this.timer = setInterval(
+      () =>
+        runDetached(this.logger, 'Workflow start reconciliation', () =>
+          this.reconcile(),
+        ),
+      this.intervalMs,
+    );
   }
 
   onModuleDestroy(): void {

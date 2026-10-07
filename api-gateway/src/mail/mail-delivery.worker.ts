@@ -8,6 +8,7 @@ import { ConfigService } from '@nestjs/config';
 import { DatabaseService } from '../database';
 import { BullMQWorkerService } from '../bullmq';
 import type { JobHandler } from '../bullmq';
+import { runDetached } from '../common/async-utils';
 
 interface MailJob {
   deliveryId: string;
@@ -22,6 +23,8 @@ interface MailDeliveryJobRow {
   body: string;
   html_body: string | null;
 }
+const RESEND_TIMEOUT_MS = 15_000;
+
 class RecordedProviderFailure extends Error {}
 
 export function escapeMailText(value: string): string {
@@ -53,9 +56,14 @@ export class MailDeliveryWorker
     if (this.config.get<string>('MAIL_WORKER_PROCESS', 'false') !== 'true')
       return;
     this.workers.registerHandler(this);
-    void this.recordHeartbeat();
+    runDetached(this.logger, 'Mail worker heartbeat', () =>
+      this.recordHeartbeat(),
+    );
     this.heartbeatTimer = setInterval(
-      () => void this.recordHeartbeat(),
+      () =>
+        runDetached(this.logger, 'Mail worker heartbeat', () =>
+          this.recordHeartbeat(),
+        ),
       10_000,
     );
   }
@@ -66,10 +74,17 @@ export class MailDeliveryWorker
 
   async handle(data: MailJob): Promise<void> {
     const delivery = await this.claim(data.deliveryId);
-    if (!delivery) return;
+    if (!delivery) {
+      await this.settleOrphanedOutbox(data.deliveryId);
+      return;
+    }
     try {
       const response = await fetch('https://api.resend.com/emails', {
         method: 'POST',
+        // A hung provider call would otherwise hold a worker slot forever and
+        // leave the delivery in PROCESSING. The Idempotency-Key makes the
+        // retry after an uncertain timeout safe.
+        signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
         headers: {
           Authorization:
             'Bearer ' + (this.config.get<string>('RESEND_API_KEY') ?? ''),
@@ -126,10 +141,28 @@ export class MailDeliveryWorker
 
   private async claim(deliveryId: string): Promise<MailDeliveryJobRow | null> {
     const result = await this.db.query<MailDeliveryJobRow>(
-      "UPDATE email_deliveries SET status = 'PROCESSING', processing_at = NOW(), attempts = attempts + 1, updated_at = NOW() WHERE id = $1 AND status IN ('QUEUED', 'RETRY_WAIT') RETURNING id, idempotency_key, sender, recipient, reply_to, subject, body, html_body",
+      "UPDATE email_deliveries SET status = 'PROCESSING', processing_at = NOW(), attempts = attempts + 1, updated_at = NOW() WHERE id = $1 AND (status IN ('QUEUED', 'RETRY_WAIT') OR (status = 'PROCESSING' AND processing_at < NOW() - INTERVAL '5 minutes')) RETURNING id, idempotency_key, sender, recipient, reply_to, subject, body, html_body",
       [deliveryId],
     );
     return result.rows[0] ?? null;
+  }
+
+  /**
+   * A re-enqueued job whose delivery already reached a terminal state (e.g. the
+   * worker crashed between the two outcome UPDATEs) must close its outbox row,
+   * otherwise the relay's stale-ENQUEUED reclaim would loop on it forever.
+   */
+  private async settleOrphanedOutbox(deliveryId: string): Promise<void> {
+    await this.db.query(
+      `UPDATE mail_outbox SET status = 'DONE', updated_at = NOW()
+       WHERE delivery_id = $1 AND status = 'ENQUEUED'
+         AND EXISTS (
+           SELECT 1 FROM email_deliveries
+           WHERE id = $1
+             AND status IN ('SENT', 'DELIVERED', 'BOUNCED', 'COMPLAINED', 'FAILED')
+         )`,
+      [deliveryId],
+    );
   }
 
   private async fail(

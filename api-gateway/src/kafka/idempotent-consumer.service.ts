@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DatabaseService } from '../database';
+import { runDetached } from '../common/async-utils';
 
 export const KAFKA_PG_POOL = 'PG_POOL_KAFKA'; // token kept for backward compat in specs
 
@@ -30,7 +31,10 @@ export class IdempotentConsumerService implements OnModuleDestroy {
 
     // Run cleanup every hour
     this.cleanupInterval = setInterval(
-      () => void this.cleanupOldEvents(),
+      () =>
+        runDetached(this.logger, 'Processed events cleanup', () =>
+          this.cleanupOldEvents(),
+        ),
       60 * 60 * 1000,
     );
   }

@@ -61,6 +61,7 @@ import {
 
 /** Default call deadline in milliseconds */
 const DEFAULT_DEADLINE_MS = 30_000;
+const DEFAULT_TTS_STREAM_DEADLINE_MS = 120_000;
 
 export interface InvitationEmailDraftRequest {
   inviteId: string;
@@ -120,6 +121,7 @@ export class GrpcClientService implements OnModuleDestroy {
 
   private readonly aiServiceUrl: string;
   private readonly workflowServiceUrl: string;
+  private readonly ttsDeadlineMs: number;
 
   constructor(private readonly configService: ConfigService) {
     this.aiServiceUrl =
@@ -127,6 +129,10 @@ export class GrpcClientService implements OnModuleDestroy {
     this.workflowServiceUrl =
       this.configService.get<string>('WORKFLOW_SERVICE_URL') ??
       'workflow-service:50052';
+
+    this.ttsDeadlineMs =
+      Number(this.configService.get<string>('TTS_STREAM_DEADLINE_MS')) ||
+      DEFAULT_TTS_STREAM_DEADLINE_MS;
 
     this.aiCircuitBreaker = new CircuitBreaker();
     this.workflowCircuitBreaker = new CircuitBreaker();
@@ -222,12 +228,15 @@ export class GrpcClientService implements OnModuleDestroy {
     this.assertCircuitAllows('ai');
     const client = this.getAIClient();
     const metadata = this.buildMetadata(options?.metadata);
-    const deadline = this.buildDeadline(options?.deadlineMs);
-
-    // Set deadline via metadata call options
-    metadata.set('deadline', deadline.toISOString());
+    // A real call-option deadline (the former 'deadline' metadata header was
+    // ignored by the server, so a stalled TTS stream could hang forever).
+    // Streams run longer than unary calls: synthesis of a long question is
+    // paced chunk by chunk, so use a dedicated, larger budget.
+    const deadline = this.buildDeadline(
+      options?.deadlineMs ?? this.ttsDeadlineMs,
+    );
     // proto-loader camelCases GenerateTTS → generateTts (same rule as StreamAudio → streamAudio)
-    const stream = client.generateTts(request, metadata);
+    const stream = client.generateTts(request, metadata, { deadline });
 
     return stream;
   }

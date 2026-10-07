@@ -26,6 +26,33 @@ const LOADER_OPTS: protoLoader.Options = {
   oneofs: true,
 };
 
+function envInt(name: string, fallback: number): number {
+  const parsed = Number(process.env[name]);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+/**
+ * HTTP/2 keepalive so a half-open connection (peer pod killed, NAT/conntrack
+ * drop) is detected in ~keepalive_time + keepalive_timeout instead of hanging
+ * an in-flight audio stream until its deadline.
+ *
+ * Defaults are deliberately compatible with servers that keep gRPC's default
+ * ping enforcement (Go MinTime=5m, grpc-core min_recv_ping_interval 5m with
+ * 2 strikes): pings are only sent while calls are active (servers reset ping
+ * strikes whenever they send data), and the interval is 60s. Only enable
+ * GRPC_KEEPALIVE_PERMIT_WITHOUT_CALLS / shorter intervals after the server's
+ * keepalive enforcement policy is relaxed, otherwise it answers with
+ * GOAWAY(too_many_pings) and drops every stream on the connection.
+ */
+function channelOptions(): grpc.ChannelOptions {
+  return {
+    'grpc.keepalive_time_ms': envInt('GRPC_KEEPALIVE_TIME_MS', 60_000),
+    'grpc.keepalive_timeout_ms': envInt('GRPC_KEEPALIVE_TIMEOUT_MS', 10_000),
+    'grpc.keepalive_permit_without_calls':
+      process.env.GRPC_KEEPALIVE_PERMIT_WITHOUT_CALLS === 'true' ? 1 : 0,
+  };
+}
+
 function loadService(
   protoFile: string,
   packageName: string,
@@ -41,7 +68,11 @@ function loadService(
 
 export function createAIServiceClient(address: string): any {
   const AIService = loadService('ai_service.proto', 'ai_service', 'AIService');
-  return new AIService(address, grpc.credentials.createInsecure());
+  return new AIService(
+    address,
+    grpc.credentials.createInsecure(),
+    channelOptions(),
+  );
 }
 
 export function createWorkflowServiceClient(address: string): any {
@@ -50,5 +81,9 @@ export function createWorkflowServiceClient(address: string): any {
     'workflow_service',
     'WorkflowService',
   );
-  return new WorkflowService(address, grpc.credentials.createInsecure());
+  return new WorkflowService(
+    address,
+    grpc.credentials.createInsecure(),
+    channelOptions(),
+  );
 }

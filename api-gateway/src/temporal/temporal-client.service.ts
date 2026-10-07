@@ -11,6 +11,7 @@ import {
   AuditLogPayload,
   QueuedTask,
 } from './interfaces';
+import { runDetached } from '../common/async-utils';
 
 const DEFAULT_TEMPORAL_ADDRESS = 'temporal:7233';
 const TASK_QUEUE = 'background-tasks';
@@ -186,7 +187,10 @@ export class TemporalClientService implements OnModuleInit, OnModuleDestroy {
 
   private startRetryLoop(): void {
     this.retryTimer = setInterval(
-      () => void this.processQueue(),
+      () =>
+        runDetached(this.logger, 'Temporal retry queue', () =>
+          this.processQueue(),
+        ),
       RETRY_INTERVAL_MS,
     );
   }

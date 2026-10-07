@@ -1,7 +1,7 @@
 import {
   Injectable,
   Logger,
-  OnModuleDestroy,
+  OnApplicationShutdown,
   OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -16,7 +16,9 @@ import { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
  *
  * Pool size: 20 connections by default, enough headroom for all modules
  * without hitting Postgres `max_connections` with multiple replicas.
- * Override with DATABASE_POOL_MAX env var.
+ * Override with DATABASE_POOL_MAX env var. Timeouts are configurable with
+ * DATABASE_CONNECTION_TIMEOUT_MS, DATABASE_IDLE_TIMEOUT_MS,
+ * DATABASE_STATEMENT_TIMEOUT_MS and DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS.
  *
  * Usage in services:
  *   constructor(private readonly db: DatabaseService) {}
@@ -24,7 +26,7 @@ import { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
  *   const client = await this.db.getClient(); // for transactions
  */
 @Injectable()
-export class DatabaseService implements OnModuleInit, OnModuleDestroy {
+export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger(DatabaseService.name);
   private readonly pool: Pool;
 
@@ -33,12 +35,31 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       configService.get<string>('DATABASE_URL') ??
       'postgresql://interview:interview_secret@postgres:5432/interview_platform';
 
-    const max = parseInt(
-      configService.get<string>('DATABASE_POOL_MAX') ?? '20',
-      10,
-    );
+    const intFromEnv = (key: string, fallback: number): number => {
+      const parsed = parseInt(configService.get<string>(key) ?? '', 10);
+      return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+    };
+    const max = intFromEnv('DATABASE_POOL_MAX', 20) || 20;
 
-    this.pool = new Pool({ connectionString, max });
+    this.pool = new Pool({
+      connectionString,
+      max,
+      // Fail fast instead of queueing forever when the pool is exhausted or
+      // Postgres is unreachable; callers already handle query errors.
+      connectionTimeoutMillis: intFromEnv(
+        'DATABASE_CONNECTION_TIMEOUT_MS',
+        5_000,
+      ),
+      idleTimeoutMillis: intFromEnv('DATABASE_IDLE_TIMEOUT_MS', 30_000),
+      // Server-side guards: a runaway query or a transaction left open by a
+      // bug can no longer pin a pooled connection (and its row locks).
+      // 0 disables either guard.
+      statement_timeout: intFromEnv('DATABASE_STATEMENT_TIMEOUT_MS', 30_000),
+      idle_in_transaction_session_timeout: intFromEnv(
+        'DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS',
+        30_000,
+      ),
+    });
 
     this.pool.on('error', (err) => {
       this.logger.error('Unexpected PostgreSQL pool error', err);
@@ -51,7 +72,11 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  async onModuleDestroy(): Promise<void> {
+  /**
+   * Runs after every onModuleDestroy hook, i.e. after pollers/relays have been
+   * stopped, so in-flight work is not cut off by a closed pool.
+   */
+  async onApplicationShutdown(): Promise<void> {
     await this.pool.end();
     this.logger.log('DatabaseService: pool closed');
   }

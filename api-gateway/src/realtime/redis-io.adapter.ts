@@ -1,6 +1,6 @@
 import { IoAdapter } from '@nestjs/platform-socket.io';
 import { INestApplication, Logger } from '@nestjs/common';
-import { ServerOptions } from 'socket.io';
+import { Server, ServerOptions } from 'socket.io';
 import { createAdapter } from '@socket.io/redis-adapter';
 import { Redis } from 'ioredis';
 import { CREDENTIALED_CORS } from '../common/cors-origins.js';
@@ -30,13 +30,15 @@ export class RedisIoAdapter extends IoAdapter {
     this.pubClient = new Redis(this.redisUrl, {
       lazyConnect: true,
       maxRetriesPerRequest: 3,
-      retryStrategy: (times: number) => {
-        if (times > 5) return null;
-        return Math.min(times * 200, 2000);
-      },
+      // Never give up: returning null would permanently close the pub/sub
+      // pair and silently turn this pod into a split-brain island for the
+      // rest of its life. Back off up to 5s and keep reconnecting.
+      retryStrategy: (times: number) => Math.min(times * 200, 5000),
     });
 
     this.subClient = this.pubClient.duplicate();
+    this.attachConnectionLogging(this.pubClient, 'pub');
+    this.attachConnectionLogging(this.subClient, 'sub');
 
     try {
       await this.pubClient.connect();
@@ -56,7 +58,32 @@ export class RedisIoAdapter extends IoAdapter {
       // Explicit local-development fallback only. A multi-pod deployment must
       // fail closed rather than silently split Socket.IO rooms by process.
       this.adapterConstructor = null;
+      // Stop the unbounded background reconnect loop of the unused clients.
+      this.pubClient.disconnect();
+      this.subClient.disconnect();
     }
+  }
+
+  private attachConnectionLogging(client: Redis, role: string): void {
+    let lastErrorLog = 0;
+    client.on('error', (error: Error) => {
+      // ioredis emits an error per reconnect attempt; throttle the noise.
+      const now = Date.now();
+      if (now - lastErrorLog < 10_000) return;
+      lastErrorLog = now;
+      this.logger.error(
+        `Socket.IO Redis ${role} client error: ${error.message}`,
+      );
+    });
+    client.on('end', () =>
+      this.logger.warn(`Socket.IO Redis ${role} connection ended`),
+    );
+    client.on('reconnecting', (delayMs: number) =>
+      this.logger.warn(`Socket.IO Redis ${role} reconnecting in ${delayMs}ms`),
+    );
+    client.on('ready', () =>
+      this.logger.log(`Socket.IO Redis ${role} connection ready`),
+    );
   }
 
   createIOServer(port: number, options?: ServerOptions): unknown {
@@ -74,12 +101,15 @@ export class RedisIoAdapter extends IoAdapter {
     return server;
   }
 
-  async close(): Promise<void> {
-    if (this.pubClient) {
-      await this.pubClient.quit();
-    }
-    if (this.subClient) {
-      await this.subClient.quit();
+  /**
+   * Nest calls close(server) from app.close(). Close the Socket.IO server
+   * first (disconnects clients), then release the pub/sub connections.
+   */
+  async close(server: Server): Promise<void> {
+    await super.close(server);
+    for (const client of [this.pubClient, this.subClient]) {
+      if (!client || client.status === 'end') continue;
+      await client.quit().catch(() => client.disconnect());
     }
   }
 }

@@ -3,7 +3,7 @@ import './tracing.js';
 
 import { randomUUID } from 'node:crypto';
 import { NestFactory } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
+import { Logger, ValidationPipe } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module.js';
 import { CREDENTIALED_CORS } from './common/cors-origins.js';
@@ -38,13 +38,40 @@ function assertProductionSecrets(): void {
   }
 }
 
+const processLogger = new Logger('Process');
+
+/**
+ * Node >= 15 terminates on an unhandled rejection. A stray rejected promise
+ * from a timer must not take down every live interview on this pod, so log it
+ * loudly instead. A synchronous uncaught exception leaves the process in an
+ * unknown state: log it and exit non-zero so the orchestrator restarts us.
+ */
+function installProcessErrorHandlers(): void {
+  process.on('unhandledRejection', (reason: unknown) => {
+    processLogger.error(
+      `Unhandled promise rejection: ${reason instanceof Error ? (reason.stack ?? reason.message) : String(reason)}`,
+    );
+  });
+  process.on('uncaughtException', (error: Error, origin: string) => {
+    processLogger.error(
+      `Uncaught exception (${origin}): ${error.stack ?? error.message}`,
+    );
+    process.exit(1);
+  });
+}
+
 async function bootstrap() {
+  installProcessErrorHandlers();
   assertProductionSecrets();
   if (process.env.MAIL_WORKER_PROCESS === 'true') {
-    await NestFactory.createApplicationContext(AppModule);
+    const context = await NestFactory.createApplicationContext(AppModule);
+    context.enableShutdownHooks();
     return;
   }
   const app = await NestFactory.create(AppModule, { rawBody: true });
+  // SIGTERM/SIGINT run onModuleDestroy/beforeApplicationShutdown hooks:
+  // pollers stop, audio streams end, BullMQ/gRPC/Kafka/pg close cleanly.
+  app.enableShutdownHooks();
 
   app.use(
     (
@@ -92,4 +119,9 @@ async function bootstrap() {
 
   await app.listen(process.env.PORT ?? 3000);
 }
-bootstrap();
+bootstrap().catch((error: unknown) => {
+  processLogger.error(
+    `Bootstrap failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
+  );
+  process.exit(1);
+});

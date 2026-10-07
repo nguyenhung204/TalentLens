@@ -1,8 +1,15 @@
-import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Client as MinioClient } from 'minio';
 import { DatabaseService } from '../database';
 import { MINIO_CLIENT } from '../files/minio.provider';
+import { runDetached } from '../common/async-utils';
 
 const BUCKET = 'interview-platform';
 
@@ -12,9 +19,10 @@ const BUCKET = 'interview-platform';
  * eligible for the next run instead of creating an untraceable orphan object.
  */
 @Injectable()
-export class RetentionService implements OnModuleInit {
+export class RetentionService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RetentionService.name);
   private timer?: NodeJS.Timeout;
+  private startTimer?: NodeJS.Timeout;
 
   constructor(
     private readonly db: DatabaseService,
@@ -31,10 +39,22 @@ export class RetentionService implements OnModuleInit {
     }
     const intervalMs = 24 * 60 * 60 * 1000;
     // Delay first run 60s after boot
-    setTimeout(() => {
-      void this.purgeExpiredMedia();
-      this.timer = setInterval(() => void this.purgeExpiredMedia(), intervalMs);
+    const run = () =>
+      runDetached(this.logger, 'Media retention purge', () =>
+        this.purgeExpiredMedia(),
+      );
+    this.startTimer = setTimeout(() => {
+      this.startTimer = undefined;
+      run();
+      this.timer = setInterval(run, intervalMs);
     }, 60_000);
+  }
+
+  onModuleDestroy(): void {
+    if (this.startTimer) clearTimeout(this.startTimer);
+    if (this.timer) clearInterval(this.timer);
+    this.startTimer = undefined;
+    this.timer = undefined;
   }
 
   async purgeExpiredMedia(): Promise<number> {
