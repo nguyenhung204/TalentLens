@@ -185,10 +185,33 @@ export class AudioIngressService {
     this.cancelDisconnectCleanup(sessionId);
   }
 
+  /**
+   * Emit any short final still held in the coalesce buffer before the next
+   * question goes out. The buffer is keyed per turn (`sessionId:turnId`), so
+   * each buffered turn is flushed with its own turnId; clients drop it as a
+   * stale turn if they have already moved on.
+   */
   flushCoalescedTranscript(sessionId: string, userId: string): void {
-    const text = this.finalCoalesceBySession.get(sessionId)?.trim() ?? '';
-    this.finalCoalesceBySession.delete(sessionId);
-    if (text) this.events.transcript(userId, text, true);
+    const prefix = `${sessionId}:`;
+    const activeTurnId = this.listeningTurnBySession.get(sessionId);
+    for (const [key, buffered] of [...this.finalCoalesceBySession]) {
+      if (!key.startsWith(prefix)) continue;
+      this.finalCoalesceBySession.delete(key);
+      const text = buffered.trim();
+      if (!text) continue;
+      const turnId = key.slice(prefix.length);
+      const questionId =
+        turnId && turnId === activeTurnId
+          ? this.listeningQuestionBySession.get(sessionId)
+          : undefined;
+      this.events.transcript(
+        userId,
+        text,
+        true,
+        questionId,
+        turnId || undefined,
+      );
+    }
   }
 
   clearSession(sessionId: string): void {

@@ -31,6 +31,28 @@ import { RealtimeConnectionService } from './realtime-connection.service';
 import { RealtimeEventEmitter } from './realtime-event-emitter.service';
 import { TtsPlaybackService } from './tts-playback.service';
 
+function positiveEnvInt(name: string, fallback: number): number {
+  const parsed = Number(process.env[name]);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
+/** Largest single audio:chunk accepted (bytes). */
+export const MAX_AUDIO_CHUNK_BYTES = positiveEnvInt(
+  'REALTIME_AUDIO_MAX_CHUNK_BYTES',
+  256 * 1024,
+);
+/** Max audio:chunk messages per socket per second (clients send ~4-10/s). */
+export const MAX_AUDIO_CHUNKS_PER_SECOND = positiveEnvInt(
+  'REALTIME_AUDIO_MAX_CHUNKS_PER_SECOND',
+  50,
+);
+
+interface AudioRateWindow {
+  windowStart: number;
+  count: number;
+  dropped: number;
+}
+
 /**
  * Socket.IO transport adapter. Business state and external side effects live
  * in connection, room, lifecycle, audio-ingress, TTS and event-emitter services.
@@ -90,13 +112,44 @@ export class RealtimeGateway
     }
     if (!sessionId)
       throw new WsException('Must join a session before streaming audio');
+    const chunk = Buffer.isBuffer(data) ? data : Buffer.from(data);
+    if (chunk.length > MAX_AUDIO_CHUNK_BYTES) {
+      throw new WsException(
+        `Audio chunk too large (${chunk.length} > ${MAX_AUDIO_CHUNK_BYTES} bytes)`,
+      );
+    }
+    if (!this.allowAudioChunk(client, sessionId)) return;
     this.audioIngress.handleChunk(
       sessionId,
       userId,
-      Buffer.isBuffer(data) ? data : Buffer.from(data),
+      chunk,
       client.data?.languagePreference as string | undefined,
       client.data?.sttHotwords as string[] | undefined,
     );
+  }
+
+  /**
+   * Fixed one-second window per socket. Excess chunks are dropped (not
+   * errored) so a misbehaving client cannot flood the STT pipeline, and the
+   * drop is logged once per window.
+   */
+  private allowAudioChunk(client: Socket, sessionId: string): boolean {
+    const data = (client.data ??= {}) as { audioRate?: AudioRateWindow };
+    const now = Date.now();
+    let rate = data.audioRate;
+    if (!rate || now - rate.windowStart >= 1_000) {
+      if (rate?.dropped) {
+        this.logger.warn(
+          `audio:chunk rate limit dropped ${rate.dropped} chunk(s) session=${sessionId} socket=${client.id}`,
+        );
+      }
+      rate = { windowStart: now, count: 0, dropped: 0 };
+      data.audioRate = rate;
+    }
+    rate.count += 1;
+    if (rate.count <= MAX_AUDIO_CHUNKS_PER_SECOND) return true;
+    rate.dropped += 1;
+    return false;
   }
 
   // Outbound adapter methods retained for existing consumers and domain ports.

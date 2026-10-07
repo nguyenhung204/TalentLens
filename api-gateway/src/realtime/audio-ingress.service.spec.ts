@@ -101,4 +101,55 @@ describe('AudioIngressService', () => {
     expect(streams.endStream).toHaveBeenCalledWith('session-1');
     jest.useRealTimers();
   });
+  it('flushes a coalesced short final for its own turn (map is keyed per turn)', () => {
+    const { service, streams, events } = setup();
+    service.rotateListening(
+      'session-1',
+      'user-1',
+      'question-1',
+      'en',
+      [],
+      'turn-1',
+    );
+    const callbacks = streams.rotateListeningStream.mock.calls[0][2];
+    callbacks.onTranscriptFinal('yes I do');
+    expect(events.transcript).not.toHaveBeenCalled();
+
+    service.flushCoalescedTranscript('session-1', 'user-1');
+
+    expect(events.transcript).toHaveBeenCalledTimes(1);
+    expect(events.transcript).toHaveBeenCalledWith(
+      'user-1',
+      'yes I do',
+      true,
+      'question-1',
+      'turn-1',
+    );
+
+    // Flushing drains the buffer and never touches another session.
+    service.flushCoalescedTranscript('session-1', 'user-1');
+    expect(events.transcript).toHaveBeenCalledTimes(1);
+    service.clearSession('session-1');
+  });
+
+  it('does not flush a final discarded after no_answer', () => {
+    const { service, streams, events } = setup();
+    service.rotateListening(
+      'session-1',
+      'user-1',
+      'question-1',
+      'en',
+      [],
+      'turn-1',
+    );
+    const callbacks = streams.rotateListeningStream.mock.calls[0][2];
+    callbacks.onTranscriptFinal('yes I do');
+    expect(events.transcript).not.toHaveBeenCalled();
+    service.discardUnacceptedFinals('session-1', 'turn-1');
+
+    service.flushCoalescedTranscript('session-1', 'user-1');
+
+    expect(events.transcript).not.toHaveBeenCalled();
+    service.clearSession('session-1');
+  });
 });

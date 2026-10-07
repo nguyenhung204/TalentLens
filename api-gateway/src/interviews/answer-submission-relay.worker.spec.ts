@@ -49,8 +49,13 @@ describe('AnswerSubmissionRelayWorker', () => {
         submissionId: 'submission-1',
         questionId: 'question-1',
       }),
+      { deadlineMs: 6000 },
     );
-    expect(submissions.claimForDelivery).toHaveBeenCalledWith(client, 20, 30);
+    expect(submissions.claimForDelivery).toHaveBeenCalledWith(
+      client,
+      10,
+      expect.any(Number),
+    );
     expect(submissions.markSignaled).toHaveBeenCalledWith('row-1', 'lease-1');
     expect(submissions.markRetryWait).not.toHaveBeenCalled();
     expect(client.query).toHaveBeenCalledWith('BEGIN');
@@ -84,5 +89,70 @@ describe('AnswerSubmissionRelayWorker', () => {
 
     expect(submissions.markSignaled).toHaveBeenCalledWith('row-1', 'lease-1');
     expect(submissions.markRetryWait).not.toHaveBeenCalled();
+  });
+  it('derives a lease longer than the worst-case retry budget of a claim', () => {
+    const worker = new AnswerSubmissionRelayWorker(
+      { getClient: jest.fn() } as any,
+      {} as any,
+      {} as any,
+      { get: jest.fn().mockReturnValue(undefined) } as any,
+    );
+    // 2 waves x (4 attempts x 6s + 3 x 5.5s backoff + 2s) = 85s, plus margin.
+    expect(worker['leaseSeconds']).toBeGreaterThanOrEqual(85);
+    expect(worker['concurrency']).toBe(5);
+  });
+
+  it('delivers rows with bounded concurrency instead of one by one', async () => {
+    const { worker, submissions, grpc } = setup();
+    const rows = Array.from({ length: 10 }, (_, i) => ({
+      ...row,
+      id: `row-${i}`,
+      submission_id: `submission-${i}`,
+      lease_token: `lease-${i}`,
+    }));
+    submissions.claimForDelivery.mockResolvedValue(rows);
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const releases: Array<() => void> = [];
+    grpc.callSubmitAnswer.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          releases.push(() => {
+            inFlight -= 1;
+            resolve({ acknowledged: true });
+          });
+        }),
+    );
+
+    const polled = worker.poll();
+    for (let i = 0; i < 10; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+      releases.shift()?.();
+    }
+    while (releases.length) {
+      await new Promise((resolve) => setImmediate(resolve));
+      releases.shift()?.();
+    }
+    await polled;
+
+    expect(maxInFlight).toBe(5);
+    expect(submissions.markSignaled).toHaveBeenCalledTimes(10);
+  });
+
+  it('keeps delivering the other rows when one outcome write fails', async () => {
+    const { worker, submissions } = setup();
+    submissions.claimForDelivery.mockResolvedValue([
+      row,
+      { ...row, id: 'row-2', lease_token: 'lease-2' },
+    ]);
+    submissions.markSignaled
+      .mockRejectedValueOnce(new Error('db down'))
+      .mockResolvedValueOnce(true);
+    submissions.markRetryWait.mockRejectedValueOnce(new Error('db down'));
+
+    await expect(worker.poll()).resolves.toBeUndefined();
+    expect(submissions.markSignaled).toHaveBeenCalledWith('row-2', 'lease-2');
   });
 });

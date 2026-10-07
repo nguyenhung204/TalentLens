@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import {
   ClientDuplexStream,
   ClientReadableStream,
@@ -37,6 +37,32 @@ export interface AudioStreamCallbacks {
   onEnd: () => void;
 }
 
+/** One audio frame waiting to be written to a gRPC stream. */
+interface PendingAudio {
+  data: Buffer;
+  isFinal: boolean;
+}
+
+function envInt(name: string, fallback: number): number {
+  const parsed = Number(process.env[name]);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
+/** Max frames held per session while backing off or waiting for 'drain'. */
+const MAX_QUEUED_CHUNKS = envInt('AUDIO_STREAM_MAX_QUEUED_CHUNKS', 64);
+const STREAM_BACKOFF_BASE_MS = 250;
+const STREAM_BACKOFF_MAX_MS = 5_000;
+const GRPC_STATUS_CANCELLED = 1;
+
+/** Per-session reconnect backoff after a stream error. */
+interface StreamBackoff {
+  failures: number;
+  until: number;
+  /** Frames received during the backoff window, replayed on reconnect. */
+  pending: PendingAudio[];
+  dropped: number;
+}
+
 /**
  * Tracks per-session gRPC stream state.
  */
@@ -50,6 +76,13 @@ interface SessionStream {
   turnId?: string;
   /** Stream generation ID for identifying stale streams. */
   streamGeneration?: number;
+  /** True after write() returned false, until the stream emits 'drain'. */
+  waitingForDrain?: boolean;
+  /** Frames held while waiting for 'drain' (bounded, drop-oldest). */
+  queue?: PendingAudio[];
+  droppedWhileDraining?: number;
+  /** Whether the AI Service has answered on this stream yet. */
+  receivedData?: boolean;
 }
 
 /**
@@ -61,7 +94,7 @@ interface SessionStream {
  * back to the gateway for WebSocket emission.
  */
 @Injectable()
-export class AudioStreamManager {
+export class AudioStreamManager implements OnModuleDestroy {
   private readonly logger = new Logger(AudioStreamManager.name);
   private readonly activeStreams = new Map<string, SessionStream>();
   /** In-flight TTS streams per session, so they can be cancelled on barge-in. */
@@ -74,8 +107,19 @@ export class AudioStreamManager {
 
   /** Per-stream callbacks to handle stale stream events correctly. */
   private readonly streamCallbacks = new Map<string, AudioStreamCallbacks>();
-  /** Per-session stream generation counter for tracking stream recreation. */
-  private readonly streamGenerations = new Map<string, number>();
+  /**
+   * Monotonic stream generation counter, shared by all sessions. Being global
+   * (instead of a per-session Map that was never pruned) it cannot leak, and
+   * a recreated stream can never reuse the generation of a stale stream whose
+   * late 'error'/'end' events are still in flight.
+   */
+  private generationSeq = 0;
+  /** Reconnect backoff per session after a stream error. */
+  private readonly backoffs = new Map<string, StreamBackoff>();
+
+  onModuleDestroy(): void {
+    this.destroyAll();
+  }
 
   /**
    * Get or create a gRPC bidirectional audio stream for a session.
@@ -141,10 +185,8 @@ export class AudioStreamManager {
 
     const stream = this.grpcClient.createAudioStream({ metadata });
 
-    // Increment stream generation for this session
-    const currentGeneration = this.streamGenerations.get(sessionId) || 0;
-    const streamGeneration = currentGeneration + 1;
-    this.streamGenerations.set(sessionId, streamGeneration);
+    this.generationSeq += 1;
+    const streamGeneration = this.generationSeq;
 
     const sessionStream: SessionStream = {
       stream,
@@ -153,6 +195,10 @@ export class AudioStreamManager {
       questionId,
       turnId,
       streamGeneration,
+      waitingForDrain: false,
+      queue: [],
+      droppedWhileDraining: 0,
+      receivedData: false,
     };
 
     // Store callbacks per stream generation to ensure stale stream events don't
@@ -162,7 +208,26 @@ export class AudioStreamManager {
 
     // Listen for responses from the AI Service
     stream.on('data', (result: AudioResult) => {
+      if (
+        !sessionStream.receivedData &&
+        this.activeStreams.get(sessionId) === sessionStream
+      ) {
+        // The AI Service is answering again: close the circuit and forget
+        // this session's reconnect backoff.
+        sessionStream.receivedData = true;
+        this.grpcClient.recordSuccess('ai');
+        this.backoffs.delete(sessionId);
+      }
       this.handleAudioResult(sessionId, streamGeneration, result, callbacks);
+    });
+
+    stream.on('drain', () => {
+      if (this.activeStreams.get(sessionId) !== sessionStream) return;
+      sessionStream.waitingForDrain = false;
+      const queued = sessionStream.queue ?? [];
+      while (queued.length > 0 && !sessionStream.waitingForDrain) {
+        this.writeChunk(sessionStream, queued.shift()!);
+      }
     });
 
     stream.on('error', (error: Error) => {
@@ -179,6 +244,11 @@ export class AudioStreamManager {
       );
       this.activeStreams.delete(sessionId);
       this.streamCallbacks.delete(callbacksKey);
+      if ((error as { code?: number }).code !== GRPC_STATUS_CANCELLED) {
+        this.grpcClient.recordFailure('ai');
+        // Frames that never left the drain queue are replayed after backoff.
+        this.enterBackoff(sessionId, sessionStream.queue ?? []);
+      }
       callbacks.onError(error);
     });
 
@@ -215,24 +285,129 @@ export class AudioStreamManager {
     questionId?: string,
     turnId?: string,
   ): void {
-    const sessionStream = this.getOrCreateStream(
-      sessionId,
-      callbacks,
-      languagePreference,
-      sttHotwords,
-      questionId,
-      turnId,
-    );
+    const frame: PendingAudio = { data: audioData, isFinal };
+    const backoff = this.backoffs.get(sessionId);
+    if (
+      backoff &&
+      !this.activeStreams.has(sessionId) &&
+      Date.now() < backoff.until
+    ) {
+      // Do not hammer a failing AI Service with a new stream per chunk; hold
+      // a bounded amount of audio and replay it once the window passes.
+      this.holdFrame(backoff, frame, sessionId);
+      return;
+    }
+
+    let sessionStream: SessionStream;
+    try {
+      sessionStream = this.getOrCreateStream(
+        sessionId,
+        callbacks,
+        languagePreference,
+        sttHotwords,
+        questionId,
+        turnId,
+      );
+    } catch (error) {
+      // Typically GrpcCircuitOpenError: buffer and back off instead of
+      // throwing out of the socket handler on every chunk.
+      const firstFailure = !backoff;
+      const entry = this.enterBackoff(sessionId, [frame]);
+      if (firstFailure) {
+        this.logger.warn(
+          `Cannot open audio stream for session ${sessionId} (backoff ${entry.until - Date.now()}ms): ${error instanceof Error ? error.message : String(error)}`,
+        );
+        callbacks.onError(
+          error instanceof Error ? error : new Error(String(error)),
+        );
+      }
+      return;
+    }
+
+    const held = this.backoffs.get(sessionId)?.pending;
+    if (held?.length) {
+      for (const pending of held.splice(0)) {
+        this.writeChunk(sessionStream, pending);
+      }
+    }
+    this.writeChunk(sessionStream, frame);
+  }
+
+  /**
+   * Write respecting gRPC backpressure: once write() returns false, frames are
+   * queued (bounded, drop-oldest) until the stream emits 'drain'.
+   */
+  private writeChunk(sessionStream: SessionStream, frame: PendingAudio): void {
+    if (sessionStream.waitingForDrain) {
+      const queue = (sessionStream.queue ??= []);
+      queue.push(frame);
+      if (queue.length > MAX_QUEUED_CHUNKS) {
+        this.dropOldest(queue);
+        sessionStream.droppedWhileDraining =
+          (sessionStream.droppedWhileDraining ?? 0) + 1;
+        if (sessionStream.droppedWhileDraining % 50 === 1) {
+          this.logger.warn(
+            `gRPC audio backpressure for session ${sessionStream.sessionId}: dropped ${sessionStream.droppedWhileDraining} oldest chunk(s)`,
+          );
+        }
+      }
+      return;
+    }
     sessionStream.sequenceNumber += 1;
-
     const chunk: AudioChunk = {
-      data: audioData,
-      sessionId,
+      data: frame.data,
+      sessionId: sessionStream.sessionId,
       sequenceNumber: sessionStream.sequenceNumber,
-      isFinal,
+      isFinal: frame.isFinal,
     };
+    if (sessionStream.stream.write(chunk) === false) {
+      sessionStream.waitingForDrain = true;
+    }
+  }
 
-    sessionStream.stream.write(chunk);
+  private enterBackoff(
+    sessionId: string,
+    frames: PendingAudio[],
+  ): StreamBackoff {
+    const entry = this.backoffs.get(sessionId) ?? {
+      failures: 0,
+      until: 0,
+      pending: [],
+      dropped: 0,
+    };
+    entry.failures += 1;
+    entry.until =
+      Date.now() +
+      Math.min(
+        STREAM_BACKOFF_MAX_MS,
+        STREAM_BACKOFF_BASE_MS * 2 ** (entry.failures - 1),
+      );
+    for (const frame of frames) this.holdFrame(entry, frame, sessionId);
+    this.backoffs.set(sessionId, entry);
+    return entry;
+  }
+
+  private holdFrame(
+    entry: StreamBackoff,
+    frame: PendingAudio,
+    sessionId: string,
+  ): void {
+    entry.pending.push(frame);
+    if (entry.pending.length > MAX_QUEUED_CHUNKS) {
+      this.dropOldest(entry.pending);
+      entry.dropped += 1;
+      if (entry.dropped % 50 === 1) {
+        this.logger.warn(
+          `Audio stream backoff for session ${sessionId}: dropped ${entry.dropped} oldest chunk(s)`,
+        );
+      }
+    }
+  }
+
+  /** Drop the oldest non-final frame (an isFinal marker must survive). */
+  private dropOldest(queue: PendingAudio[]): void {
+    const index = queue.findIndex((frame) => !frame.isFinal);
+    queue.splice(index === -1 ? 0 : index, 1);
   }
 
   /**
@@ -273,6 +448,9 @@ export class AudioStreamManager {
    * Also cleans up any associated callbacks.
    */
   endStream(sessionId: string): void {
+    // Held frames belong to the turn being closed; never replay them into the
+    // next turn's stream.
+    this.backoffs.delete(sessionId);
     const sessionStream = this.activeStreams.get(sessionId);
     if (sessionStream) {
       this.logger.log(`Ending gRPC audio stream for session ${sessionId}`);
@@ -284,9 +462,8 @@ export class AudioStreamManager {
           this.streamCallbacks.delete(key);
         }
       }
-      // NOTE: We intentionally DO NOT reset streamGenerations here.
-      // The generation counter keeps incrementing so that stale stream events
-      // from before recreation can be detected and ignored.
+      // Generations come from a global monotonic counter, so nothing needs
+      // to be reset here for stale-event detection to keep working.
     }
   }
 
@@ -375,9 +552,18 @@ export class AudioStreamManager {
   destroyAll(): void {
     for (const [sessionId, sessionStream] of this.activeStreams) {
       this.logger.log(`Destroying stream for session ${sessionId}`);
-      sessionStream.stream.end();
+      try {
+        sessionStream.stream.end();
+      } catch {
+        // Already closed.
+      }
     }
     this.activeStreams.clear();
+    for (const sessionId of [...this.activeTtsStreams.keys()]) {
+      this.cancelTTS(sessionId);
+    }
+    this.streamCallbacks.clear();
+    this.backoffs.clear();
   }
 
   /**

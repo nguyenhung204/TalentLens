@@ -11,7 +11,10 @@ import {
   AnswerSubmissionRow,
   DatabaseService,
 } from '../database';
+import pLimit from 'p-limit';
 import { GrpcClientService } from '../grpc-client';
+import { createRetryOptions } from '../grpc-client/retry-policy';
+import { runDetached } from '../common/async-utils';
 
 /**
  * Delivers durable answer submissions to Temporal.
@@ -20,6 +23,10 @@ import { GrpcClientService } from '../grpc-client';
  * worse than temporarily delaying a turn, and Temporal's submissionId gate
  * makes redelivery safe. SELECT ... FOR UPDATE SKIP LOCKED permits multiple
  * Gateway instances without double dispatching one row concurrently.
+ *
+ * Rows of one claim are delivered with bounded concurrency and an explicit
+ * per-call deadline, and the lease is derived from the worst-case retry budget
+ * of a claim so it cannot expire (and be double-claimed) mid-delivery.
  */
 @Injectable()
 export class AnswerSubmissionRelayWorker
@@ -31,6 +38,8 @@ export class AnswerSubmissionRelayWorker
   private readonly intervalMs: number;
   private readonly batchSize: number;
   private readonly leaseSeconds: number;
+  private readonly concurrency: number;
+  private readonly callDeadlineMs: number;
 
   constructor(
     private readonly db: DatabaseService,
@@ -40,10 +49,29 @@ export class AnswerSubmissionRelayWorker
   ) {
     this.intervalMs =
       Number(config.get<string>('ANSWER_SUBMISSION_RELAY_INTERVAL_MS')) || 500;
+    this.concurrency = Math.max(
+      1,
+      Number(config.get<string>('ANSWER_SUBMISSION_RELAY_CONCURRENCY')) || 5,
+    );
     this.batchSize =
-      Number(config.get<string>('ANSWER_SUBMISSION_RELAY_BATCH_SIZE')) || 20;
-    this.leaseSeconds =
-      Number(config.get<string>('ANSWER_SUBMISSION_RELAY_LEASE_SECONDS')) || 30;
+      Number(config.get<string>('ANSWER_SUBMISSION_RELAY_BATCH_SIZE')) ||
+      this.concurrency * 2;
+    this.callDeadlineMs =
+      Number(config.get<string>('ANSWER_SUBMISSION_RELAY_CALL_DEADLINE_MS')) ||
+      6_000;
+    // Worst case for one row: every gRPC attempt hits its deadline, plus the
+    // client's retry backoff, plus the DB outcome write.
+    const retry = createRetryOptions();
+    const perRowMs =
+      (retry.maxRetries + 1) * this.callDeadlineMs +
+      retry.maxRetries * retry.maxDelayMs * (1 + retry.jitterFactor) +
+      2_000;
+    const waves = Math.ceil(this.batchSize / this.concurrency);
+    const minLeaseSeconds = Math.ceil((waves * perRowMs) / 1000) + 5;
+    this.leaseSeconds = Math.max(
+      Number(config.get<string>('ANSWER_SUBMISSION_RELAY_LEASE_SECONDS')) || 0,
+      minLeaseSeconds,
+    );
   }
 
   onModuleInit(): void {
@@ -56,10 +84,16 @@ export class AnswerSubmissionRelayWorker
 
   start(): void {
     if (this.pollInterval) return;
-    this.pollInterval = setInterval(() => void this.poll(), this.intervalMs);
-    void this.poll();
+    this.pollInterval = setInterval(
+      () =>
+        runDetached(this.logger, 'Answer submission relay poll', () =>
+          this.poll(),
+        ),
+      this.intervalMs,
+    );
+    runDetached(this.logger, 'Answer submission relay poll', () => this.poll());
     this.logger.log(
-      `Answer submission relay started (interval=${this.intervalMs}ms, batch=${this.batchSize}, lease=${this.leaseSeconds}s)`,
+      `Answer submission relay started (interval=${this.intervalMs}ms, batch=${this.batchSize}, concurrency=${this.concurrency}, deadline=${this.callDeadlineMs}ms, lease=${this.leaseSeconds}s)`,
     );
   }
 
@@ -71,7 +105,7 @@ export class AnswerSubmissionRelayWorker
 
   /** Trigger a best-effort immediate poll after the HTTP transaction commits. */
   wake(): void {
-    void this.poll();
+    runDetached(this.logger, 'Answer submission relay wake', () => this.poll());
   }
 
   async poll(): Promise<void> {
@@ -79,8 +113,18 @@ export class AnswerSubmissionRelayWorker
     this.isPolling = true;
     try {
       const rows = await this.claimLeases();
-      for (const row of rows) {
-        await this.deliver(row);
+      if (rows.length === 0) return;
+      const limit = pLimit(this.concurrency);
+      const results = await Promise.allSettled(
+        rows.map((row) => limit(() => this.deliver(row))),
+      );
+      for (const result of results) {
+        if (result.status === 'rejected') {
+          // The lease expires and the row is retried by a later poll.
+          this.logger.error(
+            `Answer submission delivery bookkeeping failed: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`,
+          );
+        }
       }
     } catch (error) {
       this.logger.error(
@@ -120,18 +164,21 @@ export class AnswerSubmissionRelayWorker
       return;
     }
     try {
-      const ack = await this.grpc.callSubmitAnswer({
-        sessionId: row.session_id,
-        questionId: row.question_id,
-        turnId: row.turn_id,
-        answerText: row.answer_text,
-        answerAudioPath: row.answer_audio_path ?? '',
-        answerDurationMs: row.answer_duration_ms,
-        submissionId: row.submission_id,
-        conversationalContext: '',
-        contextSource: '',
-        contextConfidence: 0,
-      });
+      const ack = await this.grpc.callSubmitAnswer(
+        {
+          sessionId: row.session_id,
+          questionId: row.question_id,
+          turnId: row.turn_id,
+          answerText: row.answer_text,
+          answerAudioPath: row.answer_audio_path ?? '',
+          answerDurationMs: row.answer_duration_ms,
+          submissionId: row.submission_id,
+          conversationalContext: '',
+          contextSource: '',
+          contextConfidence: 0,
+        },
+        { deadlineMs: this.callDeadlineMs },
+      );
       if (!ack.acknowledged) {
         throw new Error(
           'Workflow Service did not acknowledge submit_answer signal',

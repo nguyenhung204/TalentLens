@@ -32,10 +32,18 @@ export interface AudioFlowCallbacks {
   onActivityResume?: () => void;
 }
 
+const configuredMaxBuffer = Number(process.env.AUDIO_FLOW_MAX_BUFFER_BYTES);
+
 /**
- * Maximum buffer size in bytes (10MB).
+ * Maximum WAIT-state buffer size in bytes per session (default 2MB, about a
+ * minute of 16kHz PCM16 and far more of compressed audio). 10MB per session
+ * made a few hundred stalled sessions enough to exhaust the heap.
+ * Override with AUDIO_FLOW_MAX_BUFFER_BYTES.
  */
-export const MAX_BUFFER_SIZE = 10 * 1024 * 1024;
+export const MAX_BUFFER_SIZE =
+  Number.isFinite(configuredMaxBuffer) && configuredMaxBuffer > 0
+    ? Math.floor(configuredMaxBuffer)
+    : 2 * 1024 * 1024;
 
 /**
  * Inactivity timeout in milliseconds.
@@ -55,7 +63,7 @@ export const INACTIVITY_TIMEOUT_MS = 45_000;
  * and buffers all incoming chunks. When READY is received, buffered chunks are
  * forwarded in order and the controller resumes immediate forwarding.
  *
- * Buffer overflow: If the buffer exceeds 10MB, the oldest chunks are dropped
+ * Buffer overflow: If the buffer exceeds MAX_BUFFER_SIZE, the oldest chunks are dropped
  * until under the limit, and a data_loss notification is emitted.
  *
  * Inactivity: If no audio:chunk is received for > 5 seconds, a disconnection
@@ -202,6 +210,15 @@ export class AudioFlowController {
    */
   private addToBuffer(chunk: Buffer, timestamp: number): void {
     const chunkSize = chunk.length;
+
+    if (chunkSize > MAX_BUFFER_SIZE) {
+      // Could never fit; keeping it would break the memory bound.
+      this.logger.warn(
+        `Session ${this.sessionId}: dropping oversized chunk (${chunkSize} bytes)`,
+      );
+      this.callbacks.onDataLoss(chunkSize);
+      return;
+    }
 
     // Check if adding this chunk would exceed the max buffer size
     if (this.currentBufferSize + chunkSize > MAX_BUFFER_SIZE) {

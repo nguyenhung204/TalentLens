@@ -172,7 +172,7 @@ describe('AudioFlowController', () => {
     });
   });
 
-  describe('buffer overflow management (10MB limit)', () => {
+  describe('buffer overflow management (MAX_BUFFER_SIZE limit)', () => {
     it('should drop oldest chunks when buffer exceeds 10MB', () => {
       controller.handleFlowSignal(FlowState.WAIT);
 
@@ -195,21 +195,18 @@ describe('AudioFlowController', () => {
     it('should drop multiple oldest chunks if needed to fit new chunk', () => {
       controller.handleFlowSignal(FlowState.WAIT);
 
-      // Fill buffer to 9MB with 1MB chunks
-      const oneMB = 1024 * 1024;
+      // Fill buffer to 90% with tenth-of-capacity chunks
+      const unit = Math.floor(MAX_BUFFER_SIZE / 10);
       for (let i = 0; i < 9; i++) {
-        controller.handleChunk(Buffer.alloc(oneMB, i));
+        controller.handleChunk(Buffer.alloc(unit, i));
       }
 
-      // Add a 3MB chunk - should drop 2 oldest chunks (each 1MB) + need room for 3MB
-      const threeMB = 3 * 1024 * 1024;
-      controller.handleChunk(Buffer.alloc(threeMB, 0xff));
+      // Add a 3-unit chunk - must drop at least 2 of the oldest units
+      controller.handleChunk(Buffer.alloc(3 * unit, 0xff));
 
       expect(callbacks.onDataLoss).toHaveBeenCalled();
       const droppedBytes = callbacks.onDataLoss.mock.calls[0][0];
-      // We had 9MB + adding 3MB = 12MB > 10MB. Need to drop until 9MB + 3MB - dropped <= 10MB
-      // Need to drop at least 2MB (2 chunks of 1MB each)
-      expect(droppedBytes).toBeGreaterThanOrEqual(2 * oneMB);
+      expect(droppedBytes).toBeGreaterThanOrEqual(2 * unit);
       expect(controller.getBufferSize()).toBeLessThanOrEqual(MAX_BUFFER_SIZE);
     });
 

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Server } from 'socket.io';
+import { Namespace, Server } from 'socket.io';
 import {
   SessionConcludingPayload,
   SessionEvaluationPayload,
@@ -13,12 +13,28 @@ import {
   TranscriptPayload,
 } from './interfaces';
 
-/** Socket.IO output adapter. Domain services never access Server directly. */
+/**
+ * Socket.IO output adapter. Domain services never access Server directly.
+ *
+ * Control events always go through the room broadcast (Redis adapter), so
+ * every tab on every pod sees them. High-frequency media events (TTS audio
+ * chunks, partial transcripts) take a local fast path when this pod holds at
+ * least one socket of the user: one Redis PUBLISH per audio chunk is avoided.
+ * When the user has no socket here (e.g. the Kafka-driven TTS ran on another
+ * pod) they fall back to the cluster broadcast. A reconnect onto another pod
+ * re-joins and replays the pending question + TTS on that pod (handleJoined),
+ * and stale partials from a pod that lost the audio ingest are worthless, so
+ * the only trade-off is a user with simultaneous tabs on two different pods:
+ * only the tab(s) on the producing pod get the media chunks. Disable with
+ * REALTIME_LOCAL_FASTPATH=false.
+ */
 @Injectable()
 export class RealtimeEventEmitter {
-  private server: Server | null = null;
+  private server: Server | Namespace | null = null;
+  private readonly localFastPath =
+    process.env.REALTIME_LOCAL_FASTPATH !== 'false';
 
-  bind(server: Server): void {
+  bind(server: Server | Namespace): void {
     this.server = server;
   }
 
@@ -26,8 +42,39 @@ export class RealtimeEventEmitter {
     this.server?.to(`user:${userId}`).emit(event, payload);
   }
 
+  /** Media fast path; see the class comment for the delivery semantics. */
+  private emitMediaToUser(
+    userId: string,
+    event: string,
+    payload: unknown,
+  ): void {
+    const server = this.server;
+    if (!server) return;
+    const room = `user:${userId}`;
+    if (this.localFastPath && server.local && this.hasLocalMember(room)) {
+      server.local.to(room).emit(event, payload);
+      return;
+    }
+    server.to(room).emit(event, payload);
+  }
+
+  private hasLocalMember(room: string): boolean {
+    const server = this.server as
+      | (Namespace & { sockets?: unknown })
+      | (Server & { sockets?: Namespace })
+      | null;
+    if (!server) return false;
+    // A namespaced gateway injects a Namespace (adapter is an object); a root
+    // Server exposes its default namespace adapter via `sockets`.
+    const adapter =
+      typeof (server as Namespace).adapter === 'object'
+        ? (server as Namespace).adapter
+        : (server as Server).sockets?.adapter;
+    return (adapter?.rooms?.get(room)?.size ?? 0) > 0;
+  }
+
   audioResponse(userId: string, audio: Buffer): void {
-    this.emitToUser(userId, 'audio:response', audio);
+    this.emitMediaToUser(userId, 'audio:response', audio);
   }
 
   transcript(
@@ -40,11 +87,11 @@ export class RealtimeEventEmitter {
     const payload: TranscriptPayload = { text, isFinal };
     if (questionId) payload.questionId = questionId;
     if (turnId) payload.turnId = turnId;
-    this.emitToUser(
-      userId,
-      isFinal ? 'transcript:final' : 'transcript:partial',
-      payload,
-    );
+    if (isFinal) {
+      this.emitToUser(userId, 'transcript:final', payload);
+    } else {
+      this.emitMediaToUser(userId, 'transcript:partial', payload);
+    }
   }
 
   question(userId: string, payload: SessionQuestionPayload): void {

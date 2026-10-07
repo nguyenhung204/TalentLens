@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { TTSRequest } from '../../../generated/ts/ai_service';
 import { SessionQueryService } from '../interviews/session-query.service';
 import { AudioStreamManager } from './audio-stream-manager';
+import { runDetached } from '../common/async-utils';
 
 export interface TtsPlaybackCallbacks {
   isSuspended(): boolean;
@@ -54,7 +55,9 @@ export class TtsPlaybackService {
     elapsedMs: number,
   ): void {
     this.recordClock(sessionId, elapsedMs);
-    void this.applyPlayheadWithRetry(sessionId, questionId, elapsedMs);
+    runDetached(this.logger, 'TTS playhead update', () =>
+      this.applyPlayheadWithRetry(sessionId, questionId, elapsedMs),
+    );
   }
 
   request(
@@ -206,7 +209,9 @@ export class TtsPlaybackService {
       const timer = setTimeout(
         () => {
           this.playheadRetryTimers.delete(key);
-          void tryApply(attempt + 1);
+          runDetached(this.logger, 'TTS playhead retry', () =>
+            tryApply(attempt + 1),
+          );
         },
         Math.min(2_000, 250 * attempt),
       );

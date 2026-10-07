@@ -36,6 +36,8 @@ describe('AudioStreamManager', () => {
   const mockGrpcClientService = {
     createAudioStream: jest.fn(() => new MockAudioStream()),
     createTTSStream: jest.fn(() => mockTtsStream),
+    recordSuccess: jest.fn(),
+    recordFailure: jest.fn(),
   };
 
   const mockLogger = {
@@ -662,6 +664,110 @@ describe('AudioStreamManager', () => {
       streamB.emit('end');
       expect(callbacksB.onEnd).toHaveBeenCalledTimes(1);
       expect(service.hasActiveStream(sessionId)).toBe(false);
+    });
+  });
+  describe('resilience: backoff, backpressure and circuit reporting', () => {
+    const sessionId = 'session-r';
+    const audio = (n: number) => Buffer.from([n]);
+    const lastStream = () =>
+      mockGrpcClientService.createAudioStream.mock.results.at(-1)!
+        .value as MockAudioStream;
+    const writtenBytes = (stream: MockAudioStream) =>
+      stream.write.mock.calls.map(([chunk]) => chunk.data[0]);
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('backs off after a stream error instead of recreating on the next chunk, then replays held audio', () => {
+      jest.useFakeTimers();
+      const callbacks = createCallbacks();
+      service.sendAudioChunk(sessionId, audio(1), callbacks);
+      const first = lastStream();
+      first.emit(
+        'error',
+        Object.assign(new Error('UNAVAILABLE'), { code: 14 }),
+      );
+
+      expect(mockGrpcClientService.recordFailure).toHaveBeenCalledWith('ai');
+      expect(callbacks.onError).toHaveBeenCalledTimes(1);
+
+      service.sendAudioChunk(sessionId, audio(2), callbacks);
+      service.sendAudioChunk(sessionId, audio(3), callbacks);
+      expect(mockGrpcClientService.createAudioStream).toHaveBeenCalledTimes(1);
+
+      jest.advanceTimersByTime(300);
+      service.sendAudioChunk(sessionId, audio(4), callbacks);
+
+      expect(mockGrpcClientService.createAudioStream).toHaveBeenCalledTimes(2);
+      const second = lastStream();
+      expect(writtenBytes(second)).toEqual([2, 3, 4]);
+      expect(second.write.mock.calls.map(([c]) => c.sequenceNumber)).toEqual([
+        1, 2, 3,
+      ]);
+
+      second.emit('data', { flowControl: { signal: 'READY' } });
+      expect(mockGrpcClientService.recordSuccess).toHaveBeenCalledWith('ai');
+      expect(service['backoffs'].has(sessionId)).toBe(false);
+    });
+
+    it('does not report a client-side CANCELLED as an AI Service failure', () => {
+      const callbacks = createCallbacks();
+      service.sendAudioChunk(sessionId, audio(1), callbacks);
+      lastStream().emit(
+        'error',
+        Object.assign(new Error('CANCELLED'), { code: 1 }),
+      );
+
+      expect(mockGrpcClientService.recordFailure).not.toHaveBeenCalled();
+      expect(service['backoffs'].has(sessionId)).toBe(false);
+    });
+
+    it('buffers instead of throwing when the circuit is open', () => {
+      const callbacks = createCallbacks();
+      mockGrpcClientService.createAudioStream.mockImplementationOnce(() => {
+        throw new Error('Circuit breaker is OPEN');
+      });
+
+      expect(() =>
+        service.sendAudioChunk(sessionId, audio(1), callbacks),
+      ).not.toThrow();
+      expect(callbacks.onError).toHaveBeenCalledTimes(1);
+      expect(service['backoffs'].get(sessionId)?.pending).toHaveLength(1);
+    });
+
+    it('respects write() backpressure with a bounded drop-oldest queue until drain', () => {
+      const callbacks = createCallbacks();
+      service.sendAudioChunk(sessionId, audio(0), callbacks);
+      const stream = lastStream();
+      stream.write.mockReturnValueOnce(false);
+      service.sendAudioChunk(sessionId, audio(1), callbacks);
+
+      // Stream is now waiting for drain: these are queued, not written.
+      for (let i = 2; i < 2 + 70; i += 1) {
+        service.sendAudioChunk(sessionId, audio(i), callbacks);
+      }
+      expect(stream.write).toHaveBeenCalledTimes(2);
+      const queued = service['activeStreams'].get(sessionId)!.queue!;
+      expect(queued).toHaveLength(64);
+      // The 6 oldest queued frames (2..7) were dropped.
+      expect(queued[0].data[0]).toBe(8);
+
+      stream.emit('drain');
+      expect(stream.write).toHaveBeenCalledTimes(2 + 64);
+      expect(queued).toHaveLength(0);
+    });
+
+    it('does not leak generation bookkeeping and keeps stale events ignored across endStream', () => {
+      const callbacks = createCallbacks();
+      const a = service.getOrCreateStream(sessionId, callbacks);
+      service.endStream(sessionId);
+      const b = service.getOrCreateStream(sessionId, callbacks);
+      expect(b.streamGeneration).toBeGreaterThan(a.streamGeneration!);
+      expect((service as any).streamGenerations).toBeUndefined();
+
+      (a.stream as unknown as MockAudioStream).emit('end');
+      expect(service.hasActiveStream(sessionId)).toBe(true);
     });
   });
 });

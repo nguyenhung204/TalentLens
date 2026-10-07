@@ -16,6 +16,7 @@ import {
   isNonAnswerListeningId,
   toMainListeningQuestionId,
 } from './listening-question';
+import { runDetached } from '../common/async-utils';
 
 /** Interview room business lifecycle. Deliberately independent of Gateway decorators. */
 @Injectable()
@@ -331,7 +332,9 @@ export class InterviewRealtimeLifecycleService {
       if (key.startsWith(`${sessionId}:`)) this.noAnswerTurnIds.delete(key);
     this.concluding.clear(sessionId);
     this.audioIngress.clearSession(sessionId);
-    void this.pending.clear(sessionId);
+    runDetached(this.logger, `Pending submission clear ${sessionId}`, () =>
+      Promise.resolve(this.pending.clear(sessionId)),
+    );
   }
 
   private async owned(sessionId: string, userId: string): Promise<any> {
