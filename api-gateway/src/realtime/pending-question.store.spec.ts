@@ -35,8 +35,8 @@ describe('PendingQuestionStore', () => {
     );
   });
 
-  it('rejects a different question while an earlier question is unacknowledged', async () => {
-    redis.eval.mockResolvedValue('conflict');
+  it('atomically updates when a newer turn arrives while an earlier question is unacknowledged', async () => {
+    redis.eval.mockResolvedValue('replaced');
 
     await expect(
       store.cache('session-1', {
@@ -44,7 +44,8 @@ describe('PendingQuestionStore', () => {
         questionId: 'question-b',
         turnId: 'session-1:T2',
       }),
-    ).rejects.toThrow('Cannot replace unacknowledged turn');
+    ).resolves.toBe('created');
+    expect(store.peek('session-1')?.turnId).toBe('session-1:T2');
   });
 
   it('only clears the local pending item when Redis atomically acknowledges it', async () => {

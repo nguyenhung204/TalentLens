@@ -53,12 +53,14 @@ const POST_STREAM_PLAYBACK_PAD_MS = 4_500;
 const MIN_FALLBACK_TTL_MS = 4_000;
 /** Error path: use this TTL if TTS never streamed anything. */
 const ERROR_TTL_MS = 8_000;
+const FINALIZED_DEDUP_TTL_MS = 5 * 60_000;
 
 export class SessionConcludingCoordinator {
   private readonly concludingSessions = new Map<
     string,
     ConcludingSessionEntry
   >();
+  private readonly finalizedSessions = new Set<string>();
 
   /**
    * begin() - Start the concluding handshake for a session.
@@ -74,8 +76,10 @@ export class SessionConcludingCoordinator {
     hooks: SessionConcludingHooks,
     questionId = '',
   ): boolean {
-    const existing = this.concludingSessions.get(sessionId);
-    if (existing) {
+    if (
+      this.concludingSessions.has(sessionId) ||
+      this.finalizedSessions.has(sessionId)
+    ) {
       // Already in concluding phase for this session
       // Don't send duplicate concluding event or request duplicate TTS
       return true;
@@ -134,6 +138,11 @@ export class SessionConcludingCoordinator {
     if (!pending) return;
     clearTimeout(pending.timer);
     this.concludingSessions.delete(sessionId);
+    this.finalizedSessions.add(sessionId);
+    setTimeout(
+      () => this.finalizedSessions.delete(sessionId),
+      FINALIZED_DEDUP_TTL_MS,
+    );
     hooks.onFinalize(pending.userId, sessionId, reason);
   }
 

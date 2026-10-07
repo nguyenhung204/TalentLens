@@ -46,9 +46,13 @@ export class PendingQuestionStore {
          return 'created'
        end
        local ok, existing = pcall(cjson.decode, raw)
-       if not ok or not existing.turnId then return 'conflict' end
-	       if existing.turnId == ARGV[3] then return 'pending_same' end
-       return 'conflict'`,
+       if not ok or not existing.turnId then
+         redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2])
+         return 'created'
+       end
+       if existing.turnId == ARGV[3] then return 'pending_same' end
+       redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2])
+       return 'replaced'`,
       2,
       this.pendingKey(sessionId),
       this.deliveredKey(sessionId, entry.turnId),
@@ -56,9 +60,9 @@ export class PendingQuestionStore {
       String(PENDING_TTL_SECONDS),
       entry.turnId,
     );
-    if (result === 'conflict') {
-      throw new Error(
-        `Cannot replace unacknowledged turn for session ${sessionId}: pending turn differs from ${entry.turnId}`,
+    if (result === 'replaced') {
+      this.logger.warn(
+        `Session ${sessionId} has unacknowledged turn, updating to authoritative workflow turn ${entry.turnId}`,
       );
     }
     if (result === 'delivered') {

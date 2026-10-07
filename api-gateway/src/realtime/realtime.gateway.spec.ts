@@ -627,8 +627,8 @@ describe('RealtimeGateway', () => {
       ).rejects.toThrow('redis unavailable');
     });
 
-    it('does not overwrite a different unacknowledged question', async () => {
-      mockRedis.eval.mockResolvedValueOnce('conflict');
+    it('atomically updates when a newer turn arrives while an earlier question is unacknowledged', async () => {
+      mockRedis.eval.mockResolvedValueOnce('replaced');
 
       await expect(
         gateway.cacheSessionQuestion('session-abc', {
@@ -637,7 +637,7 @@ describe('RealtimeGateway', () => {
           turnId: 'session-abc:T2',
           voiceId: 'en',
         }),
-      ).rejects.toThrow('Cannot replace unacknowledged turn');
+      ).resolves.toBe('created');
     });
 
     it('acknowledges the matching pending question idempotently', async () => {
