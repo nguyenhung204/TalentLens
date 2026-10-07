@@ -73,6 +73,13 @@ export class UserRepository extends BaseRepository {
     }
   }
 
+  async updatePasswordHash(userId: string, passwordHash: string): Promise<void> {
+    await this.query(
+      'UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1',
+      [userId, passwordHash],
+    );
+  }
+
   async findProfile(userId: string): Promise<ProfileRow | null> {
     return this.queryOne<ProfileRow>(
       'SELECT * FROM profiles WHERE user_id = $1',
@@ -127,6 +134,20 @@ export class UserRepository extends BaseRepository {
       await this.queryWith(client, sql, [userId, role]);
     } else {
       await this.query(sql, [userId, role]);
+    }
+  }
+
+  /** Link unattached candidate records to a registered user account by matching email. */
+  async linkCandidateByEmail(
+    userId: string,
+    email: string,
+    client?: PoolClient,
+  ): Promise<void> {
+    const sql = `UPDATE candidates SET user_id = $1 WHERE LOWER(email) = LOWER($2) AND user_id IS NULL`;
+    if (client) {
+      await this.queryWith(client, sql, [userId, email]);
+    } else {
+      await this.query(sql, [userId, email]);
     }
   }
 }

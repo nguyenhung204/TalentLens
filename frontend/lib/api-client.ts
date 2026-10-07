@@ -17,6 +17,7 @@ const NO_RETRY_PATHS = new Set([
   '/auth/refresh',
   '/auth/logout',
   '/auth/forgot-password',
+  '/auth/reset-password',
   '/auth/me',
 ]);
 

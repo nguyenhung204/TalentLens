@@ -20,7 +20,7 @@ import {
   setRefreshTokenCookie,
 } from './auth-cookies';
 import { CurrentUser, Public } from './decorators/index';
-import { LoginDto, RegisterDto } from './dto/index';
+import { ForgotPasswordDto, LoginDto, RegisterDto, ResetPasswordDto } from './dto/index';
 import type { AuthResult, AuthUser, JwtPayload } from './interfaces/index';
 import { JwtService } from './jwt.service';
 
@@ -91,6 +91,20 @@ export class AuthController {
     assertTrustedCookieOrigin(req);
     await this.authService.logout(readCookie(req, REFRESH_TOKEN_COOKIE));
     clearAuthCookies(res, this.configService);
+  }
+
+  @Public()
+  @Post('forgot-password')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async forgotPassword(@Body() dto: ForgotPasswordDto): Promise<void> {
+    await this.authService.requestPasswordReset(dto.email);
+  }
+
+  @Public()
+  @Post('reset-password')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async resetPassword(@Body() dto: ResetPasswordDto): Promise<void> {
+    await this.authService.resetPassword(dto.token, dto.password);
   }
 
   /** Lets the browser recover its session without ever reading a token. */

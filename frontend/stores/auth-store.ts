@@ -22,6 +22,7 @@ export interface AuthStore {
   login: (email: string, password: string) => Promise<void>;
   register: (payload: RegisterInput) => Promise<void>;
   forgotPassword: (email: string) => Promise<void>;
+  resetPassword: (token: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   restoreSession: () => Promise<boolean>;
 }
@@ -115,6 +116,24 @@ export const useAuthStore = create<AuthStore>((set) => ({
         );
       }
 
+      set({ isLoading: false });
+    } catch (error) {
+      set({ isLoading: false });
+      throw error;
+    }
+  },
+
+  resetPassword: async (token: string, password: string) => {
+    set({ isLoading: true });
+    try {
+      const response = await apiFetch('/auth/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, password }),
+      });
+      if (!response.ok) {
+        throw new Error(await errorMessage(response, 'Password reset failed'));
+      }
       set({ isLoading: false });
     } catch (error) {
       set({ isLoading: false });

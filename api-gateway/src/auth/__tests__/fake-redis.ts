@@ -11,6 +11,7 @@ interface Entry {
  */
 export class FakeRedis {
   private readonly store = new Map<string, Entry>();
+  private readonly sets = new Map<string, Set<string>>();
 
   /** Command call log, used to assert TTLs are actually passed to Redis. */
   readonly calls: { command: string; args: unknown[] }[] = [];
@@ -36,9 +37,39 @@ export class FakeRedis {
     return Promise.resolve(value);
   }
 
-  del(key: string): Promise<number> {
-    this.calls.push({ command: 'del', args: [key] });
-    return Promise.resolve(this.store.delete(key) ? 1 : 0);
+  get(key: string): Promise<string | null> {
+    this.calls.push({ command: 'get', args: [key] });
+    return Promise.resolve(this.read(key));
+  }
+
+  del(...keys: string[]): Promise<number> {
+    this.calls.push({ command: 'del', args: keys });
+    return Promise.resolve(keys.reduce((count, key) =>
+      count + Number(this.store.delete(key) || this.sets.delete(key)), 0));
+  }
+
+  sadd(key: string, value: string): Promise<number> {
+    this.calls.push({ command: 'sadd', args: [key, value] });
+    const members = this.sets.get(key) ?? new Set<string>();
+    const before = members.size;
+    members.add(value);
+    this.sets.set(key, members);
+    return Promise.resolve(Number(members.size !== before));
+  }
+
+  srem(key: string, value: string): Promise<number> {
+    this.calls.push({ command: 'srem', args: [key, value] });
+    return Promise.resolve(Number(this.sets.get(key)?.delete(value) ?? false));
+  }
+
+  smembers(key: string): Promise<string[]> {
+    this.calls.push({ command: 'smembers', args: [key] });
+    return Promise.resolve([...this.sets.get(key) ?? []]);
+  }
+
+  expire(key: string, ttlSeconds: number): Promise<number> {
+    this.calls.push({ command: 'expire', args: [key, ttlSeconds] });
+    return Promise.resolve(Number(this.store.has(key) || this.sets.has(key)));
   }
 
   /** Test helper: raw key lookup honouring TTL. */
@@ -56,6 +87,7 @@ export class FakeRedis {
 
   clear(): void {
     this.store.clear();
+    this.sets.clear();
     this.calls.length = 0;
   }
 

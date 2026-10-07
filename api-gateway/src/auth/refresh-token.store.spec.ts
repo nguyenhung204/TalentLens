@@ -116,7 +116,7 @@ describe('RefreshTokenStore', () => {
 
       await store.consume(token);
 
-      expect(redis.calls.map((c) => c.command)).toEqual(['getdel']);
+      expect(redis.calls.map((c) => c.command)).toEqual(['getdel', 'srem']);
     });
 
     it('lets only one of many concurrent redemptions win', async () => {

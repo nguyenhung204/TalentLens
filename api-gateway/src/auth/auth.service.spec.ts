@@ -77,6 +77,7 @@ describe('AuthService', () => {
         createUser: jest.fn(),
         createProfile: jest.fn(),
         addRole: jest.fn(),
+        linkCandidateByEmail: jest.fn().mockResolvedValue(undefined),
       } as any,
     );
   });

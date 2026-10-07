@@ -5,6 +5,7 @@ import Redis from 'ioredis';
 import { REDIS_CLIENT } from '../common/redis/redis.provider';
 
 const KEY_PREFIX = 'refresh_token:';
+const USER_KEY_PREFIX = 'refresh_token_user:';
 const TOKEN_BYTES = 64;
 const DEFAULT_EXPIRY_DAYS = 7;
 const SECONDS_PER_DAY = 86_400;
@@ -38,7 +39,10 @@ export class RefreshTokenStore {
   /** Mints a refresh token for a user and returns the raw (unhashed) value. */
   async issue(userId: string): Promise<string> {
     const token = crypto.randomBytes(TOKEN_BYTES).toString('hex');
-    await this.redis.set(this.keyFor(token), userId, 'EX', this.ttlSeconds);
+    const tokenHash = this.tokenHash(token);
+    await this.redis.set(`${KEY_PREFIX}${tokenHash}`, userId, 'EX', this.ttlSeconds);
+    await this.redis.sadd(this.userKey(userId), tokenHash);
+    await this.redis.expire(this.userKey(userId), this.ttlSeconds);
     return token;
   }
 
@@ -51,7 +55,9 @@ export class RefreshTokenStore {
     if (!token) {
       return null;
     }
-    return this.redis.getdel(this.keyFor(token));
+    const userId = await this.redis.getdel(this.keyFor(token));
+    if (userId) await this.redis.srem(this.userKey(userId), this.tokenHash(token));
+    return userId;
   }
 
   /** Drops a token without redeeming it (logout). */
@@ -59,13 +65,28 @@ export class RefreshTokenStore {
     if (!token) {
       return;
     }
-    await this.redis.del(this.keyFor(token));
+    const key = this.keyFor(token);
+    const userId = await this.redis.get(key);
+    await this.redis.del(key);
+    if (userId) await this.redis.srem(this.userKey(userId), this.tokenHash(token));
+  }
+
+  /** Invalidates every refresh session after a password change. */
+  async revokeAll(userId: string): Promise<void> {
+    const hashes = await this.redis.smembers(this.userKey(userId));
+    if (hashes.length) await this.redis.del(...hashes.map((hash) => `${KEY_PREFIX}${hash}`));
+    await this.redis.del(this.userKey(userId));
   }
 
   private keyFor(token: string): string {
-    return `${KEY_PREFIX}${crypto
-      .createHash('sha256')
-      .update(token)
-      .digest('hex')}`;
+    return `${KEY_PREFIX}${this.tokenHash(token)}`;
+  }
+
+  private userKey(userId: string): string {
+    return `${USER_KEY_PREFIX}${userId}`;
+  }
+
+  private tokenHash(token: string): string {
+    return crypto.createHash('sha256').update(token).digest('hex');
   }
 }
