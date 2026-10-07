@@ -112,4 +112,71 @@ describe('CampaignQuestionsService.replaceQuestions', () => {
     expect(params[3]).toBe('Org-specific rubric: mention partitions');
     expect(params[3]).not.toBe('Bank sample answer EN');
   });
+
+  describe('proposeCustomQuestions', () => {
+    let mockRedis: { get: jest.Mock; pipeline: jest.Mock };
+
+    beforeEach(() => {
+      mockRedis = {
+        get: jest.fn().mockResolvedValue('0'),
+        pipeline: jest.fn().mockReturnValue({
+          incr: jest.fn().mockReturnThis(),
+          expire: jest.fn().mockReturnThis(),
+          exec: jest.fn().mockResolvedValue([[null, 1]]),
+        }),
+      };
+      service = new CampaignQuestionsService(mockPool as any, mockRedis as any);
+    });
+
+    it('proposes 3 tailored questions based on JD and enforces change limit', async () => {
+      mockPool.query.mockImplementation(async (sql: string) => {
+        if (String(sql).includes('FROM campaigns')) {
+          return {
+            rows: [
+              {
+                id: campaignId,
+                title: 'Senior Backend Go Developer',
+                language_preference: 'vi',
+                job_description_id: 'jd-123',
+              },
+            ],
+          };
+        }
+        if (String(sql).includes('FROM job_descriptions')) {
+          return {
+            rows: [
+              {
+                title: 'Senior Backend Go Developer',
+                description_text: 'Yêu cầu kinh nghiệm Golang, Microservices, Redis và Kafka.',
+                competencies: ['Golang', 'Microservices', 'Redis', 'Kafka'],
+              },
+            ],
+          };
+        }
+        return { rows: [] };
+      });
+
+      const result = await service.proposeCustomQuestions(userId, campaignId);
+      expect(result.questions).toHaveLength(3);
+      expect(result.max_changes).toBe(3);
+      expect(result.remaining_changes).toBe(2);
+      expect(result.questions[0].question_text).toContain('Golang');
+      expect(result.questions[0].expected_answer).toBeTruthy();
+    });
+
+    it('blocks proposal when remaining changes reach 0', async () => {
+      mockRedis.get.mockResolvedValue('3');
+      await expect(
+        service.proposeCustomQuestions(userId, campaignId),
+      ).rejects.toThrow('Bạn đã sử dụng hết số lần đổi câu hỏi');
+    });
+
+    it('returns correct remaining status', async () => {
+      mockRedis.get.mockResolvedValue('1');
+      const status = await service.getAiQuestionProposalsStatus(userId, campaignId);
+      expect(status.max_changes).toBe(3);
+      expect(status.remaining_changes).toBe(2);
+      expect(status.used).toBe(1);
+    });
+  });
 });

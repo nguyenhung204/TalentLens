@@ -123,6 +123,39 @@ export function getCampaignQuestionRecommendations(
   );
 }
 
+export interface AiProposedQuestion {
+  question_text: string;
+  expected_answer: string;
+  topic?: string;
+  difficulty?: 'easy' | 'medium' | 'hard';
+}
+
+export interface AiProposeQuestionsResponse {
+  questions: AiProposedQuestion[];
+  remaining_changes: number;
+  max_changes: number;
+}
+
+export function getAiQuestionProposals(
+  campaignId: string,
+): Promise<AiProposeQuestionsResponse> {
+  return apiJson<AiProposeQuestionsResponse>(
+    `${campaignPath(campaignId)}/questions/ai-propose`,
+    { method: 'POST' },
+    'Failed to propose AI questions',
+  );
+}
+
+export function getAiQuestionProposalsStatus(
+  campaignId: string,
+): Promise<{ remaining_changes: number; max_changes: number; used: number }> {
+  return apiJson<{ remaining_changes: number; max_changes: number; used: number }>(
+    `${campaignPath(campaignId)}/questions/ai-propose-status`,
+    undefined,
+    'Failed to get AI question proposals status',
+  );
+}
+
 export function createCampaignImportBatch(
   campaignId: string,
 ): Promise<CampaignImportBatch> {

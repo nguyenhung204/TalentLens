@@ -8,20 +8,28 @@ import { CvProfilePreview } from '@/components/cv-profile-preview';
 import { RowActionsMenu } from '@/components/row-actions-menu';
 import { ImportStatusBadge } from '@/components/import-status-badge';
 import { showToast } from '@/components/toast-stack';
+import { confirmModal } from '@/components/confirm-dialog';
 import { QuestionBankBrowser } from '@/components/question-bank-browser';
 import { ExpectedAnswerField } from '@/components/expected-answer-field';
+import { AiProposedQuestionsPanel } from '@/components/ai-proposed-questions-panel';
+import { MarkdownPreview } from '@/components/markdown-preview';
+import { Code, Eye, PencilSimple } from '@phosphor-icons/react';
 import type { QuestionBankItem } from '@/features/question-bank/types';
 import { answerForLanguage } from '@/lib/expected-answer';
 import { MAX_BULK_CV_FILES } from '@/lib/cv-import';
 import { Button } from '@/components/ui/button';
 import { Badge, type BadgeVariant } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import { MarkdownEditor } from '@/components/markdown-editor';
 import { useOrgStore } from '@/stores/org-store';
 import {
+  AiProposedQuestion,
   confirmCampaignImportItem,
   createCampaignImportBatch,
   deleteCampaign,
   deleteCampaignImportItem,
+  getAiQuestionProposals,
+  getAiQuestionProposalsStatus,
   getCampaign,
   getCampaignJd,
   updateCampaignJd,
@@ -99,11 +107,16 @@ export default function CampaignDetailPage() {
   const [savingQuestions, setSavingQuestions] = useState(false);
   const [newQuestionText, setNewQuestionText] = useState('');
   const [newExpectedAnswer, setNewExpectedAnswer] = useState('');
+  const [aiProposals, setAiProposals] = useState<AiProposedQuestion[]>([]);
+  const [loadingAiProposals, setLoadingAiProposals] = useState(false);
+  const [remainingProposeChanges, setRemainingProposeChanges] = useState<number>(3);
+  const [maxProposeChanges, setMaxProposeChanges] = useState<number>(3);
   const [sentInviteCount, setSentInviteCount] = useState(0);
   const [showQuestionEditor, setShowQuestionEditor] = useState(false);
   const [showJdEditor, setShowJdEditor] = useState(false);
   const [editJdText, setEditJdText] = useState('');
   const [savingJd, setSavingJd] = useState(false);
+  const [jdViewMode, setJdViewMode] = useState<'markdown' | 'raw'>('markdown');
   const [renderedAt] = useState(() => Date.now());
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -162,6 +175,12 @@ export default function CampaignDetailPage() {
           setQuestionsBaseline(questionsFingerprint(mapped));
         }
       }
+      void getAiQuestionProposalsStatus(id)
+        .then((st) => {
+          setRemainingProposeChanges(st.remaining_changes);
+          setMaxProposeChanges(st.max_changes);
+        })
+        .catch(() => null);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load');
@@ -276,11 +295,19 @@ export default function CampaignDetailPage() {
   }
 
   async function removeImportItem(item: CampaignImportItem) {
-    if (!window.confirm(`Delete ${item.original_filename ?? 'this CV'}?`)) return;
+    const ok = await confirmModal({
+      title: `${t('common.delete')} ${item.original_filename ?? 'CV'}`,
+      description: t('common.deletePrompt'),
+      confirmText: t('common.delete'),
+      cancelText: t('common.cancel'),
+      variant: 'destructive',
+    });
+    if (!ok) return;
     setDeletingImportId(item.id);
     try {
       await deleteCampaignImportItem(id, item.id);
       if (editImportId === item.id) setEditImportId(null);
+      showToast(t('common.saved'), 'success');
       await loadAll();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to delete CV', 'error');
@@ -364,6 +391,46 @@ export default function CampaignDetailPage() {
     setNewExpectedAnswer('');
   }
 
+  async function handleRequestAiProposals() {
+    if (remainingProposeChanges <= 0) {
+      showToast(t('campaigns.aiProposeLimitReached', { max: maxProposeChanges }), 'warning');
+      return;
+    }
+    setLoadingAiProposals(true);
+    try {
+      const res = await getAiQuestionProposals(id);
+      setAiProposals(res.questions);
+      setRemainingProposeChanges(res.remaining_changes);
+      setMaxProposeChanges(res.max_changes);
+      showToast(t('campaigns.aiProposeSuccess'), 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('campaigns.aiProposeError'), 'error');
+    } finally {
+      setLoadingAiProposals(false);
+    }
+  }
+
+  function handleApplyAiProposedQuestion(q: AiProposedQuestion) {
+    setNewQuestionText(q.question_text);
+    setNewExpectedAnswer(q.expected_answer);
+    showToast(t('campaigns.aiProposeApplied'), 'info');
+  }
+
+  function handleAddAiProposedQuestionDirectly(q: AiProposedQuestion) {
+    const lang = (campaign?.language_preference === 'vi' ? 'vi' : 'en') as 'en' | 'vi';
+    setQuestions((prev) => [
+      ...prev,
+      {
+        question_text: q.question_text.trim(),
+        expected_answer: q.expected_answer.trim(),
+        language: lang,
+        source: 'hr',
+        sort_order: prev.length,
+      },
+    ]);
+    showToast(t('campaigns.aiProposeAdded'), 'success');
+  }
+
   function toggleBankItem(item: QuestionBankItem) {
     const language = (campaign?.language_preference === 'vi' ? 'vi' : 'en') as 'en' | 'vi';
     setQuestions((prev) => {
@@ -406,10 +473,18 @@ export default function CampaignDetailPage() {
   }
 
   async function handleDeleteCampaign() {
-    if (!window.confirm(t('campaigns.deleteConfirm'))) return;
+    const ok = await confirmModal({
+      title: t('campaigns.deleteConfirm'),
+      description: t('common.deletePrompt'),
+      confirmText: t('common.delete'),
+      cancelText: t('common.cancel'),
+      variant: 'destructive',
+    });
+    if (!ok) return;
     setDeletingCampaign(true);
     try {
       await deleteCampaign(id);
+      showToast(t('common.saved'), 'success');
       router.push('/jobs');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to delete campaign', 'error');
@@ -524,38 +599,87 @@ export default function CampaignDetailPage() {
                 {t('campaigns.wizardJd')}
               </h2>
             </div>
-            {isEditable && !showJdEditor && (
-              <Button variant="secondary" size="sm" onClick={() => setShowJdEditor(true)}>
-                {t('common.edit')}
-              </Button>
-            )}
+            <div className="flex items-center gap-2">
+              {!showJdEditor && (
+                <div className="inline-flex items-center rounded-lg border border-border bg-surface-raised p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setJdViewMode('markdown')}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                      jdViewMode === 'markdown'
+                        ? 'bg-surface text-foreground shadow-xs font-semibold'
+                        : 'text-muted hover:text-foreground'
+                    }`}
+                  >
+                    <Eye className="h-3.5 w-3.5 text-accent" />
+                    Preview MD
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setJdViewMode('raw')}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                      jdViewMode === 'raw'
+                        ? 'bg-surface text-foreground shadow-xs font-semibold'
+                        : 'text-muted hover:text-foreground'
+                    }`}
+                  >
+                    <Code className="h-3.5 w-3.5" />
+                    {t('campaigns.jdRaw')}
+                  </button>
+                </div>
+              )}
+              {isEditable && !showJdEditor && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setEditJdText(jd.description_text);
+                    setShowJdEditor(true);
+                  }}
+                >
+                  <PencilSimple className="mr-1.5 h-3.5 w-3.5" />
+                  {t('common.edit')}
+                </Button>
+              )}
+            </div>
           </div>
 
           {showJdEditor ? (
             <div className="space-y-4">
-              <textarea
-                className="field-control min-h-[300px] resize-y text-[14px]"
+              <MarkdownEditor
                 value={editJdText}
-                onChange={(e) => setEditJdText(e.target.value)}
+                onChange={setEditJdText}
                 placeholder={t('campaigns.wizardJdHint')}
+                minHeight="21rem"
               />
+
               <div className="flex gap-2">
                 <Button onClick={handleSaveJd} disabled={savingJd || !editJdText.trim()}>
                   {savingJd ? t('common.saving') : t('common.save')}
                 </Button>
-                <Button variant="secondary" onClick={() => {
-                  setShowJdEditor(false);
-                  setEditJdText(jd.description_text);
-                }}>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setShowJdEditor(false);
+                    setEditJdText(jd.description_text);
+                  }}
+                >
                   {t('common.cancel')}
                 </Button>
               </div>
             </div>
           ) : (
-            <div className="rounded-md border border-border-subtle bg-surface p-4">
-              <div className="prose prose-sm prose-neutral dark:prose-invert max-w-none whitespace-pre-wrap text-[14px]">
-                {jd.description_text}
-              </div>
+            <div className="rounded-md border border-border-subtle bg-surface p-5">
+              {jdViewMode === 'markdown' ? (
+                <MarkdownPreview
+                  content={jd.description_text}
+                  emptyFallback={t('campaigns.jdEmpty')}
+                />
+              ) : (
+                <pre className="whitespace-pre-wrap font-mono text-[13px] leading-relaxed text-foreground/80">
+                  {jd.description_text}
+                </pre>
+              )}
             </div>
           )}
         </section>
@@ -700,6 +824,18 @@ export default function CampaignDetailPage() {
                   onToggle={toggleBankItem}
                   maxHeightClassName=""
                   pageSize={15}
+                />
+              </div>
+
+              <div className="mt-4">
+                <AiProposedQuestionsPanel
+                  proposals={aiProposals}
+                  loading={loadingAiProposals}
+                  remainingChanges={remainingProposeChanges}
+                  maxChanges={maxProposeChanges}
+                  onRequestProposals={() => void handleRequestAiProposals()}
+                  onApply={handleApplyAiProposedQuestion}
+                  onAddDirect={handleAddAiProposedQuestionDirectly}
                 />
               </div>
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Check } from '@phosphor-icons/react';
@@ -18,7 +19,9 @@ import { useCampaignCvImport } from '@/hooks/use-campaign-cv-import';
 import { QuestionBankBrowser } from '@/components/question-bank-browser';
 import { CampaignRecommendPanel } from '@/components/campaign-recommend-panel';
 import { ExpectedAnswerField } from '@/components/expected-answer-field';
+import { AiProposedQuestionsPanel } from '@/components/ai-proposed-questions-panel';
 import { Button } from '@/components/ui/button';
+import { MarkdownEditor } from '@/components/markdown-editor';
 
 /**
  * Floating action dock shared by every wizard step. Pinned to a fixed
@@ -234,20 +237,35 @@ export default function NewCampaignPage() {
                 />
               </div>
             </div>
-            <div className="lg:col-span-2">
-              <label
-                htmlFor="campaign-jd"
-                className="mb-1.5 block text-[12px] font-medium uppercase tracking-wide text-muted"
-              >
-                {t('campaigns.fieldJd')}
-              </label>
-              <textarea
-                id="campaign-jd"
-                className="field-control min-h-64"
+            <div className="lg:col-span-2 space-y-2">
+              <div className="flex items-center justify-between pb-1">
+                <label
+                  htmlFor="campaign-jd"
+                  className="block text-[12px] font-medium uppercase tracking-wide text-muted"
+                >
+                  {t('campaigns.wizardJd')}
+                </label>
+              </div>
+              <MarkdownEditor
                 value={wizard.jdText}
-                onChange={(e) => wizard.setJdText(e.target.value)}
-                required
+                onChange={wizard.setJdText}
+                placeholder={t('campaigns.fieldJdPlaceholder')}
+                minHeight="16rem"
               />
+              {/* Hidden input keeps the required constraint for native form validation */}
+              <input
+                id="campaign-jd"
+                type="text"
+                className="sr-only"
+                value={wizard.jdText}
+                onChange={() => void 0}
+                required
+                tabIndex={-1}
+                aria-hidden
+              />
+              <p className="text-[11px] text-muted">
+                {t('campaigns.fieldJdHint')}
+              </p>
             </div>
           </div>
           <StickyFooterBar status={t('campaigns.wizardStepBasics')}>
@@ -319,6 +337,17 @@ export default function NewCampaignPage() {
       {wizard.step === 'custom' && (
         <div className="space-y-4">
           <p className="text-[13px] text-muted">{t('campaigns.wizardCustomIntro')}</p>
+
+          <AiProposedQuestionsPanel
+            proposals={questions.aiProposals}
+            loading={questions.loadingAiProposals}
+            remainingChanges={questions.remainingProposeChanges}
+            maxChanges={questions.maxProposeChanges}
+            onRequestProposals={() => void questions.requestAiProposals()}
+            onApply={questions.applyAiProposedQuestion}
+            onAddDirect={questions.addAiProposedQuestionDirectly}
+          />
+
           <div className="space-y-3 rounded-lg border border-border bg-surface p-5">
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
               {wizard.language === 'vi' ? (

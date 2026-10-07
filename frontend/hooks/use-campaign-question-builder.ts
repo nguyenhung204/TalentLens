@@ -8,9 +8,12 @@ import type { QuestionBankItem } from '@/features/question-bank/types';
 import type { CampaignQuestionSource } from '@/features/campaigns/types';
 import {
   createCampaignImportBatch,
+  getAiQuestionProposals,
+  getAiQuestionProposalsStatus,
   getCampaignQuestionRecommendations,
   listCampaignQuestions,
   replaceCampaignQuestions,
+  type AiProposedQuestion,
 } from '@/features/campaigns/api';
 import { parseRecommendResponse } from '@/lib/recommend';
 import type {
@@ -22,6 +25,7 @@ import type {
 } from '@/features/campaigns/recommendation-types';
 
 export type { RecommendedQuestion } from '@/features/campaigns/recommendation-types';
+export type { AiProposedQuestion } from '@/features/campaigns/api';
 
 export interface SelectedQuestion {
   question_bank_item_id?: string;
@@ -67,6 +71,10 @@ export function useCampaignQuestionBuilder({
   const [customVi, setCustomVi] = useState('');
   const [customAnswerEn, setCustomAnswerEn] = useState('');
   const [customAnswerVi, setCustomAnswerVi] = useState('');
+  const [aiProposals, setAiProposals] = useState<AiProposedQuestion[]>([]);
+  const [loadingAiProposals, setLoadingAiProposals] = useState(false);
+  const [remainingProposeChanges, setRemainingProposeChanges] = useState<number>(3);
+  const [maxProposeChanges, setMaxProposeChanges] = useState<number>(3);
 
   const selectedBankIds = useMemo(() => {
     const ids = new Set<string>();
@@ -99,9 +107,67 @@ export function useCampaignQuestionBuilder({
     }
   }, []);
 
+  const loadAiProposalsStatus = useCallback(async (id: string) => {
+    try {
+      const status = await getAiQuestionProposalsStatus(id);
+      setRemainingProposeChanges(status.remaining_changes);
+      setMaxProposeChanges(status.max_changes);
+    } catch {
+      // Ignored if draft
+    }
+  }, []);
+
   useEffect(() => {
-    if (enabled && campaignId) void loadRecommendations(campaignId);
-  }, [enabled, campaignId, loadRecommendations]);
+    if (enabled && campaignId) {
+      void loadRecommendations(campaignId);
+      void loadAiProposalsStatus(campaignId);
+    }
+  }, [enabled, campaignId, loadRecommendations, loadAiProposalsStatus]);
+
+  async function requestAiProposals() {
+    if (!campaignId) return;
+    if (remainingProposeChanges <= 0) {
+      showToast(t('campaigns.aiProposeLimitReached'), 'warning');
+      return;
+    }
+    setLoadingAiProposals(true);
+    try {
+      const res = await getAiQuestionProposals(campaignId);
+      setAiProposals(res.questions);
+      setRemainingProposeChanges(res.remaining_changes);
+      setMaxProposeChanges(res.max_changes);
+      showToast(t('campaigns.aiProposeSuccess'), 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('campaigns.aiProposeError'), 'error');
+    } finally {
+      setLoadingAiProposals(false);
+    }
+  }
+
+  function applyAiProposedQuestion(q: AiProposedQuestion) {
+    if (language === 'vi') {
+      setCustomVi(q.question_text);
+      setCustomAnswerVi(q.expected_answer);
+    } else {
+      setCustomEn(q.question_text);
+      setCustomAnswerEn(q.expected_answer);
+    }
+    showToast(t('campaigns.aiProposeApplied'), 'info');
+  }
+
+  function addAiProposedQuestionDirectly(q: AiProposedQuestion) {
+    setSelected((prev) => [
+      ...prev,
+      {
+        question_text: q.question_text.trim(),
+        expected_answer: q.expected_answer.trim(),
+        language,
+        source: 'hr',
+        sort_order: prev.length,
+      },
+    ]);
+    showToast(t('campaigns.aiProposeAdded'), 'success');
+  }
 
   useEffect(() => {
     // Load existing questions from backend when enabled and campaignId changes
@@ -291,5 +357,12 @@ export function useCampaignQuestionBuilder({
     updateExpectedAnswer,
     addCustomQuestion,
     saveQuestions,
+    aiProposals,
+    loadingAiProposals,
+    remainingProposeChanges,
+    maxProposeChanges,
+    requestAiProposals,
+    applyAiProposedQuestion,
+    addAiProposedQuestionDirectly,
   };
 }

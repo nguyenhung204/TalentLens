@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { RolesGuard } from '../auth/roles/roles.guard';
 import { FileModule } from '../files/file.module';
+import { GrpcClientModule } from '../grpc-client';
 import { JobDescriptionModule } from '../job-descriptions/jd.module';
 import { OutboxModule } from '../outbox/outbox.module';
 import { HrEventsModule } from '../realtime/hr-events.module';
@@ -15,6 +16,7 @@ import { CvImportService } from './cv-import.service';
   imports: [
     ConfigModule,
     FileModule,
+    GrpcClientModule,
     OutboxModule,
     JobDescriptionModule,
     HrEventsModule,

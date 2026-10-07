@@ -92,6 +92,22 @@ export class CampaignsController {
     );
   }
 
+  @Post(':campaignId/questions/ai-propose')
+  proposeQuestions(
+    @CurrentUser() user: JwtPayload,
+    @Param('campaignId') campaignId: string,
+  ) {
+    return this.campaigns.proposeCustomQuestions(user.sub, campaignId);
+  }
+
+  @Get(':campaignId/questions/ai-propose-status')
+  proposeQuestionsStatus(
+    @CurrentUser() user: JwtPayload,
+    @Param('campaignId') campaignId: string,
+  ) {
+    return this.campaigns.getAiQuestionProposalsStatus(user.sub, campaignId);
+  }
+
   @Get(':campaignId/questions')
   listQuestions(
     @CurrentUser() user: JwtPayload,

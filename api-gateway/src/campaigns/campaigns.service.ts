@@ -112,6 +112,14 @@ export class CampaignsService {
     return this.questions.recommendQuestions(userId, campaignId, limit);
   }
 
+  proposeCustomQuestions(userId: string, campaignId: string) {
+    return this.questions.proposeCustomQuestions(userId, campaignId);
+  }
+
+  getAiQuestionProposalsStatus(userId: string, campaignId: string) {
+    return this.questions.getAiQuestionProposalsStatus(userId, campaignId);
+  }
+
   async list(
     userId: string,
     orgId: string,

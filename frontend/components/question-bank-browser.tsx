@@ -168,36 +168,6 @@ export function QuestionBankBrowser({
   return (
     <div className="space-y-4">
       <div className="space-y-3">
-        {/* Scope filter - show only if there are organization questions */}
-        {facets.hr_groups?.length > 0 && (
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-medium text-muted">{t('questionBank.scope')}</span>
-            <div className="flex gap-1">
-              <button
-                type="button"
-                onClick={() => setScope('system')}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  scope === 'system'
-                    ? 'border-accent/30 bg-accent/10 text-accent'
-                    : 'border-border text-muted hover:bg-surface-raised hover:text-foreground'
-                }`}
-              >
-                {t('questionBank.scopeSystem')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setScope('organization')}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  scope === 'organization'
-                    ? 'border-accent/30 bg-accent/10 text-accent'
-                    : 'border-border text-muted hover:bg-surface-raised hover:text-foreground'
-                }`}
-              >
-                {t('questionBank.scopeOrganization')}
-              </button>
-            </div>
-          </div>
-        )}
         <div
           className="flex flex-wrap gap-1.5"
           role="group"
