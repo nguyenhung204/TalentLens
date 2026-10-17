@@ -3,15 +3,15 @@ package grpc
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
-	"time"
 
 	pb "github.com/ai-interview/generated"
 	"go.opentelemetry.io/otel/attribute"
 	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/ai-interview/workflow-service/internal/analytics"
 	"github.com/ai-interview/workflow-service/internal/tracing"
@@ -25,14 +25,22 @@ type WorkflowServicer struct {
 	pb.UnimplementedWorkflowServiceServer
 	analytics      *analytics.Aggregator
 	temporalClient client.Client // nil if Temporal is unavailable
+	// countQuestions resolves the HR question-bank size for a session.
+	countQuestions func(ctx context.Context, sessionID string) (int, error)
 }
 
+// interviewWorkflowIDReusePolicy lets a session start a new run only when the
+// previous one did not complete (failed / terminated / timed out), i.e. after
+// a system_failed interview. A completed interview can never be restarted.
+const interviewWorkflowIDReusePolicy = enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE_FAILED_ONLY
+
 // NewWorkflowServicer creates a new WorkflowServicer.
-// tc may be nil; in that case workflow RPCs return an unavailable error.
+// tc may be nil; in that case workflow RPCs return codes.Unavailable.
 func NewWorkflowServicer(agg *analytics.Aggregator, tc client.Client) *WorkflowServicer {
 	return &WorkflowServicer{
 		analytics:      agg,
 		temporalClient: tc,
+		countQuestions: bgworkflow.CountPrescribedQuestions,
 	}
 }
 
@@ -48,8 +56,11 @@ func (s *WorkflowServicer) InitiateWorkflow(ctx context.Context, req *pb.Workflo
 		attribute.String("workflow.cv_id", req.GetCvId()),
 	)
 
+	if err := requireSessionID(req.GetSessionId()); err != nil {
+		return nil, err
+	}
 	if s.temporalClient == nil {
-		return nil, fmt.Errorf("Temporal unavailable: cannot start workflow for session %s", req.GetSessionId())
+		return nil, temporalUnavailable("InitiateWorkflow")
 	}
 
 	workflowID := "interview-" + req.GetSessionId()
@@ -57,7 +68,7 @@ func (s *WorkflowServicer) InitiateWorkflow(ctx context.Context, req *pb.Workflo
 	// Cap main questions to the HR-selected bank when present. Otherwise the
 	// workflow defaults to DefaultMaxQuestions (5) and LLM-fills past the bank.
 	maxQuestions := 0
-	if n, err := bgworkflow.CountPrescribedQuestions(ctx, req.GetSessionId()); err == nil && n > 0 {
+	if n, err := s.countQuestions(ctx, req.GetSessionId()); err == nil && n > 0 {
 		maxQuestions = n
 		log.Printf("Prescribed question count for session %s: %d", req.GetSessionId(), n)
 	} else if err != nil {
@@ -68,11 +79,11 @@ func (s *WorkflowServicer) InitiateWorkflow(ctx context.Context, req *pb.Workflo
 		client.StartWorkflowOptions{
 			ID:        workflowID,
 			TaskQueue: worker.InterviewTaskQueue,
-			// system_failed interviews complete the prior run (or fail it). Allow
-			// a new run on the same interview-{sessionId} so candidates can retry
-			// after infrastructure recovers. API gateway still blocks completed/
-			// forfeited sessions from calling InitiateWorkflow.
-			WorkflowIDReusePolicy: enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
+			// A system_failed interview fails its run, so a retry after the
+			// infrastructure recovers may start a new run on interview-{sessionId}.
+			// A completed (or forfeited) run is never restarted, even if the
+			// Gateway's own status gate is bypassed.
+			WorkflowIDReusePolicy: interviewWorkflowIDReusePolicy,
 		},
 		bgworkflow.InterviewWorkflow,
 		bgworkflow.WorkflowInput{
@@ -89,8 +100,10 @@ func (s *WorkflowServicer) InitiateWorkflow(ctx context.Context, req *pb.Workflo
 		var alreadyStarted *serviceerror.WorkflowExecutionAlreadyStarted
 		if errors.As(err, &alreadyStarted) {
 			// A previous request can start the workflow while its gRPC response is
-			// lost. With a deterministic ID, that is a successful ensure operation.
-			log.Printf("InterviewWorkflow already running: workflowId=%s sessionId=%s runId=%s",
+			// lost, or the reuse policy refuses a new run because the existing one
+			// is running or completed. Either way the interview already has its
+			// run, so answer idempotently instead of failing the Gateway retry.
+			log.Printf("InterviewWorkflow already exists: workflowId=%s sessionId=%s runId=%s",
 				workflowID, req.GetSessionId(), alreadyStarted.RunId)
 			return &pb.WorkflowInitResponse{
 				WorkflowId: workflowID,
@@ -98,7 +111,7 @@ func (s *WorkflowServicer) InitiateWorkflow(ctx context.Context, req *pb.Workflo
 			}, nil
 		}
 		log.Printf("Failed to start InterviewWorkflow for session %s: %v", req.GetSessionId(), err)
-		return nil, fmt.Errorf("start InterviewWorkflow: %w", err)
+		return nil, temporalToStatus("start InterviewWorkflow", err)
 	}
 
 	log.Printf("InterviewWorkflow started: workflowId=%s sessionId=%s runId=%s",
@@ -118,8 +131,11 @@ func (s *WorkflowServicer) SubmitAnswer(ctx context.Context, req *pb.AnswerSubmi
 
 	span.SetAttributes(attribute.String("workflow.question_id", req.GetQuestionId()), attribute.String("workflow.turn_id", req.GetTurnId()))
 
+	if err := requireSessionID(req.GetSessionId()); err != nil {
+		return nil, err
+	}
 	if s.temporalClient == nil {
-		return nil, fmt.Errorf("Temporal unavailable: cannot submit answer for session %s", req.GetSessionId())
+		return nil, temporalUnavailable("SubmitAnswer")
 	}
 
 	workflowID := "interview-" + req.GetSessionId()
@@ -140,7 +156,7 @@ func (s *WorkflowServicer) SubmitAnswer(ctx context.Context, req *pb.AnswerSubmi
 	)
 	if err != nil {
 		log.Printf("Failed to signal workflow %s: %v", workflowID, err)
-		return nil, fmt.Errorf("signal workflow: %w", err)
+		return nil, temporalToStatus("signal submit_answer", err)
 	}
 
 	log.Printf("SubmitAnswer signal sent: workflowId=%s questionId=%s turnId=%s", workflowID, req.GetQuestionId(), req.GetTurnId())
@@ -164,12 +180,15 @@ func (s *WorkflowServicer) NotifyCandidateEvent(ctx context.Context, req *pb.Can
 	eventType := req.GetEventType()
 	span.SetAttributes(attribute.String("workflow.candidate_event_type", eventType))
 
-	if s.temporalClient == nil {
-		return nil, fmt.Errorf("Temporal unavailable: cannot notify candidate event for session %s", req.GetSessionId())
+	if err := requireSessionID(req.GetSessionId()); err != nil {
+		return nil, err
 	}
-
-	if eventType != "joined" && eventType != "ready" && eventType != "end" {
-		return nil, fmt.Errorf("invalid candidate event_type %q (expected joined|ready|end)", eventType)
+	if !isCandidateEventType(eventType) {
+		return nil, status.Errorf(codes.InvalidArgument,
+			"invalid candidate event_type %q (expected joined|ready|end)", eventType)
+	}
+	if s.temporalClient == nil {
+		return nil, temporalUnavailable("NotifyCandidateEvent")
 	}
 
 	workflowID := "interview-" + req.GetSessionId()
@@ -190,7 +209,7 @@ func (s *WorkflowServicer) NotifyCandidateEvent(ctx context.Context, req *pb.Can
 	}
 	if err != nil {
 		log.Printf("Failed to signal candidate event on workflow %s: %v", workflowID, err)
-		return nil, fmt.Errorf("signal workflow: %w", err)
+		return nil, temporalToStatus("signal candidate event", err)
 	}
 
 	log.Printf("CandidateEvent signal sent: workflowId=%s eventType=%s", workflowID, eventType)
@@ -212,8 +231,11 @@ func (s *WorkflowServicer) NotifySessionForfeited(ctx context.Context, req *pb.S
 		attribute.StringSlice("workflow.reasons", req.GetReasons()),
 	)
 
+	if err := requireSessionID(req.GetSessionId()); err != nil {
+		return nil, err
+	}
 	if s.temporalClient == nil {
-		return nil, fmt.Errorf("Temporal unavailable: cannot notify session forfeited for session %s", req.GetSessionId())
+		return nil, temporalUnavailable("NotifySessionForfeited")
 	}
 
 	workflowID := "interview-" + req.GetSessionId()
@@ -227,7 +249,7 @@ func (s *WorkflowServicer) NotifySessionForfeited(ctx context.Context, req *pb.S
 	)
 	if err != nil {
 		log.Printf("Failed to signal forfeit on workflow %s: %v", workflowID, err)
-		return nil, fmt.Errorf("signal workflow forfeit: %w", err)
+		return nil, temporalToStatus("signal forfeit", err)
 	}
 
 	log.Printf("SessionForfeited signal sent: workflowId=%s attemptCount=%d reasons=%v",
@@ -241,7 +263,7 @@ func (s *WorkflowServicer) NotifySessionForfeited(ctx context.Context, req *pb.S
 // GetAnalytics returns aggregated analytics data for a specified time range.
 func (s *WorkflowServicer) GetAnalytics(ctx context.Context, req *pb.AnalyticsQuery) (*pb.AnalyticsResponse, error) {
 	ctx = tracing.ExtractTraceContextFromGRPC(ctx)
-	_, span := tracing.StartSpanWithSessionID(ctx, "WorkflowService.GetAnalytics", "")
+	ctx, span := tracing.StartSpanWithSessionID(ctx, "WorkflowService.GetAnalytics", "")
 	defer span.End()
 
 	span.SetAttributes(
@@ -250,13 +272,9 @@ func (s *WorkflowServicer) GetAnalytics(ctx context.Context, req *pb.AnalyticsQu
 		attribute.String("analytics.granularity", req.GetGranularity().String()),
 	)
 
-	periodStart, err := time.Parse(time.RFC3339, req.GetPeriodStart())
+	periodStart, periodEnd, err := parseAnalyticsPeriod(req.GetPeriodStart(), req.GetPeriodEnd())
 	if err != nil {
-		periodStart = time.Time{}
-	}
-	periodEnd, err := time.Parse(time.RFC3339, req.GetPeriodEnd())
-	if err != nil {
-		periodEnd = time.Now()
+		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 
 	granularity := "daily"
@@ -267,7 +285,11 @@ func (s *WorkflowServicer) GetAnalytics(ctx context.Context, req *pb.AnalyticsQu
 		granularity = "monthly"
 	}
 
-	result := s.analytics.Query(periodStart, periodEnd, granularity)
+	result, err := s.analytics.Query(ctx, periodStart, periodEnd, granularity)
+	if err != nil {
+		log.Printf("GetAnalytics query failed: %v", err)
+		return nil, status.Errorf(codes.Unavailable, "analytics query failed: %v", err)
+	}
 
 	return &pb.AnalyticsResponse{
 		TotalSessions:     result.TotalSessions,
@@ -280,7 +302,7 @@ func (s *WorkflowServicer) GetAnalytics(ctx context.Context, req *pb.AnalyticsQu
 // GetWorkflowStatus queries Temporal to return the current status of a workflow.
 func (s *WorkflowServicer) GetWorkflowStatus(ctx context.Context, req *pb.WorkflowStatusRequest) (*pb.WorkflowStatusResponse, error) {
 	ctx = tracing.ExtractTraceContextFromGRPC(ctx)
-	_, span := tracing.StartSpanWithSessionID(ctx, "WorkflowService.GetWorkflowStatus", req.GetSessionId())
+	ctx, span := tracing.StartSpanWithSessionID(ctx, "WorkflowService.GetWorkflowStatus", req.GetSessionId())
 	defer span.End()
 
 	workflowID := req.GetWorkflowId()
@@ -294,22 +316,17 @@ func (s *WorkflowServicer) GetWorkflowStatus(ctx context.Context, req *pb.Workfl
 		attribute.String("workflow.session_id", sessionID),
 	)
 
+	if workflowID == "" {
+		return nil, status.Error(codes.InvalidArgument, "workflow_id or session_id is required")
+	}
 	if s.temporalClient == nil {
-		return &pb.WorkflowStatusResponse{
-			WorkflowId: workflowID,
-			SessionId:  sessionID,
-			Status:     "unknown",
-		}, nil
+		return nil, temporalUnavailable("GetWorkflowStatus")
 	}
 
 	desc, err := s.temporalClient.DescribeWorkflowExecution(ctx, workflowID, "")
 	if err != nil {
 		log.Printf("DescribeWorkflowExecution failed for %s: %v", workflowID, err)
-		return &pb.WorkflowStatusResponse{
-			WorkflowId: workflowID,
-			SessionId:  sessionID,
-			Status:     "unknown",
-		}, nil
+		return nil, temporalToStatus("describe workflow", err)
 	}
 
 	status := "running"
@@ -333,4 +350,12 @@ func (s *WorkflowServicer) GetWorkflowStatus(ctx context.Context, req *pb.Workfl
 		SessionId:  sessionID,
 		Status:     status,
 	}, nil
+}
+
+// candidateEventTypes are the lifecycle events NotifyCandidateEvent accepts.
+var candidateEventTypes = map[string]struct{}{"joined": {}, "ready": {}, "end": {}}
+
+func isCandidateEventType(eventType string) bool {
+	_, ok := candidateEventTypes[eventType]
+	return ok
 }
