@@ -55,7 +55,7 @@
     "status": "merged",
     "task": "I"
   },
-  "status": "round2 in progress",
+  "status": "round2 done; not pushed, not merged to main",
   "round2": {
     "user_requests": [
       "capacity: estimate not hard block",
@@ -76,6 +76,14 @@
       "old worktree aca017 removed (patch backup in scratchpad)",
       "BITBAF7.tmp already gone"
     ],
-    "merged": []
+    "merged": [
+      "RP",
+      "S",
+      "T",
+      "M",
+      "LEAD-capacity",
+      "LEAD-ellipsis",
+      "LEAD-migration-40"
+    ]
   }
 }
