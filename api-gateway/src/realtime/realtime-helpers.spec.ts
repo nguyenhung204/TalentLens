@@ -104,13 +104,13 @@ describe('SessionConcludingCoordinator', () => {
 
     // The coordinator intentionally grants the error path a generous 10s
     // budget so a slow VieNeu stream cannot truncate its closing sentence.
-      jest.advanceTimersByTime(10000);
-      expect(onFinalize).toHaveBeenCalledWith('u1', 's1', 'timeout');
+    jest.advanceTimersByTime(10000);
+    expect(onFinalize).toHaveBeenCalledWith('u1', 's1', 'timeout');
 
-      coord.begin('u1', 's1', 'Thanks', 5000, 'en', hooks);
-      expect(requestTTS).toHaveBeenCalledTimes(1);
+    coord.begin('u1', 's1', 'Thanks', 5000, 'en', hooks);
+    expect(requestTTS).toHaveBeenCalledTimes(1);
 
-      coord.begin('u1', 's2', 'Bye', 2000, 'en', hooks);
+    coord.begin('u1', 's2', 'Bye', 2000, 'en', hooks);
     expect(sendSessionConcluding.mock.calls.at(-1)?.[1].fallbackTtlMs).toBe(
       4000,
     );

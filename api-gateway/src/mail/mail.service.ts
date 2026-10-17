@@ -362,10 +362,19 @@ export class MailService {
 
     if (designHasButton) {
       // Outer design already has a CTA button: strip duplicate prompt and URL from body
-      const lines = cleanBody.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
+      const lines = cleanBody
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .split('\n');
       const result: string[] = [];
-      const isPrompt = (l: string) => /(link|nút|bấm|click|truy cập|bắt đầu|tham gia|phỏng vấn|interview|below|dưới|here)/i.test(l.trim());
-      const isUrl = (l: string) => l.includes('{{interview_url}}') || (inviteUrl && l.includes(inviteUrl)) || /https?:\/\/[^\s]+/i.test(l);
+      const isPrompt = (l: string) =>
+        /(link|nút|bấm|click|truy cập|bắt đầu|tham gia|phỏng vấn|interview|below|dưới|here)/i.test(
+          l.trim(),
+        );
+      const isUrl = (l: string) =>
+        l.includes('{{interview_url}}') ||
+        (inviteUrl && l.includes(inviteUrl)) ||
+        /https?:\/\/[^\s]+/i.test(l);
 
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
@@ -380,7 +389,10 @@ export class MailService {
         }
         result.push(line);
       }
-      cleanBody = result.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      cleanBody = result
+        .join('\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
     } else {
       // Outer design does NOT have a button: ensure a centered CTA button is rendered
       const buttonHtml = `
@@ -394,7 +406,10 @@ export class MailService {
   </tr>
 </table>`;
       if (cleanBody.includes('{{interview_url}}')) {
-        cleanBody = cleanBody.replace('{{interview_url}}', `\n\n${buttonHtml}\n\n`);
+        cleanBody = cleanBody.replace(
+          '{{interview_url}}',
+          `\n\n${buttonHtml}\n\n`,
+        );
       } else if (cleanBody.includes(inviteUrl)) {
         cleanBody = cleanBody.replace(inviteUrl, `\n\n${buttonHtml}\n\n`);
       } else {

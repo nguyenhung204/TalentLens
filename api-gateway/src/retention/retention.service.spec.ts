@@ -86,7 +86,9 @@ describe('RetentionService.purgeExpiredMedia', () => {
     const { db, table, selects } = fakeDatabase(mediaRows(7));
     const minio = { removeObject: jest.fn().mockResolvedValue(undefined) };
 
-    await expect(makeService(db, minio, 2).purgeExpiredMedia()).resolves.toBe(7);
+    await expect(makeService(db, minio, 2).purgeExpiredMedia()).resolves.toBe(
+      7,
+    );
 
     expect(table).toHaveLength(0);
     expect(selects).toHaveLength(4); // 2 + 2 + 2 + 1
@@ -95,16 +97,20 @@ describe('RetentionService.purgeExpiredMedia', () => {
   it('does not let failing rows at the head block the rows behind them', async () => {
     const rows = mediaRows(6);
     const { db, table } = fakeDatabase(rows);
-    const poisoned = new Set([rows[0].minio_path, rows[1].minio_path].map((p) =>
-      p.replace('s3://interview-platform/', ''),
-    ));
+    const poisoned = new Set(
+      [rows[0].minio_path, rows[1].minio_path].map((p) =>
+        p.replace('s3://interview-platform/', ''),
+      ),
+    );
     const minio = {
       removeObject: jest.fn(async (_bucket: string, name: string) => {
         if (poisoned.has(name)) throw new Error('AccessDenied');
       }),
     };
 
-    await expect(makeService(db, minio, 2).purgeExpiredMedia()).resolves.toBe(4);
+    await expect(makeService(db, minio, 2).purgeExpiredMedia()).resolves.toBe(
+      4,
+    );
 
     // The two failures stay for the next run; everything else is gone.
     expect(table.map((row) => row.id)).toEqual([rows[0].id, rows[1].id]);
@@ -117,7 +123,9 @@ describe('RetentionService.purgeExpiredMedia', () => {
     const { db, table } = fakeDatabase(rows);
     const minio = { removeObject: jest.fn().mockResolvedValue(undefined) };
 
-    await expect(makeService(db, minio, 2).purgeExpiredMedia()).resolves.toBe(2);
+    await expect(makeService(db, minio, 2).purgeExpiredMedia()).resolves.toBe(
+      2,
+    );
 
     expect(table).toHaveLength(2);
     expect(minio.removeObject).toHaveBeenCalledTimes(2);
@@ -126,7 +134,9 @@ describe('RetentionService.purgeExpiredMedia', () => {
   it('pages with the full-precision created_at text as the cursor', async () => {
     const rows = mediaRows(3);
     const { db, selects } = fakeDatabase(rows);
-    const minio = { removeObject: jest.fn().mockRejectedValue(new Error('down')) };
+    const minio = {
+      removeObject: jest.fn().mockRejectedValue(new Error('down')),
+    };
 
     await makeService(db, minio, 2).purgeExpiredMedia();
 
@@ -138,7 +148,9 @@ describe('RetentionService.purgeExpiredMedia', () => {
     const { db, table, selects } = fakeDatabase(mediaRows(150));
     const minio = { removeObject: jest.fn().mockResolvedValue(undefined) };
 
-    await expect(makeService(db, minio, 1).purgeExpiredMedia()).resolves.toBe(100);
+    await expect(makeService(db, minio, 1).purgeExpiredMedia()).resolves.toBe(
+      100,
+    );
 
     expect(selects).toHaveLength(100);
     expect(table).toHaveLength(50);
@@ -150,7 +162,9 @@ describe('RetentionService.purgeExpiredMedia', () => {
     });
     const minio = { removeObject: jest.fn() };
 
-    await expect(makeService(db, minio, 2).purgeExpiredMedia()).resolves.toBe(0);
+    await expect(makeService(db, minio, 2).purgeExpiredMedia()).resolves.toBe(
+      0,
+    );
 
     expect(selects).toHaveLength(0);
     expect(minio.removeObject).not.toHaveBeenCalled();

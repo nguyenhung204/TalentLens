@@ -189,7 +189,10 @@ export class AuthService {
     const userId = await this.passwordResetTokens.consume(token);
     if (!userId) throw new BadRequestException('Invalid or expired reset link');
 
-    await this.userRepo.updatePasswordHash(userId, await bcrypt.hash(password, 10));
+    await this.userRepo.updatePasswordHash(
+      userId,
+      await bcrypt.hash(password, 10),
+    );
     await this.refreshTokenStore.revokeAll(userId);
   }
 
@@ -218,15 +221,26 @@ export class AuthService {
     };
   }
 
-  private async sendPasswordResetEmail(email: string, token: string): Promise<boolean> {
+  private async sendPasswordResetEmail(
+    email: string,
+    token: string,
+  ): Promise<boolean> {
     const apiKey = this.configService.get<string>('RESEND_API_KEY');
     if (!apiKey) {
-      this.logger.error('Cannot send password reset email: RESEND_API_KEY is not configured');
+      this.logger.error(
+        'Cannot send password reset email: RESEND_API_KEY is not configured',
+      );
       return false;
     }
-    const configuredFrom = this.configService.get<string>('MAIL_FROM_ADDRESS') || 'interviews@bcn.id.vn';
-    const from = configuredFrom.includes('<') ? configuredFrom : `TalentLens <${configuredFrom}>`;
-    const baseUrl = this.configService.get<string>('PUBLIC_APP_URL') || 'http://localhost:3000';
+    const configuredFrom =
+      this.configService.get<string>('MAIL_FROM_ADDRESS') ||
+      'interviews@bcn.id.vn';
+    const from = configuredFrom.includes('<')
+      ? configuredFrom
+      : `TalentLens <${configuredFrom}>`;
+    const baseUrl =
+      this.configService.get<string>('PUBLIC_APP_URL') ||
+      'http://localhost:3000';
     const resetUrl = `${baseUrl.replace(/\/$/, '')}/reset-password?token=${encodeURIComponent(token)}`;
 
     try {
@@ -239,7 +253,8 @@ export class AuthService {
         body: JSON.stringify({
           from,
           to: [email],
-          subject: 'Đặt lại mật khẩu TalentLens / Reset your TalentLens password',
+          subject:
+            'Đặt lại mật khẩu TalentLens / Reset your TalentLens password',
           text: `Bạn vừa yêu cầu đặt lại mật khẩu TalentLens. Link này hết hạn sau 1 giờ:\n${resetUrl}\n\nNếu không phải bạn yêu cầu, hãy bỏ qua email này.\n\nYou requested a TalentLens password reset. This link expires in one hour:\n${resetUrl}`,
           html: `
             <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 32px 24px; color: #1e293b; background: #ffffff;">
@@ -267,12 +282,16 @@ export class AuthService {
 
       if (!response.ok) {
         const errorData = await response.text().catch(() => '');
-        this.logger.error(`Resend API rejected email (${response.status}): ${errorData}`);
+        this.logger.error(
+          `Resend API rejected email (${response.status}): ${errorData}`,
+        );
         return false;
       }
       return true;
     } catch (err) {
-      this.logger.error(`Failed to dispatch reset email: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.error(
+        `Failed to dispatch reset email: ${err instanceof Error ? err.message : String(err)}`,
+      );
       return false;
     }
   }

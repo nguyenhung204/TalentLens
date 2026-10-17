@@ -1,10 +1,20 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
-import { MailAiService, MAIL_CONTENT_AI_LIMIT, MAIL_DESIGN_AI_LIMIT } from './mail-ai.service';
+import {
+  MailAiService,
+  MAIL_CONTENT_AI_LIMIT,
+  MAIL_DESIGN_AI_LIMIT,
+} from './mail-ai.service';
 
 describe('MailAiService rate limits and quota', () => {
   let service: MailAiService;
-  let mockGrpc: { callGenerateMailContent: jest.Mock; callGenerateMailDesign: jest.Mock };
-  let mockRepo: { isOrganizationMember: jest.Mock; getCampaignAiContext: jest.Mock };
+  let mockGrpc: {
+    callGenerateMailContent: jest.Mock;
+    callGenerateMailDesign: jest.Mock;
+  };
+  let mockRepo: {
+    isOrganizationMember: jest.Mock;
+    getCampaignAiContext: jest.Mock;
+  };
   let mockAuthoring: { createOrganizationDesign: jest.Mock };
   let mockRedis: { get: jest.Mock; pipeline: jest.Mock };
 
@@ -91,7 +101,9 @@ describe('MailAiService rate limits and quota', () => {
         language: 'vi',
       });
     } catch (err) {
-      expect((err as HttpException).getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
+      expect((err as HttpException).getStatus()).toBe(
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
     }
   });
 
@@ -128,7 +140,9 @@ describe('MailAiService rate limits and quota', () => {
         language: 'en',
       });
     } catch (err) {
-      expect((err as HttpException).getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
+      expect((err as HttpException).getStatus()).toBe(
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
     }
   });
 });

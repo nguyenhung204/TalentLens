@@ -6,7 +6,7 @@ export interface CvDocument {
   file_size: number;
   upload_timestamp: string;
   processing_status: string;
-  structured_data: unknown | null;
+  structured_data: unknown;
   created_at: string;
 }
 

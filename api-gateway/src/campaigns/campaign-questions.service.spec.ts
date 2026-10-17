@@ -147,7 +147,8 @@ describe('CampaignQuestionsService.replaceQuestions', () => {
             rows: [
               {
                 title: 'Senior Backend Go Developer',
-                description_text: 'Yêu cầu kinh nghiệm Golang, Microservices, Redis và Kafka.',
+                description_text:
+                  'Yêu cầu kinh nghiệm Golang, Microservices, Redis và Kafka.',
                 competencies: ['Golang', 'Microservices', 'Redis', 'Kafka'],
               },
             ],
@@ -173,7 +174,10 @@ describe('CampaignQuestionsService.replaceQuestions', () => {
 
     it('returns correct remaining status', async () => {
       mockRedis.get.mockResolvedValue('1');
-      const status = await service.getAiQuestionProposalsStatus(userId, campaignId);
+      const status = await service.getAiQuestionProposalsStatus(
+        userId,
+        campaignId,
+      );
       expect(status.max_changes).toBe(3);
       expect(status.remaining_changes).toBe(2);
       expect(status.used).toBe(1);

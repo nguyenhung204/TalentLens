@@ -44,8 +44,13 @@ export class FakeRedis {
 
   del(...keys: string[]): Promise<number> {
     this.calls.push({ command: 'del', args: keys });
-    return Promise.resolve(keys.reduce((count, key) =>
-      count + Number(this.store.delete(key) || this.sets.delete(key)), 0));
+    return Promise.resolve(
+      keys.reduce(
+        (count, key) =>
+          count + Number(this.store.delete(key) || this.sets.delete(key)),
+        0,
+      ),
+    );
   }
 
   sadd(key: string, value: string): Promise<number> {
@@ -64,7 +69,7 @@ export class FakeRedis {
 
   smembers(key: string): Promise<string[]> {
     this.calls.push({ command: 'smembers', args: [key] });
-    return Promise.resolve([...this.sets.get(key) ?? []]);
+    return Promise.resolve([...(this.sets.get(key) ?? [])]);
   }
 
   expire(key: string, ttlSeconds: number): Promise<number> {

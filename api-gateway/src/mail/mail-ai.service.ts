@@ -25,8 +25,18 @@ export const MAIL_DESIGN_AI_LIMIT = 5;
 export const MAIL_AI_WINDOW_SECONDS = 600; // 10 minutes
 
 export interface MailAiQuota {
-  content: { limit: number; used: number; remaining: number; windowSeconds: number };
-  design: { limit: number; used: number; remaining: number; windowSeconds: number };
+  content: {
+    limit: number;
+    used: number;
+    remaining: number;
+    windowSeconds: number;
+  };
+  design: {
+    limit: number;
+    used: number;
+    remaining: number;
+    windowSeconds: number;
+  };
 }
 
 /** API-facing orchestration only: context is selected server-side and AI cannot write entities. */
@@ -60,7 +70,10 @@ export class MailAiService {
     };
   }
 
-  private async getUsage(userId: string, type: 'content' | 'design'): Promise<number> {
+  private async getUsage(
+    userId: string,
+    type: 'content' | 'design',
+  ): Promise<number> {
     if (!this.redis) return 0;
     try {
       const key = `mail_ai_quota:${userId}:${type}`;
@@ -71,13 +84,18 @@ export class MailAiService {
     }
   }
 
-  private async checkAndIncrementQuota(userId: string, type: 'content' | 'design'): Promise<number> {
-    const limit = type === 'content' ? MAIL_CONTENT_AI_LIMIT : MAIL_DESIGN_AI_LIMIT;
+  private async checkAndIncrementQuota(
+    userId: string,
+    type: 'content' | 'design',
+  ): Promise<number> {
+    const limit =
+      type === 'content' ? MAIL_CONTENT_AI_LIMIT : MAIL_DESIGN_AI_LIMIT;
     if (!this.redis) return limit - 1;
     const key = `mail_ai_quota:${userId}:${type}`;
     const current = await this.getUsage(userId, type);
     if (current >= limit) {
-      const typeLabel = type === 'content' ? 'tạo/chỉnh sửa nội dung' : 'tạo mẫu thiết kế';
+      const typeLabel =
+        type === 'content' ? 'tạo/chỉnh sửa nội dung' : 'tạo mẫu thiết kế';
       throw new HttpException(
         {
           statusCode: HttpStatus.TOO_MANY_REQUESTS,

@@ -11,7 +11,8 @@ import {
 } from './startup-secrets';
 
 const STRONG_ENV = {
-  DATABASE_URL: 'postgres://interview:S7rong-Pw@postgres:5432/interview_platform',
+  DATABASE_URL:
+    'postgres://interview:S7rong-Pw@postgres:5432/interview_platform',
   MINIO_ACCESS_KEY: 'talentlens-app',
   MINIO_SECRET_KEY: 'X9-long-random-minio-secret',
   JWT_PRIVATE_KEY_PATH: '/run/secrets/jwt_private.pem',
@@ -70,7 +71,9 @@ describe('assertStartupSecrets', () => {
       JWT_PRIVATE_KEY_PATH: undefined,
       JWT_PUBLIC_KEY_PATH: undefined,
     };
-    expect(() => assertStartupSecrets(env, { warn })).toThrow(/JWT_PRIVATE_KEY/);
+    expect(() => assertStartupSecrets(env, { warn })).toThrow(
+      /JWT_PRIVATE_KEY/,
+    );
   });
 
   it('only warns outside production for weak secrets and missing RS256 keys', () => {
@@ -92,8 +95,14 @@ describe('assertStartupSecrets', () => {
   });
 
   it('refuses production without INTERNAL_API_TOKEN', () => {
-    const env = { ...STRONG_ENV, NODE_ENV: 'production', INTERNAL_API_TOKEN: '' };
-    expect(() => assertStartupSecrets(env, { warn })).toThrow(/INTERNAL_API_TOKEN/);
+    const env = {
+      ...STRONG_ENV,
+      NODE_ENV: 'production',
+      INTERNAL_API_TOKEN: '',
+    };
+    expect(() => assertStartupSecrets(env, { warn })).toThrow(
+      /INTERNAL_API_TOKEN/,
+    );
   });
 
   it('flags a DATABASE_URL without a password as weak', () => {
@@ -111,17 +120,21 @@ describe('credential consumers have no code-side fallback', () => {
     new ConfigService({ ...STRONG_ENV, [key]: undefined });
 
   it('requireConfig names the missing variable', () => {
-    expect(() => requireConfig(new ConfigService({}), 'MINIO_SECRET_KEY')).toThrow(
-      'Missing required environment variable MINIO_SECRET_KEY',
-    );
+    expect(() =>
+      requireConfig(new ConfigService({}), 'MINIO_SECRET_KEY'),
+    ).toThrow('Missing required environment variable MINIO_SECRET_KEY');
   });
 
   it.each(['MINIO_ACCESS_KEY', 'MINIO_SECRET_KEY'])(
     'MinIO clients refuse to build without %s',
     (key) => {
-      for (const provider of [minioClientProvider, minioPresignClientProvider]) {
-        const factory = (provider as { useFactory: (c: ConfigService) => unknown })
-          .useFactory;
+      for (const provider of [
+        minioClientProvider,
+        minioPresignClientProvider,
+      ]) {
+        const factory = (
+          provider as { useFactory: (c: ConfigService) => unknown }
+        ).useFactory;
         expect(() => factory(configWithout(key))).toThrow(key);
       }
     },

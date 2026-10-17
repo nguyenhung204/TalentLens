@@ -108,7 +108,9 @@ describe('CampaignCandidatesService.confirmCandidateCvUpload', () => {
 
   it('records the stored object size instead of the declared size', async () => {
     const { service, client, outbox } = setup(
-      jest.fn().mockResolvedValue({ size: 4242, contentType: 'application/pdf' }),
+      jest
+        .fn()
+        .mockResolvedValue({ size: 4242, contentType: 'application/pdf' }),
     );
 
     await service.confirmCandidateCvUpload(
@@ -131,7 +133,12 @@ describe('CampaignCandidatesService.confirmCandidateCvUpload', () => {
     );
 
     await expect(
-      service.confirmCandidateCvUpload('user-1', 'campaign-1', 'c-1', dto as any),
+      service.confirmCandidateCvUpload(
+        'user-1',
+        'campaign-1',
+        'c-1',
+        dto as any,
+      ),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(db.getClient).not.toHaveBeenCalled();
     expect(outbox.publishEvent).not.toHaveBeenCalled();
@@ -143,7 +150,9 @@ describe('CampaignCandidatesService.listCandidates', () => {
     const db = { query: jest.fn().mockResolvedValue({ rows: [] }) };
     const service = new CampaignCandidatesService(
       db as any,
-      { findScopedOrFail: jest.fn().mockResolvedValue({ id: 'campaign-1' }) } as any,
+      {
+        findScopedOrFail: jest.fn().mockResolvedValue({ id: 'campaign-1' }),
+      } as any,
       {} as any,
       {} as any,
     );

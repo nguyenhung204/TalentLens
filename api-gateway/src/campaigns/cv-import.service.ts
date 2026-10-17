@@ -14,6 +14,10 @@ import {
   ConfirmImportDraftDto,
   RequestImportCvUploadDto,
 } from './dto';
+import {
+  extractContactFromStructured,
+  extractSkillsFromStructured,
+} from '../cv';
 import { assertCampaignNotExpired } from './campaign-expiration';
 
 @Injectable()
@@ -413,8 +417,8 @@ export class CvImportService {
     const item = itemRes.rows[0];
     if (!item) return;
 
-    const extracted = this.extractContact(structuredData);
-    const skills = this.extractSkills(structuredData);
+    const extracted = extractContactFromStructured(structuredData);
+    const skills = extractSkillsFromStructured(structuredData);
 
     let status: string;
     if (extracted.email && extracted.fullName) {
@@ -455,45 +459,5 @@ export class CvImportService {
         item.id,
       ],
     );
-  }
-
-  private extractContact(data: Record<string, unknown>) {
-    let email = '';
-    let phone = '';
-    let fullName = String(data.full_name ?? data.name ?? '').trim();
-
-    const contact = data.contact_info;
-    const lines: string[] = [];
-    if (Array.isArray(contact)) {
-      lines.push(...contact.map(String));
-    } else if (typeof contact === 'string') {
-      lines.push(contact);
-    } else if (contact && typeof contact === 'object') {
-      const obj = contact as Record<string, unknown>;
-      if (typeof obj.email === 'string') email = obj.email;
-      if (typeof obj.phone === 'string') phone = obj.phone;
-      if (typeof obj.full_name === 'string') fullName = obj.full_name;
-    }
-
-    for (const line of lines) {
-      const emailMatch = line.match(/[\w.+-]+@[\w.-]+\.\w+/);
-      if (!email && emailMatch) email = emailMatch[0].toLowerCase();
-      if (!phone && /(\+?\d[\d\s().-]{7,}\d)/.test(line)) {
-        phone = line.trim();
-      }
-      if (!fullName && line.length > 2 && !emailMatch) {
-        fullName = line.trim();
-      }
-    }
-
-    return { email, phone, fullName };
-  }
-
-  private extractSkills(data: Record<string, unknown>): string[] {
-    const skills = data.skills;
-    if (Array.isArray(skills)) {
-      return skills.map((s) => String(s)).slice(0, 20);
-    }
-    return [];
   }
 }

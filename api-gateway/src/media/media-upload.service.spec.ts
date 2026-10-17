@@ -18,7 +18,12 @@ function setup() {
     query: jest.fn().mockImplementation((sql: string) =>
       String(sql).includes('SELECT * FROM media_upload_reservations')
         ? Promise.resolve({
-            rows: [{ id: RESERVATION_ID, minio_path: `s3://interview-platform/${OBJECT_NAME}` }],
+            rows: [
+              {
+                id: RESERVATION_ID,
+                minio_path: `s3://interview-platform/${OBJECT_NAME}`,
+              },
+            ],
           })
         : Promise.resolve({ rows: [] }),
     ),
@@ -42,7 +47,12 @@ function setup() {
     minio as any,
     presign as any,
   );
-  const media = new MediaService(db as any, access as any, minio as any, presign as any);
+  const media = new MediaService(
+    db as any,
+    access as any,
+    minio as any,
+    presign as any,
+  );
   return { db, minio, presign, uploads, media };
 }
 
@@ -85,7 +95,10 @@ describe('MediaUploadService.verifyChunk', () => {
     minio.statObject.mockResolvedValue(webmStat(MAX_MEDIA_CHUNK_BYTES + 1));
 
     await expect(verify(uploads)).rejects.toThrow(BadRequestException);
-    expect(minio.removeObject).toHaveBeenCalledWith('interview-platform', OBJECT_NAME);
+    expect(minio.removeObject).toHaveBeenCalledWith(
+      'interview-platform',
+      OBJECT_NAME,
+    );
     expect(String(statusUpdates(db)[0][0])).toContain("status = 'failed'");
   });
 

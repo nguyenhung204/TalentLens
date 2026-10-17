@@ -21,7 +21,7 @@ export interface SessionRow {
   max_attempts: number | null;
   paused_at: Date | null;
   last_interrupt_reason: string | null;
-  coverage_json: unknown | null;
+  coverage_json: unknown;
   current_question_index?: number;
 }
 

@@ -301,7 +301,10 @@ export class CampaignQuestionsService {
     });
   }
 
-  private async getProposalUsage(userId: string, campaignId: string): Promise<number> {
+  private async getProposalUsage(
+    userId: string,
+    campaignId: string,
+  ): Promise<number> {
     if (!this.redis) return 0;
     try {
       const key = `ai_question_proposals:${userId}:${campaignId}`;
@@ -312,7 +315,10 @@ export class CampaignQuestionsService {
     }
   }
 
-  private async incrementProposalUsage(userId: string, campaignId: string): Promise<number> {
+  private async incrementProposalUsage(
+    userId: string,
+    campaignId: string,
+  ): Promise<number> {
     if (!this.redis) return 1;
     const key = `ai_question_proposals:${userId}:${campaignId}`;
     try {
@@ -366,12 +372,15 @@ export class CampaignQuestionsService {
         title = String(jd.rows[0].title ?? '').trim() || title;
         descriptionText = String(jd.rows[0].description_text ?? '');
         if (Array.isArray(jd.rows[0].competencies)) {
-          competencies = jd.rows[0].competencies.filter((c: unknown): c is string => typeof c === 'string');
+          competencies = jd.rows[0].competencies.filter(
+            (c: unknown): c is string => typeof c === 'string',
+          );
         }
       }
     }
 
-    const language: 'en' | 'vi' = campaign.language_preference === 'vi' ? 'vi' : 'en';
+    const language: 'en' | 'vi' =
+      campaign.language_preference === 'vi' ? 'vi' : 'en';
 
     const questions = await this.generateJdTailoredQuestions({
       title,
@@ -398,12 +407,21 @@ export class CampaignQuestionsService {
     language: 'en' | 'vi';
     campaignId: string;
   }): Promise<AiProposedQuestion[]> {
-    const { title, descriptionText, competencies, language, campaignId } = params;
+    const { title, descriptionText, competencies, language, campaignId } =
+      params;
     const isVi = language === 'vi';
 
-    const primarySkill = competencies[0] || (isVi ? 'chuyên môn cốt lõi theo JD' : 'core technical requirement');
-    const secondarySkill = competencies[1] || (isVi ? 'xử lý sự cố và tối ưu' : 'system troubleshooting');
-    const tertiarySkill = competencies[2] || (isVi ? 'kiến trúc và quy chuẩn phát triển' : 'architecture & best practices');
+    const primarySkill =
+      competencies[0] ||
+      (isVi ? 'chuyên môn cốt lõi theo JD' : 'core technical requirement');
+    const secondarySkill =
+      competencies[1] ||
+      (isVi ? 'xử lý sự cố và tối ưu' : 'system troubleshooting');
+    const tertiarySkill =
+      competencies[2] ||
+      (isVi
+        ? 'kiến trúc và quy chuẩn phát triển'
+        : 'architecture & best practices');
 
     // Attempt AI Service gRPC call if available
     if (this.grpcClient) {
@@ -427,29 +445,43 @@ export class CampaignQuestionsService {
         const valid = settled
           .filter(
             (r): r is PromiseFulfilledResult<any> =>
-              r.status === 'fulfilled' && Boolean(r.value?.questionText?.trim()),
+              r.status === 'fulfilled' &&
+              Boolean(r.value?.questionText?.trim()),
           )
           .map((r) => r.value);
 
         if (valid.length >= 3) {
           return valid.slice(0, 3).map((res, i) => {
-            const concepts = Array.isArray(res.expectedConcepts) && res.expectedConcepts.length > 0
-              ? res.expectedConcepts.join('; ')
-              : (isVi
-                ? 'Nêu rõ nguyên lý, giải thích các quyết định thiết kế và liên hệ kinh nghiệm dự án thực tế.'
-                : 'Explain core principles, rationalize design choices, and reference practical project experience.');
+            const concepts =
+              Array.isArray(res.expectedConcepts) &&
+              res.expectedConcepts.length > 0
+                ? res.expectedConcepts.join('; ')
+                : isVi
+                  ? 'Nêu rõ nguyên lý, giải thích các quyết định thiết kế và liên hệ kinh nghiệm dự án thực tế.'
+                  : 'Explain core principles, rationalize design choices, and reference practical project experience.';
             const expectedAnswer = isVi
               ? `Ứng viên cần giải thích rõ: ${concepts}`
               : `Candidate should clearly cover: ${concepts}`;
             return {
               question_text: res.questionText.trim(),
               expected_answer: expectedAnswer,
-              topic: res.topic || (i === 0
-                ? (isVi ? 'Chuyên môn cốt lõi' : 'Core Expertise')
-                : i === 1
-                  ? (isVi ? 'Xử lý tình huống' : 'Scenario & Troubleshooting')
-                  : (isVi ? 'Kiến trúc & Tối ưu' : 'System & Best Practices')),
-              difficulty: (res.difficultyLevel === 'hard' || res.difficultyLevel === 'easy' ? res.difficultyLevel : 'medium') as 'easy' | 'medium' | 'hard',
+              topic:
+                res.topic ||
+                (i === 0
+                  ? isVi
+                    ? 'Chuyên môn cốt lõi'
+                    : 'Core Expertise'
+                  : i === 1
+                    ? isVi
+                      ? 'Xử lý tình huống'
+                      : 'Scenario & Troubleshooting'
+                    : isVi
+                      ? 'Kiến trúc & Tối ưu'
+                      : 'System & Best Practices'),
+              difficulty: (res.difficultyLevel === 'hard' ||
+              res.difficultyLevel === 'easy'
+                ? res.difficultyLevel
+                : 'medium') as 'easy' | 'medium' | 'hard',
             };
           });
         }

@@ -254,7 +254,7 @@ export class MediaService {
     let pip_playback_url: string | null = null;
     const pip = (pipRow.rows[0] as Record<string, unknown> | undefined) ?? null;
     if (pip && String(pip.status) === 'ready') {
-      const path = String(pip.minio_path ?? '');
+      const path = typeof pip.minio_path === 'string' ? pip.minio_path : '';
       if (path.startsWith(`s3://${BUCKET}/`)) {
         const objectName = path.slice(`s3://${BUCKET}/`.length);
         try {

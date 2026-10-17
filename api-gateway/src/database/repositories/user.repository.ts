@@ -73,7 +73,10 @@ export class UserRepository extends BaseRepository {
     }
   }
 
-  async updatePasswordHash(userId: string, passwordHash: string): Promise<void> {
+  async updatePasswordHash(
+    userId: string,
+    passwordHash: string,
+  ): Promise<void> {
     await this.query(
       'UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1',
       [userId, passwordHash],

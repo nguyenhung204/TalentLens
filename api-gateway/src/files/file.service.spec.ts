@@ -262,7 +262,9 @@ describe('FileService', () => {
     });
 
     it('accepts an object of exactly 10MB', async () => {
-      mockMinioClient.statObject.mockResolvedValue(pdfStat(MAX_CV_UPLOAD_BYTES));
+      mockMinioClient.statObject.mockResolvedValue(
+        pdfStat(MAX_CV_UPLOAD_BYTES),
+      );
       mockDb.query.mockResolvedValue({ rows: [{ id: fileId }] });
 
       await expect(service.confirmUpload(userId, fileId, 1)).resolves.toEqual({
@@ -318,7 +320,9 @@ describe('FileService', () => {
       });
       mockDb.query.mockResolvedValue({ rows: [{ id: fileId }] });
 
-      await expect(service.confirmUpload(userId, fileId, 10)).resolves.toBeDefined();
+      await expect(
+        service.confirmUpload(userId, fileId, 10),
+      ).resolves.toBeDefined();
     });
   });
 

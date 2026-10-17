@@ -9,7 +9,10 @@ import { MAIL_STATUS } from './mail.types';
 const SECRET_BYTES = Buffer.from('test-webhook-signing-secret');
 const SECRET = `whsec_${SECRET_BYTES.toString('base64')}`;
 
-function signedRequest(event: { type: string; email_id: string }, id = 'evt-1') {
+function signedRequest(
+  event: { type: string; email_id: string },
+  id = 'evt-1',
+) {
   const rawBody = Buffer.from(
     JSON.stringify({ type: event.type, data: { email_id: event.email_id } }),
   );
@@ -29,7 +32,9 @@ function signedRequest(event: { type: string; email_id: string }, id = 'evt-1') 
 
 describe('statusesThatMayBecome', () => {
   it('lets a bounce or complaint follow DELIVERED', () => {
-    expect(statusesThatMayBecome(MAIL_STATUS.COMPLAINED)).toContain('DELIVERED');
+    expect(statusesThatMayBecome(MAIL_STATUS.COMPLAINED)).toContain(
+      'DELIVERED',
+    );
     expect(statusesThatMayBecome(MAIL_STATUS.BOUNCED)).toContain('DELIVERED');
   });
 
@@ -52,8 +57,12 @@ describe('statusesThatMayBecome', () => {
   });
 
   it('keeps BOUNCED and COMPLAINED from overwriting each other', () => {
-    expect(statusesThatMayBecome(MAIL_STATUS.COMPLAINED)).not.toContain('BOUNCED');
-    expect(statusesThatMayBecome(MAIL_STATUS.BOUNCED)).not.toContain('COMPLAINED');
+    expect(statusesThatMayBecome(MAIL_STATUS.COMPLAINED)).not.toContain(
+      'BOUNCED',
+    );
+    expect(statusesThatMayBecome(MAIL_STATUS.BOUNCED)).not.toContain(
+      'COMPLAINED',
+    );
   });
 });
 
@@ -61,7 +70,10 @@ describe('MailWebhookService', () => {
   const query = jest.fn();
   const service = new MailWebhookService(
     { query } as never,
-    { get: (key: string) => (key === 'RESEND_WEBHOOK_SECRET' ? SECRET : undefined) } as never,
+    {
+      get: (key: string) =>
+        key === 'RESEND_WEBHOOK_SECRET' ? SECRET : undefined,
+    } as never,
   );
 
   beforeEach(() => {

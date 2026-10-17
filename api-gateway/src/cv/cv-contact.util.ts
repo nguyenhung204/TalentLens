@@ -1,7 +1,15 @@
+/** First argument that is a non-empty string, trimmed; '' when none is. */
+function firstString(...values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
+
 export function extractContactFromStructured(data: Record<string, unknown>) {
   let email = '';
   let phone = '';
-  let fullName = String(data.full_name ?? data.name ?? '').trim();
+  let fullName = firstString(data.full_name, data.name);
 
   const contact = data.contact_info;
   const lines: string[] = [];
