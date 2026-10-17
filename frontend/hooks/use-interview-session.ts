@@ -23,6 +23,11 @@ import type {
 } from '@/types/ws-events';
 import type { SessionQuestion } from '@/types/session';
 import {
+  assertCandidateEventAcknowledged,
+  persistQuestion,
+  readPersistedQuestion,
+} from '@/lib/interview/session-question-storage';
+import {
   NO_SPEECH_SILENCE_MS,
   END_TURN_SILENCE_MS,
   POST_FINAL_GRACE_MS,
@@ -64,55 +69,6 @@ export {
 
 /** @deprecated Prefer NO_SPEECH_SILENCE_MS — kept for older imports. */
 export const SILENCE_TIMEOUT_MS = NO_SPEECH_SILENCE_MS;
-
-function assertCandidateEventAcknowledged(
-  ack: unknown,
-  eventType: 'joined' | 'ready',
-): void {
-  if (
-    typeof ack === 'object' &&
-    ack !== null &&
-    'acknowledged' in ack &&
-    (ack as { acknowledged?: unknown }).acknowledged === true
-  ) {
-    return;
-  }
-
-  const reason =
-    typeof ack === 'object' && ack !== null && 'error' in ack
-      ? (ack as { error?: unknown }).error
-      : undefined;
-  throw new Error(
-    `Interview workflow did not acknowledge ${eventType}${typeof reason === 'string' ? `: ${reason}` : ''}`,
-  );
-}
-
-function persistedQuestionKey(sessionId: string): string {
-  return `interview:current-question:${sessionId}`;
-}
-
-function persistQuestion(sessionId: string, question: SessionQuestion): void {
-  try {
-    window.sessionStorage.setItem(
-      persistedQuestionKey(sessionId),
-      JSON.stringify(question),
-    );
-  } catch {
-    // Best-effort: quota exceeded / storage disabled only loses reload recovery.
-  }
-}
-
-function readPersistedQuestion(sessionId: string): SessionQuestion | null {
-  try {
-    const raw = window.sessionStorage.getItem(persistedQuestionKey(sessionId));
-    if (!raw) return null;
-    const question = JSON.parse(raw) as SessionQuestion;
-    if (!question.questionId || !question.turnId || !question.questionText) return null;
-    return question;
-  } catch {
-    return null;
-  }
-}
 
 interface UseInterviewSessionOptions {
   sessionId: string;

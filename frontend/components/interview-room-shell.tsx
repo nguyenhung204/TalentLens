@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useInterviewSession } from '@/hooks/use-interview-session';
 import { useInterviewMedia } from '@/hooks/use-interview-media';
@@ -23,6 +23,12 @@ import { ConnectionStatus } from './connection-status';
 import { AudioInputSelect } from './audio-input-select';
 import { showToast } from './toast-stack';
 import { confirmModal } from './confirm-dialog';
+import {
+  CameraPip,
+  RoomFullscreenGate,
+  RoomStartGate,
+  RoomSystemFailed,
+} from './interview-room-overlays';
 
 /** Back-off before re-trying a failed media finalize (stop → manifest). */
 const MEDIA_FINALIZE_RETRY_MS = 3000;
@@ -745,24 +751,8 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
         <CameraPip stream={cameraStream} />
       )}
 
-      {/* Start gate */}
       {roomGate === 'idle' && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-background/90">
-          <div className="max-w-md rounded-lg border border-border bg-surface p-8 text-center">
-            <h2 className="text-lg font-semibold">{t('room.readyTitle')}</h2>
-            <p className="mt-2 text-sm text-muted">
-              {t('interview.startGateDetail')}
-            </p>
-            <button
-              type="button"
-              disabled={!sessionLoaded}
-              onClick={() => void startRoom()}
-              className="mt-6 rounded-md bg-accent px-6 py-2.5 text-sm font-medium text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {!sessionLoaded ? t('common.loading') : t('room.startInterview')}
-            </button>
-          </div>
-        </div>
+        <RoomStartGate loaded={sessionLoaded} onStart={() => void startRoom()} />
       )}
 
       {/* Fullscreen gate: shown when share/media succeeded but fullscreen did
@@ -770,23 +760,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
           fullscreen was lost while active. */}
       {(roomGate === 'awaiting_fullscreen' ||
         (roomGate === 'active' && needsFullscreen)) && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/95 backdrop-blur-sm">
-          <div className="mx-4 max-w-md rounded-lg border border-border bg-surface p-8 text-center shadow-lg">
-            <h2 className="text-lg font-semibold text-foreground">
-              {t('interview.fullscreenRequiredTitle')}
-            </h2>
-            <p className="mt-2 text-sm text-muted">
-              {t('interview.fullscreenRequiredDetail')}
-            </p>
-            <button
-              type="button"
-              onClick={() => void handleEnterFullscreen()}
-              className="mt-6 w-full rounded-md bg-accent px-4 py-2.5 text-sm font-medium text-white hover:bg-accent-hover"
-            >
-              {t('interview.fullscreenButton')}
-            </button>
-          </div>
-        </div>
+        <RoomFullscreenGate onEnterFullscreen={() => void handleEnterFullscreen()} />
       )}
 
       {(roomGate === 'paused' || roomGate === 'forfeited') && (
@@ -801,60 +775,8 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
       )}
 
       {roomGate === 'system_failed' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/95 backdrop-blur-sm">
-          <div className="mx-4 max-w-md rounded-lg border border-border bg-surface p-8 text-center shadow-lg">
-            <h2 className="text-lg font-semibold text-foreground">
-              {t('interview.systemFailedTitle')}
-            </h2>
-            <p className="mt-2 text-sm text-muted">
-              {t('interview.systemFailedDetail')}
-            </p>
-            <p className="mt-3 text-xs text-muted">
-              {t('interview.systemFailedHint')}
-            </p>
-            <button
-              type="button"
-              onClick={() => router.push('/')}
-              className="mt-6 w-full rounded-md border border-border bg-surface px-4 py-2.5 text-sm font-medium text-foreground hover:bg-foreground/5"
-            >
-              {t('interview.exitButton')}
-            </button>
-          </div>
-        </div>
+        <RoomSystemFailed onExit={() => router.push('/')} />
       )}
     </div>
   );
 }
-
-const CAMERA_PIP_STYLE = { transform: 'scaleX(-1)' } as const;
-
-/**
- * Memoised camera picture-in-picture: re-renders only when the stream object
- * changes, never on room state churn.
- */
-const CameraPip = memo(function CameraPip({ stream }: { stream: MediaStream }) {
-  // Callback ref: the <video> element only mounts once roomGate becomes
-  // 'active', which happens after cameraStream is set — so a plain useEffect
-  // keyed on cameraStream would run before the element exists and never
-  // attach the stream.
-  const attachCameraVideo = useCallback(
-    (el: HTMLVideoElement | null) => {
-      if (el && el.srcObject !== stream) {
-        el.srcObject = stream;
-      }
-    },
-    [stream],
-  );
-  return (
-    <div className="pointer-events-none fixed bottom-6 right-6 z-40 overflow-hidden rounded-lg border-2 border-accent/30 shadow-lg">
-      <video
-        ref={attachCameraVideo}
-        autoPlay
-        muted
-        playsInline
-        className="h-56 w-80 object-cover mirror"
-        style={CAMERA_PIP_STYLE}
-      />
-    </div>
-  );
-});
