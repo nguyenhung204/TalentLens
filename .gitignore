@@ -93,5 +93,3 @@ out/
 !docs/**/*.pdf
 !frontend/public/**/*.pdf
 
-# Tunnel backup files
-*.tunnel.bak
