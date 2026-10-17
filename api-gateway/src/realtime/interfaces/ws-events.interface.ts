@@ -70,6 +70,8 @@ export interface SessionConcludingPayload {
   sessionId: string;
   message: string;
   fallbackTtlMs: number;
+  /** Closing turn id; the client echoes it in tts:playback_finished. */
+  questionId?: string;
 }
 
 export interface SessionTerminatedPayload {
