@@ -160,12 +160,16 @@ describe('email layout — default design and body handling', () => {
       path.join(INIT_DB, '28-mail-authoring.sql'),
       'utf8',
     );
-    const legacy = /'(<!doctype html>[^']*)'/.exec(sql28)![1];
-    const mail = render('en', legacy);
-    expect(ctaAnchors(mail.html)).toBe(1);
-    expect(mail.html).toContain('expires on Oct 24, 2026, 4:00 PM');
-    expect(mail.html).not.toContain('{{');
-    expect(mail.html).toContain('<meta charset="utf-8">');
+    const legacyShells = [...sql28.matchAll(/'(<!doctype html>[^']*)'/g)];
+    expect(legacyShells).toHaveLength(3);
+    for (const [, legacy] of legacyShells) {
+      const mail = render('en', legacy);
+      expect(ctaAnchors(mail.html)).toBe(1);
+      expect(mail.html).toContain('Oct 24, 2026, 4:00 PM');
+      expect(mail.html).not.toContain('{{');
+      expect(mail.html).not.toContain('Georgia');
+      expect(mail.html).toContain('<meta charset="utf-8">');
+    }
   });
 
   it('migration 39 seeds exactly the shells produced by buildDesignShell', () => {

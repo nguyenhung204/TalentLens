@@ -247,10 +247,11 @@ export function renderEmail(model: EmailModel): RenderedEmail {
   );
 
   const blocks = model.paragraphs.map(paragraphHtml);
-  const ctaBlocks = [
-    ...(shellOwnsCta ? [] : [buttonHtml(model.cta, accent)]),
-    fallbackHtml(model.cta, muted),
-  ];
+  // A legacy shell places its own button after the content, so a fallback
+  // line here would precede the button it refers to; it is left out.
+  const ctaBlocks = shellOwnsCta
+    ? []
+    : [buttonHtml(model.cta, accent), fallbackHtml(model.cta, muted)];
   blocks.splice(ctaAt, 0, ...ctaBlocks);
   if (model.footnote) {
     blocks.push(
@@ -266,6 +267,12 @@ export function renderEmail(model: EmailModel): RenderedEmail {
   // Fill the shell first so text inside the content can never be re-read as a
   // placeholder; unknown placeholders are dropped rather than sent raw.
   const filled = shell
+    // Georgia (used by the pre-39 "warm" seed, still in old snapshots) has
+    // no Vietnamese stacked diacritics; swap it for the system stack.
+    .replaceAll(
+      /font-family:\s*Georgia[^;"]*/gi,
+      `font-family:${MAIL_FONT_STACK}`,
+    )
     .replaceAll(/\{\{([a-z_]+)\}\}/g, (match, name: string) => {
       if (name === 'content_body') return match;
       return name in values ? escapeHtml(values[name]) : '';
