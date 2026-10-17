@@ -35,3 +35,15 @@
 - `session:concluding` now carries optional `questionId` (closing turn). Echo it as `questionId` in `tts:playback_finished` after the goodbye TTS; until then the gateway TTL fallback ends the session. Add `questionId?: string` to `SessionConcludingPayload` in `frontend/types/ws-events.ts`.
 - `media:recording_clock` / `media:tts_playhead` with a different `sessionId` → 'Forbidden' (current client OK).
 
+# C1 (ai-service messaging/workers) — yêu cầu ngoài vùng sở hữu
+
+(Agent C1 bị cô lập trong worktree nên không ghi được `env-requests.md` gốc; lead vui lòng gộp mục này vào đó.)
+
+- **BẮT BUỘC (task A / lead) — `ai-service/Dockerfile.workers`**: integrity-worker và rich-media-worker giờ import `messaging.worker_consumer` (+ `delivery`, `errors`, `producer`, `serialization`). Thêm vào CẢ HAI target, cạnh các COPY `audit/`:
+  `COPY --chown=app:app ai-service/src/messaging/ ./src/messaging/`
+  (`messaging/__init__.py` đã lazy, không kéo handler/OpenTelemetry). Thiếu → worker crash `ModuleNotFoundError: messaging` khi boot.
+- **Env worker**: `MINIO_ACCESS_KEY`/`MINIO_SECRET_KEY` không còn fallback `minioadmin` trong code worker (compose đã truyền). `DB_PASSWORD` không còn fallback trong `infrastructure/db_pool.py` khi không có `DATABASE_URL` (compose đã truyền). Không có biến env mới.
+- **B1 — `api-gateway/src/kafka/idempotent-consumer.service.ts` cleanup**: `DELETE FROM processed_events WHERE processed_at < NOW() - PROCESSED_EVENTS_TTL_HOURS (72h)` xóa cả row `ai-service:%`, nên TTL durable 7 ngày của ai-service thực tế bị cắt còn 72h. Đề xuất thêm `AND event_id NOT LIKE 'ai-service:%'` hoặc nâng TTL lên 168h.
+- **Migration 36** `docker/init-db/36-processed-events-claim-lease.sql` (thêm cột `processed_events.claim_expires_at`, idempotent). Gateway không cần đổi: row cũ/row gateway có `claim_expires_at IS NULL` = đã xử lý.
+- **Chưa ai sở hữu (gợi ý G/lead)**: fallback secret còn lại trong ai-service: `src/server.py:49-50` (minioadmin), `src/cv_analysis/skill_graph/normalizer.py:40`, `src/audit/rich_media/tts_clips.py:202-208`; trong vùng C1 nhưng cố ý chưa đổi: `src/audit/rich_media/repository.py:_db_connect`, `src/audit/integrity/worker.py:_db_connect` (fallback `interview_secret`; image worker không có `db_pool` nên vẫn psycopg2 trực tiếp).
+- **`cv_analysis/application/analysis_service.py` (không thuộc C1)**: `analyze_sync` bắt mọi lỗi V2 rồi chạy V1 — khi `AnalysisRepository.store` raise lỗi DB tạm thời (giờ không còn nuốt), V1 chạy lại LLM trước khi lỗi tới consumer. Đề xuất re-raise `psycopg2.OperationalError/InterfaceError/PoolError` thay vì fallback V1.

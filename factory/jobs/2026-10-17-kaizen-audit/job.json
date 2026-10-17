@@ -9,7 +9,7 @@
     "junk": "delete unreferenced files, list in commit"
   },
   "wave1": {
-    "status": "building",
+    "status": "merged",
     "tasks": [
       "A",
       "B1",
@@ -33,12 +33,14 @@
       "D",
       "B2",
       "E",
-      "B1"
+      "B1",
+      "C2",
+      "C1"
     ]
   },
   "capacity_design": "done (capacity-design.md)",
   "wave2": {
-    "status": "pending",
+    "status": "building",
     "tasks": [
       "F"
     ]
@@ -49,8 +51,9 @@
       "G"
     ]
   },
-  "lead_followups": [
-    "ai-service settings.py send x-internal-token (after C1)",
-    "docs drift (env-requests.md)"
-  ]
+  "lead_followups": [],
+  "integration": {
+    "status": "building",
+    "task": "I"
+  }
 }
