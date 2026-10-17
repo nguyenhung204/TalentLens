@@ -14,15 +14,15 @@ cut at a zero-crossing (no click/pop, no fade on internal seams).
 Two properties are load-bearing for gapless playback and must not regress:
 
 1. **One gain per utterance.**  Peak normalization is computed once from the
-   first emitted pack and then frozen (``_UtteranceGain``).  Normalizing each
-   pack independently makes adjacent packs land on different gains, which the
-   browser renders as a level step at every seam — audible as choppy / robotic
-   speech even though the zero-crossing cut removed the click.
+   first emitted pack and then held (``_UtteranceGain``); it may only ramp
+   *down*, starting at a seam, when a louder later pack would otherwise clip.
+   Normalizing each pack independently makes adjacent packs land on different
+   gains, which the browser renders as a level step at every seam — audible as
+   choppy / robotic speech even though the zero-crossing cut removed the click.
+   ``float32_to_wav_pcm16`` soft-limits above 0.9 so int16 never hard-clips.
 2. **Inference never waits on the network.**  ``synthesize_stream`` runs
-   synthesis on a worker thread that fills a bounded queue, so ONNX keeps
-   generating while gRPC/Socket.IO drain the previous pack.  Yielding straight
-   out of the inference loop serialized synthesis with transmission and pushed
-   the effective real-time factor above 1.0, starving the client jitter buffer.
+   synthesis on a worker thread (``stream_packing.pump_in_worker``) so ONNX
+   keeps generating while gRPC/Socket.IO drain the previous pack.
 
 Default precision is int8 (fastest on CPU); use VIENEU_PRECISION=fp32 for
 maximum vocoder quality — only do that when the host can still synthesize
@@ -32,7 +32,6 @@ faster than realtime (watch the ``rtf=`` field in the sentence-done log).
 from __future__ import annotations
 
 import logging
-import queue
 import threading
 import time
 from typing import Any, Generator
@@ -43,12 +42,12 @@ from .piper import split_sentences
 from ..text_normalization import normalize_mixed_language_text
 from ..audio_processing import (
     DEFAULT_TARGET_PEAK,
-    UtteranceGain,
     apply_edge_fade,
     find_zero_crossing_cut,
     float32_to_wav_pcm16,
     normalize_peak,
 )
+from ..stream_packing import StreamPacker, pump_in_worker
 from infrastructure.settings import cfg
 
 logger = logging.getLogger(__name__)
@@ -78,7 +77,7 @@ _TARGET_PEAK = DEFAULT_TARGET_PEAK
 # True-stream pack targets — not exposed in admin UI (infrastructure tuning).
 FIRST_CHUNK_SECONDS = 0.80
 STREAM_CHUNK_SECONDS = 1.50
-ZERO_CROSS_WINDOW_SECONDS = 0.050
+ZERO_CROSS_WINDOW_SECONDS = 0.050  # cadence rule: see StreamPacker
 
 # Bound on packs held between the synthesis worker and the gRPC writer. Large
 # enough that network jitter never stalls ONNX, small enough to bound memory
@@ -87,11 +86,6 @@ STREAM_QUEUE_MAX_PACKS = 64
 # Shutdown budget for the synthesis worker when the consumer disappears.
 _WORKER_JOIN_TIMEOUT_SECONDS = 5.0
 _WORKER_DRAIN_POLL_SECONDS = 0.05
-# Clamp for the frozen utterance gain so an unusually quiet lead pack cannot
-# boost the whole utterance into distortion (or leave it inaudible).
-
-# Historical private name retained for callers that imported it in tests.
-_UtteranceGain = UtteranceGain
 
 
 class VieNeuTTSError(Exception):
@@ -326,62 +320,33 @@ class VieNeuTTSEngine:
     ) -> Generator[bytes, None, None]:
         """Yield mini-WAVs (~300ms) cut at zero-crossings for low TTFB."""
         sample_rate = self._resolve_sample_rate(engine)
-        first_samples = max(
-            1,
-            int(
-                cfg.getfloat("tts.vieneu.first_chunk_seconds", FIRST_CHUNK_SECONDS)
-                * sample_rate
-            ),
-        )
-        chunk_samples = max(
-            first_samples,
-            int(
-                cfg.getfloat("tts.vieneu.stream_chunk_seconds", STREAM_CHUNK_SECONDS)
-                * sample_rate
-            ),
-        )
-        window = max(
-            1,
-            int(
-                cfg.getfloat(
-                    "tts.vieneu.zero_cross_window_seconds",
-                    ZERO_CROSS_WINDOW_SECONDS,
-                )
-                * sample_rate
-            ),
-        )
         kwargs = self._infer_kwargs(voice, style)
         started = time.perf_counter()
-        first_yield = True
-        pending = np.zeros(0, dtype=np.float32)
-        wav_count = 0
-        emitted_samples = 0
-        utterance_gain = _UtteranceGain(
-            cfg.getfloat("tts.vieneu.target_peak", _TARGET_PEAK)
+        packer = StreamPacker.from_seconds(
+            sample_rate,
+            first_seconds=cfg.getfloat(
+                "tts.vieneu.first_chunk_seconds", FIRST_CHUNK_SECONDS
+            ),
+            chunk_seconds=cfg.getfloat(
+                "tts.vieneu.stream_chunk_seconds", STREAM_CHUNK_SECONDS
+            ),
+            window_seconds=cfg.getfloat(
+                "tts.vieneu.zero_cross_window_seconds", ZERO_CROSS_WINDOW_SECONDS
+            ),
+            target_peak=cfg.getfloat("tts.vieneu.target_peak", _TARGET_PEAK),
         )
+        emitted_samples = 0
+        wav_count = 0
 
-        def encode(
-            chunk: np.ndarray, *, fade_lead: bool, fade_trail: bool
-        ) -> bytes:
-            nonlocal emitted_samples
-            emitted_samples += int(chunk.size)
-            return float32_to_wav_pcm16(
-                chunk,
+        def log_first_audio() -> None:
+            logger.info(
+                "[VieNeu-TTS] first_audio_ms=%.0f chars=%d voice=%s style=%s sr=%d",
+                (time.perf_counter() - started) * 1000.0,
+                len(text),
+                voice,
+                style,
                 sample_rate,
-                fade_lead=fade_lead,
-                fade_trail=fade_trail,
-                gain=utterance_gain.gain_for(chunk),
             )
-
-        def emit_cut(need: int, *, fade_lead: bool, fade_trail: bool) -> bytes | None:
-            nonlocal pending
-            if pending.size < need:
-                return None
-            cut = find_zero_crossing_cut(pending, need, window)
-            cut = max(1, min(cut, int(pending.size)))
-            chunk = pending[:cut]
-            pending = pending[cut:]
-            return encode(chunk, fade_lead=fade_lead, fade_trail=fade_trail)
 
         def log_sentence_done() -> None:
             elapsed = time.perf_counter() - started
@@ -416,52 +381,17 @@ class VieNeuTTSEngine:
 
             if stream_iter is not None:
                 for frame in stream_iter:
-                    arr = np.asarray(frame, dtype=np.float32).reshape(-1)
-                    if arr.size == 0:
-                        continue
-                    pending = (
-                        np.concatenate([pending, arr]) if pending.size else arr
-                    )
-                    need = first_samples if first_yield else chunk_samples
-                    while pending.size >= need:
-                        wav = emit_cut(
-                            need,
-                            fade_lead=first_yield,
-                            fade_trail=False,
-                        )
-                        if not wav:
-                            break
-                        wav_count += 1
-                        if first_yield:
-                            logger.info(
-                                "[VieNeu-TTS] first_audio_ms=%.0f chars=%d "
-                                "voice=%s style=%s sr=%d",
-                                (time.perf_counter() - started) * 1000.0,
-                                len(text),
-                                voice,
-                                style,
-                                sample_rate,
-                            )
-                            first_yield = False
+                    for wav in packer.feed(frame):
+                        if packer.wav_count == 1:
+                            log_first_audio()
                         yield wav
-                        need = chunk_samples
-                if pending.size > 0:
-                    tail = pending
-                    pending = np.zeros(0, dtype=np.float32)
-                    wav = encode(tail, fade_lead=first_yield, fade_trail=True)
-                    if wav:
-                        wav_count += 1
-                        if first_yield:
-                            logger.info(
-                                "[VieNeu-TTS] first_audio_ms=%.0f chars=%d "
-                                "voice=%s style=%s sr=%d",
-                                (time.perf_counter() - started) * 1000.0,
-                                len(text),
-                                voice,
-                                style,
-                                sample_rate,
-                            )
-                        yield wav
+                tail = packer.finish()
+                if tail:
+                    if packer.wav_count == 1:
+                        log_first_audio()
+                    yield tail
+                emitted_samples = packer.emitted_samples
+                wav_count = packer.wav_count
                 log_sentence_done()
                 return
 
@@ -487,13 +417,7 @@ class VieNeuTTSEngine:
         )
         if wav:
             wav_count += 1
-            logger.info(
-                "[VieNeu-TTS] first_audio_ms=%.0f chars=%d voice=%s style=%s (blocking)",
-                (time.perf_counter() - started) * 1000.0,
-                len(text),
-                voice,
-                style,
-            )
+            log_first_audio()
             yield wav
         log_sentence_done()
 
@@ -541,67 +465,23 @@ class VieNeuTTSEngine:
         style: str,
         engine: Any,
     ) -> Generator[bytes, None, None]:
-        """Synthesize on a worker thread; yield packs as the consumer drains.
+        """Synthesize on a worker thread; yield packs as the consumer drains."""
+        def produce(stop: threading.Event) -> Generator[bytes, None, None]:
+            for sentence in sentences:
+                if stop.is_set():
+                    return
+                with self._infer_lock:
+                    yield from self._stream_sentence_wavs(
+                        sentence, voice, style, engine
+                    )
 
-        The consumer (gRPC writer) must never be on the critical path of ONNX
-        inference. Yielding directly from the inference loop meant every socket
-        write paused synthesis, inflating the effective real-time factor and
-        starving the browser jitter buffer mid-sentence.
-        """
-        packs: queue.Queue[bytes | None] = queue.Queue(
-            maxsize=STREAM_QUEUE_MAX_PACKS
+        yield from pump_in_worker(
+            produce,
+            max_packs=STREAM_QUEUE_MAX_PACKS,
+            join_timeout_seconds=_WORKER_JOIN_TIMEOUT_SECONDS,
+            drain_poll_seconds=_WORKER_DRAIN_POLL_SECONDS,
+            thread_name="vieneu-synth",
         )
-        failure: list[BaseException] = []
-        stop = threading.Event()
-
-        def produce() -> None:
-            try:
-                for sentence in sentences:
-                    if stop.is_set():
-                        break
-                    with self._infer_lock:
-                        for wav in self._stream_sentence_wavs(
-                            sentence, voice, style, engine
-                        ):
-                            if stop.is_set():
-                                return
-                            packs.put(wav)
-            except BaseException as exc:  # noqa: BLE001
-                failure.append(exc)
-            finally:
-                packs.put(None)
-
-        worker = threading.Thread(
-            target=produce,
-            name="vieneu-synth",
-            daemon=True,
-        )
-        worker.start()
-        try:
-            while True:
-                pack = packs.get()
-                if pack is None:
-                    break
-                yield pack
-        finally:
-            # Consumer gone (barge-in / cancelled RPC). The worker may be parked
-            # on a full queue *while holding _infer_lock*, so draining is what
-            # actually lets it observe `stop` — without it every later utterance
-            # would deadlock behind the abandoned lock.
-            stop.set()
-            deadline = time.monotonic() + _WORKER_JOIN_TIMEOUT_SECONDS
-            while worker.is_alive() and time.monotonic() < deadline:
-                try:
-                    packs.get(timeout=_WORKER_DRAIN_POLL_SECONDS)
-                except queue.Empty:
-                    continue
-            if worker.is_alive():
-                logger.warning(
-                    "[VieNeu-TTS] synthesis worker still running after %.1fs",
-                    _WORKER_JOIN_TIMEOUT_SECONDS,
-                )
-        if failure:
-            raise failure[0]
 
 
 def try_create_vieneu_engine() -> VieNeuTTSEngine | None:
