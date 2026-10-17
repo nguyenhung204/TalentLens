@@ -48,6 +48,32 @@ def db_connect(**kwargs: Any) -> Any:
     return psycopg2.connect(database_dsn(), **kwargs)
 
 
+_MAX_CAUSE_DEPTH = 8
+
+
+def is_transient_db_error(exc: BaseException) -> bool:
+    """True for a temporary PostgreSQL failure anywhere in ``exc``'s cause chain.
+
+    ``psycopg2.OperationalError`` (server down / restart / network),
+    ``InterfaceError`` (connection already closed) and pool exhaustion
+    (``PoolError``) are retryable later; SQL / data errors are not.
+    """
+    try:
+        import psycopg2
+        from psycopg2.pool import PoolError
+    except ImportError:  # pragma: no cover - psycopg2 is a hard dependency
+        return False
+    transient = (psycopg2.OperationalError, psycopg2.InterfaceError, PoolError)
+    current: BaseException | None = exc
+    depth = 0
+    while current is not None and depth < _MAX_CAUSE_DEPTH:
+        if isinstance(current, transient):
+            return True
+        current = current.__cause__ or current.__context__
+        depth += 1
+    return False
+
+
 def minio_credentials() -> tuple[str, str]:
     """``(MINIO_ACCESS_KEY, MINIO_SECRET_KEY)``; raises naming the missing one."""
     return required_env("MINIO_ACCESS_KEY"), required_env("MINIO_SECRET_KEY")
@@ -57,6 +83,7 @@ __all__ = [
     "database_dsn",
     "db_connect",
     "db_connect_timeout",
+    "is_transient_db_error",
     "minio_credentials",
     "required_env",
 ]
