@@ -7,7 +7,9 @@ with live VieNeu/Whisper CPU on the interview critical path.
 Critical/High hardening:
 - MAX aggregation for cumulative frontend telemetry counters
 - Exponential backoff latch waiting for final-turn audio/cadence
-- Manual Kafka offset commit only after successful UPSERT
+- Manual Kafka offset commit only after successful UPSERT; a failed audit
+  rewinds the partition and retries with backoff, then dead-letters to
+  ``session.completed.dlq`` (shared ``messaging.worker_consumer`` loop)
 - Greeting / q-0 preferred as voice baseline
 """
 
@@ -19,14 +21,14 @@ import os
 import signal
 import tempfile
 import threading
-import time
 import uuid
 from pathlib import Path
 from typing import Any
 
-from kafka import KafkaConsumer as KafkaConsumerClient
-from kafka.serializer import Deserializer
 from minio import Minio
+
+from messaging.errors import PermanentMessageError
+from messaging.worker_consumer import SettledWorkerConsumer, unwrap_session_event
 
 from .artifacts import (
     _aggregate_cadence,
@@ -37,26 +39,18 @@ from .artifacts import (
 from .scoring import build_integrity_report
 from .vision import _aggregate_vision
 from .voice import VoiceprintAuditor
-from ..object_storage import download_minio_object, parse_s3_path
+from ..object_storage import download_minio_object, minio_client_from_env, parse_s3_path
 from ..worker_health import WorkerHealthServer
 
 logger = logging.getLogger("integrity.worker")
 
 
-class JsonValueDeserializer(Deserializer):
-    """Kafka-python 3.x-compatible JSON value deserializer."""
-
-    def deserialize(
-        self,
-        topic: str,
-        headers: list[tuple[str, bytes]],
-        data: bytes | None,
-    ) -> object:
-        del topic, headers
-        return json.loads(data.decode("utf-8")) if data else None
-
 TOPIC = "session.completed"
 GROUP_ID = "ai-service-integrity-audit"
+# One audit = artifact latch (~30s worst case) + voiceprint over a handful of
+# WAVs; leave ample head-room so the broker never evicts us mid-audit.
+MAX_POLL_INTERVAL_MS = 10 * 60 * 1000
+RECONNECT_DELAY_SECONDS = 5
 
 MIN_BASELINE_BYTES = 30_720  # ~1s of 16kHz mono PCM16 WAV with header
 
@@ -275,38 +269,13 @@ def audit_session(
     return report
 
 
-def _commit_message(consumer: KafkaConsumerClient, message: Any) -> None:
-    """Commit processed offset using kafka-python's position-based API.
-
-    Prefer ``consumer.commit()`` (no OffsetAndMetadata epoch pitfalls on
-    brokers >= 3.0). Falls back to an explicit partition map with
-    leader_epoch=-1 if needed.
-    """
-    try:
-        consumer.commit()
-    except Exception as commit_err:  # noqa: BLE001
-        logger.error(
-            "[Kafka Commit] Failed to commit offset for session message " "%s:%s@%s: %s",
-            getattr(message, "topic", "?"),
-            getattr(message, "partition", "?"),
-            getattr(message, "offset", "?"),
-            commit_err,
-        )
-
-
 class IntegrityAuditWorker:
     def __init__(self) -> None:
         self._stop = threading.Event()
-        self._consumer: KafkaConsumerClient | None = None
         brokers = os.environ.get("KAFKA_BROKERS", "kafka:9092")
         self._brokers = brokers
         self._bucket = os.environ.get("MINIO_BUCKET", "interview-platform")
-        self._minio = Minio(
-            os.environ.get("MINIO_ENDPOINT", "minio:9000"),
-            access_key=os.environ.get("MINIO_ACCESS_KEY", "minioadmin"),
-            secret_key=os.environ.get("MINIO_SECRET_KEY", "minioadmin"),
-            secure=os.environ.get("MINIO_SECURE", "false").lower() == "true",
-        )
+        self._minio = minio_client_from_env()
         self._auditor = VoiceprintAuditor()
 
     def stop(self) -> None:
@@ -340,85 +309,50 @@ class IntegrityAuditWorker:
                 self._consume_loop()
             except Exception as exc:  # noqa: BLE001
                 logger.error("Integrity worker loop error: %s", exc)
-                time.sleep(5)
+                self._stop.wait(RECONNECT_DELAY_SECONDS)
 
     def _consume_loop(self) -> None:
-        self._consumer = KafkaConsumerClient(
-            TOPIC,
-            bootstrap_servers=self._brokers.split(","),
+        SettledWorkerConsumer(
+            name="integrity-audit",
+            topics=[TOPIC],
             group_id=GROUP_ID,
-            enable_auto_commit=False,
-            auto_offset_reset="earliest",
-            value_deserializer=JsonValueDeserializer(),
-        )
-        try:
-            for message in self._consumer:
-                if self._stop.is_set():
-                    break
-                payload = message.value or {}
-                # Envelope from workflow: { payload: { sessionId, ... } } or flat
-                inner = payload.get("payload") if isinstance(payload, dict) else None
-                data = inner if isinstance(inner, dict) else payload
-                if not isinstance(data, dict):
-                    data = {}
-                session_id = (
-                    data.get("sessionId")
-                    or data.get("session_id")
-                    or payload.get("sessionId")
-                    or payload.get("session_id")
-                )
-                if not session_id:
-                    logger.warning("session.completed without sessionId: %s", payload)
-                    # Poison / malformed — commit to avoid infinite redelivery.
-                    try:
-                        _commit_message(self._consumer, message)
-                    except Exception:  # noqa: BLE001
-                        pass
-                    continue
+            brokers=self._brokers,
+            handle=self._handle_message,
+            stop_event=self._stop,
+            max_poll_interval_ms=MAX_POLL_INTERVAL_MS,
+        ).run()
 
-                expected_audio = _expected_audio_from_payload(data)
-                try:
-                    conn = _db_connect()
-                    try:
-                        _ensure_integrity_schema(conn)
-                        artifacts = wait_for_session_artifacts(
-                            conn,
-                            str(session_id),
-                            expected_audio=expected_audio,
-                        )
-                        if _count_ready_audio(artifacts["qa"]) == 0:
-                            logger.warning(
-                                "[Audit Latch] No WAV paths for %s after retries; "
-                                "writing SKIPPED report and committing",
-                                session_id,
-                            )
-                        audit_session(
-                            str(session_id),
-                            minio_client=self._minio,
-                            bucket=self._bucket,
-                            auditor=self._auditor,
-                            conn=conn,
-                            artifacts=artifacts,
-                        )
-                        # Manual commit only after successful UPSERT.
-                        _commit_message(self._consumer, message)
-                        logger.info(
-                            "[Audit Worker] Audited and committed offset for %s",
-                            session_id,
-                        )
-                    finally:
-                        conn.close()
-                except Exception as exc:  # noqa: BLE001
-                    logger.exception(
-                        "Failed integrity audit for session %s: %s — "
-                        "offset NOT committed (will retry)",
-                        session_id,
-                        exc,
-                    )
+    def _handle_message(self, message: Any) -> None:
+        """Audit one session; raising makes the shared loop retry / dead-letter."""
+        session_id, data = unwrap_session_event(message.value)
+        if not session_id:
+            raise PermanentMessageError("session.completed without sessionId")
+
+        expected_audio = _expected_audio_from_payload(data)
+        conn = _db_connect()
+        try:
+            _ensure_integrity_schema(conn)
+            artifacts = wait_for_session_artifacts(
+                conn,
+                session_id,
+                expected_audio=expected_audio,
+            )
+            if _count_ready_audio(artifacts["qa"]) == 0:
+                logger.warning(
+                    "[Audit Latch] No WAV paths for %s after retries; writing SKIPPED report",
+                    session_id,
+                )
+            audit_session(
+                session_id,
+                minio_client=self._minio,
+                bucket=self._bucket,
+                auditor=self._auditor,
+                conn=conn,
+                artifacts=artifacts,
+            )
+            logger.info("[Audit Worker] Audited session %s", session_id)
         finally:
-            if self._consumer is not None:
-                self._consumer.close()
-                self._consumer = None
+            conn.close()
 
 
 def main() -> None:
