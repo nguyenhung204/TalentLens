@@ -48,6 +48,7 @@ from servicer_support.rpc_context import rpc_cancelled as _rpc_cancelled
 from servicer_support.rpc_context import rpc_llm_budget as _rpc_llm_budget
 from servicer_support.session_state import ExpiringSessionMap as _ExpiringSessionMap
 from servicer_support.session_state import new_session_map
+from servicer_support.stream_limit import StreamSlotLimiter, stt_max_streams
 from servicer_support.tts_persistence import (
     TTSPersistenceExecutor,
     persist_tts_clip_best_effort,
@@ -105,6 +106,8 @@ class AIServiceServicer(MailRpcsMixin, pb2_grpc.AIServiceServicer):
         self._scripted_lock = threading.Lock()
         self._last_turn_scripted = new_session_map()
         self._tts_persistence = TTSPersistenceExecutor(self._persist_tts_best_effort)
+        # STT_MAX_STREAMS (0 = unlimited): refuse extra StreamAudio up front.
+        self._stream_slots = StreamSlotLimiter(stt_max_streams())
 
     def shutdown(self) -> None:
         """Drain background work (TTS clip persistence) after ``server.stop``."""
@@ -321,24 +324,38 @@ class AIServiceServicer(MailRpcsMixin, pb2_grpc.AIServiceServicer):
         Wires TranscriptionService (streaming STT) + FlowController + AudioAssembler.
         Emits READY first for low perceived latency, then partial/final transcripts.
         """
-        language_hint = _extract_metadata_value(context, METADATA_LANGUAGE_PREFERENCE)
-        hotwords_raw = _extract_metadata_value(context, METADATA_STT_HOTWORDS) or ""
-        hotwords = [part.strip() for part in hotwords_raw.split(",") if part.strip()]
-        yield from iter_stream_audio(
-            request_iterator=request_iterator,
-            context=context,
-            transcription_service=self._registry.transcription_service,
-            flow_controller=self._registry.flow_controller,
-            audio_assembler=self._registry.audio_assembler_service,
-            assembly_guard=self._assembly_guard,
-            language_hint=language_hint,
-            hotwords=hotwords,
-            metadata_question_id=_extract_metadata_value(context, METADATA_QUESTION_ID),
-            metadata_turn_id=_extract_metadata_value(context, METADATA_TURN_ID),
-            next_turn_id=self._next_turn_id,
-            set_last_turn_scripted=self._set_last_turn_scripted,
-            stub_stream=self._stream_audio_stub,
-        )
+        if not self._stream_slots.try_acquire():
+            logger.warning(
+                "StreamAudio refused: %d active streams >= STT_MAX_STREAMS=%d",
+                self._stream_slots.active,
+                self._stream_slots.limit,
+            )
+            context.abort(
+                grpc.StatusCode.RESOURCE_EXHAUSTED,
+                "STT stream capacity reached; retry shortly",
+            )
+            return
+        try:
+            language_hint = _extract_metadata_value(context, METADATA_LANGUAGE_PREFERENCE)
+            hotwords_raw = _extract_metadata_value(context, METADATA_STT_HOTWORDS) or ""
+            hotwords = [part.strip() for part in hotwords_raw.split(",") if part.strip()]
+            yield from iter_stream_audio(
+                request_iterator=request_iterator,
+                context=context,
+                transcription_service=self._registry.transcription_service,
+                flow_controller=self._registry.flow_controller,
+                audio_assembler=self._registry.audio_assembler_service,
+                assembly_guard=self._assembly_guard,
+                language_hint=language_hint,
+                hotwords=hotwords,
+                metadata_question_id=_extract_metadata_value(context, METADATA_QUESTION_ID),
+                metadata_turn_id=_extract_metadata_value(context, METADATA_TURN_ID),
+                next_turn_id=self._next_turn_id,
+                set_last_turn_scripted=self._set_last_turn_scripted,
+                stub_stream=self._stream_audio_stub,
+            )
+        finally:
+            self._stream_slots.release()
 
     def _stream_audio_stub(
         self,
