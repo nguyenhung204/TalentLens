@@ -91,18 +91,17 @@ func main() {
 		}
 	}
 
-	// Initialize Kafka consumer for session lifecycle events and read model updates
-	kafkaCfg := kafkaconsumer.DefaultConsumerConfig()
-	readModel := kafkaconsumer.NewReadModel()
-
-	var kafkaConsumer *kafkaconsumer.Consumer
+	// The Kafka consumer only turns closeout events into workflow signals, so
+	// it starts only with a ready worker. Otherwise the messages stay
+	// uncommitted on the topic for a healthy instance instead of being
+	// consumed with nowhere to deliver them.
 	if workerReady {
-		kafkaConsumer = kafkaconsumer.NewConsumer(kafkaCfg, workerPool.Client(), readModel, nil)
+		kafkaConsumer := kafkaconsumer.NewConsumer(kafkaconsumer.DefaultConsumerConfig(), workerPool.Client())
+		kafkaConsumer.Start(ctx)
+		defer kafkaConsumer.Stop()
 	} else {
-		kafkaConsumer = kafkaconsumer.NewConsumer(kafkaCfg, nil, readModel, nil)
+		log.Printf("WARNING: Kafka consumer not started because the interview worker is not ready")
 	}
-	kafkaConsumer.Start(ctx)
-	defer kafkaConsumer.Stop()
 
 	// Set up gRPC server
 	port := os.Getenv("GRPC_PORT")
@@ -123,7 +122,6 @@ func main() {
 
 	// Register WorkflowService gRPC servicer
 	// Pass the Temporal client if available so RPCs can delegate to real workflows.
-	analyticsAgg := analytics.NewAggregator()
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
 		databaseURL = fmt.Sprintf(
@@ -132,12 +130,14 @@ func main() {
 			os.Getenv("DB_PORT"), os.Getenv("DB_NAME"),
 		)
 	}
+	var analyticsDB *sql.DB
 	if db, dbErr := sql.Open("postgres", databaseURL); dbErr == nil {
-		analyticsAgg = analytics.NewPostgresAggregator(db)
+		analyticsDB = db
 		defer db.Close()
 	} else {
-		log.Printf("WARNING: analytics database unavailable; using in-memory fallback: %v", dbErr)
+		log.Printf("WARNING: analytics database unavailable; GetAnalytics will return UNAVAILABLE: %v", dbErr)
 	}
+	analyticsAgg := analytics.NewAggregator(analyticsDB)
 	var temporalClientForServicer client.Client
 	if workerReady {
 		temporalClientForServicer = workerPool.Client()
