@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Namespace, Server } from 'socket.io';
+import { Namespace, Server, Socket } from 'socket.io';
 import {
   SessionConcludingPayload,
   SessionEvaluationPayload,
@@ -71,6 +71,31 @@ export class RealtimeEventEmitter {
         ? (server as Namespace).adapter
         : (server as Server).sockets?.adapter;
     return (adapter?.rooms?.get(room)?.size ?? 0) > 0;
+  }
+
+  /**
+   * Sockets of `sessionId` held by THIS process (excluding `exceptSocketId`).
+   * Redis-adapter rooms span pods, so cleanup decisions must not use them.
+   */
+  countLocalSessionSockets(sessionId: string, exceptSocketId: string): number {
+    let count = 0;
+    for (const socket of this.localSockets()) {
+      if (socket.id !== exceptSocketId && socket.data?.sessionId === sessionId)
+        count += 1;
+    }
+    return count;
+  }
+
+  /**
+   * A namespaced gateway injects a Namespace whose `sockets` is already the
+   * Map<id, Socket>; a root Server exposes its default Namespace via `sockets`.
+   */
+  private localSockets(): Iterable<Socket> {
+    const sockets = (this.server as { sockets?: unknown } | null)?.sockets;
+    if (sockets instanceof Map)
+      return (sockets as Map<string, Socket>).values();
+    const nested = (sockets as Partial<Namespace> | undefined)?.sockets;
+    return nested instanceof Map ? nested.values() : [];
   }
 
   audioResponse(userId: string, audio: Buffer): void {

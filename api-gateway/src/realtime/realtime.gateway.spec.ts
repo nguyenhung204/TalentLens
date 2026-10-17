@@ -13,7 +13,7 @@ import { InterviewRoomService } from './interview-room.service';
 import { AudioIngressService } from './audio-ingress.service';
 import { InterviewRealtimeLifecycleService } from './interview-realtime-lifecycle.service';
 import { FlowState } from './audio-flow-controller';
-import { Server, Socket } from 'socket.io';
+import { Namespace, Server, Socket } from 'socket.io';
 import { REDIS_CLIENT } from '../common/redis';
 
 // Mock the generated modules that pull in @grpc/grpc-js
@@ -91,17 +91,17 @@ describe('RealtimeGateway', () => {
     return socket;
   };
 
-  const createMockServer = (): Server => {
+  // The gateway uses namespace '/interview', so Nest injects a Namespace:
+  // `sockets` is the Map<id, Socket> itself and `adapter` is an object.
+  const createMockServer = (): Namespace => {
     const toResult = {
       emit: jest.fn(),
     };
     return {
       to: jest.fn().mockReturnValue(toResult),
-      sockets: {
-        adapter: { rooms: new Map() },
-        sockets: new Map(),
-      },
-    } as unknown as Server;
+      adapter: { rooms: new Map() },
+      sockets: new Map<string, Socket>(),
+    } as unknown as Namespace;
   };
 
   beforeEach(async () => {
@@ -439,6 +439,7 @@ describe('RealtimeGateway', () => {
         'user-123',
         'Tell me about yourself',
         'q-001',
+        'session-1:T1',
       );
 
       expect(gateway.server.to).toHaveBeenCalledWith('user:user-123');
@@ -447,6 +448,7 @@ describe('RealtimeGateway', () => {
       expect(emitFn).toHaveBeenCalledWith('session:question', {
         questionText: 'Tell me about yourself',
         questionId: 'q-001',
+        turnId: 'session-1:T1',
       });
     });
   });
@@ -690,6 +692,125 @@ describe('RealtimeGateway', () => {
 
       expect(mockAudioStreamManager.endStream).not.toHaveBeenCalled();
     });
+
+    it('keeps session state when an older socket disconnects after a reconnect', () => {
+      const audioIngress = (gateway as any).audioIngress as AudioIngressService;
+      const tts = (gateway as any).tts as TtsPlaybackService;
+      const deferCleanup = jest.spyOn(audioIngress, 'deferSessionCleanup');
+      const clearTts = jest.spyOn(tts, 'clearSession');
+      const oldSocket = createMockSocket({ id: 'socket-old' } as any);
+      oldSocket.data = { userId: 'user-123', sessionId: 'session-1' };
+      const newSocket = createMockSocket({ id: 'socket-new' } as any);
+      newSocket.data = { userId: 'user-123', sessionId: 'session-1' };
+      // Namespace.sockets still holds the live reconnected socket.
+      (gateway.server.sockets as Map<string, Socket>).set(
+        newSocket.id,
+        newSocket,
+      );
+
+      gateway.handleDisconnect(oldSocket);
+
+      expect(deferCleanup).not.toHaveBeenCalled();
+      expect(clearTts).not.toHaveBeenCalled();
+    });
+
+    it('cleans up when the last local socket of the session disconnects', () => {
+      const audioIngress = (gateway as any).audioIngress as AudioIngressService;
+      const deferCleanup = jest.spyOn(audioIngress, 'deferSessionCleanup');
+      const socket = createMockSocket({ id: 'socket-only' } as any);
+      socket.data = { userId: 'user-123', sessionId: 'session-1' };
+      (gateway.server.sockets as Map<string, Socket>).set(socket.id, socket);
+      const otherSession = createMockSocket({ id: 'socket-other' } as any);
+      otherSession.data = { userId: 'user-9', sessionId: 'session-9' };
+      (gateway.server.sockets as Map<string, Socket>).set(
+        otherSession.id,
+        otherSession,
+      );
+
+      gateway.handleDisconnect(socket);
+
+      expect(deferCleanup).toHaveBeenCalledWith('session-1');
+    });
+  });
+
+  describe('media clock events (IDOR)', () => {
+    const joinedClient = () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123', sessionId: 'session-1' };
+      return client;
+    };
+
+    it('rejects recording_clock for a session the socket did not join', () => {
+      const tts = (gateway as any).tts as TtsPlaybackService;
+      const recordClock = jest.spyOn(tts, 'recordClock');
+
+      expect(() =>
+        gateway.handleRecordingClock(joinedClient(), {
+          sessionId: 'victim-session',
+          elapsedMs: 1000,
+        }),
+      ).toThrow('Forbidden');
+      expect(recordClock).not.toHaveBeenCalled();
+    });
+
+    it('rejects recording_clock before session:join', () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123' };
+      const tts = (gateway as any).tts as TtsPlaybackService;
+      const recordClock = jest.spyOn(tts, 'recordClock');
+
+      expect(() =>
+        gateway.handleRecordingClock(client, {
+          sessionId: 'victim-session',
+          elapsedMs: 1000,
+        }),
+      ).toThrow('Must join a session first');
+      expect(recordClock).not.toHaveBeenCalled();
+    });
+
+    it('records the clock for the joined session (sessionId optional)', () => {
+      const tts = (gateway as any).tts as TtsPlaybackService;
+      const recordClock = jest
+        .spyOn(tts, 'recordClock')
+        .mockImplementation(() => undefined);
+
+      gateway.handleRecordingClock(joinedClient(), { elapsedMs: 1500.7 });
+      gateway.handleRecordingClock(joinedClient(), {
+        sessionId: 'session-1',
+        elapsedMs: 10,
+      });
+
+      expect(recordClock).toHaveBeenNthCalledWith(1, 'session-1', 1500);
+      expect(recordClock).toHaveBeenNthCalledWith(2, 'session-1', 10);
+    });
+
+    it('rejects tts_playhead for another session', () => {
+      const tts = (gateway as any).tts as TtsPlaybackService;
+      const applyPlayhead = jest.spyOn(tts, 'applyPlayhead');
+
+      expect(() =>
+        gateway.handleTtsPlayhead(joinedClient(), {
+          sessionId: 'victim-session',
+          questionId: 'q-1',
+          elapsedMs: 5,
+        }),
+      ).toThrow('Forbidden');
+      expect(applyPlayhead).not.toHaveBeenCalled();
+    });
+
+    it('applies tts_playhead to the joined session', () => {
+      const tts = (gateway as any).tts as TtsPlaybackService;
+      const applyPlayhead = jest
+        .spyOn(tts, 'applyPlayhead')
+        .mockImplementation(() => undefined);
+
+      gateway.handleTtsPlayhead(joinedClient(), {
+        questionId: ' q-1 ',
+        elapsedMs: 5,
+      });
+
+      expect(applyPlayhead).toHaveBeenCalledWith('session-1', 'q-1', 5);
+    });
   });
 
   describe('requestTTS', () => {
@@ -890,11 +1011,12 @@ describe('RealtimeGateway', () => {
       // Set up server rooms so getSessionUserId can find the user
       const sessionRoom = new Map();
       sessionRoom.set('session:session-1', new Set(['socket-1']));
-      const mockSocket = { data: { userId: 'user-123' } };
-      (gateway.server as any).sockets = {
-        adapter: { rooms: sessionRoom },
-        sockets: new Map([['socket-1', mockSocket]]),
-      };
+      const mockSocket = { data: { userId: 'user-123' } } as unknown as Socket;
+      gateway.server.adapter.rooms = sessionRoom;
+      (gateway.server.sockets as Map<string, Socket>).set(
+        'socket-1',
+        mockSocket,
+      );
 
       gateway.handleFlowControlSignal('session-1', FlowState.WAIT);
 
