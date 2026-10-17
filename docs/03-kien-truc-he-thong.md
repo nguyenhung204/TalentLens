@@ -693,8 +693,8 @@ Ghi chú:
   `email_deliveries`, `mail_outbox`, `email_webhook_events`, `mail_worker_heartbeats`,
   `mail_designs`, `mail_design_versions`, `system_mail_templates`,
   `organization_mail_designs`, `mail_custom_templates`, `campaign_mails`) và
-  seed idempotent cho dữ liệu phát triển (`29-development-demo-data.sql` — chỉ cập
-  nhật khi bảng đã tồn tại, an toàn khi chạy lại).
+  seed idempotent cho dữ liệu phát triển (`docker/seed/20-development-demo-data.sql` —
+  chỉ áp dụng khi `SEED_DEMO_DATA=true`, an toàn khi chạy lại).
 - Temporal dùng chung PostgreSQL với ứng dụng nhưng bằng user riêng `temporal`
   (tạo tại `01-schema.sql` với quyền `CREATEDB`).
 - `docker-compose.gpu.yml` là lớp phủ để bật GPU cho STT (ghim `WHISPER_DEVICE=cuda`

@@ -19,7 +19,7 @@ idempotent.
 | Database | `interview_platform` |
 | User ứng dụng | `interview` |
 | User cho Temporal | `temporal` (tạo trong `01-schema.sql` với quyền `CREATEDB`) |
-| Extension | `pgcrypto` (bật trong `07-seed-accounts.sql`) |
+| Extension | `pgcrypto` (bật trong `07-system-template-owner.sql` và `docker/seed/10-seed-accounts.sql`) |
 | Sinh khoá chính | `gen_random_uuid()` cho toàn bộ bảng dùng `UUID PRIMARY KEY` |
 | Kiểu thời gian | `TIMESTAMPTZ` toàn hệ thống, mặc định `NOW()` |
 | Lớp truy cập | SQL thuần qua `pg.Pool` (Node.js), `lib/pq` (Go), `psycopg2` (Python) — **không dùng ORM** |
@@ -328,7 +328,7 @@ và `01-schema.sql` không còn tạo nó. `AuthService` lưu refresh token tron
 `RefreshTokenStore` (khoá `refresh_token:{sha256(token)}`, TTL do Redis quản lý). Chi tiết
 ở [tài liệu 07, mục 7.3](./07-api-rest.md).
 
-**Tài khoản mẫu** (`07-seed-accounts.sql`, idempotent, dùng `crypt(..., gen_salt('bf',10))`):
+**Tài khoản mẫu** (`docker/seed/10-seed-accounts.sql`, chỉ áp dụng khi `SEED_DEMO_DATA=true` — mặc định `false`; idempotent, dùng `crypt(..., gen_salt('bf',10))`):
 
 | Email | Mật khẩu | `users.roles` | Vai trò tổ chức |
 |-------|----------|---------------|-----------------|
@@ -1179,7 +1179,7 @@ coi worker là "chết" nếu không thấy trong 90 giây.
 | `04-hr-onboarding-bulk.sql` | `email_domain` cho tổ chức; kho câu hỏi phạm vi hệ thống (`scope`, `category`, `difficulty`, bỏ `NOT NULL` của `organization_id`); mở rộng `source` thêm `system`; unique index thứ tự câu hỏi; hai bảng nhập CV theo lô |
 | `05-cv-import-file-id.sql` | `cv_import_items.file_id` + index |
 | `06-interview-proctoring-evaluation.sql` | 6 cột vòng đời cho `interview_sessions`; unique index `interview_qa`; 7 bảng proctoring/chấm điểm |
-| `07-seed-accounts.sql` | Bật `pgcrypto`; tạo tài khoản HR và Admin mẫu (idempotent) |
+| `07-system-template-owner.sql` | Bật `pgcrypto`; tạo user placeholder không role, mật khẩu ngẫu nhiên, làm chủ template hệ thống. (Tài khoản HR/Admin mẫu nay ở `docker/seed/10-seed-accounts.sql`, chỉ chạy khi `SEED_DEMO_DATA=true`) |
 | `08-invite-question-snapshot.sql` | `invites.questions_snapshot` |
 | `09-integrity-reports.sql` | `integrity_reports` + index theo `integrity_tag` |
 | `10-hr-review-rich-media.sql` | `interview_sentence_chapters`, `interview_pip_media` |
@@ -1202,7 +1202,7 @@ coi worker là "chết" nếu không thấy trong 90 giây.
 | `26-mail-delivery.sql` | `email_deliveries`, `mail_outbox`, `email_webhook_events` — máy trạng thái gửi mail, outbox vận chuyển, nhật ký webhook |
 | `27-mail-worker-heartbeat.sql` | `mail_worker_heartbeats` — giám sát mail worker |
 | `28-mail-authoring.sql` | `mail_designs`, `mail_design_versions`, `system_mail_templates`, `organization_mail_designs`, `mail_custom_templates`, `campaign_mails`; thêm `html_body` vào `email_deliveries`; seed 4 template hệ thống |
-| `29-development-demo-data.sql` | Dữ liệu demo cho môi trường phát triển |
+| `34-mail-template-body-fixes.sql` | Sửa nội dung template mail hệ thống (tách ra từ dữ liệu demo cũ). Dữ liệu demo nay ở `docker/seed/20-development-demo-data.sql`, chỉ chạy khi `SEED_DEMO_DATA=true` |
 | `30-rename-system-mail-templates.sql` | Đổi tên template hệ thống sang tên tiếng Anh theo chủ đề, đồng nhất giữa các ngôn ngữ |
 | `31-update-tts-first-chunk-cadence.sql` | Cập nhật `tts.vieneu.first_chunk_seconds` thành 0.80s loại bỏ hiện tượng giật âm thanh ở gói phát đầu |
 
@@ -1239,7 +1239,7 @@ trả `400` "Invalid minio path" nếu tiền tố không khớp.
 | Mục đích | Cơ chế | Nơi cài đặt |
 |----------|--------|-------------|
 | **Lưu refresh token** | Khoá `refresh_token:{sha256(token)}` → `userId`, TTL = `JWT_REFRESH_EXPIRY_DAYS` × 86400 giây. Đổi token bằng `GETDEL` (nguyên tử, dùng một lần) | `auth/refresh-token.store.ts` |
-| Phát tán Socket.IO liên pod | `@socket.io/redis-adapter`, kết nối `REDIS_URL` (mặc định `redis://localhost:6379`) | `realtime/redis-io.adapter.ts` |
+| Phát tán Socket.IO liên pod | `@socket.io/redis-adapter`, kết nối `REDIS_URL` (compose: `redis://:${REDIS_PASSWORD}@redis:6379`) | `realtime/redis-io.adapter.ts` |
 | Hàng đợi job | BullMQ | `bullmq/` |
 | Giới hạn tần suất | Cửa sổ trượt trên Redis (xem ghi chú ở tài liệu 14 về việc guard chưa được gắn) | `rate-limit/rate-limit.service.ts` |
 | Client Redis dùng chung | Provider `REDIS_CLIENT` trên `ioredis` | `common/redis/redis.provider.ts` |

@@ -51,10 +51,9 @@ khẩu, không tiết lộ email có tồn tại hay không.
 instance API Gateway sinh cặp khoá riêng. Token do instance A phát hành sẽ không verify
 được ở instance B. Đây là rào cản khi mở rộng ngang.
 
-Trong `docker-compose.yml` có biến `JWT_SECRET` (mặc định `dev-change-me-in-production`),
-nhưng `JwtService` **không đọc biến này** — nó chỉ đọc `JWT_PRIVATE_KEY_PATH`,
-`JWT_PUBLIC_KEY_PATH`, `JWT_PRIVATE_KEY`, `JWT_PUBLIC_KEY`. Biến `JWT_SECRET` do đó
-không có hiệu lực với cơ chế RS256 hiện tại.
+Biến `JWT_SECRET` đã bị xoá khỏi compose và `.env.example`; `JwtService` chỉ đọc
+`JWT_PRIVATE_KEY_PATH`, `JWT_PUBLIC_KEY_PATH`, `JWT_PRIVATE_KEY`, `JWT_PUBLIC_KEY` (RS256).
+Ở production các khoá này là bắt buộc; ở dev thiếu khoá chỉ cảnh báo và dùng cặp khoá tạm thời.
 
 ### Refresh token
 
@@ -64,7 +63,7 @@ không có hiệu lực với cơ chế RS256 hiện tại.
 | Độ dài | 64 byte ngẫu nhiên (`crypto.randomBytes(64)`), biểu diễn hex |
 | Nơi gửi | Cookie httpOnly `refresh_token`, path **`/auth`** |
 | TTL | `JWT_REFRESH_EXPIRY_DAYS` × 86400 giây, mặc định 7 ngày |
-| Dùng một lần | Lệnh Redis `GETDEL` (đọc + xoá nguyên tử) |
+| Dùng một lần | Xoay vòng một lần: lệnh Redis `GETDEL` (đọc + xoá nguyên tử). Phát lại token đã xoay sau cửa sổ ân hạn 10 giây sẽ thu hồi toàn bộ phiên refresh của user |
 | Thu hồi | Lệnh Redis `DEL` khi đăng xuất |
 
 **Ba quyết định bảo mật được ghi trong chú thích mã nguồn**
@@ -466,30 +465,30 @@ lỏng so với allowlist của API Gateway.
 
 ### Mật khẩu và khoá trong cấu hình
 
-| Biến | Mặc định trong `docker-compose.yml` |
-|------|-------------------------------------|
-| `POSTGRES_PASSWORD` | `interview_secret` |
-| `MINIO_ROOT_USER` | `minioadmin` |
-| `MINIO_ROOT_PASSWORD` | `minioadmin123` |
-| `JWT_SECRET` | `dev-change-me-in-production` |
-| Mật khẩu user `temporal` | `temporal_secret` (hard-code trong `01-schema.sql`) |
+| Biến | Trong `docker-compose.yml` |
+|------|----------------------------|
+| `POSTGRES_PASSWORD` | bắt buộc, không có mặc định (`${VAR:?}`) |
+| `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | bắt buộc, không có mặc định |
+| `REDIS_PASSWORD` | bắt buộc (Redis chạy `--requirepass`, `REDIS_URL` chứa mật khẩu) |
+| `INTERNAL_API_TOKEN` | bắt buộc; secret dùng chung api-gateway ↔ ai-service cho `/internal/settings` (header `x-internal-token`) |
+| Mật khẩu user `temporal` | `temporal_secret` (hard-code trong `01-schema.sql`; Temporal server kết nối bằng role `interview`) |
 
-Toàn bộ đều là giá trị mặc định cho môi trường phát triển, ghi đè được qua biến môi trường
-trừ mật khẩu `temporal` (nằm trong SQL).
+Mọi cổng publish đều bind vào `${INFRA_BIND_ADDR:-127.0.0.1}`. Khi khởi động, api-gateway chạy
+kiểm tra secret ở mọi môi trường (thiếu `DATABASE_URL` / thông tin MinIO thì dừng ngay); production
+thêm yêu cầu khoá RS256, secret đủ mạnh và `INTERNAL_API_TOKEN`.
 
 Repository có tệp `.env` và `.env.example` ở gốc, cùng `ai-service/.env`.
 
 ### Tài khoản seed
 
-`07-seed-accounts.sql` tạo hai tài khoản với mật khẩu cố định:
+`docker/seed/10-seed-accounts.sql` tạo hai tài khoản với mật khẩu cố định, **chỉ khi `SEED_DEMO_DATA=true`** (mặc định `false`):
 
 | Email | Mật khẩu | Vai trò |
 |-------|----------|---------|
 | `hr@example.com` | `Hr@123456` | `recruiter` / org `hr` |
 | `admin@example.com` | `Admin@123456` | `admin`, `recruiter` / org `owner` |
 
-Tệp SQL này nằm trong `docker/init-db` nên **chạy trên mọi môi trường** dùng chung
-compose file. Comment đầu tệp ghi "Seed accounts for local/dev environments".
+Tệp này nằm ở `docker/seed/` và chỉ được `docker/run-migrations.sh` áp dụng khi bật cờ trên; không bao giờ bật ở môi trường thật. `docker/init-db/07-system-template-owner.sql` chỉ tạo user placeholder không role với mật khẩu ngẫu nhiên.
 
 ### Lưu trữ và xoá dữ liệu
 
@@ -630,12 +629,12 @@ Kiểm thử xâm nhập và rà soát bảo mật chuyên sâu vẫn cần th�
 |---|----------|------------|
 | 1 | Giới hạn tần suất chưa được kích hoạt | `RateLimitModule` không có trong `app.module.ts` imports |
 | 2 | JWT sinh khoá mới mỗi instance nếu không cấp khoá | `JwtService.generateKeyPair()` trong nhánh mặc định |
-| 3 | `JWT_SECRET` trong compose không có tác dụng | `JwtService` chỉ đọc `JWT_PRIVATE_KEY*` / `JWT_PUBLIC_KEY*` |
+| 3 | (Đã xử lý) `JWT_SECRET` đã bị xoá khỏi compose | `JwtService` chỉ đọc `JWT_PRIVATE_KEY*` / `JWT_PUBLIC_KEY*` |
 | 4 | Token có thể đi qua query string ở WebSocket | `extractToken` đọc `handshake.query.token` |
 | 5 | Token PDF đi qua query string `?printAuth=` | `ReportService.exportSessionPdf` |
 | 6 | CORS của MinIO mở cho mọi origin | `MINIO_API_CORS_ALLOW_ORIGIN: "*"` |
-| 7 | Mật khẩu user `temporal` hard-code | `01-schema.sql`: `CREATE USER temporal WITH PASSWORD 'temporal_secret'` (biến `TEMPORAL_DB_PASSWORD` trong `.env.example` không được SQL đọc) |
-| 8 | Tài khoản seed có mật khẩu cố định, chạy trên mọi môi trường dùng chung compose | `07-seed-accounts.sql` |
+| 7 | Mật khẩu user `temporal` hard-code | `01-schema.sql`: `CREATE USER temporal WITH PASSWORD 'temporal_secret'` (biến `TEMPORAL_DB_PASSWORD` đã bị xoá) |
+| 8 | (Đã xử lý) Tài khoản seed mật khẩu cố định nay chỉ chạy khi `SEED_DEMO_DATA=true` | `docker/seed/10-seed-accounts.sql` |
 | 9 | `GET /job-descriptions/:id` không lọc theo `user_id` | `JDController.getById` gọi `getJobDescription(id)` không truyền user |
 | 10 | Retention không đọc `consents.retention_days` | `RetentionService` dùng `MEDIA_RETENTION_DAYS` toàn cục |
 | 11 | Retention không xoá audio, PiP, PDF, CV | Chỉ `DELETE FROM interview_media` |

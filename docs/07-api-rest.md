@@ -220,7 +220,7 @@ phát lại token đã chết.
 
 **Cơ chế luân chuyển** — `RefreshTokenStore.consume` dùng lệnh Redis `GETDEL`, tức là
 **đọc và xoá nguyên tử**. Một refresh token dùng được đúng một lần; token bị phát lại
-hoặc dùng đồng thời sẽ không đổi được lần thứ hai.
+hoặc dùng đồng thời sẽ không đổi được lần thứ hai. Phát lại token đã xoay sau cửa sổ ân hạn 10 giây sẽ thu hồi toàn bộ phiên refresh của user đó.
 
 ### POST /auth/logout
 

@@ -139,10 +139,9 @@ lại dùng Groq. Chi tiết ở [tài liệu 13, mục 13.4](./13-pipeline-ai.m
 
 | Biến | Mặc định | Ghi chú |
 |------|----------|---------|
-| `JWT_SECRET` | `dev-change-me-in-production` | **Không được `JwtService` đọc** — cơ chế hiện tại là RS256 |
 | `JWT_ACCESS_EXPIRY_SECONDS` | `900` (trong mã) | TTL access token và `maxAge` cookie |
 | `JWT_REFRESH_EXPIRY_DAYS` | `7` | TTL Redis và `maxAge` cookie refresh |
-| `JWT_PRIVATE_KEY_PATH` / `JWT_PUBLIC_KEY_PATH` | rỗng | Đường dẫn tệp khoá PEM |
+| `JWT_PRIVATE_KEY_PATH` / `JWT_PUBLIC_KEY_PATH` | rỗng | Đường dẫn tệp khoá PEM (RS256; bắt buộc ở production, `JWT_SECRET` đã bị xoá) |
 | `JWT_PRIVATE_KEY` / `JWT_PUBLIC_KEY` | rỗng | Khoá PEM trực tiếp |
 | `COOKIE_SAMESITE` | `lax` | `lax` / `strict` / `none` |
 | `COOKIE_SECURE` | bị comment | Buộc cờ `Secure` ngoài production |
@@ -157,12 +156,14 @@ và nó **buộc `Secure`** nên cần HTTPS. Cũng ghi rõ không dùng đượ
 
 | Biến | Mặc định |
 |------|----------|
-| `POSTGRES_PASSWORD` | `interview_secret` |
-| `TEMPORAL_DB_PASSWORD` | `temporal_secret` — **lưu ý:** `01-schema.sql` hard-code mật khẩu này, biến môi trường không được SQL đọc |
-| `MINIO_ROOT_USER` | `minioadmin` |
-| `MINIO_ROOT_PASSWORD` | `minioadmin123` |
+| `POSTGRES_PASSWORD` | Bắt buộc, không có mặc định |
+| `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | Bắt buộc, không có mặc định |
+| `REDIS_PASSWORD` | Bắt buộc (Redis `--requirepass`) |
+| `INTERNAL_API_TOKEN` | Bắt buộc; secret dùng chung api-gateway ↔ ai-service (`/internal/settings`, header `x-internal-token`) |
+| `INFRA_BIND_ADDR` | `127.0.0.1` — địa chỉ bind của mọi cổng publish |
+| `SEED_DEMO_DATA` | `false` — `true` mới áp dụng `docker/seed/*.sql` (tài khoản demo mật khẩu công khai) |
 | `DATABASE_URL` | Dựng trong compose từ `POSTGRES_PASSWORD` |
-| `REDIS_URL` | `redis://redis:6379` (compose), `redis://localhost:6379` (mặc định mã) |
+| `REDIS_URL` | `redis://:${REDIS_PASSWORD}@redis:6379` (compose); chạy ngoài Docker cần `redis://:<REDIS_PASSWORD>@localhost:6379` |
 | `KAFKA_BROKERS` | `kafka:9092` |
 | `TEMPORAL_HOST` | `temporal:7233` |
 | `TEMPORAL_NAMESPACE` | `default` |
@@ -572,9 +573,9 @@ mã nguồn và chú thích của chính repository.
 | # | Hạng mục | Việc cần làm | Vì sao |
 |---|----------|--------------|--------|
 | 1 | Khoá JWT | Cấp `JWT_PRIVATE_KEY` và `JWT_PUBLIC_KEY` (hoặc đường dẫn tệp) | Nếu không, mỗi instance sinh khoá riêng → token không dùng chéo được |
-| 2 | Mật khẩu hạ tầng | Đổi `POSTGRES_PASSWORD`, `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD` | Mặc định là giá trị dev công khai |
-| 3 | Mật khẩu Temporal DB | Sửa trực tiếp `01-schema.sql` hoặc đổi mật khẩu user sau khi khởi tạo | Biến `TEMPORAL_DB_PASSWORD` không được SQL đọc |
-| 4 | Tài khoản seed | Xoá hoặc đổi mật khẩu `hr@example.com` và `admin@example.com` | `07-seed-accounts.sql` chạy trên mọi môi trường dùng chung compose |
+| 2 | Mật khẩu hạ tầng | Đặt `POSTGRES_PASSWORD`, `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `REDIS_PASSWORD`, `INTERNAL_API_TOKEN` bằng giá trị mạnh | Compose dùng `${VAR:?}`, thiếu thì không khởi động |
+| 3 | Mật khẩu user `temporal` | Đổi sau khi khởi tạo nếu dùng user này | `01-schema.sql` hard-code; `TEMPORAL_DB_PASSWORD` đã bị xoá |
+| 4 | Tài khoản seed | Giữ `SEED_DEMO_DATA=false` | `docker/seed/10-seed-accounts.sql` chỉ chạy khi `SEED_DEMO_DATA=true` |
 | 5 | Cookie | Đặt `NODE_ENV=production` (tự bật `Secure`), cân nhắc `COOKIE_SAMESITE` và `COOKIE_DOMAIN` | Cookie phải đi qua HTTPS |
 | 6 | CORS | Đặt `CORS_ORIGINS` theo domain thật | Mặc định là localhost và tên service Docker |
 | 7 | CORS MinIO | Thu hẹp `MINIO_API_CORS_ALLOW_ORIGIN` | Mặc định là `*` |
