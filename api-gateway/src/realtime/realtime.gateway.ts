@@ -91,6 +91,7 @@ export class RealtimeGateway
   }
 
   handleDisconnect(client: Socket): void {
+    this.connections.disconnect(client);
     const sessionId = client.data?.sessionId as string | undefined;
     if (
       !sessionId ||
@@ -258,6 +259,7 @@ export class RealtimeGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { sessionId: string; recoverTurnId?: string },
   ): Promise<{ acknowledged: boolean }> {
+    this.connections.assertTokenActive(client);
     const session = await this.rooms.join(client, data?.sessionId);
     this.audioIngress.resumeSession(data.sessionId);
     this.tts.initializeSession(data.sessionId, session.started_at);
