@@ -14,18 +14,17 @@ from __future__ import annotations
 
 import logging
 import os
-import threading
 import time
-from dataclasses import dataclass
 from typing import Any, Callable, TypeVar
 
 import httpx
 
-from . import budget as _budget
-from .budget import current_llm_budget, remaining_llm_budget
+from .attempts import begin_attempt, sleep_within_budget
+from .chain_state import ChainState, chain_exhausted_error
+from .classification import TRANSPORT_ERRORS, classify_error, retry_after_seconds
 from .errors import FailureClassification, GroqLLMClientError
 from .health import ModelHealthRegistry, model_health_registry
-from .lanes import acquire_lane_slot, provider_endpoint_key
+from .lanes import provider_endpoint_key
 from .parsing import extract_message, parse_json_content, parse_tool_message
 
 logger = logging.getLogger(__name__)
@@ -34,23 +33,11 @@ T = TypeVar("T")
 # Attempt callable: (model, per-request timeout) -> result.
 _Attempt = Callable[[str, "float | None"], T]
 
-_TRANSPORT_ERRORS = (httpx.TimeoutException, httpx.ConnectError, httpx.NetworkError)
 # Honour a short Retry-After inline (tool calls only; JSON calls rely on cooldowns).
 _INLINE_RETRY_AFTER_MAX_SECONDS = 2.0
 _CONNECT_TIMEOUT_SECONDS = 10.0
 _LOG_BODY_CHARS = 200
 _OPENAI_KEY_PREFIX = "sk-"
-
-
-@dataclass
-class _ChainState:
-    last_status: int | None = None
-    last_classification: FailureClassification | None = None
-    last_error: Exception | None = None
-    retryable: bool = False
-
-    def classification_label(self) -> str:
-        return self.last_classification.value if self.last_classification else "unknown"
 
 
 class GroqLLMClient:
@@ -64,14 +51,6 @@ class GroqLLMClient:
         "openai/gpt-oss-20b",
         "qwen/qwen3.6-27b",
     ]
-
-    # 413: Groq TPM "Payload Too Large" / rate_limit_exceeded
-    _FALLBACK_STATUS_CODES = frozenset({404, 413, 429})
-    _FALLBACK_ERROR_CODES = frozenset({
-        "json_validate_failed",
-        "model_not_found",
-        "rate_limit_exceeded",
-    })
 
     def __init__(
         self,
@@ -303,14 +282,14 @@ class GroqLLMClient:
             )
 
         ordered = active + [m for m, _ in cooling]
-        state = _ChainState()
+        state = ChainState()
         total = len(ordered)
         for idx, use_model in enumerate(ordered):
             is_cooling, remaining = self._health_registry.is_in_cooldown(use_model)
             if is_cooling and idx < total - 1:
                 logger.info("Skipping %s model=%s in cooldown (%.1fs remaining)", operation, use_model, remaining)
                 continue
-            slot, attempt_timeout = self._begin_attempt(self._endpoint, use_model)
+            slot, attempt_timeout = begin_attempt(self._endpoint, use_model, self._timeout)
             started = time.monotonic()
             try:
                 result = attempt(use_model, attempt_timeout)
@@ -323,7 +302,7 @@ class GroqLLMClient:
             except httpx.HTTPStatusError as exc:
                 if self._record_status_error(exc, use_model, state, inline_retry_after):
                     break
-            except _TRANSPORT_ERRORS as exc:
+            except TRANSPORT_ERRORS as exc:
                 state.last_error = exc
                 state.last_classification = FailureClassification.TRANSIENT_INFRA_ERROR
                 state.retryable = True
@@ -344,28 +323,36 @@ class GroqLLMClient:
                 f"Groq {operation} chain exhausted (last_status={state.last_status}, "
                 f"classification={state.classification_label()})",
             )
-        raise self._chain_error(operation, ordered, primary_override, state)
+        raise chain_exhausted_error(
+            operation,
+            ordered,
+            primary_override,
+            state,
+            default_model=self._model,
+            client_timeout=self._timeout,
+            provider_fallback_enabled=bool(self._openai_api_key),
+        )
 
     def _record_status_error(
         self,
         exc: httpx.HTTPStatusError,
         model: str,
-        state: _ChainState,
+        state: ChainState,
         inline_retry_after: bool,
     ) -> bool:
         """Update chain state for an HTTP error; True = stop the chain (auth)."""
         status = exc.response.status_code
-        classification = self._classify_error(exc, status, exc.response)
+        classification = classify_error(exc, status, exc.response)
         state.last_status = status
         state.last_error = exc
         state.last_classification = classification
         body = exc.response.text[:_LOG_BODY_CHARS]
 
         if classification == FailureClassification.RATE_LIMIT_EXHAUSTED:
-            wait = self._retry_after_seconds(exc.response)
+            wait = retry_after_seconds(exc.response)
             cooldown = self._health_registry.record_429(model, wait)
             if inline_retry_after and wait is not None and 0 < wait <= _INLINE_RETRY_AFTER_MAX_SECONDS:
-                self._sleep_within_budget(wait)
+                sleep_within_budget(wait)
             logger.warning("Rate limit (HTTP %s) on model=%s, cooldown=%.1fs: %s", status, model, cooldown, body)
         elif classification == FailureClassification.MODEL_UNAVAILABLE:
             self._health_registry.mark_unavailable(model, reason=f"HTTP {status} model_not_found")
@@ -389,38 +376,6 @@ class GroqLLMClient:
         state.retryable = True
         return False
 
-    def _chain_error(
-        self,
-        operation: str,
-        ordered: list[str],
-        primary_override: str | None,
-        state: _ChainState,
-    ) -> GroqLLMClientError:
-        last_model = ordered[-1] if ordered else (primary_override or self._model)
-        scope = "" if operation == "json" else f" for {operation}"
-        no_fallback = "" if self._openai_api_key else "; OpenAI fallback not configured"
-        if isinstance(state.last_error, httpx.TimeoutException):
-            message = f"Groq API timeout after {self._timeout}s on model={last_model}: {state.last_error}"
-        elif isinstance(state.last_error, httpx.ConnectError):
-            message = f"Groq API connection failed for model={last_model}: {state.last_error}"
-        elif state.last_status is not None:
-            message = (
-                f"Groq API error: {state.last_status} - All models unavailable{scope} "
-                f"(classification={state.classification_label()}). Tried: {ordered}{no_fallback}"
-            )
-        else:
-            message = (
-                f"All models unavailable{scope} (last status={state.last_status}, "
-                f"classification={state.classification_label()}). Tried: {ordered}: "
-                f"{state.last_error}{no_fallback}"
-            )
-        return GroqLLMClientError(
-            message,
-            model=last_model,
-            status_code=state.last_status,
-            classification=state.last_classification,
-        )
-
     def _invoke_provider_fallback(
         self,
         operation: str,
@@ -437,7 +392,7 @@ class GroqLLMClient:
             "last_status=%s, failure_classification=%s, fallback_reason=%s",
             operation, model, last_status, classification, fallback_reason,
         )
-        slot, attempt_timeout = self._begin_attempt(self._openai_endpoint, model)
+        slot, attempt_timeout = begin_attempt(self._openai_endpoint, model, self._timeout)
         started = time.monotonic()
         try:
             result = call(attempt_timeout)
@@ -448,7 +403,7 @@ class GroqLLMClient:
                 f"OpenAI fallback error: {status} - {exc.response.text}",
                 model=model,
                 status_code=status,
-                classification=self._classify_error(exc, status, exc.response),
+                classification=classify_error(exc, status, exc.response),
             ) from exc
         except httpx.TimeoutException as exc:
             raise GroqLLMClientError(
@@ -456,7 +411,7 @@ class GroqLLMClient:
                 model=model,
                 classification=FailureClassification.TRANSIENT_INFRA_ERROR,
             ) from exc
-        except _TRANSPORT_ERRORS as exc:
+        except TRANSPORT_ERRORS as exc:
             raise GroqLLMClientError(
                 f"OpenAI fallback connection failed for model={model}: {exc}",
                 model=model,
@@ -470,54 +425,7 @@ class GroqLLMClient:
         )
         return result
 
-    # ── Error classification ────────────────────────────────────────────────
-
-    @classmethod
-    def _error_code(cls, response: httpx.Response | None) -> str:
-        if response is None:
-            return ""
-        try:
-            data = response.json()
-            err = data.get("error", {}) if isinstance(data, dict) else {}
-            if isinstance(err, dict):
-                return str(err.get("code", "") or err.get("type", "") or "")
-            return ""
-        except Exception:  # noqa: BLE001
-            return ""
-
-    @classmethod
-    def _classify_error(
-        cls,
-        exc: Exception | None = None,
-        status: int | None = None,
-        response: httpx.Response | None = None,
-    ) -> FailureClassification:
-        error_code = cls._error_code(response)
-        if status in (413, 429) or error_code == "rate_limit_exceeded":
-            return FailureClassification.RATE_LIMIT_EXHAUSTED
-        if status == 404 or error_code == "model_not_found":
-            return FailureClassification.MODEL_UNAVAILABLE
-        if status in (401, 403) or error_code in ("invalid_api_key", "unauthorized", "permission_denied"):
-            return FailureClassification.AUTH_ERROR
-        if (status is not None and status >= 500) or isinstance(exc, _TRANSPORT_ERRORS):
-            return FailureClassification.TRANSIENT_INFRA_ERROR
-        if isinstance(exc, GroqLLMClientError) and exc.classification is not None:
-            return exc.classification
-        if status == 400 and error_code == "json_validate_failed":
-            return FailureClassification.INVALID_RESPONSE
-        if status is not None and 400 <= status < 500:
-            return FailureClassification.CLIENT_ERROR
-        return FailureClassification.TRANSIENT_INFRA_ERROR
-
-    @staticmethod
-    def _retry_after_seconds(response: httpx.Response) -> float | None:
-        raw = response.headers.get("retry-after", "")
-        try:
-            return float(raw) if raw else None
-        except (ValueError, TypeError):
-            return None
-
-    # ── Budget / lane / transport ───────────────────────────────────────────
+    # ── Model chain / transport ───────────────────────────────────────────
 
     def _build_model_chain(self, primary_override: str | None = None) -> list[str]:
         """Primary + fallbacks without duplicates, minus permanently unavailable models."""
@@ -526,53 +434,6 @@ class GroqLLMClient:
             if model not in chain:
                 chain.append(model)
         return self._health_registry.filter_active_chain(chain)
-
-    def _attempt_timeout(self, model: str) -> float | None:
-        """Per-request timeout for the next attempt under the active budget.
-
-        None when no budget is active or the client timeout is already tighter.
-        Raises BUDGET_EXHAUSTED when the caller is gone or too little time is
-        left, so the chain stops instead of overrunning the caller's deadline.
-        """
-        budget = current_llm_budget()
-        if budget is None:
-            return None
-        if budget.cancelled():
-            raise GroqLLMClientError(
-                f"LLM call abandoned before model={model}: caller is no longer active",
-                model=model,
-                classification=FailureClassification.BUDGET_EXHAUSTED,
-            )
-        remaining = budget.remaining()
-        if remaining is None:
-            return None
-        if remaining < _budget.MIN_ATTEMPT_SECONDS:
-            raise GroqLLMClientError(
-                f"LLM budget exhausted before model={model} "
-                f"(remaining={max(remaining, 0.0):.2f}s)",
-                model=model,
-                classification=FailureClassification.BUDGET_EXHAUSTED,
-            )
-        return None if remaining >= self._timeout else remaining
-
-    def _begin_attempt(self, endpoint: str, model: str) -> tuple[threading.BoundedSemaphore, float | None]:
-        """Budget pre-check, lane slot, then the timeout left *after* queueing."""
-        self._attempt_timeout(model)
-        slot = acquire_lane_slot(endpoint, model, current_llm_budget())
-        try:
-            return slot, self._attempt_timeout(model)
-        except BaseException:
-            slot.release()
-            raise
-
-    @staticmethod
-    def _sleep_within_budget(seconds: float) -> None:
-        """Retry backoff that never sleeps past the caller's deadline."""
-        remaining = remaining_llm_budget()
-        if remaining is not None:
-            seconds = min(seconds, remaining - _budget.MIN_ATTEMPT_SECONDS)
-        if seconds > 0:
-            time.sleep(seconds)
 
     @staticmethod
     def _payload(system_prompt: str, user_prompt: str, temperature: float, max_tokens: int) -> dict[str, Any]:

@@ -6,6 +6,9 @@ Split by responsibility:
   budget   — caller deadline / liveness / lane (context-local)
   lanes    — bounded semaphores per (provider endpoint, lane)
   parsing  — defensive chat-completion response parsing
+  classification — HTTP/transport failure -> FailureClassification
+  attempts — per-attempt budget checks + lane slot
+  chain_state — chain bookkeeping / exhausted error
   client   — GroqLLMClient (chain orchestration + transport)
   prompt_safety — delimiting untrusted text inside prompts
 """

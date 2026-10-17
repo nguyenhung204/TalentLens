@@ -32,8 +32,8 @@ from typing import Any
 from minio import Minio
 
 from .events import (
-    AUDIO_ASSEMBLED_TOPIC,
-    AUDIO_ASSEMBLY_FAILED_TOPIC,
+    AUDIO_ASSEMBLED_TOPIC,  # noqa: F401 — re-exported (audio.assembler API)
+    AUDIO_ASSEMBLY_FAILED_TOPIC,  # noqa: F401 — re-exported
     publish_assembled_event,
     publish_failure_event,
 )
