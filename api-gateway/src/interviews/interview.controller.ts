@@ -6,10 +6,12 @@ import {
   Param,
   HttpCode,
   HttpStatus,
+  UseFilters,
   UsePipes,
   ValidationPipe,
 } from '@nestjs/common';
 import { InterviewService } from './interview.service';
+import { CapacityFullFilter } from './capacity-full.filter';
 import { InterviewProctoringService } from './interview-proctoring.service';
 import { CreateSessionDto } from './dto/create-session.dto';
 import { SubmitAnswerDto } from './dto/submit-answer.dto';
@@ -79,6 +81,7 @@ export class InterviewController {
 
   @Post('sessions/:sessionId/start')
   @HttpCode(HttpStatus.OK)
+  @UseFilters(CapacityFullFilter)
   async startInterview(
     @CurrentUser() user: JwtPayload,
     @Param('sessionId') sessionId: string,

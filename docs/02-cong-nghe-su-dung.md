@@ -206,7 +206,7 @@ vào volume bind-mount ở lần dùng đầu tiên.
 | `kafka` | `apache/kafka:3.7.0` | 9092 (`PLAINTEXT`), 9093 (controller) | 39092 (`PLAINTEXT_HOST`) |
 | `minio` | `firstfinger/minio:latest-amd64` | 9000 | 9000 (API), 9001 (console), 9002 (admin console) |
 | `temporal` | `temporalio/auto-setup:1.24.2` | 7233 | 18080 |
-| `temporal-ui` | `temporalio/ui:latest` | 8080 | 8080 |
+| `temporal-ui` | `temporalio/ui:2.55.0` (profile `ops`: `docker compose --profile ops up -d temporal-ui`) | 8080 | 8080 |
 | `ai-service` | build từ `ai-service/Dockerfile` | 50051 | 50051 |
 | `workflow-service` | build từ `workflow-service/Dockerfile` | 50052 | 50052 |
 | `api-gateway` | build từ `api-gateway/Dockerfile` | 3001 | 3001 |
