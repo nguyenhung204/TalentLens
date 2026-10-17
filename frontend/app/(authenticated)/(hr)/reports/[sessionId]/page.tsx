@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useReportsQuery } from '@/hooks/queries/use-reports';
-import { CandidateReviewContent } from '@/app/(authenticated)/jobs/[id]/candidates/[candidateId]/review/page';
+import { CandidateReviewContent } from '@/components/report/candidate-review-content';
 
 /** Canonical HR report URL; the report itself remains one shared UI. */
 export default function ReportDetailPage() {

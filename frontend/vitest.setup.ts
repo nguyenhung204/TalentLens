@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom/vitest';
-import { vi } from 'vitest';
+import { cleanup } from '@testing-library/react';
+import { afterEach, vi } from 'vitest';
 import React from 'react';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -54,4 +55,11 @@ vi.mock('@phosphor-icons/react', () => {
     mocked[name] = createIcon(name);
   }
   return mocked;
+});
+
+// Testing Library only auto-unmounts when test globals are enabled, and this
+// config keeps them off. Without this, every rendered tree (with its sockets,
+// intervals and rAF loops) stayed mounted until the worker was torn down.
+afterEach(() => {
+  cleanup();
 });

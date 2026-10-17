@@ -23,6 +23,11 @@ import type {
 } from '@/types/ws-events';
 import type { SessionQuestion } from '@/types/session';
 import {
+  assertCandidateEventAcknowledged,
+  persistQuestion,
+  readPersistedQuestion,
+} from '@/lib/interview/session-question-storage';
+import {
   NO_SPEECH_SILENCE_MS,
   END_TURN_SILENCE_MS,
   POST_FINAL_GRACE_MS,
@@ -64,56 +69,6 @@ export {
 
 /** @deprecated Prefer NO_SPEECH_SILENCE_MS — kept for older imports. */
 export const SILENCE_TIMEOUT_MS = NO_SPEECH_SILENCE_MS;
-
-function assertCandidateEventAcknowledged(
-  ack: unknown,
-  eventType: 'joined' | 'ready',
-): void {
-  if (
-    typeof ack === 'object' &&
-    ack !== null &&
-    'acknowledged' in ack &&
-    (ack as { acknowledged?: unknown }).acknowledged === true
-  ) {
-    return;
-  }
-
-  const reason =
-    typeof ack === 'object' && ack !== null && 'error' in ack
-      ? (ack as { error?: unknown }).error
-      : undefined;
-  throw new Error(
-    `Interview workflow did not acknowledge ${eventType}${typeof reason === 'string' ? `: ${reason}` : ''}`,
-  );
-}
-
-function persistedQuestionKey(sessionId: string): string {
-  return `interview:current-question:${sessionId}`;
-}
-
-function persistQuestion(sessionId: string, question: SessionQuestion): boolean {
-  try {
-    window.sessionStorage.setItem(
-      persistedQuestionKey(sessionId),
-      JSON.stringify(question),
-    );
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function readPersistedQuestion(sessionId: string): SessionQuestion | null {
-  try {
-    const raw = window.sessionStorage.getItem(persistedQuestionKey(sessionId));
-    if (!raw) return null;
-    const question = JSON.parse(raw) as SessionQuestion;
-    if (!question.questionId || !question.turnId || !question.questionText) return null;
-    return question;
-  } catch {
-    return null;
-  }
-}
 
 interface UseInterviewSessionOptions {
   sessionId: string;
@@ -531,20 +486,24 @@ export function useInterviewSession({
   );
   useFlowControl({ socket: flowSocket, onDataLossNotification });
 
+  // Sole owner of mic start for the active room. startRecording is idempotent,
+  // so re-running this effect (StrictMode remount, dep identity change) never
+  // opens a second capture.
   const autoStartedRef = useRef(false);
   useEffect(() => {
-    if (autoStartMic && !autoStartedRef.current) {
-      autoStartedRef.current = true;
-      void startRecording().then(() => {
-        const state = useInterviewSessionStore.getState();
-        if (state.isTTSPlaying || state.isProcessing) {
-          pauseSending();
-        }
-      });
-    }
-    if (!autoStartMic) {
+    if (!autoStartMic || autoStartedRef.current) return;
+    autoStartedRef.current = true;
+    void startRecording().then(() => {
+      const state = useInterviewSessionStore.getState();
+      if (state.isTTSPlaying || state.isProcessing) {
+        pauseSending();
+      }
+    });
+    return () => {
+      // StrictMode's simulated unmount runs the recorder's stopRecording
+      // cleanup; without this reset the remount would never restart the mic.
       autoStartedRef.current = false;
-    }
+    };
   }, [autoStartMic, startRecording, pauseSending]);
 
   useEffect(() => {
@@ -583,12 +542,12 @@ export function useInterviewSession({
         topic: data.topic,
       };
       addQuestion(next);
-      // Delivery is complete only after the client has stored the stable
-      // questionId durably enough to survive a page reload in this tab.
+      // The question is in the store, so the UI owns it: ACK unconditionally.
+      // Persisting for same-tab reload is best-effort — a full or blocked
+      // sessionStorage must not leave the gateway replaying this turn forever.
       // Repeated WebSocket replays send the same ACK safely.
-      if (persistQuestion(sessionId, next)) {
-        socketEmit('session:question_ack', { turnId: next.turnId });
-      }
+      persistQuestion(sessionId, next);
+      socketEmit('session:question_ack', { turnId: next.turnId });
 
       // A closing turn is a goodbye, not a question. Never open a listening
       // window or advance the counter for it — mirror the concluding handshake
@@ -1032,14 +991,15 @@ export function useInterviewSession({
     if (proctorPausedRef.current) return false;
     const state = useInterviewSessionStore.getState();
     if (state.isTTSPlaying || state.isProcessing) return false;
+    const { answerBufferRef, latestPartialRef, endpointingPathRef } = answerRefs;
     const text = buildCommitText(
-      answerRefs.answerBufferRef.current,
-      answerRefs.latestPartialRef.current || state.partialTranscript,
+      answerBufferRef.current,
+      latestPartialRef.current || state.partialTranscript,
     );
     if (!isSubstantiveAnswer(text)) return false;
     clearListenTimers();
     clearPendingCommit();
-    answerRefs.endpointingPathRef.current = 'manual';
+    endpointingPathRef.current = 'manual';
     return submitAnswerFromTranscript(text);
   }, [answerRefs, clearListenTimers, clearPendingCommit, submitAnswerFromTranscript]);
 

@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
 import {
   ArrowLeft,
   DownloadSimple,
@@ -511,14 +510,6 @@ export function CandidateReviewContent({
       </div>
     </div>
   );
-}
-
-export default function CandidateReviewPage() {
-  const { id: campaignId, candidateId } = useParams<{
-    id: string;
-    candidateId: string;
-  }>();
-  return <CandidateReviewContent campaignId={campaignId} candidateId={candidateId} />;
 }
 
 function normalizeChapters(raw: unknown): Chapter[] {

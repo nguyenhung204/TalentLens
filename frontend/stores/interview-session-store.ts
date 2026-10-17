@@ -3,7 +3,8 @@ import type { SessionQuestion, SessionEvaluation, TranscriptEntry } from '@/type
 
 export interface InterviewSessionStore {
   // Connection
-  connectionStatus: 'idle' | 'connecting' | 'connected' | 'buffering' | 'checking_microphone' | 'disconnected' | 'reconnecting';
+  /** `session_expired`: the auth refresh failed, so the socket cannot recover. */
+  connectionStatus: 'idle' | 'connecting' | 'connected' | 'buffering' | 'checking_microphone' | 'disconnected' | 'reconnecting' | 'session_expired';
 
   // Session
   sessionId: string | null;

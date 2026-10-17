@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useInterviewSession } from '@/hooks/use-interview-session';
 import { useInterviewMedia } from '@/hooks/use-interview-media';
@@ -23,6 +23,15 @@ import { ConnectionStatus } from './connection-status';
 import { AudioInputSelect } from './audio-input-select';
 import { showToast } from './toast-stack';
 import { confirmModal } from './confirm-dialog';
+import {
+  CameraPip,
+  RoomFullscreenGate,
+  RoomStartGate,
+  RoomSystemFailed,
+} from './interview-room-overlays';
+
+/** Back-off before re-trying a failed media finalize (stop → manifest). */
+const MEDIA_FINALIZE_RETRY_MS = 3000;
 
 interface InterviewRoomShellProps {
   sessionId: string;
@@ -63,6 +72,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const gateStartedRef = useRef(false);
   const joinedSentRef = useRef(false);
   const mediaFinalizingRef = useRef(false);
+  const mediaFinalizeRetryTimerRef = useRef<number | null>(null);
 
   const recordingOriginRef = useRef<number | null>(null);
   const pausedAccumRef = useRef(0);
@@ -95,7 +105,6 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     audioInputs,
     selectedDeviceId,
     setAudioInputDevice,
-    startRecording: startMic,
     stopRecording: stopMic,
     stopPlayback,
     pauseIncomingAudio,
@@ -303,11 +312,13 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
         return false;
       }
     }
-    await startMic();
+    // The mic is started by useInterviewSession's autoStartMic effect once the
+    // gate is active — the single owner of mic start (a second start here
+    // used to open two MediaRecorders and interleave WebM segments).
     setNeedsFullscreen(false);
     setRoomGate('active');
     return true;
-  }, [sendJoined, startMic, t]);
+  }, [sendJoined, t]);
 
   const handleResume = useCallback(async () => {
     if (resumeBusy) return;
@@ -377,7 +388,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
         setRoomGate('awaiting_fullscreen');
         return;
       }
-      await startMic();
+      // Mic restarts via autoStartMic when the gate flips to active.
       setNeedsFullscreen(false);
       setRoomGate('active');
       setInterruptReasons([]);
@@ -395,7 +406,6 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     pushRecordingClock,
     armFullscreenGrace,
     enterFullscreen,
-    startMic,
     router,
     t,
   ]);
@@ -594,10 +604,11 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
         // Keep the room open and retry the original media blobs. Navigating
         // away here used to turn a short network outage into a lost recording.
         showToast(t('toast.mediaSyncRetry'), 'warning', 5000);
-        window.setTimeout(() => {
+        mediaFinalizeRetryTimerRef.current = window.setTimeout(() => {
+          mediaFinalizeRetryTimerRef.current = null;
           mediaFinalizingRef.current = false;
           setMediaFinalizeRetry((value) => value + 1);
-        }, 3000);
+        }, MEDIA_FINALIZE_RETRY_MS);
       }
     })();
   }, [
@@ -611,6 +622,16 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     t,
     mediaFinalizeRetry,
   ]);
+
+  // Unmount-only: a pending finalize retry must not set state on a dead room.
+  useEffect(() => {
+    return () => {
+      if (mediaFinalizeRetryTimerRef.current != null) {
+        window.clearTimeout(mediaFinalizeRetryTimerRef.current);
+        mediaFinalizeRetryTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (phase === 'failed') {
@@ -730,24 +751,8 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
         <CameraPip stream={cameraStream} />
       )}
 
-      {/* Start gate */}
       {roomGate === 'idle' && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-background/90">
-          <div className="max-w-md rounded-lg border border-border bg-surface p-8 text-center">
-            <h2 className="text-lg font-semibold">{t('room.readyTitle')}</h2>
-            <p className="mt-2 text-sm text-muted">
-              {t('interview.startGateDetail')}
-            </p>
-            <button
-              type="button"
-              disabled={!sessionLoaded}
-              onClick={() => void startRoom()}
-              className="mt-6 rounded-md bg-accent px-6 py-2.5 text-sm font-medium text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {!sessionLoaded ? t('common.loading') : t('room.startInterview')}
-            </button>
-          </div>
-        </div>
+        <RoomStartGate loaded={sessionLoaded} onStart={() => void startRoom()} />
       )}
 
       {/* Fullscreen gate: shown when share/media succeeded but fullscreen did
@@ -755,23 +760,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
           fullscreen was lost while active. */}
       {(roomGate === 'awaiting_fullscreen' ||
         (roomGate === 'active' && needsFullscreen)) && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/95 backdrop-blur-sm">
-          <div className="mx-4 max-w-md rounded-lg border border-border bg-surface p-8 text-center shadow-lg">
-            <h2 className="text-lg font-semibold text-foreground">
-              {t('interview.fullscreenRequiredTitle')}
-            </h2>
-            <p className="mt-2 text-sm text-muted">
-              {t('interview.fullscreenRequiredDetail')}
-            </p>
-            <button
-              type="button"
-              onClick={() => void handleEnterFullscreen()}
-              className="mt-6 w-full rounded-md bg-accent px-4 py-2.5 text-sm font-medium text-white hover:bg-accent-hover"
-            >
-              {t('interview.fullscreenButton')}
-            </button>
-          </div>
-        </div>
+        <RoomFullscreenGate onEnterFullscreen={() => void handleEnterFullscreen()} />
       )}
 
       {(roomGate === 'paused' || roomGate === 'forfeited') && (
@@ -786,60 +775,8 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
       )}
 
       {roomGate === 'system_failed' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/95 backdrop-blur-sm">
-          <div className="mx-4 max-w-md rounded-lg border border-border bg-surface p-8 text-center shadow-lg">
-            <h2 className="text-lg font-semibold text-foreground">
-              {t('interview.systemFailedTitle')}
-            </h2>
-            <p className="mt-2 text-sm text-muted">
-              {t('interview.systemFailedDetail')}
-            </p>
-            <p className="mt-3 text-xs text-muted">
-              {t('interview.systemFailedHint')}
-            </p>
-            <button
-              type="button"
-              onClick={() => router.push('/')}
-              className="mt-6 w-full rounded-md border border-border bg-surface px-4 py-2.5 text-sm font-medium text-foreground hover:bg-foreground/5"
-            >
-              {t('interview.exitButton')}
-            </button>
-          </div>
-        </div>
+        <RoomSystemFailed onExit={() => router.push('/')} />
       )}
     </div>
   );
 }
-
-const CAMERA_PIP_STYLE = { transform: 'scaleX(-1)' } as const;
-
-/**
- * Memoised camera picture-in-picture: re-renders only when the stream object
- * changes, never on room state churn.
- */
-const CameraPip = memo(function CameraPip({ stream }: { stream: MediaStream }) {
-  // Callback ref: the <video> element only mounts once roomGate becomes
-  // 'active', which happens after cameraStream is set — so a plain useEffect
-  // keyed on cameraStream would run before the element exists and never
-  // attach the stream.
-  const attachCameraVideo = useCallback(
-    (el: HTMLVideoElement | null) => {
-      if (el && el.srcObject !== stream) {
-        el.srcObject = stream;
-      }
-    },
-    [stream],
-  );
-  return (
-    <div className="pointer-events-none fixed bottom-6 right-6 z-40 overflow-hidden rounded-lg border-2 border-accent/30 shadow-lg">
-      <video
-        ref={attachCameraVideo}
-        autoPlay
-        muted
-        playsInline
-        className="h-56 w-80 object-cover mirror"
-        style={CAMERA_PIP_STYLE}
-      />
-    </div>
-  );
-});

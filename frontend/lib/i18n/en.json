@@ -784,6 +784,7 @@
   "connection.buffering": "Buffering",
   "connection.checkingMicrophone": "Checking microphone…",
   "connection.disconnected": "Disconnected",
+  "connection.sessionExpired": "Session expired — please sign in again",
   "connection.reconnecting": "Reconnecting…",
   "connection.connecting": "Connecting…",
   "connection.idle": "Idle",
