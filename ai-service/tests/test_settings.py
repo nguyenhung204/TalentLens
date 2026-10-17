@@ -27,6 +27,13 @@ from infrastructure.service_registry import ServiceRegistry
 from infrastructure.settings import ConfigLoader, _DEFAULTS
 
 
+@pytest.fixture(autouse=True)
+def _internal_api_token(monkeypatch):
+    """Explicit test token so endpoint-failure log counts are not mixed with the
+    one-time missing-token warning (covered in TestSettingsInternalToken)."""
+    monkeypatch.setenv("INTERNAL_API_TOKEN", "test-internal-token")
+
+
 class _SettingsHttpHandler(http.server.BaseHTTPRequestHandler):
     payload: dict[str, str] = {
         "tts.provider": "vieneu",
@@ -306,3 +313,60 @@ class TestSettingsConcurrencyAndLifecycle:
         # Calling registry.shutdown() shuts down the loader thread cleanly
         registry.shutdown()
         assert loader._thread is None
+
+
+class _TokenCheckingHandler(_SettingsHttpHandler):
+    """Mimics the gateway guard: 401 unless x-internal-token matches."""
+
+    expected_token = "test-internal-token"
+    seen_tokens: list[str | None] = []
+
+    def do_GET(self) -> None:  # noqa: N802
+        token = self.headers.get("x-internal-token")
+        type(self).seen_tokens.append(token)
+        if token != self.expected_token:
+            self.send_response(401)
+            self.end_headers()
+            return
+        super().do_GET()
+
+
+class TestSettingsInternalToken:
+    """ConfigLoader authenticates to /internal/settings with INTERNAL_API_TOKEN."""
+
+    @pytest.fixture
+    def guarded_url(self):
+        _TokenCheckingHandler.seen_tokens = []
+        httpd = socketserver.TCPServer(("127.0.0.1", 0), _TokenCheckingHandler)
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        try:
+            yield f"http://127.0.0.1:{httpd.server_address[1]}/internal/settings"
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_sends_token_header_and_loads_settings(self, guarded_url, monkeypatch) -> None:
+        monkeypatch.setenv("INTERNAL_API_TOKEN", "test-internal-token")
+        loader = ConfigLoader(url=guarded_url, request_timeout=1.0)
+
+        assert loader.refresh_once(timeout=1.0) is True
+        assert _TokenCheckingHandler.seen_tokens == ["test-internal-token"]
+        assert loader.get("tts.vieneu.voice_vi") == "Ngọc Linh"
+
+    def test_missing_token_warns_once_and_keeps_snapshot(
+        self, guarded_url, monkeypatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        monkeypatch.delenv("INTERNAL_API_TOKEN", raising=False)
+        loader = ConfigLoader(url=guarded_url, request_timeout=1.0)
+        loader._cache["stt.model"] = "snapshot-model"
+
+        with caplog.at_level(logging.WARNING, logger="infrastructure.settings"):
+            assert loader.refresh_once(timeout=1.0) is False
+            assert loader.refresh_once(timeout=1.0) is False
+
+        # Still tried (no header) and got 401 both times; snapshot untouched.
+        assert _TokenCheckingHandler.seen_tokens == [None, None]
+        assert loader.get("stt.model") == "snapshot-model"
+        token_warnings = [r for r in caplog.records if "INTERNAL_API_TOKEN" in r.getMessage()]
+        assert len(token_warnings) == 1
