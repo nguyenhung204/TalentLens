@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,58 @@ def default_silero_onnx_path() -> Path:
     model_dir = os.environ.get("WHISPER_MODEL_DIR", "").strip()
     root = Path(model_dir) if model_dir else Path("./data/whisper-ggml")
     return root / "silero_vad.onnx"
+
+
+# One ORT session per model file for the whole process. ``InferenceSession.run``
+# is thread-safe and the graph is stateless — all LSTM state and the 64-sample
+# context are explicit inputs/outputs held per ``SileroVadOnnx`` instance — so
+# N concurrent streams no longer pay N copies of the session (10–20 MB each).
+_SESSIONS: dict[str, Any] = {}
+_SESSIONS_LOCK = threading.Lock()
+
+
+def _shared_session(model_path: Path) -> Any | None:
+    """Return the process-wide session for ``model_path`` (None if unusable).
+
+    Failures are not cached so a model file that appears later is picked up by
+    the next new stream (same as the old per-instance behaviour).
+    """
+    key = str(model_path)
+    with _SESSIONS_LOCK:
+        cached = _SESSIONS.get(key)
+        if cached is not None:
+            return cached
+        try:
+            import onnxruntime as ort  # type: ignore[import-untyped]
+        except ImportError:
+            logger.warning("onnxruntime not installed; Silero VAD disabled")
+            return None
+        if not model_path.is_file():
+            logger.warning(
+                "Silero ONNX missing at %s; vad_filter will no-op until present",
+                model_path,
+            )
+            return None
+        try:
+            opts = ort.SessionOptions()
+            opts.inter_op_num_threads = 1
+            opts.intra_op_num_threads = 1
+            session = ort.InferenceSession(
+                key,
+                sess_options=opts,
+                providers=["CPUExecutionProvider"],
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Failed to load Silero ONNX: %s", exc)
+            return None
+        _SESSIONS[key] = session
+        logger.info("Silero VAD ONNX loaded from %s (shared session)", model_path)
+        return session
+
+
+def reset_shared_sessions_for_tests() -> None:
+    with _SESSIONS_LOCK:
+        _SESSIONS.clear()
 
 
 class SileroVadOnnx:
@@ -77,32 +130,11 @@ class SileroVadOnnx:
     def _ensure_session(self) -> None:
         if self._session is not None or self._load_failed:
             return
-        try:
-            import onnxruntime as ort  # type: ignore[import-untyped]
-        except ImportError:
-            logger.warning("onnxruntime not installed; Silero VAD disabled")
+        session = _shared_session(self.model_path)
+        if session is None:
             self._load_failed = True
             return
-        if not self.model_path.is_file():
-            logger.warning(
-                "Silero ONNX missing at %s; vad_filter will no-op until present",
-                self.model_path,
-            )
-            self._load_failed = True
-            return
-        try:
-            opts = ort.SessionOptions()
-            opts.inter_op_num_threads = 1
-            opts.intra_op_num_threads = 1
-            self._session = ort.InferenceSession(
-                str(self.model_path),
-                sess_options=opts,
-                providers=["CPUExecutionProvider"],
-            )
-            logger.info("Silero VAD ONNX loaded from %s", self.model_path)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Failed to load Silero ONNX: %s", exc)
-            self._load_failed = True
+        self._session = session
 
     def _zero_state(self) -> Any:
         import numpy as np  # type: ignore[import-untyped]

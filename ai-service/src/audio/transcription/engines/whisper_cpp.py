@@ -28,6 +28,15 @@ _INFER_LOCK = threading.Lock()
 PRIORITY_FINAL = "final"
 PRIORITY_PARTIAL = "partial"
 
+# Decode params an older/stricter pywhispercpp may reject; dropped on fallback.
+# ``audio_ctx`` is the partial-only encoder context (STT_PARTIAL_AUDIO_CTX).
+_OPTIONAL_DECODE_KEYS = (
+    "entropy_thold",
+    "logprob_thold",
+    "temperature_inc",
+    "audio_ctx",
+)
+
 
 class InferenceBusy(RuntimeError):
     """Raised for a partial decode skipped because a final has priority."""
@@ -270,11 +279,16 @@ class WhisperCppBackend:
         try:
             lock_wait_ms = (time.perf_counter() - lock_wait_start) * 1000.0
             if lock_wait_ms > 100:
+                # finals_waiting > 0 here means every context is saturated; a
+                # value that keeps growing is the capacity alarm.
                 logger.info(
-                    "whisper.cpp infer lock wait: %.0fms (priority=%s slot=%d)",
+                    "whisper.cpp infer lock wait: %.0fms (priority=%s slot=%d "
+                    "finals_waiting=%d contexts=%d)",
                     lock_wait_ms,
                     priority,
                     slot,
+                    self._gate.finals_waiting,
+                    len(self._models),
                 )
             infer_started = time.perf_counter()
             if detect:
@@ -316,15 +330,7 @@ class WhisperCppBackend:
                 )
             except (TypeError, AttributeError):
                 # Older / stricter pywhispercpp: drop optional thold keys.
-                stripped = [
-                    k
-                    for k in (
-                        "entropy_thold",
-                        "logprob_thold",
-                        "temperature_inc",
-                    )
-                    if k in run_params
-                ]
+                stripped = [k for k in _OPTIONAL_DECODE_KEYS if k in run_params]
                 if stripped:
                     logger.warning(
                         "whisper.cpp dropped decode thresholds %s "
@@ -334,12 +340,7 @@ class WhisperCppBackend:
                 slim = {
                     k: v
                     for k, v in run_params.items()
-                    if k
-                    not in (
-                        "entropy_thold",
-                        "logprob_thold",
-                        "temperature_inc",
-                    )
+                    if k not in _OPTIONAL_DECODE_KEYS
                 }
                 try:
                     raw_segments = model.transcribe(
