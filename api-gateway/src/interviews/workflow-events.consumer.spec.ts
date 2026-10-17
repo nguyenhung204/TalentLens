@@ -24,6 +24,7 @@ describe('WorkflowEventsConsumer answer_processed receipt', () => {
       submissions as any,
       { upsertAnswer: jest.fn().mockResolvedValue({ id: 'qa-1' }) } as any,
       { execute: jest.fn((work) => work({})) } as any,
+      { deadLetter: jest.fn() } as any,
     );
 
     await (consumer as any).handleAnswerProcessed({
@@ -71,6 +72,7 @@ describe('WorkflowEventsConsumer answer_processed receipt', () => {
       submissions as any,
       qa as any,
       { execute: jest.fn((work) => work({})) } as any,
+      { deadLetter: jest.fn() } as any,
     );
 
     await (consumer as any).handleAnswerProcessed({
@@ -81,5 +83,85 @@ describe('WorkflowEventsConsumer answer_processed receipt', () => {
     });
 
     expect(qa.upsertAnswer).not.toHaveBeenCalled();
+  });
+});
+
+describe('WorkflowEventsConsumer poison messages', () => {
+  function setup() {
+    const realtime = { sendSessionEvaluation: jest.fn() };
+    const deadLetters = { deadLetter: jest.fn().mockResolvedValue(undefined) };
+    const sessionCompletion = { markSystemFailed: jest.fn() };
+    const consumer = new WorkflowEventsConsumer(
+      realtime as any,
+      {} as any,
+      sessionCompletion as any,
+      {} as any,
+      {} as any,
+      { execute: jest.fn((work) => work({})) } as any,
+      deadLetters as any,
+    );
+    return { consumer, deadLetters, sessionCompletion };
+  }
+
+  function message(value: string, offset = '7') {
+    return { key: null, value: Buffer.from(value), offset, headers: {} };
+  }
+
+  it('dead-letters malformed JSON instead of throwing (partition advances)', async () => {
+    const { consumer, deadLetters } = setup();
+    const msg = message('{not-json');
+
+    await expect(
+      (consumer as any).handleMessage({
+        topic: 'workflow.evaluation_completed',
+        partition: 2,
+        message: msg,
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(deadLetters.deadLetter).toHaveBeenCalledWith(
+      expect.objectContaining({
+        topic: 'workflow.evaluation_completed',
+        partition: 2,
+        message: msg,
+      }),
+    );
+  });
+
+  it('rethrows transient infrastructure errors so Kafka retries the offset', async () => {
+    const { consumer, deadLetters, sessionCompletion } = setup();
+    sessionCompletion.markSystemFailed.mockRejectedValue(
+      Object.assign(new Error('connection refused'), { code: 'ECONNREFUSED' }),
+    );
+
+    await expect(
+      (consumer as any).handleMessage({
+        topic: 'workflow.step_failed',
+        partition: 0,
+        message: message(JSON.stringify({ sessionId: 'session-1' })),
+      }),
+    ).rejects.toThrow('connection refused');
+    expect(deadLetters.deadLetter).not.toHaveBeenCalled();
+  });
+
+  it('dead-letters permanent business errors', async () => {
+    const { consumer, deadLetters, sessionCompletion } = setup();
+    sessionCompletion.markSystemFailed.mockRejectedValue(
+      Object.assign(new Error('invalid input syntax for type uuid'), {
+        code: '22P02',
+      }),
+    );
+
+    await (consumer as any).handleMessage({
+      topic: 'workflow.step_failed',
+      partition: 0,
+      message: message(JSON.stringify({ sessionId: 'not-a-uuid' })),
+    });
+
+    expect(deadLetters.deadLetter).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reason: 'invalid input syntax for type uuid',
+      }),
+    );
   });
 });

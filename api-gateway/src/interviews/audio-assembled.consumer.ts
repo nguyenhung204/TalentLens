@@ -10,7 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import { Kafka, Consumer, EachMessagePayload } from 'kafkajs';
 import type { Producer } from 'kafkajs';
 import { AnswerSubmissionRepository, InterviewQARepository } from '../database';
-import { IdempotentConsumerService } from '../kafka';
+import { IdempotentConsumerService, isTransientConsumerError } from '../kafka';
 import { KAFKA_PRODUCER } from '../outbox';
 import { withTimeout } from '../common/async-utils';
 import {
@@ -25,29 +25,6 @@ const GROUP_ID = 'api-gateway-audio-assembled';
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/**
- * Returns true for errors where a Kafka retry is likely to succeed
- * (network failures, Postgres connection/resource errors). Data errors
- * (e.g. invalid uuid syntax, 22P02) are NOT transient: retrying the same
- * message would fail forever and wedge the consumer group.
- */
-function isTransientError(error: unknown): boolean {
-  const code = (error as { code?: unknown })?.code;
-  if (typeof code !== 'string') return false;
-  return (
-    [
-      'ECONNREFUSED',
-      'ECONNRESET',
-      'ETIMEDOUT',
-      'ENOTFOUND',
-      'EAI_AGAIN',
-    ].includes(code) ||
-    code.startsWith('08') || // PG class 08: connection exceptions
-    code.startsWith('53') || // PG class 53: insufficient resources
-    code.startsWith('57') // PG class 57: operator intervention (shutdown, etc.)
-  );
-}
 
 function tokenCount(text: string): number {
   return text
@@ -343,7 +320,7 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
       );
       // Only rethrow (and let KafkaJS retry the offset) when a retry can
       // actually succeed; malformed payloads are dropped above instead.
-      if (isTransientError(error)) {
+      if (isTransientConsumerError(error)) {
         throw error;
       }
       this.logger.warn(
