@@ -155,3 +155,61 @@ class FakeLLMClient:
     def close(self) -> None:
         """LLMService.shutdown() probes for this with getattr(client, "close")."""
         self.closed = True
+
+
+class FakeCursor:
+    """psycopg2-style cursor recording every statement on its connection."""
+
+    def __init__(self, conn: "FakeDbConnection") -> None:
+        self._conn = conn
+        self._row: Any = None
+
+    def execute(self, sql: str, params: Any = None) -> None:
+        self._conn.executed.append((sql, params))
+        self._row = self._conn.rows.pop(0) if self._conn.rows else None
+
+    def fetchone(self) -> Any:
+        return self._row
+
+    def __enter__(self) -> "FakeCursor":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+
+class FakeDbConnection:
+    """In-memory stand-in for a pooled psycopg2 connection (the DB seam).
+
+    ``rows`` are returned by successive ``fetchone()`` calls (one per
+    ``execute``); ``executed`` / ``commits`` record what the code did.
+    """
+
+    def __init__(self, rows: list[Any] | None = None) -> None:
+        self.rows: list[Any] = list(rows or [])
+        self.executed: list[tuple[str, Any]] = []
+        self.commits = 0
+
+    def cursor(self) -> FakeCursor:
+        return FakeCursor(self)
+
+    def commit(self) -> None:
+        self.commits += 1
+
+    def rollback(self) -> None:
+        return None
+
+    def statements(self, needle: str) -> list[tuple[str, Any]]:
+        return [(sql, params) for sql, params in self.executed if needle in sql]
+
+    def factory(self, error: BaseException | None = None):
+        """``pooled_connection``-compatible factory (raises ``error`` if given)."""
+        import contextlib
+
+        @contextlib.contextmanager
+        def _connection():
+            if error is not None:
+                raise error
+            yield self
+
+        return _connection
