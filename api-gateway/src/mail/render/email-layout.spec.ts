@@ -78,12 +78,12 @@ describe('email layout — system designs × language', () => {
         expect(mail.html).toContain(`>${MAIL_STRINGS[language].inviteCta}</a>`);
         const other = language === 'vi' ? 'en' : 'vi';
         expect(mail.html).not.toContain(MAIL_STRINGS[other].inviteCta);
-        expect(mail.html).toContain(
-          `bgcolor="${MAIL_THEMES[theme].accent}"`,
-        );
+        expect(mail.html).toContain(`bgcolor="${MAIL_THEMES[theme].accent}"`);
         // Every sentence survives (only the bare link line is replaced by the CTA).
         const prompt =
-          language === 'vi' ? 'Bắt đầu phỏng vấn tại đây:' : 'Start your interview here:';
+          language === 'vi'
+            ? 'Bắt đầu phỏng vấn tại đây:'
+            : 'Start your interview here:';
         expect(mail.html).toContain(prompt);
         expect(mail.text).toContain(prompt);
         expect(mail.html).toContain(
@@ -123,7 +123,9 @@ describe('email layout — default design and body handling', () => {
       DEFAULT_DESIGN_SHELL,
       'Hello {{candidate_name}},\n\nWe invite you to interview for {{campaign_title}}.\n\n{{interview_url}}\n\nBest,\n{{recruiter_name}}',
     );
-    expect(mail.html).toContain('We invite you to interview for Backend Engineer.');
+    expect(mail.html).toContain(
+      'We invite you to interview for Backend Engineer.',
+    );
     expect(mail.html).toContain('Hello Alex &lt;Morgan&gt;,');
     expect(ctaAnchors(mail.html)).toBe(1);
     // CTA sits where the link was: after the invitation, before the sign-off.
@@ -154,7 +156,10 @@ describe('email layout — default design and body handling', () => {
   });
 
   it('legacy shells with their own CTA keep exactly one button', () => {
-    const sql28 = fs.readFileSync(path.join(INIT_DB, '28-mail-authoring.sql'), 'utf8');
+    const sql28 = fs.readFileSync(
+      path.join(INIT_DB, '28-mail-authoring.sql'),
+      'utf8',
+    );
     const legacy = /'(<!doctype html>[^']*)'/.exec(sql28)![1];
     const mail = render('en', legacy);
     expect(ctaAnchors(mail.html)).toBe(1);
@@ -169,7 +174,10 @@ describe('email layout — default design and body handling', () => {
       'utf8',
     );
     for (const theme of ['professional', 'modern', 'warm'] as const) {
-      const literal = buildDesignShell(MAIL_THEMES[theme]).replaceAll("'", "''");
+      const literal = buildDesignShell(MAIL_THEMES[theme]).replaceAll(
+        "'",
+        "''",
+      );
       expect(sql39).toContain(`('${theme}', '`);
       expect(sql39).toContain(`'${literal}'`);
     }
@@ -180,7 +188,9 @@ describe('formatMailDate', () => {
   it('formats per language in the default timezone', () => {
     expect(formatMailDate(EXPIRES, 'vi')).toBe('24/10/2026 16:00');
     expect(formatMailDate(EXPIRES, 'en')).toBe('Oct 24, 2026, 4:00 PM');
-    expect(formatMailDate('2026-10-24T17:05:00Z', 'vi')).toBe('25/10/2026 00:05');
+    expect(formatMailDate('2026-10-24T17:05:00Z', 'vi')).toBe(
+      '25/10/2026 00:05',
+    );
   });
 });
 
@@ -195,7 +205,9 @@ describe('password reset mail', () => {
     expect(mail.html).not.toContain('<script>');
     expect(mail.html).toContain('x&quot;&lt;script&gt;@evil.vn');
     expect(mail.html.split(`href="${resetUrl}"`).length - 1).toBe(1);
-    expect(mail.text).toContain(`Đặt lại mật khẩu / Reset password: ${resetUrl}`);
+    expect(mail.text).toContain(
+      `Đặt lại mật khẩu / Reset password: ${resetUrl}`,
+    );
     expect(mail.html).toMatchSnapshot();
   });
 });

@@ -13,7 +13,8 @@ export function renderPasswordResetMail(input: {
   email: string;
   resetUrl: string;
 }): PasswordResetMail {
-  const subject = 'Đặt lại mật khẩu TalentLens / Reset your TalentLens password';
+  const subject =
+    'Đặt lại mật khẩu TalentLens / Reset your TalentLens password';
   const rendered = renderEmail({
     lang: 'vi',
     title: subject,

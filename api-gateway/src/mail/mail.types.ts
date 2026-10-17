@@ -26,6 +26,16 @@ export interface BulkSendInvitationEmailsCommand {
   subject?: string;
   body?: string;
   designHtml?: string;
+  /** Language of the composed mail; drives the CTA label and date format. */
+  language?: 'vi' | 'en';
+}
+export interface PreviewMailCommand {
+  actorUserId: string;
+  inviteId?: string;
+  subject?: string;
+  body?: string;
+  designHtml?: string;
+  language?: 'vi' | 'en';
 }
 export interface BulkSendItemResult {
   invite_id: string;

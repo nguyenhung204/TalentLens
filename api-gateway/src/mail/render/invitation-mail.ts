@@ -107,7 +107,9 @@ export function renderInvitationMail(
     .replaceAll(/\s*\n\s*/g, ' ')
     .trim();
   const body = bodyParagraphs(input.bodyTemplate, input.inviteUrl);
-  const designShowsExpiry = Boolean(input.designHtml?.includes('{{expires_at}}'));
+  const designShowsExpiry = Boolean(
+    input.designHtml?.includes('{{expires_at}}'),
+  );
   const rendered = renderEmail({
     lang: input.language,
     title: subject,

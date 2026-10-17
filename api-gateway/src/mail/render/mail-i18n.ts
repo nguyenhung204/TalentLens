@@ -33,7 +33,8 @@ export const MAIL_STRINGS: Record<MailLanguage, MailStrings> = {
   },
   en: {
     inviteCta: 'Start interview',
-    ctaFallback: "If the button doesn't work, copy this link into your browser:",
+    ctaFallback:
+      "If the button doesn't work, copy this link into your browser:",
     expiresOn: (date) => `This invitation expires on ${date}.`,
     invitePreheader: (organization, title) =>
       `${organization} invites you to interview for ${title}.`,
