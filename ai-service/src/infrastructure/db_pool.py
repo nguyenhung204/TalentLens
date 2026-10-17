@@ -13,12 +13,23 @@ import contextlib
 import logging
 import os
 import threading
+import time
 from typing import Any, Iterator
 
 logger = logging.getLogger(__name__)
 
 _POOL: Any | None = None
 _POOL_LOCK = threading.Lock()
+# Signalled whenever a connection goes back to the pool.
+_CONNECTION_RETURNED = threading.Condition()
+
+# A burst (e.g. parallel CV analyzers + Kafka handlers) can briefly use every
+# pooled connection. Wait this long for one to come back instead of failing
+# the caller immediately; after it, PoolError surfaces (callers treat it as a
+# transient, retryable failure).
+POOL_ACQUIRE_TIMEOUT_SECONDS = 10.0
+# Upper bound on one wait slice, so a missed notify only costs this much.
+_POOL_WAIT_SLICE_SECONDS = 0.25
 
 
 def database_dsn() -> str:
@@ -30,7 +41,10 @@ def database_dsn() -> str:
     port = os.environ.get("DB_PORT", "5432")
     name = os.environ.get("DB_NAME", "interview_platform")
     user = os.environ.get("DB_USER", "interview")
-    password = os.environ.get("DB_PASSWORD", "interview_secret")
+    # Secrets have no in-code default (compose passes POSTGRES_PASSWORD).
+    password = os.environ.get("DB_PASSWORD", "")
+    if not password:
+        raise RuntimeError("DB_PASSWORD is required when DATABASE_URL is not set")
     return f"postgresql://{user}:{password}@{host}:{port}/{name}"
 
 
@@ -63,6 +77,31 @@ def _release(pool: Any, conn: Any, *, discard: bool) -> None:
         pool.putconn(conn, close=discard or _is_broken(conn))
     except Exception as exc:  # noqa: BLE001
         logger.debug("Returning pooled connection failed: %s", exc)
+    finally:
+        with _CONNECTION_RETURNED:
+            _CONNECTION_RETURNED.notify()
+
+
+def acquire_connection(pool: Any, timeout_seconds: float | None = None) -> Any:
+    """``pool.getconn()`` that waits up to ``timeout_seconds`` when exhausted.
+
+    Raises ``psycopg2.pool.PoolError`` once the wait is over.
+    """
+    from psycopg2.pool import PoolError
+
+    timeout = POOL_ACQUIRE_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        try:
+            return pool.getconn()
+        except PoolError:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise PoolError(
+                    f"connection pool exhausted (waited {timeout:.1f}s for a free connection)"
+                )
+            with _CONNECTION_RETURNED:
+                _CONNECTION_RETURNED.wait(min(remaining, _POOL_WAIT_SLICE_SECONDS))
 
 
 @contextlib.contextmanager
@@ -71,11 +110,13 @@ def pooled_connection() -> Iterator[Any]:
 
     Connections that raised a psycopg2 OperationalError/InterfaceError are
     discarded instead of returned, so a Postgres restart heals on next use.
+    When every connection is in use it waits up to
+    POOL_ACQUIRE_TIMEOUT_SECONDS, then raises PoolError (transient).
     """
     import psycopg2
 
     pool = get_pool()
-    conn = pool.getconn()
+    conn = acquire_connection(pool)
     discard = False
     try:
         yield conn

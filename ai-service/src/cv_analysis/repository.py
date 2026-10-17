@@ -18,6 +18,9 @@ logger = logging.getLogger(__name__)
 # analysing thousands of CVs does not grow without limit.
 DEFAULT_CACHE_MAX_ENTRIES = int(os.environ.get("ANALYSIS_REPOSITORY_CACHE_MAX", "512"))
 
+# Attempts per persist: the second runs on a fresh pooled connection.
+PERSIST_ATTEMPTS = 2
+
 
 class AnalysisRepository:
     """Persists and retrieves CV analysis results.
@@ -91,12 +94,18 @@ class AnalysisRepository:
             return
 
         data = json.dumps(asdict(result), default=str)
-        # One retry on a fresh connection covers a pooled connection that died
-        # while idle (PostgreSQL restart / network blip).
-        for attempt in (1, 2):
-            try:
-                from infrastructure.db_pool import pooled_connection
+        import psycopg2
+        from psycopg2.pool import PoolError
 
+        from infrastructure.db_pool import pooled_connection
+
+        # One retry on a fresh connection covers a pooled connection that died
+        # while idle (PostgreSQL restart / network blip) and a brief pool
+        # exhaustion. If the database is still unavailable the error is
+        # raised: the result must not be silently dropped (the caller — e.g.
+        # the Kafka consumer — retries the whole event).
+        for attempt in range(1, PERSIST_ATTEMPTS + 1):
+            try:
                 with pooled_connection() as conn:
                     with conn.cursor() as cursor:
                         cursor.execute(
@@ -109,14 +118,14 @@ class AnalysisRepository:
                     conn.commit()
                 logger.debug(f"Persisted analysis to PG: {user_id}/{file_id}/{language}")
                 return
-            except Exception as e:
-                import psycopg2
-
-                if attempt == 1 and isinstance(
-                    e, (psycopg2.OperationalError, psycopg2.InterfaceError)
-                ):
-                    logger.warning(f"PostgreSQL connection lost, retrying once: {e}")
+            except (psycopg2.OperationalError, psycopg2.InterfaceError, PoolError) as e:
+                if attempt < PERSIST_ATTEMPTS:
+                    logger.warning(f"PostgreSQL unavailable, retrying analysis persist: {e}")
                     continue
+                logger.error(f"Failed to persist analysis to PostgreSQL (transient): {e}")
+                raise
+            except Exception as e:
+                # Data/programming errors: retrying cannot help.
                 logger.error(f"Failed to persist analysis to PostgreSQL: {e}")
                 return
 
