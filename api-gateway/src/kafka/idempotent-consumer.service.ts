@@ -6,6 +6,17 @@ import { runDetached } from '../common/async-utils';
 export const KAFKA_PG_POOL = 'PG_POOL_KAFKA'; // token kept for backward compat in specs
 
 /**
+ * ai-service keeps its own rows in the shared `processed_events` table under
+ * the event_id prefix `ai-service:` (ai-service/src/infrastructure/
+ * idempotent_store.py DURABLE_KEY_PREFIX) and honours them for 7 days
+ * (DEFAULT_DURABLE_TTL_SECONDS). ai-service has no durable cleanup of its own,
+ * so this hourly job is the single owner of the table's cleanup and keeps those
+ * rows at least that long.
+ */
+export const AI_SERVICE_EVENT_ID_PATTERN = 'ai-service:%';
+export const AI_SERVICE_PROCESSED_EVENTS_TTL_HOURS = 7 * 24;
+
+/**
  * Service providing idempotent message processing for Kafka consumers.
  * Before processing a message, consumers check if the event_id has already
  * been processed. This prevents duplicate handling from Kafka's at-least-once
@@ -108,14 +119,22 @@ export class IdempotentConsumerService implements OnModuleDestroy {
   }
 
   /**
-   * Cleanup events older than the configured TTL.
+   * Cleanup gateway events older than the configured TTL, and ai-service rows
+   * older than ai-service's own retention (never shorter than the gateway TTL).
    */
   private async cleanupOldEvents(): Promise<void> {
+    const aiServiceTtlHours = Math.max(
+      this.ttlHours,
+      AI_SERVICE_PROCESSED_EVENTS_TTL_HOURS,
+    );
     try {
       const result = await this.db.query(
         `DELETE FROM processed_events
-         WHERE processed_at < NOW() - INTERVAL '1 hour' * $1`,
-        [this.ttlHours],
+         WHERE (event_id NOT LIKE $3
+                AND processed_at < NOW() - INTERVAL '1 hour' * $1)
+            OR (event_id LIKE $3
+                AND processed_at < NOW() - INTERVAL '1 hour' * $2)`,
+        [this.ttlHours, aiServiceTtlHours, AI_SERVICE_EVENT_ID_PATTERN],
       );
 
       if (result.rowCount && result.rowCount > 0) {

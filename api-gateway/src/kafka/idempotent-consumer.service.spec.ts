@@ -1,6 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
-import { IdempotentConsumerService } from './idempotent-consumer.service';
+import {
+  AI_SERVICE_PROCESSED_EVENTS_TTL_HOURS,
+  IdempotentConsumerService,
+} from './idempotent-consumer.service';
 import { DatabaseService } from '../database';
 
 describe('IdempotentConsumerService', () => {
@@ -84,6 +87,58 @@ describe('IdempotentConsumerService', () => {
         expect.stringContaining('ON CONFLICT (event_id) DO NOTHING'),
         expect.any(Array),
       );
+    });
+  });
+
+  describe('cleanupOldEvents', () => {
+    const runCleanup = (svc: IdempotentConsumerService) =>
+      (
+        svc as unknown as { cleanupOldEvents(): Promise<void> }
+      ).cleanupOldEvents();
+
+    it('keeps ai-service rows for its 7-day retention, not the gateway 72h TTL', async () => {
+      mockPool.query.mockResolvedValueOnce({ rowCount: 3 });
+
+      await runCleanup(service);
+
+      expect(mockPool.query).toHaveBeenCalledTimes(1);
+      const [sql, params] = mockPool.query.mock.calls[0] as [string, unknown[]];
+      expect(sql).toContain('DELETE FROM processed_events');
+      expect(sql).toMatch(
+        /event_id NOT LIKE \$3\s+AND processed_at < NOW\(\) - INTERVAL '1 hour' \* \$1/,
+      );
+      expect(sql).toMatch(
+        /event_id LIKE \$3\s+AND processed_at < NOW\(\) - INTERVAL '1 hour' \* \$2/,
+      );
+      expect(params).toEqual([72, AI_SERVICE_PROCESSED_EVENTS_TTL_HOURS, 'ai-service:%']);
+      expect(AI_SERVICE_PROCESSED_EVENTS_TTL_HOURS).toBe(168);
+    });
+
+    it('never cuts ai-service rows below a longer configured gateway TTL', async () => {
+      const module = await Test.createTestingModule({
+        providers: [
+          IdempotentConsumerService,
+          { provide: DatabaseService, useValue: mockPool },
+          { provide: ConfigService, useValue: { get: jest.fn().mockReturnValue('240') } },
+        ],
+      }).compile();
+      const longTtl = module.get(IdempotentConsumerService);
+      mockPool.query.mockResolvedValueOnce({ rowCount: 0 });
+
+      try {
+        await runCleanup(longTtl);
+      } finally {
+        longTtl.onModuleDestroy();
+      }
+
+      const params = mockPool.query.mock.calls[0][1] as unknown[];
+      expect(params.slice(0, 2)).toEqual([240, 240]);
+    });
+
+    it('logs and swallows a cleanup failure', async () => {
+      mockPool.query.mockRejectedValueOnce(new Error('db down'));
+
+      await expect(runCleanup(service)).resolves.toBeUndefined();
     });
   });
 
