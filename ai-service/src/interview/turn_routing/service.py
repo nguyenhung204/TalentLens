@@ -9,6 +9,7 @@ from typing import Any, Callable
 import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
 from cv_analysis.groq_client import GroqLLMClientError
+from cv_analysis.llm_client.prompt_safety import untrusted_block
 from pydantic import ValidationError
 
 from ..canary import context_budget_enabled_for_session
@@ -215,9 +216,13 @@ def execute_route_next_turn(
         system_prompt = f"{system_prompt}\n{SCRIPTED_READING_NUDGE_DIRECTIVE}"
     user_prompt = ROUTE_NEXT_TURN_USER_TEMPLATE.format(
         language=lang,
-        current_question=(request.current_question_text or "").strip() or "(none)",
-        answer_text=answer_text or "(silent)",
-        conversational_context=conversational_context or "(none)",
+        current_question=untrusted_block(
+            "CURRENT_QUESTION", (request.current_question_text or "").strip() or "(none)"
+        ),
+        answer_text=untrusted_block("CANDIDATE_ANSWER", answer_text or "(silent)"),
+        conversational_context=untrusted_block(
+            "CONVERSATIONAL_CONTEXT", conversational_context or "(none)"
+        ),
         context_source=context_source or "(none)",
         context_confidence=f"{max(0.0, min(context_confidence, 1.0)):.2f}",
         encourage_count=int(request.encourage_count or 0),
@@ -230,9 +235,9 @@ def execute_route_next_turn(
         pending_confirm_topic=pending_confirm_topic or "(none)",
         expected_concepts=expected_concepts_str,
         previous_topics=previous_topics_block,
-        history=history_block,
-        job_description=jd_kw,
-        cv_summary=cv_kw,
+        history=untrusted_block("HISTORY", history_block),
+        job_description=untrusted_block("JOB_KEYWORDS", jd_kw),
+        cv_summary=untrusted_block("CV_KEYWORDS", cv_kw),
     )
 
     try:

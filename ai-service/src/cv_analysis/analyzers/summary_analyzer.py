@@ -6,6 +6,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from ..groq_client import GroqLLMClient
+from ..llm_client.prompt_safety import UNTRUSTED_DATA_NOTICE, untrusted_block
 from .models import SummaryResult, WeaknessItem, WeaknessCode
 from .prompt_router import get_language_instructions, get_weakness_codes_schema
 
@@ -99,12 +100,14 @@ CRITICAL RULES FOR SUGGESTIONS (recruiter audience):
 4. NEVER fabricate metrics, scores, or examples.
 5. Focus on: role alignment, unverifiable claims, missing seniority signals.
 6. If the summary already mentions specific technologies that match the candidate's skills, rate it higher.
+
+{UNTRUSTED_DATA_NOTICE}
 """
 
     user_prompt = f"""Analyze this CV summary for a {target_role} position:
 
 SUMMARY TEXT:
-{summary if summary else "(No summary provided)"}
+{untrusted_block("CV_SUMMARY", summary if summary else "(No summary provided)")}
 
 experience_count={experience_count}
 """

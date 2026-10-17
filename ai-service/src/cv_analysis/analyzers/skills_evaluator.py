@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from ..groq_client import GroqLLMClient
+from ..llm_client.prompt_safety import UNTRUSTED_DATA_NOTICE, untrusted_block
 from ..rag import ATSKnowledgeStore
 from .models import SkillsResult, SkillClassification
 from .prompt_router import get_language_instructions
@@ -81,16 +82,19 @@ RULES:
 - "unsupported" ONLY if skill has ZERO connection to any text in experience/projects.
 - evidence_text must be an actual quote, not fabricated.
 - Use the ROLE-SPECIFIC SKILL EXPECTATIONS above to understand what level of evidence is appropriate for this role.
+
+{UNTRUSTED_DATA_NOTICE}
 """
 
+    skills_list = chr(10).join(f"- {s}" for s in skills)
     user_prompt = f"""SKILLS TO VERIFY:
-{chr(10).join(f'- {s}' for s in skills)}
+{untrusted_block("CV_SKILLS", skills_list)}
 
 EXPERIENCE TEXT:
-{exp_text}
+{untrusted_block("CV_EXPERIENCE", exp_text)}
 
 PROJECTS TEXT:
-{proj_text}
+{untrusted_block("CV_PROJECTS", proj_text)}
 """
 
     try:

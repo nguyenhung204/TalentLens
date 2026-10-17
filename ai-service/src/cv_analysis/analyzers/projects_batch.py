@@ -6,6 +6,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from ..groq_client import GroqLLMClient
+from ..llm_client.prompt_safety import UNTRUSTED_DATA_NOTICE, untrusted_block
 from ..preprocessing.models import SectionContext
 from .models import SectionAnalysis, WeaknessItem, WeaknessCode
 from .prompt_router import get_language_instructions, get_weakness_codes_schema
@@ -80,9 +81,14 @@ RULES:
 - Every suggestion must help screening/interviewing: "Risk: …", "Evidence gap: …", "Probe: …".
 - NEVER give candidate rewrite coaching like "Replace 'X' with 'Y'".
 - NEVER fabricate metrics or numbers.
+
+{UNTRUSTED_DATA_NOTICE}
 """
 
-    user_prompt = f"""Analyze these project entries:\n\n{entries_xml}"""
+    user_prompt = (
+        "Analyze these project entries:\n\n"
+        + untrusted_block("CV_PROJECT_ENTRIES", entries_xml)
+    )
 
     try:
         result = groq_client.generate_json(

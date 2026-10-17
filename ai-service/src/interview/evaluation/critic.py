@@ -9,6 +9,8 @@ import logging
 import os
 from typing import Any, Callable
 
+from cv_analysis.llm_client.prompt_safety import UNTRUSTED_DATA_NOTICE
+
 from .models import (
     EvaluationResultModel,
     SessionSummaryModel,
@@ -36,6 +38,13 @@ JSON schema. Do not invent competencies not in context. Return ONLY valid JSON e
 REVISE_SUMMARY_SYSTEM = """Revise the draft session summary using the critic notes. Keep the
 same JSON schema. Return ONLY valid JSON summary.
 """
+
+# The critic / revise passes read the same user prompt (with candidate data
+# blocks) as the generator, so they carry the same untrusted-data rule.
+CRITIC_EVAL_SYSTEM = f"{CRITIC_EVAL_SYSTEM}\n{UNTRUSTED_DATA_NOTICE}\n"
+CRITIC_SUMMARY_SYSTEM = f"{CRITIC_SUMMARY_SYSTEM}\n{UNTRUSTED_DATA_NOTICE}\n"
+REVISE_EVAL_SYSTEM = f"{REVISE_EVAL_SYSTEM}\n{UNTRUSTED_DATA_NOTICE}\n"
+REVISE_SUMMARY_SYSTEM = f"{REVISE_SUMMARY_SYSTEM}\n{UNTRUSTED_DATA_NOTICE}\n"
 
 
 def eval_critic_enabled() -> bool:
