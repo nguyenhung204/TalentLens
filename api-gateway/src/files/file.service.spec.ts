@@ -1,9 +1,15 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { FileService } from './file.service';
 import { DatabaseService } from '../database';
 import { MINIO_CLIENT, MINIO_PRESIGN_CLIENT } from './minio.provider';
+import { MAX_CV_UPLOAD_BYTES } from './uploaded-object';
+
+const pdfStat = (size: number) => ({
+  size,
+  metaData: { 'content-type': 'application/pdf' },
+});
 
 describe('FileService', () => {
   let service: FileService;
@@ -15,6 +21,7 @@ describe('FileService', () => {
     presignedPutObject: jest.Mock;
     presignedGetObject: jest.Mock;
     statObject: jest.Mock;
+    removeObject: jest.Mock;
   };
 
   beforeEach(async () => {
@@ -27,6 +34,7 @@ describe('FileService', () => {
       presignedPutObject: jest.fn(),
       presignedGetObject: jest.fn(),
       statObject: jest.fn(),
+      removeObject: jest.fn().mockResolvedValue(undefined),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -201,6 +209,7 @@ describe('FileService', () => {
       };
 
       mockDb.query.mockResolvedValue({ rows: [expectedRow] });
+      mockMinioClient.statObject.mockResolvedValue(pdfStat(fileSize));
 
       const result = await service.confirmUpload(userId, fileId, fileSize);
 
@@ -216,6 +225,100 @@ describe('FileService', () => {
           fileSize,
         ],
       );
+    });
+  });
+
+  describe('upload verification on confirm', () => {
+    const userId = 'user-123';
+    const fileId = 'file-456';
+    const objectName = `users/${userId}/cvs/${fileId}.pdf`;
+
+    it('persists the size MinIO reports, not the size the client declared', async () => {
+      mockMinioClient.statObject.mockResolvedValue(pdfStat(4096));
+      mockDb.query.mockResolvedValue({ rows: [{ id: fileId }] });
+
+      await service.confirmUpload(userId, fileId, 1);
+
+      expect(mockMinioClient.statObject).toHaveBeenCalledWith(
+        'interview-platform',
+        objectName,
+      );
+      expect(mockDb.query.mock.calls[0][1][3]).toBe(4096);
+    });
+
+    it('rejects and deletes an object larger than 10MB even if the client declared less', async () => {
+      mockMinioClient.statObject.mockResolvedValue(
+        pdfStat(MAX_CV_UPLOAD_BYTES + 1),
+      );
+
+      await expect(service.confirmUpload(userId, fileId, 1024)).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(mockMinioClient.removeObject).toHaveBeenCalledWith(
+        'interview-platform',
+        objectName,
+      );
+      expect(mockDb.query).not.toHaveBeenCalled();
+    });
+
+    it('accepts an object of exactly 10MB', async () => {
+      mockMinioClient.statObject.mockResolvedValue(pdfStat(MAX_CV_UPLOAD_BYTES));
+      mockDb.query.mockResolvedValue({ rows: [{ id: fileId }] });
+
+      await expect(service.confirmUpload(userId, fileId, 1)).resolves.toEqual({
+        id: fileId,
+      });
+      expect(mockMinioClient.removeObject).not.toHaveBeenCalled();
+    });
+
+    it('rejects and deletes a non-PDF content type', async () => {
+      mockMinioClient.statObject.mockResolvedValue({
+        size: 2048,
+        metaData: { 'content-type': 'text/html' },
+      });
+
+      await expect(service.confirmUpload(userId, fileId, 2048)).rejects.toThrow(
+        /content type/,
+      );
+      expect(mockMinioClient.removeObject).toHaveBeenCalled();
+    });
+
+    it('rejects and deletes an empty object', async () => {
+      mockMinioClient.statObject.mockResolvedValue(pdfStat(0));
+
+      await expect(service.confirmUpload(userId, fileId, 10)).rejects.toThrow(
+        /empty/,
+      );
+      expect(mockMinioClient.removeObject).toHaveBeenCalled();
+    });
+
+    it('rejects a confirm for an object that was never uploaded', async () => {
+      mockMinioClient.statObject.mockRejectedValue({ code: 'NotFound' });
+
+      await expect(service.confirmUpload(userId, fileId, 10)).rejects.toThrow(
+        /not found in storage/,
+      );
+      expect(mockMinioClient.removeObject).not.toHaveBeenCalled();
+      expect(mockDb.query).not.toHaveBeenCalled();
+    });
+
+    it('propagates transient storage errors without deleting anything', async () => {
+      mockMinioClient.statObject.mockRejectedValue(new Error('ECONNRESET'));
+
+      await expect(service.confirmUpload(userId, fileId, 10)).rejects.toThrow(
+        'ECONNRESET',
+      );
+      expect(mockMinioClient.removeObject).not.toHaveBeenCalled();
+    });
+
+    it('ignores content-type parameters', async () => {
+      mockMinioClient.statObject.mockResolvedValue({
+        size: 10,
+        metaData: { 'content-type': 'Application/PDF; charset=binary' },
+      });
+      mockDb.query.mockResolvedValue({ rows: [{ id: fileId }] });
+
+      await expect(service.confirmUpload(userId, fileId, 10)).resolves.toBeDefined();
     });
   });
 

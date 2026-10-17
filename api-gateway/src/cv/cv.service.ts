@@ -5,6 +5,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { FileService } from '../files/file.service';
+import { MAX_CV_UPLOAD_BYTES } from '../files/uploaded-object';
 import { OutboxService } from '../outbox/outbox.service';
 import { CvDocument, CvUploadResponse, CvProcessedEvent } from './interfaces';
 import {
@@ -17,7 +18,6 @@ import {
   CvAnalysisProgressPayload,
 } from '../realtime/hr-events.gateway';
 
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
 const ALLOWED_EXTENSION = '.pdf';
 
 @Injectable()
@@ -48,7 +48,7 @@ export class CvService {
       throw new BadRequestException('File size must be greater than 0.');
     }
 
-    if (fileSize > MAX_FILE_SIZE_BYTES) {
+    if (fileSize > MAX_CV_UPLOAD_BYTES) {
       throw new BadRequestException(
         `File size exceeds maximum allowed size of 10MB.`,
       );
@@ -92,13 +92,15 @@ export class CvService {
       throw new BadRequestException('File size must be greater than 0.');
     }
 
-    if (fileSize > MAX_FILE_SIZE_BYTES) {
+    if (fileSize > MAX_CV_UPLOAD_BYTES) {
       throw new BadRequestException(
         'File size exceeds maximum allowed size of 10MB.',
       );
     }
 
     const minioPath = this.fileService.generateFullPath(userId, fileId);
+    // The declared size is only a fast pre-check; the stored object decides.
+    const { size } = await this.fileService.verifyUpload(minioPath);
     const client = await this.db.getClient();
 
     try {
@@ -109,7 +111,7 @@ export class CvService {
         `INSERT INTO cv_documents (id, user_id, minio_path, original_filename, file_size, upload_timestamp)
          VALUES ($1, $2, $3, $4, $5, NOW())
          RETURNING *`,
-        [fileId, userId, minioPath, originalFilename || null, fileSize],
+        [fileId, userId, minioPath, originalFilename || null, size],
       );
 
       const cvDocument = insertResult.rows[0] as CvDocument;
@@ -124,7 +126,7 @@ export class CvService {
           userId,
           fileId,
           minioPath,
-          size: fileSize,
+          size,
         },
       });
 

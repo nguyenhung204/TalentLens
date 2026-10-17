@@ -6,6 +6,7 @@ import {
   Max,
   Min,
 } from 'class-validator';
+import { MAX_CV_UPLOAD_BYTES } from '../../files/uploaded-object';
 
 /**
  * DTO for requesting a presigned upload URL.
@@ -19,6 +20,6 @@ export class RequestUploadDto {
 
   @IsNumber()
   @Min(1, { message: 'File size must be at least 1 byte' })
-  @Max(10 * 1024 * 1024, { message: 'File size must not exceed 10MB' })
+  @Max(MAX_CV_UPLOAD_BYTES, { message: 'File size must not exceed 10MB' })
   file_size: number;
 }

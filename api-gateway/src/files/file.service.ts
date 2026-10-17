@@ -8,6 +8,12 @@ import {
   DownloadUrlResponse,
 } from './interfaces';
 import { DatabaseService } from '../database';
+import {
+  CV_UPLOAD_POLICY,
+  UploadPolicy,
+  UploadedObject,
+  verifyUploadedObject,
+} from './uploaded-object';
 
 const BUCKET_NAME = 'interview-platform';
 const PRESIGNED_URL_EXPIRY_SECONDS = 900; // 15 minutes
@@ -220,20 +226,40 @@ export class FileService {
   }
 
   /**
+   * Checks the object a browser PUT to a presigned URL: it must exist, be
+   * non-empty, within `policy.maxBytes` and of an allowed content type.
+   * Violations delete the object and throw 400. Returns the real size,
+   * which callers persist instead of the client-declared one.
+   */
+  async verifyUpload(
+    objectNameOrPath: string,
+    policy: UploadPolicy = CV_UPLOAD_POLICY,
+  ): Promise<UploadedObject> {
+    return verifyUploadedObject(
+      this.minioClient,
+      BUCKET_NAME,
+      this.toObjectName(objectNameOrPath),
+      policy,
+    );
+  }
+
+  /**
    * Store file metadata in PostgreSQL after a successful upload.
+   * `_declaredSize` is the client's claim; the stored size comes from MinIO.
    */
   async confirmUpload(
     userId: string,
     fileId: string,
-    fileSize: number,
+    _declaredSize: number,
   ): Promise<FileMetadata> {
     const minioPath = this.generateFullPath(userId, fileId);
+    const { size } = await this.verifyUpload(minioPath);
 
     const result = await this.db.query(
       `INSERT INTO cv_documents (id, user_id, minio_path, file_size, upload_timestamp)
        VALUES ($1, $2, $3, $4, NOW())
        RETURNING *`,
-      [fileId, userId, minioPath, fileSize],
+      [fileId, userId, minioPath, size],
     );
 
     return result.rows[0] as FileMetadata;
@@ -256,6 +282,7 @@ export class FileService {
       params.fileId,
     );
     const minioPath = `s3://${BUCKET_NAME}/${objectName}`;
+    const { size } = await this.verifyUpload(objectName);
 
     const result = await this.db.query(
       `INSERT INTO cv_documents (
@@ -270,7 +297,7 @@ export class FileService {
         params.candidateId,
         minioPath,
         params.originalFilename ?? null,
-        params.fileSize,
+        size,
       ],
     );
 
@@ -282,10 +309,7 @@ export class FileService {
    * name or a full `s3://bucket/...` path as stored in cv_documents.
    */
   async deleteObject(objectNameOrPath: string): Promise<void> {
-    const prefix = `s3://${BUCKET_NAME}/`;
-    const objectName = objectNameOrPath.startsWith(prefix)
-      ? objectNameOrPath.slice(prefix.length)
-      : objectNameOrPath;
+    const objectName = this.toObjectName(objectNameOrPath);
     try {
       await this.minioClient.removeObject(BUCKET_NAME, objectName);
     } catch (error: unknown) {
@@ -294,6 +318,14 @@ export class FileService {
         throw error;
       }
     }
+  }
+
+  /** Accepts a bare object name or a full `s3://bucket/...` path. */
+  private toObjectName(objectNameOrPath: string): string {
+    const prefix = `s3://${BUCKET_NAME}/`;
+    return objectNameOrPath.startsWith(prefix)
+      ? objectNameOrPath.slice(prefix.length)
+      : objectNameOrPath;
   }
 
   /**

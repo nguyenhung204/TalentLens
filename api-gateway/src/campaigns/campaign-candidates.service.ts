@@ -286,6 +286,8 @@ export class CampaignCandidatesService {
       candidateId,
       dto.file_id,
     );
+    // Size/type of the stored object, not the client's claim (presigned PUT).
+    const { size } = await this.files.verifyUpload(minioPath);
 
     const client = await this.db.getClient();
     try {
@@ -309,7 +311,7 @@ export class CampaignCandidatesService {
           candidateId,
           minioPath,
           dto.original_filename,
-          dto.file_size,
+          size,
         ],
       );
 
@@ -328,7 +330,7 @@ export class CampaignCandidatesService {
           userId,
           fileId: dto.file_id,
           minioPath,
-          size: dto.file_size,
+          size,
           campaignId,
           candidateId,
         },

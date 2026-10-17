@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { FileService } from '../files/file.service';
+import { MAX_CV_UPLOAD_BYTES } from '../files/uploaded-object';
 import { OutboxService } from '../outbox/outbox.service';
 import { DatabaseService, CampaignRepository, CvRepository } from '../database';
 import {
@@ -14,8 +15,6 @@ import {
   RequestImportCvUploadDto,
 } from './dto';
 import { assertCampaignNotExpired } from './campaign-expiration';
-
-const MAX_CV_SIZE_BYTES = 10 * 1024 * 1024;
 
 @Injectable()
 export class CvImportService {
@@ -139,7 +138,7 @@ export class CvImportService {
     if (!batch.rows[0]) {
       throw new NotFoundException('Open import batch not found');
     }
-    if (dto.file_size > MAX_CV_SIZE_BYTES) {
+    if (dto.file_size > MAX_CV_UPLOAD_BYTES) {
       throw new BadRequestException('File exceeds 10MB limit');
     }
 
@@ -193,6 +192,7 @@ export class CvImportService {
       batchId,
       dto.file_id,
     );
+    const { size } = await this.files.verifyUpload(minioPath);
 
     const client = await this.db.getClient();
     try {
@@ -210,7 +210,7 @@ export class CvImportService {
           campaign.organization_id,
           minioPath,
           dto.original_filename,
-          dto.file_size,
+          size,
         ],
       );
 
@@ -230,7 +230,7 @@ export class CvImportService {
           userId,
           fileId: dto.file_id,
           minioPath,
-          size: dto.file_size,
+          size,
           importItemId: dto.import_item_id,
           campaignId,
         },
