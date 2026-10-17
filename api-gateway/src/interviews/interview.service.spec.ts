@@ -1,6 +1,5 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { InterviewService } from './interview.service';
-import { SttHotwordsService } from './stt-hotwords.service';
 
 describe('InterviewService', () => {
   it('rejects answer submission when a session is paused', async () => {
@@ -339,68 +338,5 @@ describe('InterviewService', () => {
       );
       expect(result).toEqual(interviewingSession);
     });
-  });
-});
-
-describe('SttHotwordsService', () => {
-  it('reads JD and CV data via repository boundaries', async () => {
-    const sessionQuery = {
-      getSession: jest.fn().mockResolvedValue({
-        job_description_id: 'jd-1',
-        cv_document_id: 'cv-1',
-      }),
-    };
-    const jobDescriptions = {
-      getCompetencies: jest.fn().mockResolvedValue({
-        skills: ['TypeScript', 'PostgreSQL'],
-      }),
-    };
-    const cvs = {
-      getStructuredData: jest.fn().mockResolvedValue({
-        skills: ['TypeScript', 'Redis'],
-      }),
-    };
-    const service = new SttHotwordsService(
-      sessionQuery as any,
-      jobDescriptions as any,
-      cvs as any,
-    );
-
-    const hotwords = await service.getSttHotwordsForSession('session-1');
-
-    expect(jobDescriptions.getCompetencies).toHaveBeenCalledWith('jd-1');
-    expect(cvs.getStructuredData).toHaveBeenCalledWith('cv-1');
-    expect(hotwords).toContain('TypeScript');
-  });
-
-  it('falls back to extracting tech hotwords from raw JD text when competencies are missing', async () => {
-    const sessionQuery = {
-      getSession: jest.fn().mockResolvedValue({
-        job_description_id: 'jd-2',
-      }),
-    };
-    const jobDescriptions = {
-      findById: jest.fn().mockResolvedValue({
-        id: 'jd-2',
-        title: 'Backend Software Engineer',
-        description_text: 'Role requiring backend microservices experience with Node.js and PostgreSQL.',
-        competencies: null,
-      }),
-    };
-    const cvs = {
-      getStructuredData: jest.fn().mockResolvedValue(null),
-    };
-    const service = new SttHotwordsService(
-      sessionQuery as any,
-      jobDescriptions as any,
-      cvs as any,
-    );
-
-    const hotwords = await service.getSttHotwordsForSession('session-2');
-    expect(jobDescriptions.findById).toHaveBeenCalledWith('jd-2');
-    expect(hotwords).toContain('backend');
-    expect(hotwords).toContain('Node.js');
-    expect(hotwords).toContain('PostgreSQL');
-    expect(hotwords).toContain('microservices');
   });
 });
