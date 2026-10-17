@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
+import { requireConfig } from '../startup-secrets';
 
 /**
  * DatabaseService — singleton PostgreSQL connection pool.
@@ -31,9 +32,8 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
   private readonly pool: Pool;
 
   constructor(private readonly configService: ConfigService) {
-    const connectionString =
-      configService.get<string>('DATABASE_URL') ??
-      'postgresql://interview:interview_secret@postgres:5432/interview_platform';
+    // No fallback: a baked-in URL would carry a well-known password.
+    const connectionString = requireConfig(configService, 'DATABASE_URL');
 
     const intFromEnv = (key: string, fallback: number): number => {
       const parsed = parseInt(configService.get<string>(key) ?? '', 10);
