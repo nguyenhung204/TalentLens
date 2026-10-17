@@ -9,13 +9,23 @@ import httpx
 import pytest
 
 import cv_analysis.groq_client as groq_module
+import cv_analysis.llm_client.budget as budget_module
 from cv_analysis.groq_client import (
+    LANE_BATCH,
     LANE_LIVE,
     FailureClassification,
     GroqLLMClient,
     GroqLLMClientError,
     llm_call_budget,
 )
+from cv_analysis.llm_client.lanes import (
+    LaneSpec,
+    lane_registry,
+    lane_specs_from_env,
+    provider_endpoint_key,
+)
+
+GROQ_ENDPOINT = provider_endpoint_key("https://api.groq.com/openai/v1")
 
 
 def _ok_response(content: str = '{"ok": true}') -> httpx.Response:
@@ -37,8 +47,16 @@ def _error_response(status: int) -> httpx.Response:
 @pytest.fixture(autouse=True)
 def _reset_health():
     GroqLLMClient.reset_health_registry()
+    lane_registry.configure(lane_specs_from_env())
     yield
     GroqLLMClient.reset_health_registry()
+    lane_registry.configure(lane_specs_from_env())
+
+
+def _set_acquire_timeout(lane: str, seconds: float) -> None:
+    specs = lane_specs_from_env()
+    specs[lane] = LaneSpec(specs[lane].max_concurrent, seconds)
+    lane_registry.configure(specs)
 
 
 def _client(**kwargs) -> GroqLLMClient:
@@ -56,7 +74,7 @@ def _drain(semaphore) -> int:
 def test_live_lane_not_blocked_by_saturated_batch_lane():
     """Kafka CV jobs holding every batch slot must not delay a live turn."""
     client = _client()
-    batch = groq_module._GROQ_SEMAPHORE
+    batch = lane_registry.semaphore(GROQ_ENDPOINT, LANE_BATCH)
     taken = _drain(batch)
     try:
         with patch.object(client._client, "post", return_value=_ok_response()) as post:
@@ -71,10 +89,10 @@ def test_live_lane_not_blocked_by_saturated_batch_lane():
             batch.release()
 
 
-def test_saturated_lane_fails_fast_instead_of_blocking(monkeypatch):
-    monkeypatch.setattr(groq_module, "_BATCH_ACQUIRE_TIMEOUT", 0.1)
+def test_saturated_lane_fails_fast_instead_of_blocking():
+    _set_acquire_timeout(LANE_BATCH, 0.1)
     client = _client()
-    batch = groq_module._GROQ_SEMAPHORE
+    batch = lane_registry.semaphore(GROQ_ENDPOINT, LANE_BATCH)
     taken = _drain(batch)
     try:
         with patch.object(client._client, "post") as post:
@@ -89,10 +107,10 @@ def test_saturated_lane_fails_fast_instead_of_blocking(monkeypatch):
             batch.release()
 
 
-def test_live_lane_acquire_is_bounded_by_budget(monkeypatch):
-    monkeypatch.setattr(groq_module, "_LIVE_ACQUIRE_TIMEOUT", 30.0)
+def test_live_lane_acquire_is_bounded_by_budget():
+    _set_acquire_timeout(LANE_LIVE, 30.0)
     client = _client()
-    live = groq_module._GROQ_LIVE_SEMAPHORE
+    live = lane_registry.semaphore(GROQ_ENDPOINT, LANE_LIVE)
     taken = _drain(live)
     try:
         started = time.monotonic()
@@ -108,7 +126,7 @@ def test_live_lane_acquire_is_bounded_by_budget(monkeypatch):
 
 def test_fallback_chain_stops_at_overall_deadline(monkeypatch):
     """A slow failing primary must not let the chain overrun the budget."""
-    monkeypatch.setattr(groq_module, "MIN_ATTEMPT_SECONDS", 0.5)
+    monkeypatch.setattr(budget_module, "MIN_ATTEMPT_SECONDS", 0.5)
     client = _client(fallback_models=["model-b", "model-c"])
     calls: list[dict] = []
 

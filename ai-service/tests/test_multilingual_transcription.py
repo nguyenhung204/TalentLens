@@ -46,6 +46,18 @@ def _disable_real_model_download(monkeypatch):
     )
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _warm_whisper_engine_init():
+    """Pay the process-wide lazy init of WhisperTranscriptionEngine once,
+    outside any Hypothesis-timed example (independent of test order)."""
+    original = WhisperTranscriptionEngine._try_load_model
+    WhisperTranscriptionEngine._try_load_model = lambda self: None
+    try:
+        WhisperTranscriptionEngine(model_name="base")
+    finally:
+        WhisperTranscriptionEngine._try_load_model = original
+
+
 # ============================================================
 # Custom Engines for Testing
 # ============================================================
@@ -203,8 +215,15 @@ class TestFailedTranscriptionNeverFabricates:
                 f"got: '{segment.text}'"
             )
 
+    # deadline=None (as in the feed test above): each example builds a real
+    # WhisperTranscriptionEngine (StreamConfig, VAD, device probe). The very
+    # first construction in a process pays ~2s of one-off lazy init and later
+    # ones ~60-100ms, so Hypothesis' default 200ms deadline failed only when
+    # this test happened to be first / the machine was loaded (FlakyFailure
+    # "Unreliable test timings"). The property under test is the output, not
+    # latency; _warm_whisper_engine_init also takes the one-off cost upfront.
     @given(audio_chunks=corrupt_chunks_strategy)
-    @settings(max_examples=100)
+    @settings(max_examples=100, deadline=None)
     def test_whisper_engine_unloaded_finalize_never_fabricates(
         self,
         audio_chunks: list[bytes],

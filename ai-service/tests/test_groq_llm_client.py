@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import sys
-import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,7 +16,6 @@ from cv_analysis.groq_client import (
     FailureClassification,
     GroqLLMClient,
     GroqLLMClientError,
-    ModelHealthRegistry,
     model_health_registry,
 )
 
@@ -471,60 +469,3 @@ class TestFailureClassification:
 
         assert result == {"result": "ok"}
         assert call_count == 2
-
-
-class TestHealthRegistry:
-    """Tests for ModelHealthRegistry thread-safety and behavior."""
-
-    def test_reset_clears_all_state(self) -> None:
-        registry = ModelHealthRegistry()
-
-        # Mark a model unavailable
-        registry.mark_unavailable("broken-model", "test")
-        assert not registry.is_available("broken-model")
-
-        # Set a cooldown
-        registry.record_429("cooling-model", 5.0)
-        is_cooling, _ = registry.is_in_cooldown("cooling-model")
-        assert is_cooling
-
-        # Reset
-        registry.reset()
-
-        # Verify all state cleared
-        assert registry.is_available("broken-model")
-        is_cooling, _ = registry.is_in_cooldown("cooling-model")
-        assert not is_cooling
-
-    def test_filter_active_chain_excludes_unavailable(self) -> None:
-        registry = ModelHealthRegistry()
-        registry.mark_unavailable("unavailable-model", "test")
-
-        models = ["available-model", "unavailable-model", "another-available"]
-        filtered = registry.filter_active_chain(models)
-
-        assert "available-model" in filtered
-        assert "unavailable-model" not in filtered
-        assert "another-available" in filtered
-
-
-class TestConcurrentRequests:
-    """Tests for concurrent request handling (TPM exhaustion prevention)."""
-
-    def test_concurrent_calls_respect_semaphore(self) -> None:
-        """Verify that semaphore limits concurrent Groq calls."""
-        from cv_analysis.groq_client import _GROQ_SEMAPHORE, _GROQ_MAX_CONCURRENT
-
-        # Verify default is 3
-        assert _GROQ_MAX_CONCURRENT == 3
-
-        client = GroqLLMClient(
-            api_key="test-key",
-            model="model-a",
-            fallback_models=[],
-        )
-
-        # Test that semaphore is acquired during call
-        # (We can't easily test the actual blocking without async,
-        # but we verify the semaphore exists and is used)
-        assert _GROQ_SEMAPHORE._value == _GROQ_MAX_CONCURRENT

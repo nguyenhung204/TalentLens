@@ -26,11 +26,29 @@ import tempfile
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from minio import Minio
+
+from .events import (
+    AUDIO_ASSEMBLED_TOPIC,  # noqa: F401 — re-exported (audio.assembler API)
+    AUDIO_ASSEMBLY_FAILED_TOPIC,  # noqa: F401 — re-exported
+    publish_assembled_event,
+    publish_failure_event,
+)
+from .models import (
+    MAX_ASSEMBLY_BYTES,
+    AudioAssemblyError,
+    AudioAssemblyLimitExceeded,
+    AudioAssemblyResult,
+    AudioAssemblyState,
+)
+from .offline_transcribe import (
+    offline_stt_enabled as _offline_stt_enabled,
+    offline_transcribe_best_effort,
+    remove_file_quietly,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,96 +56,15 @@ logger = logging.getLogger(__name__)
 MAX_UPLOAD_RETRIES = 3
 RETRY_BASE_DELAY_SECONDS = 1.0
 
-# Kafka topics
-AUDIO_ASSEMBLED_TOPIC = "audio.assembled"
-AUDIO_ASSEMBLY_FAILED_TOPIC = "audio_assembly_failed"
-
 # Background offline STT: one CPU worker; pending jobs beyond the bound are
 # skipped (event published without transcript) instead of piling up.
 OFFLINE_STT_QUEUE_MAX = int(os.environ.get("ASSEMBLE_OFFLINE_STT_QUEUE_MAX", "16"))
-
-
-def _offline_stt_enabled() -> bool:
-    return os.environ.get("ASSEMBLE_OFFLINE_STT", "true").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-    )
 
 
 # MinIO bucket and path pattern
 DEFAULT_BUCKET = "interview-platform"
 AUDIO_PATH_TEMPLATE = "users/{user_id}/audio/{session_id}/{question_id}.wav"
 AUDIO_TURN_PATH_TEMPLATE = "users/{user_id}/audio/{session_id}/{question_id}/{turn_id}.wav"
-
-
-@dataclass
-class AudioAssemblyState:
-    """Tracks the state of audio chunk assembly for a single answer recording.
-
-    Attributes:
-        session_id: The interview session identifier.
-        question_id: The question being answered.
-        user_id: The user who is recording.
-        temp_file_path: Local temp file accumulating chunks.
-        total_bytes_written: Total bytes written to temp file.
-        chunk_count: Number of chunks received.
-        started_at: Timestamp when assembly started.
-        completed: Whether assembly is finished.
-        minio_path: Set after successful upload to MinIO.
-        cadence: Optional speech-cadence integrity summary for this turn.
-    """
-
-    session_id: str
-    question_id: str
-    user_id: str
-    turn_id: str = ""
-    temp_file_path: str = ""
-    total_bytes_written: int = 0
-    chunk_count: int = 0
-    started_at: float = 0.0
-    completed: bool = False
-    minio_path: str | None = None
-    cadence: dict[str, Any] | None = None
-    language: str | None = None
-    # Fraction of rail-pinned (clipped) samples in the assembled answer, if measured.
-    clip_ratio: float | None = None
-    # True when clip_ratio crossed the flag threshold (STT is low-confidence).
-    clipped: bool = False
-
-
-@dataclass
-class AudioAssemblyResult:
-    """Returned after audio assembly and MinIO upload completes.
-
-    Attributes:
-        session_id: The interview session identifier.
-        question_id: The question that was answered.
-        minio_path: The MinIO storage path (e.g., s3://bucket/users/{userId}/audio/{sessionId}/{questionId}.wav).
-        duration_ms: Time taken for the assembly process in milliseconds.
-        file_size_bytes: Size of the uploaded audio file in bytes.
-        kafka_published: True when audio.assembled was published (or no producer).
-            While ``publish_future`` is pending this is provisional (False).
-        offline_transcript: Best-effort full-utterance offline STT for report write-back.
-            Filled in by the background job (not available on return).
-        publish_future: Set when offline STT + the audio.assembled publish were
-            handed to the background executor; resolves to ``kafka_published``.
-    """
-
-    session_id: str
-    question_id: str
-    minio_path: str
-    duration_ms: int
-    file_size_bytes: int
-    kafka_published: bool = False
-    offline_transcript: str | None = None
-    publish_future: Future | None = None
-
-
-class AudioAssemblyError(Exception):
-    """Raised when audio assembly fails permanently (after all retries)."""
-
-    pass
 
 
 class AudioAssemblerService:
@@ -223,6 +160,11 @@ class AudioAssemblerService:
 
         if not chunk_data:
             return state
+        if state.total_bytes_written + len(chunk_data) > MAX_ASSEMBLY_BYTES:
+            raise AudioAssemblyLimitExceeded(
+                f"Answer recording longer than {MAX_ASSEMBLY_BYTES} bytes: "
+                f"session={state.session_id}, question={state.question_id}"
+            )
 
         try:
             with open(state.temp_file_path, "ab") as f:
@@ -236,6 +178,19 @@ class AudioAssemblerService:
         state.chunk_count += 1
 
         return state
+
+    def discard_assembly(self, state: AudioAssemblyState) -> None:
+        """Abandon an assembly that will never be finished: drop its temp file.
+
+        Used for ghost (too short), duplicate, oversized, cancelled or failed
+        streams. Idempotent; a completed assembly's files belong to the
+        upload / offline-STT path and are left alone.
+        """
+        if state.completed:
+            return
+        state.completed = True
+        if state.temp_file_path:
+            self._cleanup_temp_file(state.temp_file_path)
 
     def finish_assembly(self, state: AudioAssemblyState) -> AudioAssemblyResult:
         """Complete the assembly, upload to MinIO, and publish events.
@@ -466,181 +421,26 @@ class AudioAssemblerService:
         state: AudioAssemblyState,
         result: AudioAssemblyResult,
     ) -> bool:
-        """Publish audio.assembled event to Kafka.
-
-        Returns:
-            True if published successfully, or if no producer is configured
-            (local/dev). False when a producer exists but publish fails.
-        """
-        if self._kafka_producer is None:
-            logger.warning("No Kafka producer configured; skipping audio.assembled event")
-            return True
-
-        payload = {
-            "event_type": "audio.assembled",
-            "session_id": state.session_id,
-            "question_id": state.question_id,
-            "turn_id": state.turn_id,
-            "user_id": state.user_id,
-            "minio_path": result.minio_path,
-            "duration_ms": result.duration_ms,
-            "file_size_bytes": result.file_size_bytes,
-        }
-        if state.cadence:
-            payload["cadence"] = state.cadence
-        if result.offline_transcript:
-            payload["offline_transcript"] = result.offline_transcript
-        if state.language:
-            payload["language"] = state.language
-        if state.clip_ratio is not None:
-            payload["clip_ratio"] = state.clip_ratio
-            payload["clipped"] = state.clipped
-
-        try:
-            self._kafka_producer.publish(
-                topic=AUDIO_ASSEMBLED_TOPIC,
-                payload=payload,
-                key=state.session_id,
-            )
-            return True
-        except Exception as e:
-            logger.error(
-                f"Failed to publish audio.assembled event: "
-                f"session={state.session_id}, error={e}"
-            )
-            return False
+        """Publish audio.assembled (True when published or no producer)."""
+        return publish_assembled_event(self._kafka_producer, state, result)
 
     def _offline_transcribe_best_effort(
         self,
         state: AudioAssemblyState,
         source_path: str | None = None,
     ) -> str | None:
-        """Re-transcribe assembled WAV for report write-back (best-effort).
-
-        The assembled temp file is headerless raw PCM16; we first run it through
-        the clip guard, which measures clipping, softly reconstructs clipped runs,
-        normalizes headroom, and writes a proper RIFF WAV that the offline ffmpeg
-        path can read. Disabled when ``ASSEMBLE_OFFLINE_STT=0``. Never raises —
-        live assembly must not fail because offline STT is unavailable.
-        """
-        if not _offline_stt_enabled():
-            return None
-        path = source_path or state.temp_file_path
-        if not path or not os.path.exists(path):
-            return None
-
-        prepared_path = f"{path}.stt.wav"
-        transcribe_path = path
-        try:
-            from audio.clip_guard import prepare_for_offline
-
-            stats = prepare_for_offline(Path(path), Path(prepared_path))
-            state.clip_ratio = round(stats.clip_fraction, 4)
-            # Only true hard-clipping marks the answer low-confidence. A merely
-            # hot/loud mic that still transcribes fine is logged for diagnostics
-            # but must not degrade the report or nag the candidate.
-            state.clipped = stats.clipped
-            transcribe_path = prepared_path
-            if stats.clipped:
-                logger.warning(
-                    "Clipping detected session=%s question=%s clip_ratio=%.3f "
-                    "peak_dbfs=%.1f rms_dbfs=%.1f — audio was hot; STT low-confidence",
-                    state.session_id,
-                    state.question_id,
-                    stats.clip_fraction,
-                    stats.peak_dbfs,
-                    stats.rms_dbfs,
-                )
-            elif stats.hot:
-                logger.info(
-                    "Hot mic (diagnostic) session=%s question=%s rms_dbfs=%.1f "
-                    "peak_dbfs=%.1f — loud input, not flagged low-confidence",
-                    state.session_id,
-                    state.question_id,
-                    stats.rms_dbfs,
-                    stats.peak_dbfs,
-                )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "Clip guard skipped session=%s question=%s: %s",
-                state.session_id,
-                state.question_id,
-                exc,
-            )
-            transcribe_path = path
-
-        try:
-            from audit.rich_media.chapters import transcribe_answer_text_offline
-
-            text = transcribe_answer_text_offline(
-                Path(transcribe_path),
-                language=state.language,
-            )
-            text = (text or "").strip()
-            if text:
-                logger.info(
-                    "Offline assemble transcript session=%s question=%s chars=%d",
-                    state.session_id,
-                    state.question_id,
-                    len(text),
-                )
-            return text or None
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "Offline assemble STT skipped session=%s question=%s: %s",
-                state.session_id,
-                state.question_id,
-                exc,
-            )
-            return None
-        finally:
-            self._cleanup_temp_file(prepared_path)
+        """Re-transcribe the assembled WAV for report write-back (never raises)."""
+        return offline_transcribe_best_effort(state, source_path)
 
     def _publish_failure_event(
         self,
         state: AudioAssemblyState,
         error_message: str,
     ) -> None:
-        """Publish audio_assembly_failed event to Kafka.
-
-        Args:
-            state: The assembly state with session context.
-            error_message: Description of the failure.
-        """
-        if self._kafka_producer is None:
-            logger.warning("No Kafka producer configured; skipping audio_assembly_failed event")
-            return
-
-        payload = {
-            "event_type": "audio_assembly_failed",
-            "session_id": state.session_id,
-            "question_id": state.question_id,
-            "user_id": state.user_id,
-            "error": error_message,
-            "chunk_count": state.chunk_count,
-            "total_bytes_written": state.total_bytes_written,
-        }
-
-        try:
-            self._kafka_producer.publish(
-                topic=AUDIO_ASSEMBLY_FAILED_TOPIC,
-                payload=payload,
-                key=state.session_id,
-            )
-        except Exception as e:
-            logger.error(
-                f"Failed to publish audio_assembly_failed event: "
-                f"session={state.session_id}, error={e}"
-            )
+        """Publish audio_assembly_failed (best effort)."""
+        publish_failure_event(self._kafka_producer, state, error_message)
 
     @staticmethod
     def _cleanup_temp_file(file_path: str) -> None:
-        """Remove the temporary file, ignoring errors if it doesn't exist.
-
-        Args:
-            file_path: Path to the temp file to remove.
-        """
-        try:
-            os.unlink(file_path)
-        except OSError:
-            pass  # File may already be removed or inaccessible
+        """Remove the temporary file, ignoring errors if it doesn't exist."""
+        remove_file_quietly(file_path)

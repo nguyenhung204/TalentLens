@@ -8,6 +8,8 @@ from typing import Any
 import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
 
+from cv_analysis.llm_client.prompt_safety import UNTRUSTED_DATA_NOTICE, untrusted_block
+
 from .models import SessionSummaryModel
 from .quote_alignment import align_quote_to_chapters
 from ..question_gen import LANGUAGE_SYSTEM_INSTRUCTIONS
@@ -89,7 +91,11 @@ def _format_transcript(turns: list[Any]) -> str:
         q = str(getattr(turn, "question_text", "") or "").strip()
         a = str(getattr(turn, "answer_text", "") or "").strip()
         qid = str(getattr(turn, "question_id", "") or "")
-        blocks.append(f"[Q{idx} id={qid}]\nQ: {q}\nA: {a or '(empty)'}")
+        blocks.append(
+            f"[Q{idx} id={qid}]\n"
+            f"Q: {untrusted_block('QUESTION', q)}\n"
+            f"A: {untrusted_block('CANDIDATE_ANSWER', a or '(empty)')}"
+        )
     return "\n\n".join(blocks) if blocks else "(none)"
 
 
@@ -114,14 +120,16 @@ def evaluate_session(
     rubric = _union_rubric(turns)
     user = EVIDENCE_HUNTER_USER.format(
         language=lang,
-        job_description=(request.job_description_text or "").strip() or "(none)",
+        job_description=untrusted_block(
+            "JOB_DESCRIPTION", (request.job_description_text or "").strip() or "(none)"
+        ),
         rubric="\n".join(f"- {item}" for item in rubric) or "(none)",
         transcript=_format_transcript(turns),
     )
     lang_instruction = LANGUAGE_SYSTEM_INSTRUCTIONS.get(
         lang, LANGUAGE_SYSTEM_INSTRUCTIONS["en"]
     )
-    system = f"{lang_instruction}\n\n{EVIDENCE_HUNTER_SYSTEM}"
+    system = f"{lang_instruction}\n\n{EVIDENCE_HUNTER_SYSTEM}\n\n{UNTRUSTED_DATA_NOTICE}"
 
     parsed = llm_client.generate_json(
         system_prompt=system,
