@@ -13,5 +13,7 @@ export default async function InterviewRoomPage({ params }: InterviewRoomPagePro
     redirect('/');
   }
 
-  return <InterviewRoomShell sessionId={sessionId} />;
+  // key: a different session must remount the room so no per-session ref,
+  // timer or media handle from the previous one survives client navigation.
+  return <InterviewRoomShell key={sessionId} sessionId={sessionId} />;
 }
