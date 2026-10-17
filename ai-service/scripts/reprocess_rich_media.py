@@ -8,20 +8,12 @@ import sys
 
 logging.basicConfig(level=logging.INFO)
 
-from minio import Minio
-
+from audit.object_storage import minio_client_from_env
 from audit.rich_media.worker import (
     _db_connect,
     _ensure_schema,
     process_session,
 )
-
-
-def _require_env(name: str) -> str:
-    value = os.environ.get(name)
-    if not value:
-        raise SystemExit(f"missing required env: {name}")
-    return value
 
 
 def main() -> int:
@@ -34,12 +26,7 @@ def main() -> int:
     try:
         conn = _db_connect()
         _ensure_schema(conn)
-        mc = Minio(
-            _require_env("MINIO_ENDPOINT"),
-            access_key=_require_env("MINIO_ACCESS_KEY"),
-            secret_key=_require_env("MINIO_SECRET_KEY"),
-            secure=os.environ.get("MINIO_SECURE", "false").lower() == "true",
-        )
+        mc = minio_client_from_env()
         bucket = os.environ.get("MINIO_BUCKET", "interview-platform")
         process_session(
             conn,

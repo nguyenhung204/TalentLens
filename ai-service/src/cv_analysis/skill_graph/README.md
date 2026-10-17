@@ -38,7 +38,7 @@ Get-Content docker/init-db/14-skill-graph.sql | docker exec -i interview-postgre
 python ai-service/scripts/import_skill_graph.py
 ```
 
-Defaults: `localhost:5432`, db `interview_platform`, user `interview`, password `interview_secret` (override with `DB_*` env vars). Import is idempotent (upsert + replace synonyms/relations per skill).
+Connection: `DATABASE_URL`, else `DB_HOST`/`DB_PORT`/`DB_NAME`/`DB_USER` (defaults `localhost:5432`, `interview_platform`, `interview`) plus `DB_PASSWORD`, which is required (no default; use your `POSTGRES_PASSWORD`). Import is idempotent (upsert + replace synonyms/relations per skill).
 
 ## Maintain
 

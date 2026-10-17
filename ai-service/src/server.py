@@ -46,8 +46,10 @@ def create_registry() -> ServiceRegistry:
     cfg.refresh_once(timeout=2.0)
 
     minio_endpoint = os.environ.get("MINIO_ENDPOINT", "minio:9000")
-    minio_access_key = os.environ.get("MINIO_ACCESS_KEY", "minioadmin")
-    minio_secret_key = os.environ.get("MINIO_SECRET_KEY", "minioadmin")
+    # CV extraction depends on MinIO: fail fast at boot naming the missing var.
+    from infrastructure.connection_config import minio_credentials
+
+    minio_access_key, minio_secret_key = minio_credentials()
     minio_bucket = os.environ.get("MINIO_BUCKET", "interview-platform")
     minio_secure = os.environ.get("MINIO_SECURE", "false").lower() == "true"
 

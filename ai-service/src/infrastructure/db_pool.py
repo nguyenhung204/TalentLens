@@ -16,6 +16,8 @@ import threading
 import time
 from typing import Any, Iterator
 
+from .connection_config import database_dsn, db_connect_timeout
+
 logger = logging.getLogger(__name__)
 
 _POOL: Any | None = None
@@ -32,22 +34,6 @@ POOL_ACQUIRE_TIMEOUT_SECONDS = 10.0
 _POOL_WAIT_SLICE_SECONDS = 0.25
 
 
-def database_dsn() -> str:
-    """DATABASE_URL, else DSN built from DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD."""
-    url = os.environ.get("DATABASE_URL", "").strip()
-    if url:
-        return url
-    host = os.environ.get("DB_HOST", "localhost")
-    port = os.environ.get("DB_PORT", "5432")
-    name = os.environ.get("DB_NAME", "interview_platform")
-    user = os.environ.get("DB_USER", "interview")
-    # Secrets have no in-code default (compose passes POSTGRES_PASSWORD).
-    password = os.environ.get("DB_PASSWORD", "")
-    if not password:
-        raise RuntimeError("DB_PASSWORD is required when DATABASE_URL is not set")
-    return f"postgresql://{user}:{password}@{host}:{port}/{name}"
-
-
 def get_pool() -> Any:
     """Create (once) and return the shared ThreadedConnectionPool."""
     global _POOL
@@ -62,7 +48,7 @@ def get_pool() -> Any:
                 0,
                 max_conn,
                 dsn=database_dsn(),
-                connect_timeout=int(os.environ.get("DB_CONNECT_TIMEOUT", "5")),
+                connect_timeout=db_connect_timeout(),
             )
             logger.info("PostgreSQL connection pool ready (max=%d)", max_conn)
     return _POOL
@@ -191,7 +177,7 @@ def connect_pooled() -> Any:
         logger.warning("PostgreSQL pool exhausted; using a one-off connection")
         return psycopg2.connect(
             database_dsn(),
-            connect_timeout=int(os.environ.get("DB_CONNECT_TIMEOUT", "5")),
+            connect_timeout=db_connect_timeout(),
         )
 
 

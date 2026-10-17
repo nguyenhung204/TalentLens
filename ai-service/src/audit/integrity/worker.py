@@ -27,6 +27,7 @@ from typing import Any
 
 from minio import Minio
 
+from infrastructure.connection_config import db_connect
 from messaging.errors import PermanentMessageError
 from messaging.worker_consumer import SettledWorkerConsumer, unwrap_session_event
 
@@ -56,15 +57,8 @@ MIN_BASELINE_BYTES = 30_720  # ~1s of 16kHz mono PCM16 WAV with header
 
 
 def _db_connect():
-    import psycopg2
-
-    return psycopg2.connect(
-        host=os.environ.get("DB_HOST", "postgres"),
-        port=int(os.environ.get("DB_PORT", "5432")),
-        dbname=os.environ.get("DB_NAME", "interview_platform"),
-        user=os.environ.get("DB_USER", "interview"),
-        password=os.environ.get("DB_PASSWORD", "interview_secret"),
-    )
+    """Plain connection from the shared ai-service DB config (no secret default)."""
+    return db_connect()
 
 
 def _ensure_integrity_schema(conn) -> None:

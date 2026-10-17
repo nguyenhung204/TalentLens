@@ -5,10 +5,9 @@ SQL and schema compatibility live here; rendering and Kafka polling do not.
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
-import psycopg2
+from infrastructure.connection_config import db_connect
 
 from .jobs import ensure_schema as ensure_job_schema
 
@@ -52,13 +51,8 @@ def _ensure_schema(conn) -> None:
     ensure_job_schema(conn)
 
 def _db_connect():
-    return psycopg2.connect(
-        host=os.environ.get("DB_HOST", "postgres"),
-        port=int(os.environ.get("DB_PORT", "5432")),
-        dbname=os.environ.get("DB_NAME", "interview_platform"),
-        user=os.environ.get("DB_USER", "interview"),
-        password=os.environ.get("DB_PASSWORD", "interview_secret"),
-    )
+    """Plain connection from the shared ai-service DB config (no secret default)."""
+    return db_connect()
 
 def _fetch_tts_clips(conn, session_id: str) -> list[tuple[int, str]]:
     """Return [(start_ms, minio_path), ...] for persisted AI TTS turns."""

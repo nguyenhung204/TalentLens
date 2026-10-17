@@ -51,6 +51,11 @@ COPY --chown=app:app ai-service/src/audit/__init__.py ./src/audit/
 COPY --chown=app:app ai-service/src/audit/object_storage.py ./src/audit/
 COPY --chown=app:app ai-service/src/audit/worker_health.py ./src/audit/
 COPY --chown=app:app ai-service/src/audit/integrity/ ./src/audit/integrity/
+# Settled Kafka consumer (retry/DLQ) shared by both workers; package is lazy.
+COPY --chown=app:app ai-service/src/messaging/ ./src/messaging/
+# Shared DB/MinIO connection config (stdlib-only; no secret defaults).
+COPY --chown=app:app ai-service/src/infrastructure/__init__.py ./src/infrastructure/
+COPY --chown=app:app ai-service/src/infrastructure/connection_config.py ./src/infrastructure/
 
 USER app
 WORKDIR /app/src
@@ -94,9 +99,14 @@ COPY --chown=app:app ai-service/src/audit/rich_media/ ./src/audit/rich_media/
 COPY --chown=app:app ai-service/src/audit/integrity/__init__.py ./src/audit/integrity/
 COPY --chown=app:app ai-service/src/audit/integrity/voice.py ./src/audit/integrity/
 
-# The model loader uses the shared settings facade for its CPU thread setting.
+# Settled Kafka consumer (retry/DLQ) shared by both workers; package is lazy.
+COPY --chown=app:app ai-service/src/messaging/ ./src/messaging/
+
+# The model loader uses the shared settings facade for its CPU thread setting;
+# connection_config is the shared DB/MinIO config (stdlib-only).
 COPY --chown=app:app ai-service/src/infrastructure/__init__.py ./src/infrastructure/
 COPY --chown=app:app ai-service/src/infrastructure/settings.py ./src/infrastructure/
+COPY --chown=app:app ai-service/src/infrastructure/connection_config.py ./src/infrastructure/
 
 # Minimal transcription surface for offline Whisper (avoid full live STT package).
 COPY --chown=app:app ai-service/docker/worker-audio-init.py ./src/audio/__init__.py
