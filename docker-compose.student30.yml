@@ -1,0 +1,114 @@
+# student-30 capacity profile: 30 concurrent live interviews on one host with
+# 16 GB RAM and a 6-8 GB NVIDIA GPU. Design: factory/jobs/2026-10-17-kaizen-audit/
+# capacity-design.md section 3; operator guide: docs/16-student30-capacity-profile.md.
+#
+# Usage (always stacked on the base file and the GPU overlay):
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml \
+#     -f docker-compose.student30.yml up -d --build
+#
+# Sum of mem_limit below = 12.375 GiB (host .wslconfig: memory=13GB, swap=4GB).
+# Every knob set here defaults to the previous behaviour in code, so dropping
+# this file restores the default deployment unchanged.
+#
+# Not set here on purpose:
+#   * NUM_HISTORY_SHARDS (temporal): fixed when the cluster is first created; it
+#     cannot change on an existing Temporal database. See the guide.
+#   * TTS provider: Piper vs VieNeu is a voice-quality decision for the admin
+#     (Admin Settings -> tts.provider); Piper is recommended for 30 sessions.
+
+services:
+  ai-service:
+    mem_limit: 4.5g
+    environment:
+      # 30 long-lived StreamAudio + up to 30 GenerateTTS + LLM unary calls.
+      GRPC_MAX_WORKERS: "96"
+      GRPC_MAX_CONCURRENT_RPCS: "96"
+      # Two whisper contexts (~0.85 GB VRAM each); finals > partials.
+      WHISPER_STREAM_CONTEXTS: "2"
+      # Global fair-share partial budget (decodes/s across all speakers).
+      STT_PARTIAL_RATE: "8"
+      # Partials encode ~7.7 s of context instead of 30 s; finals unchanged.
+      STT_PARTIAL_AUDIO_CTX: "384"
+      # 30 live sessions + reconnect headroom; extra streams -> RESOURCE_EXHAUSTED.
+      STT_MAX_STREAMS: "34"
+      TTS_MAX_CONCURRENCY: "3"
+      TTS_PHRASE_CACHE_MB: "200"
+      # No second live transcription of every answer; rich-media does it later.
+      ASSEMBLE_OFFLINE_STT: "false"
+      RICH_MEDIA_WHISPER_DEVICE: cpu
+      ORT_INTRA_OP_NUM_THREADS: "2"
+      OMP_NUM_THREADS: "2"
+
+  rich-media-worker:
+    mem_limit: 1.5g
+    build:
+      args:
+        RICH_MEDIA_WHISPER_MODEL: small
+    environment:
+      WHISPER_MODEL: small
+      RICH_MEDIA_WHISPER_MODEL: small
+      RICH_MEDIA_WHISPER_DEVICE: cpu
+      WHISPER_N_THREADS: "2"
+      OMP_NUM_THREADS: "2"
+
+  integrity-worker:
+    mem_limit: 512m
+
+  api-gateway:
+    mem_limit: 1.25g
+    environment:
+      NODE_OPTIONS: --max-old-space-size=640
+      # Seat 31 gets 503 CAPACITY_FULL; live sessions reconnect freely.
+      LIVE_SESSION_CAPACITY: "30"
+
+  mail-worker:
+    mem_limit: 384m
+    environment:
+      NODE_OPTIONS: --max-old-space-size=256
+
+  workflow-service:
+    mem_limit: 256m
+    environment:
+      GOMEMLIMIT: 200MiB
+      TEMPORAL_MAX_CONCURRENT_ACTIVITIES: "64"
+      TEMPORAL_ACTIVITY_POLLERS: "4"
+      TEMPORAL_WORKFLOW_POLLERS: "4"
+
+  postgres:
+    mem_limit: 1g
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=768MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - max_connections=120
+
+  redis:
+    mem_limit: 256m
+    # Same runtime-read password as the base file, plus a hard memory cap.
+    # noeviction: BullMQ/session keys must never be silently dropped.
+    command:
+      - sh
+      - -c
+      - 'exec redis-server --requirepass "$$REDIS_PASSWORD" --maxmemory 192mb --maxmemory-policy noeviction'
+
+  kafka:
+    mem_limit: 1g
+    environment:
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+      KAFKA_LOG_RETENTION_HOURS: "24"
+
+  temporal:
+    mem_limit: 768m
+    environment:
+      - GOMEMLIMIT=600MiB
+
+  minio:
+    mem_limit: 512m
+
+  frontend:
+    mem_limit: 512m

@@ -168,6 +168,9 @@ services:
       - interview-net
 
   temporal-ui:
+    # Operator console only; nothing depends on it. Start with
+    # `docker compose --profile ops up -d temporal-ui`.
+    profiles: ["ops"]
     image: temporalio/ui:2.55.0
     container_name: interview-temporal-ui
     restart: unless-stopped
