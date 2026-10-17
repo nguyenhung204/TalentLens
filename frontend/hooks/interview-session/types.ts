@@ -1,0 +1,79 @@
+import type { MutableRefObject } from 'react';
+import type { SessionQuestion } from '@/types/session';
+import type { InterviewAnswerSubmitRefs } from '../interview-answer/types';
+
+export type SocketEmit = (event: string, ...args: unknown[]) => void;
+export type SocketListen = (event: string, handler: (...args: unknown[]) => void) => void;
+
+/** Turn-level latches shared by the socket handlers and the room controls. */
+export interface SessionControlRefs {
+  /** Drop TTS while proctor-paused so leftover gateway chunks cannot keep talking. */
+  suppressTtsRef: MutableRefObject<boolean>;
+  /**
+   * Proctor / fullscreen-exit pause latch. Distinct from Ready barge-in:
+   * while true, session:question must NOT resumePlayback (that invert caused
+   * "exit fullscreen → AI keeps talking").
+   */
+  proctorPausedRef: MutableRefObject<boolean>;
+  isConcludingRef: MutableRefObject<boolean>;
+  closingQuestionIdRef: MutableRefObject<string | null>;
+  wasTtsPlayingRef: MutableRefObject<boolean>;
+  /** Only the matching explicit gateway end can complete this TTS turn. */
+  activeTtsStreamIdRef: MutableRefObject<number | null>;
+  /** Ignore STT until this timestamp (post-TTS echo guard). */
+  echoGuardUntilRef: MutableRefObject<number>;
+  /** Speech-clock start for answer_duration_ms. */
+  listenStartedAtRef: MutableRefObject<number | null>;
+}
+
+/** Listen-turn timer commands from useInterviewEndpointing. */
+export interface ListenTimerCommands {
+  armListenTimers: () => void;
+  armSilenceTimer: () => void;
+  armPostFinalGrace: () => void;
+  clearListenTimers: () => void;
+  clearPendingCommit: () => void;
+}
+
+/** Answer-buffer / processing commands from useInterviewAnswerSubmit. */
+export interface AnswerCommands {
+  clearPersistedSubmission: () => void;
+  endProcessing: () => void;
+  failProcessing: () => void;
+  resetAnswerBuffers: () => void;
+  syncDraftTranscript: () => void;
+}
+
+/** TTS player commands consumed by socket handlers. */
+export interface PlaybackCommands {
+  enqueueChunk: (chunk: ArrayBuffer) => void;
+  beginStream: () => void;
+  markStreamEnded: () => void;
+  stopPlayback: () => void;
+  suspendPlayback: () => void;
+  resumePlayback: () => void;
+}
+
+/** Store actions consumed by socket handlers. */
+export interface SessionStoreActions {
+  addQuestion: (question: SessionQuestion) => void;
+  setPartialTranscript: (text: string) => void;
+  completeSession: () => void;
+  failSession: (reason?: 'handshake' | 'timeout' | 'system') => void;
+  setConcluding: (concluding: boolean) => void;
+}
+
+/** Everything a socket event handler factory may touch. */
+export interface SessionEventContext
+  extends ListenTimerCommands,
+    AnswerCommands,
+    PlaybackCommands,
+    SessionStoreActions {
+  sessionId: string;
+  socketEmit: SocketEmit;
+  stopRecording: () => void;
+  answerRefs: InterviewAnswerSubmitRefs;
+  control: SessionControlRefs;
+}
+
+export type SocketEventHandler = (payload: unknown) => void;
