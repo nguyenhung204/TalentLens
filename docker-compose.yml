@@ -254,6 +254,7 @@ services:
       APP_ENV: ${APP_ENV:-development}
       GRPC_PORT: "50051"
       KAFKA_BROKERS: kafka:9092
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN is required — see .env.example}
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required — see .env.example}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required — see .env.example}
@@ -501,12 +502,9 @@ services:
     restart: on-failure
     environment:
       DATABASE_URL: postgres://interview:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — see .env.example}@postgres:5432/interview_platform
-      DB_HOST: postgres
-      DB_PORT: "5432"
-      DB_NAME: interview_platform
-      DB_USER: interview
-      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — see .env.example}
       REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required — see .env.example}@redis:6379
+      # Shared secret guarding /internal/settings (ai-service sends it).
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN is required — see .env.example}
       # Realtime Socket.IO rooms must remain distributed even if this compose
       # file is later scaled beyond one gateway instance.
       REALTIME_REQUIRE_REDIS_ADAPTER: "true"
@@ -580,6 +578,12 @@ services:
     environment:
       DATABASE_URL: postgres://interview:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — see .env.example}@postgres:5432/interview_platform
       REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required — see .env.example}@redis:6379
+      # The worker boots the full AppModule, whose MinIO provider requires credentials.
+      MINIO_ENDPOINT: minio
+      MINIO_PORT: "9000"
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required — see .env.example}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required — see .env.example}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN is required — see .env.example}
       AI_SERVICE_URL: ai-service:50051
       WORKFLOW_SERVICE_URL: workflow-service:50052
       MAIL_WORKER_PROCESS: "true"
