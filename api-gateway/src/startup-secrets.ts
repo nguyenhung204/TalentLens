@@ -63,6 +63,9 @@ export function inspectStartupSecrets(env: Env): StartupSecretsReport {
     if (KNOWN_DEFAULT_SECRETS.has(env[name] ?? '')) weak.push(name);
   }
 
+  // /internal/* fails closed without it; production must configure it.
+  if (isBlank(env.INTERNAL_API_TOKEN)) weak.push('INTERNAL_API_TOKEN');
+
   return { missing, weak };
 }
 

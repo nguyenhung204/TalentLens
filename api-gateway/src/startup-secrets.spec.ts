@@ -16,6 +16,7 @@ const STRONG_ENV = {
   MINIO_SECRET_KEY: 'X9-long-random-minio-secret',
   JWT_PRIVATE_KEY_PATH: '/run/secrets/jwt_private.pem',
   JWT_PUBLIC_KEY_PATH: '/run/secrets/jwt_public.pem',
+  INTERNAL_API_TOKEN: 'internal-shared-secret-for-tests',
 };
 
 describe('assertStartupSecrets', () => {
@@ -88,6 +89,11 @@ describe('assertStartupSecrets', () => {
     // Names only — the secret values themselves never reach the logs.
     expect(message).not.toContain('minioadmin123');
     expect(message).not.toContain('interview_secret');
+  });
+
+  it('refuses production without INTERNAL_API_TOKEN', () => {
+    const env = { ...STRONG_ENV, NODE_ENV: 'production', INTERNAL_API_TOKEN: '' };
+    expect(() => assertStartupSecrets(env, { warn })).toThrow(/INTERNAL_API_TOKEN/);
   });
 
   it('flags a DATABASE_URL without a password as weak', () => {
