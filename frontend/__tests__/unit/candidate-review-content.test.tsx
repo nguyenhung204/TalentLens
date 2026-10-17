@@ -42,10 +42,11 @@ vi.mock('@/lib/visibility-poll', async (importOriginal) => {
   };
 });
 function stubTab(name: string) {
-  return (props: Record<string, unknown>) => {
+  function StubTab(props: Record<string, unknown>) {
     h.tabProps[name] = props;
     return <div data-testid={`tab-${name}`} />;
-  };
+  }
+  return StubTab;
 }
 vi.mock('@/components/report/tab-overview', () => ({ TabOverview: stubTab('overview') }));
 vi.mock('@/components/report/tab-transcript', () => ({ TabTranscript: stubTab('transcript') }));
