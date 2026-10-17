@@ -16,6 +16,7 @@ import {
 import type { ResumeInterviewCheckpoint } from '@/features/interviews/types';
 import { useI18n } from '@/lib/i18n';
 import { deriveTurnPhase, orbStateForPhase } from '@/lib/interview/turn-state-machine';
+import { classifyStartFailure } from '@/lib/interview/start-failure';
 import { AiOrb } from './ai-orb';
 import { LiveTranscriptSubtitle } from './transcript-subtitle';
 import { InterviewPausedOverlay } from './interview-paused-overlay';
@@ -453,27 +454,33 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
       const startResult = await startInterviewSession(sessionId);
       if (!startResult.ok) {
         const msg = startResult.message ?? '';
-        // If the session was paused concurrently, route to resume flow.
-        if (startResult.status === 400 && /paused/i.test(msg)) {
+        const failure = classifyStartFailure(startResult);
+        if (failure.kind === 'paused') {
+          // Paused concurrently: route to the resume flow.
           sessionStatusRef.current = 'paused';
           setRoomGate('paused');
           gateStartedRef.current = false;
           return;
         }
-        // Infra still down — show retry overlay (do not treat as completed).
-        if (
-          startResult.status === 503 ||
-          /unavailable|temporarily/i.test(msg)
-        ) {
+        if (failure.kind === 'capacity_full') {
+          // Host at its live-room limit — not a failure. Start needs a user
+          // gesture (audio/fullscreen), so the candidate presses Start again.
+          showToast(
+            t('interview.capacityFull', { seconds: failure.retryAfterSec }),
+            'error',
+          );
+          setRoomGate('idle');
+          gateStartedRef.current = false;
+          return;
+        }
+        if (failure.kind === 'system') {
+          // Infra still down — show retry overlay (do not treat as completed).
           setRoomGate('system_failed');
           useInterviewSessionStore.getState().failSession('system');
           showToast(t('interview.systemFailedDetail'), 'error');
           return;
         }
-        if (
-          startResult.status === 400 &&
-          /forfeited|completed/i.test(msg)
-        ) {
+        if (failure.kind === 'terminal') {
           showToast(msg, 'error');
           setRoomGate('idle');
           gateStartedRef.current = false;
