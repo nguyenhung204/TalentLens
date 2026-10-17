@@ -512,19 +512,18 @@ class TestConcurrentRequests:
     """Tests for concurrent request handling (TPM exhaustion prevention)."""
 
     def test_concurrent_calls_respect_semaphore(self) -> None:
-        """Verify that semaphore limits concurrent Groq calls."""
-        from cv_analysis.groq_client import _GROQ_SEMAPHORE, _GROQ_MAX_CONCURRENT
-
-        # Verify default is 3
-        assert _GROQ_MAX_CONCURRENT == 3
-
-        client = GroqLLMClient(
-            api_key="test-key",
-            model="model-a",
-            fallback_models=[],
+        """Each (provider endpoint, lane) owns a bounded semaphore sized from env."""
+        from cv_analysis.llm_client.lanes import (
+            LANE_BATCH,
+            LaneRegistry,
+            LaneSpec,
+            provider_endpoint_key,
         )
 
-        # Test that semaphore is acquired during call
-        # (We can't easily test the actual blocking without async,
-        # but we verify the semaphore exists and is used)
-        assert _GROQ_SEMAPHORE._value == _GROQ_MAX_CONCURRENT
+        registry = LaneRegistry({LANE_BATCH: LaneSpec(max_concurrent=2, acquire_timeout=1.0)})
+        endpoint = provider_endpoint_key("https://api.groq.com/openai/v1")
+        semaphore = registry.semaphore(endpoint, LANE_BATCH)
+
+        assert semaphore is registry.semaphore(endpoint, LANE_BATCH)
+        assert semaphore._value == 2
+        assert registry.semaphore("https://api.openai.com/v1", LANE_BATCH) is not semaphore
