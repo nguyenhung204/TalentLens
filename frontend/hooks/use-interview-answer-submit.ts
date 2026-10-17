@@ -89,7 +89,7 @@ export function useInterviewAnswerSubmit({
 
   const syncDraftTranscript = useCallback(() => {
     const draft = buildCommitText(answerBufferRef.current, latestPartialRef.current);
-    setPartialTranscript(draft.length > 280 ? `â€¦${draft.slice(-280)}` : draft);
+    setPartialTranscript(draft.length > 280 ? `…${draft.slice(-280)}` : draft);
   }, [setPartialTranscript]);
 
   const restorePersistedSubmission = useCallback((): PersistedAnswerSubmission | null => {

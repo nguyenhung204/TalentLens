@@ -201,11 +201,11 @@ export async function submitTranscriptForTurn({
   firstTtsLoggedForPostRef.current = false;
   beginProcessing();
   addFinalTranscript(
-    trimmed.length > 2000 ? `${trimmed.slice(0, 2000)}â€¦` : trimmed,
+    trimmed.length > 2000 ? `${trimmed.slice(0, 2000)}…` : trimmed,
   );
   resetAnswerBuffers();
   setPartialTranscript(
-    trimmed.length > 280 ? `â€¦${trimmed.slice(-280)}` : trimmed,
+    trimmed.length > 280 ? `…${trimmed.slice(-280)}` : trimmed,
   );
 
   try {
