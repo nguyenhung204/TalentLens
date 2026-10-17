@@ -5,6 +5,10 @@ type Handler = (...args: unknown[]) => void;
 
 class FakeSocket {
   connected = false;
+  active = true;
+  connect = vi.fn(() => {
+    this.active = true;
+  });
   handlers = new Map<string, Handler[]>();
   ioHandlers = new Map<string, Handler[]>();
   emit = vi.fn();
@@ -50,7 +54,13 @@ vi.mock('socket.io-client', () => ({
   io: () => fakeSocket,
 }));
 
-import { useSocket } from '@/hooks/use-socket';
+const refreshSession = vi.fn();
+vi.mock('@/lib/api-client', () => ({
+  refreshSession: () => refreshSession(),
+}));
+
+import { MAX_AUTH_RECOVERY_ATTEMPTS, useSocket } from '@/hooks/use-socket';
+import { useInterviewSessionStore } from '@/stores/interview-session-store';
 
 const flush = () => act(async () => {
   await Promise.resolve();
@@ -144,5 +154,110 @@ describe('useSocket audio gating', () => {
     staleResolve({ acknowledged: true });
     await flush();
     expect(onJoined).not.toHaveBeenCalled();
+  });
+});
+
+describe('useSocket recovery after a server-side rejection (H8)', () => {
+  beforeEach(() => {
+    fakeSocket = new FakeSocket();
+    refreshSession.mockReset();
+    useInterviewSessionStore.getState().reset();
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.clearAllMocks();
+  });
+
+  const serverDisconnect = () =>
+    act(() => {
+      fakeSocket.connected = false;
+      fakeSocket.active = false;
+      fakeSocket.fire('disconnect', 'io server disconnect');
+    });
+
+  it('refreshes the session and reconnects when the server drops the socket', async () => {
+    refreshSession.mockResolvedValue({ id: 'u1' });
+    renderHook(() => useSocket({ sessionId: 's1' }));
+
+    serverDisconnect();
+    expect(refreshSession).toHaveBeenCalledTimes(1);
+    expect(useInterviewSessionStore.getState().connectionStatus).toBe('reconnecting');
+
+    await act(async () => {
+      await vi.runAllTimersAsync();
+    });
+    expect(fakeSocket.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('surfaces session_expired when the refresh fails', async () => {
+    refreshSession.mockResolvedValue(null);
+    renderHook(() => useSocket({ sessionId: 's1' }));
+
+    serverDisconnect();
+    await act(async () => {
+      await vi.runAllTimersAsync();
+    });
+
+    expect(fakeSocket.connect).not.toHaveBeenCalled();
+    expect(useInterviewSessionStore.getState().connectionStatus).toBe('session_expired');
+  });
+
+  it('recovers from a handshake refused by middleware (inactive connect_error)', async () => {
+    refreshSession.mockResolvedValue({ id: 'u1' });
+    renderHook(() => useSocket({ sessionId: 's1' }));
+
+    act(() => {
+      fakeSocket.active = false;
+      fakeSocket.fire('connect_error', new Error('unauthorized'));
+    });
+    await act(async () => {
+      await vi.runAllTimersAsync();
+    });
+    expect(refreshSession).toHaveBeenCalledTimes(1);
+    expect(fakeSocket.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves transport-level connect errors to socket.io backoff', () => {
+    renderHook(() => useSocket({ sessionId: 's1' }));
+    act(() => {
+      fakeSocket.active = true;
+      fakeSocket.fire('connect_error', new Error('xhr poll error'));
+    });
+    expect(refreshSession).not.toHaveBeenCalled();
+  });
+
+  it('stops after the attempt budget when the server keeps refusing', async () => {
+    refreshSession.mockResolvedValue({ id: 'u1' });
+    renderHook(() => useSocket({ sessionId: 's1' }));
+
+    for (let i = 0; i < MAX_AUTH_RECOVERY_ATTEMPTS + 2; i += 1) {
+      serverDisconnect();
+      await act(async () => {
+        await vi.runAllTimersAsync();
+      });
+    }
+
+    expect(refreshSession).toHaveBeenCalledTimes(MAX_AUTH_RECOVERY_ATTEMPTS);
+    expect(fakeSocket.connect).toHaveBeenCalledTimes(MAX_AUTH_RECOVERY_ATTEMPTS);
+    expect(useInterviewSessionStore.getState().connectionStatus).toBe('disconnected');
+  });
+
+  it('does not reconnect after unmount while a refresh is in flight', async () => {
+    let resolveRefresh!: (user: unknown) => void;
+    refreshSession.mockReturnValue(
+      new Promise((resolve) => {
+        resolveRefresh = resolve;
+      }),
+    );
+    const { unmount } = renderHook(() => useSocket({ sessionId: 's1' }));
+
+    serverDisconnect();
+    unmount();
+    await act(async () => {
+      resolveRefresh({ id: 'u1' });
+      await vi.runAllTimersAsync();
+    });
+    expect(fakeSocket.connect).not.toHaveBeenCalled();
   });
 });

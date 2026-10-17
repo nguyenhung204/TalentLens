@@ -4,6 +4,7 @@ import { useEffect, useRef, useCallback, useMemo } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
 import { getApiBaseUrl } from '@/lib/api-url';
+import { refreshSession } from '@/lib/api-client';
 import type { StreamStatusPayload } from '@/types/ws-events';
 
 // Exponential backoff with jitter
@@ -11,6 +12,14 @@ const INITIAL_DELAY = 1000; // 1 second
 const MAX_DELAY = 30000; // 30 seconds
 const JITTER_FACTOR = 0.3;
 const ACK_TIMEOUT_MS = 10_000;
+/**
+ * Server-side rejections (expired access cookie -> `disconnect(true)`) are not
+ * retried by socket.io. Each one rotates the session once, then reconnects;
+ * the budget resets after a joined connection so a later expiry recovers too.
+ */
+export const MAX_AUTH_RECOVERY_ATTEMPTS = 3;
+/** socket.io reason when the server called `socket.disconnect(true)`. */
+const SERVER_DISCONNECT_REASON = 'io server disconnect';
 
 /**
  * Compute reconnection delay with exponential backoff and bounded jitter.
@@ -88,12 +97,47 @@ export function useSocket({
     /** Bumped per connection so a late ack from an old one is ignored. */
     let connectionSeq = 0;
     let rejoinTimer: ReturnType<typeof setTimeout> | null = null;
+    let authRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
+    let authRecoveryAttempts = 0;
+    let authRecoveryPending = false;
 
     const clearRejoinTimer = () => {
       if (rejoinTimer) {
         clearTimeout(rejoinTimer);
         rejoinTimer = null;
       }
+    };
+
+    /**
+     * The server dropped us (typically an expired access token) and socket.io
+     * will not reconnect on its own: rotate the cookie via the shared refresh
+     * promise, then reconnect with backoff. A failed refresh means the session
+     * is gone - surface that instead of sitting in "disconnected" forever.
+     */
+    const recoverFromServerRejection = () => {
+      if (disposed || authRecoveryPending) return;
+      if (authRecoveryAttempts >= MAX_AUTH_RECOVERY_ATTEMPTS) {
+        // Refresh keeps succeeding but the server keeps refusing: not an
+        // expiry the client can fix.
+        setConnectionStatus('disconnected');
+        return;
+      }
+      const attempt = authRecoveryAttempts;
+      authRecoveryAttempts += 1;
+      authRecoveryPending = true;
+      setConnectionStatus('reconnecting');
+      void refreshSession().then((user) => {
+        authRecoveryPending = false;
+        if (disposed) return;
+        if (!user) {
+          setConnectionStatus('session_expired');
+          return;
+        }
+        authRecoveryTimer = setTimeout(() => {
+          authRecoveryTimer = null;
+          if (!disposed && !socket.connected) socket.connect();
+        }, getReconnectDelay(attempt));
+      });
     };
 
     const rejoinSession = (seq: number, attempt: number) => {
@@ -115,6 +159,7 @@ export function useSocket({
             throw new Error('session:join not acknowledged');
           }
           joinedRef.current = true;
+          authRecoveryAttempts = 0;
           onJoinedRef.current?.();
         })
         .catch(() => {
@@ -139,13 +184,21 @@ export function useSocket({
     });
 
     // Disconnected
-    socket.on('disconnect', () => {
+    socket.on('disconnect', (reason: Socket.DisconnectReason) => {
       connectionSeq += 1;
       clearRejoinTimer();
       const wasJoined = joinedRef.current;
       joinedRef.current = false;
       setConnectionStatus('disconnected');
       if (wasJoined) onDisconnectedRef.current?.();
+      if (reason === SERVER_DISCONNECT_REASON) recoverFromServerRejection();
+    });
+
+    // A handshake refused by server middleware leaves the socket inactive
+    // (no automatic retry); transport errors keep `active` and socket.io
+    // backs off by itself.
+    socket.on('connect_error', () => {
+      if (!socket.active) recoverFromServerRejection();
     });
 
     // Reconnect attempt in progress
@@ -162,6 +215,7 @@ export function useSocket({
     return () => {
       disposed = true;
       clearRejoinTimer();
+      if (authRecoveryTimer) clearTimeout(authRecoveryTimer);
       joinedRef.current = false;
       socket.removeAllListeners();
       socket.io.removeAllListeners();

@@ -1,9 +1,10 @@
 'use client';
 
 import { useI18n } from '@/lib/i18n';
+import type { InterviewSessionStore } from '@/stores/interview-session-store';
 
 interface ConnectionStatusProps {
-  status: 'idle' | 'connecting' | 'connected' | 'buffering' | 'checking_microphone' | 'disconnected' | 'reconnecting';
+  status: InterviewSessionStore['connectionStatus'];
 }
 
 const STATUS_META: Record<
@@ -14,6 +15,7 @@ const STATUS_META: Record<
   buffering: { color: 'bg-warning', labelKey: 'connection.buffering', pulse: true },
   checking_microphone: { color: 'bg-warning', labelKey: 'connection.checkingMicrophone', pulse: true },
   disconnected: { color: 'bg-destructive', labelKey: 'connection.disconnected', pulse: false },
+  session_expired: { color: 'bg-destructive', labelKey: 'connection.sessionExpired', pulse: false },
   reconnecting: { color: 'bg-warning', labelKey: 'connection.reconnecting', pulse: true },
   connecting: { color: 'bg-warning', labelKey: 'connection.connecting', pulse: true },
   idle: { color: 'bg-muted/40', labelKey: 'connection.idle', pulse: false },

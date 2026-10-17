@@ -784,6 +784,7 @@
   "connection.buffering": "Đang đệm",
   "connection.checkingMicrophone": "Đang kiểm tra micro…",
   "connection.disconnected": "Mất kết nối",
+  "connection.sessionExpired": "Phiên đăng nhập đã hết hạn — vui lòng đăng nhập lại",
   "connection.reconnecting": "Đang kết nối lại…",
   "connection.connecting": "Đang kết nối…",
   "connection.idle": "Chờ",
