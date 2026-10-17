@@ -340,6 +340,7 @@ def create_server(
     health_servicer.set("", health_pb2.HealthCheckResponse.SERVING)
     health_servicer.set(SERVICE_NAME, health_pb2.HealthCheckResponse.SERVING)
     server._ai_health_servicer = health_servicer  # type: ignore[attr-defined]
+    server._ai_servicer = ai_servicer  # type: ignore[attr-defined]
 
     if os.environ.get("APP_ENV", "").lower() in {"development", "dev", "test"}:
         service_names = (
@@ -359,6 +360,7 @@ def _setup_graceful_shutdown(
     registry: ServiceRegistry,
     health_servicer: health.HealthServicer | None = None,
     grace_period: float = 5.0,
+    ai_servicer: AIServiceServicer | None = None,
 ) -> threading.Event:
     """Configure signal handlers for graceful shutdown.
 
@@ -391,6 +393,10 @@ def _setup_graceful_shutdown(
         # Stop server gracefully (waits for in-flight RPCs up to grace_period)
         stopped_event = server.stop(grace_period)
         stopped_event.wait()
+
+        # Drain the servicer's bounded background pools (TTS persistence)
+        if ai_servicer is not None:
+            ai_servicer.shutdown()
 
         # Shut down internal services
         registry.shutdown()
@@ -443,6 +449,7 @@ def serve(port: int = 50051, max_workers: int | None = None) -> None:
         registry=registry,
         health_servicer=health_servicer,
         grace_period=float(os.environ.get("GRPC_GRACE_PERIOD", "5.0")),
+        ai_servicer=server._ai_servicer,  # type: ignore[attr-defined]
     )
 
     # Start the server
