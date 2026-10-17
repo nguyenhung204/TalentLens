@@ -1,6 +1,6 @@
 # student-30 capacity profile: 30 concurrent live interviews on one host with
 # 16 GB RAM and a 6-8 GB NVIDIA GPU. Design: factory/jobs/2026-10-17-kaizen-audit/
-# capacity-design.md section 3; operator guide: docs/16-student30-capacity-profile.md.
+# capacity-design.md section 3; operator guide: docs/16-profile-student30.md.
 #
 # Usage (always stacked on the base file and the GPU overlay):
 #   docker compose -f docker-compose.yml -f docker-compose.gpu.yml \
