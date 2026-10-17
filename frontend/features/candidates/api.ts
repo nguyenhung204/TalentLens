@@ -43,15 +43,60 @@ function normalizeCampaignCandidate(
   };
 }
 
-export async function listCampaignCandidates(
+/** Page size for candidate lists — the gateway's maximum `limit`. */
+export const CANDIDATE_PAGE_SIZE = 1000;
+/** Safety stop for listAllCampaignCandidates (50k candidates per campaign). */
+export const MAX_CANDIDATE_PAGES = 50;
+
+export interface CandidatePageQuery {
+  limit?: number;
+  offset?: number;
+}
+
+/**
+ * One page of a campaign's candidates. The gateway returns a plain array and
+ * caps an unparameterised call at 500 rows, so callers that need every row
+ * must use listAllCampaignCandidates instead.
+ */
+export async function listCampaignCandidatesPage(
   campaignId: string,
+  { limit = CANDIDATE_PAGE_SIZE, offset = 0 }: CandidatePageQuery = {},
 ): Promise<CampaignCandidate[]> {
+  const params = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+  });
   const candidates = await apiJson<CampaignCandidate[]>(
-    `${campaignPath(campaignId)}/candidates`,
+    `${campaignPath(campaignId)}/candidates?${params.toString()}`,
     undefined,
     'Failed to load candidates',
   );
   return candidates.map(normalizeCampaignCandidate);
+}
+
+/**
+ * Every candidate of a campaign, read page by page until a short page. The
+ * list order is stable server-side (created_at, candidate_id), so offsets do
+ * not skip or repeat rows unless the list changes mid-read.
+ */
+export async function listAllCampaignCandidates(
+  campaignId: string,
+): Promise<CampaignCandidate[]> {
+  const rows: CampaignCandidate[] = [];
+  for (let page = 0; page < MAX_CANDIDATE_PAGES; page += 1) {
+    const batch = await listCampaignCandidatesPage(campaignId, {
+      limit: CANDIDATE_PAGE_SIZE,
+      offset: page * CANDIDATE_PAGE_SIZE,
+    });
+    rows.push(...batch);
+    if (batch.length < CANDIDATE_PAGE_SIZE) {
+      return rows;
+    }
+  }
+  console.warn(
+    `Campaign ${campaignId}: stopped after ${MAX_CANDIDATE_PAGES} candidate pages`,
+  );
+  return rows;
 }
 
 export async function listAggregatedCandidates(
@@ -64,7 +109,7 @@ export async function listAggregatedCandidates(
   const candidateLists = await Promise.all(
     items.map(async (campaign) => {
       try {
-        const candidates = await listCampaignCandidates(campaign.id);
+        const candidates = await listAllCampaignCandidates(campaign.id);
         return candidates.map((candidate) => ({
           ...candidate,
           key: `${campaign.id}:${candidate.candidate_id}`,
