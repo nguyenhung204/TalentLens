@@ -55,5 +55,27 @@
     "status": "merged",
     "task": "I"
   },
-  "status": "done (advisor verdict DONE); not pushed, not merged to main"
+  "status": "round2 in progress",
+  "round2": {
+    "user_requests": [
+      "capacity: estimate not hard block",
+      "explain+fix TTS stutter",
+      "delete old worktree/tmp",
+      "fix 4 leftover risks",
+      "fix ugly mail format (test first)"
+    ],
+    "findings": "round2-findings.md",
+    "tasks": {
+      "RP": "refresh Web Lock + revoke-all; paging >500 (prompts/round2-R-P.md)",
+      "S": "split 4 files >500 lines (prompts/round2-S-split.md)",
+      "T": "TTS stutter (prompts/round2-T-tts.md)",
+      "M": "mail layout (prompts/round2-M-mail.md)",
+      "LEAD-capacity": "LIVE_SESSION_CAPACITY_MODE warn|enforce (default warn), drop STT_MAX_STREAMS from overlay"
+    },
+    "done": [
+      "old worktree aca017 removed (patch backup in scratchpad)",
+      "BITBAF7.tmp already gone"
+    ],
+    "merged": []
+  }
 }

@@ -56,13 +56,14 @@ docker compose --profile ops up -d temporal-ui   # http://localhost:8181
 | `WHISPER_STREAM_CONTEXTS` | ai-service | 1 | 2 | 2 context whisper dùng chung (~0,85 GB VRAM mỗi cái) |
 | `STT_PARTIAL_RATE` | ai-service | 0 (tắt) | 8 | Ngân sách partial toàn cục: khoảng partial mỗi người = `max(cấu hình, số người đang nói / 8)` |
 | `STT_PARTIAL_AUDIO_CTX` | ai-service | 0 (tắt) | 384 | Partial chỉ encode ~7,7 s ngữ cảnh (rẻ ~4×); **final giữ nguyên độ chính xác** |
-| `STT_MAX_STREAMS` | ai-service | 0 (không giới hạn) | 34 | Stream thứ 35 bị `RESOURCE_EXHAUSTED` |
+| `STT_MAX_STREAMS` | ai-service | 0 (không giới hạn) | 0 | Chặn cứng số stream (chỉ đặt nếu muốn tự bảo vệ RAM) |
 | `TTS_MAX_CONCURRENCY` | ai-service | 0 (không giới hạn) | 3 | Số câu được tổng hợp giọng cùng lúc |
 | `TTS_PHRASE_CACHE_MB` | ai-service | 0 (tắt) | 200 | Cache audio các câu cố định (câu kết thúc, câu chuyển ý) — không bao giờ cache câu có tên/nội dung riêng |
 | `ASSEMBLE_OFFLINE_STT` | ai-service | true | false | Không chép lại mọi câu trả lời lần hai trong ai-service |
 | `RICH_MEDIA_WHISPER_DEVICE` | ai-service, rich-media | **cpu** | cpu | STT offline không chiếm VRAM |
 | `RICH_MEDIA_WHISPER_MODEL` | rich-media | medium | small | Worker hậu kiểm nhẹ hơn (~1,5 GB) |
-| `LIVE_SESSION_CAPACITY` | api-gateway | 0 (tắt) | 30 | Phiên thứ 31 nhận 503 `CAPACITY_FULL` |
+| `LIVE_SESSION_CAPACITY` | api-gateway | 0 (tắt) | 30 | Số phiên ước tính chạy mượt |
+| `LIVE_SESSION_CAPACITY_MODE` | api-gateway | `warn` | `warn` | `warn`: vượt ước tính vẫn nhận, ghi log cảnh báo; `enforce`: phiên N+1 nhận 503 `CAPACITY_FULL` |
 | `LIVE_SESSION_RETRY_AFTER_SEC` | api-gateway | 30 | – | Giá trị `retryAfterSec` trả cho client |
 | `LIVE_SESSION_MAX_AGE_MIN` | api-gateway | 180 | – | Phiên "live" cũ hơn mức này coi như bỏ dở, không giữ chỗ |
 | `TEMPORAL_MAX_CONCURRENT_ACTIVITIES` | workflow-service | 500 | 64 | |
@@ -87,12 +88,21 @@ bị xoá ngầm — hết bộ nhớ thì lệnh ghi lỗi rõ ràng); Kafka he
   ≥30 giây audio/giây). Đây là quyết định chất lượng giọng của admin, nên mặc
   định không đổi.
 
-## 16.3. Hành vi khi đầy
+## 16.3. Hành vi khi vượt ước tính
 
-- **Phiên thứ 31**: `POST /interviews/sessions/:id/start` trả `503`
-  `{ "code": "CAPACITY_FULL", "retryAfterSec": 30, ... }`. Giao diện hiển thị
-  `interview.capacityFull` ("vui lòng bấm Bắt đầu lại sau khoảng N giây"), phòng
-  quay về trạng thái chờ — phiên **không** bị đánh dấu lỗi hệ thống.
+30 là con số **ước tính** cho cấu hình máy đích, không phải giới hạn cứng.
+
+- **Mặc định (`LIVE_SESSION_CAPACITY_MODE=warn`)**: phiên thứ 31+ vẫn được nhận.
+  Gateway ghi log `Live interviews (N) exceed the estimated capacity (30)…`.
+  Ngân sách partial STT chia đều cho số người đang nói, nên khi đông hơn thì
+  phụ đề tạm thời cập nhật thưa hơn; transcript **final** vẫn được ưu tiên, nên
+  câu trả lời không bị mất, chỉ chậm hơn.
+- **Tuỳ chọn (`LIVE_SESSION_CAPACITY_MODE=enforce`)**: phiên N+1 bị từ chối:
+  `POST /interviews/sessions/:id/start` trả `503`
+  `{ "code": "CAPACITY_FULL", "retryAfterSec": 30, ... }` + header `Retry-After`.
+  Giao diện hiển thị `interview.capacityFull` ("vui lòng bấm Bắt đầu lại sau
+  khoảng N giây"), phòng quay về trạng thái chờ — phiên **không** bị đánh dấu
+  lỗi hệ thống.
 - **Reconnect** phiên đang `interviewing` (F5, rớt mạng) **không** bị chặn: phiên
   đã live trả về ngay trước bước kiểm tra chỗ.
 - Đếm chỗ và chuyển `created → starting` chạy trong một transaction dưới
@@ -138,7 +148,9 @@ BASE_URL=http://localhost:3001 node scripts/system-tests/benchmark_concurrent_lo
 Ngưỡng đạt (N=30): 30/30 PASS; `post_speech_stt_ms` p50 ≤ 1,2 s, p95 ≤ 2,5 s;
 `post_speech_e2e_ms` p95 ≤ 5 s; partial đầu p95 ≤ 4 s; WER ≤ N=1 + 2 điểm %;
 VRAM đỉnh ≤ 5,5 GB; RSS tổng ≤ 13 GB; không container nào OOMKilled; thread
-ai-service ≤ 140; chỗ 31 bị từ chối ≤ 200 ms.
+ai-service ≤ 140. Ở chế độ `enforce`: chỗ 31 bị từ chối ≤ 200 ms. Chạy thêm
+N=35/40 để biết máy chịu được bao nhiêu trước khi p95 vượt ngưỡng — đó là con
+số nên đặt cho `LIVE_SESSION_CAPACITY`.
 
 Theo dõi trong log ai-service: dòng `whisper.cpp infer lock wait ... finals_waiting=N`
 (N tăng mãi = thiếu GPU), `STT partial budget: speakers=... deferred=...` (mỗi

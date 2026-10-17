@@ -1,4 +1,4 @@
-import { ServiceUnavailableException } from '@nestjs/common';
+import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import type { TransactionManager } from '../database';
 import type { SessionRow } from '../database/repositories/session.repository';
@@ -6,12 +6,16 @@ import type { SessionRow } from '../database/repositories/session.repository';
 /**
  * Live-interview admission control (LIVE_SESSION_CAPACITY, default 0 = off).
  *
- * The host is sized for a fixed number of concurrent live rooms (STT/TTS/GPU).
- * Admitting one more silently degrades every running interview, so the N+1th
- * start is refused up front with 503 CAPACITY_FULL. The count and the
- * created -> starting transition run in one transaction behind a global
- * advisory lock, so two concurrent /start calls can never both take the last
- * seat. Sessions already live (reconnect / repeated /start) never get here.
+ * LIVE_SESSION_CAPACITY is an *estimate* of how many concurrent live rooms the
+ * host serves well (STT/TTS/GPU). LIVE_SESSION_CAPACITY_MODE decides what
+ * happens past it:
+ * - `warn` (default): the session is admitted and a warning is logged — the
+ *   STT gate degrades gracefully (slower partials, finals keep priority).
+ * - `enforce`: the N+1th start is refused with 503 CAPACITY_FULL.
+ * The count and the created -> starting transition run in one transaction
+ * behind a global advisory lock, so in `enforce` mode two concurrent /start
+ * calls can never both take the last seat. Sessions already live (reconnect /
+ * repeated /start) never get here.
  */
 
 export const CAPACITY_FULL = 'CAPACITY_FULL';
@@ -21,6 +25,9 @@ export const LIVE_SESSION_STATUSES = ['starting', 'interviewing', 'paused'];
 
 /** Fixed pg_advisory_xact_lock key for the admission critical section. */
 export const LIVE_ADMISSION_LOCK_KEY = 724_301_030;
+
+export type CapacityMode = 'warn' | 'enforce';
+const DEFAULT_CAPACITY_MODE: CapacityMode = 'warn';
 
 const DEFAULT_RETRY_AFTER_SEC = 30;
 // A live seat older than this is treated as abandoned (no reaper moves a tab
@@ -56,7 +63,14 @@ function envInt(
   return Number.isFinite(value) && value >= 0 ? value : fallback;
 }
 
+function capacityMode(env: NodeJS.ProcessEnv): CapacityMode {
+  const raw = (env.LIVE_SESSION_CAPACITY_MODE ?? '').trim().toLowerCase();
+  return raw === 'enforce' ? 'enforce' : DEFAULT_CAPACITY_MODE;
+}
+
 export class LiveSessionAdmission {
+  private readonly logger = new Logger(LiveSessionAdmission.name);
+
   constructor(
     private readonly tx: TransactionManager,
     private readonly env: NodeJS.ProcessEnv = process.env,
@@ -68,6 +82,10 @@ export class LiveSessionAdmission {
 
   get enabled(): boolean {
     return this.capacity > 0;
+  }
+
+  get mode(): CapacityMode {
+    return capacityMode(this.env);
   }
 
   get retryAfterSec(): number {
@@ -91,7 +109,8 @@ export class LiveSessionAdmission {
    * Reserve a live seat and move the session to 'starting' atomically.
    * Returns the updated row, or null when the guarded transition lost a race
    * (same contract as SessionRepository.beginInterviewStart).
-   * Throws CapacityFullException when every seat is taken.
+   * Past capacity: `enforce` throws CapacityFullException, `warn` logs and
+   * admits.
    */
   async reserveStart(
     sessionId: string,
@@ -112,7 +131,14 @@ export class LiveSessionAdmission {
       );
       const live = Number(counted.rows[0]?.live ?? 0);
       if (live >= capacity) {
-        throw new CapacityFullException(this.retryAfterSec);
+        if (this.mode === 'enforce') {
+          throw new CapacityFullException(this.retryAfterSec);
+        }
+        this.logger.warn(
+          `Live interviews (${live + 1}) exceed the estimated capacity ` +
+            `(${capacity}); admitting session ${sessionId} — expect slower ` +
+            `partial transcripts until load drops`,
+        );
       }
       const result = await client.query<SessionRow>(
         `UPDATE interview_sessions

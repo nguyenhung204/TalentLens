@@ -29,8 +29,8 @@ services:
       STT_PARTIAL_RATE: "8"
       # Partials encode ~7.7 s of context instead of 30 s; finals unchanged.
       STT_PARTIAL_AUDIO_CTX: "384"
-      # 30 live sessions + reconnect headroom; extra streams -> RESOURCE_EXHAUSTED.
-      STT_MAX_STREAMS: "34"
+      # No hard stream cap: past the estimate the partial budget degrades
+      # gracefully (slower partials, finals keep priority).
       TTS_MAX_CONCURRENCY: "3"
       TTS_PHRASE_CACHE_MB: "200"
       # No second live transcription of every answer; rich-media does it later.
@@ -58,8 +58,11 @@ services:
     mem_limit: 1.25g
     environment:
       NODE_OPTIONS: --max-old-space-size=640
-      # Seat 31 gets 503 CAPACITY_FULL; live sessions reconnect freely.
+      # Estimated comfortable load. Past it the start is still admitted and a
+      # warning is logged; set LIVE_SESSION_CAPACITY_MODE=enforce to refuse
+      # the N+1th start with 503 CAPACITY_FULL instead.
       LIVE_SESSION_CAPACITY: "30"
+      LIVE_SESSION_CAPACITY_MODE: ${LIVE_SESSION_CAPACITY_MODE:-warn}
 
   mail-worker:
     mem_limit: 384m

@@ -110,10 +110,33 @@ describe('LiveSessionAdmission', () => {
     expect(queries[2].text).toContain("status IN ('created', 'system_failed')");
   });
 
-  it('throws 503 CAPACITY_FULL with retryAfterSec when every seat is taken', async () => {
+  it('defaults to warn mode: past the estimate it admits and logs', async () => {
+    const { tx, queries } = fakeTx(30, {
+      id: 'session-31',
+      status: 'starting',
+    });
+    const admission = new LiveSessionAdmission(tx as any, {
+      LIVE_SESSION_CAPACITY: '30',
+    });
+    const warn = jest
+      .spyOn((admission as any).logger, 'warn')
+      .mockImplementation(() => undefined);
+
+    expect(admission.mode).toBe('warn');
+    await expect(
+      admission.reserveStart('session-31', 'user-1'),
+    ).resolves.toEqual({ id: 'session-31', status: 'starting' });
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('exceed the estimated capacity (30)'),
+    );
+    expect(queries.some((q) => q.text.includes('UPDATE'))).toBe(true);
+  });
+
+  it('enforce mode: throws 503 CAPACITY_FULL with retryAfterSec when every seat is taken', async () => {
     const { tx, queries } = fakeTx(30, null);
     const admission = new LiveSessionAdmission(tx as any, {
       LIVE_SESSION_CAPACITY: '30',
+      LIVE_SESSION_CAPACITY_MODE: 'enforce',
       LIVE_SESSION_RETRY_AFTER_SEC: '45',
     });
 
@@ -130,8 +153,9 @@ describe('LiveSessionAdmission', () => {
   });
 
   describe('InterviewService.startInterview', () => {
-    it('full -> 503 CAPACITY_FULL and the session is not moved', async () => {
+    it('enforce + full -> 503 CAPACITY_FULL and the session is not moved', async () => {
       process.env.LIVE_SESSION_CAPACITY = '30';
+      process.env.LIVE_SESSION_CAPACITY_MODE = 'enforce';
       const { tx } = fakeTx(30, null);
       const { service, sessions, grpc } = buildService({
         session: createdSession,
