@@ -311,6 +311,7 @@
   "interview.forfeitedDetail": "Đã hết số lần vi phạm cho phép. Không thể tiếp tục phiên này.",
   "interview.systemFailedTitle": "Phỏng vấn bị gián đoạn",
   "interview.systemFailedDetail": "Hệ thống gặp sự cố tạm thời nên buổi phỏng vấn dừng trước khi hoàn tất. Lần thử này không được ghi nhận là đã hoàn thành.",
+  "interview.capacityFull": "Hiện tất cả phòng phỏng vấn đều đang bận. Phiên của bạn vẫn được giữ — vui lòng bấm Bắt đầu lại sau khoảng {seconds} giây.",
   "interview.systemFailedHint": "Vui lòng đợi vài phút rồi bắt đầu phiên phỏng vấn mới khi nhà tuyển dụng hướng dẫn.",
   "interview.resumeButton": "Tiếp tục phỏng vấn",
   "interview.exitButton": "Thoát",

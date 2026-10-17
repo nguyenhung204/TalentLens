@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"go.temporal.io/sdk/client"
@@ -113,10 +115,27 @@ func DefaultPoolConfig() PoolConfig {
 		TemporalHost:                     host,
 		Namespace:                        namespace,
 		MaxConcurrentWorkflowExecutions:  DefaultMaxConcurrentWorkflowExecutions,
-		MaxConcurrentActivityExecutions:  DefaultMaxConcurrentActivityExecutions,
-		MaxConcurrentWorkflowTaskPollers: DefaultMaxConcurrentWorkflowTaskPollers,
-		MaxConcurrentActivityTaskPollers: DefaultMaxConcurrentActivityTaskPollers,
+		MaxConcurrentActivityExecutions:  envPositiveInt("TEMPORAL_MAX_CONCURRENT_ACTIVITIES", DefaultMaxConcurrentActivityExecutions),
+		MaxConcurrentWorkflowTaskPollers: envPositiveInt("TEMPORAL_WORKFLOW_POLLERS", DefaultMaxConcurrentWorkflowTaskPollers),
+		MaxConcurrentActivityTaskPollers: envPositiveInt("TEMPORAL_ACTIVITY_POLLERS", DefaultMaxConcurrentActivityTaskPollers),
 	}
+}
+
+// envPositiveInt reads a positive integer knob; unset or invalid keeps the
+// default so a deployment without the variable behaves exactly as before.
+// Small-host profiles (docker-compose.student30.yml) lower these to cap
+// goroutines/memory on a 16 GB machine.
+func envPositiveInt(name string, def int) int {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		log.Printf("invalid %s=%q; using default %d", name, raw, def)
+		return def
+	}
+	return v
 }
 
 // NewPool creates a new worker Pool connected to the Temporal server.
@@ -155,8 +174,9 @@ func NewPool(ctx context.Context, cfg PoolConfig) (*Pool, error) {
 	})
 	pool.workers = append(pool.workers, backgroundWorker)
 
-	log.Printf("Temporal worker pool created: interview-workflows (concurrency=%d), background-tasks (concurrency=200)",
-		cfg.MaxConcurrentWorkflowExecutions)
+	log.Printf("Temporal worker pool created: interview-workflows (workflows=%d activities=%d pollers wf=%d act=%d), background-tasks (concurrency=200)",
+		cfg.MaxConcurrentWorkflowExecutions, cfg.MaxConcurrentActivityExecutions,
+		cfg.MaxConcurrentWorkflowTaskPollers, cfg.MaxConcurrentActivityTaskPollers)
 
 	return pool, nil
 }

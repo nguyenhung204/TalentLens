@@ -1,0 +1,183 @@
+"""TTS_MAX_CONCURRENCY semaphore + fixed-phrase cache (both default off)."""
+
+from __future__ import annotations
+
+import threading
+import time
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from config_loader import cfg
+import ai_service_pb2 as pb2
+from audio.synthesis.capacity import (
+    GATEWAY_CLOSING_PHRASES,
+    PhraseCache,
+    SynthesisLimiter,
+    default_fixed_phrases,
+)
+from tts_service import TTSService
+
+CLOSING_EN = GATEWAY_CLOSING_PHRASES[1]
+
+
+def _settings(monkeypatch, provider: str = "piper") -> None:
+    values = {"tts.disabled": "false", "tts.provider": provider}
+    monkeypatch.setattr(cfg, "get", lambda key, default="": values.get(key, default))
+
+
+def _service(monkeypatch, piper: MagicMock, **env: str) -> TTSService:
+    for name in ("TTS_MAX_CONCURRENCY", "TTS_PHRASE_CACHE_MB"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    _settings(monkeypatch)
+    with patch.object(TTSService, "_try_init_piper", return_value=piper):
+        return TTSService()
+
+
+def _req(text: str, voice: str = "en") -> pb2.TTSRequest:
+    return pb2.TTSRequest(text=text, voice_id=voice, session_id="s-1")
+
+
+# --- limiter ----------------------------------------------------------------
+
+
+def test_limiter_disabled_passes_through():
+    limiter = SynthesisLimiter(0)
+    assert limiter.enabled is False
+    assert list(limiter.iter_limited(iter([1, 2, 3]))) == [1, 2, 3]
+
+
+def test_limiter_bounds_parallel_synthesis():
+    limiter = SynthesisLimiter(2)
+    active = 0
+    peak = 0
+    lock = threading.Lock()
+
+    def engine():
+        nonlocal active, peak
+        for _ in range(3):
+            with lock:
+                active += 1
+                peak = max(peak, active)
+            time.sleep(0.02)
+            with lock:
+                active -= 1
+            yield b"x"
+
+    threads = [
+        threading.Thread(target=lambda: list(limiter.iter_limited(engine())))
+        for _ in range(6)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert peak == 2
+
+
+def test_limiter_releases_slot_while_consumer_holds_chunk():
+    """A slow gRPC consumer must not pin a synthesis slot."""
+    limiter = SynthesisLimiter(1)
+    first = limiter.iter_limited(iter([b"a", b"b"]))
+    assert next(first) == b"a"  # consumer now "busy" with chunk a
+    other = list(limiter.iter_limited(iter([b"z"])))
+    assert other == [b"z"]
+    first.close()
+
+
+def test_service_default_has_no_limit(monkeypatch):
+    piper = MagicMock()
+    piper.synthesize_stream.return_value = iter([b"A", b"B"])
+    service = _service(monkeypatch, piper)
+    assert service._limiter.enabled is False
+    assert service._phrase_cache.enabled is False
+    assert [c.data for c in service.generate(_req("Hello there"))] == [b"A", b"B"]
+
+
+def test_service_reads_max_concurrency(monkeypatch):
+    piper = MagicMock()
+    service = _service(monkeypatch, piper, TTS_MAX_CONCURRENCY="3")
+    assert service._limiter.max_concurrency == 3
+
+
+# --- phrase cache -----------------------------------------------------------
+
+
+def test_registry_contains_fixed_lines_only():
+    phrases = default_fixed_phrases()
+    assert CLOSING_EN in phrases
+    assert "Thank you. Let's move on to the next question." in phrases
+    assert not any("{" in p for p in phrases)
+
+
+def test_cache_lru_evicts_by_bytes():
+    cache = PhraseCache(10, phrases=lambda: frozenset())
+    cache.put("a", [b"12345"])
+    cache.put("b", [b"12345"])
+    cache.get("a")  # a is now most recent
+    cache.put("c", [b"12345"])
+    assert cache.get("b") is None
+    assert cache.get("a") == (b"12345",)
+    assert cache.size_bytes == 10
+    cache.put("huge", [b"x" * 11])  # larger than the whole cache: skipped
+    assert cache.get("huge") is None
+
+
+def test_cache_key_separates_provider_voice_style():
+    k = PhraseCache.key
+    base = k("piper", "en", "default", "Hello")
+    assert base == k("piper", "en", "default", "  Hello ")
+    assert base != k("vieneu", "en", "default", "Hello")
+    assert base != k("piper", "vi", "default", "Hello")
+    assert base != k("piper", "en", "calm", "Hello")
+
+
+def test_fixed_phrase_served_from_cache_second_time(monkeypatch):
+    piper = MagicMock()
+    piper.synthesize_stream.side_effect = lambda *a, **k: iter([b"C1", b"C2"])
+    service = _service(monkeypatch, piper, TTS_PHRASE_CACHE_MB="1")
+
+    first = [(c.data, c.sequence_number) for c in service.generate(_req(CLOSING_EN))]
+    second = [(c.data, c.sequence_number) for c in service.generate(_req(CLOSING_EN))]
+
+    assert first == second == [(b"C1", 0), (b"C2", 1)]
+    assert piper.synthesize_stream.call_count == 1
+    assert service._phrase_cache.hits == 1
+
+
+def test_personalised_text_never_cached(monkeypatch):
+    piper = MagicMock()
+    piper.synthesize_stream.side_effect = lambda *a, **k: iter([b"G"])
+    service = _service(monkeypatch, piper, TTS_PHRASE_CACHE_MB="1")
+    greeting = "Hello Nguyen Van A, welcome to your interview."
+
+    list(service.generate(_req(greeting)))
+    list(service.generate(_req(greeting)))
+
+    assert piper.synthesize_stream.call_count == 2
+    assert service._phrase_cache.size_bytes == 0
+
+
+def test_failed_synthesis_is_not_cached(monkeypatch):
+    piper = MagicMock()
+
+    def broken(*_a, **_k):
+        yield b"partial"
+        raise RuntimeError("engine crashed")
+
+    piper.synthesize_stream.side_effect = broken
+    service = _service(monkeypatch, piper, TTS_PHRASE_CACHE_MB="1")
+    with pytest.raises(Exception):
+        list(service.generate(_req(CLOSING_EN)))
+    assert service._phrase_cache.size_bytes == 0
+
+
+def test_cache_off_by_default_even_for_fixed_phrase(monkeypatch):
+    piper = MagicMock()
+    piper.synthesize_stream.side_effect = lambda *a, **k: iter([b"C"])
+    service = _service(monkeypatch, piper)
+    list(service.generate(_req(CLOSING_EN)))
+    list(service.generate(_req(CLOSING_EN)))
+    assert piper.synthesize_stream.call_count == 2

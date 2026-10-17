@@ -69,7 +69,15 @@ export interface AnswerSubmissionRecovery {
 
 export type StartInterviewResult =
   | { ok: true }
-  | { ok: false; status: number; message: string | null };
+  | {
+      ok: false;
+      status: number;
+      message: string | null;
+      /** Machine-readable reason, e.g. 'CAPACITY_FULL' (503). */
+      code?: string;
+      /** Seconds the server asks the client to wait before retrying. */
+      retryAfterSec?: number;
+    };
 
 export type ResumeInterviewCheckpoint = InterviewSessionCheckpoint;
 

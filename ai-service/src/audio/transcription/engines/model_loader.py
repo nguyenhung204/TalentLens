@@ -131,7 +131,13 @@ class WhisperModelLoader:
         infer_lock: threading.Lock | None = None,
         *,
         allow_cpu_heavy: bool = False,
+        model_dir: Path | None = None,
+        hide_cuda_on_cpu: bool = True,
     ) -> None:
+        # Explicit weights directory (offline callers) instead of mutating the
+        # process-wide WHISPER_MODEL_DIR that live STT and Silero also read.
+        self.model_dir = model_dir
+        self.hide_cuda_on_cpu = hide_cuda_on_cpu
         # Optional dedicated inference lock. Offline/rich-media callers pass their
         # own lock so a slow CPU pass never blocks the realtime GPU stream engines
         # (which share the module-wide default lock in WhisperCppBackend).
@@ -236,9 +242,13 @@ class WhisperModelLoader:
                 f"Set WHISPER_MODEL_DEVICE=cpu for CPU fallback mode."
             ) from exc
 
+    def _load_kwargs(self) -> dict[str, bool]:
+        # Only pass the flag when it deviates from the loader's default.
+        return {} if self.hide_cuda_on_cpu else {"hide_cuda_on_cpu": False}
+
     def instantiate(self, model_name: str) -> WhisperCppBackend:
         """Construct WhisperCppBackend from a resolved GGML path."""
-        resolved_name, path = resolve_available_ggml_path(model_name)
+        resolved_name, path = resolve_available_ggml_path(model_name, self.model_dir)
         self.model_name = resolved_name
         self.model_path = path
         n_threads = cfg.getint("stt.cpu_threads", 0)
@@ -246,6 +256,7 @@ class WhisperModelLoader:
             str(path),
             device=self.device,
             n_threads=n_threads or None,
+            **self._load_kwargs(),
         )
         extra_models = []
         # Only the shared realtime backend gets a context pool; offline callers
@@ -258,6 +269,7 @@ class WhisperModelLoader:
                         str(path),
                         device=self.device,
                         n_threads=n_threads or None,
+                        **self._load_kwargs(),
                     )
                 )
             except Exception as exc:  # noqa: BLE001

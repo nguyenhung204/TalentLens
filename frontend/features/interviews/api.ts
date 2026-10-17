@@ -27,11 +27,14 @@ function mediaSessionPath(sessionId: string): string {
   return `/media/sessions/${encodeURIComponent(sessionId)}`;
 }
 
-async function errorMessage(response: Response): Promise<string | null> {
-  const body = await response.json().catch(() => null);
+function messageFromBody(body: unknown): string | null {
   if (!body || typeof body !== 'object' || !('message' in body)) return null;
   const message = (body as { message?: unknown }).message;
   return typeof message === 'string' && message.trim() ? message : null;
+}
+
+async function errorMessage(response: Response): Promise<string | null> {
+  return messageFromBody(await response.json().catch(() => null));
 }
 
 /** Preserves start-specific status semantics needed by the interview room gate. */
@@ -42,11 +45,24 @@ export async function startInterviewSession(
     method: 'POST',
   });
   if (response.ok) return { ok: true };
-  return {
+  const body: unknown = await response.json().catch(() => null);
+  const result: StartInterviewResult = {
     ok: false,
     status: response.status,
-    message: await errorMessage(response),
+    message: messageFromBody(body),
   };
+  if (body && typeof body === 'object') {
+    const { code, retryAfterSec } = body as {
+      code?: unknown;
+      retryAfterSec?: unknown;
+    };
+    if (typeof code === 'string') result.code = code;
+    const headerRetry = Number(response.headers.get('Retry-After'));
+    const retry =
+      typeof retryAfterSec === 'number' ? retryAfterSec : headerRetry;
+    if (Number.isFinite(retry) && retry > 0) result.retryAfterSec = retry;
+  }
+  return result;
 }
 
 export function resumeInterviewSession(

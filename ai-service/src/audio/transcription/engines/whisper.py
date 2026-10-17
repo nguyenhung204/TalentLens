@@ -36,6 +36,7 @@ from ..whisper_policy import (
     usable_pcm_bytes,
 )
 from .model_loader import WhisperModelLoader
+from .partial_budget import get_partial_budget, next_stream_key, partial_audio_ctx
 from .whisper_cpp import PRIORITY_FINAL, PRIORITY_PARTIAL, InferenceBusy
 
 logger = logging.getLogger(__name__)
@@ -97,6 +98,8 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
         self._cached_initial_prompt: str | None = None
         self._pending_container_bytes = bytearray()
         self._load_lock = threading.Lock()
+        # Identity in the process-wide partial budget (active-speaker registry).
+        self._stream_key = next_stream_key()
         self._vad: SileroVadOnnx | None = (
             vad_from_config(self._config.vad_parameters)
             if self._config.vad_filter
@@ -214,7 +217,9 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
         engine._hotwords = list(self._hotwords)
         engine._cached_initial_prompt = None
         engine._pending_container_bytes = bytearray()
-        # Per-stream VAD state; shared C-model + _infer_lock stay on parent copy.
+        engine._stream_key = next_stream_key()
+        # Per-stream VAD state (LSTM/context); the Silero ORT session itself is
+        # shared process-wide. Shared C-model + _infer_lock stay on parent copy.
         if self._config.vad_filter:
             engine._vad = vad_from_config(self._config.vad_parameters)
         else:
@@ -469,6 +474,9 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
 
         now = time.monotonic()
         partial_interval = self._partial_interval_seconds()
+        budget = get_partial_budget()
+        if budget.enabled and not utterance_ended:
+            budget.note_speaking(self._stream_key)
         partial_due = (
             partial_interval > 0
             and self._bytes_since_transcribe
@@ -477,7 +485,12 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
         )
         if not (utterance_ended or partial_due):
             return []
+        if not utterance_ended and not budget.allow(self._stream_key, partial_interval):
+            # Global partial budget exhausted for this speaker: keep the byte
+            # counter so the next chunk asks again. Finals never get here.
+            return []
 
+        pending_bytes = self._bytes_since_transcribe
         self._bytes_since_transcribe = 0
         self._last_transcribe_time = now
         # Partials: sliding window only (keeps GPU latency ~constant as speech grows).
@@ -490,7 +503,9 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
         hypothesis = self._run_whisper(infer_pcm, is_final=utterance_ended)
         if hypothesis is None:
             # Partial skipped: a final (any session) holds the decoder. Keep the
-            # last stable partial; the next partial interval retries.
+            # last stable partial and the unconsumed byte count; the next
+            # partial interval retries.
+            self._bytes_since_transcribe += pending_bytes
             return []
         if utterance_ended:
             if hypothesis and self._current_hypothesis:
@@ -556,6 +571,11 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
         }
         if cfg.vad_filter:
             kwargs["vad_parameters"] = cfg.vad_parameters
+        audio_ctx = partial_audio_ctx()
+        if audio_ctx > 0:
+            # pywhispercpp keeps decode params on the model between calls, so
+            # finals must reset to the full context (0) explicitly.
+            kwargs["audio_ctx"] = 0 if is_final else audio_ctx
         return kwargs
 
     def _partial_should_yield(self) -> bool:
@@ -877,6 +897,7 @@ class WhisperTranscriptionEngine(TranscriptionEngine):
         self._cached_initial_prompt = None
         if self._vad is not None:
             self._vad.reset_state()
+        get_partial_budget().release(self._stream_key)
         # Preserve last_cadence_metrics across reset so StreamAudio can read it
         # after process_stream; clear only the staging buffers.
         self._last_timing_segments = []

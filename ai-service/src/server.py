@@ -300,6 +300,36 @@ def _max_concurrent_rpcs(max_workers: int) -> int:
     return max(1, min(configured, max_workers))
 
 
+def log_thread_budget(max_workers: int) -> dict[str, int]:
+    """Log how the gRPC pool is expected to be consumed at peak.
+
+    Each StreamAudio and GenerateTTS stream pins one pool thread for its
+    lifetime, so STT_MAX_STREAMS + TTS + unary LLM calls must fit in
+    ``max_workers`` or health checks start failing under load.
+    """
+    budget = {
+        "grpc_workers": max_workers,
+        "max_concurrent_rpcs": _max_concurrent_rpcs(max_workers),
+        "stt_max_streams": _env_int("STT_MAX_STREAMS", 0),
+        "tts_max_concurrency": _env_int("TTS_MAX_CONCURRENCY", 0),
+        "whisper_stream_contexts": _env_int("WHISPER_STREAM_CONTEXTS", 1),
+        "omp_num_threads": _env_int("OMP_NUM_THREADS", 0),
+        "ort_intra_op_threads": _env_int("ORT_INTRA_OP_NUM_THREADS", 0),
+    }
+    logger.info(
+        "Thread budget: %s", " ".join(f"{k}={v}" for k, v in budget.items())
+    )
+    streams = budget["stt_max_streams"]
+    if streams and streams * 2 > budget["max_concurrent_rpcs"]:
+        logger.warning(
+            "Thread budget tight: STT_MAX_STREAMS=%d leaves %d RPC slots for "
+            "concurrent TTS/LLM/health (raise GRPC_MAX_WORKERS)",
+            streams,
+            budget["max_concurrent_rpcs"] - streams,
+        )
+    return budget
+
+
 def create_server(
     port: int = 50051,
     max_workers: int | None = None,
@@ -459,10 +489,7 @@ def serve(port: int = 50051, max_workers: int | None = None) -> None:
     logger.info(f"AI Service gRPC server started on port {port}")
     logger.info("  - Reflection enabled")
     logger.info(f"  - Health check: {SERVICE_NAME}")
-    logger.info(
-        f"  - Max workers: {max_workers} "
-        f"(max concurrent RPCs: {_max_concurrent_rpcs(max_workers)})"
-    )
+    log_thread_budget(max_workers)
 
     # Wait for shutdown signal
     shutdown_event.wait()

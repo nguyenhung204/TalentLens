@@ -311,6 +311,7 @@
   "interview.forfeitedDetail": "Maximum violation attempts reached. This session cannot be continued.",
   "interview.systemFailedTitle": "Interview interrupted",
   "interview.systemFailedDetail": "A temporary system issue stopped this interview before it could finish. This attempt was not counted as completed.",
+  "interview.capacityFull": "All interview rooms are busy right now. Your session is saved — please press Start again in about {seconds} seconds.",
   "interview.systemFailedHint": "Please wait a few minutes, then start a new interview session when prompted by your recruiter.",
   "interview.resumeButton": "Continue interview",
   "interview.exitButton": "Exit",

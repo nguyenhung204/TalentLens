@@ -35,6 +35,7 @@ import {
   type SessionRealtimeNotifier,
 } from './session-realtime.notifier';
 import { AnswerSubmissionRelayWorker } from './answer-submission-relay.worker';
+import { LiveSessionAdmission } from './live-session-admission';
 
 @Injectable()
 export class InterviewService {
@@ -289,6 +290,13 @@ export class InterviewService {
   /**
    * Mark session as actively interviewing (called when room starts).
    */
+  private admission?: LiveSessionAdmission;
+
+  private liveAdmission(): LiveSessionAdmission {
+    this.admission ??= new LiveSessionAdmission(this.tx);
+    return this.admission;
+  }
+
   async startInterview(
     userId: string,
     sessionId: string,
@@ -326,7 +334,12 @@ export class InterviewService {
         );
       }
 
-      const result = await this.sessions.beginInterviewStart(sessionId, userId);
+      // LIVE_SESSION_CAPACITY > 0: count live seats + transition atomically
+      // (throws 503 CAPACITY_FULL). Off: the original guarded transition.
+      const admission = this.liveAdmission();
+      const result = admission.enabled
+        ? await admission.reserveStart(sessionId, userId)
+        : await this.sessions.beginInterviewStart(sessionId, userId);
       if (result) {
         pendingStart = result as InterviewSession;
       } else {
