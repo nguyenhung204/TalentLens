@@ -4,7 +4,6 @@ import { FakeRedis } from './__tests__/fake-redis';
 import { RefreshTokenStore } from './refresh-token.store';
 
 const DAY_SECONDS = 86_400;
-const REUSE_GRACE_MS = 10_000;
 
 function makeConfig(overrides: Record<string, unknown> = {}): ConfigService {
   return {
@@ -154,7 +153,7 @@ describe('RefreshTokenStore', () => {
       const otherDevice = await store.issue('user-1');
       const rotated = await store.issue('user-1');
       await store.consume(stolen);
-      jest.advanceTimersByTime(REUSE_GRACE_MS + 1);
+      jest.advanceTimersByTime(60_000);
 
       await expect(store.consume(stolen)).resolves.toBeNull();
 
@@ -162,15 +161,14 @@ describe('RefreshTokenStore', () => {
       await expect(store.consume(rotated)).resolves.toBeNull();
     });
 
-    it('refuses but does not revoke when a token is replayed within the concurrent-refresh grace window', async () => {
-      const raced = await store.issue('user-1');
-      const otherTab = await store.issue('user-1');
-      await store.consume(raced);
-      jest.advanceTimersByTime(REUSE_GRACE_MS - 1);
+    it('revokes every session even when the replay comes immediately after rotation', async () => {
+      const stolen = await store.issue('user-1');
+      const otherDevice = await store.issue('user-1');
+      await store.consume(stolen);
 
-      await expect(store.consume(raced)).resolves.toBeNull();
+      await expect(store.consume(stolen)).resolves.toBeNull();
 
-      await expect(store.consume(otherTab)).resolves.toBe('user-1');
+      await expect(store.consume(otherDevice)).resolves.toBeNull();
     });
 
     it('does not touch other users when a token is replayed', async () => {
