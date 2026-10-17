@@ -16,6 +16,7 @@ import type { AudioInputDevice } from '@/lib/audio-devices';
 import type { AudioLevelSource } from '@/lib/audio/audio-level-store';
 import { AudioUplink } from '@/lib/interview/audio-uplink';
 import type {
+  SessionConcludingPayload,
   SessionQuestionPayload,
   SessionTurnProcessedPayload,
   StreamStatusPayload,
@@ -276,6 +277,7 @@ export function useInterviewSession({
    */
   const proctorPausedRef = useRef(false);
   const isConcludingRef = useRef(false);
+  const closingQuestionIdRef = useRef<string | null>(null);
   const wasTtsPlayingRef = useRef(false);
   /** Only the matching explicit gateway end can complete this TTS turn. */
   const activeTtsStreamIdRef = useRef<number | null>(null);
@@ -402,7 +404,12 @@ export function useInterviewSession({
       echoGuardUntilRef.current = Date.now() + 1000;
       const current = useInterviewSessionStore.getState().currentQuestion;
       const mainId = answerRefs.mainQuestionRef.current?.questionId;
-      const qid = mainId || current?.questionId || '';
+      // While concluding, only the closing turn id can finalize the handshake.
+      const qid =
+        (isConcludingRef.current && closingQuestionIdRef.current) ||
+        mainId ||
+        current?.questionId ||
+        '';
       socketEmit('tts:playback_finished', {
         sessionId,
         questionId: qid || undefined,
@@ -651,8 +658,12 @@ export function useInterviewSession({
       resumePlayback();
     };
 
-    const handleSessionConcluding = () => {
+    const handleSessionConcluding = (payload: unknown) => {
       isConcludingRef.current = true;
+      const closingId = (payload as Partial<SessionConcludingPayload> | null)
+        ?.questionId;
+      closingQuestionIdRef.current =
+        typeof closingId === 'string' && closingId ? closingId : null;
       setConcluding(true);
       proctorPausedRef.current = true;
       suppressTtsRef.current = false;

@@ -1,2 +1,37 @@
 # Yêu cầu ngoài vùng sở hữu (append, ghi task ID)
 
+
+## Task A (infra) — 2026-10-17
+- **docs/ drift (ngoài vùng A, A chỉ sửa câu nhắc tunnel)**: cần cập nhật sau merge A:
+  `docs/06-co-so-du-lieu-erd.md:22,331,1182,1205`, `docs/03-kien-truc-he-thong.md:696`,
+  `docs/14-bao-mat-phan-quyen.md:54,474,484,633,638`, `docs/15-cau-hinh-van-hanh.md:142,161,577`
+  — `07-seed-accounts.sql` → `docker/seed/10-seed-accounts.sql` (chỉ khi `SEED_DEMO_DATA=true`),
+  `07-system-template-owner.sql` (placeholder không role, mật khẩu ngẫu nhiên),
+  `29-development-demo-data.sql` → `docker/seed/20-development-demo-data.sql` + `34-mail-template-body-fixes.sql`;
+  `JWT_SECRET` đã xóa khỏi compose/.env.example; `TEMPORAL_DB_PASSWORD` đã xóa khỏi .env.example (biến chết).
+- **Biến mới trong `.env.example`** (A đã thêm): `REDIS_PASSWORD` (bắt buộc), `SEED_DEMO_DATA=false`.
+  `POSTGRES_PASSWORD`, `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD` để trống (bắt buộc điền).
+- **Dev chạy service ngoài Docker** (`api-gateway/.env` local, gitignored): `REDIS_URL` phải có mật khẩu
+  `redis://:<REDIS_PASSWORD>@localhost:6379` vì Redis giờ bật `--requirepass`.
+- **CI sẽ đỏ cho tới khi các task khác merge**: api-gateway `tsc` (9 lỗi spec — B1/B2), frontend `npm run lint`
+  (5 error — E). Đây là chủ đích (bỏ che lỗi), không phải lỗi của A.
+
+## B2 — api-gateway secrets (cho task A / lead)
+- `mail-worker` (docker-compose.yml) khởi tạo cùng `AppModule` → MinIO provider giờ throw khi thiếu biến. Cần thêm vào env `mail-worker`: `MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?...}`, `MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?...}` (và `MINIO_ENDPOINT: minio`). Thiếu → mail-worker crash khi boot với "Missing required environment variable(s): MINIO_ACCESS_KEY, MINIO_SECRET_KEY".
+- api-gateway (+ mail-worker) giờ bắt buộc `DATABASE_URL`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY` ở MỌI môi trường (không còn fallback trong code). `DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD` trong compose của api-gateway không được code đọc (chỉ `DATABASE_URL`) — A có thể xóa nếu muốn gọn.
+- Production còn bắt buộc `JWT_PRIVATE_KEY`|`JWT_PRIVATE_KEY_PATH` và `JWT_PUBLIC_KEY`|`JWT_PUBLIC_KEY_PATH`; dev thiếu thì chỉ WARN (cặp khóa tạm thời). `.env.example` nên ghi chú.
+- **Biến mới `INTERNAL_API_TOKEN`** (B2, finding /internal/settings): secret ngẫu nhiên dài (vd `openssl rand -hex 32`), dùng chung giữa api-gateway và ai-service. Task A: thêm vào `.env.example` + compose env của `api-gateway` và `ai-service` dạng `${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN is required}`. Gateway: thiếu → `/internal/settings` trả 401 (fail closed); production thiếu → không boot; dev thiếu → WARN.
+- **Client cần sửa (ngoài vùng B2)**: `ai-service/src/infrastructure/settings.py:~274` (`ConfigLoader.refresh_once`, `urllib.request.Request`) phải gửi header `x-internal-token: <INTERNAL_API_TOKEN>` (đọc env `INTERNAL_API_TOKEN`). Đây là client DUY NHẤT của `/internal/settings` (grep: workflow-service/frontend không gọi). Chưa sửa → ai-service nhận 401 và chạy bằng snapshot/default local (không crash), nhưng mất hot-reload setting admin. Gợi ý gán cho C1/C2 hoặc lead.
+
+## E → A (frontend CSP, không chặn — follow-up)
+- Task E thêm CSP ở `frontend/lib/security-headers.ts` nhưng CHƯA giới hạn `connect-src`/`media-src`/`img-src`/`frame-src` vì origin API (`API_PUBLIC_URL`) và origin MinIO presigned (`MINIO_PUBLIC_HOST`/`MINIO_PUBLIC_PORT`/`MINIO_PUBLIC_USE_SSL`) chỉ biết lúc runtime, còn `next.config` headers cố định lúc build.
+- Đề xuất (wave sau): compose truyền thêm cho service `frontend` biến origin MinIO công khai (vd `MINIO_PUBLIC_ORIGIN=http://localhost:9000`), rồi frontend dựng CSP theo request trong `proxy.ts` (kèm nonce để bỏ `'unsafe-inline'`). Không cần cho wave này.
+
+## C2 (ai-service LLM/gRPC)
+- `.env.example` (task A): add `LLM_EVAL_MAX_CONCURRENT_CALLS=4` (interview scoring lane per provider), `LLM_EVAL_ACQUIRE_TIMEOUT_SECONDS=120`; note `GROQ_MAX_CONCURRENT_CALLS` (CV/JD batch lane) default changed 3 -> 2 and now sizes every provider's batch lane (name kept for compatibility). Optional: `GROQ_LIVE_MAX_CONCURRENT_CALLS=8`.
+- `ai-service/src/server.py` (not C2-owned): in `_handle_shutdown`, after `stopped_event.wait()` and before `registry.shutdown()`, call `ai_servicer.shutdown()` (pass the servicer into `_setup_graceful_shutdown`) so the bounded TTS persistence pool drains explicitly. Without it the pool is still joined at interpreter exit (ThreadPoolExecutor atexit).
+## B1→E (socket contract)
+- `auth:expired` `{ reason: 'token_expired' }` is emitted before `disconnect(true)` when the socket's access token expires (and `session:join` with an expired token → WsException 'Token expired'). Client: refresh → reconnect → re-join with `recoverTurnId`.
+- `session:concluding` now carries optional `questionId` (closing turn). Echo it as `questionId` in `tts:playback_finished` after the goodbye TTS; until then the gateway TTL fallback ends the session. Add `questionId?: string` to `SessionConcludingPayload` in `frontend/types/ws-events.ts`.
+- `media:recording_clock` / `media:tts_playhead` with a different `sessionId` → 'Forbidden' (current client OK).
+

@@ -46,6 +46,8 @@ export interface SessionConcludingPayload {
   sessionId: string;
   message: string;
   fallbackTtlMs: number;
+  /** Closing turn id; echoed in tts:playback_finished to finalize the handshake. */
+  questionId?: string;
 }
 
 export interface SessionTerminatedPayload {

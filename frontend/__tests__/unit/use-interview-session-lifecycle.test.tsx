@@ -100,6 +100,27 @@ describe('useInterviewSession lifecycle', () => {
     });
   });
 
+  it('echoes the closing turn id when the goodbye TTS finishes', () => {
+    renderHook(() => useInterviewSession({ sessionId: 's-1' }));
+    act(() => fire('session:question', questionPayload));
+    act(() =>
+      fire('session:concluding', {
+        sessionId: 's-1',
+        message: 'Thank you',
+        fallbackTtlMs: 5000,
+        questionId: 'closing-1',
+      }),
+    );
+
+    act(() => useInterviewSessionStore.getState().setTTSPlaying(true));
+    act(() => useInterviewSessionStore.getState().setTTSPlaying(false));
+
+    expect(socketEmit).toHaveBeenCalledWith(
+      'tts:playback_finished',
+      expect.objectContaining({ sessionId: 's-1', questionId: 'closing-1' }),
+    );
+  });
+
   it('restarts the mic after a StrictMode simulated remount', () => {
     function ActiveRoomProbe() {
       useInterviewSession({ sessionId: 's-1', autoStartMic: true });

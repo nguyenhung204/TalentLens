@@ -1,0 +1,55 @@
+{
+  "id": "2026-10-17-kaizen-audit",
+  "size": "XL",
+  "integration_branch": "kaizen/2026-10-17",
+  "user_decisions": {
+    "scope": "all 4 batches + capacity optimization + junk cleanup",
+    "target_hw": "16GB RAM, 6-8GB VRAM, 30 concurrent sessions",
+    "tunnel": "delete tunnel scripts entirely",
+    "junk": "delete unreferenced files, list in commit"
+  },
+  "wave1": {
+    "status": "building",
+    "tasks": [
+      "A",
+      "B1",
+      "B2",
+      "C1",
+      "C2",
+      "D",
+      "E"
+    ],
+    "merge_order": [
+      "A",
+      "B2",
+      "B1",
+      "C1",
+      "C2",
+      "D",
+      "E"
+    ],
+    "merged": [
+      "A",
+      "D"
+    ]
+  },
+  "capacity_design": "done (capacity-design.md)",
+  "wave2": {
+    "status": "pending",
+    "tasks": [
+      "F"
+    ]
+  },
+  "wave3": {
+    "status": "pending",
+    "tasks": [
+      "G"
+    ]
+  },
+  "lead_followups": [
+    "mail-worker MINIO env in compose",
+    "INTERNAL_API_TOKEN compose + .env.example",
+    "ai-service settings.py send x-internal-token",
+    "docs drift (env-requests.md)"
+  ]
+}
