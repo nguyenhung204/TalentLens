@@ -11,6 +11,30 @@ const STT_HOTWORD_MAX_LEN = 40;
 /** Reserve slots so school/company names are not crowded out by skills. */
 const STT_ENTITY_RESERVED = 4;
 
+const IT_ROLE_REGEX =
+  /\b(software|developer|engineer|backend|frontend|fullstack|devops|programmer|lập trình|kỹ sư|cntt|it)\b/i;
+
+const IT_COMMON_TECH_LEXICON: readonly string[] = [
+  'backend',
+  'frontend',
+  'fullstack',
+  'Node.js',
+  'Nodejs',
+  'PostgreSQL',
+  'Docker',
+  'Kubernetes',
+  'Redis',
+  'microservices',
+  'Python',
+  'Golang',
+  'Java',
+  'AWS',
+  'React',
+  'TypeScript',
+  'database',
+  'API',
+];
+
 /**
  * Derive STT hotwords from JD + CV skills.
  * Must not depend on InterviewService, RealtimeGateway, or notifier.
@@ -38,12 +62,45 @@ export class SttHotwordsService {
 
     try {
       let jdHotwords: string[] = [];
+      let isItContext = false;
       if (session.job_description_id) {
-        jdHotwords = this.extractJdHotwords(
-          await this.jobDescriptions.getCompetencies(
+        let competencies: unknown = null;
+        let jdTitle = '';
+        let jdText = '';
+
+        if (typeof this.jobDescriptions.findById === 'function') {
+          const jdRow = await this.jobDescriptions.findById(
             session.job_description_id,
-          ),
-        );
+          );
+          if (jdRow) {
+            competencies = jdRow.competencies;
+            jdTitle = jdRow.title || '';
+            jdText = jdRow.description_text || '';
+          }
+        } else if (typeof this.jobDescriptions.getCompetencies === 'function') {
+          competencies = await this.jobDescriptions.getCompetencies(
+            session.job_description_id,
+          );
+        }
+
+        const blob = `${jdTitle} ${jdText}`.trim();
+        if (blob && IT_ROLE_REGEX.test(blob)) {
+          isItContext = true;
+        }
+
+        if (competencies) {
+          jdHotwords = this.extractJdHotwords(competencies);
+        }
+
+        // Fallback: extract tech keywords directly from JD text/title when competencies are empty
+        if (jdHotwords.length === 0 && blob) {
+          jdHotwords = this.extractTechFromText(blob);
+        }
+
+        // If it's an IT context and still empty, provide essential IT hotwords
+        if (jdHotwords.length === 0 && isItContext) {
+          jdHotwords = ['backend', 'Node.js', 'PostgreSQL', 'Docker', 'microservices'];
+        }
       }
 
       let cvSkillHotwords: string[] = [];
@@ -161,6 +218,23 @@ export class SttHotwordsService {
     }
 
     return this.normalizeHotwordList(direct);
+  }
+
+  /** Match raw text against curated IT tech vocabulary. */
+  private extractTechFromText(text: string): string[] {
+    if (!text) return [];
+    const found: string[] = [];
+    for (const term of IT_COMMON_TECH_LEXICON) {
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const pattern = new RegExp(
+        `(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`,
+        'i',
+      );
+      if (pattern.test(text)) {
+        found.push(term);
+      }
+    }
+    return this.normalizeHotwordList(found);
   }
 
   /**
