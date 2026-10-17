@@ -8,16 +8,27 @@ import {
 } from 'react';
 import type { PcmAudioChunk } from '@/lib/audio/tts-chunk';
 import {
+  TTS_FIRST_PACK_HOLD_SEC,
+  TTS_OUTPUT_GAIN,
   TTS_PREBUFFER_BASE_SEC,
+  TTS_SEAM_FADE_SEC,
   adaptPrebufferTarget,
   computeGaplessStart,
+  planTailFade,
+  resolveOutputGain,
+  shouldStartPlayback,
 } from '@/lib/tts-gapless-schedule';
 
 const MAX_TTS_MS = 90_000;
 const SUSPEND_WATCHDOG_MS = 2_500;
 const PRIME_WAIT_FACTOR = 1.4;
 const MIN_PRIME_WAIT_MS = 400;
-const TTS_GAIN = 1.35;
+/**
+ * VieNeu streams 48 kHz. Running the context at the source rate lets the
+ * browser resample once at the output stage instead of per AudioBuffer, which
+ * can leave tiny discontinuities at every buffer seam.
+ */
+const PREFERRED_CONTEXT_SAMPLE_RATE = 48_000;
 const SCHEDULE_LEAD_SEC = 0.005;
 const CLOCK_DRIFT_EPSILON = 0.02; // 20ms tolerance for AudioContext clock drift / rounding
 const END_GRACE_MS = 350;
@@ -34,9 +45,14 @@ interface UseWebAudioTtsOptions {
   onPlayingChange: (playing: boolean) => void;
 }
 
+interface TailFade {
+  param: AudioParam;
+  fadeStartSec: number;
+}
+
 function applyMicroFade(pcm: Float32Array, sampleRate: number): void {
-  // 4ms linear ramp to prevent pops/clicks when resuming after an underrun gap
-  const fadeSamples = Math.min(pcm.length, Math.floor(sampleRate * 0.004));
+  // Linear fade-in when resuming after the previous tail faded out (underrun).
+  const fadeSamples = Math.min(pcm.length, Math.floor(sampleRate * TTS_SEAM_FADE_SEC));
   for (let i = 0; i < fadeSamples; i++) {
     pcm[i] = pcm[i]! * (i / fadeSamples);
   }
@@ -70,9 +86,14 @@ export function useWebAudioTts({
   const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const pendingPcmRef = useRef<PcmAudioChunk[]>([]);
   const primedRef = useRef(false);
-  /** Survives stop()/barge-in: it describes the network, not one stream. */
+  /** Grows on an underrun within a stream; reset to the base per stream. */
   const prebufferTargetRef = useRef(TTS_PREBUFFER_BASE_SEC);
   const primeDeadlineRef = useRef(0);
+  /** First prime of a stream waits at least until this Date.now() value. */
+  const holdUntilRef = useRef(0);
+  /** Fade-out armed on the tail of the last scheduled buffer. */
+  const tailFadeRef = useRef<TailFade | null>(null);
+  const sourceFadeRef = useRef(new Map<AudioBufferSourceNode, GainNode>());
   const metricsRef = useRef({
     chunks: 0,
     audioSeconds: 0,
@@ -137,10 +158,21 @@ export function useWebAudioTts({
       }
     }
     activeSourcesRef.current = [];
+    for (const fade of sourceFadeRef.current.values()) {
+      try {
+        fade.disconnect();
+      } catch {
+        // Already disconnected.
+      }
+    }
+    sourceFadeRef.current.clear();
+    tailFadeRef.current = null;
     nextPlayTimeRef.current = 0;
     pendingPcmRef.current = [];
     primedRef.current = false;
     primeDeadlineRef.current = 0;
+    holdUntilRef.current = 0;
+    prebufferTargetRef.current = TTS_PREBUFFER_BASE_SEC;
     lastScheduledAtRef.current = 0;
     metricsRef.current = {
       chunks: 0,
@@ -165,9 +197,16 @@ export function useWebAudioTts({
 
     if (!audioContextRef.current) {
       try {
-        const context = new AudioContextConstructor();
+        let context: AudioContext;
+        try {
+          context = new AudioContextConstructor({
+            sampleRate: PREFERRED_CONTEXT_SAMPLE_RATE,
+          });
+        } catch {
+          context = new AudioContextConstructor();
+        }
         const gain = context.createGain();
-        gain.gain.value = TTS_GAIN;
+        gain.gain.value = resolveOutputGain(TTS_OUTPUT_GAIN);
         gain.connect(context.destination);
         audioContextRef.current = context;
         gainNodeRef.current = gain;
@@ -234,8 +273,22 @@ export function useWebAudioTts({
       const gapSeconds = scheduledEnd > 0 ? now - scheduledEnd : 0;
       const underrun = gapSeconds > CLOCK_DRIFT_EPSILON;
       const pcm = new Float32Array(packet.pcm);
+      // The previous buffer's tail fade-out is armed in case the buffer runs
+      // dry. Packet in time -> cancel it; too late to cancel -> let it finish
+      // and fade this buffer in, so the seam dips instead of clicking.
+      let fadeIn = underrun;
+      const previousTail = tailFadeRef.current;
+      tailFadeRef.current = null;
+      if (previousTail && !underrun) {
+        if (planTailFade(now, previousTail.fadeStartSec) === 'cancel') {
+          previousTail.param.cancelScheduledValues(0);
+          previousTail.param.setValueAtTime(1, now);
+        } else {
+          fadeIn = true;
+        }
+      }
+      if (fadeIn) applyMicroFade(pcm, packet.sampleRate);
       if (underrun) {
-        applyMicroFade(pcm, packet.sampleRate);
         metricsRef.current.underruns += 1;
         metricsRef.current.maxGapMs = Math.max(
           metricsRef.current.maxGapMs,
@@ -246,20 +299,32 @@ export function useWebAudioTts({
       buffer.copyToChannel(pcm, 0);
       const source = context.createBufferSource();
       source.buffer = buffer;
-      source.connect(gainNodeRef.current ?? context.destination);
+      const fade = context.createGain();
+      fade.connect(gainNodeRef.current ?? context.destination);
+      source.connect(fade);
+      sourceFadeRef.current.set(source, fade);
 
       const startAt =
         nextPlayTimeRef.current > now
           ? computeGaplessStart(now, nextPlayTimeRef.current)
           : now + SCHEDULE_LEAD_SEC;
       source.start(startAt);
-      nextPlayTimeRef.current = startAt + buffer.duration;
+      const endAt = startAt + buffer.duration;
+      if (buffer.duration > 2 * TTS_SEAM_FADE_SEC) {
+        const fadeStartSec = endAt - TTS_SEAM_FADE_SEC;
+        fade.gain.setValueAtTime(1, fadeStartSec);
+        fade.gain.linearRampToValueAtTime(0, endAt);
+        tailFadeRef.current = { param: fade.gain, fadeStartSec };
+      }
+      nextPlayTimeRef.current = endAt;
       metricsRef.current.chunks += 1;
       metricsRef.current.audioSeconds += buffer.duration;
       activeSourcesRef.current.push(source);
       onFirstAudible(Math.max(0, (startAt - now) * 1000));
 
       source.onended = () => {
+        sourceFadeRef.current.get(source)?.disconnect();
+        sourceFadeRef.current.delete(source);
         activeSourcesRef.current = activeSourcesRef.current.filter(
           (activeSource) => activeSource !== source,
         );
@@ -303,7 +368,12 @@ export function useWebAudioTts({
 
   const armPrimeTimer = useCallback((generation: number) => {
     if (primeTimerRef.current) return;
-    const waitMs = Math.max(0, primeDeadlineRef.current - Date.now());
+    const now = Date.now();
+    const wakeAt =
+      holdUntilRef.current > now
+        ? Math.min(holdUntilRef.current, primeDeadlineRef.current)
+        : primeDeadlineRef.current;
+    const waitMs = Math.max(0, wakeAt - now);
     primeTimerRef.current = setTimeout(() => {
       primeTimerRef.current = null;
       void pumpPendingRef.current(generation);
@@ -312,8 +382,13 @@ export function useWebAudioTts({
 
   /** (Re)start priming with a deadline proportional to the current target. */
   const beginPriming = useCallback(
-    (generation: number) => {
+    (generation: number, firstOfStream = false) => {
       primedRef.current = false;
+      // Only the first prime of a stream holds: it protects the first seam
+      // (see TTS_FIRST_PACK_HOLD_SEC). A re-prime already grew the target.
+      holdUntilRef.current = firstOfStream
+        ? Date.now() + TTS_FIRST_PACK_HOLD_SEC * 1000
+        : 0;
       primeDeadlineRef.current =
         Date.now() +
         Math.max(
@@ -355,12 +430,18 @@ export function useWebAudioTts({
           0,
         );
         if (
-          bufferedSeconds < prebufferTargetRef.current &&
-          streamOpenRef.current &&
-          Date.now() < primeDeadlineRef.current
+          !shouldStartPlayback({
+            bufferedSec: bufferedSeconds,
+            targetSec: prebufferTargetRef.current,
+            streamOpen: streamOpenRef.current,
+            nowMs: Date.now(),
+            deadlineMs: primeDeadlineRef.current,
+            holdUntilMs: holdUntilRef.current,
+          })
         ) {
-          // New packets and stream end pump immediately; the deadline timer
-          // flushes a sparse stream so it can never wait silently forever.
+          // New packets and stream end pump immediately; the hold/deadline
+          // timer flushes a sparse stream so it can never wait forever.
+          armPrimeTimer(generation);
           return true;
         }
         primedRef.current = true;
@@ -376,6 +457,7 @@ export function useWebAudioTts({
       return true;
     },
     [
+      armPrimeTimer,
       beginPriming,
       clearPrimeTimer,
       generationRef,
@@ -395,7 +477,7 @@ export function useWebAudioTts({
       // are scheduled inline (no per-packet timer churn).
       if (!primedRef.current) {
         if (primeDeadlineRef.current === 0) {
-          beginPriming(generation);
+          beginPriming(generation, true);
         } else {
           armPrimeTimer(generation);
         }
@@ -413,12 +495,6 @@ export function useWebAudioTts({
       void pumpPending(generation);
     }
     const metrics = metricsRef.current;
-    if (metrics.chunks > 0 && metrics.underruns === 0) {
-      prebufferTargetRef.current = adaptPrebufferTarget(
-        prebufferTargetRef.current,
-        'clean_stream',
-      );
-    }
     console.info('[TTS Web Audio] stream completed', {
       chunks: metrics.chunks,
       audioSeconds: Number(metrics.audioSeconds.toFixed(2)),
@@ -426,6 +502,9 @@ export function useWebAudioTts({
       maxGapMs: metrics.maxGapMs,
       prebufferTargetSec: prebufferTargetRef.current,
     });
+    // A re-prime grows the target for this stream only; the next one starts
+    // from the base again (stop() also resets it on barge-in).
+    prebufferTargetRef.current = TTS_PREBUFFER_BASE_SEC;
     if (pendingPcmRef.current.length > 0) return;
     if (activeSourcesRef.current.length === 0) {
       stop();

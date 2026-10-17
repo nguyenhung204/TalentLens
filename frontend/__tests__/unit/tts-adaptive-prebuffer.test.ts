@@ -2,6 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  TTS_FIRST_PACK_HOLD_SEC,
   TTS_PREBUFFER_BASE_SEC,
   TTS_PREBUFFER_MAX_SEC,
   adaptPrebufferTarget,
@@ -53,13 +54,27 @@ class FakeSource {
   stop() {}
 }
 
+class FakeGain {
+  gain = {
+    value: 1,
+    setValueAtTime: vi.fn(),
+    linearRampToValueAtTime: vi.fn(),
+    cancelScheduledValues: vi.fn(),
+  };
+  connect() {}
+  disconnect() {}
+}
+
 class FakeContext {
   currentTime = 0;
   state = 'running';
   destination = {};
   sources: FakeSource[] = [];
+  gains: FakeGain[] = [];
   createGain() {
-    return { gain: { value: 1 }, connect() {} };
+    const gain = new FakeGain();
+    this.gains.push(gain);
+    return gain;
   }
   createBuffer(_channels: number, length: number, rate: number) {
     return { duration: length / rate, copyToChannel() {} };
@@ -129,13 +144,80 @@ describe('useWebAudioTts adaptive jitter buffer', () => {
     act(() => {
       result.current.api.enqueue(packet(0.3), 1);
     });
+    // Target reached, but the first-pack hold protects the first seam.
+    expect(fakeContext.sources).toHaveLength(0);
+    act(() => {
+      vi.advanceTimersByTime(TTS_FIRST_PACK_HOLD_SEC * 1000);
+    });
     expect(fakeContext.sources).toHaveLength(3);
+  });
+
+  it('caps the output gain at 1.0 so full-scale packs cannot clip', () => {
+    const { result } = renderTts();
+    act(() => {
+      result.current.api.unlock();
+    });
+    expect(fakeContext.gains[0]!.gain.value).toBeLessThanOrEqual(1);
+  });
+
+  it('arms a tail fade and cancels it when the next packet arrives in time', () => {
+    const { result } = renderTts();
+    act(() => {
+      result.current.api.enqueue(packet(0.7), 1);
+      vi.advanceTimersByTime(TTS_FIRST_PACK_HOLD_SEC * 1000);
+    });
+    // [0] = output gain, [1] = per-source fade of the first packet.
+    const firstFade = fakeContext.gains[1]!;
+    expect(firstFade.gain.linearRampToValueAtTime).toHaveBeenCalledWith(0, 0.705);
+    act(() => {
+      result.current.api.enqueue(packet(0.3), 1);
+    });
+    expect(firstFade.gain.cancelScheduledValues).toHaveBeenCalled();
+  });
+
+  it('resets a grown prebuffer target for the next stream', () => {
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const { result } = renderTts();
+    act(() => {
+      result.current.api.enqueue(packet(0.7), 1);
+      vi.advanceTimersByTime(TTS_FIRST_PACK_HOLD_SEC * 1000);
+    });
+    fakeContext.currentTime = 2; // underrun -> target grows to 0.9 s
+    act(() => {
+      result.current.api.enqueue(packet(0.3), 1);
+    });
+    act(() => {
+      result.current.api.markStreamEnded();
+    });
+    const logged = infoSpy.mock.calls.at(-1)?.[1] as {
+      prebufferTargetSec: number;
+      underruns: number;
+    };
+    expect(logged.underruns).toBe(1);
+    expect(logged.prebufferTargetSec).toBeGreaterThan(TTS_PREBUFFER_BASE_SEC);
+    infoSpy.mockRestore();
+
+    // Next stream (beginStream -> stop): 0.7 s satisfies the base target
+    // again; before the fix the grown 0.9 s target carried over.
+    act(() => {
+      result.current.api.stop();
+    });
+    fakeContext.currentTime = 3;
+    result.current.explicitStreamLifecycleRef.current = true;
+    result.current.streamOpenRef.current = true;
+    const before = fakeContext.sources.length;
+    act(() => {
+      result.current.api.enqueue(packet(0.7), 1);
+      vi.advanceTimersByTime(TTS_FIRST_PACK_HOLD_SEC * 1000);
+    });
+    expect(fakeContext.sources.length).toBe(before + 1);
   });
 
   it('re-primes with a larger buffer after an underrun instead of trickling packets', () => {
     const { result, onPlayingChange } = renderTts();
     act(() => {
       result.current.api.enqueue(packet(0.7), 1);
+      vi.advanceTimersByTime(TTS_FIRST_PACK_HOLD_SEC * 1000);
     });
     expect(fakeContext.sources).toHaveLength(1);
     expect(onPlayingChange).toHaveBeenCalledTimes(1);
@@ -183,6 +265,7 @@ describe('useWebAudioTts adaptive jitter buffer', () => {
     const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
     act(() => {
       result.current.api.enqueue(packet(0.7), 1);
+      vi.advanceTimersByTime(TTS_FIRST_PACK_HOLD_SEC * 1000);
     });
     const afterPrime = setTimeoutSpy.mock.calls.length;
     act(() => {
