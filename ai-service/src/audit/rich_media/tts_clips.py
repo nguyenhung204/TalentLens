@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import io
 import logging
-import os
 import re
 import uuid
 import wave
@@ -197,12 +196,6 @@ def default_db_connect():
         except Exception as exc:  # noqa: BLE001
             logger.debug("Pooled DB connect unavailable (%s); connecting directly", exc)
 
-    import psycopg2
+    from infrastructure.connection_config import db_connect
 
-    return psycopg2.connect(
-        host=os.environ.get("DB_HOST", "postgres"),
-        port=int(os.environ.get("DB_PORT", "5432")),
-        dbname=os.environ.get("DB_NAME", "interview"),
-        user=os.environ.get("DB_USER", "interview"),
-        password=os.environ.get("DB_PASSWORD", "interview"),
-    )
+    return db_connect()

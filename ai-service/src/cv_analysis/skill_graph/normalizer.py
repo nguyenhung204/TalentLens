@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 from pathlib import Path
 
@@ -31,15 +30,6 @@ class SkillNormalizer:
         if not self._loaded:
             self._load_from_json()
 
-    def _db_config(self) -> dict:
-        return {
-            "host": os.environ.get("DB_HOST", "localhost"),
-            "port": int(os.environ.get("DB_PORT", "5432")),
-            "dbname": os.environ.get("DB_NAME", "interview_platform"),
-            "user": os.environ.get("DB_USER", "interview"),
-            "password": os.environ.get("DB_PASSWORD", "interview_secret"),
-        }
-
     def _index_skill(self, skill: Skill) -> None:
         self._graph.skills[skill.id] = skill
         for synonym in skill.synonyms:
@@ -55,13 +45,15 @@ class SkillNormalizer:
     def _load_from_db(self) -> None:
         """Load full skill graph from PostgreSQL when skills table is populated."""
         try:
-            import psycopg2
+            import psycopg2  # noqa: F401
         except ImportError:
             logger.warning("psycopg2 not installed, skipping DB skill graph load")
             return
 
+        from infrastructure.connection_config import db_connect
+
         try:
-            conn = psycopg2.connect(**self._db_config())
+            conn = db_connect()
         except Exception as e:
             logger.warning("DB skill graph connect failed, using JSON fallback: %s", e)
             return

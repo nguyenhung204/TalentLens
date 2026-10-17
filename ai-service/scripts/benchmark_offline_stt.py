@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import tempfile
 import time
 from pathlib import Path
 
-from minio import Minio
-
-from audit.object_storage import download_minio_object, parse_s3_path
+from audit.object_storage import download_minio_object, minio_client_from_env, parse_s3_path
 from audit.rich_media.chapters import transcribe_answer_text_offline
 from audit.rich_media.repository import _db_connect, _fetch_qa_audio
 
@@ -22,12 +19,7 @@ def main() -> None:
     args = parser.parse_args()
     conn = _db_connect()
     rows = _fetch_qa_audio(conn, args.session_id)
-    client = Minio(
-        os.environ["MINIO_ENDPOINT"],
-        access_key=os.environ["MINIO_ACCESS_KEY"],
-        secret_key=os.environ["MINIO_SECRET_KEY"],
-        secure=False,
-    )
+    client = minio_client_from_env()
     results = []
     with tempfile.TemporaryDirectory(prefix="stt_bench_") as temp:
         for question_index, s3_path in rows:

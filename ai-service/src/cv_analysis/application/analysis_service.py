@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import time
 
+from infrastructure.connection_config import is_transient_db_error
+
 from ..repository import AnalysisRepository
 from ..config import CVAnalysisConfig
 from ..models import (
@@ -108,6 +110,10 @@ class CVAnalysisService:
             self._analysis_repository.store(user_id, file_id, result, result)
             return result
         except Exception as e:
+            if is_transient_db_error(e):
+                # DB blip (e.g. persisting the V2 result): let the caller retry
+                # the event instead of re-running the LLM pipeline through V1.
+                raise
             logger.warning(f"V2 pipeline failed, falling back to V1: {e}")
             return self._analyze_sync_v1(
                 user_id, file_id, structured_data,

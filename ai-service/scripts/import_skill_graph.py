@@ -7,9 +7,9 @@ Writes: skills, skill_synonyms, skill_relations, job_roles
 Usage (host, against local Docker Postgres):
   python ai-service/scripts/import_skill_graph.py
 
-Env (defaults match docker-compose):
-  DB_HOST=localhost DB_PORT=5432 DB_NAME=interview_platform
-  DB_USER=interview DB_PASSWORD=interview_secret
+Env: DATABASE_URL, or DB_HOST/DB_PORT/DB_NAME/DB_USER (defaults localhost,
+5432, interview_platform, interview) plus DB_PASSWORD (required, no default —
+use the POSTGRES_PASSWORD from your .env).
 
 Fresh compose: init-db/14-skill-graph.sql creates empty tables; then run this script.
 Existing volume: apply 14-skill-graph.sql manually, then run this script.
@@ -42,14 +42,13 @@ _RELATION_KEYS = (
 )
 
 
-def _db_config() -> dict:
-    return {
-        "host": os.environ.get("DB_HOST", "localhost"),
-        "port": int(os.environ.get("DB_PORT", "5432")),
-        "dbname": os.environ.get("DB_NAME", "interview_platform"),
-        "user": os.environ.get("DB_USER", "interview"),
-        "password": os.environ.get("DB_PASSWORD", "interview_secret"),
-    }
+# Run from the host as a plain file: make ai-service/src importable for the
+# shared connection config (single source, no secret defaults).
+_SRC_DIR = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(_SRC_DIR))
+
+from infrastructure.connection_config import db_connect  # noqa: E402
 
 
 def _load_json(path: Path) -> dict:
@@ -185,22 +184,26 @@ def main() -> int:
         return 1
 
     try:
-        import psycopg2
+        import psycopg2  # noqa: F401
     except ImportError:
         logger.error("psycopg2 is required (pip install psycopg2-binary)")
         return 1
 
     data = _load_json(path)
-    cfg = _db_config()
     logger.info(
-        "Connecting to %s:%s/%s as %s",
-        cfg["host"],
-        cfg["port"],
-        cfg["dbname"],
-        cfg["user"],
+        "Connecting to %s",
+        "DATABASE_URL"
+        if os.environ.get("DATABASE_URL")
+        else "%s:%s/%s as %s"
+        % (
+            os.environ.get("DB_HOST", "localhost"),
+            os.environ.get("DB_PORT", "5432"),
+            os.environ.get("DB_NAME", "interview_platform"),
+            os.environ.get("DB_USER", "interview"),
+        ),
     )
     try:
-        conn = psycopg2.connect(**cfg)
+        conn = db_connect()
     except Exception as exc:
         logger.error("DB connect failed: %s", exc)
         return 1

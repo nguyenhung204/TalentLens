@@ -482,7 +482,12 @@ class TestServerCreation:
         """create_server should return a gRPC server and ServiceRegistry."""
         from server import create_server
 
-        server, registry = create_server(port=0)
+        # Storage credentials have no in-code default: pass explicit test values.
+        with patch.dict(
+            "os.environ",
+            {"MINIO_ACCESS_KEY": "test-access", "MINIO_SECRET_KEY": "test-secret"},
+        ):
+            server, registry = create_server(port=0)
         assert server is not None
         assert isinstance(registry, ServiceRegistry)
         server.stop(0)
@@ -507,6 +512,8 @@ class TestServerCreation:
             "os.environ",
             {
                 "MINIO_ENDPOINT": "test-minio:9000",
+                "MINIO_ACCESS_KEY": "test-access",
+                "MINIO_SECRET_KEY": "test-secret",
                 "KAFKA_BROKERS": "test-kafka:9092",
                 "TTS_PROVIDER": "edge",
                 "TTS_DISABLED": "true",

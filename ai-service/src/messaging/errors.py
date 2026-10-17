@@ -46,14 +46,12 @@ def _is_transient_single(exc: BaseException) -> bool:
     if isinstance(value, str) and value in TRANSIENT_LLM_CLASSIFICATIONS:
         return True
 
-    try:
-        import psycopg2
-        from psycopg2.pool import PoolError
+    # Single source for "temporary DB failure" (shared with business code
+    # that must not swallow it, e.g. CV analysis V2 -> V1 fallback).
+    from infrastructure.connection_config import is_transient_db_error
 
-        if isinstance(exc, (psycopg2.OperationalError, psycopg2.InterfaceError, PoolError)):
-            return True
-    except ImportError:  # pragma: no cover - psycopg2 is a hard dependency
-        pass
+    if is_transient_db_error(exc):
+        return True
 
     try:
         from kafka.errors import KafkaError

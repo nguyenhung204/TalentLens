@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import logging
-import os
 import sys
 
 logging.basicConfig(level=logging.INFO)
 
-from minio import Minio
-
 from audit.integrity.artifacts import wait_for_session_artifacts
+from audit.object_storage import minio_client_from_env
 from audit.integrity.worker import (
     VoiceprintAuditor,
     _db_connect,
@@ -26,12 +24,7 @@ def main() -> int:
         return 2
     conn = _db_connect()
     _ensure_integrity_schema(conn)
-    mc = Minio(
-        os.environ["MINIO_ENDPOINT"],
-        access_key=os.environ["MINIO_ACCESS_KEY"],
-        secret_key=os.environ["MINIO_SECRET_KEY"],
-        secure=False,
-    )
+    mc = minio_client_from_env()
     greeting = (
         f"s3://interview-platform/users/stream/audio/{sid}/greeting.wav"
     )

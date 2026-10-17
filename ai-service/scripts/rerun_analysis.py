@@ -6,11 +6,10 @@ import json
 import os
 import sys
 
-import psycopg2
-
 from cv_analysis.config import CVAnalysisConfig
 from cv_analysis.groq_client import GroqLLMClient
 from cv_analysis.repository import AnalysisRepository
+from infrastructure.connection_config import db_connect
 from cv_analysis.application import CVAnalysisService
 
 
@@ -18,13 +17,7 @@ def main() -> None:
     file_id = sys.argv[1] if len(sys.argv) > 1 else "5b1f41fa-d7c0-485e-90f0-2ea721eed3dd"
     user_id = sys.argv[2] if len(sys.argv) > 2 else "6b84011f-3bf9-4533-b753-4eeb1b3af980"
 
-    conn = psycopg2.connect(
-        host=os.environ.get("DB_HOST", "postgres"),
-        port=int(os.environ.get("DB_PORT", "5432")),
-        dbname=os.environ.get("DB_NAME", "interview_platform"),
-        user=os.environ.get("DB_USER", "interview"),
-        password=os.environ.get("DB_PASSWORD", "interview_secret"),
-    )
+    conn = db_connect()
     cur = conn.cursor()
     cur.execute(
         "SELECT structured_data FROM cv_structured_data WHERE file_id = %s",

@@ -139,6 +139,7 @@ class ConfigLoader:
         self._cache: dict[str, str] = dict(self._defaults)
 
         self._url = url or os.environ.get("SETTINGS_API_URL", _DEFAULT_SETTINGS_URL)
+        self._missing_token_warned = False
         self._refresh_interval = (
             refresh_interval
             if refresh_interval is not None
@@ -262,6 +263,25 @@ class ConfigLoader:
 
     # ── Refresh logic ───────────────────────────────────────────────────────
 
+    def _request_headers(self) -> dict[str, str]:
+        """Accept + ``x-internal-token`` (gateway guards /internal/settings).
+
+        Without INTERNAL_API_TOKEN the request is still sent (the gateway answers
+        401 and the loader keeps its snapshot/defaults); warn once, not per poll.
+        """
+        headers = {"Accept": "application/json"}
+        token = os.environ.get("INTERNAL_API_TOKEN", "").strip()
+        if token:
+            headers["x-internal-token"] = token
+        elif not self._missing_token_warned:
+            self._missing_token_warned = True
+            logger.warning(
+                "[cfg] INTERNAL_API_TOKEN is not set; %s will reject the settings "
+                "request (401) and admin settings will not hot-reload.",
+                self._url,
+            )
+        return headers
+
     def refresh_once(self, timeout: float | None = None) -> bool:
         """Fetch settings from api-gateway; return True on success, False on failure.
 
@@ -271,10 +291,7 @@ class ConfigLoader:
         """
         req_timeout = timeout if timeout is not None else self._request_timeout
         try:
-            req = urllib.request.Request(
-                self._url,
-                headers={"Accept": "application/json"},
-            )
+            req = urllib.request.Request(self._url, headers=self._request_headers())
             with urllib.request.urlopen(req, timeout=req_timeout) as resp:
                 status = getattr(resp, "status", 200)
                 if status != 200:
