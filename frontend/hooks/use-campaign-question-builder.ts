@@ -169,14 +169,6 @@ export function useCampaignQuestionBuilder({
     showToast(t('campaigns.aiProposeAdded'), 'success');
   }
 
-  useEffect(() => {
-    // Load existing questions from backend when enabled and campaignId changes
-    // This ensures custom questions created and saved are synced to state
-    if (enabled && campaignId && selected.length === 0) {
-      void loadCampaignQuestions(campaignId);
-    }
-  }, [enabled, campaignId]);
-
   function addBankItem(q: {
     id: string;
     question_text_en: string;
@@ -331,6 +323,16 @@ export function useCampaignQuestionBuilder({
       // Silently fail - questions may not exist yet
     }
   }
+
+  // Declared after loadCampaignQuestions so the effect never reads it
+  // before initialisation (react-hooks: no access before declaration).
+  useEffect(() => {
+    // Load existing questions from backend when enabled and campaignId changes
+    // This ensures custom questions created and saved are synced to state
+    if (enabled && campaignId && selected.length === 0) {
+      void loadCampaignQuestions(campaignId);
+    }
+  }, [enabled, campaignId]);
 
   return {
     recommended,

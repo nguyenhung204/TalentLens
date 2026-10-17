@@ -1,5 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { useOrgStore } from '@/stores/org-store';
 
 // Mock the entire mail features
@@ -43,7 +42,17 @@ vi.mock('@/components/mail-body-editor', () => ({
 }));
 
 vi.mock('@/components/ui/button', () => ({
-  Button: ({ children, onClick, loading, disabled }: any) => (
+  Button: ({
+    children,
+    onClick,
+    loading,
+    disabled,
+  }: {
+    children?: React.ReactNode;
+    onClick?: () => void;
+    loading?: boolean;
+    disabled?: boolean;
+  }) => (
     <button onClick={onClick} disabled={disabled} data-loading={loading ? 'true' : 'false'}>
       {children}
     </button>
@@ -62,7 +71,7 @@ vi.mock('@/components/toast-stack', () => ({
 describe('Mail Wizard - Save Template Success', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    (useOrgStore as any).mockReturnValue({ currentOrgId: 'test-org-id' });
+    (useOrgStore as unknown as Mock).mockReturnValue({ currentOrgId: 'test-org-id' });
   });
 
   afterEach(() => {
