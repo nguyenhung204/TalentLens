@@ -4,20 +4,40 @@ from __future__ import annotations
 
 import io
 import logging
+import tempfile
+import time
 
 import pdfplumber
 
 logger = logging.getLogger(__name__)
 
+# OCR runs inside the live gRPC process' container: rendering every page of a
+# hostile 1000-page PDF at 300 DPI exhausts memory. A CV that needs OCR is a
+# scan of a few pages, so only the first pages are rendered — to disk, never
+# held in RAM — and each external step gets what is left of the time budget.
+OCR_MAX_PAGES = 5
+OCR_DPI = 300
+OCR_LANGUAGES = "eng+vie"
+OCR_TESSERACT_CONFIG = "--psm 6"  # Assume uniform block of text
+# Used only when the caller gives no budget (direct calls / tools).
+DEFAULT_OCR_TIMEOUT_SECONDS = 30.0
+# Below this, starting another poppler/tesseract subprocess is pointless.
+MIN_OCR_STEP_SECONDS = 1.0
 
-def extract_text_from_pdf(pdf_bytes: bytes) -> str:
+
+def extract_text_from_pdf(pdf_bytes: bytes, timeout_seconds: float | None = None) -> str:
     """Extract text content from PDF bytes.
 
     Strategy (ordered by accuracy for multi-column CVs):
     1. PyMuPDF layout-aware extraction — detects columns via spatial analysis
     2. pdfplumber — fast fallback for simple single-column PDFs
-    3. OCR via Tesseract — handles image-based/scanned PDFs
+    3. OCR via Tesseract — handles image-based/scanned PDFs (bounded pages,
+       bounded time: ``timeout_seconds`` from now, default
+       DEFAULT_OCR_TIMEOUT_SECONDS)
     """
+    budget = DEFAULT_OCR_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
+    deadline = time.monotonic() + max(0.0, budget)
+
     # Strategy 1: PyMuPDF with layout-aware column detection (best for 2-col CVs)
     try:
         text = extract_with_pymupdf_layout(pdf_bytes)
@@ -45,7 +65,7 @@ def extract_text_from_pdf(pdf_bytes: bytes) -> str:
 
     # Strategy 3: OCR via Tesseract (for image-based/scanned PDFs)
     logger.info("Text extraction failed, attempting OCR...")
-    return extract_text_with_ocr(pdf_bytes)
+    return extract_text_with_ocr(pdf_bytes, deadline=deadline)
 
 
 def extract_with_pymupdf_layout(pdf_bytes: bytes) -> str:
@@ -160,35 +180,81 @@ def read_columns(columns: list[list]) -> str:
     return "\n\n".join(parts)
 
 
-def extract_text_with_ocr(pdf_bytes: bytes) -> str:
+def count_pdf_pages(pdf_bytes: bytes) -> int | None:
+    """Page count without rendering anything (None when unreadable)."""
+    try:
+        import fitz
+
+        with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+            return int(doc.page_count)
+    except Exception as e:  # noqa: BLE001
+        logger.debug(f"PDF page count failed: {e}")
+        return None
+
+
+def _remaining(deadline: float) -> float:
+    return deadline - time.monotonic()
+
+
+def extract_text_with_ocr(pdf_bytes: bytes, deadline: float | None = None) -> str:
     """Extract text from image-based PDF using Tesseract OCR.
 
-    Converts PDF pages to images, then runs OCR on each page.
-    Supports English and Vietnamese text.
+    Renders at most OCR_MAX_PAGES pages to PNG files in a temporary folder
+    (paths only — no page images in memory), then OCRs each file. Poppler and
+    Tesseract are subprocesses with timeouts derived from ``deadline``
+    (``time.monotonic()`` based); when the budget runs out the text gathered
+    so far is returned. Supports English and Vietnamese text.
     """
+    if deadline is None:
+        deadline = time.monotonic() + DEFAULT_OCR_TIMEOUT_SECONDS
     try:
         from pdf2image import convert_from_bytes
         import pytesseract
 
-        # Convert PDF pages to images (300 DPI for good OCR quality)
-        images = convert_from_bytes(pdf_bytes, dpi=300, fmt="png")
+        page_count = count_pdf_pages(pdf_bytes)
+        if page_count == 0:
+            logger.warning("OCR skipped: PDF has no pages")
+            return ""
+        last_page = min(page_count or OCR_MAX_PAGES, OCR_MAX_PAGES)
+        if page_count and page_count > OCR_MAX_PAGES:
+            logger.warning(f"OCR limited to the first {OCR_MAX_PAGES} of {page_count} pages")
 
         text_parts: list[str] = []
-        for i, image in enumerate(images):
-            # Run OCR with English + Vietnamese language support
-            page_text = pytesseract.image_to_string(
-                image,
-                lang="eng+vie",
-                config="--psm 6",  # Assume uniform block of text
+        with tempfile.TemporaryDirectory(prefix="cv_ocr_") as work_dir:
+            render_budget = _remaining(deadline)
+            if render_budget < MIN_OCR_STEP_SECONDS:
+                logger.warning("OCR skipped: processing time budget exhausted")
+                return ""
+            image_paths = convert_from_bytes(
+                pdf_bytes,
+                dpi=OCR_DPI,
+                fmt="png",
+                first_page=1,
+                last_page=last_page,
+                output_folder=work_dir,
+                paths_only=True,
+                timeout=max(1, int(render_budget)),
             )
-            if page_text and page_text.strip():
-                text_parts.append(page_text.strip())
-                logger.debug(f"OCR page {i+1}: {len(page_text)} chars extracted")
+
+            for i, image_path in enumerate(image_paths[:OCR_MAX_PAGES]):
+                step_budget = _remaining(deadline)
+                if step_budget < MIN_OCR_STEP_SECONDS:
+                    logger.warning(f"OCR stopped after {i} page(s): time budget exhausted")
+                    break
+                page_text = pytesseract.image_to_string(
+                    str(image_path),
+                    lang=OCR_LANGUAGES,
+                    config=OCR_TESSERACT_CONFIG,
+                    timeout=step_budget,
+                )
+                if page_text and page_text.strip():
+                    text_parts.append(page_text.strip())
+                    logger.debug(f"OCR page {i+1}: {len(page_text)} chars extracted")
 
         if text_parts:
             combined = "\n\n".join(text_parts)
             logger.info(
-                f"OCR extraction successful: {len(combined)} chars from {len(images)} pages"
+                f"OCR extraction successful: {len(combined)} chars from {len(text_parts)} pages"
             )
             # Never log full OCR text — CVs contain PII (names, contact, employment).
             logger.debug("[OCR-RAW] preview: %s", combined[:120])
@@ -201,5 +267,6 @@ def extract_text_with_ocr(pdf_bytes: bytes) -> str:
         logger.error(f"OCR dependencies not installed: {e}")
         return ""
     except Exception as e:
+        # Includes poppler/tesseract timeouts: the PDF is too heavy to OCR.
         logger.error(f"OCR extraction failed: {e}")
         return ""
