@@ -21,6 +21,13 @@ import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
 from infrastructure.settings import cfg
 
+from .capacity import (
+    PhraseCache,
+    SynthesisLimiter,
+    limiter_from_env,
+    phrase_cache_from_env,
+)
+
 if TYPE_CHECKING:
     from .engines.piper import PiperTTSEngine
     from .engines.vieneu import VieNeuTTSEngine
@@ -104,6 +111,9 @@ class TTSService:
         self._provider = _tts_provider()
         self._vieneu: VieNeuTTSEngine | None = None
         self._piper: PiperTTSEngine | None = None
+        # Capacity knobs (both off unless TTS_MAX_CONCURRENCY / TTS_PHRASE_CACHE_MB).
+        self._limiter: SynthesisLimiter = limiter_from_env()
+        self._phrase_cache: PhraseCache = phrase_cache_from_env()
 
         # Log ONNX Runtime provider availability before attempting engine init
         _log_tts_provider_info()
@@ -277,6 +287,26 @@ class TTSService:
 
         use_vi = _is_vietnamese_voice(voice_id)
         route = "vieneu" if use_vi and self._vieneu is not None else "piper"
+        # Only fixed interviewer phrases are cacheable (never personalised text).
+        cache_text = text if self._phrase_cache.is_cacheable(text) else None
+        if cache_text is not None:
+            cached = self._phrase_cache.get(
+                self._phrase_cache.key(route, voice_id, "default", cache_text)
+            )
+            if cached is not None:
+                logger.info(
+                    "[Hybrid-TTS] fixed-phrase cache hit route=%s session_id=%s",
+                    route,
+                    session_id,
+                )
+                for sequence_number, wav in enumerate(cached):
+                    yield pb2.AudioChunk(
+                        data=wav,
+                        session_id=session_id,
+                        sequence_number=sequence_number,
+                        is_final=False,
+                    )
+                return
 
         # Normalize mixed-language text for VI sessions: VieNeu v3.3.0 code-switches
         # En tech terms (React, Node.js, etc.) automatically via sea-g2p.
@@ -299,7 +329,9 @@ class TTSService:
         if use_vi and self._vieneu is not None:
             emitted = 0
             try:
-                for chunk in self._generate_with_vieneu(text, voice_id, session_id):
+                for chunk in self._generate_with_vieneu(
+                    text, voice_id, session_id, cache_text
+                ):
                     emitted += 1
                     yield chunk
                 return
@@ -333,7 +365,9 @@ class TTSService:
 
         if self._piper is not None:
             try:
-                yield from self._generate_with_piper(text, voice_id, session_id)
+                yield from self._generate_with_piper(
+                    text, voice_id, session_id, cache_text
+                )
                 return
             except Exception as exc:  # noqa: BLE001
                 raise TTSError(
@@ -347,33 +381,63 @@ class TTSService:
         )
 
     def _generate_with_vieneu(
-        self, text: str, voice_id: str, session_id: str
+        self,
+        text: str,
+        voice_id: str,
+        session_id: str,
+        cache_text: str | None = None,
     ) -> Iterator[pb2.AudioChunk]:
         """Yield mini-WAV / sentence WAV chunks from VieNeu."""
         assert self._vieneu is not None
-        for sequence_number, wav in enumerate(
-            self._vieneu.synthesize_stream(text, voice_hint=voice_id)
-        ):
+        yield from self._emit(
+            "vieneu",
+            self._vieneu.synthesize_stream(text, voice_hint=voice_id),
+            voice_id,
+            session_id,
+            cache_text,
+        )
+
+    def _generate_with_piper(
+        self,
+        text: str,
+        voice_id: str,
+        session_id: str,
+        cache_text: str | None = None,
+    ) -> Iterator[pb2.AudioChunk]:
+        """Yield each sentence WAV as soon as Piper finishes it."""
+        assert self._piper is not None
+        yield from self._emit(
+            "piper",
+            self._piper.synthesize_stream(text, voice_hint=voice_id),
+            voice_id,
+            session_id,
+            cache_text,
+        )
+
+    def _emit(
+        self,
+        engine: str,
+        wavs: Iterator[bytes],
+        voice_id: str,
+        session_id: str,
+        cache_text: str | None,
+    ) -> Iterator[pb2.AudioChunk]:
+        """Bounded-concurrency chunk stream; stores complete fixed phrases."""
+        collected: list[bytes] | None = [] if cache_text is not None else None
+        for sequence_number, wav in enumerate(self._limiter.iter_limited(wavs)):
+            if collected is not None:
+                collected.append(wav)
             yield pb2.AudioChunk(
                 data=wav,
                 session_id=session_id,
                 sequence_number=sequence_number,
                 is_final=False,
             )
-
-    def _generate_with_piper(
-        self, text: str, voice_id: str, session_id: str
-    ) -> Iterator[pb2.AudioChunk]:
-        """Yield each sentence WAV as soon as Piper finishes it."""
-        assert self._piper is not None
-        for sequence_number, wav in enumerate(
-            self._piper.synthesize_stream(text, voice_hint=voice_id)
-        ):
-            yield pb2.AudioChunk(
-                data=wav,
-                session_id=session_id,
-                sequence_number=sequence_number,
-                is_final=False,
+        # Reached only when the engine finished cleanly (errors propagate first).
+        if collected and cache_text is not None:
+            self._phrase_cache.put(
+                self._phrase_cache.key(engine, voice_id, "default", cache_text),
+                collected,
             )
 
     def shutdown(self) -> None:
