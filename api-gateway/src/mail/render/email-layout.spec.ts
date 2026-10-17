@@ -16,10 +16,15 @@ const INIT_DB = path.resolve(__dirname, '../../../../docker/init-db');
 const INVITE_URL = 'https://talentlens.vn/i/tok_abc123';
 const EXPIRES = new Date('2026-10-24T09:00:00.000Z');
 
-/** Bodies of the seeded system templates after migration 34. */
+/** Bodies of the seeded system templates after migrations 34 + 40. */
 const SEED_BODIES: Record<MailLanguage, string> = {
-  en: 'Hello {{candidate_name}},\n\nWe would like to invite you to interview for {{campaign_title}} at {{organization_name}}.\n\nBest regards,\n{{recruiter_name}}\n\nStart your interview here:\n{{interview_url}}',
-  vi: 'Chào {{candidate_name}},\n\n{{organization_name}} trân trọng mời bạn tham gia phỏng vấn cho vị trí {{campaign_title}}.\n\nTrân trọng,\n{{recruiter_name}}\n\nBắt đầu phỏng vấn tại đây:\n{{interview_url}}',
+  en: 'Hello {{candidate_name}},\n\nWe would like to invite you to interview for {{campaign_title}} at {{organization_name}}.\n\nStart your interview here:\n{{interview_url}}\n\nBest regards,\n{{recruiter_name}}',
+  vi: 'Chào {{candidate_name}},\n\n{{organization_name}} trân trọng mời bạn tham gia phỏng vấn cho vị trí {{campaign_title}}.\n\nBắt đầu phỏng vấn tại đây:\n{{interview_url}}\n\nTrân trọng,\n{{recruiter_name}}',
+};
+
+const SIGN_OFF: Record<MailLanguage, string> = {
+  en: 'Best regards,',
+  vi: 'Trân trọng,',
 };
 
 const invite = (language: MailLanguage) => ({
@@ -44,6 +49,19 @@ function render(
     invite: invite(language),
   });
 }
+
+describe('system template body order (migration 40)', () => {
+  it.each(['en', 'vi'] as const)(
+    '%s: the CTA button renders before the sign-off',
+    (language) => {
+      const { html } = render(language, null);
+      const cta = html.indexOf(`href="${INVITE_URL}"`);
+      const signOff = html.indexOf(SIGN_OFF[language]);
+      expect(cta).toBeGreaterThan(-1);
+      expect(signOff).toBeGreaterThan(cta);
+    },
+  );
+});
 
 function ctaAnchors(html: string): number {
   return html.split(`href="${INVITE_URL}"`).length - 1;
