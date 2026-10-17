@@ -4,6 +4,8 @@ import { BullMQModule } from '../bullmq';
 import { GrpcClientModule } from '../grpc-client';
 import { MailController } from './mail.controller';
 import { MailService } from './mail.service';
+import { MailWebhookService } from './mail-webhook.service';
+import { MailQueueAdminService } from './mail-queue-admin.service';
 import { MailOutboxRelay } from './mail-outbox.relay';
 import { MailDeliveryWorker } from './mail-delivery.worker';
 import { MailAuthoringService } from './mail-authoring.service';
@@ -14,6 +16,8 @@ import { MailAiService } from './mail-ai.service';
   controllers: [MailController],
   providers: [
     MailService,
+    MailWebhookService,
+    MailQueueAdminService,
     MailAuthoringService,
     MailAiService,
     MailOutboxRelay,

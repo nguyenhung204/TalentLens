@@ -20,6 +20,8 @@ import { Role } from '../auth/roles/role.enum';
 import { Roles } from '../auth/roles/roles.decorator';
 import { RolesGuard } from '../auth/roles/roles.guard';
 import { MailService } from './mail.service';
+import { MailWebhookService } from './mail-webhook.service';
+import { MailQueueAdminService } from './mail-queue-admin.service';
 import { MailAuthoringService } from './mail-authoring.service';
 import { Public } from '../auth/decorators/public.decorator';
 import { BulkSendInvitationEmailDto, MailListQueryDto } from './dto';
@@ -44,6 +46,8 @@ export class MailController {
     private readonly mail: MailService,
     private readonly authoring: MailAuthoringService,
     private readonly ai: MailAiService,
+    private readonly webhooks: MailWebhookService,
+    private readonly queueAdmin: MailQueueAdminService,
   ) {}
 
   @Public()
@@ -55,7 +59,7 @@ export class MailController {
     @Body() body: unknown,
   ) {
     const rawBody = request.rawBody ?? Buffer.from(JSON.stringify(body));
-    await this.mail.receiveResendWebhook(headers, rawBody);
+    await this.webhooks.receiveResendWebhook(headers, rawBody);
     return { received: true };
   }
 
@@ -205,7 +209,7 @@ export class MailController {
   @Get('monitor')
   @Roles(Role.Admin)
   monitor() {
-    return this.mail.monitor();
+    return this.queueAdmin.monitor();
   }
 
   @Post('monitor/:action')
@@ -217,7 +221,7 @@ export class MailController {
     if (!['pause', 'resume', 'retry-failed'].includes(action)) {
       throw new Error('Unknown mail queue action');
     }
-    return this.mail.adminQueueAction({
+    return this.queueAdmin.adminQueueAction({
       userId: user.sub,
       action: action as MailQueueAction,
     });
