@@ -27,16 +27,6 @@ const RESEND_TIMEOUT_MS = 15_000;
 
 class RecordedProviderFailure extends Error {}
 
-export function escapeMailText(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
-    .replaceAll('\n', '<br>');
-}
-
 @Injectable()
 export class MailDeliveryWorker
   implements JobHandler<MailJob>, OnModuleInit, OnModuleDestroy
@@ -97,14 +87,8 @@ export class MailDeliveryWorker
           ...(delivery.reply_to ? { reply_to: delivery.reply_to } : {}),
           subject: delivery.subject,
           text: delivery.body,
-          ...(delivery.html_body
-            ? {
-                html: delivery.html_body.replace(
-                  '{{content_body}}',
-                  escapeMailText(delivery.body),
-                ),
-              }
-            : {}),
+          // html_body is the final document rendered at enqueue time.
+          ...(delivery.html_body ? { html: delivery.html_body } : {}),
         }),
       });
       const payload = (await response.json().catch(() => ({}))) as {

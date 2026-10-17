@@ -2,6 +2,7 @@ import {
   ArrayNotEmpty,
   IsArray,
   IsEnum,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -36,6 +37,18 @@ export class BulkSendInvitationEmailDto {
   @IsString()
   @MaxLength(100_000)
   design_html?: string;
+
+  @IsOptional()
+  @IsIn(['vi', 'en'])
+  language?: 'vi' | 'en';
+}
+
+export class PreviewMailDto {
+  @IsOptional() @IsUUID() invite_id?: string;
+  @IsOptional() @IsString() @MaxLength(998) subject?: string;
+  @IsOptional() @IsString() @MaxLength(100_000) body?: string;
+  @IsOptional() @IsString() @MaxLength(100_000) design_html?: string;
+  @IsOptional() @IsIn(['vi', 'en']) language?: 'vi' | 'en';
 }
 
 export class MailListQueryDto implements MailListQuery {

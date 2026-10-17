@@ -108,6 +108,7 @@ export function bulkSendMail(input: {
   subject?: string;
   body?: string;
   design_html?: string;
+  language?: 'vi' | 'en';
 }) {
   return apiJson<BulkSendResult>(
     '/mail/bulk-send',

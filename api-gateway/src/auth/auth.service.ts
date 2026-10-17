@@ -16,6 +16,7 @@ import {
   JwtPayload,
 } from './interfaces/index';
 import { JwtService } from './jwt.service';
+import { renderPasswordResetMail } from '../mail/render';
 import { RefreshTokenStore } from './refresh-token.store';
 import { PasswordResetTokenStore } from './password-reset-token.store';
 import { DatabaseService, UserRepository } from '../database';
@@ -242,6 +243,7 @@ export class AuthService {
       this.configService.get<string>('PUBLIC_APP_URL') ||
       'http://localhost:3000';
     const resetUrl = `${baseUrl.replace(/\/$/, '')}/reset-password?token=${encodeURIComponent(token)}`;
+    const mail = renderPasswordResetMail({ email, resetUrl });
 
     try {
       const response = await fetch('https://api.resend.com/emails', {
@@ -253,30 +255,9 @@ export class AuthService {
         body: JSON.stringify({
           from,
           to: [email],
-          subject:
-            'Đặt lại mật khẩu TalentLens / Reset your TalentLens password',
-          text: `Bạn vừa yêu cầu đặt lại mật khẩu TalentLens. Link này hết hạn sau 1 giờ:\n${resetUrl}\n\nNếu không phải bạn yêu cầu, hãy bỏ qua email này.\n\nYou requested a TalentLens password reset. This link expires in one hour:\n${resetUrl}`,
-          html: `
-            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 32px 24px; color: #1e293b; background: #ffffff;">
-              <h2 style="margin: 0 0 16px; font-size: 20px; font-weight: 600; color: #0f172a;">Đặt lại mật khẩu TalentLens</h2>
-              <p style="margin: 0 0 20px; font-size: 14px; line-height: 1.6; color: #475569;">
-                Bạn vừa gửi yêu cầu đặt lại mật khẩu cho tài khoản TalentLens (${email}). Bấm vào nút bên dưới để tiến hành tạo mật khẩu mới. Liên kết này sẽ hết hạn sau 1 giờ:
-              </p>
-              <div style="margin: 28px 0;">
-                <a href="${resetUrl}" style="background-color: #0284c7; color: #ffffff; padding: 12px 24px; border-radius: 6px; font-size: 14px; font-weight: 500; text-decoration: none; display: inline-block;">
-                  Đặt lại mật khẩu / Reset Password
-                </a>
-              </div>
-              <p style="margin: 20px 0 0; font-size: 13px; line-height: 1.5; color: #64748b;">
-                Nếu nút bấm không hoạt động, bạn hãy dán liên kết sau vào trình duyệt:<br>
-                <a href="${resetUrl}" style="color: #0284c7; word-break: break-all;">${resetUrl}</a>
-              </p>
-              <hr style="margin: 28px 0; border: none; border-top: 1px solid #e2e8f0;">
-              <p style="margin: 0; font-size: 12px; color: #94a3b8;">
-                Nếu bạn không gửi yêu cầu này, hãy bỏ qua email. Tài khoản của bạn hoàn toàn được bảo mật.
-              </p>
-            </div>
-          `,
+          subject: mail.subject,
+          text: mail.text,
+          html: mail.html,
         }),
       });
 

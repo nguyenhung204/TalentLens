@@ -76,13 +76,17 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
       .finally(() => setLoadingCandidates(false));
   }, [open, currentOrgId]);
 
-  // Set default subject and body
+  // Default subject/body for the chosen language.  Only the built-in default
+  // template is rewritten — a selected template keeps its own content even
+  // though selecting it also switches the language.
   useEffect(() => {
+    if (selectedTemplateId !== 'default') return;
     if (language === 'vi') {
       setSubject('Thư mời phỏng vấn vị trí {{campaign_title}}');
       setBody(
         'Chào {{candidate_name}},\n\n' +
         '{{organization_name}} trân trọng mời bạn tham gia phỏng vấn cho vị trí {{campaign_title}}.\n\n' +
+        'Nhấn vào nút bên dưới để bắt đầu phỏng vấn:\n{{interview_url}}\n\n' +
         'Trân trọng,\n{{recruiter_name}}'
       );
     } else {
@@ -90,10 +94,11 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
       setBody(
         'Hello {{candidate_name}},\n\n' +
         '{{organization_name}} would like to invite you to interview for the {{campaign_title}} position.\n\n' +
+        'Start your interview here:\n{{interview_url}}\n\n' +
         'Best regards,\n{{recruiter_name}}'
       );
     }
-  }, [language]);
+  }, [language, selectedTemplateId]);
 
   // Filter candidates by search term
   const filteredCandidates = useMemo(() => {
@@ -169,6 +174,7 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
         subject: subject.trim(),
         body: body.trim(),
         design_html: designHtml ?? undefined,
+        language,
       });
       setSendResult(res);
       setStep('result');
@@ -418,15 +424,14 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
                 <p className="text-[12px] font-semibold uppercase tracking-wider text-muted mb-2">
                   Xem trước Email mẫu:
                 </p>
+                {/* Rendered by the gateway with this candidate's real invite. */}
                 <MailPreview
-                  subject={subject.replaceAll('{{campaign_title}}', previewCandidate?.campaign_title || 'Software Engineer')}
-                  body={body
-                    .replaceAll('{{candidate_name}}', previewCandidate?.full_name || 'Alex Morgan')
-                    .replaceAll('{{campaign_title}}', previewCandidate?.campaign_title || 'Software Engineer')
-                    .replaceAll('{{organization_name}}', 'TalentLens')
-                    .replaceAll('{{recruiter_name}}', 'Tuyển dụng')}
+                  subject={subject}
+                  body={body}
                   recipient={previewCandidate?.email}
                   designHtml={designHtml}
+                  language={language}
+                  inviteId={previewCandidate?.invite_id ?? undefined}
                 />
               </div>
 

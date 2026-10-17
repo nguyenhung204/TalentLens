@@ -24,7 +24,11 @@ import { MailWebhookService } from './mail-webhook.service';
 import { MailQueueAdminService } from './mail-queue-admin.service';
 import { MailAuthoringService } from './mail-authoring.service';
 import { Public } from '../auth/decorators/public.decorator';
-import { BulkSendInvitationEmailDto, MailListQueryDto } from './dto';
+import {
+  BulkSendInvitationEmailDto,
+  MailListQueryDto,
+  PreviewMailDto,
+} from './dto';
 import {
   AttachCampaignMailDto,
   CreateCustomMailTemplateDto,
@@ -244,6 +248,27 @@ export class MailController {
       subject: dto.subject,
       body: dto.body,
       designHtml: dto.design_html,
+      language: dto.language,
+    });
+  }
+
+  /** HTML + text produced by the same renderer that sends the mail. */
+  @Post('preview')
+  @HttpCode(HttpStatus.OK)
+  @RouteThrottle({
+    name: 'mail-preview',
+    limit: 120,
+    windowSeconds: 60,
+    by: 'user',
+  })
+  preview(@CurrentUser() user: JwtPayload, @Body() dto: PreviewMailDto) {
+    return this.mail.preview({
+      actorUserId: user.sub,
+      inviteId: dto.invite_id,
+      subject: dto.subject,
+      body: dto.body,
+      designHtml: dto.design_html,
+      language: dto.language,
     });
   }
 

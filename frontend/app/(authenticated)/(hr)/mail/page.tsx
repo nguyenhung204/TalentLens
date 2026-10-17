@@ -352,7 +352,7 @@ export default function MailPage() {
               subject={selected.subject}
               body={selected.body}
               recipient={selected.recipient}
-              designHtml={selected.html_body}
+              renderedHtml={selected.html_body}
             />
           )}
           {previewTemplate && (
@@ -361,6 +361,7 @@ export default function MailPage() {
               body={previewTemplate.snapshot.content_snapshot.body}
               recipient="candidate@example.com"
               designHtml={previewTemplate.snapshot.design_html_snapshot}
+              language={previewTemplate.snapshot.content_snapshot.language}
             />
           )}
         </RightDrawerContent>

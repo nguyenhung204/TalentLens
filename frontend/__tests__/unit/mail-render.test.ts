@@ -1,99 +1,47 @@
-import { describe, expect, it } from 'vitest';
-import {
-  formatMailBodyHtml,
-  normalizeBreaks,
-  renderFullMailHtml,
-  stripDuplicateInterviewPrompt,
-} from '@/lib/mail-render';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-describe('mail-render utilities', () => {
-  describe('stripDuplicateInterviewPrompt', () => {
-    it('removes Vietnamese interview link prompts and raw url placeholder', () => {
-      const input =
-        'Chào Alex,\n\nTalentLens trân trọng mời bạn tham gia phỏng vấn.\n\nNhấn vào link bên dưới để bắt đầu phỏng vấn:\n{{interview_url}}\n\nTrân trọng,\nSam';
-      const output = stripDuplicateInterviewPrompt(input);
-      expect(output).not.toContain('Nhấn vào link');
-      expect(output).not.toContain('{{interview_url}}');
-      expect(output).toContain('Chào Alex,');
-      expect(output).toContain('TalentLens trân trọng mời bạn tham gia phỏng vấn.');
-      expect(output).toContain('Trân trọng,\nSam');
-    });
+const apiJson = vi.fn();
+vi.mock('@/lib/api-client', () => ({ apiJson: (...args: unknown[]) => apiJson(...args) }));
 
-    it('removes English interview link prompts and raw url placeholder', () => {
-      const input =
-        'Hello Alex,\n\nPlease click the button below to start your interview:\n{{interview_url}}\n\nBest regards,\nSam';
-      const output = stripDuplicateInterviewPrompt(input);
-      expect(output).not.toContain('Please click');
-      expect(output).not.toContain('{{interview_url}}');
-      expect(output).toContain('Hello Alex,');
-      expect(output).toContain('Best regards,\nSam');
-    });
+import { fetchMailPreview, normalizeBreaks, toPreviewPayload } from '@/lib/mail-render';
 
-    it('removes standalone URLs without corrupting surrounding text', () => {
-      const input =
-        'Hello Alex,\n\nhttps://app.talentlens.ai/i/abc123token\n\nThank you';
-      const output = stripDuplicateInterviewPrompt(input);
-      expect(output).not.toContain('https://');
-      expect(output).toContain('Hello Alex,');
-      expect(output).toContain('Thank you');
+describe('mail-render (preview client)', () => {
+  beforeEach(() => apiJson.mockReset());
+
+  it('normalizes CRLF and legacy literal \\n but never rewrites "/n" inside URLs', () => {
+    expect(normalizeBreaks('a\r\nb\\nc')).toBe('a\nb\nc');
+    expect(normalizeBreaks('see https://example.com/news')).toBe('see https://example.com/news');
+  });
+
+  it('builds the gateway payload with language and invite id', () => {
+    expect(
+      toPreviewPayload({
+        subject: ' Hi ',
+        body: 'Line\r\n\r\n{{interview_url}}',
+        designHtml: '  ',
+        language: 'en',
+        inviteId: 'inv-1',
+      }),
+    ).toEqual({
+      subject: 'Hi',
+      body: 'Line\n\n{{interview_url}}',
+      design_html: undefined,
+      language: 'en',
+      invite_id: 'inv-1',
     });
   });
 
-  describe('formatMailBodyHtml', () => {
-    it('wraps paragraphs in centered styles', () => {
-      const html = formatMailBodyHtml('Line 1\n\nLine 2');
-      expect(html).toContain('text-align: center');
-      expect(html).toContain('Line 1');
-      expect(html).toContain('Line 2');
-    });
-  });
-
-  describe('renderFullMailHtml', () => {
-    it('deduplicates interview link when design template already has CTA button', () => {
-      const designWithButton =
-        '<main><div class="content">{{content_body}}</div><p><a href="{{interview_url}}">Bắt đầu phỏng vấn</a></p></main>';
-      const bodyWithPrompt =
-        'Chào Alex,\n\nNhấn vào link bên dưới để bắt đầu phỏng vấn:\n{{interview_url}}\n\nTrân trọng.';
-
-      const result = renderFullMailHtml(designWithButton, bodyWithPrompt);
-
-      // Template's CTA button exists
-      expect(result).toContain('<a href="#"');
-      expect(result).toContain('Bắt đầu phỏng vấn</a>');
-
-      // Redundant link prompt is removed from body
-      expect(result).not.toContain('Nhấn vào link bên dưới');
-      // No raw placeholder remaining
-      expect(result).not.toContain('{{interview_url}}');
-      // Text is centered
-      expect(result).toContain('text-align: center');
-    });
-
-    it('renders a button when design template does NOT have a CTA button', () => {
-      const designWithoutButton =
-        '<main><div class="content">{{content_body}}</div></main>';
-      const body =
-        'Chào Alex,\n\n{{organization_name}} mời bạn phỏng vấn.\n\n{{interview_url}}\n\nTrân trọng.';
-
-      const result = renderFullMailHtml(designWithoutButton, body);
-
-      // Should render as a button table, NOT raw text
-      expect(result).toContain('role="presentation"');
-      expect(result).toContain('Tham gia phỏng vấn');
-      expect(result).toContain('background: #0d9488');
-      expect(result).not.toContain('{{interview_url}}');
-      expect(result).toContain('text-align: center');
-    });
-
-    it('renders full clean email with button when no designHtml is provided', () => {
-      const body =
-        'Chào Alex,\n\nBạn được mời phỏng vấn.\n\nTrân trọng.';
-
-      const result = renderFullMailHtml(null, body);
-
-      expect(result).toContain('<!doctype html>');
-      expect(result).toContain('Tham gia phỏng vấn');
-      expect(result).toContain('text-align:center');
+  it('asks the gateway to render instead of rendering locally', async () => {
+    apiJson.mockResolvedValue({ subject: 's', html: '<!doctype html>', text: 't' });
+    const result = await fetchMailPreview({ body: 'x', designHtml: '<p>{{content_body}}</p>', language: 'vi' });
+    expect(result.html).toBe('<!doctype html>');
+    const [path, init] = apiJson.mock.calls[0] as [string, RequestInit];
+    expect(path).toBe('/mail/preview');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toMatchObject({
+      body: 'x',
+      design_html: '<p>{{content_body}}</p>',
+      language: 'vi',
     });
   });
 });

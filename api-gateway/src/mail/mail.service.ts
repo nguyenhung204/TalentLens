@@ -10,6 +10,16 @@ import { MailRepository } from '../database/repositories/mail.repository';
 import { MailAuthoringRepository } from '../database/repositories/mail-authoring.repository';
 import { GrpcClientService } from '../grpc-client';
 import { BullMQProducerService } from '../bullmq';
+import type { PoolClient } from 'pg';
+import { sanitizeMailDesignHtml } from './html-sanitizer';
+import type { MailInviteDetails } from '../database/repositories/mail.repository';
+import {
+  MAIL_STRINGS,
+  renderInvitationMail,
+  resolveMailLanguage,
+  type MailLanguage,
+  type RenderedInvitationMail,
+} from './render';
 import {
   BulkSendInvitationEmailsCommand,
   BulkSendItemResult,
@@ -19,10 +29,23 @@ import {
   MAIL_STATUS,
   MailDeliveryCommand,
   MailDeliveryRow,
+  PreviewMailCommand,
   SendInvitationEmailCommand,
 } from './mail.types';
 
 const DEFAULT_SENDER = 'interviews@mail.talentlens.vn';
+const PREVIEW_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
+
+type PreviewInvite = Pick<
+  MailInviteDetails,
+  | 'full_name'
+  | 'campaign_title'
+  | 'organization_name'
+  | 'recruiter_name'
+  | 'token'
+  | 'expires_at'
+  | 'language_preference'
+>;
 
 @Injectable()
 export class MailService {
@@ -78,43 +101,18 @@ export class MailService {
         invite.campaign_id,
       );
       const snapshot = campaignMail?.content_snapshot;
-      const subject = snapshot
-        ? this.renderMailVariables(snapshot.subject, invite)
-        : command.subject.trim();
-      const body = snapshot
-        ? this.renderMailVariables(snapshot.body, invite)
-        : command.body.trim();
-      // Resend scopes idempotency to the exact request body. A fixed key per
-      // invite made a corrected template look like an invalid retry because
-      // its HTML payload had changed. Hash the immutable delivery payload so
-      // duplicate clicks remain idempotent, while edited mail gets a new send.
-      const htmlBody = campaignMail?.design_html_snapshot
-        ? this.renderMailHtml(campaignMail.design_html_snapshot, body, invite)
-        : null;
-      const sender = `${invite.recruiter_name} via TalentLens <${this.config.get<string>('MAIL_FROM_ADDRESS') || DEFAULT_SENDER}>`;
-      const delivery = await this.repository.upsertDelivery(client, {
-        organizationId: invite.organization_id,
-        inviteId: invite.invite_id,
-        campaignId: invite.campaign_id,
-        candidateId: invite.candidate_id,
-        createdBy: command.actorUserId,
-        recipient: invite.email,
-        sender,
-        replyTo: invite.reply_to,
-        subject,
-        body,
-        // Delivery owns an independent render snapshot, never a mutable template reference.
-        htmlBody,
-        idempotencyKey: this.deliveryIdempotencyKey(
-          invite.invite_id,
-          subject,
-          body,
-          htmlBody,
+      // A send without a campaign design still goes out in the default
+      // layout, so every message carries both html and text with one CTA.
+      const mail = this.composeInvitation(invite, {
+        language: resolveMailLanguage(
+          snapshot?.language,
+          invite.language_preference,
         ),
-        status: MAIL_STATUS.QUEUED,
+        subjectTemplate: snapshot?.subject ?? command.subject.trim(),
+        bodyTemplate: snapshot?.body ?? command.body.trim(),
+        designHtml: campaignMail?.design_html_snapshot ?? null,
       });
-      await this.repository.createOutbox(client, delivery.id);
-      return delivery;
+      return this.queueDelivery(client, invite, command.actorUserId, mail);
     });
   }
 
@@ -144,77 +142,32 @@ export class MailService {
             invite.campaign_id,
           );
           const snapshot = campaignMail?.content_snapshot;
-
-          const rawSubject =
-            command.subject?.trim() ||
-            snapshot?.subject ||
-            (invite.language_preference === 'vi'
-              ? 'Thư mời phỏng vấn {{campaign_title}}'
-              : 'Interview invitation for {{campaign_title}}');
-
-          const rawBody =
-            command.body?.trim() ||
-            snapshot?.body ||
-            (invite.language_preference === 'vi'
-              ? 'Chào {{candidate_name}},\n\n{{organization_name}} trân trọng mời bạn tham gia phỏng vấn cho vị trí {{campaign_title}}.\n\nNhấn vào link bên dưới để bắt đầu phỏng vấn:\n{{interview_url}}\n\nTrân trọng,\n{{recruiter_name}}'
-              : 'Hello {{candidate_name}},\n\n{{organization_name}} would like to invite you to interview for the {{campaign_title}} position.\n\nStart your interview here:\n{{interview_url}}\n\nBest regards,\n{{recruiter_name}}');
-
-          const subject = this.renderMailVariables(rawSubject, invite);
-          const body = this.renderMailVariables(rawBody, invite);
-
-          const designHtml =
-            command.designHtml?.trim() ||
-            campaignMail?.design_html_snapshot ||
-            null;
-
-          const defaultHtmlTemplate = `<!doctype html>
-<html>
-  <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
-  <body style="margin:0;padding:32px 16px;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1e293b;">
-    <table border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.08);border:1px solid #e2e8f0;">
-      <tr>
-        <td style="padding:32px 40px;text-align:center;">
-          {{content_body}}
-          <p style="margin:28px 0 0;font-size:12px;color:#94a3b8;text-align:center;border-top:1px solid #f1f5f9;padding-top:16px;">
-            {{organization_name}} · TalentLens AI Interview Platform
-          </p>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>`;
-
-          const effectiveDesignHtml = designHtml || defaultHtmlTemplate;
-          const htmlBody = this.renderMailHtml(
-            effectiveDesignHtml,
-            rawBody,
-            invite,
+          const language = resolveMailLanguage(
+            command.language,
+            snapshot?.language,
+            invite.language_preference,
           );
-
-          const sender = `${invite.recruiter_name} via TalentLens <${this.config.get<string>('MAIL_FROM_ADDRESS') || DEFAULT_SENDER}>`;
-
-          const created = await this.repository.upsertDelivery(client, {
-            organizationId: invite.organization_id,
-            inviteId: invite.invite_id,
-            campaignId: invite.campaign_id,
-            candidateId: invite.candidate_id,
-            createdBy: command.actorUserId,
-            recipient: invite.email,
-            sender,
-            replyTo: invite.reply_to,
-            subject,
-            body,
-            htmlBody,
-            idempotencyKey: this.deliveryIdempotencyKey(
-              invite.invite_id,
-              subject,
-              body,
-              htmlBody,
-            ),
-            status: MAIL_STATUS.QUEUED,
+          const mail = this.composeInvitation(invite, {
+            language,
+            subjectTemplate:
+              command.subject?.trim() ||
+              snapshot?.subject ||
+              MAIL_STRINGS[language].defaultSubject,
+            bodyTemplate:
+              command.body?.trim() ||
+              snapshot?.body ||
+              MAIL_STRINGS[language].defaultBody,
+            designHtml:
+              this.clientDesign(command.designHtml) ||
+              campaignMail?.design_html_snapshot ||
+              null,
           });
-
-          await this.repository.createOutbox(client, created.id);
+          const created = await this.queueDelivery(
+            client,
+            invite,
+            command.actorUserId,
+            mail,
+          );
           return { delivery: created, invite };
         });
 
@@ -260,6 +213,46 @@ export class MailService {
     };
   }
 
+  /**
+   * Renders with the exact code path used for sending, so the HR preview
+   * shows what the candidate receives.  With an invite id the real invite
+   * values (organisation, recruiter, link, expiry) are used.
+   */
+  async preview(command: PreviewMailCommand): Promise<RenderedInvitationMail> {
+    let invite: PreviewInvite = this.sampleInvite(command.language);
+    if (command.inviteId) {
+      const client = await this.db.getClient();
+      try {
+        const found = await this.repository.findInviteDetails(
+          command.inviteId,
+          command.actorUserId,
+          client,
+        );
+        if (!found)
+          throw new NotFoundException('Invite not found or access denied');
+        invite = found;
+      } finally {
+        client.release();
+      }
+    }
+    const language = resolveMailLanguage(
+      command.language,
+      invite.language_preference,
+    );
+    return this.composeInvitation(invite, {
+      language,
+      subjectTemplate:
+        command.subject?.trim() || MAIL_STRINGS[language].defaultSubject,
+      bodyTemplate: command.body?.trim() || MAIL_STRINGS[language].defaultBody,
+      designHtml: this.clientDesign(command.designHtml),
+    });
+  }
+
+  /** Design HTML sent by the browser gets the same sanitizer as saved designs. */
+  private clientDesign(designHtml: string | undefined): string | null {
+    return designHtml?.trim() ? sanitizeMailDesignHtml(designHtml) : null;
+  }
+
   async list(command: ListMailCommand): Promise<MailDeliveryRow[]> {
     return this.repository.listForUser(command.userId, {
       status: command.query.status,
@@ -290,7 +283,8 @@ export class MailService {
     return this.tx.execute(async (client) => {
       // Older deliveries stored the design shell with its placeholders. Render
       // it again from the original invite before cloning so a resend cannot
-      // reintroduce unresolved variables into a recipient's mailbox.
+      // reintroduce unresolved variables into a recipient's mailbox.  Newer
+      // deliveries already hold the final HTML and are cloned unchanged.
       const invite = current.invite_id
         ? await this.repository.findInviteDetails(
             current.invite_id,
@@ -299,8 +293,13 @@ export class MailService {
           )
         : null;
       const htmlBody =
-        current.html_body && invite
-          ? this.renderMailHtml(current.html_body, current.body, invite)
+        current.html_body?.includes('{{content_body}}') && invite
+          ? this.composeInvitation(invite, {
+              language: resolveMailLanguage(invite.language_preference),
+              subjectTemplate: current.subject,
+              bodyTemplate: current.body,
+              designHtml: current.html_body,
+            }).html
           : current.html_body;
       const delivery = await this.repository.cloneForResend(
         client,
@@ -323,128 +322,68 @@ export class MailService {
     });
   }
 
-  private renderMailVariables(
-    value: string,
-    invite: {
-      full_name: string;
-      campaign_title: string;
-      organization_name: string;
-      recruiter_name: string;
-      token: string;
-      expires_at: Date;
+  private composeInvitation(
+    invite: PreviewInvite,
+    input: {
+      language: MailLanguage;
+      subjectTemplate: string;
+      bodyTemplate: string;
+      designHtml: string | null;
     },
-  ): string {
-    return value
-      .replaceAll('{{candidate_name}}', invite.full_name)
-      .replaceAll('{{campaign_title}}', invite.campaign_title)
-      .replaceAll('{{organization_name}}', invite.organization_name)
-      .replaceAll('{{recruiter_name}}', invite.recruiter_name)
-      .replaceAll('{{interview_url}}', this.publicInviteUrl(invite.token))
-      .replaceAll('{{expires_at}}', new Date(invite.expires_at).toISOString());
+  ): RenderedInvitationMail {
+    return renderInvitationMail({
+      ...input,
+      inviteUrl: this.publicInviteUrl(invite.token),
+      invite,
+    });
   }
 
-  /** Persist the exact HTML sent to the provider for deterministic previews and resends. */
-  private renderMailHtml(
-    designHtml: string,
-    body: string,
-    invite: {
-      full_name: string;
-      campaign_title: string;
-      organization_name: string;
-      recruiter_name: string;
-      token: string;
-      expires_at: Date;
-    },
-  ): string {
-    const inviteUrl = this.publicInviteUrl(invite.token);
-    let cleanBody = body;
-    const designHasButton = designHtml.includes('{{interview_url}}');
+  /** Delivery owns an independent render snapshot, never a mutable template reference. */
+  private async queueDelivery(
+    client: PoolClient,
+    invite: MailInviteDetails,
+    actorUserId: string,
+    mail: RenderedInvitationMail,
+  ): Promise<MailDeliveryRow> {
+    const sender = `${invite.recruiter_name} via TalentLens <${this.config.get<string>('MAIL_FROM_ADDRESS') || DEFAULT_SENDER}>`;
+    const delivery = await this.repository.upsertDelivery(client, {
+      organizationId: invite.organization_id,
+      inviteId: invite.invite_id,
+      campaignId: invite.campaign_id,
+      candidateId: invite.candidate_id,
+      createdBy: actorUserId,
+      recipient: invite.email,
+      sender,
+      replyTo: invite.reply_to,
+      subject: mail.subject,
+      // `body` is the plain-text part sent alongside the HTML.
+      body: mail.text,
+      htmlBody: mail.html,
+      // Resend scopes idempotency to the exact request body: hash the payload
+      // so duplicate clicks stay idempotent while edited mail is a new send.
+      idempotencyKey: this.deliveryIdempotencyKey(
+        invite.invite_id,
+        mail.subject,
+        mail.text,
+        mail.html,
+      ),
+      status: MAIL_STATUS.QUEUED,
+    });
+    await this.repository.createOutbox(client, delivery.id);
+    return delivery;
+  }
 
-    if (designHasButton) {
-      // Outer design already has a CTA button: strip duplicate prompt and URL from body
-      const lines = cleanBody
-        .replaceAll('\r\n', '\n')
-        .replaceAll('\r', '\n')
-        .split('\n');
-      const result: string[] = [];
-      const isPrompt = (l: string) =>
-        /(link|nút|bấm|click|truy cập|bắt đầu|tham gia|phỏng vấn|interview|below|dưới|here)/i.test(
-          l.trim(),
-        );
-      const isUrl = (l: string) =>
-        l.includes('{{interview_url}}') ||
-        (inviteUrl && l.includes(inviteUrl)) ||
-        /https?:\/\/[^\s]+/i.test(l);
-
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        if (isUrl(line)) {
-          while (result.length > 0 && !result[result.length - 1].trim()) {
-            result.pop();
-          }
-          if (result.length > 0 && isPrompt(result[result.length - 1])) {
-            result.pop();
-          }
-          continue;
-        }
-        result.push(line);
-      }
-      cleanBody = result
-        .join('\n')
-        .replace(/\n{3,}/g, '\n\n')
-        .trim();
-    } else {
-      // Outer design does NOT have a button: ensure a centered CTA button is rendered
-      const buttonHtml = `
-<table border="0" cellpadding="0" cellspacing="0" role="presentation" style="margin: 28px auto; text-align: center;">
-  <tr>
-    <td align="center" style="border-radius: 8px; background: #0d9488; box-shadow: 0 2px 4px rgba(13, 148, 136, 0.25);">
-      <a href="${this.escapeHtml(inviteUrl)}" target="_blank" style="display: inline-block; padding: 13px 32px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 15px; font-weight: 600; color: #ffffff; text-decoration: none; border-radius: 8px; letter-spacing: 0.2px;">
-        Tham gia phỏng vấn
-      </a>
-    </td>
-  </tr>
-</table>`;
-      if (cleanBody.includes('{{interview_url}}')) {
-        cleanBody = cleanBody.replace(
-          '{{interview_url}}',
-          `\n\n${buttonHtml}\n\n`,
-        );
-      } else if (cleanBody.includes(inviteUrl)) {
-        cleanBody = cleanBody.replace(inviteUrl, `\n\n${buttonHtml}\n\n`);
-      } else {
-        cleanBody = `${cleanBody.trim()}\n\n${buttonHtml}`;
-      }
-    }
-
-    // Format paragraphs centered
-    const paragraphs = cleanBody
-      .split(/\n\n+/)
-      .map((para) => para.trim())
-      .filter(Boolean)
-      .map((para) => {
-        if (para.includes('<table') || para.includes('role="presentation"')) {
-          return para;
-        }
-        return `<p style="margin: 0 0 16px; text-align: center; line-height: 1.7; font-size: 15px; color: inherit;">${this.escapeHtml(para).replaceAll('\n', '<br>')}</p>`;
-      });
-
-    const formattedBody = `<div style="text-align: center; margin: 0 auto; max-width: 580px; line-height: 1.7;">${paragraphs.join('')}</div>`;
-
-    return designHtml
-      .replaceAll('{{content_body}}', formattedBody)
-      .replaceAll('{{candidate_name}}', this.escapeHtml(invite.full_name))
-      .replaceAll('{{campaign_title}}', this.escapeHtml(invite.campaign_title))
-      .replaceAll(
-        '{{organization_name}}',
-        this.escapeHtml(invite.organization_name),
-      )
-      .replaceAll('{{recruiter_name}}', this.escapeHtml(invite.recruiter_name))
-      .replaceAll('{{interview_url}}', this.escapeHtml(inviteUrl))
-      .replaceAll(
-        '{{expires_at}}',
-        this.escapeHtml(new Date(invite.expires_at).toISOString()),
-      );
+  private sampleInvite(language?: MailLanguage): PreviewInvite {
+    const vi = language !== 'en';
+    return {
+      full_name: vi ? 'Nguyễn Văn An' : 'Alex Morgan',
+      campaign_title: vi ? 'Kỹ sư Backend' : 'Backend Engineer',
+      organization_name: 'TalentLens',
+      recruiter_name: vi ? 'Bộ phận Tuyển dụng' : 'Recruiting Team',
+      token: 'preview',
+      expires_at: new Date(Date.now() + PREVIEW_EXPIRY_MS),
+      language_preference: language ?? null,
+    };
   }
 
   private publicInviteUrl(token: string): string {
@@ -465,15 +404,6 @@ export class MailService {
       .update(`${subject}\u0000${body}\u0000${htmlBody ?? ''}`)
       .digest('hex');
     return `invitation:${inviteId}:${fingerprint}`;
-  }
-
-  private escapeHtml(value: string): string {
-    return value
-      .replaceAll('&', '&amp;')
-      .replaceAll('<', '&lt;')
-      .replaceAll('>', '&gt;')
-      .replaceAll('"', '&quot;')
-      .replaceAll("'", '&#39;');
   }
 
   private replaceSenderAddress(sender: string): string {

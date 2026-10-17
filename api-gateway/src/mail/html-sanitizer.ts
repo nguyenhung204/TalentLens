@@ -17,6 +17,9 @@ const KNOWN_TEMPLATE_VARS = new Set([
   '{{organization_name}}',
   '{{recruiter_name}}',
   '{{expires_at}}',
+  // Layout slots used by the shared email shell (render/email-layout.ts).
+  '{{heading}}',
+  '{{footer}}',
 ]);
 
 /**
