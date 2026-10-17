@@ -93,6 +93,7 @@ describe('InterviewController', () => {
         answer_text: 'I am a developer...',
         question_id: 'question-001',
         submission_id: 'submission-001',
+        turn_id: 'session-001:T1',
       };
       const mockQA = {
         id: 'qa-001',

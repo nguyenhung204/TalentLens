@@ -8,7 +8,11 @@ import { ConfigService } from '@nestjs/config';
 import { Kafka, Consumer, EachMessagePayload } from 'kafkajs';
 import { SessionCompletionService } from './session-completion.service';
 import { SessionCompletedEvent } from './interfaces';
-import { IdempotentConsumerService } from '../kafka';
+import {
+  IdempotentConsumerService,
+  isTransientConsumerError,
+  KafkaDeadLetterService,
+} from '../kafka';
 
 const TOPIC = 'session.completed';
 const GROUP_ID = 'api-gateway-session-completed';
@@ -29,6 +33,7 @@ export class SessionCompletedConsumer implements OnModuleInit, OnModuleDestroy {
     private readonly sessionCompletionService: SessionCompletionService,
     private readonly configService: ConfigService,
     private readonly idempotentService: IdempotentConsumerService,
+    private readonly deadLetters: KafkaDeadLetterService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -86,70 +91,21 @@ export class SessionCompletedConsumer implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    // Stays empty until the payload decodes: an undecodable message must not
+    // mark its Kafka key (often the sessionId) as processed.
+    let eventId = '';
     try {
-      const raw = JSON.parse(message.value.toString()) as Record<
-        string,
-        unknown
-      > & {
-        event_id?: string;
-        payload?: Record<string, unknown>;
-      };
-
+      const raw = JSON.parse(message.value.toString()) as SessionCompletedRaw;
       // Support DomainEvent envelope ({ payload: {...} }) and flat payloads.
       const body = raw.payload ?? raw;
-      const summary =
-        body.summary && typeof body.summary === 'object'
-          ? (body.summary as Record<string, unknown>)
-          : {};
-
-      const scoresRaw = Array.isArray(body.scores) ? body.scores : [];
-      const scores = scoresRaw.map(
-        (entry: Record<string, unknown>, i: number) => ({
-          question_index:
-            typeof entry.question_index === 'number'
-              ? entry.question_index
-              : typeof entry.questionIndex === 'number'
-                ? entry.questionIndex
-                : i + 1,
-          question_text: String(
-            entry.question_text ?? entry.questionText ?? '',
-          ),
-          answer_text: String(entry.answer_text ?? entry.answerText ?? ''),
-          score: Number(entry.score ?? 0),
-          feedback:
-            entry.feedback && typeof entry.feedback === 'object'
-              ? (entry.feedback as Record<string, unknown>)
-              : {},
-          expected_concepts: Array.isArray(entry.expected_concepts)
-            ? entry.expected_concepts.map(String)
-            : Array.isArray(entry.expectedConcepts)
-              ? (entry.expectedConcepts as unknown[]).map(String)
-              : [],
-        }),
-      );
-
-      const event: SessionCompletedEvent = {
-        sessionId: String(body.sessionId ?? body.session_id ?? ''),
-        summary,
-        overall_score: Number(
-          body.overall_score ??
-            body.overallScore ??
-            summary.overallScore ??
-            summary.overall_score ??
-            0,
-        ),
-        duration_seconds: Number(
-          body.duration_seconds ?? body.durationSeconds ?? 0,
-        ),
-        scores,
-      };
-
-      // Idempotent processing: skip if already handled
-      const eventId =
+      eventId =
         (typeof raw.event_id === 'string' && raw.event_id) ||
         (typeof body.event_id === 'string' && body.event_id) ||
         message.key?.toString() ||
         '';
+
+      // Idempotent processing: workflow-service may re-emit session.completed
+      // (activity retry) with the same deterministic event id.
       if (
         eventId &&
         (await this.idempotentService.isAlreadyProcessed(eventId))
@@ -160,8 +116,9 @@ export class SessionCompletedConsumer implements OnModuleInit, OnModuleDestroy {
         return;
       }
 
+      const event = toSessionCompletedEvent(body);
       if (!event.sessionId) {
-        this.logger.warn('Received session.completed event with no sessionId');
+        await this.deadLetter(payload, 'missing sessionId', eventId);
         return;
       }
 
@@ -180,12 +137,92 @@ export class SessionCompletedConsumer implements OnModuleInit, OnModuleDestroy {
         `Successfully processed session.completed for session: ${event.sessionId}`,
       );
     } catch (error) {
-      this.logger.error(
-        'Failed to process session.completed event',
-        error instanceof Error ? error.message : String(error),
-      );
-      // Let kafkajs retry based on its configured retry policy
-      throw error;
+      const reason = error instanceof Error ? error.message : String(error);
+      if (isTransientConsumerError(error)) {
+        this.logger.error(
+          `Transient failure on session.completed offset=${message.offset} eventId=${eventId || '-'}; retrying: ${reason}`,
+        );
+        throw error;
+      }
+      // Decode/validation/business errors fail identically on every retry:
+      // park the message so the partition keeps moving.
+      await this.deadLetter(payload, reason, eventId);
     }
   }
+
+  private async deadLetter(
+    { topic, partition, message }: EachMessagePayload,
+    reason: string,
+    eventId: string,
+  ): Promise<void> {
+    await this.deadLetters.deadLetter({
+      topic,
+      partition,
+      message,
+      reason,
+      eventId,
+    });
+    if (eventId) await this.idempotentService.markAsProcessed(eventId, TOPIC);
+  }
+}
+
+type SessionCompletedRaw = Record<string, unknown> & {
+  event_id?: unknown;
+  payload?: Record<string, unknown>;
+};
+
+/** Scalar payload field as text; objects/arrays are not valid text fields. */
+function asText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean')
+    return String(value);
+  return '';
+}
+
+/** Map snake_case / camelCase producer payloads onto the domain event. */
+function toSessionCompletedEvent(
+  body: Record<string, unknown>,
+): SessionCompletedEvent {
+  const summary =
+    body.summary && typeof body.summary === 'object'
+      ? (body.summary as Record<string, unknown>)
+      : {};
+
+  const scoresRaw = Array.isArray(body.scores) ? body.scores : [];
+  const scores = scoresRaw.map((entry: Record<string, unknown>, i: number) => ({
+    question_index:
+      typeof entry.question_index === 'number'
+        ? entry.question_index
+        : typeof entry.questionIndex === 'number'
+          ? entry.questionIndex
+          : i + 1,
+    question_text: asText(entry.question_text ?? entry.questionText),
+    answer_text: asText(entry.answer_text ?? entry.answerText),
+    score: Number(entry.score ?? 0),
+    feedback:
+      entry.feedback && typeof entry.feedback === 'object'
+        ? (entry.feedback as Record<string, unknown>)
+        : {},
+    expected_concepts: Array.isArray(entry.expected_concepts)
+      ? entry.expected_concepts.map(String)
+      : Array.isArray(entry.expectedConcepts)
+        ? (entry.expectedConcepts as unknown[]).map(String)
+        : [],
+  }));
+
+  return {
+    sessionId: asText(body.sessionId ?? body.session_id),
+    summary,
+    overall_score: Number(
+      body.overall_score ??
+        body.overallScore ??
+        summary.overallScore ??
+        summary.overall_score ??
+        0,
+    ),
+    duration_seconds: Number(
+      body.duration_seconds ?? body.durationSeconds ?? 0,
+    ),
+    scores,
+  };
 }

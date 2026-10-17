@@ -18,6 +18,7 @@ import {
   WORKFLOW_REALTIME_NOTIFIER,
   type WorkflowRealtimeNotifier,
 } from './session-realtime.notifier';
+import { isTransientConsumerError, KafkaDeadLetterService } from '../kafka';
 
 const TOPIC_QUESTION_GENERATED = 'workflow.question_generated';
 const TOPIC_EVALUATION_COMPLETED = 'workflow.evaluation_completed';
@@ -99,6 +100,7 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
     private readonly submissions: AnswerSubmissionRepository,
     private readonly qa: InterviewQARepository,
     private readonly tx: TransactionManager,
+    private readonly deadLetters: KafkaDeadLetterService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -159,7 +161,7 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
   }
 
   private async handleMessage(payload: EachMessagePayload): Promise<void> {
-    const { topic, message } = payload;
+    const { topic, partition, message } = payload;
 
     if (!message.value) {
       this.logger.warn('Received message with no value, skipping');
@@ -194,11 +196,16 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
           this.logger.warn(`Unexpected topic: ${topic}`);
       }
     } catch (error) {
-      this.logger.error(
-        `Failed to process workflow event from topic ${topic}: ${error instanceof Error ? error.message : String(error)}`,
-      );
-      // Let kafkajs retry based on its configured retry policy
-      throw error;
+      const reason = error instanceof Error ? error.message : String(error);
+      if (isTransientConsumerError(error)) {
+        this.logger.error(
+          `Transient failure on ${topic} partition=${partition} offset=${message.offset}; retrying: ${reason}`,
+        );
+        throw error;
+      }
+      // Malformed JSON / invariant violations fail identically on every
+      // retry; park them so the partition is not wedged.
+      await this.deadLetters.deadLetter({ topic, partition, message, reason });
     }
   }
 

@@ -5,6 +5,8 @@ export type ConcludingReason = 'handshake' | 'timeout' | 'system';
 export type ConcludingSessionEntry = {
   userId: string;
   timer: ReturnType<typeof setTimeout>;
+  /** Closing turn whose playback completes the handshake ('' = unknown). */
+  questionId: string;
 };
 
 export type SessionConcludingHooks = {
@@ -91,6 +93,8 @@ export class SessionConcludingCoordinator {
       sessionId,
       message,
       fallbackTtlMs: Math.max(MIN_FALLBACK_TTL_MS, fallbackTtlMs),
+      // Echoed back in tts:playback_finished to complete the handshake.
+      ...(questionId ? { questionId } : {}),
     });
     hooks.requestTTS(userId, sessionId, message, voiceId, questionId);
     // Arm an error-path timer: if TTS errors / onEnd never fires within a
@@ -101,8 +105,35 @@ export class SessionConcludingCoordinator {
       },
       Math.max(ERROR_TTL_MS, fallbackTtlMs + 5_000),
     );
-    this.concludingSessions.set(sessionId, { userId, timer: errorTimer });
+    this.concludingSessions.set(sessionId, {
+      userId,
+      timer: errorTimer,
+      questionId,
+    });
     return false;
+  }
+
+  /** True between begin() and finalize()/clear(). */
+  isActive(sessionId: string): boolean {
+    return this.concludingSessions.has(sessionId);
+  }
+
+  /**
+   * Client playback_finished. Only the closing turn's playback completes the
+   * handshake: a late playback_finished for the previous question (whose TTS
+   * was still playing when concluding began) must not cut the goodbye short.
+   * The fallback timers still terminate the session if no match arrives.
+   */
+  finalizeHandshake(
+    sessionId: string,
+    playedQuestionId: string | undefined,
+    hooks: Pick<SessionConcludingHooks, 'onFinalize'>,
+  ): boolean {
+    const entry = this.concludingSessions.get(sessionId);
+    if (!entry) return false;
+    if (entry.questionId && entry.questionId !== playedQuestionId) return false;
+    this.finalize(sessionId, 'handshake', hooks);
+    return true;
   }
 
   /**

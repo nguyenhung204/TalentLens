@@ -119,6 +119,7 @@ describe('Interview write-path persistence boundaries', () => {
       lifecycle as any,
       {} as any,
       notifier as any,
+      { callNotifySessionForfeited: jest.fn() } as any,
     );
 
     await service.interruptSession('user-1', 'session-1', {

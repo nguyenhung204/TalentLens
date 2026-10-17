@@ -18,6 +18,16 @@ import {
 } from './listening-question';
 import { runDetached } from '../common/async-utils';
 
+/** Session states in which a no_answer signal must not advance the workflow. */
+const NO_ANSWER_IGNORED_STATUSES = new Set([
+  'paused',
+  'forfeited',
+  'completed',
+  'awaiting_media',
+  'evaluating',
+  'system_failed',
+]);
+
 /** Interview room business lifecycle. Deliberately independent of Gateway decorators. */
 @Injectable()
 export class InterviewRealtimeLifecycleService {
@@ -140,22 +150,34 @@ export class InterviewRealtimeLifecycleService {
     if (!data?.questionId || !data?.turnId)
       throw new WsException('questionId and turnId required');
     const turnId = data.turnId.trim();
+    const questionId = toMainListeningQuestionId(data.questionId);
+    if (!turnId || !questionId)
+      throw new WsException('questionId and turnId required');
     const noAnswerKey = `${sessionId}:${turnId}`;
+    if (this.noAnswerTurnIds.has(noAnswerKey)) return;
+    let session: { status: string };
+    try {
+      session = await this.owned(sessionId, userId);
+    } catch (error) {
+      if (error instanceof WsException) throw error;
+      this.logger.warn(
+        `no_answer session lookup failed session=${sessionId}: ${String(error)}`,
+      );
+      return;
+    }
+    if (NO_ANSWER_IGNORED_STATUSES.has(session.status)) return;
+    // Only a turn the workflow actually issued to this session may be
+    // dismissed; arbitrary ids would grow the dedupe set without bound.
+    if (!(await this.isIssuedTurn(sessionId, turnId))) {
+      this.logger.warn(
+        `Ignoring no_answer for unknown turn session=${sessionId} turn=${turnId}`,
+      );
+      return;
+    }
+    // Re-check after the awaits: a concurrent duplicate may have claimed it.
     if (this.noAnswerTurnIds.has(noAnswerKey)) return;
     this.noAnswerTurnIds.add(noAnswerKey);
     try {
-      const session = await this.owned(sessionId, userId);
-      if (
-        [
-          'paused',
-          'forfeited',
-          'completed',
-          'awaiting_media',
-          'evaluating',
-          'system_failed',
-        ].includes(session.status)
-      )
-        return;
       const conversationalContext =
         this.audioIngress.getStableConversationalContext(
           sessionId,
@@ -163,8 +185,6 @@ export class InterviewRealtimeLifecycleService {
           true,
         );
       this.audioIngress.discardUnacceptedFinals(sessionId, turnId);
-      const questionId = toMainListeningQuestionId(data.questionId);
-      if (!questionId) throw new WsException('questionId required');
       this.logger.log(
         `[turn] no_answer session=${sessionId} turn=${turnId} mainQuestion=${questionId} fallback=${Boolean(conversationalContext)} source=${conversationalContext?.source ?? 'none'} confidence=${conversationalContext?.confidence ?? 0}`,
       );
@@ -181,10 +201,28 @@ export class InterviewRealtimeLifecycleService {
         submissionId: `no-answer:${turnId}`,
       });
     } catch (error) {
-      if (error instanceof WsException) throw error;
+      // Release the claim so the client's retry is not swallowed as a dupe.
+      this.noAnswerTurnIds.delete(noAnswerKey);
       this.logger.warn(
         `Failed no_answer session=${sessionId}: ${String(error)}`,
       );
+    }
+  }
+
+  /** The turn is the live pending one or was delivered to this session. */
+  private async isIssuedTurn(
+    sessionId: string,
+    turnId: string,
+  ): Promise<boolean> {
+    if (this.pending.peek(sessionId)?.turnId === turnId) return true;
+    try {
+      if ((await this.pending.get(sessionId))?.turnId === turnId) return true;
+      return Boolean(await this.pending.getDelivered(sessionId, turnId));
+    } catch (error) {
+      this.logger.warn(
+        `Turn lookup failed session=${sessionId} turn=${turnId}: ${String(error)}`,
+      );
+      return false;
     }
   }
 
@@ -201,7 +239,18 @@ export class InterviewRealtimeLifecycleService {
     } catch {
       return;
     }
-    this.concluding.finalize(sessionId, 'handshake', this.concludingHooks());
+    if (this.concluding.isActive(sessionId)) {
+      // Mic is locked while concluding: never re-open listening here, only
+      // complete the handshake when the closing turn itself finished playing.
+      const playedQuestionId =
+        typeof data?.questionId === 'string' ? data.questionId.trim() : '';
+      this.concluding.finalizeHandshake(
+        sessionId,
+        playedQuestionId,
+        this.concludingHooks(),
+      );
+      return;
+    }
     const pending = this.pending.peek(sessionId);
     const questionId = pending?.questionId || data?.questionId || '';
     const turnId = pending?.turnId || data?.turnId || '';

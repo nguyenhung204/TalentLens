@@ -1,20 +1,11 @@
-import { Test, TestingModule } from '@nestjs/testing';
 import { RealtimeGateway } from './realtime.gateway';
-import { JwtService } from '../auth/jwt.service';
-import { SessionQueryService } from '../interviews/session-query.service';
-import { SttHotwordsService } from '../interviews/stt-hotwords.service';
-import { GrpcClientService } from '../grpc-client/grpc-client.service';
-import { AudioStreamManager } from './audio-stream-manager';
-import { PendingQuestionStore } from './pending-question.store';
-import { RealtimeEventEmitter } from './realtime-event-emitter.service';
-import { RealtimeConnectionService } from './realtime-connection.service';
-import { TtsPlaybackService } from './tts-playback.service';
-import { InterviewRoomService } from './interview-room.service';
-import { AudioIngressService } from './audio-ingress.service';
-import { InterviewRealtimeLifecycleService } from './interview-realtime-lifecycle.service';
 import { FlowState } from './audio-flow-controller';
-import { Server, Socket } from 'socket.io';
-import { REDIS_CLIENT } from '../common/redis';
+import { Socket } from 'socket.io';
+import {
+  buildRealtimeGateway,
+  createMockSocket,
+  createRealtimeGatewayMocks,
+} from './__tests__/realtime-gateway.fixture-spec';
 
 // Mock the generated modules that pull in @grpc/grpc-js
 jest.mock('../../../generated/ts/ai_service', () => ({
@@ -36,109 +27,17 @@ jest.mock('../tracing-utils', () => ({
 
 describe('RealtimeGateway', () => {
   let gateway: RealtimeGateway;
-  let jwtService: JwtService;
-  let audioStreamManager: jest.Mocked<AudioStreamManager>;
-  let grpcClient: { callNotifyCandidateEvent: jest.Mock };
-
-  const mockJwtService = {
-    verify: jest.fn(),
-  };
-
-  const mockAudioStreamManager = {
-    getOrCreateStream: jest.fn(),
-    sendAudioChunk: jest.fn(),
-    endStream: jest.fn(),
-    rotateListeningStream: jest.fn(),
-    generateTTS: jest.fn(),
-    cancelTTS: jest.fn(),
-    hasActiveStream: jest.fn(),
-    destroyAll: jest.fn(),
-  };
-
-  const mockSessionQuery = {
-    getSession: jest.fn().mockResolvedValue({
-      language_preference: 'vi',
-      user_id: 'user-123',
-    }),
-    updateTtsPlayhead: jest.fn().mockResolvedValue(1),
-  };
-
-  const mockSttHotwordsService = {
-    getSttHotwordsForSession: jest.fn().mockResolvedValue([]),
-  };
-
-  const mockRedis = {
-    set: jest.fn().mockResolvedValue('OK'),
-    get: jest.fn().mockResolvedValue(null),
-    del: jest.fn().mockResolvedValue(1),
-    eval: jest.fn().mockResolvedValue('created'),
-  };
-
-  const createMockSocket = (overrides: Partial<Socket> = {}): Socket => {
-    const socket = {
-      id: 'test-socket-id',
-      data: {},
-      handshake: {
-        auth: {},
-        query: {},
-        headers: {},
-      },
-      join: jest.fn(),
-      emit: jest.fn(),
-      disconnect: jest.fn(),
-      ...overrides,
-    } as unknown as Socket;
-    return socket;
-  };
-
-  const createMockServer = (): Server => {
-    const toResult = {
-      emit: jest.fn(),
-    };
-    return {
-      to: jest.fn().mockReturnValue(toResult),
-      sockets: {
-        adapter: { rooms: new Map() },
-        sockets: new Map(),
-      },
-    } as unknown as Server;
-  };
+  const mocks = createRealtimeGatewayMocks();
+  const {
+    jwt: mockJwtService,
+    audioStreams: mockAudioStreamManager,
+    sessionQuery: mockSessionQuery,
+    redis: mockRedis,
+    grpc: grpcClient,
+  } = mocks;
 
   beforeEach(async () => {
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        RealtimeGateway,
-        RealtimeEventEmitter,
-        RealtimeConnectionService,
-        TtsPlaybackService,
-        InterviewRoomService,
-        AudioIngressService,
-        InterviewRealtimeLifecycleService,
-        PendingQuestionStore,
-        { provide: JwtService, useValue: mockJwtService },
-        { provide: AudioStreamManager, useValue: mockAudioStreamManager },
-        { provide: SessionQueryService, useValue: mockSessionQuery },
-        { provide: SttHotwordsService, useValue: mockSttHotwordsService },
-        { provide: REDIS_CLIENT, useValue: mockRedis },
-        {
-          provide: GrpcClientService,
-          useValue: {
-            callNotifyCandidateEvent: jest
-              .fn()
-              .mockResolvedValue({ acknowledged: true }),
-          },
-        },
-      ],
-    }).compile();
-
-    gateway = module.get<RealtimeGateway>(RealtimeGateway);
-    jwtService = module.get<JwtService>(JwtService);
-    audioStreamManager = module.get(AudioStreamManager);
-    grpcClient = module.get(GrpcClientService);
-
-    // Assign mock server
-    gateway.server = createMockServer();
-    gateway.afterInit();
+    ({ gateway } = await buildRealtimeGateway(mocks));
   });
 
   afterEach(() => {
@@ -439,6 +338,7 @@ describe('RealtimeGateway', () => {
         'user-123',
         'Tell me about yourself',
         'q-001',
+        'session-1:T1',
       );
 
       expect(gateway.server.to).toHaveBeenCalledWith('user:user-123');
@@ -447,6 +347,7 @@ describe('RealtimeGateway', () => {
       expect(emitFn).toHaveBeenCalledWith('session:question', {
         questionText: 'Tell me about yourself',
         questionId: 'q-001',
+        turnId: 'session-1:T1',
       });
     });
   });
@@ -890,11 +791,12 @@ describe('RealtimeGateway', () => {
       // Set up server rooms so getSessionUserId can find the user
       const sessionRoom = new Map();
       sessionRoom.set('session:session-1', new Set(['socket-1']));
-      const mockSocket = { data: { userId: 'user-123' } };
-      (gateway.server as any).sockets = {
-        adapter: { rooms: sessionRoom },
-        sockets: new Map([['socket-1', mockSocket]]),
-      };
+      const mockSocket = { data: { userId: 'user-123' } } as unknown as Socket;
+      gateway.server.adapter.rooms = sessionRoom;
+      (gateway.server.sockets as Map<string, Socket>).set(
+        'socket-1',
+        mockSocket,
+      );
 
       gateway.handleFlowControlSignal('session-1', FlowState.WAIT);
 

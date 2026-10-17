@@ -145,14 +145,31 @@ export class InterviewQARepository extends BaseRepository {
     sessionId: string,
     audioPath: string,
   ): Promise<string | null> {
+    // Idempotent under redelivery: if this exact recording is already
+    // attached to a row of the session, return that row instead of claiming
+    // the next unassigned question (Q1's audio must never land on Q2).
+    // SKIP LOCKED keeps two concurrent attaches from picking the same row.
     const result = await this.query<{ id: string }>(
-      `UPDATE interview_qa SET answer_audio_path = $1
-       WHERE id = (
+      `WITH existing AS (
          SELECT id FROM interview_qa
-         WHERE session_id = $2 AND answer_audio_path IS NULL
-         ORDER BY question_index ASC
+         WHERE session_id = $2 AND answer_audio_path = $1
          LIMIT 1
-       ) RETURNING id`,
+       ), claimed AS (
+         UPDATE interview_qa SET answer_audio_path = $1
+         WHERE NOT EXISTS (SELECT 1 FROM existing)
+           AND id = (
+             SELECT id FROM interview_qa
+             WHERE session_id = $2 AND answer_audio_path IS NULL
+             ORDER BY question_index ASC
+             LIMIT 1
+             FOR UPDATE SKIP LOCKED
+           )
+         RETURNING id
+       )
+       SELECT id FROM existing
+       UNION ALL
+       SELECT id FROM claimed
+       LIMIT 1`,
       [audioPath, sessionId],
     );
     return result.rows[0]?.id ?? null;
@@ -215,7 +232,10 @@ export class InterviewQARepository extends BaseRepository {
                   'transcript_source', 'offline',
                   'answer_text_live', $2::text
                 )
-       WHERE id = $3`,
+       WHERE id = $3
+         -- Redelivery must not overwrite the preserved live transcript with
+         -- the offline text that already replaced it.
+         AND COALESCE(feedback->>'transcript_source', '') <> 'offline'`,
       [offline, live, qaId],
     );
   }

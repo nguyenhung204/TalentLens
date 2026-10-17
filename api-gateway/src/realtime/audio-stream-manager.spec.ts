@@ -2,6 +2,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { AudioStreamManager } from './audio-stream-manager';
 import { GrpcClientService } from '../grpc-client/grpc-client.service';
 import { Logger } from '@nestjs/common';
+import type { ClientReadableStream } from '@grpc/grpc-js';
+import type { AudioChunk } from '../../../generated/ts/ai_service';
 
 describe('AudioStreamManager', () => {
   let service: AudioStreamManager;
@@ -231,7 +233,11 @@ describe('AudioStreamManager', () => {
       // TTS stream is created internally, we need to mock the internal call
       // We can't directly call createTTSStream from tests since it's not exposed
       // Instead, we test cancelTTS on an existing stream
-      service['activeTtsStreams'].set(sessionId, mockTtsStream);
+      // Partial double: cancelTTS only touches cancel()/on().
+      service['activeTtsStreams'].set(
+        sessionId,
+        mockTtsStream as unknown as ClientReadableStream<AudioChunk>,
+      );
 
       const result = service.cancelTTS(sessionId);
 

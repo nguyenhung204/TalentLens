@@ -11,8 +11,24 @@ const STT_HOTWORD_MAX_LEN = 40;
 /** Reserve slots so school/company names are not crowded out by skills. */
 const STT_ENTITY_RESERVED = 4;
 
+/**
+ * Unicode-aware word boundaries: `\b` is ASCII-only, so it never matches
+ * after "ư" (the old "kỹ sư" alternative was dead) and must not be used here.
+ */
 const IT_ROLE_REGEX =
-  /\b(software|developer|engineer|backend|frontend|fullstack|devops|programmer|lập trình|kỹ sư|cntt|it)\b/i;
+  /(?<!\p{L})(?:software|developer|engineer|backend|frontend|fullstack|devops|programmer|lập trình|kỹ sư|cntt)(?!\p{L})/iu;
+/** "IT" only as the standalone upper-case acronym — never the English "it". */
+const IT_ACRONYM_REGEX = /(?<!\p{L})IT(?!\p{L})/u;
+
+/**
+ * Lexicon terms that are also ordinary English words ("react quickly",
+ * "java" coffee, "api" in prose): matched only with their canonical casing.
+ */
+const CASE_SENSITIVE_TECH_TERMS: ReadonlySet<string> = new Set([
+  'React',
+  'Java',
+  'API',
+]);
 
 const IT_COMMON_TECH_LEXICON: readonly string[] = [
   'backend',
@@ -34,6 +50,12 @@ const IT_COMMON_TECH_LEXICON: readonly string[] = [
   'database',
   'API',
 ];
+
+/** True when a JD title/description describes a software / IT role. */
+export function isItRoleText(text: string): boolean {
+  const normalized = text.normalize('NFC');
+  return IT_ROLE_REGEX.test(normalized) || IT_ACRONYM_REGEX.test(normalized);
+}
 
 /**
  * Derive STT hotwords from JD + CV skills.
@@ -64,29 +86,14 @@ export class SttHotwordsService {
       let jdHotwords: string[] = [];
       let isItContext = false;
       if (session.job_description_id) {
-        let competencies: unknown = null;
-        let jdTitle = '';
-        let jdText = '';
-
-        if (typeof this.jobDescriptions.findById === 'function') {
-          const jdRow = await this.jobDescriptions.findById(
-            session.job_description_id,
-          );
-          if (jdRow) {
-            competencies = jdRow.competencies;
-            jdTitle = jdRow.title || '';
-            jdText = jdRow.description_text || '';
-          }
-        } else if (typeof this.jobDescriptions.getCompetencies === 'function') {
-          competencies = await this.jobDescriptions.getCompetencies(
-            session.job_description_id,
-          );
-        }
-
-        const blob = `${jdTitle} ${jdText}`.trim();
-        if (blob && IT_ROLE_REGEX.test(blob)) {
-          isItContext = true;
-        }
+        const jdRow = await this.jobDescriptions.findById(
+          session.job_description_id,
+        );
+        const competencies: unknown = jdRow?.competencies ?? null;
+        const blob = `${jdRow?.title ?? ''} ${jdRow?.description_text ?? ''}`
+          .normalize('NFC')
+          .trim();
+        isItContext = Boolean(blob) && isItRoleText(blob);
 
         if (competencies) {
           jdHotwords = this.extractJdHotwords(competencies);
@@ -99,7 +106,13 @@ export class SttHotwordsService {
 
         // If it's an IT context and still empty, provide essential IT hotwords
         if (jdHotwords.length === 0 && isItContext) {
-          jdHotwords = ['backend', 'Node.js', 'PostgreSQL', 'Docker', 'microservices'];
+          jdHotwords = [
+            'backend',
+            'Node.js',
+            'PostgreSQL',
+            'Docker',
+            'microservices',
+          ];
         }
       }
 
@@ -227,8 +240,8 @@ export class SttHotwordsService {
     for (const term of IT_COMMON_TECH_LEXICON) {
       const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const pattern = new RegExp(
-        `(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`,
-        'i',
+        `(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`,
+        CASE_SENSITIVE_TECH_TERMS.has(term) ? 'u' : 'iu',
       );
       if (pattern.test(text)) {
         found.push(term);

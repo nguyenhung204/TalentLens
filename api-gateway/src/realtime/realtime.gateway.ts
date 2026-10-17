@@ -10,7 +10,7 @@ import {
   WsException,
 } from '@nestjs/websockets';
 import { Logger } from '@nestjs/common';
-import { Server, Socket } from 'socket.io';
+import { Namespace, Socket } from 'socket.io';
 import { CREDENTIALED_CORS } from '../common/cors-origins';
 import type {
   SessionRealtimeNotifier,
@@ -66,8 +66,9 @@ export class RealtimeGateway
     SessionRealtimeNotifier,
     WorkflowRealtimeNotifier
 {
+  /** Namespaced gateway: Nest injects the '/interview' Namespace, not the root Server. */
   @WebSocketServer()
-  server: Server;
+  server: Namespace;
 
   private readonly logger = new Logger(RealtimeGateway.name);
 
@@ -90,8 +91,12 @@ export class RealtimeGateway
   }
 
   handleDisconnect(client: Socket): void {
+    this.connections.disconnect(client);
     const sessionId = client.data?.sessionId as string | undefined;
-    if (!sessionId || this.countLocalSessionSockets(sessionId, client.id) > 0)
+    if (
+      !sessionId ||
+      this.events.countLocalSessionSockets(sessionId, client.id) > 0
+    )
       return;
     // A reconnect may land after the old socket closes. Keep local audio state
     // briefly for a same-instance reconnect, but always release it afterwards.
@@ -254,6 +259,7 @@ export class RealtimeGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { sessionId: string; recoverTurnId?: string },
   ): Promise<{ acknowledged: boolean }> {
+    this.connections.assertTokenActive(client);
     const session = await this.rooms.join(client, data?.sessionId);
     this.audioIngress.resumeSession(data.sessionId);
     this.tts.initializeSession(data.sessionId, session.started_at);
@@ -337,10 +343,7 @@ export class RealtimeGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { sessionId?: string; elapsedMs?: number },
   ): void {
-    const sessionId =
-      data?.sessionId ?? (client.data?.sessionId as string | undefined);
-    if (!client.data?.userId) throw new WsException('Not authenticated');
-    if (!sessionId) throw new WsException('Session ID required');
+    const sessionId = this.joinedSessionId(client, data?.sessionId);
     this.tts.recordClock(
       sessionId,
       Math.max(0, Math.floor(Number(data?.elapsedMs) || 0)),
@@ -353,12 +356,10 @@ export class RealtimeGateway
     @MessageBody()
     data: { sessionId?: string; questionId?: string; elapsedMs?: number },
   ): void {
-    const sessionId =
-      data?.sessionId ?? (client.data?.sessionId as string | undefined);
-    const questionId = String(data?.questionId ?? '').trim();
-    if (!client.data?.userId) throw new WsException('Not authenticated');
-    if (!sessionId || !questionId)
-      throw new WsException('Session ID and questionId required');
+    const sessionId = this.joinedSessionId(client, data?.sessionId);
+    const questionId =
+      typeof data?.questionId === 'string' ? data.questionId.trim() : '';
+    if (!questionId) throw new WsException('questionId required');
     this.tts.applyPlayhead(
       sessionId,
       questionId,
@@ -402,15 +403,17 @@ export class RealtimeGateway
     );
   }
 
-  private countLocalSessionSockets(
-    sessionId: string,
-    exceptId: string,
-  ): number {
-    // Redis adapter rooms can include remote pods; cleanup decisions must only
-    // inspect streams owned by this gateway process.
-    return [...(this.server?.sockets?.sockets?.values?.() ?? [])].filter(
-      (socket: Socket) =>
-        socket.id !== exceptId && socket.data?.sessionId === sessionId,
-    ).length;
+  /**
+   * Session-scoped media events trust only the session this socket joined
+   * (ownership verified in session:join). A client-supplied sessionId may
+   * only restate it — never redirect writes to another candidate's session.
+   */
+  private joinedSessionId(client: Socket, requested?: unknown): string {
+    if (!client.data?.userId) throw new WsException('Not authenticated');
+    const joined = client.data?.sessionId as string | undefined;
+    if (!joined) throw new WsException('Must join a session first');
+    if (requested !== undefined && requested !== null && requested !== joined)
+      throw new WsException('Forbidden');
+    return joined;
   }
 }
