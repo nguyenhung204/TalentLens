@@ -10,7 +10,11 @@ import { ConfigService } from '@nestjs/config';
 import { Kafka, Consumer, EachMessagePayload } from 'kafkajs';
 import type { Producer } from 'kafkajs';
 import { AnswerSubmissionRepository, InterviewQARepository } from '../database';
-import { IdempotentConsumerService, isTransientConsumerError } from '../kafka';
+import {
+  IdempotentConsumerService,
+  isTransientConsumerError,
+  KafkaDeadLetterService,
+} from '../kafka';
 import { KAFKA_PRODUCER } from '../outbox';
 import { withTimeout } from '../common/async-utils';
 import {
@@ -101,6 +105,7 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
     private readonly qa: InterviewQARepository,
     private readonly configService: ConfigService,
     private readonly idempotentService: IdempotentConsumerService,
+    private readonly deadLetters: KafkaDeadLetterService,
     @Optional()
     @Inject(KAFKA_PRODUCER)
     private readonly kafkaProducer?: Producer,
@@ -162,13 +167,14 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    let eventId = message.key?.toString() ?? '';
     try {
       const event = normalizeAudioAssembledEvent(
         JSON.parse(message.value.toString()) as Record<string, unknown>,
       );
 
       // Idempotent processing: skip if already handled
-      const eventId = event.event_id ?? message.key?.toString() ?? '';
+      eventId = event.event_id ?? eventId;
       if (
         eventId &&
         (await this.idempotentService.isAlreadyProcessed(eventId))
@@ -315,17 +321,25 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
         await this.idempotentService.markAsProcessed(eventId, TOPIC);
       }
     } catch (error) {
-      this.logger.error(
-        `Failed to process audio.assembled event: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      const reason = error instanceof Error ? error.message : String(error);
       // Only rethrow (and let KafkaJS retry the offset) when a retry can
-      // actually succeed; malformed payloads are dropped above instead.
+      // actually succeed.
       if (isTransientConsumerError(error)) {
+        this.logger.error(
+          `Transient failure on audio.assembled offset=${message.offset} eventId=${eventId || '-'}; retrying: ${reason}`,
+        );
         throw error;
       }
-      this.logger.warn(
-        'Dropping non-retryable audio.assembled event to avoid poisoning the consumer group',
-      );
+      // Decode/validation/business errors fail identically on every retry:
+      // park the message so the partition keeps moving.
+      await this.deadLetters.deadLetter({
+        topic: payload.topic,
+        partition: payload.partition,
+        message,
+        reason,
+        eventId,
+      });
+      if (eventId) await this.idempotentService.markAsProcessed(eventId, TOPIC);
     }
   }
 

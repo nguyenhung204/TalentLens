@@ -30,13 +30,40 @@ describe('AudioAssembledConsumer', () => {
       isAlreadyProcessed: jest.fn().mockResolvedValue(false),
       markAsProcessed: jest.fn(),
     };
+    const deadLetters = { deadLetter: jest.fn().mockResolvedValue(undefined) };
     const consumer = new AudioAssembledConsumer(
       qa as any,
       { get: jest.fn().mockReturnValue('localhost:9092') } as any,
       idempotency as any,
+      deadLetters as any,
     );
-    return { consumer, qa, idempotency };
+    return { consumer, qa, idempotency, deadLetters };
   }
+
+  it('dead-letters a malformed payload instead of dropping it', async () => {
+    const { consumer, deadLetters } = setup();
+    const message = {
+      key: Buffer.from('evt-bad'),
+      value: Buffer.from('{not json'),
+    };
+
+    await expect(
+      (consumer as any).handleMessage({
+        topic: 'audio.assembled',
+        partition: 0,
+        message,
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(deadLetters.deadLetter).toHaveBeenCalledWith(
+      expect.objectContaining({
+        topic: 'audio.assembled',
+        partition: 0,
+        message,
+        eventId: 'evt-bad',
+      }),
+    );
+  });
 
   it('skips duplicate messages before touching interview_qa', async () => {
     const { consumer, qa, idempotency } = setup();
