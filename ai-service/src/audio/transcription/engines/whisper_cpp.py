@@ -421,13 +421,20 @@ def load_pywhisper_model(
     *,
     device: str = "cpu",
     n_threads: int | None = None,
+    hide_cuda_on_cpu: bool = True,
 ) -> Any:
-    """Construct ``pywhispercpp.Model`` for the given GGML weights path."""
+    """Construct ``pywhispercpp.Model`` for the given GGML weights path.
+
+    ``hide_cuda_on_cpu=False`` is for a secondary CPU model inside a process
+    that also uses the GPU (offline STT next to live CUDA STT/TTS): mutating
+    ``CUDA_VISIBLE_DEVICES`` there would hide the GPU from everything that
+    initialises CUDA later in the same process.
+    """
     import os
 
     # When running CPU-only, prevent pywhispercpp (compiled with CUDA support)
     # from trying to dlopen libcuda.so / libcublas.so at init time.
-    if device != "cuda":
+    if device != "cuda" and hide_cuda_on_cpu:
         os.environ.setdefault("CUDA_VISIBLE_DEVICES", "-1")
         os.environ.setdefault("GGML_CUDA_NO_PINNED", "1")
 
