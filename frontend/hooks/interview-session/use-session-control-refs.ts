@@ -1,0 +1,19 @@
+'use client';
+
+import { useState } from 'react';
+import type { SessionControlRefs } from './types';
+
+/** Stable turn latches shared by socket handlers and room controls. */
+export function useSessionControlRefs(): SessionControlRefs {
+  const [control] = useState<SessionControlRefs>(() => ({
+    suppressTtsRef: { current: false },
+    proctorPausedRef: { current: false },
+    isConcludingRef: { current: false },
+    closingQuestionIdRef: { current: null },
+    wasTtsPlayingRef: { current: false },
+    activeTtsStreamIdRef: { current: null },
+    echoGuardUntilRef: { current: 0 },
+    listenStartedAtRef: { current: null },
+  }));
+  return control;
+}
