@@ -9,31 +9,27 @@ import {
 import type { PcmAudioChunk } from '@/lib/audio/tts-chunk';
 import {
   TTS_FIRST_PACK_HOLD_SEC,
-  TTS_OUTPUT_GAIN,
   TTS_PREBUFFER_BASE_SEC,
-  TTS_SEAM_FADE_SEC,
   adaptPrebufferTarget,
   computeGaplessStart,
-  planTailFade,
-  resolveOutputGain,
   shouldStartPlayback,
 } from '@/lib/tts-gapless-schedule';
+import {
+  applyMicroFade,
+  armTailFade,
+  createTtsAudioGraph,
+  settlePreviousTail,
+  type TailFade,
+} from './web-audio-seams';
 
 const MAX_TTS_MS = 90_000;
 const SUSPEND_WATCHDOG_MS = 2_500;
 const PRIME_WAIT_FACTOR = 1.4;
 const MIN_PRIME_WAIT_MS = 400;
-/**
- * VieNeu streams 48 kHz. Running the context at the source rate lets the
- * browser resample once at the output stage instead of per AudioBuffer, which
- * can leave tiny discontinuities at every buffer seam.
- */
-const PREFERRED_CONTEXT_SAMPLE_RATE = 48_000;
 const SCHEDULE_LEAD_SEC = 0.005;
 const CLOCK_DRIFT_EPSILON = 0.02; // 20ms tolerance for AudioContext clock drift / rounding
 const END_GRACE_MS = 350;
 
-type AudioContextCtor = typeof AudioContext;
 type ScheduleResult = 'scheduled' | 'failed';
 
 interface UseWebAudioTtsOptions {
@@ -43,28 +39,6 @@ interface UseWebAudioTtsOptions {
   streamOpenRef: MutableRefObject<boolean>;
   onFirstAudible: (delayMs: number) => void;
   onPlayingChange: (playing: boolean) => void;
-}
-
-interface TailFade {
-  param: AudioParam;
-  fadeStartSec: number;
-}
-
-function applyMicroFade(pcm: Float32Array, sampleRate: number): void {
-  // Linear fade-in when resuming after the previous tail faded out (underrun).
-  const fadeSamples = Math.min(pcm.length, Math.floor(sampleRate * TTS_SEAM_FADE_SEC));
-  for (let i = 0; i < fadeSamples; i++) {
-    pcm[i] = pcm[i]! * (i / fadeSamples);
-  }
-}
-
-function getAudioContextCtor(): AudioContextCtor | null {
-  if (typeof window === 'undefined') return null;
-  const browserWindow = window as Window & {
-    AudioContext?: AudioContextCtor;
-    webkitAudioContext?: AudioContextCtor;
-  };
-  return browserWindow.AudioContext ?? browserWindow.webkitAudioContext ?? null;
 }
 
 /**
@@ -192,27 +166,11 @@ export function useWebAudioTts({
   ]);
 
   const ensureAudioContext = useCallback((): AudioContext | null => {
-    const AudioContextConstructor = getAudioContextCtor();
-    if (!AudioContextConstructor) return null;
-
     if (!audioContextRef.current) {
-      try {
-        let context: AudioContext;
-        try {
-          context = new AudioContextConstructor({
-            sampleRate: PREFERRED_CONTEXT_SAMPLE_RATE,
-          });
-        } catch {
-          context = new AudioContextConstructor();
-        }
-        const gain = context.createGain();
-        gain.gain.value = resolveOutputGain(TTS_OUTPUT_GAIN);
-        gain.connect(context.destination);
-        audioContextRef.current = context;
-        gainNodeRef.current = gain;
-      } catch {
-        return null;
-      }
+      const graph = createTtsAudioGraph();
+      if (!graph) return null;
+      audioContextRef.current = graph.context;
+      gainNodeRef.current = graph.output;
     }
     return audioContextRef.current;
   }, []);
@@ -273,20 +231,9 @@ export function useWebAudioTts({
       const gapSeconds = scheduledEnd > 0 ? now - scheduledEnd : 0;
       const underrun = gapSeconds > CLOCK_DRIFT_EPSILON;
       const pcm = new Float32Array(packet.pcm);
-      // The previous buffer's tail fade-out is armed in case the buffer runs
-      // dry. Packet in time -> cancel it; too late to cancel -> let it finish
-      // and fade this buffer in, so the seam dips instead of clicking.
-      let fadeIn = underrun;
-      const previousTail = tailFadeRef.current;
+      // Cancel the previous tail fade if still in time, else fade this one in.
+      const fadeIn = settlePreviousTail(tailFadeRef.current, now) || underrun;
       tailFadeRef.current = null;
-      if (previousTail && !underrun) {
-        if (planTailFade(now, previousTail.fadeStartSec) === 'cancel') {
-          previousTail.param.cancelScheduledValues(0);
-          previousTail.param.setValueAtTime(1, now);
-        } else {
-          fadeIn = true;
-        }
-      }
       if (fadeIn) applyMicroFade(pcm, packet.sampleRate);
       if (underrun) {
         metricsRef.current.underruns += 1;
@@ -310,12 +257,7 @@ export function useWebAudioTts({
           : now + SCHEDULE_LEAD_SEC;
       source.start(startAt);
       const endAt = startAt + buffer.duration;
-      if (buffer.duration > 2 * TTS_SEAM_FADE_SEC) {
-        const fadeStartSec = endAt - TTS_SEAM_FADE_SEC;
-        fade.gain.setValueAtTime(1, fadeStartSec);
-        fade.gain.linearRampToValueAtTime(0, endAt);
-        tailFadeRef.current = { param: fade.gain, fadeStartSec };
-      }
+      tailFadeRef.current = armTailFade(fade, endAt, buffer.duration);
       nextPlayTimeRef.current = endAt;
       metricsRef.current.chunks += 1;
       metricsRef.current.audioSeconds += buffer.duration;
