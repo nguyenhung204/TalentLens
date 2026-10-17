@@ -68,12 +68,14 @@ function rotate(): Promise<SessionUser | null> {
  * a rotation only in the multi-tab case and cost an extra request in the usual
  * single-tab case. Browsers without Web Locks fall back to the unguarded call.
  */
-function rotateAcrossTabs(): Promise<SessionUser | null> {
+async function rotateAcrossTabs(): Promise<SessionUser | null> {
   const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
   if (!locks) {
     return rotate();
   }
-  return locks.request(REFRESH_LOCK, rotate);
+  // lib.dom types request() as Promise<callback's return>; await unwraps it.
+  const user: SessionUser | null = await locks.request(REFRESH_LOCK, rotate);
+  return user;
 }
 
 /**
