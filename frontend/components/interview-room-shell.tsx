@@ -24,6 +24,9 @@ import { AudioInputSelect } from './audio-input-select';
 import { showToast } from './toast-stack';
 import { confirmModal } from './confirm-dialog';
 
+/** Back-off before re-trying a failed media finalize (stop → manifest). */
+const MEDIA_FINALIZE_RETRY_MS = 3000;
+
 interface InterviewRoomShellProps {
   sessionId: string;
 }
@@ -63,6 +66,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const gateStartedRef = useRef(false);
   const joinedSentRef = useRef(false);
   const mediaFinalizingRef = useRef(false);
+  const mediaFinalizeRetryTimerRef = useRef<number | null>(null);
 
   const recordingOriginRef = useRef<number | null>(null);
   const pausedAccumRef = useRef(0);
@@ -95,7 +99,6 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     audioInputs,
     selectedDeviceId,
     setAudioInputDevice,
-    startRecording: startMic,
     stopRecording: stopMic,
     stopPlayback,
     pauseIncomingAudio,
@@ -303,11 +306,13 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
         return false;
       }
     }
-    await startMic();
+    // The mic is started by useInterviewSession's autoStartMic effect once the
+    // gate is active — the single owner of mic start (a second start here
+    // used to open two MediaRecorders and interleave WebM segments).
     setNeedsFullscreen(false);
     setRoomGate('active');
     return true;
-  }, [sendJoined, startMic, t]);
+  }, [sendJoined, t]);
 
   const handleResume = useCallback(async () => {
     if (resumeBusy) return;
@@ -377,7 +382,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
         setRoomGate('awaiting_fullscreen');
         return;
       }
-      await startMic();
+      // Mic restarts via autoStartMic when the gate flips to active.
       setNeedsFullscreen(false);
       setRoomGate('active');
       setInterruptReasons([]);
@@ -395,7 +400,6 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     pushRecordingClock,
     armFullscreenGrace,
     enterFullscreen,
-    startMic,
     router,
     t,
   ]);
@@ -594,10 +598,11 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
         // Keep the room open and retry the original media blobs. Navigating
         // away here used to turn a short network outage into a lost recording.
         showToast(t('toast.mediaSyncRetry'), 'warning', 5000);
-        window.setTimeout(() => {
+        mediaFinalizeRetryTimerRef.current = window.setTimeout(() => {
+          mediaFinalizeRetryTimerRef.current = null;
           mediaFinalizingRef.current = false;
           setMediaFinalizeRetry((value) => value + 1);
-        }, 3000);
+        }, MEDIA_FINALIZE_RETRY_MS);
       }
     })();
   }, [
@@ -611,6 +616,16 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     t,
     mediaFinalizeRetry,
   ]);
+
+  // Unmount-only: a pending finalize retry must not set state on a dead room.
+  useEffect(() => {
+    return () => {
+      if (mediaFinalizeRetryTimerRef.current != null) {
+        window.clearTimeout(mediaFinalizeRetryTimerRef.current);
+        mediaFinalizeRetryTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (phase === 'failed') {

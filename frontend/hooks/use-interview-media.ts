@@ -204,14 +204,22 @@ export function useInterviewMedia({
       audio: INTERVIEW_AUDIO_CONSTRAINTS,
     });
 
-    const screen = await navigator.mediaDevices.getDisplayMedia({
-      video: {
-        width: { max: 1920 },
-        height: { max: 1080 },
-        frameRate: { ideal: 24 },
-      },
-      audio: false,
-    });
+    let screen: MediaStream;
+    try {
+      screen = await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          width: { max: 1920 },
+          height: { max: 1080 },
+          frameRate: { ideal: 24 },
+        },
+        audio: false,
+      });
+    } catch (error) {
+      // Share cancelled/denied: the camera is not owned by any ref yet, so
+      // release it here or its light stays on until the tab closes.
+      stopStreamTracks(camera);
+      throw error;
+    }
 
     const screenTrack = screen.getVideoTracks()[0];
     const settings = screenTrack?.getSettings?.() ?? {};

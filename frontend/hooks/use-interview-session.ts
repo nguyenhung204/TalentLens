@@ -91,15 +91,14 @@ function persistedQuestionKey(sessionId: string): string {
   return `interview:current-question:${sessionId}`;
 }
 
-function persistQuestion(sessionId: string, question: SessionQuestion): boolean {
+function persistQuestion(sessionId: string, question: SessionQuestion): void {
   try {
     window.sessionStorage.setItem(
       persistedQuestionKey(sessionId),
       JSON.stringify(question),
     );
-    return true;
   } catch {
-    return false;
+    // Best-effort: quota exceeded / storage disabled only loses reload recovery.
   }
 }
 
@@ -531,20 +530,24 @@ export function useInterviewSession({
   );
   useFlowControl({ socket: flowSocket, onDataLossNotification });
 
+  // Sole owner of mic start for the active room. startRecording is idempotent,
+  // so re-running this effect (StrictMode remount, dep identity change) never
+  // opens a second capture.
   const autoStartedRef = useRef(false);
   useEffect(() => {
-    if (autoStartMic && !autoStartedRef.current) {
-      autoStartedRef.current = true;
-      void startRecording().then(() => {
-        const state = useInterviewSessionStore.getState();
-        if (state.isTTSPlaying || state.isProcessing) {
-          pauseSending();
-        }
-      });
-    }
-    if (!autoStartMic) {
+    if (!autoStartMic || autoStartedRef.current) return;
+    autoStartedRef.current = true;
+    void startRecording().then(() => {
+      const state = useInterviewSessionStore.getState();
+      if (state.isTTSPlaying || state.isProcessing) {
+        pauseSending();
+      }
+    });
+    return () => {
+      // StrictMode's simulated unmount runs the recorder's stopRecording
+      // cleanup; without this reset the remount would never restart the mic.
       autoStartedRef.current = false;
-    }
+    };
   }, [autoStartMic, startRecording, pauseSending]);
 
   useEffect(() => {
@@ -583,12 +586,12 @@ export function useInterviewSession({
         topic: data.topic,
       };
       addQuestion(next);
-      // Delivery is complete only after the client has stored the stable
-      // questionId durably enough to survive a page reload in this tab.
+      // The question is in the store, so the UI owns it: ACK unconditionally.
+      // Persisting for same-tab reload is best-effort — a full or blocked
+      // sessionStorage must not leave the gateway replaying this turn forever.
       // Repeated WebSocket replays send the same ACK safely.
-      if (persistQuestion(sessionId, next)) {
-        socketEmit('session:question_ack', { turnId: next.turnId });
-      }
+      persistQuestion(sessionId, next);
+      socketEmit('session:question_ack', { turnId: next.turnId });
 
       // A closing turn is a goodbye, not a question. Never open a listening
       // window or advance the counter for it — mirror the concluding handshake
@@ -1032,14 +1035,15 @@ export function useInterviewSession({
     if (proctorPausedRef.current) return false;
     const state = useInterviewSessionStore.getState();
     if (state.isTTSPlaying || state.isProcessing) return false;
+    const { answerBufferRef, latestPartialRef, endpointingPathRef } = answerRefs;
     const text = buildCommitText(
-      answerRefs.answerBufferRef.current,
-      answerRefs.latestPartialRef.current || state.partialTranscript,
+      answerBufferRef.current,
+      latestPartialRef.current || state.partialTranscript,
     );
     if (!isSubstantiveAnswer(text)) return false;
     clearListenTimers();
     clearPendingCommit();
-    answerRefs.endpointingPathRef.current = 'manual';
+    endpointingPathRef.current = 'manual';
     return submitAnswerFromTranscript(text);
   }, [answerRefs, clearListenTimers, clearPendingCommit, submitAnswerFromTranscript]);
 

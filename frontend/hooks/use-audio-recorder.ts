@@ -79,6 +79,22 @@ function pickMimeType(): string {
 }
 
 /**
+ * Thrown inside openCapture when the capture it was opening was superseded
+ * (stopRecording / unmount / device swap) while a permission prompt or the
+ * noise-gate setup was pending. Never surfaced as a permission failure.
+ */
+class StaleCaptureError extends Error {
+  constructor() {
+    super('Microphone capture superseded');
+    this.name = 'StaleCaptureError';
+  }
+}
+
+function stopStreamTracks(stream: MediaStream): void {
+  stream.getTracks().forEach((track) => track.stop());
+}
+
+/**
  * Manages microphone recording via the MediaRecorder API.
  * Captures audio at ≤250ms intervals through a gentle Web Audio noise gate,
  * gates chunk emission based on flowState, and supports mid-session mic hotswap.
@@ -108,6 +124,13 @@ export function useAudioRecorder({
   const lastMeterUpdateAtRef = useRef(0);
   const sendingPausedRef = useRef(false);
   const swapLockRef = useRef(false);
+  /**
+   * Bumped by every disposeCapture. An openCapture that resumes from an await
+   * with an older generation lost its race and must release what it acquired.
+   */
+  const captureGenerationRef = useRef(0);
+  /** Shared by concurrent startRecording calls so the mic is opened once. */
+  const startInFlightRef = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     onChunkRef.current = onChunk;
@@ -182,6 +205,8 @@ export function useAudioRecorder({
   );
 
   const disposeCapture = useCallback(() => {
+    captureGenerationRef.current += 1;
+    startInFlightRef.current = null;
     const recorder = mediaRecorderRef.current;
     if (recorder && recorder.state !== 'inactive') {
       recorder.ondataavailable = null;
@@ -208,16 +233,38 @@ export function useAudioRecorder({
 
   const openCapture = useCallback(
     async (deviceId: string | null | undefined, startRecorder: boolean) => {
+      const generation = captureGenerationRef.current;
+      const isStale = () => generation !== captureGenerationRef.current;
+
       const stream = await acquireInterviewMicrophone(
         deviceId ? { deviceId } : undefined,
       );
-      rawStreamRef.current = stream;
+      if (isStale()) {
+        stopStreamTracks(stream);
+        throw new StaleCaptureError();
+      }
 
-      const gate = await createNoiseGatedStream(stream);
+      let gate: NoiseGatedStream;
+      try {
+        gate = await createNoiseGatedStream(stream);
+      } catch (error) {
+        // The raw stream is not owned by any ref yet — release it here.
+        stopStreamTracks(stream);
+        throw error;
+      }
+      if (isStale()) {
+        gate.dispose();
+        stopStreamTracks(stream);
+        throw new StaleCaptureError();
+      }
+      rawStreamRef.current = stream;
       gateRef.current = gate;
       startLevelLoop();
 
       const list = await refreshDeviceList();
+      // From here the refs own the capture, so a superseding disposeCapture
+      // has already released it; only bail out.
+      if (isStale()) throw new StaleCaptureError();
       const trackId = stream.getAudioTracks()[0]?.getSettings?.().deviceId;
       const preferred = trackId || deviceId || null;
       const resolved =
@@ -236,34 +283,52 @@ export function useAudioRecorder({
     [refreshDeviceList, startLevelLoop, startMediaRecorder],
   );
 
-  const startRecording = useCallback(async () => {
+  /**
+   * Idempotent: concurrent callers share one in-flight capture, and a call
+   * while the mic is already open is a no-op. Two MediaRecorders on one
+   * session interleave WebM segments and corrupt the STT stream.
+   */
+  const startRecording = useCallback((): Promise<void> => {
+    if (startInFlightRef.current) return startInFlightRef.current;
+    if (rawStreamRef.current && gateRef.current) return Promise.resolve();
     if (!navigator.mediaDevices?.getUserMedia) {
       setPermissionDenied(true);
-      return;
+      return Promise.resolve();
     }
 
-    try {
-      const preferred = readPreferredAudioInputId();
+    const openWithFallback = async () => {
       try {
-        await openCapture(preferred, true);
-      } catch (error) {
-        if (
-          preferred &&
-          error instanceof DOMException &&
-          (error.name === 'OverconstrainedError' ||
-            error.name === 'NotFoundError')
-        ) {
-          await openCapture(null, true);
-        } else {
-          throw error;
+        const preferred = readPreferredAudioInputId();
+        try {
+          await openCapture(preferred, true);
+        } catch (error) {
+          if (
+            preferred &&
+            error instanceof DOMException &&
+            (error.name === 'OverconstrainedError' ||
+              error.name === 'NotFoundError')
+          ) {
+            await openCapture(null, true);
+          } else {
+            throw error;
+          }
         }
+        setPermissionDenied(false);
+        sendingPausedRef.current = false;
+        setIsRecording(true);
+      } catch (error) {
+        if (error instanceof StaleCaptureError) return;
+        setPermissionDenied(true);
       }
-      setPermissionDenied(false);
-      sendingPausedRef.current = false;
-      setIsRecording(true);
-    } catch {
-      setPermissionDenied(true);
-    }
+    };
+    // Never rejects: every failure is mapped to state inside openWithFallback.
+    const attempt = openWithFallback().finally(() => {
+      if (startInFlightRef.current === attempt) {
+        startInFlightRef.current = null;
+      }
+    });
+    startInFlightRef.current = attempt;
+    return attempt;
   }, [openCapture]);
 
   const pauseSending = useCallback(() => {
@@ -338,7 +403,9 @@ export function useAudioRecorder({
         writePreferredAudioInputId(deviceId);
         if (wasRecording) setIsRecording(true);
         return true;
-      } catch {
+      } catch (error) {
+        // Superseded by stop/unmount mid-swap: nothing is held, not a failure.
+        if (error instanceof StaleCaptureError) return false;
         // Capture already disposed — do not leave UI stuck in "recording".
         setPermissionDenied(true);
         setIsRecording(false);
