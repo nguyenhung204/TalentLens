@@ -99,7 +99,10 @@ export function assertStartupSecrets(
 }
 
 /** Reads a configuration value that has no safe default; throws naming the variable. */
-export function requireConfig(configService: ConfigService, key: string): string {
+export function requireConfig(
+  configService: ConfigService,
+  key: string,
+): string {
   const value = configService.get<string>(key);
   if (value === undefined || value === null || String(value).trim() === '') {
     throw new Error(`Missing required environment variable ${key}`);

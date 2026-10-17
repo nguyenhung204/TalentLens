@@ -43,7 +43,12 @@ export class RefreshTokenStore {
   async issue(userId: string): Promise<string> {
     const token = crypto.randomBytes(TOKEN_BYTES).toString('hex');
     const tokenHash = this.tokenHash(token);
-    await this.redis.set(`${KEY_PREFIX}${tokenHash}`, userId, 'EX', this.ttlSeconds);
+    await this.redis.set(
+      `${KEY_PREFIX}${tokenHash}`,
+      userId,
+      'EX',
+      this.ttlSeconds,
+    );
     await this.redis.sadd(this.userKey(userId), tokenHash);
     await this.redis.expire(this.userKey(userId), this.ttlSeconds);
     return token;
@@ -92,13 +97,15 @@ export class RefreshTokenStore {
     const key = this.keyFor(token);
     const userId = await this.redis.get(key);
     await this.redis.del(key);
-    if (userId) await this.redis.srem(this.userKey(userId), this.tokenHash(token));
+    if (userId)
+      await this.redis.srem(this.userKey(userId), this.tokenHash(token));
   }
 
   /** Invalidates every refresh session after a password change. */
   async revokeAll(userId: string): Promise<void> {
     const hashes = await this.redis.smembers(this.userKey(userId));
-    if (hashes.length) await this.redis.del(...hashes.map((hash) => `${KEY_PREFIX}${hash}`));
+    if (hashes.length)
+      await this.redis.del(...hashes.map((hash) => `${KEY_PREFIX}${hash}`));
     await this.redis.del(this.userKey(userId));
   }
 

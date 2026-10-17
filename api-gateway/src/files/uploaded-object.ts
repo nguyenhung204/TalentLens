@@ -36,7 +36,7 @@ function isNotFound(error: unknown): boolean {
 }
 
 function normalizeContentType(raw: unknown): string {
-  return String(raw ?? '')
+  return (typeof raw === 'string' ? raw : '')
     .split(';')[0]
     .trim()
     .toLowerCase();
@@ -75,7 +75,9 @@ export async function verifyUploadedObject(
     stat = await minio.statObject(bucket, objectName);
   } catch (error) {
     if (isNotFound(error)) {
-      throw new BadRequestException(`${policy.label} upload not found in storage`);
+      throw new BadRequestException(
+        `${policy.label} upload not found in storage`,
+      );
     }
     throw error;
   }

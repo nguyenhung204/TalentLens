@@ -1,4 +1,9 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Client as MinioClient } from 'minio';
 import { randomUUID } from 'crypto';
 import { DatabaseService, InterviewLifecycleRepository } from '../database';

@@ -105,7 +105,9 @@ export class RetentionService implements OnModuleInit, OnModuleDestroy {
     } finally {
       if (locked) {
         await lockClient
-          .query('SELECT pg_advisory_unlock(hashtext($1))', [RETENTION_LOCK_NAME])
+          .query('SELECT pg_advisory_unlock(hashtext($1))', [
+            RETENTION_LOCK_NAME,
+          ])
           .catch((error: unknown) =>
             this.logger.warn(
               `Failed to release retention lock: ${error instanceof Error ? error.message : String(error)}`,
