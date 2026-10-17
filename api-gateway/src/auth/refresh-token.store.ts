@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
 import Redis from 'ioredis';
@@ -6,6 +6,8 @@ import { REDIS_CLIENT } from '../common/redis/redis.provider';
 
 const KEY_PREFIX = 'refresh_token:';
 const USER_KEY_PREFIX = 'refresh_token_user:';
+/** Hash of an already-redeemed token, kept for the refresh lifetime. */
+const CONSUMED_KEY_PREFIX = 'refresh_token_consumed:';
 const TOKEN_BYTES = 64;
 const DEFAULT_EXPIRY_DAYS = 7;
 const SECONDS_PER_DAY = 86_400;
@@ -17,6 +19,7 @@ const SECONDS_PER_DAY = 86_400;
  */
 @Injectable()
 export class RefreshTokenStore {
+  private readonly logger = new Logger(RefreshTokenStore.name);
   private readonly ttlSeconds: number;
 
   constructor(
@@ -50,14 +53,35 @@ export class RefreshTokenStore {
    * Single-use redemption: atomically reads and deletes the token so a
    * replayed or concurrently used token can never be redeemed twice.
    * Returns the owning userId, or null when the token is unknown/expired.
+   *
+   * Reuse detection: every redeemed token leaves a tombstone for the refresh
+   * lifetime. Presenting a tombstoned token means a copy leaked (the legit
+   * client already rotated past it), so every session of that user is revoked.
    */
   async consume(token: string): Promise<string | null> {
     if (!token) {
       return null;
     }
-    const userId = await this.redis.getdel(this.keyFor(token));
-    if (userId) await this.redis.srem(this.userKey(userId), this.tokenHash(token));
-    return userId;
+    const tokenHash = this.tokenHash(token);
+    const userId = await this.redis.getdel(`${KEY_PREFIX}${tokenHash}`);
+    if (userId) {
+      await this.redis.srem(this.userKey(userId), tokenHash);
+      await this.redis.set(
+        `${CONSUMED_KEY_PREFIX}${tokenHash}`,
+        userId,
+        'EX',
+        this.ttlSeconds,
+      );
+      return userId;
+    }
+    const reusedBy = await this.redis.get(`${CONSUMED_KEY_PREFIX}${tokenHash}`);
+    if (reusedBy) {
+      this.logger.warn(
+        `Security: reuse of an already-rotated refresh token for user ${reusedBy}; revoking all refresh sessions`,
+      );
+      await this.revokeAll(reusedBy);
+    }
+    return null;
   }
 
   /** Drops a token without redeeming it (logout). */

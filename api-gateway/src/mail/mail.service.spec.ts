@@ -151,6 +151,7 @@ describe('MailService delivery rendering', () => {
     );
 
     const result = await bulkService.bulkSendInvitationEmails({
+      actorUserId: 'actor-1',
       inviteIds: ['inv-1', 'inv-2'],
       subject: 'Interview for {{campaign_title}}',
       body: 'Hello {{candidate_name}}, url: {{interview_url}}',

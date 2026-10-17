@@ -1,6 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
-import { JwtService } from './jwt.service';
+import { JwtService, parseAccessExpirySeconds } from './jwt.service';
 import { JwtPayload } from './interfaces/index';
 
 describe('JwtService', () => {
@@ -117,20 +117,16 @@ describe('JwtService', () => {
     });
 
     it('should return null for an expired token', () => {
-      // Create a service with 0-second expiry
-      const configService = new ConfigService({
-        JWT_ACCESS_EXPIRY_SECONDS: -1, // already expired
-      });
-      const shortLivedService = new JwtService(configService);
-
       const payload: JwtPayload = {
         sub: '550e8400-e29b-41d4-a716-446655440000',
         email: 'test@example.com',
         roles: ['candidate'],
       };
 
-      const token = shortLivedService.sign(payload);
-      expect(shortLivedService.verify(token)).toBeNull();
+      // A negative per-call TTL yields an already-expired token; the env
+      // value itself must be positive (validated at boot).
+      const token = jwtService.sign(payload, -1);
+      expect(jwtService.verify(token)).toBeNull();
     });
 
     it('should return null for a malformed token', () => {
@@ -163,5 +159,41 @@ describe('JwtService', () => {
       expect(publicKey).toContain('-----BEGIN PUBLIC KEY-----');
       expect(publicKey).toContain('-----END PUBLIC KEY-----');
     });
+  });
+
+  describe('access expiry from env', () => {
+    const payload: JwtPayload = {
+      sub: '550e8400-e29b-41d4-a716-446655440000',
+      email: 'test@example.com',
+      roles: ['candidate'],
+    };
+
+    it('coerces a string env value to numeric seconds (exp = now + 900)', () => {
+      const service = new JwtService(
+        new ConfigService({ JWT_ACCESS_EXPIRY_SECONDS: '900' }),
+      );
+      const before = Math.floor(Date.now() / 1000);
+      const decoded = service.verify(service.sign(payload));
+      const after = Math.floor(Date.now() / 1000);
+
+      expect(typeof decoded!.exp).toBe('number');
+      expect(decoded!.exp).toBeGreaterThanOrEqual(before + 900);
+      expect(decoded!.exp).toBeLessThanOrEqual(after + 900);
+      expect(service.accessTtlSeconds).toBe(900);
+    });
+
+    it('defaults to 15 minutes when unset', () => {
+      expect(parseAccessExpirySeconds(undefined)).toBe(900);
+      expect(parseAccessExpirySeconds('')).toBe(900);
+    });
+
+    it.each(['abc', '0', '-60', 'Infinity', 'NaN'])(
+      'refuses to boot on invalid value %p',
+      (raw) => {
+        expect(() => parseAccessExpirySeconds(raw)).toThrow(
+          /JWT_ACCESS_EXPIRY_SECONDS/,
+        );
+      },
+    );
   });
 });

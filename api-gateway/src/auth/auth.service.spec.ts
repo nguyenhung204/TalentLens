@@ -32,6 +32,9 @@ describe('AuthService', () => {
   let configService: ConfigService;
   let refreshTokenStore: RefreshTokenStore;
   let redis: FakeRedis;
+  /** Redeemable refresh tokens only — reuse-detection tombstones excluded. */
+  const liveRefreshKeys = () =>
+    redis.keys().filter((key) => key.startsWith('refresh_token:'));
   let mockQuery: jest.Mock;
   let userLookupQueue: Array<Record<string, unknown> | null>;
 
@@ -79,6 +82,7 @@ describe('AuthService', () => {
         addRole: jest.fn(),
         linkCandidateByEmail: jest.fn().mockResolvedValue(undefined),
       } as any,
+      { issue: jest.fn(), consume: jest.fn() } as any,
     );
   });
 
@@ -214,7 +218,7 @@ describe('AuthService', () => {
 
       await authService.refreshAccessToken(oldToken);
 
-      expect(redis.size).toBe(1);
+      expect(liveRefreshKeys()).toHaveLength(1);
     });
 
     it('lets the new token be used for the next rotation', async () => {
@@ -228,7 +232,23 @@ describe('AuthService', () => {
         .refreshToken;
 
       expect(third).not.toBe(second);
-      expect(redis.size).toBe(1);
+      expect(liveRefreshKeys()).toHaveLength(1);
+    });
+
+    it('revokes the whole refresh family when a rotated token is replayed', async () => {
+      const stolen = await refreshTokenStore.issue(USER_ID);
+      mockUserRow();
+      const rotated = (await authService.refreshAccessToken(stolen)).tokens
+        .refreshToken;
+
+      await expect(authService.refreshAccessToken(stolen)).rejects.toThrow(
+        UnauthorizedException,
+      );
+
+      await expect(authService.refreshAccessToken(rotated)).rejects.toThrow(
+        UnauthorizedException,
+      );
+      expect(liveRefreshKeys()).toHaveLength(0);
     });
 
     it('rejects a replayed token even when requests race', async () => {

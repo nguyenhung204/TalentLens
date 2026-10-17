@@ -182,14 +182,9 @@ describe('Property 2: Invalid Authentication Always Produces Rejection', () => {
   it('should reject expired tokens', () => {
     fc.assert(
       fc.property(expiredTokenArb, ({ sub, email, roles, secondsAgo }) => {
-        // Create a service with negative expiry to produce already-expired tokens
-        const configService = new ConfigService({
-          JWT_ACCESS_EXPIRY_SECONDS: -secondsAgo,
-        });
-        const expiredService = new JwtService(configService);
-
-        const token = expiredService.sign({ sub, email, roles });
-        // Verify with main service (which checks expiration)
+        // Same key pair, negative per-call TTL: only the expiry check can
+        // reject it (a second service would fail on signature instead).
+        const token = jwtService.sign({ sub, email, roles }, -secondsAgo);
         const result = jwtService.verify(token);
         expect(result).toBeNull();
       }),

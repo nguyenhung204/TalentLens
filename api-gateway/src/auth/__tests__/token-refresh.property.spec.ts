@@ -67,6 +67,9 @@ describe('Property 4: Token Refresh Validity', () => {
   let redis: FakeRedis;
   let store: RefreshTokenStore;
   let configService: ConfigService;
+  /** Redeemable tokens only — redeemed-token tombstones are excluded. */
+  const liveTokenCount = () =>
+    redis.keys().filter((key) => key.startsWith('refresh_token:')).length;
 
   beforeEach(() => {
     configService = new ConfigService({ JWT_REFRESH_EXPIRY_DAYS: 7 });
@@ -315,6 +318,7 @@ describe('Property 4: Token Refresh Validity', () => {
           createProfile: jest.fn(),
           addRole: jest.fn(),
         } as any,
+        { issue: jest.fn(), consume: jest.fn() } as any,
       );
     });
 
@@ -368,8 +372,28 @@ describe('Property 4: Token Refresh Validity', () => {
           await expect(authService.refreshAccessToken(token)).rejects.toThrow(
             'Invalid or expired refresh token',
           );
-          // Exactly one live token remains: the freshly rotated one.
-          expect(redis.size).toBe(1);
+          // Replaying a rotated token is treated as theft: the whole family,
+          // including the freshly rotated token, is revoked.
+          expect(liveTokenCount()).toBe(0);
+          expect(redis.peek(keyFor(tokens.refreshToken))).toBeNull();
+        }),
+        { numRuns: 50 },
+      );
+    });
+
+    it('rotation leaves exactly the freshly rotated token live', () => {
+      return fc.assert(
+        fc.asyncProperty(userIdArb, async (userId) => {
+          redis.clear();
+          mockQuery.mockReset();
+          const token = await store.issue(userId);
+          mockQuery.mockResolvedValue({
+            rows: [{ id: userId, email: 'a@b.co', roles: ['candidate'] }],
+          });
+
+          const { tokens } = await authService.refreshAccessToken(token);
+
+          expect(liveTokenCount()).toBe(1);
           expect(redis.peek(keyFor(tokens.refreshToken))).toBe(userId);
         }),
         { numRuns: 50 },
@@ -396,7 +420,7 @@ describe('Property 4: Token Refresh Validity', () => {
               expect(seen.has(tokens.refreshToken)).toBe(false);
               seen.add(tokens.refreshToken);
               token = tokens.refreshToken;
-              expect(redis.size).toBe(1);
+              expect(liveTokenCount()).toBe(1);
             }
           },
         ),
