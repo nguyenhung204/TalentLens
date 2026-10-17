@@ -1,7 +1,11 @@
 package analytics
 
 import (
-	"sync"
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"io"
 	"testing"
 	"time"
 
@@ -9,318 +13,101 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestNewAggregator(t *testing.T) {
-	agg := NewAggregator()
-	assert.NotNil(t, agg)
-	assert.Empty(t, agg.events)
-}
+// fakeDriver is a minimal database/sql driver; the DSN selects its behaviour.
+type fakeDriver struct{}
 
-func TestRecordEvent(t *testing.T) {
-	agg := NewAggregator()
+type fakeConn struct{ mode string }
 
-	event := SessionEvent{
-		SessionID: "session-1",
-		Type:      EventTypeCreated,
-		Timestamp: time.Now(),
+const (
+	modeOK    = "ok"
+	modeError = "error"
+	modeHang  = "hang"
+)
+
+var errFakeDB = errors.New("connection refused")
+
+func (fakeDriver) Open(dsn string) (driver.Conn, error) { return &fakeConn{mode: dsn}, nil }
+
+func (c *fakeConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("not supported") }
+func (c *fakeConn) Close() error                        { return nil }
+func (c *fakeConn) Begin() (driver.Tx, error)           { return nil, errors.New("not supported") }
+
+func (c *fakeConn) QueryContext(ctx context.Context, _ string, _ []driver.NamedValue) (driver.Rows, error) {
+	switch c.mode {
+	case modeError:
+		return nil, errFakeDB
+	case modeHang:
+		<-ctx.Done()
+		return nil, ctx.Err()
+	default:
+		return &fakeRows{values: []driver.Value{int64(4), int64(3), 1200.5, 7.25}}, nil
 	}
-
-	agg.RecordEvent(event)
-	assert.Len(t, agg.events, 1)
-	assert.Equal(t, event, agg.events[0])
 }
 
-func TestQueryEmptyAggregator(t *testing.T) {
-	agg := NewAggregator()
-
-	now := time.Now()
-	result := agg.Query(now.Add(-1*time.Hour), now, "daily")
-
-	assert.Equal(t, int64(0), result.TotalSessions)
-	assert.Equal(t, int64(0), result.CompletedSessions)
-	assert.Equal(t, float64(0), result.AverageDuration)
-	assert.Equal(t, float64(0), result.AverageScore)
+type fakeRows struct {
+	values []driver.Value
+	done   bool
 }
 
-func TestQueryCountsCreatedSessions(t *testing.T) {
-	agg := NewAggregator()
-
-	now := time.Now()
-	for i := 0; i < 5; i++ {
-		agg.RecordEvent(SessionEvent{
-			SessionID: "session-" + string(rune('a'+i)),
-			Type:      EventTypeCreated,
-			Timestamp: now.Add(-time.Duration(i) * time.Minute),
-		})
+func (r *fakeRows) Columns() []string { return []string{"total", "completed", "duration", "score"} }
+func (r *fakeRows) Close() error      { return nil }
+func (r *fakeRows) Next(dest []driver.Value) error {
+	if r.done {
+		return io.EOF
 	}
-
-	result := agg.Query(now.Add(-1*time.Hour), now, "daily")
-
-	assert.Equal(t, int64(5), result.TotalSessions)
-	assert.Equal(t, int64(0), result.CompletedSessions)
+	copy(dest, r.values)
+	r.done = true
+	return nil
 }
 
-func TestQueryCountsCompletedSessions(t *testing.T) {
-	agg := NewAggregator()
+func init() { sql.Register("analytics-fake", fakeDriver{}) }
 
-	now := time.Now()
-	agg.RecordEvent(SessionEvent{
-		SessionID: "s1",
-		Type:      EventTypeCreated,
-		Timestamp: now.Add(-30 * time.Minute),
-	})
-	agg.RecordEvent(SessionEvent{
-		SessionID: "s2",
-		Type:      EventTypeCreated,
-		Timestamp: now.Add(-20 * time.Minute),
-	})
-	agg.RecordEvent(SessionEvent{
-		SessionID: "s1",
-		Type:      EventTypeCompleted,
-		Timestamp: now.Add(-10 * time.Minute),
-		Duration:  600,
-		Score:     8.5,
-	})
-
-	result := agg.Query(now.Add(-1*time.Hour), now, "daily")
-
-	assert.Equal(t, int64(2), result.TotalSessions)
-	assert.Equal(t, int64(1), result.CompletedSessions)
-	assert.Equal(t, 600.0, result.AverageDuration)
-	assert.Equal(t, 8.5, result.AverageScore)
+func openFake(t *testing.T, mode string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("analytics-fake", mode)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	return db
 }
 
-func TestQueryAverageDurationAndScore(t *testing.T) {
-	agg := NewAggregator()
+func TestQuery_ReturnsDatabaseAggregate(t *testing.T) {
+	start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(24 * time.Hour)
 
-	now := time.Now()
-	completedEvents := []SessionEvent{
-		{SessionID: "s1", Type: EventTypeCompleted, Timestamp: now.Add(-15 * time.Minute), Duration: 300, Score: 7.0},
-		{SessionID: "s2", Type: EventTypeCompleted, Timestamp: now.Add(-10 * time.Minute), Duration: 600, Score: 9.0},
-		{SessionID: "s3", Type: EventTypeCompleted, Timestamp: now.Add(-5 * time.Minute), Duration: 900, Score: 8.0},
-	}
+	result, err := NewAggregator(openFake(t, modeOK)).Query(context.Background(), start, end, "daily")
 
-	for _, e := range completedEvents {
-		agg.RecordEvent(e)
-	}
-
-	result := agg.Query(now.Add(-1*time.Hour), now, "daily")
-
+	require.NoError(t, err)
+	assert.Equal(t, int64(4), result.TotalSessions)
 	assert.Equal(t, int64(3), result.CompletedSessions)
-	assert.Equal(t, 600.0, result.AverageDuration) // (300 + 600 + 900) / 3 = 600
-	assert.Equal(t, 8.0, result.AverageScore)      // (7.0 + 9.0 + 8.0) / 3 = 8.0
+	assert.Equal(t, 1200.5, result.AverageDuration)
+	assert.Equal(t, 7.25, result.AverageScore)
+	assert.Equal(t, start, result.PeriodStart)
+	assert.Equal(t, end, result.PeriodEnd)
 }
 
-func TestQueryTimeRangeFiltering(t *testing.T) {
-	agg := NewAggregator()
+// A DB outage must surface as an error, not as an all-zero report.
+func TestQuery_DatabaseErrorIsReturned(t *testing.T) {
+	result, err := NewAggregator(openFake(t, modeError)).Query(context.Background(), time.Time{}, time.Now(), "daily")
 
-	now := time.Now()
-
-	// Events outside the range (too old)
-	agg.RecordEvent(SessionEvent{
-		SessionID: "old-1",
-		Type:      EventTypeCreated,
-		Timestamp: now.Add(-48 * time.Hour),
-	})
-	agg.RecordEvent(SessionEvent{
-		SessionID: "old-1",
-		Type:      EventTypeCompleted,
-		Timestamp: now.Add(-47 * time.Hour),
-		Duration:  100,
-		Score:     5.0,
-	})
-
-	// Events inside the range
-	agg.RecordEvent(SessionEvent{
-		SessionID: "in-range-1",
-		Type:      EventTypeCreated,
-		Timestamp: now.Add(-2 * time.Hour),
-	})
-	agg.RecordEvent(SessionEvent{
-		SessionID: "in-range-1",
-		Type:      EventTypeCompleted,
-		Timestamp: now.Add(-1 * time.Hour),
-		Duration:  500,
-		Score:     9.0,
-	})
-
-	// Events outside the range (too new)
-	agg.RecordEvent(SessionEvent{
-		SessionID: "future-1",
-		Type:      EventTypeCreated,
-		Timestamp: now.Add(2 * time.Hour),
-	})
-
-	// Query only the last 24 hours
-	result := agg.Query(now.Add(-24*time.Hour), now, "daily")
-
-	assert.Equal(t, int64(1), result.TotalSessions)
-	assert.Equal(t, int64(1), result.CompletedSessions)
-	assert.Equal(t, 500.0, result.AverageDuration)
-	assert.Equal(t, 9.0, result.AverageScore)
+	assert.Nil(t, result)
+	assert.ErrorIs(t, err, errFakeDB)
 }
 
-func TestQueryGranularityAccepted(t *testing.T) {
-	agg := NewAggregator()
+func TestQuery_NoDatabaseIsUnavailable(t *testing.T) {
+	result, err := NewAggregator(nil).Query(context.Background(), time.Time{}, time.Now(), "daily")
 
-	now := time.Now()
-	agg.RecordEvent(SessionEvent{
-		SessionID: "s1",
-		Type:      EventTypeCreated,
-		Timestamp: now.Add(-5 * time.Minute),
-	})
-
-	// All granularity values should work without error
-	for _, gran := range []string{"daily", "weekly", "monthly"} {
-		result := agg.Query(now.Add(-1*time.Hour), now, gran)
-		assert.Equal(t, int64(1), result.TotalSessions, "granularity=%s", gran)
-	}
+	assert.Nil(t, result)
+	assert.ErrorIs(t, err, ErrUnavailable)
 }
 
-func TestQueryPeriodStartAndEnd(t *testing.T) {
-	agg := NewAggregator()
+// The request context bounds the query: a cancelled RPC stops waiting.
+func TestQuery_UsesRequestContext(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
 
-	now := time.Now()
-	agg.RecordEvent(SessionEvent{
-		SessionID: "s1",
-		Type:      EventTypeCreated,
-		Timestamp: now,
-	})
+	startedAt := time.Now()
+	_, err := NewAggregator(openFake(t, modeHang)).Query(ctx, time.Time{}, time.Now(), "daily")
 
-	result := agg.Query(now.Add(-1*time.Hour), now, "daily")
-
-	assert.Equal(t, now.Add(-1*time.Hour), result.PeriodStart)
-	assert.Equal(t, now, result.PeriodEnd)
-}
-
-func TestConcurrentAccess(t *testing.T) {
-	agg := NewAggregator()
-
-	now := time.Now()
-	var wg sync.WaitGroup
-
-	// Concurrent writes
-	for i := 0; i < 100; i++ {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			agg.RecordEvent(SessionEvent{
-				SessionID: "s",
-				Type:      EventTypeCreated,
-				Timestamp: now.Add(-time.Duration(idx) * time.Minute),
-			})
-		}(i)
-	}
-
-	// Concurrent reads
-	for i := 0; i < 50; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			result := agg.Query(now.Add(-24*time.Hour), now, "daily")
-			require.NotNil(t, result)
-		}()
-	}
-
-	wg.Wait()
-
-	// All 100 events should be recorded
-	result := agg.Query(now.Add(-24*time.Hour), now, "daily")
-	assert.Equal(t, int64(100), result.TotalSessions)
-}
-
-func TestQueryBoundaryTimestamps(t *testing.T) {
-	agg := NewAggregator()
-
-	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-	end := time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)
-
-	// Event exactly at start boundary (should be included)
-	agg.RecordEvent(SessionEvent{
-		SessionID: "at-start",
-		Type:      EventTypeCreated,
-		Timestamp: start,
-	})
-
-	// Event exactly at end boundary (should be included)
-	agg.RecordEvent(SessionEvent{
-		SessionID: "at-end",
-		Type:      EventTypeCreated,
-		Timestamp: end,
-	})
-
-	// Event just before start (should be excluded)
-	agg.RecordEvent(SessionEvent{
-		SessionID: "before-start",
-		Type:      EventTypeCreated,
-		Timestamp: start.Add(-1 * time.Nanosecond),
-	})
-
-	// Event just after end (should be excluded)
-	agg.RecordEvent(SessionEvent{
-		SessionID: "after-end",
-		Type:      EventTypeCreated,
-		Timestamp: end.Add(1 * time.Nanosecond),
-	})
-
-	result := agg.Query(start, end, "daily")
-	assert.Equal(t, int64(2), result.TotalSessions)
-}
-
-func TestRecordSessionCreated(t *testing.T) {
-	agg := NewAggregator()
-
-	now := time.Now()
-	agg.RecordSessionCreated("session-abc", now)
-
-	assert.Len(t, agg.events, 1)
-	assert.Equal(t, "session-abc", agg.events[0].SessionID)
-	assert.Equal(t, EventTypeCreated, agg.events[0].Type)
-	assert.Equal(t, now, agg.events[0].Timestamp)
-}
-
-func TestRecordSessionCompleted(t *testing.T) {
-	agg := NewAggregator()
-
-	now := time.Now()
-	agg.RecordSessionCompleted("session-xyz", now, 450, 7.5)
-
-	assert.Len(t, agg.events, 1)
-	assert.Equal(t, "session-xyz", agg.events[0].SessionID)
-	assert.Equal(t, EventTypeCompleted, agg.events[0].Type)
-	assert.Equal(t, now, agg.events[0].Timestamp)
-	assert.Equal(t, 450.0, agg.events[0].Duration)
-	assert.Equal(t, 7.5, agg.events[0].Score)
-}
-
-func TestConvenienceMethodsIntegration(t *testing.T) {
-	agg := NewAggregator()
-
-	now := time.Now()
-	agg.RecordSessionCreated("s1", now.Add(-30*time.Minute))
-	agg.RecordSessionCreated("s2", now.Add(-20*time.Minute))
-	agg.RecordSessionCompleted("s1", now.Add(-10*time.Minute), 1200, 8.0)
-	agg.RecordSessionCompleted("s2", now.Add(-5*time.Minute), 600, 6.0)
-
-	result := agg.Query(now.Add(-1*time.Hour), now, "weekly")
-
-	assert.Equal(t, int64(2), result.TotalSessions)
-	assert.Equal(t, int64(2), result.CompletedSessions)
-	assert.Equal(t, 900.0, result.AverageDuration) // (1200 + 600) / 2
-	assert.Equal(t, 7.0, result.AverageScore)      // (8.0 + 6.0) / 2
-}
-
-func TestZeroDivisionWithNoCompletedSessions(t *testing.T) {
-	agg := NewAggregator()
-
-	now := time.Now()
-	// Only created events, no completed events
-	agg.RecordSessionCreated("s1", now.Add(-10*time.Minute))
-	agg.RecordSessionCreated("s2", now.Add(-5*time.Minute))
-
-	result := agg.Query(now.Add(-1*time.Hour), now, "daily")
-
-	assert.Equal(t, int64(2), result.TotalSessions)
-	assert.Equal(t, int64(0), result.CompletedSessions)
-	assert.Equal(t, 0.0, result.AverageDuration) // No division by zero
-	assert.Equal(t, 0.0, result.AverageScore)    // No division by zero
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Less(t, time.Since(startedAt), queryTimeout, "query must not outlive the request deadline")
 }

@@ -33,6 +33,29 @@ type AuditLogPayload struct {
 	Timestamp  string                 `json:"timestamp,omitempty"`
 }
 
+// invalidPayloadErrorType marks a background-task payload that can never
+// succeed; Temporal fails the workflow immediately instead of retrying it.
+const invalidPayloadErrorType = "InvalidPayload"
+
+// insertAuditLogSQL writes one audit row per AuditLogWorkflow run. The
+// idempotency key (workflow ID + run ID) makes a retried attempt whose first
+// INSERT committed - but whose completion was lost - a no-op instead of a
+// duplicate row (unique index from migration 37).
+const insertAuditLogSQL = `
+	INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, payload, created_at, idempotency_key)
+	VALUES ($1::uuid, $2, $3, $4::uuid, $5::jsonb, $6::timestamptz, $7)
+	ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+`
+
+func invalidPayload(message string) error {
+	return temporal.NewNonRetryableApplicationError(message, invalidPayloadErrorType, nil)
+}
+
+// auditLogIdempotencyKey is stable across activity retries of one run.
+func auditLogIdempotencyKey(workflowID, runID string) string {
+	return workflowID + ":" + runID
+}
+
 // BackgroundActivities holds the activity implementations for consolidated
 // background tasks (email notifications, audit logging). These are triggered
 // by the NestJS Temporal Client on the "background-tasks" task queue.
@@ -110,13 +133,13 @@ func (a *BackgroundActivities) SendEmail(ctx context.Context, payload EmailNotif
 
 	// Validate required fields
 	if payload.To == "" {
-		return fmt.Errorf("email recipient (to) is required")
+		return invalidPayload("email recipient (to) is required")
 	}
 	if payload.Subject == "" {
-		return fmt.Errorf("email subject is required")
+		return invalidPayload("email subject is required")
 	}
 	if payload.Body == "" {
-		return fmt.Errorf("email body is required")
+		return invalidPayload("email body is required")
 	}
 
 	// Stub: In production, integrate with SMTP/SES/SendGrid here.
@@ -133,13 +156,13 @@ func (a *BackgroundActivities) WriteAuditLog(ctx context.Context, payload AuditL
 		info.Attempt, payload.Action, payload.UserID, payload.Resource, payload.ResourceID)
 
 	if payload.Action == "" {
-		return fmt.Errorf("audit log action is required")
+		return invalidPayload("audit log action is required")
 	}
 	if payload.UserID == "" {
-		return fmt.Errorf("audit log userId is required")
+		return invalidPayload("audit log userId is required")
 	}
 	if payload.Resource == "" {
-		return fmt.Errorf("audit log resource is required")
+		return invalidPayload("audit log resource is required")
 	}
 
 	timestamp := payload.Timestamp
@@ -151,7 +174,8 @@ func (a *BackgroundActivities) WriteAuditLog(ctx context.Context, payload AuditL
 	if !dbConfigured() {
 		// Local/dev runs without Postgres keep the previous log-only behaviour.
 		log.Printf("[WriteAuditLog] no DATABASE_URL / DB_HOST configured; audit entry is log-only")
-	} else if err := persistAuditLog(ctx, payload, string(detailsJSON), timestamp); err != nil {
+	} else if err := persistAuditLog(ctx, payload, string(detailsJSON), timestamp,
+		auditLogIdempotencyKey(info.WorkflowExecution.ID, info.WorkflowExecution.RunID)); err != nil {
 		// Surface the failure so Temporal retries instead of silently dropping
 		// the audit row. Bad data (invalid uuid, constraint violation) cannot
 		// succeed on retry and fails the workflow immediately.
@@ -169,7 +193,7 @@ func (a *BackgroundActivities) WriteAuditLog(ctx context.Context, payload AuditL
 	return nil
 }
 
-func persistAuditLog(ctx context.Context, payload AuditLogPayload, detailsJSON, timestamp string) error {
+func persistAuditLog(ctx context.Context, payload AuditLogPayload, detailsJSON, timestamp, idempotencyKey string) error {
 	// Reuse the process-wide pool: opening a pool per audit write paid a TCP +
 	// auth handshake every call and could exhaust Postgres connections.
 	db, err := getHydrateDB()
@@ -181,10 +205,8 @@ func persistAuditLog(ctx context.Context, payload AuditLogPayload, detailsJSON, 
 	if payload.ResourceID != "" {
 		resourceID = payload.ResourceID
 	}
-	_, err = db.ExecContext(ctx, `
-		INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, payload, created_at)
-		VALUES ($1::uuid, $2, $3, $4::uuid, $5::jsonb, $6::timestamptz)
-	`, payload.UserID, payload.Action, payload.Resource, resourceID, detailsJSON, timestamp)
+	_, err = db.ExecContext(ctx, insertAuditLogSQL,
+		payload.UserID, payload.Action, payload.Resource, resourceID, detailsJSON, timestamp, idempotencyKey)
 	return err
 }
 

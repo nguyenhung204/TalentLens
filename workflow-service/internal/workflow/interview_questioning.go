@@ -1,6 +1,17 @@
 package workflow
 
-import "go.temporal.io/sdk/workflow"
+import (
+	"strings"
+
+	"go.temporal.io/sdk/workflow"
+)
+
+// Command signal values (CommandSignal.Command).
+const (
+	commandEnd       = "end"
+	commandSkip      = "skip"
+	commandForfeited = "forfeited"
+)
 
 // runQuestioning is the live FSM loop: answer / command / session timer.
 func (r *interviewRun) runQuestioning() (*WorkflowResult, error) {
@@ -47,13 +58,13 @@ func (r *interviewRun) handleCommand(signal CommandSignal) {
 	)
 
 	switch signal.Command {
-	case "end":
+	case commandEnd:
 		// Temporal preserves signal order in workflow history. Drain answers that
 		// were already queued before the end signal so a concurrent end request
 		// cannot discard a candidate answer accepted by the workflow.
 		r.drainQueuedAnswers()
 		r.questioningDone = true
-	case "skip":
+	case commandSkip:
 		if r.state.isFinalQuestion() {
 			r.questioningDone = true
 			return
@@ -65,7 +76,7 @@ func (r *interviewRun) handleCommand(signal CommandSignal) {
 			r.state.ErrorMessage = result.ErrorMessage
 			r.questioningDone = true
 		}
-	case "forfeited":
+	case commandForfeited:
 		// Session was forfeited due to proctoring violations - terminate gracefully
 		r.logger.Info("Session forfeited due to proctoring violations", "sessionId", r.state.SessionID)
 		r.drainQueuedAnswers()
@@ -75,16 +86,35 @@ func (r *interviewRun) handleCommand(signal CommandSignal) {
 }
 
 func (r *interviewRun) drainQueuedAnswers() {
+	// Versioned: the session is closing, so a drained answer is recorded for
+	// scoring and acknowledged, but never routed into a new spoken question.
+	recordOnly := workflow.GetVersion(r.ctx, drainRecordOnlyChange, workflow.DefaultVersion, 1) >= 1
 	for {
 		var signal SubmitAnswerSignal
 		if !r.answerCh.ReceiveAsync(&signal) {
 			return
+		}
+		if recordOnly {
+			r.recordDrainedAnswer(signal)
+			continue
 		}
 		r.handleAnswer(signal)
 		if r.questioningDone {
 			return
 		}
 	}
+}
+
+// recordDrainedAnswer claims a queued answer, keeps it as conversation
+// history and a pending (scorable) answer, and publishes its receipt.
+func (r *interviewRun) recordDrainedAnswer(signal SubmitAnswerSignal) {
+	accepted, status := r.claimAnswerSubmission(signal)
+	if accepted && strings.TrimSpace(signal.AnswerText) != "" {
+		questionText := r.resolveQuestionText(signal)
+		r.appendCandidateAnswer(signal.AnswerText)
+		r.recordPendingAnswer(signal, questionText)
+	}
+	r.emitAnswerProcessed(signal, status, "")
 }
 
 // generateNextBankQuestion loads the next HR-bank question.

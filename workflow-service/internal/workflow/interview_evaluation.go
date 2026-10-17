@@ -201,6 +201,28 @@ func (r *interviewRun) awaitOfflineSTT() bool {
 	return true
 }
 
+// session.completed publish budget: ~5 minutes of capped exponential retries.
+const (
+	sessionCompletedStartToClose    = 10 * time.Second
+	sessionCompletedScheduleToClose = 5 * time.Minute
+	sessionCompletedInitialInterval = 1 * time.Second
+	sessionCompletedMaxInterval     = 30 * time.Second
+)
+
+func sessionCompletedActivityOptions() workflow.ActivityOptions {
+	return workflow.ActivityOptions{
+		StartToCloseTimeout:    sessionCompletedStartToClose,
+		ScheduleToCloseTimeout: sessionCompletedScheduleToClose,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:    sessionCompletedInitialInterval,
+			BackoffCoefficient: 2.0,
+			MaximumInterval:    sessionCompletedMaxInterval,
+			// Unlimited attempts; ScheduleToCloseTimeout bounds the total.
+			MaximumAttempts: 0,
+		},
+	}
+}
+
 func (r *interviewRun) evaluateAndComplete() (*WorkflowResult, error) {
 	r.state.CurrentPhase = PhaseEvaluation
 	r.logger.Info("Batch evaluating answers", "sessionId", r.state.SessionID, "count", len(r.state.PendingAnswers))
@@ -384,7 +406,15 @@ func (r *interviewRun) evaluateAndComplete() (*WorkflowResult, error) {
 	}
 	r.awaitSideEffects(evaluationEmits)
 
-	emitErr := workflow.ExecuteActivity(emitCtx, EmitSessionCompletedActivityName, EmitSessionCompletedInput{
+	// Versioned: session.completed is the event HR reporting depends on. Its
+	// eventId is deterministic, so retrying through a broker outage is safe
+	// (consumers dedupe); exhausting the budget fails the run visibly.
+	retryCompleted := workflow.GetVersion(r.ctx, sessionCompletedRetryChange, workflow.DefaultVersion, 1) >= 1
+	completedCtx := emitCtx
+	if retryCompleted {
+		completedCtx = workflow.WithActivityOptions(r.ctx, sessionCompletedActivityOptions())
+	}
+	emitErr := workflow.ExecuteActivity(completedCtx, EmitSessionCompletedActivityName, EmitSessionCompletedInput{
 		SessionID:          r.state.SessionID,
 		Summary:            &summary,
 		Scores:             scores,
@@ -393,6 +423,9 @@ func (r *interviewRun) evaluateAndComplete() (*WorkflowResult, error) {
 	}).Get(r.ctx, nil)
 	if emitErr != nil {
 		r.logger.Error("Failed to emit session.completed event", "error", emitErr)
+		if retryCompleted {
+			return handleActivityFailure(r.ctx, r.actCtx, r.state, "closeout", EmitSessionCompletedActivityName, emitErr)
+		}
 	}
 
 	r.logger.Info("InterviewWorkflow completed",
