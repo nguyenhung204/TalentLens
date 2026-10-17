@@ -4,6 +4,7 @@ import { FakeRedis } from './__tests__/fake-redis';
 import { RefreshTokenStore } from './refresh-token.store';
 
 const DAY_SECONDS = 86_400;
+const REUSE_GRACE_MS = 10_000;
 
 function makeConfig(overrides: Record<string, unknown> = {}): ConfigService {
   return {
@@ -142,7 +143,7 @@ describe('RefreshTokenStore', () => {
       );
       expect(tombstone?.args).toEqual([
         consumedKeyFor(token),
-        'user-1',
+        `user-1|${Date.now()}`,
         'EX',
         7 * DAY_SECONDS,
       ]);
@@ -153,11 +154,23 @@ describe('RefreshTokenStore', () => {
       const otherDevice = await store.issue('user-1');
       const rotated = await store.issue('user-1');
       await store.consume(stolen);
+      jest.advanceTimersByTime(REUSE_GRACE_MS + 1);
 
       await expect(store.consume(stolen)).resolves.toBeNull();
 
       await expect(store.consume(otherDevice)).resolves.toBeNull();
       await expect(store.consume(rotated)).resolves.toBeNull();
+    });
+
+    it('refuses but does not revoke when a token is replayed within the concurrent-refresh grace window', async () => {
+      const raced = await store.issue('user-1');
+      const otherTab = await store.issue('user-1');
+      await store.consume(raced);
+      jest.advanceTimersByTime(REUSE_GRACE_MS - 1);
+
+      await expect(store.consume(raced)).resolves.toBeNull();
+
+      await expect(store.consume(otherTab)).resolves.toBe('user-1');
     });
 
     it('does not touch other users when a token is replayed', async () => {

@@ -8,6 +8,12 @@ const KEY_PREFIX = 'refresh_token:';
 const USER_KEY_PREFIX = 'refresh_token_user:';
 /** Hash of an already-redeemed token, kept for the refresh lifetime. */
 const CONSUMED_KEY_PREFIX = 'refresh_token_consumed:';
+/**
+ * A rotated token presented again within this window is treated as a benign
+ * race (two tabs refreshing at once) rather than theft: it is refused but the
+ * user's other sessions survive.
+ */
+const REUSE_GRACE_MS = 10_000;
 const TOKEN_BYTES = 64;
 const DEFAULT_EXPIRY_DAYS = 7;
 const SECONDS_PER_DAY = 86_400;
@@ -73,20 +79,34 @@ export class RefreshTokenStore {
       await this.redis.srem(this.userKey(userId), tokenHash);
       await this.redis.set(
         `${CONSUMED_KEY_PREFIX}${tokenHash}`,
-        userId,
+        `${userId}|${Date.now()}`,
         'EX',
         this.ttlSeconds,
       );
       return userId;
     }
-    const reusedBy = await this.redis.get(`${CONSUMED_KEY_PREFIX}${tokenHash}`);
-    if (reusedBy) {
-      this.logger.warn(
-        `Security: reuse of an already-rotated refresh token for user ${reusedBy}; revoking all refresh sessions`,
-      );
-      await this.revokeAll(reusedBy);
+    const tombstone = await this.redis.get(
+      `${CONSUMED_KEY_PREFIX}${tokenHash}`,
+    );
+    if (tombstone) {
+      await this.handleReuse(tombstone);
     }
     return null;
+  }
+
+  private async handleReuse(tombstone: string): Promise<void> {
+    const [reusedBy, consumedAt] = tombstone.split('|');
+    const elapsedMs = Date.now() - Number(consumedAt);
+    if (Number.isFinite(elapsedMs) && elapsedMs < REUSE_GRACE_MS) {
+      this.logger.debug(
+        `Refresh token for user ${reusedBy} reused ${elapsedMs}ms after rotation; treating as concurrent refresh`,
+      );
+      return;
+    }
+    this.logger.warn(
+      `Security: reuse of an already-rotated refresh token for user ${reusedBy}; revoking all refresh sessions`,
+    );
+    await this.revokeAll(reusedBy);
   }
 
   /** Drops a token without redeeming it (logout). */

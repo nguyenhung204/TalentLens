@@ -372,10 +372,11 @@ describe('Property 4: Token Refresh Validity', () => {
           await expect(authService.refreshAccessToken(token)).rejects.toThrow(
             'Invalid or expired refresh token',
           );
-          // Replaying a rotated token is treated as theft: the whole family,
-          // including the freshly rotated token, is revoked.
-          expect(liveTokenCount()).toBe(0);
-          expect(redis.peek(keyFor(tokens.refreshToken))).toBeNull();
+          // An immediate replay falls inside the concurrent-refresh grace
+          // window: refused, but the freshly rotated token survives. Replays
+          // after the window revoke the family (refresh-token.store.spec.ts).
+          expect(liveTokenCount()).toBe(1);
+          expect(redis.peek(keyFor(tokens.refreshToken))).not.toBeNull();
         }),
         { numRuns: 50 },
       );
