@@ -14,10 +14,12 @@ cut at a zero-crossing (no click/pop, no fade on internal seams).
 Two properties are load-bearing for gapless playback and must not regress:
 
 1. **One gain per utterance.**  Peak normalization is computed once from the
-   first emitted pack and then frozen (``_UtteranceGain``).  Normalizing each
-   pack independently makes adjacent packs land on different gains, which the
-   browser renders as a level step at every seam — audible as choppy / robotic
-   speech even though the zero-crossing cut removed the click.
+   first emitted pack and then held (``_UtteranceGain``); it may only ramp
+   *down*, starting at a seam, when a louder later pack would otherwise clip.
+   Normalizing each pack independently makes adjacent packs land on different
+   gains, which the browser renders as a level step at every seam — audible as
+   choppy / robotic speech even though the zero-crossing cut removed the click.
+   ``float32_to_wav_pcm16`` soft-limits above 0.9 so int16 never hard-clips.
 2. **Inference never waits on the network.**  ``synthesize_stream`` runs
    synthesis on a worker thread that fills a bounded queue, so ONNX keeps
    generating while gRPC/Socket.IO drain the previous pack.  Yielding straight
@@ -79,6 +81,10 @@ _TARGET_PEAK = DEFAULT_TARGET_PEAK
 FIRST_CHUNK_SECONDS = 0.80
 STREAM_CHUNK_SECONDS = 1.50
 ZERO_CROSS_WINDOW_SECONDS = 0.050
+# Pack 2 is capped at the audio already emitted (0.8s), then packs grow to
+# STREAM_CHUNK_SECONDS. Pack n arrives at C_n*RTF while playback of the earlier
+# packs ends at C_1*RTF + C_{n-1}; capping s_2 <= C_1 makes seam 2 safe for any
+# RTF < 1 (a 1.5s pack 2 underran at RTF > 0.533).
 
 # Bound on packs held between the synthesis worker and the gRPC writer. Large
 # enough that network jitter never stalls ONNX, small enough to bound memory
@@ -366,12 +372,18 @@ class VieNeuTTSEngine:
             nonlocal emitted_samples
             emitted_samples += int(chunk.size)
             return float32_to_wav_pcm16(
-                chunk,
+                utterance_gain.apply(chunk, sample_rate),
                 sample_rate,
                 fade_lead=fade_lead,
                 fade_trail=fade_trail,
-                gain=utterance_gain.gain_for(chunk),
+                gain=1.0,
             )
+
+        def next_need() -> int:
+            if first_yield:
+                return first_samples
+            # Never send more than has already been emitted (ramp-up cadence).
+            return min(chunk_samples, max(first_samples, emitted_samples))
 
         def emit_cut(need: int, *, fade_lead: bool, fade_trail: bool) -> bytes | None:
             nonlocal pending
@@ -422,7 +434,7 @@ class VieNeuTTSEngine:
                     pending = (
                         np.concatenate([pending, arr]) if pending.size else arr
                     )
-                    need = first_samples if first_yield else chunk_samples
+                    need = next_need()
                     while pending.size >= need:
                         wav = emit_cut(
                             need,
@@ -444,7 +456,7 @@ class VieNeuTTSEngine:
                             )
                             first_yield = False
                         yield wav
-                        need = chunk_samples
+                        need = next_need()
                 if pending.size > 0:
                     tail = pending
                     pending = np.zeros(0, dtype=np.float32)
