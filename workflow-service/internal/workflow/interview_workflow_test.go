@@ -672,4 +672,3 @@ func TestInterviewWorkflow_AwaitOfflineSTT_TimeoutFallsBack(t *testing.T) {
 	assert.Equal(t, "session-stt-timeout", result.SessionID)
 	assert.Len(t, result.Evaluations, 1)
 }
-

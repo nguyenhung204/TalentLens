@@ -73,6 +73,22 @@ const (
 
 	// parallelEvaluationEmitsChange fans out EmitEvaluationCompleted.
 	parallelEvaluationEmitsChange = "parallel-evaluation-emits"
+
+	// routeFailureTerminalChange stops a turn whose RouteNextTurn failed: no
+	// "accepted" receipt, no bank question, the run ends as a system failure.
+	routeFailureTerminalChange = "route-failure-terminal"
+
+	// greetingCommandsChange makes the joined/ready waits honour end and
+	// forfeited commands instead of leaving them queued until Q1.
+	greetingCommandsChange = "greeting-commands"
+
+	// drainRecordOnlyChange records and acknowledges answers drained at
+	// end/forfeit without routing them or emitting another question.
+	drainRecordOnlyChange = "drain-record-only"
+
+	// sessionCompletedRetryChange gives EmitSessionCompleted a minutes-long
+	// retry budget and fails the run when it is exhausted.
+	sessionCompletedRetryChange = "session-completed-retry"
 )
 
 const (

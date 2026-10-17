@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	enumspb "go.temporal.io/api/enums/v1"
 	historypb "go.temporal.io/api/history/v1"
+	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/api/temporalproto"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
@@ -179,7 +181,11 @@ func TestCaptureReplayHistories(t *testing.T) {
 			if !skipGap {
 				time.Sleep(replaySignalGap)
 			}
-			require.NoError(t, c.SignalWorkflow(ctx, workflowID, "", step.signal, step.arg))
+			if err := c.SignalWorkflow(ctx, workflowID, "", step.signal, step.arg); err != nil {
+				// The run may legitimately close early (failure, forfeit).
+				var notFound *serviceerror.NotFound
+				require.True(t, errors.As(err, &notFound), "signal %s: %v", step.signal, err)
+			}
 			skipGap = step.noWait
 		}
 		waitCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)

@@ -30,17 +30,8 @@ func (r *interviewRun) handleAnswer(signal SubmitAnswerSignal) {
 		"answerLen", len(signal.AnswerText),
 	)
 
-	resolvedIndex := IndexByQuestionID(r.state, signal.QuestionID)
-	if resolvedIndex == 0 {
-		resolvedIndex = r.state.QuestionIndex
-	}
-	currentQuestionText := getQuestionText(r.state, signal.QuestionID)
-	if currentQuestionText == "" {
-		currentQuestionText = questionTextForIndex(r.state, resolvedIndex)
-	}
-	if currentQuestionText == "" && len(r.state.Questions) > 0 {
-		currentQuestionText = r.state.Questions[len(r.state.Questions)-1].QuestionText
-	}
+	resolvedIndex := r.resolveQuestionIndex(signal)
+	currentQuestionText := r.questionTextFor(signal, resolvedIndex)
 	expectedConcepts := conceptsForQuestion(r.state, signal.QuestionID, resolvedIndex)
 	answerWordCount := countWords(signal.AnswerText)
 	answerDurationMs := signal.AnswerDurationMs
@@ -51,32 +42,22 @@ func (r *interviewRun) handleAnswer(signal SubmitAnswerSignal) {
 	// Only a quality-accepted answer becomes durable conversation history.
 	// ConversationalContext is intentionally scoped to this RouteNextTurn call.
 	if strings.TrimSpace(signal.AnswerText) != "" {
-		r.state.ConversationHistory = append(r.state.ConversationHistory, ConversationEntry{
-			Role:       "candidate",
-			Text:       signal.AnswerText,
-			Source:     "official_answer",
-			Confidence: 1,
-		})
+		r.appendCandidateAnswer(signal.AnswerText)
 	}
 
-	action, spoken, gate := r.routeLiveTurn(signal, currentQuestionText, expectedConcepts, answerWordCount, answerDurationMs, async)
+	action, spoken, gate, routed := r.routeLiveTurn(signal, currentQuestionText, expectedConcepts, answerWordCount, answerDurationMs, async)
+	if !routed && r.stopTurnOnRouteFailure() {
+		// The failure path already sent the "failed" receipt and
+		// workflow_step_failed; the loop ends the run in PhaseError.
+		return
+	}
 
 	// Record the utterance as a scorable answer only when it is a real answer.
 	// A meta (interaction) turn — "can you hear me?", "please repeat the question"
 	// — must NOT pollute PendingAnswers / deferred scoring. Recording after
 	// routing keeps replay deterministic (action comes from a recorded activity).
 	if strings.TrimSpace(signal.AnswerText) != "" && action != "meta" {
-		pendingQID := signal.QuestionID
-		if len(r.state.Questions) > 0 {
-			pendingQID = r.state.Questions[len(r.state.Questions)-1].QuestionID
-		}
-		upsertPendingAnswer(&r.state.PendingAnswers, PendingAnswer{
-			QuestionID:      pendingQID,
-			QuestionText:    currentQuestionText,
-			AnswerText:      signal.AnswerText,
-			AnswerAudioPath: signal.AnswerAudioPath,
-			QuestionIndex:   r.state.QuestionIndex,
-		})
+		r.recordPendingAnswer(signal, currentQuestionText)
 	}
 
 	if async {
@@ -85,6 +66,59 @@ func (r *interviewRun) handleAnswer(signal SubmitAnswerSignal) {
 		r.emitAnswerProcessed(signal, "accepted", action)
 	}
 	r.applyLiveAction(signal, action, spoken, gate)
+}
+
+// resolveQuestionIndex maps the answered question to its main-question index,
+// falling back to the current index for soft-turn IDs.
+func (r *interviewRun) resolveQuestionIndex(signal SubmitAnswerSignal) int {
+	if index := IndexByQuestionID(r.state, signal.QuestionID); index != 0 {
+		return index
+	}
+	return r.state.QuestionIndex
+}
+
+// questionTextFor returns the text of the question being answered.
+func (r *interviewRun) questionTextFor(signal SubmitAnswerSignal, resolvedIndex int) string {
+	if text := getQuestionText(r.state, signal.QuestionID); text != "" {
+		return text
+	}
+	if text := questionTextForIndex(r.state, resolvedIndex); text != "" {
+		return text
+	}
+	if len(r.state.Questions) > 0 {
+		return r.state.Questions[len(r.state.Questions)-1].QuestionText
+	}
+	return ""
+}
+
+func (r *interviewRun) resolveQuestionText(signal SubmitAnswerSignal) string {
+	return r.questionTextFor(signal, r.resolveQuestionIndex(signal))
+}
+
+// appendCandidateAnswer adds an accepted answer to the durable conversation.
+func (r *interviewRun) appendCandidateAnswer(text string) {
+	r.state.ConversationHistory = append(r.state.ConversationHistory, ConversationEntry{
+		Role:       "candidate",
+		Text:       text,
+		Source:     "official_answer",
+		Confidence: 1,
+	})
+}
+
+// recordPendingAnswer stores the answer for deferred scoring against the
+// current main question.
+func (r *interviewRun) recordPendingAnswer(signal SubmitAnswerSignal, questionText string) {
+	pendingQID := signal.QuestionID
+	if len(r.state.Questions) > 0 {
+		pendingQID = r.state.Questions[len(r.state.Questions)-1].QuestionID
+	}
+	upsertPendingAnswer(&r.state.PendingAnswers, PendingAnswer{
+		QuestionID:      pendingQID,
+		QuestionText:    questionText,
+		AnswerText:      signal.AnswerText,
+		AnswerAudioPath: signal.AnswerAudioPath,
+		QuestionIndex:   r.state.QuestionIndex,
+	})
 }
 
 // emitAnswerProcessed closes Gateway's durable submission relay only after
@@ -137,7 +171,7 @@ func (r *interviewRun) routeLiveTurn(
 	answerWordCount int,
 	answerDurationMs int64,
 	async bool,
-) (action, spoken string, gate FollowUpGateResult) {
+) (action, spoken string, gate FollowUpGateResult, routed bool) {
 	var route RouteNextTurnResult
 	routeErr := workflow.ExecuteActivity(r.actCtx, RouteNextTurnActivityName, RouteNextTurnInput{
 		SessionID:             r.state.SessionID,
@@ -168,7 +202,7 @@ func (r *interviewRun) routeLiveTurn(
 		r.state.CurrentPhase = PhaseError
 		r.state.ErrorMessage = result.ErrorMessage
 		r.questioningDone = true
-		return
+		return "", "", FollowUpGateResult{}, false
 	}
 
 	// The LLM may propose coverage, but Temporal only accepts concepts that are
@@ -218,7 +252,7 @@ func (r *interviewRun) routeLiveTurn(
 				"metaCount", r.state.MetaCount,
 				"reason", route.Reason,
 			)
-			return "meta", route.SpokenText, FollowUpGateResult{Action: "meta"}
+			return "meta", route.SpokenText, FollowUpGateResult{Action: "meta"}, true
 		}
 	}
 
@@ -275,7 +309,15 @@ func (r *interviewRun) routeLiveTurn(
 		"missingConcepts", route.MissingConcepts,
 		"reason", route.Reason,
 	)
-	return action, spoken, gate
+	return action, spoken, gate, true
+}
+
+// stopTurnOnRouteFailure reports whether a failed RouteNextTurn ends the turn
+// (and the run) as a system failure. Legacy executions fell through to the
+// default "next" action, which cleared PhaseError, generated a bank question
+// and completed the session with a score (see routeFailureTerminalChange).
+func (r *interviewRun) stopTurnOnRouteFailure() bool {
+	return workflow.GetVersion(r.ctx, routeFailureTerminalChange, workflow.DefaultVersion, 1) >= 1
 }
 
 func (r *interviewRun) failQuestionDelivery(err error) {

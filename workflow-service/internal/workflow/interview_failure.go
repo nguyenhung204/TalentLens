@@ -80,11 +80,28 @@ func waitForCandidateEvent(
 	logger log.Logger,
 	sessionID string,
 ) {
+	waitForCandidateEventOr(ctx, ch, eventType, timeout, logger, sessionID, nil, nil)
+}
+
+// waitForCandidateEventOr is waitForCandidateEvent with extra selector cases:
+// addCases registers them on every iteration and stopped ends the wait early.
+// With nil hooks it issues exactly the commands of the original wait, which
+// keeps executions recorded before the hooks existed replayable.
+func waitForCandidateEventOr(
+	ctx workflow.Context,
+	ch workflow.ReceiveChannel,
+	eventType string,
+	timeout time.Duration,
+	logger log.Logger,
+	sessionID string,
+	addCases func(workflow.Selector),
+	stopped func() bool,
+) {
 	timer := workflow.NewTimer(ctx, timeout)
 	received := false
 	timedOut := false
 
-	for !received && !timedOut {
+	for !received && !timedOut && (stopped == nil || !stopped()) {
 		selector := workflow.NewSelector(ctx)
 		selector.AddReceive(ch, func(c workflow.ReceiveChannel, more bool) {
 			var sig CandidateEventSignal
@@ -112,6 +129,9 @@ func waitForCandidateEvent(
 				"timeout", timeout,
 			)
 		})
+		if addCases != nil {
+			addCases(selector)
+		}
 		selector.Select(ctx)
 	}
 }

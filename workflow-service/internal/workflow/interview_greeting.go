@@ -1,6 +1,10 @@
 package workflow
 
-import "go.temporal.io/sdk/workflow"
+import (
+	"time"
+
+	"go.temporal.io/sdk/workflow"
+)
 
 // runGreeting prefetches the greeting, waits for joined/ready, then emits Q1.
 func (r *interviewRun) runGreeting() (*WorkflowResult, error) {
@@ -13,6 +17,9 @@ func (r *interviewRun) runGreeting() (*WorkflowResult, error) {
 	// candidate never becomes ready or the greeting fails, the result is
 	// simply never read.
 	prefetchQ1 := workflow.GetVersion(r.ctx, prefetchQ1Change, workflow.DefaultVersion, 1) >= 1
+	// Versioned: end / forfeited during the joined and ready waits is handled
+	// at once. Legacy executions left the command queued until Q1 was out.
+	honourCommands := workflow.GetVersion(r.ctx, greetingCommandsChange, workflow.DefaultVersion, 1) >= 1
 
 	greetingFuture := workflow.ExecuteActivity(r.actCtx, GenerateQuestionActivityName, GenerateQuestionInput{
 		SessionID:           r.state.SessionID,
@@ -30,7 +37,9 @@ func (r *interviewRun) runGreeting() (*WorkflowResult, error) {
 		firstQuestionFuture = r.executeFirstQuestion()
 	}
 
-	waitForCandidateEvent(r.ctx, r.candidateEventCh, "joined", CandidateJoinedTimeout, r.logger, r.state.SessionID)
+	if r.awaitGreetingGate("joined", CandidateJoinedTimeout, honourCommands) {
+		return nil, nil
+	}
 
 	var greeting QuestionRecord
 	if err := greetingFuture.Get(r.ctx, &greeting); err != nil {
@@ -44,7 +53,9 @@ func (r *interviewRun) runGreeting() (*WorkflowResult, error) {
 		r.cancelTimer()
 		return handleActivityFailure(r.ctx, r.actCtx, r.state, "greeting", "EmitQuestionGenerated", err)
 	}
-	waitForCandidateEvent(r.ctx, r.candidateEventCh, "ready", CandidateReadyTimeout, r.logger, r.state.SessionID)
+	if r.awaitGreetingGate("ready", CandidateReadyTimeout, honourCommands) {
+		return nil, nil
+	}
 
 	if firstQuestionFuture == nil {
 		firstQuestionFuture = r.executeFirstQuestion()
@@ -88,4 +99,44 @@ func (r *interviewRun) executeFirstQuestion() workflow.Future {
 		HasCV:               r.state.HasCV,
 		IsGreeting:          false,
 	})
+}
+
+// awaitGreetingGate waits for a candidate gate event. With honourCommands it
+// also listens on the command channel and reports true once end / forfeited
+// stopped the session; runQuestioning then skips its loop (questioningDone)
+// and closeout proceeds exactly as for a command received mid-questioning.
+func (r *interviewRun) awaitGreetingGate(eventType string, timeout time.Duration, honourCommands bool) bool {
+	if !honourCommands {
+		waitForCandidateEvent(r.ctx, r.candidateEventCh, eventType, timeout, r.logger, r.state.SessionID)
+		return false
+	}
+	waitForCandidateEventOr(r.ctx, r.candidateEventCh, eventType, timeout, r.logger, r.state.SessionID,
+		func(selector workflow.Selector) {
+			selector.AddReceive(r.commandCh, func(c workflow.ReceiveChannel, more bool) {
+				var signal CommandSignal
+				c.Receive(r.ctx, &signal)
+				r.handleGreetingCommand(signal)
+			})
+		},
+		func() bool { return r.questioningDone },
+	)
+	return r.questioningDone
+}
+
+// handleGreetingCommand applies a command received before Q1. No answer can
+// be pending yet (there is no question to answer), so nothing is drained.
+func (r *interviewRun) handleGreetingCommand(signal CommandSignal) {
+	r.logger.Info("Command received during greeting",
+		"sessionId", r.state.SessionID,
+		"command", signal.Command,
+	)
+	switch signal.Command {
+	case commandEnd:
+		r.questioningDone = true
+	case commandForfeited:
+		r.forfeited = true
+		r.questioningDone = true
+	default:
+		r.logger.Info("Ignoring command during greeting", "sessionId", r.state.SessionID, "command", signal.Command)
+	}
 }
