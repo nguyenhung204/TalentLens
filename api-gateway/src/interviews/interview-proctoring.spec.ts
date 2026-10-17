@@ -12,6 +12,7 @@ describe('InterviewProctoringService', () => {
       {} as any,
       {} as any,
       {} as any,
+      {} as any,
     );
     const result = service.buildInterruptResult({
       id: 's1',
@@ -61,6 +62,7 @@ describe('InterviewProctoringService', () => {
         lifecycle as any,
         interviewService as any,
         realtimeNotifier as any,
+        { callNotifySessionForfeited: jest.fn() } as any,
       );
     });
 
