@@ -7,7 +7,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: interview
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — see .env.example}
       POSTGRES_DB: interview_platform
     ports:
       # Host 5432 is often reserved by Windows Hyper-V (excluded range ~5429-5528).
@@ -36,10 +36,13 @@ services:
       POSTGRES_PORT: "5432"
       POSTGRES_DB: interview_platform
       POSTGRES_USER: interview
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — see .env.example}
       MIGRATION_MIN_VERSION: "22"
+      # Demo accounts (known passwords) + demo data are applied only when true.
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
     volumes:
       - ./docker/init-db:/migrations:ro
+      - ./docker/seed:/seed:ro
       - ./docker/run-migrations.sh:/run-migrations.sh:ro
     entrypoint: ["/bin/sh", "/run-migrations.sh"]
     depends_on:
@@ -52,12 +55,19 @@ services:
     image: redis:7-alpine
     container_name: interview-redis
     restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required — see .env.example}
+    # Read the password from the container env at runtime so it is not baked
+    # into the rendered compose command line.
+    command: ["sh", "-c", 'exec redis-server --requirepass "$$REDIS_PASSWORD"']
     ports:
       - "${INFRA_BIND_ADDR:-127.0.0.1}:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      # REDISCLI_AUTH avoids the -a warning; an auth failure still prints
+      # NOAUTH with exit 0, so require an explicit PONG.
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
       interval: 5s
       timeout: 5s
       retries: 5
@@ -100,15 +110,20 @@ services:
       - interview-net
 
   minio:
-    image: firstfinger/minio:latest-amd64
+    # Official MinIO images (docker.io/minio/minio, quay.io/minio/minio and
+    # quay.io/minio/mc) are no longer publicly pullable (registry returns 401
+    # since MinIO stopped publishing community images). Pin the community
+    # build by digest so the image cannot change underneath us; it bundles
+    # the full admin console (9002) and the `mc` client used by minio-init.
+    image: firstfinger/minio:latest-amd64@sha256:264638de8c29d78c482353eeb6c88974bfccbca4375235b0c8f112cde9a62ade
     container_name: minio-server
     restart: unless-stopped
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin123}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required — see .env.example}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required — see .env.example}
       MINIO_API_CORS_ALLOW_ORIGIN: "*"
     ports:
-      - "9000:9000"  # MinIO API
+      - "${INFRA_BIND_ADDR:-127.0.0.1}:9000:9000"  # MinIO API
       - "${INFRA_BIND_ADDR:-127.0.0.1}:9001:9001"  # MinIO Console (basic)
       - "${INFRA_BIND_ADDR:-127.0.0.1}:9002:9002"  # MinIO Admin Console (full-featured)
     volumes:
@@ -132,7 +147,7 @@ services:
       - DB=postgres12
       - DB_PORT=5432
       - POSTGRES_USER=interview
-      - POSTGRES_PWD=${POSTGRES_PASSWORD:-interview_secret}
+      - POSTGRES_PWD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — see .env.example}
       - POSTGRES_SEEDS=postgres
       - DYNAMIC_CONFIG_FILE_PATH=config/dynamicconfig/development-sql.yaml
     volumes:
@@ -153,7 +168,7 @@ services:
       - interview-net
 
   temporal-ui:
-    image: temporalio/ui:latest
+    image: temporalio/ui:2.55.0
     container_name: interview-temporal-ui
     restart: unless-stopped
     depends_on:
@@ -170,8 +185,13 @@ services:
   # ── Init Jobs ─────────────────────────────────────────────────────────────
 
   minio-init:
-    image: quay.io/minio/mc:latest
+    # Same pinned image as `minio`: it ships /usr/bin/mc (see note above).
+    image: firstfinger/minio:latest-amd64@sha256:264638de8c29d78c482353eeb6c88974bfccbca4375235b0c8f112cde9a62ade
     container_name: interview-minio-init
+    # The image's built-in healthcheck probes a local MinIO server, which this
+    # one-shot client container never runs.
+    healthcheck:
+      disable: true
     depends_on:
       minio:
         condition: service_healthy
@@ -179,7 +199,7 @@ services:
     command:
       - -c
       - |
-        mc alias set local http://minio:9000 ${MINIO_ROOT_USER:-minioadmin} ${MINIO_ROOT_PASSWORD:-minioadmin123} &&
+        mc alias set local http://minio:9000 ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required — see .env.example} ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required — see .env.example} &&
         mc mb local/interview-platform --ignore-existing &&
         mc anonymous set none local/interview-platform &&
         echo "MinIO private bucket initialized (presigned URLs required)"
@@ -235,8 +255,8 @@ services:
       GRPC_PORT: "50051"
       KAFKA_BROKERS: kafka:9092
       MINIO_ENDPOINT: minio:9000
-      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
-      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin123}
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required — see .env.example}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required — see .env.example}
       MINIO_BUCKET: interview-platform
       GROQ_API_KEY: ${GROQ_API_KEY}
       GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
@@ -253,7 +273,7 @@ services:
       DB_PORT: "5432"
       DB_NAME: interview_platform
       DB_USER: interview
-      DB_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — see .env.example}
       ANALYSIS_REPOSITORY_PERSIST: "true"
       # All TTS/STT/flow-control runtime settings are loaded from PostgreSQL
       # through the gateway's Redis-backed settings snapshot.
@@ -334,14 +354,14 @@ services:
     environment:
       KAFKA_BROKERS: kafka:9092
       MINIO_ENDPOINT: minio:9000
-      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
-      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin123}
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required — see .env.example}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required — see .env.example}
       MINIO_BUCKET: interview-platform
       DB_HOST: postgres
       DB_PORT: "5432"
       DB_NAME: interview_platform
       DB_USER: interview
-      DB_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — see .env.example}
       ECAPA_MODEL_DIR: /opt/app-home/ecapa-onnx
       ECAPA_ONNX_PATH: /opt/app-home/ecapa-onnx/ecapa-tdnn.onnx
       VOICE_SIMILARITY_THRESHOLD: ${VOICE_SIMILARITY_THRESHOLD:-0.72}
@@ -387,14 +407,14 @@ services:
     environment:
       KAFKA_BROKERS: kafka:9092
       MINIO_ENDPOINT: minio:9000
-      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
-      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin123}
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required — see .env.example}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required — see .env.example}
       MINIO_BUCKET: interview-platform
       DB_HOST: postgres
       DB_PORT: "5432"
       DB_NAME: interview_platform
       DB_USER: interview
-      DB_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — see .env.example}
       WHISPER_MODEL_DIR: /opt/baked-whisper-ggml
       BAKED_WHISPER_HOME: /opt/baked-whisper-ggml
       WHISPER_MODEL: ${RICH_MEDIA_WHISPER_MODEL:-medium}
@@ -446,7 +466,7 @@ services:
       DB_PORT: "5432"
       DB_NAME: interview_platform
       DB_USER: interview
-      DB_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — see .env.example}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     ports:
       - "${INFRA_BIND_ADDR:-127.0.0.1}:50052:50052"
@@ -480,13 +500,13 @@ services:
     container_name: interview-api-gateway
     restart: on-failure
     environment:
-      DATABASE_URL: postgres://interview:${POSTGRES_PASSWORD:-interview_secret}@postgres:5432/interview_platform
+      DATABASE_URL: postgres://interview:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — see .env.example}@postgres:5432/interview_platform
       DB_HOST: postgres
       DB_PORT: "5432"
       DB_NAME: interview_platform
       DB_USER: interview
-      DB_PASSWORD: ${POSTGRES_PASSWORD:-interview_secret}
-      REDIS_URL: redis://redis:6379
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — see .env.example}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required — see .env.example}@redis:6379
       # Realtime Socket.IO rooms must remain distributed even if this compose
       # file is later scaled beyond one gateway instance.
       REALTIME_REQUIRE_REDIS_ADAPTER: "true"
@@ -496,9 +516,8 @@ services:
       MINIO_PUBLIC_HOST: ${MINIO_PUBLIC_HOST:-localhost}
       MINIO_PUBLIC_PORT: ${MINIO_PUBLIC_PORT:-9000}
       MINIO_PUBLIC_USE_SSL: ${MINIO_PUBLIC_USE_SSL:-false}
-      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
-      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin123}
-      JWT_SECRET: ${JWT_SECRET:-dev-change-me-in-production}
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required — see .env.example}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required — see .env.example}
       # Refresh tokens live in Redis (REDIS_URL above), never in PostgreSQL.
       # This value is both the Redis TTL and the refresh cookie Max-Age.
       JWT_REFRESH_EXPIRY_DAYS: ${JWT_REFRESH_EXPIRY_DAYS:-7}
@@ -510,6 +529,9 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:3001,http://frontend:3000,http://api-gateway:3001}
       AI_SERVICE_URL: ai-service:50051
       WORKFLOW_SERVICE_URL: workflow-service:50052
+      # Defaults to development for local compose. Any internet-facing deploy
+      # MUST set NODE_ENV=production so the gateway enforces production
+      # secrets/cookies at startup.
       NODE_ENV: ${NODE_ENV:-development}
       PORT: "3001"
       KAFKAJS_NO_PARTITIONER_WARNING: "1"
@@ -523,7 +545,7 @@ services:
       MAIL_WORKER_PROCESS: "false"
       MAIL_OUTBOX_RELAY_ENABLED: "true"
     ports:
-      - "3001:3001"
+      - "${INFRA_BIND_ADDR:-127.0.0.1}:3001:3001"
     depends_on:
       postgres:
         condition: service_healthy
@@ -556,8 +578,8 @@ services:
     restart: on-failure
     command: ["node", "dist/app/src/main.js"]
     environment:
-      DATABASE_URL: postgres://interview:${POSTGRES_PASSWORD:-interview_secret}@postgres:5432/interview_platform
-      REDIS_URL: redis://redis:6379
+      DATABASE_URL: postgres://interview:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — see .env.example}@postgres:5432/interview_platform
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required — see .env.example}@redis:6379
       AI_SERVICE_URL: ai-service:50051
       WORKFLOW_SERVICE_URL: workflow-service:50052
       MAIL_WORKER_PROCESS: "true"
@@ -592,7 +614,7 @@ services:
       API_INTERNAL_URL: http://api-gateway:3001
       NEXT_PUBLIC_INTERVIEW_HOOK_V2: ${NEXT_PUBLIC_INTERVIEW_HOOK_V2:-true}
     ports:
-      - "3000:3000"
+      - "${INFRA_BIND_ADDR:-127.0.0.1}:3000:3000"
     depends_on:
       api-gateway:
         condition: service_healthy

@@ -80,7 +80,7 @@ Cập nhật các khoá API cần thiết trong `.env`:
 
 Đặt mật khẩu hạ tầng (bắt buộc — compose dừng ngay với thông báo nêu tên biến nếu thiếu, không có giá trị mặc định):
 - `POSTGRES_PASSWORD`, `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `REDIS_PASSWORD`.
-- Tạo giá trị mạnh, ví dụ: `openssl rand -base64 32`.
+- Tạo giá trị mạnh, an toàn cho URL (được nhúng vào `postgres://`, `redis://`), ví dụ: `openssl rand -hex 32`.
 
 Tuỳ chọn:
 - `INFRA_BIND_ADDR` (mặc định `127.0.0.1`): địa chỉ host cho **mọi** cổng publish (kể cả 3000, 3001, 9000). Chỉ đặt `0.0.0.0` khi thực sự cần mở ra LAN.
