@@ -40,20 +40,20 @@
   },
   "capacity_design": "done (capacity-design.md)",
   "wave2": {
-    "status": "building",
+    "status": "merged",
     "tasks": [
       "F"
     ]
   },
   "wave3": {
-    "status": "pending",
-    "tasks": [
-      "G"
-    ]
+    "status": "done",
+    "deleted_files": 16,
+    "review_list": "junk-candidates.md (Review section, user decision)"
   },
   "lead_followups": [],
   "integration": {
-    "status": "building",
+    "status": "merged",
     "task": "I"
-  }
+  },
+  "status": "done (advisor verdict DONE); not pushed, not merged to main"
 }
