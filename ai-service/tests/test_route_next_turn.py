@@ -69,8 +69,15 @@ def test_route_next_turn_labels_partial_context_as_unverified() -> None:
 
     assert result.action == "clarify"
     prompt = client.generate_tool_call.call_args.kwargs["user_prompt"]
-    assert "Candidate answer (empty if silent): (silent)" in prompt
-    assert "Unverified conversational context: I worked with React for two years" in prompt
+    # Untrusted text now sits in labelled data blocks (prompt-injection guard).
+    assert (
+        "Candidate answer (empty if silent):\n"
+        "<<<BEGIN CANDIDATE_ANSWER>>>\n(silent)\n<<<END CANDIDATE_ANSWER>>>"
+    ) in prompt
+    assert (
+        "Unverified conversational context:\n"
+        "<<<BEGIN CONVERSATIONAL_CONTEXT>>>\nI worked with React for two years"
+    ) in prompt
     assert "Context provenance: partial_fallback; confidence: 0.62" in prompt
 
 
