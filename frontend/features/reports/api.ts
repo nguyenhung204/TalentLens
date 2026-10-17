@@ -1,5 +1,5 @@
 import { apiJson } from '@/lib/api-client';
-import { listCampaignCandidates } from '@/features/candidates/api';
+import { listAllCampaignCandidates } from '@/features/candidates/api';
 import { getCampaign } from '@/features/campaigns/api';
 import type { CampaignSummary } from '@/features/campaigns/types';
 import type { CvAnalysisResult } from '@/types/cv-analysis';
@@ -94,7 +94,7 @@ export async function loadCandidateReview(
 ): Promise<CandidateReviewResources> {
   const [campaign, candidates] = await Promise.all([
     optionalResource<CampaignSummary>(() => getCampaign(campaignId)),
-    listCampaignCandidates(campaignId),
+    listAllCampaignCandidates(campaignId),
   ]);
   const candidate =
     candidates.find((row) => row.candidate_id === candidateId) ?? null;

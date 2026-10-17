@@ -45,7 +45,7 @@ import {
   updateCampaignImportItem,
   uploadCampaignImportFile,
 } from '@/features/campaigns/api';
-import { listCampaignCandidates } from '@/features/candidates/api';
+import { listAllCampaignCandidates } from '@/features/candidates/api';
 import { usePublishCampaignMutation } from '@/features/campaigns/queries';
 import { candidateKeys } from '@/features/candidates/api';
 import { useQueryClient } from '@tanstack/react-query';
@@ -147,7 +147,7 @@ export default function CampaignDetailPage() {
       const [campaignData, candidateRows, imported, savedQuestions, jdData] =
         await Promise.all([
           getCampaign(id),
-          listCampaignCandidates(id),
+          listAllCampaignCandidates(id),
           // Import and question sections are independently recoverable. Keep
           // the workspace usable when one auxiliary endpoint is unavailable.
           listCampaignImportItems(id).catch(() => null),

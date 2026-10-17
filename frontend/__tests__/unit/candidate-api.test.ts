@@ -74,7 +74,7 @@ describe('candidate API contract', () => {
       'http://localhost:3001/campaigns?organization_id=org%2F1',
     );
     expect(fetchMock.mock.calls[2][0]).toBe(
-      'http://localhost:3001/campaigns/campaign-2/candidates',
+      'http://localhost:3001/campaigns/campaign-2/candidates?limit=1000&offset=0',
     );
   });
 

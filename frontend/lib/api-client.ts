@@ -51,13 +51,39 @@ async function readUser(response: Response): Promise<SessionUser | null> {
   }
 }
 
+/** Web Lock name that serialises refresh across every tab of this origin. */
+const REFRESH_LOCK = 'talentlens-auth-refresh';
+
+function rotate(): Promise<SessionUser | null> {
+  return request('/auth/refresh', { method: 'POST' }).then(readUser);
+}
+
 /**
- * Rotates the session using the refresh cookie. Concurrent callers await the
- * same request, otherwise the second one would replay an already-rotated token.
+ * The server revokes the whole session family when a rotated refresh token is
+ * replayed, so two tabs must never present the same token. Holding a Web Lock
+ * for the duration of the request does that: the refresh cookie is shared by
+ * all tabs and the browser stores the rotated one before `fetch` resolves, so
+ * a tab that waited on the lock sends the NEW token and simply rotates again.
+ * That costs one request per waiting tab; probing `/auth/me` first would save
+ * a rotation only in the multi-tab case and cost an extra request in the usual
+ * single-tab case. Browsers without Web Locks fall back to the unguarded call.
+ */
+async function rotateAcrossTabs(): Promise<SessionUser | null> {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  if (!locks) {
+    return rotate();
+  }
+  // lib.dom types request() as Promise<callback's return>; await unwraps it.
+  const user: SessionUser | null = await locks.request(REFRESH_LOCK, rotate);
+  return user;
+}
+
+/**
+ * Rotates the session using the refresh cookie. Concurrent callers in this tab
+ * await the same request; other tabs queue behind the cross-tab lock.
  */
 export function refreshSession(): Promise<SessionUser | null> {
-  refreshInFlight ??= request('/auth/refresh', { method: 'POST' })
-    .then(readUser)
+  refreshInFlight ??= rotateAcrossTabs()
     .catch(() => null)
     .finally(() => {
       refreshInFlight = null;

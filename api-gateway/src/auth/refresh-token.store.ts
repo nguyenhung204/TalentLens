@@ -8,12 +8,6 @@ const KEY_PREFIX = 'refresh_token:';
 const USER_KEY_PREFIX = 'refresh_token_user:';
 /** Hash of an already-redeemed token, kept for the refresh lifetime. */
 const CONSUMED_KEY_PREFIX = 'refresh_token_consumed:';
-/**
- * A rotated token presented again within this window is treated as a benign
- * race (two tabs refreshing at once) rather than theft: it is refused but the
- * user's other sessions survive.
- */
-const REUSE_GRACE_MS = 10_000;
 const TOKEN_BYTES = 64;
 const DEFAULT_EXPIRY_DAYS = 7;
 const SECONDS_PER_DAY = 86_400;
@@ -94,17 +88,18 @@ export class RefreshTokenStore {
     return null;
   }
 
+  /**
+   * Any replay of a rotated token revokes the user's whole refresh family —
+   * there is no grace window, so a thief replaying a copy is always caught.
+   * Benign multi-tab races are prevented client-side: the frontend serialises
+   * refresh across tabs with a Web Lock, so a legit client never presents a
+   * token it has already rotated.
+   */
   private async handleReuse(tombstone: string): Promise<void> {
     const [reusedBy, consumedAt] = tombstone.split('|');
     const elapsedMs = Date.now() - Number(consumedAt);
-    if (Number.isFinite(elapsedMs) && elapsedMs < REUSE_GRACE_MS) {
-      this.logger.debug(
-        `Refresh token for user ${reusedBy} reused ${elapsedMs}ms after rotation; treating as concurrent refresh`,
-      );
-      return;
-    }
     this.logger.warn(
-      `Security: reuse of an already-rotated refresh token for user ${reusedBy}; revoking all refresh sessions`,
+      `Security: reuse of an already-rotated refresh token for user ${reusedBy} (${elapsedMs}ms after rotation); revoking all refresh sessions`,
     );
     await this.revokeAll(reusedBy);
   }
