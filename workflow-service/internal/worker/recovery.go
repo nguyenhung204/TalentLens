@@ -71,11 +71,11 @@ const (
 // reports status changes. It satisfies Requirement 10.9 by detecting Temporal server
 // unavailability and logging critical errors.
 type RecoveryMonitor struct {
-	client       client.Client
-	status       atomic.Value // stores RecoveryStatus
+	client        client.Client
+	status        atomic.Value // stores RecoveryStatus
 	checkInterval time.Duration
-	stopCh       chan struct{}
-	wg           sync.WaitGroup
+	stopCh        chan struct{}
+	wg            sync.WaitGroup
 
 	// OnStatusChange is called when the recovery status transitions.
 	// Can be used to update gRPC health check serving status.
@@ -106,9 +106,9 @@ func NewRecoveryMonitor(c client.Client, cfg RecoveryMonitorConfig) *RecoveryMon
 	}
 
 	rm := &RecoveryMonitor{
-		client:        c,
-		checkInterval: cfg.CheckInterval,
-		stopCh:        make(chan struct{}),
+		client:         c,
+		checkInterval:  cfg.CheckInterval,
+		stopCh:         make(chan struct{}),
 		OnStatusChange: cfg.OnStatusChange,
 	}
 	rm.status.Store(RecoveryStatusHealthy)
@@ -141,8 +141,8 @@ func (rm *RecoveryMonitor) monitorLoop() {
 	defer rm.wg.Done()
 
 	consecutiveFailures := 0
-	const degradedThreshold = 1  // After 1 failed check → degraded
-	const criticalThreshold = 3  // After 3 consecutive failures → critical
+	const degradedThreshold = 1 // After 1 failed check → degraded
+	const criticalThreshold = 3 // After 3 consecutive failures → critical
 
 	ticker := time.NewTicker(rm.checkInterval)
 	defer ticker.Stop()
