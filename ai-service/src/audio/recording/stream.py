@@ -13,10 +13,29 @@ import grpc
 import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
 
+from .models import MAX_ASSEMBLY_BYTES
+
 logger = logging.getLogger(__name__)
 
 ASSEMBLY_LOCK_TTL_SECONDS = 900.0
 ASSEMBLY_MIN_CONTAINER_BYTES = 10 * 1024
+ASSEMBLY_TOO_LONG_DETAILS = (
+    f"StreamAudio answer recording too long (max {MAX_ASSEMBLY_BYTES} bytes, "
+    "35 minutes of 16 kHz mono PCM16)"
+)
+
+
+def discard_assembly(audio_assembler: Any, assembly_state: Any) -> None:
+    """Drop an unfinished assembly's temp file (never raises)."""
+    if audio_assembler is None or assembly_state is None:
+        return
+    discard = getattr(audio_assembler, "discard_assembly", None)
+    if not callable(discard):
+        return
+    try:
+        discard(assembly_state)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Audio assembly discard failed: %s", exc)
 
 
 class StreamAudioAssemblerGuard:
@@ -47,6 +66,7 @@ class StreamAudioAssemblerGuard:
                 assembly_state.session_id,
                 assembly_state.question_id,
             )
+            discard_assembly(audio_assembler, assembly_state)
             return None
 
         turn_id = getattr(assembly_state, "turn_id", "")
@@ -60,6 +80,7 @@ class StreamAudioAssemblerGuard:
                     assembly_state.session_id,
                     assembly_state.question_id,
                 )
+                discard_assembly(audio_assembler, assembly_state)
                 return None
             self._processed_locks[lock_key] = now + self._lock_ttl_seconds
 
@@ -130,39 +151,37 @@ def iter_stream_audio(
     )
 
     assembly_state = None
+    finalize_started = False
+    too_long = False
     cadence_out: dict = {}
 
     def _wrapped_chunks():
-        nonlocal assembly_state
+        nonlocal assembly_state, too_long
         for chunk in request_iterator:
             if not context.is_active():
                 break
 
             if audio_assembler is not None and chunk.session_id:
+                if _would_exceed_cap(assembly_state, chunk.data):
+                    # Stop consuming: longer than any real answer (or abuse).
+                    too_long = True
+                    logger.error(
+                        "StreamAudio recording over cap session=%s question=%s max_bytes=%d",
+                        assembly_state.session_id,
+                        assembly_state.question_id,
+                        MAX_ASSEMBLY_BYTES,
+                    )
+                    break
                 try:
                     if assembly_state is None:
-                        # Prefer real workflow question id from gateway metadata
-                        # (x-question-id) over auto greeting/1 turn counters.
-                        assembly_question_id = (
-                            (metadata_question_id or "").strip()
-                            or next_turn_id(chunk.session_id)
+                        assembly_state = _begin_assembly(
+                            audio_assembler,
+                            chunk.session_id,
+                            metadata_question_id,
+                            metadata_turn_id,
+                            language_hint,
+                            next_turn_id,
                         )
-                        begin_kwargs = {
-                            "session_id": chunk.session_id,
-                            "question_id": assembly_question_id,
-                            "user_id": "stream",
-                            "language": language_hint,
-                        }
-                        turn_id = (metadata_turn_id or "").strip()
-                        if turn_id:
-                            begin_kwargs["turn_id"] = turn_id
-                        try:
-                            assembly_state = audio_assembler.begin_assembly(**begin_kwargs)
-                        except TypeError as exc:
-                            if "turn_id" not in begin_kwargs or "turn_id" not in str(exc):
-                                raise
-                            begin_kwargs.pop("turn_id")
-                            assembly_state = audio_assembler.begin_assembly(**begin_kwargs)
                     if chunk.data:
                         assembly_state = audio_assembler.append_chunk(
                             assembly_state, chunk.data
@@ -180,82 +199,154 @@ def iter_stream_audio(
             # the sender, and dropping/delaying answer audio would lose data.
             yield chunk
 
-    yield from transcription_service.process_stream(
-        _wrapped_chunks(),
-        context,
-        language_hint=language_hint,
-        hotwords=hotwords,
-        cadence_out=cadence_out,
-    )
+    try:
+        yield from transcription_service.process_stream(
+            _wrapped_chunks(),
+            context,
+            language_hint=language_hint,
+            hotwords=hotwords,
+            cadence_out=cadence_out,
+        )
 
-    if cadence_out and assembly_state is not None:
-        assembly_state.cadence = dict(cadence_out)
+        if too_long:
+            context.abort(grpc.StatusCode.RESOURCE_EXHAUSTED, ASSEMBLY_TOO_LONG_DETAILS)
+            return
 
-    if audio_assembler is not None and assembly_state is not None:
-        try:
-            result = assembly_guard.safe_finalize_assembly(
+        if cadence_out and assembly_state is not None:
+            assembly_state.cadence = dict(cadence_out)
+
+        if audio_assembler is not None and assembly_state is not None:
+            # From here the guard / finish_assembly own the temp files.
+            finalize_started = True
+            result_message = _finalize_assembly(
                 audio_assembler=audio_assembler,
                 assembly_state=assembly_state,
+                assembly_guard=assembly_guard,
+                cadence_out=cadence_out,
+                set_last_turn_scripted=set_last_turn_scripted,
             )
-            if result is None:
-                logger.warning(
-                    "[Cadence Gate] Skipped verbal nudge — invalid/ghost "
-                    "audio assembly session=%s question=%s bytes=%d",
-                    assembly_state.session_id,
-                    assembly_state.question_id,
-                    int(getattr(assembly_state, "total_bytes_written", 0)),
-                )
-                logger.info("StreamAudio stream closed")
-                return
-            if cadence_out:
-                publish_future = getattr(result, "publish_future", None)
-                if publish_future is not None:
-                    # audio.assembled is published by the background offline-STT
-                    # job; arm the nudge now (RouteNextTurn will not wait for
-                    # offline STT) and disarm it if that publish fails.
-                    is_scripted = bool(cadence_out.get("is_scripted_flag"))
-                    set_last_turn_scripted(result.session_id, is_scripted)
-                    logger.info(
-                        "[Cadence Gate] Set last_turn_scripted=%s session=%s wpm=%s "
-                        "(audio.assembled publish pending)",
-                        is_scripted,
-                        result.session_id,
-                        cadence_out.get("wpm"),
-                    )
-                    if is_scripted:
-                        _disarm_nudge_on_publish_failure(
-                            publish_future,
-                            session_id=result.session_id,
-                            question_id=assembly_state.question_id,
-                            set_last_turn_scripted=set_last_turn_scripted,
-                        )
-                elif getattr(result, "kafka_published", False):
-                    is_scripted = bool(cadence_out.get("is_scripted_flag"))
-                    set_last_turn_scripted(result.session_id, is_scripted)
-                    logger.info(
-                        "[Cadence Gate] Set last_turn_scripted=%s session=%s wpm=%s",
-                        is_scripted,
-                        result.session_id,
-                        cadence_out.get("wpm"),
-                    )
-                else:
-                    logger.error(
-                        "[Assembly Publish] Kafka publish failed for %s. "
-                        "Skipping verbal nudge to keep UX sync with DB.",
-                        assembly_state.question_id,
-                    )
-            yield pb2.AudioResult(
-                assembly=pb2.AudioAssemblyResult(
-                    session_id=result.session_id,
-                    question_id=result.question_id,
-                    minio_path=result.minio_path or "",
-                    duration_ms=int(getattr(result, "duration_ms", 0) or 0),
-                    file_size_bytes=int(
-                        getattr(result, "file_size_bytes", 0) or 0
-                    ),
-                )
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(f"Audio assembly finalize failed: {exc}")
+            if result_message is not None:
+                yield result_message
+    finally:
+        # Cancelled RPC (GeneratorExit), STT error, over-cap abort, or any
+        # exit before finalize: never leave the raw PCM temp file behind.
+        if not finalize_started:
+            discard_assembly(audio_assembler, assembly_state)
+        logger.info("StreamAudio stream closed")
 
-    logger.info("StreamAudio stream closed")
+
+def _would_exceed_cap(assembly_state: Any, data: bytes) -> bool:
+    if assembly_state is None or not data:
+        return False
+    written = int(getattr(assembly_state, "total_bytes_written", 0) or 0)
+    return written + len(data) > MAX_ASSEMBLY_BYTES
+
+
+def _begin_assembly(
+    audio_assembler: Any,
+    session_id: str,
+    metadata_question_id: str | None,
+    metadata_turn_id: str | None,
+    language_hint: str | None,
+    next_turn_id: Callable[[str], str],
+) -> Any:
+    # Prefer real workflow question id from gateway metadata
+    # (x-question-id) over auto greeting/1 turn counters.
+    begin_kwargs = {
+        "session_id": session_id,
+        "question_id": (metadata_question_id or "").strip() or next_turn_id(session_id),
+        "user_id": "stream",
+        "language": language_hint,
+    }
+    turn_id = (metadata_turn_id or "").strip()
+    if turn_id:
+        begin_kwargs["turn_id"] = turn_id
+    try:
+        return audio_assembler.begin_assembly(**begin_kwargs)
+    except TypeError as exc:
+        if "turn_id" not in begin_kwargs or "turn_id" not in str(exc):
+            raise
+        begin_kwargs.pop("turn_id")
+        return audio_assembler.begin_assembly(**begin_kwargs)
+
+
+def _finalize_assembly(
+    *,
+    audio_assembler: Any,
+    assembly_state: Any,
+    assembly_guard: StreamAudioAssemblerGuard,
+    cadence_out: dict,
+    set_last_turn_scripted: Callable[[str, bool], None],
+) -> pb2.AudioResult | None:
+    """Upload + publish via the guard; arm the scripted-reading nudge."""
+    try:
+        result = assembly_guard.safe_finalize_assembly(
+            audio_assembler=audio_assembler,
+            assembly_state=assembly_state,
+        )
+        if result is None:
+            logger.warning(
+                "[Cadence Gate] Skipped verbal nudge — invalid/ghost "
+                "audio assembly session=%s question=%s bytes=%d",
+                assembly_state.session_id,
+                assembly_state.question_id,
+                int(getattr(assembly_state, "total_bytes_written", 0)),
+            )
+            return None
+        if cadence_out:
+            _arm_scripted_nudge(result, assembly_state, cadence_out, set_last_turn_scripted)
+        return pb2.AudioResult(
+            assembly=pb2.AudioAssemblyResult(
+                session_id=result.session_id,
+                question_id=result.question_id,
+                minio_path=result.minio_path or "",
+                duration_ms=int(getattr(result, "duration_ms", 0) or 0),
+                file_size_bytes=int(getattr(result, "file_size_bytes", 0) or 0),
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"Audio assembly finalize failed: {exc}")
+        return None
+
+
+def _arm_scripted_nudge(
+    result: Any,
+    assembly_state: Any,
+    cadence_out: dict,
+    set_last_turn_scripted: Callable[[str, bool], None],
+) -> None:
+    is_scripted = bool(cadence_out.get("is_scripted_flag"))
+    publish_future = getattr(result, "publish_future", None)
+    if publish_future is not None:
+        # audio.assembled is published by the background offline-STT job;
+        # arm the nudge now (RouteNextTurn will not wait for offline STT)
+        # and disarm it if that publish fails.
+        set_last_turn_scripted(result.session_id, is_scripted)
+        logger.info(
+            "[Cadence Gate] Set last_turn_scripted=%s session=%s wpm=%s "
+            "(audio.assembled publish pending)",
+            is_scripted,
+            result.session_id,
+            cadence_out.get("wpm"),
+        )
+        if is_scripted:
+            _disarm_nudge_on_publish_failure(
+                publish_future,
+                session_id=result.session_id,
+                question_id=assembly_state.question_id,
+                set_last_turn_scripted=set_last_turn_scripted,
+            )
+    elif getattr(result, "kafka_published", False):
+        set_last_turn_scripted(result.session_id, is_scripted)
+        logger.info(
+            "[Cadence Gate] Set last_turn_scripted=%s session=%s wpm=%s",
+            is_scripted,
+            result.session_id,
+            cadence_out.get("wpm"),
+        )
+    else:
+        logger.error(
+            "[Assembly Publish] Kafka publish failed for %s. "
+            "Skipping verbal nudge to keep UX sync with DB.",
+            assembly_state.question_id,
+        )
