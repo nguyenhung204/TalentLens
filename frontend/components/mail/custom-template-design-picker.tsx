@@ -31,7 +31,7 @@ export function CustomTemplateDesignPicker({
   currentName,
   onSelect,
 }: CustomTemplateDesignPickerProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [selected, setSelected] = useState<DesignChoice>(() => ({
     html: currentHtml,
     name: currentName ?? t('mail.wizard.noDesign'),
@@ -93,6 +93,7 @@ export function CustomTemplateDesignPicker({
           subject={t('mail.wizard.previewContent')}
           body={t('mail.wizard.previewContent')}
           designHtml={selected.html}
+          language={locale === 'en' ? 'en' : 'vi'}
         />
       </div>
     </div>

@@ -4,7 +4,7 @@
  * MailBodyEditor — rich-text editor for interview invitation emails.
  *
  * Requirements:
- *  - "Mail text luôn ở center format chỉn chu": text is centered by default.
+ *  - Text is left-aligned by default, matching the sent email layout (alignment\n *    is editor-only: the output is plain text rendered by the gateway layout).
  *  - "Cái link gửi vào buổi interview luôn luôn phải ở trong mail và hiển thị dưới dạng nút bấm, không phải link raw":
  *    {{interview_url}} is rendered as a stylized button inside the editor.
  *  - Output emits standard plain text containing {{interview_url}} for backend compatibility.
@@ -44,10 +44,10 @@ const CustomTextAlign = Extension.create({
         types: ['paragraph', 'heading'],
         attributes: {
           textAlign: {
-            default: 'center',
-            parseHTML: (element) => element.style.textAlign || 'center',
+            default: 'left',
+            parseHTML: (element) => element.style.textAlign || 'left',
             renderHTML: (attributes) => ({
-              style: `text-align: ${attributes.textAlign || 'center'}`,
+              style: `text-align: ${attributes.textAlign || 'left'}`,
             }),
           },
         },
@@ -117,7 +117,7 @@ const InterviewUrlChip = Node.create({
 
 export function plainToHtml(plain: string): string {
   const normalized = normalizeBreaks(plain).trim();
-  if (!normalized) return '<p style="text-align: center"></p>';
+  if (!normalized) return '<p style="text-align: left"></p>';
 
   const withChip = normalized.replaceAll(CHIP_TEXT, CHIP_HTML);
 
@@ -135,7 +135,7 @@ export function plainToHtml(plain: string): string {
           );
         })
         .join('<br>');
-      return `<p style="text-align: center">${lineHtml}</p>`;
+      return `<p style="text-align: left">${lineHtml}</p>`;
     })
     .join('');
 }
@@ -187,7 +187,7 @@ export function MailBodyEditor({
     if (htmlHasChip(ed.getHTML())) return; // Avoid duplicate chip in editor
     ed.chain()
       .focus('end')
-      .insertContent('<p style="text-align: center"></p>')
+      .insertContent('<p style="text-align: left"></p>')
       .insertContent({ type: 'interviewUrlChip' })
       .run();
   }
@@ -261,7 +261,7 @@ export function MailBodyEditor({
             e.preventDefault();
             editor.chain().focus().setTextAlign('center').run();
           }}
-          title="Căn giữa (Mặc định cho thư mời)"
+          title="Căn giữa"
           aria-label="Align center"
         >
           <TextAlignCenter size={15} />
@@ -273,7 +273,7 @@ export function MailBodyEditor({
             e.preventDefault();
             editor.chain().focus().setTextAlign('left').run();
           }}
-          title="Căn trái"
+          title="Căn trái (mặc định)"
           aria-label="Align left"
         >
           <TextAlignLeft size={15} />
@@ -395,18 +395,17 @@ export function MailBodyEditor({
         style={{ minHeight }}
       />
 
-      {/* Scoped styles ensuring centered, clean format */}
+      {/* Scoped styles: left-aligned like the sent email */}
       <style>{`
         .mail-editor-wrap .tiptap {
           outline: none;
           min-height: ${minHeight};
           word-break: break-word;
-          text-align: center;
+          text-align: left;
         }
         .mail-editor-wrap .tiptap p {
           margin: 0 0 0.8em;
-          text-align: center;
-          line-height: 1.7;
+          line-height: 1.6;
         }
         .mail-editor-wrap .tiptap p:last-child {
           margin-bottom: 0;

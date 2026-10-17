@@ -153,6 +153,7 @@ export function CustomTemplateDrawer({
                 subject={subject}
                 body={body}
                 designHtml={previewHtml}
+                language={language}
               />
             </div>
           )}

@@ -30,19 +30,10 @@ type BusyAction =
   | 'attach'
   | null;
 
-import {
-  normalizeBreaks,
-  renderFullMailHtml,
-} from '@/lib/mail-render';
-
-// Sample body used when previewing a design template (no real content written yet).
-// Shows HR exactly where their text will appear without implying any real copy.
-const SAMPLE_BODY =
-  'Chào {{candidate_name}},\n\n{{organization_name}} trân trọng mời bạn tham gia phỏng vấn cho vị trí {{campaign_title}}.\n\nTrân trọng,\n{{recruiter_name}}';
-
-const buildPreview = (html: string, bodyText: string, lang: 'vi' | 'en' = 'vi') => {
-  return renderFullMailHtml(html, bodyText || SAMPLE_BODY, { language: lang });
-};
+import { normalizeBreaks } from '@/lib/mail-render';
+// Previews are rendered by the gateway (same renderer as the real send); an
+// empty body falls back to the default invitation text there.
+import { MailPreviewFrame } from '@/components/mail-preview';
 
 const STEP_COUNT = 4;
 
@@ -318,11 +309,10 @@ export default function NewMailPage() {
     id: string,
     name: string,
     html: string,
-    content?: { subject: string; body: string },
+    content?: { subject: string; body: string; language?: 'vi' | 'en' },
     selected = false,
     next?: DesignChoice,
   ) => {
-    const previewBody = content ? normalizeBreaks(content.body) : SAMPLE_BODY;
     return (
       <button
         type="button"
@@ -345,13 +335,15 @@ export default function NewMailPage() {
             flex centering works correctly. The iframe is rendered at full
             natural size and shrunk via transform from the top-left corner.
           */}
-          <iframe
+          <MailPreviewFrame
             title={`${name} preview`}
             scrolling="no"
             className="pointer-events-none block w-full border-0"
             style={{ height: `${CARD_PREVIEW_H}px` }}
-            sandbox=""
-            srcDoc={buildPreview(html, previewBody)}
+            designHtml={html}
+            subject={content?.subject}
+            body={content?.body}
+            language={content?.language ?? language}
           />
         </div>
         <div className="px-4 py-3">
@@ -749,13 +741,15 @@ export default function NewMailPage() {
             </div>
           )}
           <div className="flex justify-center">
-            <iframe
+            <MailPreviewFrame
               title={t('mail.wizard.preview')}
               className={`h-[38rem] rounded-xl border bg-white shadow-sm transition-all ${
                 mobile ? 'w-[375px] max-w-full' : 'w-full max-w-[760px]'
               }`}
-              sandbox=""
-              srcDoc={buildPreview(choice.html, body, language)}
+              designHtml={choice.html}
+              subject={subject}
+              body={body}
+              language={language}
             />
           </div>
           <div className="flex justify-between">
@@ -917,11 +911,11 @@ export default function NewMailPage() {
                 </button>
               </div>
             </div>
-            <iframe
+            <MailPreviewFrame
               title={t('mail.wizard.designPreviewTitle')}
               className="min-h-0 flex-1 rounded-b-2xl"
-              sandbox=""
-              srcDoc={buildPreview(previewDesignHtml, '')}
+              designHtml={previewDesignHtml}
+              language={language}
             />
           </div>
         </div>
