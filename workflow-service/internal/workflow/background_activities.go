@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ai-interview/workflow-service/internal/dbconfig"
 	"log"
 	"time"
 
@@ -171,7 +172,7 @@ func (a *BackgroundActivities) WriteAuditLog(ctx context.Context, payload AuditL
 	}
 
 	detailsJSON, _ := json.Marshal(payload.Details)
-	if !dbConfigured() {
+	if !dbconfig.Configured() {
 		// Local/dev runs without Postgres keep the previous log-only behaviour.
 		log.Printf("[WriteAuditLog] no DATABASE_URL / DB_HOST configured; audit entry is log-only")
 	} else if err := persistAuditLog(ctx, payload, string(detailsJSON), timestamp,

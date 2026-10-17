@@ -30,7 +30,10 @@
     ],
     "merged": [
       "A",
-      "D"
+      "D",
+      "B2",
+      "E",
+      "B1"
     ]
   },
   "capacity_design": "done (capacity-design.md)",
@@ -47,9 +50,7 @@
     ]
   },
   "lead_followups": [
-    "mail-worker MINIO env in compose",
-    "INTERNAL_API_TOKEN compose + .env.example",
-    "ai-service settings.py send x-internal-token",
+    "ai-service settings.py send x-internal-token (after C1)",
     "docs drift (env-requests.md)"
   ]
 }

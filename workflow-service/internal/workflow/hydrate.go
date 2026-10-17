@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/ai-interview/workflow-service/internal/dbconfig"
 	"log"
 	"os"
 	"strconv"
@@ -58,7 +59,7 @@ func getHydrateDB() (*sql.DB, error) {
 	}
 	hydrateDBLastTry = time.Now()
 
-	db, err := sql.Open("postgres", hydrateDSN())
+	db, err := sql.Open("postgres", dbconfig.DSN())
 	if err != nil {
 		hydrateDBLastErr = err
 		return nil, err
@@ -78,26 +79,6 @@ func getHydrateDB() (*sql.DB, error) {
 	hydrateDBLastErr = nil
 	hydrateDBPool.Store(db)
 	return db, nil
-}
-
-// hydrateDSN builds the Postgres DSN from DATABASE_URL or DB_* variables.
-func hydrateDSN() string {
-	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
-		return dsn
-	}
-	host := envOr("DB_HOST", "postgres")
-	port := envOr("DB_PORT", "5432")
-	user := envOr("DB_USER", "interview")
-	pass := envOr("DB_PASSWORD", "interview_secret")
-	name := envOr("DB_NAME", "interview_platform")
-	return fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable", user, pass, host, port, name)
-}
-
-// dbConfigured reports whether Postgres was explicitly configured. Callers
-// whose DB write is optional (audit log) use it to stay log-only in local
-// runs instead of failing against the "postgres" default host.
-func dbConfigured() bool {
-	return os.Getenv("DATABASE_URL") != "" || os.Getenv("DB_HOST") != ""
 }
 
 func envOr(key, fallback string) string {

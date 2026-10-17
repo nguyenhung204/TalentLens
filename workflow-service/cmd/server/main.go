@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
-	"fmt"
+	"github.com/ai-interview/workflow-service/internal/dbconfig"
 	"log"
 	"net"
 	"os"
@@ -122,14 +122,7 @@ func main() {
 
 	// Register WorkflowService gRPC servicer
 	// Pass the Temporal client if available so RPCs can delegate to real workflows.
-	databaseURL := os.Getenv("DATABASE_URL")
-	if databaseURL == "" {
-		databaseURL = fmt.Sprintf(
-			"postgres://%s:%s@%s:%s/%s?sslmode=disable",
-			os.Getenv("DB_USER"), os.Getenv("DB_PASSWORD"), os.Getenv("DB_HOST"),
-			os.Getenv("DB_PORT"), os.Getenv("DB_NAME"),
-		)
-	}
+	databaseURL := dbconfig.DSN()
 	var analyticsDB *sql.DB
 	if db, dbErr := sql.Open("postgres", databaseURL); dbErr == nil {
 		analyticsDB = db
