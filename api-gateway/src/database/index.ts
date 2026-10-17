@@ -2,6 +2,8 @@ export { DatabaseModule } from './database.module';
 export { DatabaseService } from './database.service';
 export { TransactionManager } from './transaction.manager';
 export { BaseRepository } from './base.repository';
+export { pageParam, resolvePage } from './pagination';
+export type { Page, PageBounds, PageQuery } from './pagination';
 export {
   SessionRepository,
   InterviewQARepository,

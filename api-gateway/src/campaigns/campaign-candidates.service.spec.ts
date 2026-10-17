@@ -137,3 +137,37 @@ describe('CampaignCandidatesService.confirmCandidateCvUpload', () => {
     expect(outbox.publishEvent).not.toHaveBeenCalled();
   });
 });
+
+describe('CampaignCandidatesService.listCandidates', () => {
+  function setup() {
+    const db = { query: jest.fn().mockResolvedValue({ rows: [] }) };
+    const service = new CampaignCandidatesService(
+      db as any,
+      { findScopedOrFail: jest.fn().mockResolvedValue({ id: 'campaign-1' }) } as any,
+      {} as any,
+      {} as any,
+    );
+    return { db, service };
+  }
+
+  it('keeps old callers working with a generous default page', async () => {
+    const { db, service } = setup();
+
+    await service.listCandidates('user-1', 'campaign-1');
+
+    const [sql, params] = db.query.mock.calls[0];
+    expect(sql).toContain('LIMIT $2 OFFSET $3');
+    expect(params).toEqual(['campaign-1', 500, 0]);
+  });
+
+  it('caps an explicit limit at the maximum page size', async () => {
+    const { db, service } = setup();
+
+    await service.listCandidates('user-1', 'campaign-1', {
+      limit: 50_000,
+      offset: 1000,
+    });
+
+    expect(db.query.mock.calls[0][1]).toEqual(['campaign-1', 1000, 1000]);
+  });
+});

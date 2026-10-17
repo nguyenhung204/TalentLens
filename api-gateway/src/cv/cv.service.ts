@@ -12,13 +12,20 @@ import {
   extractContactFromStructured,
   extractSkillsFromStructured,
 } from './cv-contact.util';
-import { DatabaseService, CvRepository } from '../database';
+import {
+  DatabaseService,
+  CvRepository,
+  PageBounds,
+  PageQuery,
+  resolvePage,
+} from '../database';
 import {
   HrEventsGateway,
   CvAnalysisProgressPayload,
 } from '../realtime/hr-events.gateway';
 
 const ALLOWED_EXTENSION = '.pdf';
+const CV_LIST_PAGE: PageBounds = { defaultLimit: 100, maxLimit: 500 };
 
 @Injectable()
 export class CvService {
@@ -170,12 +177,17 @@ export class CvService {
   }
 
   /**
-   * List all CV documents for a user.
+   * List a user's CV documents, newest first, one bounded page at a time.
    */
-  async listCvDocuments(userId: string): Promise<CvDocument[]> {
+  async listCvDocuments(
+    userId: string,
+    pageQuery: PageQuery = {},
+  ): Promise<CvDocument[]> {
+    const { limit, offset } = resolvePage(pageQuery, CV_LIST_PAGE);
     const result = await this.db.query(
-      'SELECT * FROM cv_documents WHERE user_id = $1 ORDER BY created_at DESC',
-      [userId],
+      `SELECT * FROM cv_documents WHERE user_id = $1
+       ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`,
+      [userId, limit, offset],
     );
 
     return result.rows as CvDocument[];

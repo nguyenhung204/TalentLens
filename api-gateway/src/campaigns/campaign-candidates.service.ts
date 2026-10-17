@@ -7,7 +7,13 @@ import {
 } from '@nestjs/common';
 import { FileService } from '../files/file.service';
 import { OutboxService } from '../outbox/outbox.service';
-import { DatabaseService, CampaignRepository } from '../database';
+import {
+  DatabaseService,
+  CampaignRepository,
+  PageBounds,
+  PageQuery,
+  resolvePage,
+} from '../database';
 import {
   AddCampaignCandidateDto,
   AttachCampaignCvDto,
@@ -15,6 +21,12 @@ import {
   RequestCandidateCvUploadDto,
 } from './dto';
 import { assertCampaignNotExpired } from './campaign-expiration';
+
+/**
+ * The HR UI (jobs/[id], candidates, reports) still loads a campaign's whole
+ * roster in one call, so the default page is far above a real campaign.
+ */
+const CANDIDATE_LIST_PAGE: PageBounds = { defaultLimit: 500, maxLimit: 1000 };
 
 @Injectable()
 export class CampaignCandidatesService {
@@ -87,8 +99,13 @@ export class CampaignCandidatesService {
     }
   }
 
-  async listCandidates(userId: string, campaignId: string) {
+  async listCandidates(
+    userId: string,
+    campaignId: string,
+    pageQuery: PageQuery = {},
+  ) {
     await this.getScoped(userId, campaignId);
+    const { limit, offset } = resolvePage(pageQuery, CANDIDATE_LIST_PAGE);
     const result = await this.db.query(
       `SELECT cc.*, c.email, c.full_name, c.phone, c.user_id,
               cv.original_filename AS cv_filename,
@@ -102,8 +119,10 @@ export class CampaignCandidatesService {
          WHERE campaign_id = cc.campaign_id AND candidate_id = cc.candidate_id
          ORDER BY created_at DESC LIMIT 1
        ) i ON TRUE
-       WHERE cc.campaign_id = $1 ORDER BY c.created_at DESC`,
-      [campaignId],
+       WHERE cc.campaign_id = $1
+       ORDER BY c.created_at DESC, cc.candidate_id DESC
+       LIMIT $2 OFFSET $3`,
+      [campaignId, limit, offset],
     );
     return result.rows;
   }

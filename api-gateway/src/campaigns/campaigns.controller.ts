@@ -16,6 +16,7 @@ import { Role } from '../auth/roles/role.enum';
 import { Roles } from '../auth/roles/roles.decorator';
 import { RolesGuard } from '../auth/roles/roles.guard';
 import { CampaignsService } from './campaigns.service';
+import { pageParam } from '../database';
 import { UpdateJobDescriptionDto } from '../job-descriptions/dto';
 import {
   AddCampaignCandidateDto,
@@ -246,8 +247,13 @@ export class CampaignsController {
   listCandidates(
     @CurrentUser() user: JwtPayload,
     @Param('campaignId') id: string,
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string,
   ) {
-    return this.campaigns.listCandidates(user.sub, id);
+    return this.campaigns.listCandidates(user.sub, id, {
+      limit: pageParam(limit),
+      offset: pageParam(offset),
+    });
   }
 
   @Post(':campaignId/candidates/:candidateId/cv')

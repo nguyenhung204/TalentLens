@@ -262,6 +262,26 @@ describe('CvService', () => {
     });
   });
 
+  describe('listCvDocuments', () => {
+    it('returns the newest page with a bounded default limit', async () => {
+      mockPool.query.mockResolvedValue({ rows: [] } as any);
+
+      await service.listCvDocuments('user-1');
+
+      const [sql, params] = mockPool.query.mock.calls[0];
+      expect(sql).toContain('LIMIT $2 OFFSET $3');
+      expect(params).toEqual(['user-1', 100, 0]);
+    });
+
+    it('honours limit/offset but caps the limit', async () => {
+      mockPool.query.mockResolvedValue({ rows: [] } as any);
+
+      await service.listCvDocuments('user-1', { limit: 9999, offset: 40 });
+
+      expect(mockPool.query.mock.calls[0][1]).toEqual(['user-1', 500, 40]);
+    });
+  });
+
   describe('getCvDocument', () => {
     it('should return document when found', async () => {
       const mockDoc = {
