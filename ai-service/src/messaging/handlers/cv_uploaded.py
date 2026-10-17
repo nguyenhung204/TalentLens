@@ -5,6 +5,10 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from extraction.cv_extractor import CVSourceUnavailableError
+from messaging.errors import PermanentMessageError, is_transient_error
+from messaging.outcomes import PENDING_OUTCOMES
+
 logger = logging.getLogger(__name__)
 
 
@@ -21,19 +25,24 @@ def handle_cv_uploaded(
 ) -> None:
     """Handle a cv.uploaded event.
 
-    Permanent content failures (bad payload, corrupt PDF) return without raising
-    so the consumer can mark_processed and avoid infinite retries.
-    Infra failures raise CvUploadHandlerError for redelivery.
+    - Missing fields → ``PermanentMessageError`` (dead-lettered).
+    - Permanent content failures (corrupt PDF, no extractable text) return
+      without raising so the consumer marks the event processed.
+    - Infra failures (MinIO unreachable, DB, publish) raise
+      ``CvUploadHandlerError`` for retry; a failed ``cv.processed`` publish is
+      retried without re-running extraction/OCR.
     """
     user_id = payload.get("userId")
     file_id = payload.get("fileId")
     minio_path = payload.get("minioPath")
 
     if not all([user_id, file_id, minio_path]):
-        logger.error(
+        raise PermanentMessageError(
             f"cv.uploaded event missing required fields: "
-            f"userId={user_id}, fileId={file_id}, minioPath={minio_path}"
+            f"userId={bool(user_id)}, fileId={bool(file_id)}, minioPath={bool(minio_path)}"
         )
+
+    if PENDING_OUTCOMES.resume(event_id):
         return
 
     logger.info(
@@ -46,7 +55,9 @@ def handle_cv_uploaded(
     try:
         result = cv_extractor_service.extract(user_id, file_id, minio_path)
     except Exception as e:
-        # Content/extraction failures are treated as permanent (corrupt PDF, etc.)
+        if isinstance(e, CVSourceUnavailableError) or is_transient_error(e):
+            raise CvUploadHandlerError(f"CV source unavailable for fileId={file_id}: {e}") from e
+        # Content/extraction failures are permanent (corrupt PDF, etc.).
         logger.error(f"CV extraction failed for fileId={file_id}: {e}")
         return
 
@@ -63,13 +74,16 @@ def handle_cv_uploaded(
         "structuredData": result.structured_data,
     }
 
-    try:
-        kafka_producer.publish(
-            topic="cv.processed",
-            payload=cv_processed_payload,
-            key=user_id,
-        )
-    except Exception as e:
-        raise CvUploadHandlerError(f"Failed to publish cv.processed: {e}") from e
+    def publish_processed() -> None:
+        try:
+            kafka_producer.publish(
+                topic="cv.processed",
+                payload=cv_processed_payload,
+                key=user_id,
+            )
+        except Exception as e:
+            raise CvUploadHandlerError(f"Failed to publish cv.processed: {e}") from e
+
+    PENDING_OUTCOMES.complete(event_id, publish_processed)
 
     logger.info(f"Published cv.processed for fileId={file_id}")

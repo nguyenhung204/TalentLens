@@ -18,6 +18,9 @@ from messaging.serialization import JsonValueSerializer, Utf8KeySerializer
 
 logger = logging.getLogger(__name__)
 
+# Broker acknowledgement wait for one publish (acks=all).
+PUBLISH_TIMEOUT_SECONDS = 10
+
 
 class AIKafkaProducer:
     """Kafka producer for publishing AI Service output events.
@@ -98,11 +101,32 @@ class AIKafkaProducer:
                 headers=headers,
             )
             # Wait for the send to complete (with timeout)
-            future.get(timeout=10)
+            future.get(timeout=PUBLISH_TIMEOUT_SECONDS)
             logger.info(f"Published event to {topic}: event_id={event_id}")
         except KafkaError as e:
             logger.error(f"Failed to publish event to {topic}: {e}")
             raise
+
+    def publish_raw(
+        self,
+        topic: str,
+        value: bytes | None,
+        key: bytes | None = None,
+        headers: list[tuple[str, bytes]] | None = None,
+    ) -> None:
+        """Republish bytes unchanged (dead-letter path; no metadata added).
+
+        Raises on failure so the caller can keep the source offset uncommitted.
+        """
+        if self._producer is None:
+            raise RuntimeError("Kafka producer not started. Call start() first.")
+        future = self._producer.send(
+            topic=topic,
+            value=value,
+            key=key,
+            headers=list(headers or []),
+        )
+        future.get(timeout=PUBLISH_TIMEOUT_SECONDS)
 
     def flush(self) -> None:
         """Flush any buffered messages."""

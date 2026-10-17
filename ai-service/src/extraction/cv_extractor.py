@@ -16,6 +16,7 @@ import time
 from dataclasses import dataclass, field
 
 from minio import Minio
+from minio.error import S3Error
 
 from extraction.cv_structure import extract_structured_data
 from extraction.pdf_text import extract_text_from_pdf
@@ -25,8 +26,14 @@ logger = logging.getLogger(__name__)
 # Maximum file size: 10 MB
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
 
-# Processing timeout: 30 seconds
+# Processing timeout: 30 seconds (download + text extraction + bounded OCR)
 PROCESSING_TIMEOUT_SECONDS = 30
+
+# S3 error codes meaning "this object will never be readable" (content-level,
+# do not retry). Every other storage failure is treated as transient.
+PERMANENT_S3_ERROR_CODES = frozenset(
+    {"NoSuchKey", "NoSuchBucket", "NoSuchObject", "InvalidObjectName", "InvalidBucketName"}
+)
 
 
 @dataclass
@@ -59,6 +66,10 @@ class CVExtractionError(Exception):
     """Raised when CV extraction fails due to corrupted or unreadable PDF."""
 
     pass
+
+
+class CVSourceUnavailableError(Exception):
+    """Transient storage failure (MinIO unreachable / 5xx): retry, don't fail the CV."""
 
 
 class CVExtractorService:
@@ -103,8 +114,9 @@ class CVExtractorService:
             # Download PDF from MinIO
             pdf_bytes = self._download_from_minio(minio_path)
 
-            # Extract text from PDF
-            extracted_text = self._extract_text_from_pdf(pdf_bytes)
+            # Extract text from PDF within what is left of the processing budget
+            remaining = PROCESSING_TIMEOUT_SECONDS - (time.monotonic() - start_time)
+            extracted_text = self._extract_text_from_pdf(pdf_bytes, timeout_seconds=remaining)
 
             if not extracted_text.strip():
                 # PDF is readable but contains no extractable text
@@ -149,6 +161,10 @@ class CVExtractorService:
                 error=str(e),
             )
 
+        except CVSourceUnavailableError:
+            # Infrastructure, not content: the caller retries the event.
+            raise
+
         except Exception as e:
             processing_time_ms = self._elapsed_ms(start_time)
             logger.error(
@@ -175,7 +191,8 @@ class CVExtractorService:
             The raw bytes of the file.
 
         Raises:
-            CVExtractionError: If the file cannot be downloaded or exceeds size limit.
+            CVExtractionError: Object missing or exceeds the size limit (permanent).
+            CVSourceUnavailableError: Storage unreachable / server error (transient).
         """
         # Strip any leading 's3://bucket/' prefix to get the object key
         object_key = minio_path
@@ -211,12 +228,19 @@ class CVExtractorService:
 
         except CVExtractionError:
             raise
+        except S3Error as e:
+            if e.code in PERMANENT_S3_ERROR_CODES:
+                raise CVExtractionError(f"Failed to download file from MinIO: {e.code}") from e
+            raise CVSourceUnavailableError(f"MinIO error {e.code}: {e}") from e
         except Exception as e:
-            raise CVExtractionError(f"Failed to download file from MinIO: {e}") from e
+            # Network resets, DNS, timeouts, 5xx (ServerError), bad gateways.
+            raise CVSourceUnavailableError(f"Failed to download file from MinIO: {e}") from e
 
-    def _extract_text_from_pdf(self, pdf_bytes: bytes) -> str:
+    def _extract_text_from_pdf(
+        self, pdf_bytes: bytes, timeout_seconds: float | None = None
+    ) -> str:
         """Extract text content from PDF bytes (delegates to pdf_text module)."""
-        return extract_text_from_pdf(pdf_bytes)
+        return extract_text_from_pdf(pdf_bytes, timeout_seconds=timeout_seconds)
 
     def _extract_structured_data(self, text: str) -> dict[str, list[str]]:
         """Extract structured sections from CV text (delegates to cv_structure)."""

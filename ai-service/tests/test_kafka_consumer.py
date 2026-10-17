@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "generate
 from infrastructure.idempotent_store import IdempotentStore
 from messaging.consumer import AIKafkaConsumer
 from messaging.producer import AIKafkaProducer
+from messaging.delivery import RetryPolicy
 
 
 # ============================================================
@@ -929,7 +930,16 @@ class TestAIKafkaConsumerCVAnalysis:
             headers=[("event_id", b"evt-cv-analysis-fail-002")],
         )
 
-        consumer._process_message(message)
+        # A timeout is transient: first delivery is retried, not failed.
+        consumer._consumer = MagicMock()
+        assert consumer._process_message(message) is False
+        mock_producer.publish.assert_not_called()
+
+        # Once retries are exhausted the record is dead-lettered AND the
+        # product still gets its final cv.analysis.failed event.
+        consumer._settler.policy = RetryPolicy(1, 0.0, 0.0)
+        assert consumer._process_message(message) is True
+        mock_producer.publish_raw.assert_called_once()
 
         call_kwargs = mock_producer.publish.call_args.kwargs
         assert call_kwargs["topic"] == "cv.analysis.failed"

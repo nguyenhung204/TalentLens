@@ -2,8 +2,30 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
+
+DEFAULT_MINIO_ENDPOINT = "minio:9000"
+
+
+def _required_env(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise RuntimeError(f"{name} is required (no default for storage credentials)")
+    return value
+
+
+def minio_client_from_env() -> Any:
+    """MinIO client for the workers; credentials have no in-code fallback."""
+    from minio import Minio
+
+    return Minio(
+        os.environ.get("MINIO_ENDPOINT", DEFAULT_MINIO_ENDPOINT),
+        access_key=_required_env("MINIO_ACCESS_KEY"),
+        secret_key=_required_env("MINIO_SECRET_KEY"),
+        secure=os.environ.get("MINIO_SECURE", "false").lower() == "true",
+    )
 
 
 def download_minio_object(
@@ -29,4 +51,4 @@ def parse_s3_path(minio_path: str, default_bucket: str) -> tuple[str, str]:
     return default_bucket, raw.lstrip("/")
 
 
-__all__ = ["download_minio_object", "parse_s3_path"]
+__all__ = ["download_minio_object", "minio_client_from_env", "parse_s3_path"]

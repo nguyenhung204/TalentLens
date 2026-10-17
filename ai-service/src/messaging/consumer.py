@@ -12,18 +12,20 @@ Event flow:
     - cv.processed → validate payload → trigger CV analysis → publish cv.analysis.completed
     - cv.jd_match.requested → match CV to JD → publish cv.jd_match.completed
 
-Delivery guarantees:
+Delivery guarantees (settlement lives in :mod:`messaging.delivery`):
     - max_poll_records=1 and an explicit per-message offset commit, so a commit
       after one success can never also commit later (unprocessed) records.
-    - A handler failure seeks the partition back to the failed offset and
-      retries with exponential backoff; after KAFKA_MAX_HANDLER_ATTEMPTS the
-      record goes to ``<topic>.dlq`` (or is logged in full if that publish
-      fails) and only then is its offset committed.
+    - Undecodable JSON, a missing event_id header or a handler
+      ``PermanentMessageError`` → ``<topic>.dlq`` immediately, then commit.
+    - Any other handler failure seeks the partition back to the failed offset
+      and retries with exponential backoff; after KAFKA_MAX_HANDLER_ATTEMPTS
+      the record goes to ``<topic>.dlq`` and only then is its offset committed.
+    - An event is claimed atomically in the idempotent store before its
+      handler runs; the claim is released on a retryable failure.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import threading
@@ -32,14 +34,24 @@ from typing import Any, Optional
 
 from kafka import KafkaConsumer as KafkaConsumerClient
 from kafka.errors import KafkaError
-from kafka.structs import OffsetAndMetadata, TopicPartition
 
-from infrastructure.idempotent_store import IdempotentStore
+from infrastructure.idempotent_store import ClaimResult, IdempotentStore
+from messaging.errors import PermanentMessageError
+from messaging.delivery import (
+    DLQ_SUFFIX,  # noqa: F401 - re-exported for callers/tests
+    RecordSettler,
+    RetryPolicy,
+    describe_error,
+    extract_event_id,
+    retry_policy_from_env,
+    undecodable_reason,
+)
 from messaging.handlers import (
     handle_cv_processed_for_analysis,
     handle_cv_uploaded,
     handle_jd_match_requested,
     handle_job_description_created,
+    publish_retries_exhausted,
 )
 from infrastructure.observability import extract_context_from_kafka_headers, start_span
 from messaging.serialization import JsonValueDeserializer
@@ -52,22 +64,19 @@ TOPICS = ["cv.uploaded", "job_description.created", "job_description.updated", "
 # Consumer group ID
 CONSUMER_GROUP_ID = "ai-service-consumer"
 
-DLQ_SUFFIX = ".dlq"
-MAX_HANDLER_ATTEMPTS = max(1, int(os.environ.get("KAFKA_MAX_HANDLER_ATTEMPTS", "5")))
-RETRY_BACKOFF_BASE_SECONDS = float(os.environ.get("KAFKA_RETRY_BACKOFF_SECONDS", "2"))
-RETRY_BACKOFF_MAX_SECONDS = float(os.environ.get("KAFKA_RETRY_BACKOFF_MAX_SECONDS", "60"))
+_ENV_RETRY_POLICY = retry_policy_from_env()
+MAX_HANDLER_ATTEMPTS = _ENV_RETRY_POLICY.max_attempts
+RETRY_BACKOFF_BASE_SECONDS = _ENV_RETRY_POLICY.backoff_base_seconds
+RETRY_BACKOFF_MAX_SECONDS = _ENV_RETRY_POLICY.backoff_max_seconds
 # CV analysis / JD match handlers make several LLM calls (minutes under Groq
 # rate limits). Must exceed worst-case handler time + retry backoff or the
 # broker evicts the consumer mid-job and the record is redelivered elsewhere.
 MAX_POLL_INTERVAL_MS = int(os.environ.get("KAFKA_MAX_POLL_INTERVAL_MS", str(15 * 60 * 1000)))
 MAX_POLL_RECORDS = max(1, int(os.environ.get("KAFKA_MAX_POLL_RECORDS", "1")))
-
-
-def _offset_and_metadata(offset: int) -> OffsetAndMetadata:
-    # kafka-python >= 2.1 added leader_epoch; 2.0.x takes (offset, metadata).
-    if len(getattr(OffsetAndMetadata, "_fields", ())) >= 3:
-        return OffsetAndMetadata(offset, None, -1)
-    return OffsetAndMetadata(offset, None)  # type: ignore[call-arg]
+# Another consumer holds a live claim on the event (rebalance overlap or a
+# crashed worker whose lease has not expired): re-check after this delay.
+CLAIM_BUSY_RETRY_SECONDS = 30.0
+MISSING_EVENT_ID_REASON = "missing event_id header"
 
 
 class AIKafkaConsumer:
@@ -100,7 +109,7 @@ class AIKafkaConsumer:
             idempotent_store: Store for tracking processed event IDs.
             cv_extractor_service: Service for extracting text from CVs.
             jd_analyzer_service: Service for analyzing job descriptions.
-            kafka_producer: Producer for publishing result events.
+            kafka_producer: Producer for publishing result events (and DLQ).
             cv_analysis_service: Service for CV analysis orchestration.
         """
         self._brokers = brokers
@@ -115,10 +124,24 @@ class AIKafkaConsumer:
         self._thread: Optional[threading.Thread] = None
         self._running = False
         self._stop_event = threading.Event()
-        # (topic, partition, offset) -> failed attempts; only the record at the
-        # head of a rewound partition can be here, so this stays tiny.
-        self._attempts: dict[tuple[str, int, int], int] = {}
-        self._retry_backoff = 0.0
+        self._settler = RecordSettler(
+            consumer_getter=lambda: self._consumer,
+            dead_letter_producer_getter=lambda: self._kafka_producer,
+            # Read at construction so tests (and env overrides) can tune it.
+            policy=RetryPolicy(
+                max_attempts=MAX_HANDLER_ATTEMPTS,
+                backoff_base_seconds=RETRY_BACKOFF_BASE_SECONDS,
+                backoff_max_seconds=RETRY_BACKOFF_MAX_SECONDS,
+            ),
+        )
+
+    @property
+    def _retry_backoff(self) -> float:
+        return self._settler.retry_backoff
+
+    @_retry_backoff.setter
+    def _retry_backoff(self, value: float) -> None:
+        self._settler.retry_backoff = value
 
     def start(self) -> None:
         """Start the Kafka consumer in a background thread."""
@@ -209,187 +232,96 @@ class AIKafkaConsumer:
                         pass
                     self._consumer = None
 
-    @staticmethod
-    def _record_position(message: Any) -> tuple[str, int, int] | None:
-        topic = getattr(message, "topic", None)
-        partition = getattr(message, "partition", None)
-        offset = getattr(message, "offset", None)
-        if not isinstance(topic, str) or not isinstance(partition, int) or not isinstance(offset, int):
-            return None
-        return topic, partition, offset
-
-    def _commit_offset(self, reason: str, message: Any = None) -> None:
-        """Commit exactly past ``message`` (never the whole polled batch).
-
-        Skip paths (missing event_id / already-processed) must still commit,
-        otherwise a mark_processed-without-commit race leaves the partition
-        stuck redelivering the same record forever.
-        """
-        if self._consumer is None:
-            return
-        position = self._record_position(message) if message is not None else None
-        try:
-            if position is None:
-                self._consumer.commit()
-            else:
-                topic, partition, offset = position
-                self._consumer.commit(
-                    {TopicPartition(topic, partition): _offset_and_metadata(offset + 1)}
-                )
-        except Exception as commit_err:
-            logger.warning("Kafka commit failed (%s): %s", reason, commit_err)
-
-    def _retry_backoff_seconds(self, attempt: int) -> float:
-        return min(
-            RETRY_BACKOFF_MAX_SECONDS,
-            RETRY_BACKOFF_BASE_SECONDS * (2 ** max(0, attempt - 1)),
-        )
-
-    def _handle_failure(self, message: Any, event_id: str, error: Exception) -> bool:
-        """Rewind for retry, or dead-letter after MAX_HANDLER_ATTEMPTS.
-
-        Returns True when the record is settled (dead-lettered + committed),
-        False when the partition was rewound for another attempt.
-        """
-        position = self._record_position(message)
-        key = position or (str(getattr(message, "topic", "")), -1, -1)
-        attempt = self._attempts.get(key, 0) + 1
-        self._attempts[key] = attempt
-
-        if attempt >= MAX_HANDLER_ATTEMPTS:
-            self._attempts.pop(key, None)
-            self._dead_letter(message, event_id, error, attempt)
-            self._commit_offset(f"dead-lettered:{event_id}", message)
-            return True
-
-        delay = self._retry_backoff_seconds(attempt)
-        logger.warning(
-            "Retrying event %s from %s in %.1fs (attempt %d/%d)",
-            event_id,
-            getattr(message, "topic", "?"),
-            delay,
-            attempt,
-            MAX_HANDLER_ATTEMPTS,
-        )
-        if self._consumer is not None and position is not None:
-            topic, partition, offset = position
-            try:
-                self._consumer.seek(TopicPartition(topic, partition), offset)
-            except Exception as seek_err:  # noqa: BLE001
-                logger.warning("Kafka seek failed for %s: %s", event_id, seek_err)
-        # The poll loop waits this out (interruptibly) before polling again.
-        self._retry_backoff = delay
-        return False
-
-    def _dead_letter(
-        self, message: Any, event_id: str, error: Exception, attempts: int
-    ) -> None:
-        topic = str(getattr(message, "topic", "") or "unknown")
-        dlq_topic = f"{topic}{DLQ_SUFFIX}"
-        position = self._record_position(message)
-        dlq_payload = {
-            "original_topic": topic,
-            "original_partition": position[1] if position else None,
-            "original_offset": position[2] if position else None,
-            "original_event_id": event_id,
-            "attempts": attempts,
-            "error": f"{type(error).__name__}: {error}",
-            "payload": getattr(message, "value", None),
-        }
-        if self._kafka_producer is not None:
-            try:
-                self._kafka_producer.publish(
-                    topic=dlq_topic,
-                    payload=dlq_payload,
-                    key=event_id,
-                )
-                logger.error(
-                    "Event %s from %s dead-lettered to %s after %d attempts: %s",
-                    event_id,
-                    topic,
-                    dlq_topic,
-                    attempts,
-                    error,
-                )
-                return
-            except Exception as publish_err:  # noqa: BLE001
-                logger.error("DLQ publish to %s failed: %s", dlq_topic, publish_err)
-        # Last resort: the full record in the log so it can be replayed by hand.
-        logger.error(
-            "DEAD-LETTER (not published) event %s: %s",
-            event_id,
-            json.dumps(dlq_payload, default=str, ensure_ascii=False),
-        )
-
     def _process_message(self, message: Any) -> bool:
         """Process a single Kafka message with idempotent handling.
-
-        Extracts the event_id from message headers, checks the idempotent store,
-        and delegates to the appropriate handler if not already processed.
-
-        Args:
-            message: The Kafka consumer record.
 
         Returns:
             True when the record is settled (handled, skipped or dead-lettered
             and committed); False when the partition was rewound for a retry.
         """
-        # Extract event_id from headers
         event_id = self._extract_event_id(message)
-        if event_id is None:
-            logger.warning(f"Message on {message.topic} missing event_id header, skipping")
-            # Poison / malformed — advance past it so the partition does not stall.
-            self._commit_offset("missing-event-id", message)
-            return True
-
-        # Idempotent check: skip if already processed
-        if self._idempotent_store.contains(event_id):
-            logger.debug(f"Skipping duplicate event: {event_id}")
-            self._commit_offset(f"duplicate:{event_id}", message)
-            return True
-
-        # Extract trace context from Kafka headers for distributed tracing
-        headers = message.headers or []
-        parent_context = extract_context_from_kafka_headers(headers)
-
         topic = message.topic
-        payload = message.value
+
+        pending = self._settler.retry_pending_dead_letter(message, event_id)
+        if pending is not None:
+            if pending and event_id is not None:
+                self._idempotent_store.mark_processed(event_id, topic)
+            return pending
+
+        decode_failure = undecodable_reason(message)
+        if decode_failure is not None:
+            return self._settler.dead_letter(message, decode_failure, 1, event_id)
+        if event_id is None:
+            logger.warning("Message on %s missing event_id header; dead-lettering", topic)
+            return self._settler.dead_letter(message, MISSING_EVENT_ID_REASON, 1, None)
+
+        claim = self._idempotent_store.claim(event_id, topic)
+        if claim is ClaimResult.ALREADY_PROCESSED:
+            logger.debug(f"Skipping duplicate event: {event_id}")
+            # Commit even here so a prior commit failure cannot stall the partition.
+            self._settler.commit(message, f"duplicate:{event_id}")
+            return True
+        if claim is ClaimResult.IN_FLIGHT:
+            logger.info("Event %s is claimed by another consumer; re-checking later", event_id)
+            return self._settler.defer(message, CLAIM_BUSY_RETRY_SECONDS, event_id)
 
         try:
-            # Create tracing span if tracing is initialized
-            span = None
-            try:
-                span = start_span(
-                    name=f"kafka.consume.{topic}",
-                    parent_context=parent_context,
-                    attributes={"messaging.topic": topic, "messaging.event_id": event_id},
-                )
-            except RuntimeError:
-                # Tracing not initialized, continue without span
-                pass
-
-            if span is not None:
-                with span:
-                    self._route_message(topic, payload, event_id)
-            else:
-                self._route_message(topic, payload, event_id)
-
-            # Mark as processed after successful handling
-            self._idempotent_store.mark_processed(event_id, topic)
-            position = self._record_position(message)
-            if position is not None:
-                self._attempts.pop(position, None)
-            # Commit offset only after success so infra failures can redeliver.
-            self._commit_offset(f"processed:{event_id}", message)
-            return True
-
+            self._dispatch_with_trace(message, event_id)
         except Exception as e:
+            # Reference fields only — the payload (CV data) never goes to logs.
             logger.error(
-                f"Error processing event {event_id} from {topic}: {e}",
+                "Error processing event %s from %s[%s]@%s: %s",
+                event_id,
+                topic,
+                getattr(message, "partition", "?"),
+                getattr(message, "offset", "?"),
+                describe_error(e),
                 exc_info=True,
             )
-            # Don't mark as processed; rewind and retry (DLQ after N attempts).
-            return self._handle_failure(message, event_id, e)
+            settled = self._settler.failed(message, e, event_id)
+            if settled:
+                # Dead-lettered: a redelivery must not run the handler again.
+                self._idempotent_store.mark_processed(event_id, topic)
+                if not isinstance(e, PermanentMessageError):
+                    self._notify_retries_exhausted(topic, message.value, e)
+            else:
+                self._idempotent_store.release(event_id)
+            return settled
+
+        self._idempotent_store.mark_processed(event_id, topic)
+        return self._settler.succeeded(message, event_id)
+
+    def _notify_retries_exhausted(self, topic: str, payload: Any, error: Exception) -> None:
+        try:
+            publish_retries_exhausted(
+                topic,
+                payload,
+                error,
+                cv_analysis_service=self._cv_analysis_service,
+                kafka_producer=self._kafka_producer,
+            )
+        except Exception as notify_err:  # noqa: BLE001
+            logger.error("Publishing final failure event for %s failed: %s", topic, notify_err)
+
+    def _dispatch_with_trace(self, message: Any, event_id: str) -> None:
+        topic = message.topic
+        parent_context = extract_context_from_kafka_headers(message.headers or [])
+        span = None
+        try:
+            span = start_span(
+                name=f"kafka.consume.{topic}",
+                parent_context=parent_context,
+                attributes={"messaging.topic": topic, "messaging.event_id": event_id},
+            )
+        except RuntimeError:
+            # Tracing not initialized, continue without span
+            pass
+
+        if span is not None:
+            with span:
+                self._route_message(topic, message.value, event_id)
+        else:
+            self._route_message(topic, message.value, event_id)
 
     def _route_message(self, topic: str, payload: dict[str, Any], event_id: str) -> None:
         """Dispatch a validated message to the topic handler."""
@@ -407,23 +339,8 @@ class AIKafkaConsumer:
             logger.warning(f"Unknown topic: {topic}")
 
     def _extract_event_id(self, message: Any) -> Optional[str]:
-        """Extract event_id from Kafka message headers.
-
-        The event_id is set by the Outbox Relay Worker as a message header.
-
-        Args:
-            message: The Kafka consumer record.
-
-        Returns:
-            The event_id string, or None if not found.
-        """
-        headers = message.headers or []
-        for key, value in headers:
-            if key == "event_id":
-                if isinstance(value, bytes):
-                    return value.decode("utf-8")
-                return str(value)
-        return None
+        """Extract the event_id header set by the Outbox Relay Worker."""
+        return extract_event_id(message)
 
     def _handle_cv_uploaded(self, payload: dict[str, Any], event_id: str) -> None:
         handle_cv_uploaded(

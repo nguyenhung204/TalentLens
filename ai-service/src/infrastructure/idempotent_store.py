@@ -1,15 +1,19 @@
-"""Idempotent event processing store with TTL-based cleanup.
+"""Idempotent event processing store: atomic claims + TTL-based cleanup.
 
-Provides an in-memory store that tracks processed event IDs to prevent
-duplicate processing from Kafka's at-least-once delivery guarantee.
-Event IDs are stored with timestamps and cleaned up periodically
-to prevent unbounded memory growth.
+Prevents duplicate processing under Kafka's at-least-once delivery.
 
-``create_idempotent_store()`` adds a durable PostgreSQL layer (the shared
-``processed_events`` table the API Gateway already uses, keys namespaced with
-``ai-service:``) so a restart does not forget which events were handled. The
-in-memory map stays as the fast path and as the fallback when PostgreSQL is
-unavailable.
+``claim()`` → process → ``mark_processed()`` (or ``release()`` on a retryable
+failure) is the consumer protocol. With the durable PostgreSQL layer (the
+shared ``processed_events`` table the API Gateway already uses, keys
+namespaced with ``ai-service:``) a claim is a single atomic
+``INSERT … ON CONFLICT … RETURNING``: two consumers that receive the same event
+never both run it, and a restart does not forget which events were handled.
+
+Two TTLs on purpose: the in-memory map is only a hot cache (short TTL, bounded
+memory); the durable marks must outlive Kafka redelivery windows, so they use
+a much longer TTL. A claim also carries a lease so a crashed worker's claim
+expires and the event can be taken over. If PostgreSQL is unavailable the
+store degrades to memory-only (logged) rather than halting consumption.
 """
 
 from __future__ import annotations
@@ -18,12 +22,22 @@ import logging
 import os
 import threading
 import time
+from enum import Enum
 from typing import Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
-# Default TTL: 1 hour (in seconds)
+# In-memory hot cache TTL: 1 hour (seconds).
 DEFAULT_TTL_SECONDS = 3600
+
+# Durable processed marks: 7 days — Kafka's default log retention — so any
+# redelivered or replayed event is still recognised.
+DEFAULT_DURABLE_TTL_SECONDS = 7 * 24 * 3600
+
+# Claim lease: must exceed the slowest handler (CV analysis under Groq rate
+# limits, bounded by the consumer's 15-minute max poll interval) so a live
+# claim is never taken over mid-run; a crashed worker's claim frees after it.
+DEFAULT_CLAIM_LEASE_SECONDS = 20 * 60
 
 # Default cleanup interval: 5 minutes (in seconds)
 DEFAULT_CLEANUP_INTERVAL_SECONDS = 300
@@ -34,8 +48,22 @@ DEFAULT_CLEANUP_INTERVAL_SECONDS = 300
 DURABLE_KEY_PREFIX = "ai-service:"
 
 
+class ClaimResult(str, Enum):
+    """Outcome of :meth:`IdempotentStore.claim`."""
+
+    CLAIMED = "claimed"  # this consumer owns the event; process it
+    ALREADY_PROCESSED = "already_processed"  # done before; skip + commit
+    IN_FLIGHT = "in_flight"  # another worker holds a live claim; retry later
+
+
 class PostgresProcessedEvents:
-    """Durable processed-event marks in the shared ``processed_events`` table."""
+    """Durable processed-event marks in the shared ``processed_events`` table.
+
+    A row with ``claim_expires_at IS NULL`` is a completed mark (the API
+    Gateway's rows always look like that); a non-null value is a live claim
+    lease (migration 36). Claiming is one atomic statement, so two consumers
+    that receive the same event (rebalance, replica overlap) never both run it.
+    """
 
     def __init__(
         self,
@@ -57,33 +85,78 @@ class PostgresProcessedEvents:
             with conn.cursor() as cur:
                 cur.execute(
                     "SELECT 1 FROM processed_events WHERE event_id = %s "
+                    "AND claim_expires_at IS NULL "
                     "AND processed_at > NOW() - (%s * INTERVAL '1 second')",
                     (self._key(event_id), float(ttl_seconds)),
                 )
                 return cur.fetchone() is not None
 
+    def claim(
+        self, event_id: str, topic: str, ttl_seconds: float, lease_seconds: float
+    ) -> ClaimResult:
+        """Insert a claim, or take over an expired claim / expired mark."""
+        key = self._key(event_id)
+        with self._connection_factory() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO processed_events (event_id, topic, processed_at, claim_expires_at) "
+                    "VALUES (%s, %s, NOW(), NOW() + (%s * INTERVAL '1 second')) "
+                    "ON CONFLICT (event_id) DO UPDATE SET "
+                    "topic = EXCLUDED.topic, processed_at = EXCLUDED.processed_at, "
+                    "claim_expires_at = EXCLUDED.claim_expires_at "
+                    "WHERE (processed_events.claim_expires_at IS NOT NULL "
+                    "       AND processed_events.claim_expires_at < NOW()) "
+                    "   OR (processed_events.claim_expires_at IS NULL "
+                    "       AND processed_events.processed_at < NOW() - (%s * INTERVAL '1 second')) "
+                    "RETURNING event_id",
+                    (key, topic or "ai-service", float(lease_seconds), float(ttl_seconds)),
+                )
+                claimed = cur.fetchone() is not None
+                state = None
+                if not claimed:
+                    cur.execute(
+                        "SELECT claim_expires_at FROM processed_events WHERE event_id = %s",
+                        (key,),
+                    )
+                    state = cur.fetchone()
+            conn.commit()
+        if claimed:
+            return ClaimResult.CLAIMED
+        if state is not None and state[0] is None:
+            return ClaimResult.ALREADY_PROCESSED
+        # Live claim elsewhere (or the row vanished between the two reads).
+        return ClaimResult.IN_FLIGHT
+
     def mark_processed(self, event_id: str, topic: str = "") -> None:
         with self._connection_factory() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "INSERT INTO processed_events (event_id, topic, processed_at) "
-                    "VALUES (%s, %s, NOW()) "
-                    "ON CONFLICT (event_id) DO UPDATE SET processed_at = NOW()",
+                    "INSERT INTO processed_events (event_id, topic, processed_at, claim_expires_at) "
+                    "VALUES (%s, %s, NOW(), NULL) "
+                    "ON CONFLICT (event_id) DO UPDATE SET processed_at = NOW(), "
+                    "claim_expires_at = NULL",
                     (self._key(event_id), topic or "ai-service"),
+                )
+            conn.commit()
+
+    def release(self, event_id: str) -> None:
+        """Drop an unfinished claim so the retry can claim again."""
+        with self._connection_factory() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM processed_events WHERE event_id = %s "
+                    "AND claim_expires_at IS NOT NULL",
+                    (self._key(event_id),),
                 )
             conn.commit()
 
 
 class IdempotentStore:
-    """Thread-safe in-memory store for tracking processed event IDs.
+    """Thread-safe store of processed / in-flight event IDs.
 
-    Uses a dictionary mapping event_id -> timestamp to track which events
-    have already been processed. Entries older than the configured TTL
-    are periodically cleaned up by a background thread.
-
-    This handles duplicate events from Kafka's at-least-once delivery guarantee:
-    before executing business logic, check the event_id against this store.
-    If already present, skip processing.
+    The memory map ``event_id -> timestamp`` is the fast path for processed
+    events; ``_in_flight`` holds this process's live claims. Expired entries
+    are removed periodically by a background thread.
     """
 
     def __init__(
@@ -91,18 +164,25 @@ class IdempotentStore:
         ttl_seconds: float = DEFAULT_TTL_SECONDS,
         cleanup_interval_seconds: float = DEFAULT_CLEANUP_INTERVAL_SECONDS,
         durable: PostgresProcessedEvents | None = None,
+        durable_ttl_seconds: float = DEFAULT_DURABLE_TTL_SECONDS,
+        claim_lease_seconds: float = DEFAULT_CLAIM_LEASE_SECONDS,
     ) -> None:
         """Initialize the idempotent store.
 
         Args:
-            ttl_seconds: How long to keep event IDs before they expire.
+            ttl_seconds: How long the in-memory cache keeps event IDs.
             cleanup_interval_seconds: How often to run cleanup of expired entries.
-            durable: Optional PostgreSQL layer consulted on memory misses and
-                written on every mark; failures degrade to memory-only.
+            durable: Optional PostgreSQL layer (authoritative claims/marks);
+                failures degrade to memory-only.
+            durable_ttl_seconds: How long durable processed marks count.
+            claim_lease_seconds: How long a claim blocks other consumers.
         """
         self._ttl_seconds = ttl_seconds
+        self._durable_ttl_seconds = durable_ttl_seconds
+        self._claim_lease_seconds = claim_lease_seconds
         self._cleanup_interval_seconds = cleanup_interval_seconds
         self._store: dict[str, float] = {}
+        self._in_flight: dict[str, float] = {}  # event_id -> lease expiry (monotonic)
         self._lock = threading.Lock()
         self._cleanup_thread: Optional[threading.Thread] = None
         self._running = False
@@ -123,6 +203,7 @@ class IdempotentStore:
         self._cleanup_thread.start()
         logger.info(
             f"IdempotentStore started (ttl={self._ttl_seconds}s, "
+            f"durable_ttl={self._durable_ttl_seconds}s, "
             f"cleanup_interval={self._cleanup_interval_seconds}s)"
         )
 
@@ -135,6 +216,16 @@ class IdempotentStore:
             self._cleanup_thread = None
         logger.info("IdempotentStore stopped")
 
+    def _memory_contains(self, event_id: str) -> bool:
+        with self._lock:
+            stored_at = self._store.get(event_id)
+            if stored_at is None:
+                return False
+            if time.time() - stored_at <= self._ttl_seconds:
+                return True
+            del self._store[event_id]
+            return False
+
     def contains(self, event_id: str) -> bool:
         """Check if an event_id has already been processed.
 
@@ -144,17 +235,12 @@ class IdempotentStore:
         Returns:
             True if the event was already processed and hasn't expired.
         """
-        with self._lock:
-            stored_at = self._store.get(event_id)
-            if stored_at is not None:
-                if time.time() - stored_at <= self._ttl_seconds:
-                    return True
-                # Expired, remove it
-                del self._store[event_id]
+        if self._memory_contains(event_id):
+            return True
         if self._durable is None:
             return False
         try:
-            found = self._durable.contains(event_id, self._ttl_seconds)
+            found = self._durable.contains(event_id, self._durable_ttl_seconds)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Durable idempotency lookup failed (memory only): %s", exc)
             return False
@@ -163,14 +249,59 @@ class IdempotentStore:
                 self._store[event_id] = time.time()
         return found
 
+    def _memory_claim(self, event_id: str) -> ClaimResult:
+        now = time.monotonic()
+        with self._lock:
+            expires_at = self._in_flight.get(event_id)
+            if expires_at is not None and expires_at > now:
+                return ClaimResult.IN_FLIGHT
+            self._in_flight[event_id] = now + self._claim_lease_seconds
+            return ClaimResult.CLAIMED
+
+    def claim(self, event_id: str, topic: str = "") -> ClaimResult:
+        """Atomically take ownership of ``event_id`` before processing it."""
+        if self._memory_contains(event_id):
+            return ClaimResult.ALREADY_PROCESSED
+        if self._durable is None:
+            return self._memory_claim(event_id)
+        try:
+            result = self._durable.claim(
+                event_id, topic, self._durable_ttl_seconds, self._claim_lease_seconds
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Durable idempotency claim failed for %s (memory only): %s", event_id, exc
+            )
+            return self._memory_claim(event_id)
+        with self._lock:
+            if result is ClaimResult.ALREADY_PROCESSED:
+                self._store[event_id] = time.time()
+            elif result is ClaimResult.CLAIMED:
+                # Mirror the durable claim so a memory-only fallback agrees.
+                self._in_flight[event_id] = time.monotonic() + self._claim_lease_seconds
+        return result
+
+    def release(self, event_id: str) -> None:
+        """Give up a claim after a retryable failure so the retry can claim it."""
+        with self._lock:
+            self._in_flight.pop(event_id, None)
+        if self._durable is None:
+            return
+        try:
+            self._durable.release(event_id)
+        except Exception as exc:  # noqa: BLE001
+            # The lease still expires on its own; the retry is only delayed.
+            logger.warning("Durable claim release failed for %s: %s", event_id, exc)
+
     def mark_processed(self, event_id: str, topic: str = "") -> None:
-        """Mark an event_id as processed.
+        """Mark an event_id as processed (completes a claim).
 
         Args:
             event_id: The unique event identifier to mark as processed.
             topic: Source topic (recorded in the durable layer).
         """
         with self._lock:
+            self._in_flight.pop(event_id, None)
             self._store[event_id] = time.time()
         if self._durable is not None:
             try:
@@ -198,6 +329,7 @@ class IdempotentStore:
     def _cleanup_expired(self) -> None:
         """Remove all entries older than the TTL."""
         now = time.time()
+        now_monotonic = time.monotonic()
         expired_keys: list[str] = []
 
         with self._lock:
@@ -207,6 +339,9 @@ class IdempotentStore:
 
             for key in expired_keys:
                 del self._store[key]
+
+            for event_id in [k for k, exp in self._in_flight.items() if exp <= now_monotonic]:
+                del self._in_flight[event_id]
 
         if expired_keys:
             logger.debug(f"Cleaned up {len(expired_keys)} expired event IDs")

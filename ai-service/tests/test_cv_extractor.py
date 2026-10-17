@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "generate
 
 from extraction.cv_extractor import (
     CVExtractionError,
+    CVSourceUnavailableError,
     CVExtractorService,
     CVProcessingResult,
     MAX_FILE_SIZE_BYTES,
@@ -179,13 +180,36 @@ class TestCVExtractorDownload:
             service._download_from_minio("users/u1/cvs/large.pdf")
 
     def test_download_raises_on_minio_error(self):
-        """Should wrap MinIO exceptions in CVExtractionError."""
+        """Network-level MinIO failures are transient, not a corrupt CV."""
         mock_minio = MagicMock()
         mock_minio.get_object.side_effect = Exception("Connection refused")
 
         service = self._make_service(mock_minio)
-        with pytest.raises(CVExtractionError, match="Failed to download"):
+        with pytest.raises(CVSourceUnavailableError, match="Failed to download"):
             service._download_from_minio("users/u1/cvs/missing.pdf")
+
+    def test_download_missing_object_is_permanent(self):
+        """NoSuchKey can never succeed: content-level CVExtractionError."""
+        from minio.error import S3Error
+
+        mock_minio = MagicMock()
+        mock_minio.get_object.side_effect = S3Error(
+            MagicMock(), "NoSuchKey", "missing", "key", "req", "host"
+        )
+        service = self._make_service(mock_minio)
+        with pytest.raises(CVExtractionError, match="NoSuchKey"):
+            service._download_from_minio("users/u1/cvs/missing.pdf")
+
+    def test_download_server_error_is_transient(self):
+        from minio.error import S3Error
+
+        mock_minio = MagicMock()
+        mock_minio.get_object.side_effect = S3Error(
+            MagicMock(), "InternalError", "boom", "key", "req", "host"
+        )
+        service = self._make_service(mock_minio)
+        with pytest.raises(CVSourceUnavailableError):
+            service._download_from_minio("users/u1/cvs/file.pdf")
 
 
 class TestCVExtractorTextExtraction:
@@ -470,15 +494,13 @@ Developer at ACME"""
         assert result.processing_time_ms >= 0
 
     def test_extract_handles_minio_download_failure(self):
-        """Should return error result when MinIO download fails."""
+        """A MinIO outage propagates (retry) instead of failing the CV for good."""
         mock_minio = MagicMock()
         mock_minio.get_object.side_effect = Exception("Network error")
         service = CVExtractorService(minio_client=mock_minio)
 
-        result = service.extract("user-1", "file-1", "users/user-1/cvs/file-1.pdf")
-
-        assert result.success is False
-        assert "Failed to download" in result.error
+        with pytest.raises(CVSourceUnavailableError, match="Failed to download"):
+            service.extract("user-1", "file-1", "users/user-1/cvs/file-1.pdf")
 
     def test_extract_handles_empty_pdf(self):
         """Should return error for PDF with no extractable text."""
