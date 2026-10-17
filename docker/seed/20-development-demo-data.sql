@@ -1,47 +1,8 @@
--- Development-only data to make the campaign, question-bank and Mail flows
--- usable on a clean local database.  Each statement is idempotent.
-
--- Fix literal \n in body text (from old seed data)
-UPDATE system_mail_templates
-SET content_snapshot = jsonb_set(
-  content_snapshot,
-  '{body}',
-  to_jsonb(replace(content_snapshot->>'body', E'\\n', E'\n'))
-)
-WHERE content_snapshot->>'body' LIKE '%\\n%';
-
--- Ensure all template bodies contain {{interview_url}} so the link is in the email text
-UPDATE system_mail_templates
-SET content_snapshot = jsonb_set(
-  content_snapshot,
-  '{body}',
-  to_jsonb(content_snapshot->>'body' || E'\n\nStart your interview here:\n{{interview_url}}')
-)
-WHERE language = 'en'
-  AND content_snapshot->>'body' NOT LIKE '%interview_url%';
-
-UPDATE system_mail_templates
-SET content_snapshot = jsonb_set(
-  content_snapshot,
-  '{body}',
-  to_jsonb(content_snapshot->>'body' || E'\n\nBắt đầu phỏng vấn tại đây:\n{{interview_url}}')
-)
-WHERE language = 'vi'
-  AND content_snapshot->>'body' NOT LIKE '%interview_url%';
-
--- Ensure {{organization_name}} is present in EN templates missing it
-UPDATE system_mail_templates
-SET content_snapshot = jsonb_set(
-  content_snapshot,
-  '{body}',
-  to_jsonb(replace(
-    content_snapshot->>'body',
-    'We would be delighted to invite you to interview for {{campaign_title}}.',
-    'We would be delighted to invite you to interview for the {{campaign_title}} position at {{organization_name}}.'
-  ))
-)
-WHERE language = 'en'
-  AND content_snapshot->>'body' NOT LIKE '%organization_name%';
+-- Development-only demo data (question bank + demo campaign/candidate/invite)
+-- applied ONLY when SEED_DEMO_DATA=true, after 10-seed-accounts.sql.
+-- Formerly init-db/29-development-demo-data.sql; the mail-template body fixes
+-- that file also carried apply to every environment and now live in
+-- init-db/34-mail-template-body-fixes.sql.  Each statement is idempotent.
 
 INSERT INTO question_bank_items
   (scope, organization_id, question_text_en, question_text_vi, expected_answer_en, expected_answer_vi, tags, category, difficulty)

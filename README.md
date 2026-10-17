@@ -78,6 +78,14 @@ Cập nhật các khoá API cần thiết trong `.env`:
 - `OPENAI_API_KEY`: Dùng cho điều hướng phỏng vấn thời gian thực (`RouteNextTurn`).
 - `RESEND_API_KEY` & `RESEND_WEBHOOK_SECRET`: Dùng cho gửi email mời phỏng vấn.
 
+Đặt mật khẩu hạ tầng (bắt buộc — compose dừng ngay với thông báo nêu tên biến nếu thiếu, không có giá trị mặc định):
+- `POSTGRES_PASSWORD`, `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `REDIS_PASSWORD`.
+- Tạo giá trị mạnh, an toàn cho URL (được nhúng vào `postgres://`, `redis://`), ví dụ: `openssl rand -hex 32`.
+
+Tuỳ chọn:
+- `INFRA_BIND_ADDR` (mặc định `127.0.0.1`): địa chỉ host cho **mọi** cổng publish (kể cả 3000, 3001, 9000). Chỉ đặt `0.0.0.0` khi thực sự cần mở ra LAN.
+- `SEED_DEMO_DATA` (mặc định `false`): đặt `true` để tạo tài khoản demo (`hr@example.com` / `admin@example.com`, mật khẩu công khai) và dữ liệu demo. Chỉ dùng trên máy dev; `scripts/system-tests` cần cờ này.
+
 ### 3.2. Khởi chạy với Docker Compose
 
 **Chế độ CPU mặc định (phù hợp mọi máy tính cá nhân):**
@@ -99,7 +107,7 @@ docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
 | **AI Service (gRPC)** | `localhost:50051` | Hợp đồng gRPC nội bộ |
 | **Workflow Service (gRPC)** | `localhost:50052` | Temporal Worker & gRPC |
 | **Temporal Web UI** | `http://localhost:8088` | Quản trị workflow execution |
-| **MinIO Console** | `http://localhost:9001` | Object Storage (`minioadmin` / `minioadmin123`) |
+| **MinIO Console** | `http://localhost:9001` | Object Storage (`MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` trong `.env`) |
 | **PostgreSQL** | `localhost:5432` | DB: `interview_platform` (User: `interview`) |
 | **Redis** | `localhost:6379` | Cache & Pub/Sub |
 | **Kafka** | `localhost:9092` | Event Streaming |
@@ -143,16 +151,6 @@ cd workflow-service
 go run ./cmd/server
 ```
 
-### 4.6. Kiểm thử từ xa / Thiết bị di động qua Cloudflare Tunnel
-Hệ thống cung cấp sẵn script khởi tạo tunnel Cloudflare cho phép ứng viên truy cập từ điện thoại di động:
-```bash
-# Bật tunnel
-./start-tunnel.bat
-
-# Huỷ tunnel và khôi phục cấu hình cục bộ
-./rollback-tunnel.bat
-```
-
 ---
 
 ## 5. Kiểm thử toàn diện (Testing)
@@ -192,11 +190,9 @@ cd ai-service && pytest -q
 ├── frontend/             # Ứng dụng Web Next.js 16 (App Router)
 ├── generated/            # Mã nguồn Protocol Buffers sinh tự động (Go & TypeScript)
 ├── proto/                # Hợp đồng giao tiếp Protocol Buffers (`ai_service`, `workflow_service`)
-├── scripts/              # Scripts tiện ích (proto generation, tunnel, setup)
+├── scripts/              # Scripts tiện ích (proto generation, setup, system tests)
 ├── docker-compose.yml    # Cấu hình Docker Compose chính
-├── docker-compose.gpu.yml# Cấu hình mở rộng tăng tốc GPU cho AI Service
-├── start-tunnel.bat      # Script mở Cloudflare tunnel phát triển
-└── rollback-tunnel.bat   # Script dọn dẹp tunnel
+└── docker-compose.gpu.yml# Cấu hình mở rộng tăng tốc GPU cho AI Service
 ```
 
 ---

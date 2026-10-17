@@ -25,10 +25,16 @@ FROM alpine:3.19
 
 WORKDIR /app
 
-RUN apk add --no-cache ca-certificates
+# Fixed non-root uid/gid (same 10001 convention as ai-service). The server only
+# needs to read its binary and listen on 50052 (>1024), so no root is required.
+ARG APP_UID=10001
+ARG APP_GID=10001
+RUN apk add --no-cache ca-certificates &&     addgroup -S -g "${APP_GID}" app &&     adduser -S -D -H -u "${APP_UID}" -G app app
 
 COPY --from=builder /bin/grpc_health_probe /bin/grpc_health_probe
 COPY --from=builder /app/server .
+
+USER ${APP_UID}:${APP_GID}
 
 EXPOSE 50052
 

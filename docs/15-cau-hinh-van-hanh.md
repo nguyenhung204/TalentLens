@@ -222,7 +222,7 @@ hiện trong `.env.example`:
 |------|---------|
 | `WHISPER_MODEL_DEVICE` | `auto` (mặc định) \| `cuda` \| `cpu` — cơ chế phân giải thiết bị STT với logging chi tiết và fallback an toàn |
 | `RICH_MEDIA_WHISPER_DEVICE` | `auto` (mặc định) \| `cuda` \| `cpu` — thiết bị cho tác vụ chép lời offline các chương phỏng vấn |
-| `MINIO_PUBLIC_PORT` | Cổng công khai của MinIO cho presigned URL (hữu ích khi qua reverse proxy/tunnel) |
+| `MINIO_PUBLIC_PORT` | Cổng công khai của MinIO cho presigned URL (hữu ích khi qua reverse proxy) |
 | `MINIO_PUBLIC_USE_SSL` | `true` \| `false` — bật SSL cho presigned URL client tải lên/xuống media |
 | `WHISPER_N_THREADS` | Bị comment — giới hạn thread cho giải mã CPU |
 | `SILERO_VAD_ONNX` | Bị comment — mặc định là `$WHISPER_MODEL_DIR/silero_vad.onnx` |
