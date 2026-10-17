@@ -4,6 +4,27 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import { JwtPayload } from './interfaces/index';
 
+const ACCESS_EXPIRY_ENV = 'JWT_ACCESS_EXPIRY_SECONDS';
+const DEFAULT_ACCESS_EXPIRY_SECONDS = 900; // 15 minutes
+
+/**
+ * Env values arrive as strings; `now + "900"` would concatenate into an
+ * effectively non-expiring `exp`. Coerce to a number and refuse to boot on
+ * anything that is not a positive finite number of seconds.
+ */
+export function parseAccessExpirySeconds(
+  raw: string | number | undefined,
+): number {
+  if (raw === undefined || raw === '') return DEFAULT_ACCESS_EXPIRY_SECONDS;
+  const seconds = Number(raw);
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    throw new Error(
+      `${ACCESS_EXPIRY_ENV} must be a positive number of seconds (got "${String(raw)}")`,
+    );
+  }
+  return Math.floor(seconds);
+}
+
 @Injectable()
 export class JwtService {
   private readonly privateKey: string;
@@ -46,9 +67,8 @@ export class JwtService {
         .toString();
     }
 
-    this.accessExpirySeconds = this.configService.get<number>(
-      'JWT_ACCESS_EXPIRY_SECONDS',
-      900, // 15 minutes default
+    this.accessExpirySeconds = parseAccessExpirySeconds(
+      this.configService.get<string | number>(ACCESS_EXPIRY_ENV),
     );
   }
 

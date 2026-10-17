@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { JDService } from '../job-descriptions/jd.service';
-import { CampaignRepository } from '../database';
+import { CampaignRepository, PageQuery } from '../database';
 import { CvImportService } from './cv-import.service';
 import { CampaignQuestionsService } from './campaign-questions.service';
 import { CampaignCandidatesService } from './campaign-candidates.service';
@@ -214,8 +214,8 @@ export class CampaignsService {
     return this.candidates.addCandidate(userId, campaignId, dto);
   }
 
-  listCandidates(userId: string, campaignId: string) {
-    return this.candidates.listCandidates(userId, campaignId);
+  listCandidates(userId: string, campaignId: string, page: PageQuery = {}) {
+    return this.candidates.listCandidates(userId, campaignId, page);
   }
 
   attachCv(

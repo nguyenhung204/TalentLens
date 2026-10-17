@@ -19,6 +19,13 @@ function keyFor(token: string): string {
     .digest('hex')}`;
 }
 
+function consumedKeyFor(token: string): string {
+  return `refresh_token_consumed:${crypto
+    .createHash('sha256')
+    .update(token)
+    .digest('hex')}`;
+}
+
 describe('RefreshTokenStore', () => {
   let redis: FakeRedis;
   let store: RefreshTokenStore;
@@ -102,12 +109,14 @@ describe('RefreshTokenStore', () => {
       await expect(store.consume(token)).resolves.toBeNull();
     });
 
-    it('deletes the key on redemption, leaving nothing behind', async () => {
+    it('deletes the live key on redemption, leaving only a hashed tombstone', async () => {
       const token = await store.issue('user-1');
 
       await store.consume(token);
 
-      expect(redis.size).toBe(0);
+      expect(redis.peek(keyFor(token))).toBeNull();
+      expect(redis.keys()).toEqual([consumedKeyFor(token)]);
+      expect(redis.keys()[0]).not.toContain(token);
     });
 
     it('redeems atomically via GETDEL (no read-then-delete race)', async () => {
@@ -116,7 +125,70 @@ describe('RefreshTokenStore', () => {
 
       await store.consume(token);
 
-      expect(redis.calls.map((c) => c.command)).toEqual(['getdel', 'srem']);
+      expect(redis.calls.map((c) => c.command)).toEqual([
+        'getdel',
+        'srem',
+        'set',
+      ]);
+    });
+
+    it('tombstones a redeemed token for the full refresh lifetime', async () => {
+      const token = await store.issue('user-1');
+
+      await store.consume(token);
+
+      const tombstone = redis.calls.find(
+        (c) => c.command === 'set' && c.args[0] === consumedKeyFor(token),
+      );
+      expect(tombstone?.args).toEqual([
+        consumedKeyFor(token),
+        'user-1',
+        'EX',
+        7 * DAY_SECONDS,
+      ]);
+    });
+
+    it('revokes every session of the user when a rotated token is replayed', async () => {
+      const stolen = await store.issue('user-1');
+      const otherDevice = await store.issue('user-1');
+      const rotated = await store.issue('user-1');
+      await store.consume(stolen);
+
+      await expect(store.consume(stolen)).resolves.toBeNull();
+
+      await expect(store.consume(otherDevice)).resolves.toBeNull();
+      await expect(store.consume(rotated)).resolves.toBeNull();
+    });
+
+    it('does not touch other users when a token is replayed', async () => {
+      const stolen = await store.issue('user-1');
+      const bystander = await store.issue('user-2');
+      await store.consume(stolen);
+
+      await store.consume(stolen);
+
+      await expect(store.consume(bystander)).resolves.toBe('user-2');
+    });
+
+    it('treats an unknown token as plain invalid without revoking anything', async () => {
+      const live = await store.issue('user-1');
+      redis.calls.length = 0;
+
+      await expect(store.consume('f'.repeat(128))).resolves.toBeNull();
+
+      expect(redis.calls.map((c) => c.command)).not.toContain('smembers');
+      await expect(store.consume(live)).resolves.toBe('user-1');
+    });
+
+    it('forgets the tombstone once the refresh lifetime has passed', async () => {
+      const stolen = await store.issue('user-1');
+      await store.consume(stolen);
+      jest.advanceTimersByTime(7 * DAY_SECONDS * 1000 + 1000);
+      const fresh = await store.issue('user-1');
+
+      await store.consume(stolen);
+
+      await expect(store.consume(fresh)).resolves.toBe('user-1');
     });
 
     it('lets only one of many concurrent redemptions win', async () => {
@@ -198,13 +270,14 @@ describe('RefreshTokenStore', () => {
     });
   });
 
-  it('keeps nothing in Redis once every token is consumed or revoked', async () => {
+  it('keeps no redeemable token in Redis once every token is consumed or revoked', async () => {
     const consumed = await store.issue('user-1');
     const revoked = await store.issue('user-1');
 
     await store.consume(consumed);
     await store.revoke(revoked);
 
-    expect(redis.size).toBe(0);
+    // Only the reuse-detection tombstone of the consumed token survives.
+    expect(redis.keys()).toEqual([consumedKeyFor(consumed)]);
   });
 });

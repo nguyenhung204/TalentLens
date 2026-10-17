@@ -14,6 +14,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { MAX_CV_UPLOAD_BYTES } from '../files/uploaded-object';
 
 export class CreateCampaignDto {
   @IsUUID()
@@ -82,8 +83,6 @@ export class AttachCampaignCvDto {
   cv_document_id!: string;
 }
 
-const MAX_CV_SIZE_BYTES = 10 * 1024 * 1024;
-
 export class RequestCandidateCvUploadDto {
   @IsString()
   @IsNotEmpty()
@@ -93,7 +92,7 @@ export class RequestCandidateCvUploadDto {
 
   @IsInt()
   @Min(1)
-  @Max(MAX_CV_SIZE_BYTES)
+  @Max(MAX_CV_UPLOAD_BYTES)
   file_size!: number;
 }
 
@@ -103,7 +102,7 @@ export class ConfirmCandidateCvUploadDto {
 
   @IsInt()
   @Min(1)
-  @Max(MAX_CV_SIZE_BYTES)
+  @Max(MAX_CV_UPLOAD_BYTES)
   file_size!: number;
 
   @IsString()
@@ -156,7 +155,7 @@ export class RequestImportCvUploadDto {
 
   @IsInt()
   @Min(1)
-  @Max(MAX_CV_SIZE_BYTES)
+  @Max(MAX_CV_UPLOAD_BYTES)
   file_size!: number;
 }
 
@@ -169,7 +168,7 @@ export class ConfirmImportCvUploadDto {
 
   @IsInt()
   @Min(1)
-  @Max(MAX_CV_SIZE_BYTES)
+  @Max(MAX_CV_UPLOAD_BYTES)
   file_size!: number;
 
   @IsString()

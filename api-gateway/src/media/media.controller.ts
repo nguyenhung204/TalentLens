@@ -15,10 +15,14 @@ import {
   FinalizeManifestDto,
 } from '../interviews/dto';
 import { MediaService } from './media.service';
+import { MediaUploadService } from './media-upload.service';
 
 @Controller('media')
 export class MediaController {
-  constructor(private readonly media: MediaService) {}
+  constructor(
+    private readonly media: MediaService,
+    private readonly uploads: MediaUploadService,
+  ) {}
 
   @Post('sessions/:sessionId/upload-url')
   requestUpload(
@@ -26,7 +30,7 @@ export class MediaController {
     @Param('sessionId') sessionId: string,
     @Body() dto: RequestMediaUploadDto,
   ) {
-    return this.media.requestUploadUrl(user.sub, sessionId, dto);
+    return this.uploads.requestUploadUrl(user.sub, sessionId, dto);
   }
 
   @Post('sessions/:sessionId/reserve-chunk')
@@ -35,7 +39,7 @@ export class MediaController {
     @Param('sessionId') sessionId: string,
     @Body() dto: ReserveChunkDto,
   ) {
-    return this.media.reserveChunk(user.sub, sessionId, dto);
+    return this.uploads.reserveChunk(user.sub, sessionId, dto);
   }
 
   @Post('sessions/:sessionId/verify-chunk')
@@ -44,7 +48,7 @@ export class MediaController {
     @Param('sessionId') sessionId: string,
     @Body() dto: VerifyChunkDto,
   ) {
-    return this.media.verifyChunk(user.sub, sessionId, dto);
+    return this.uploads.verifyChunk(user.sub, sessionId, dto);
   }
 
   @Post('sessions/:sessionId/finalize-manifest')
@@ -53,7 +57,7 @@ export class MediaController {
     @Param('sessionId') sessionId: string,
     @Body() dto: FinalizeManifestDto,
   ) {
-    return this.media.finalizeManifest(user.sub, sessionId, dto);
+    return this.uploads.finalizeManifest(user.sub, sessionId, dto);
   }
 
   @Post('sessions/:sessionId/segments')

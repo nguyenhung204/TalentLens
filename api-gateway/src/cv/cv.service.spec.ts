@@ -11,6 +11,7 @@ describe('CvService', () => {
     generateUploadUrl: jest.Mock;
     generateFullPath: jest.Mock;
     generateMinioPath: jest.Mock;
+    verifyUpload: jest.Mock;
   };
   let mockOutboxService: { publishEvent: jest.Mock };
   let mockClient: { query: jest.Mock; release: jest.Mock };
@@ -36,6 +37,7 @@ describe('CvService', () => {
       generateUploadUrl: jest.fn(),
       generateFullPath: jest.fn(),
       generateMinioPath: jest.fn(),
+      verifyUpload: jest.fn(),
     };
 
     mockOutboxService = {
@@ -152,6 +154,43 @@ describe('CvService', () => {
       mockFileService.generateFullPath.mockReturnValue(
         's3://interview-platform/users/user-123/cvs/file-456.pdf',
       );
+      mockFileService.verifyUpload.mockResolvedValue({
+        size: fileSize,
+        contentType: 'application/pdf',
+      });
+    });
+
+    it('stores and publishes the size MinIO reports, not the declared one', async () => {
+      mockFileService.verifyUpload.mockResolvedValue({
+        size: 7777,
+        contentType: 'application/pdf',
+      });
+      mockClient.query
+        .mockResolvedValueOnce(undefined as any) // BEGIN
+        .mockResolvedValueOnce({ rows: [{ id: fileId }] } as any) // INSERT
+        .mockResolvedValueOnce(undefined as any); // COMMIT
+
+      await service.confirmUpload(userId, fileId, 10);
+
+      expect(mockFileService.verifyUpload).toHaveBeenCalledWith(
+        's3://interview-platform/users/user-123/cvs/file-456.pdf',
+      );
+      expect(mockClient.query.mock.calls[1][1][4]).toBe(7777);
+      expect(mockOutboxService.publishEvent.mock.calls[0][1].payload.size).toBe(
+        7777,
+      );
+    });
+
+    it('opens no transaction when the stored object fails verification', async () => {
+      mockFileService.verifyUpload.mockRejectedValue(
+        new BadRequestException('CV upload exceeds the maximum size'),
+      );
+
+      await expect(
+        service.confirmUpload(userId, fileId, fileSize),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockPool.getClient).not.toHaveBeenCalled();
+      expect(mockOutboxService.publishEvent).not.toHaveBeenCalled();
     });
 
     it('should store metadata and write outbox event in a transaction', async () => {
@@ -220,6 +259,26 @@ describe('CvService', () => {
       await expect(
         service.confirmUpload(userId, fileId, 11 * 1024 * 1024),
       ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('listCvDocuments', () => {
+    it('returns the newest page with a bounded default limit', async () => {
+      mockPool.query.mockResolvedValue({ rows: [] } as any);
+
+      await service.listCvDocuments('user-1');
+
+      const [sql, params] = mockPool.query.mock.calls[0];
+      expect(sql).toContain('LIMIT $2 OFFSET $3');
+      expect(params).toEqual(['user-1', 100, 0]);
+    });
+
+    it('honours limit/offset but caps the limit', async () => {
+      mockPool.query.mockResolvedValue({ rows: [] } as any);
+
+      await service.listCvDocuments('user-1', { limit: 9999, offset: 40 });
+
+      expect(mockPool.query.mock.calls[0][1]).toEqual(['user-1', 500, 40]);
     });
   });
 

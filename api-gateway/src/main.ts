@@ -8,35 +8,8 @@ import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module.js';
 import { CREDENTIALED_CORS } from './common/cors-origins.js';
 import { RedisIoAdapter } from './realtime/redis-io.adapter.js';
+import { assertStartupSecrets } from './startup-secrets.js';
 import { runWithCorrelationId } from './tracing-utils.js';
-
-function assertProductionSecrets(): void {
-  if (process.env.NODE_ENV !== 'production') return;
-  const forbidden = new Set([
-    'interview_secret',
-    'minioadmin123',
-    'dev-change-me-in-production',
-  ]);
-  const requiredValues = [
-    process.env.DB_PASSWORD,
-    process.env.MINIO_SECRET_KEY,
-  ];
-  const jwtPrivate =
-    process.env.JWT_PRIVATE_KEY || process.env.JWT_PRIVATE_KEY_PATH;
-  const jwtPublic =
-    process.env.JWT_PUBLIC_KEY || process.env.JWT_PUBLIC_KEY_PATH;
-  if (
-    requiredValues.some((value) => !value || forbidden.has(value)) ||
-    !jwtPrivate ||
-    !jwtPublic ||
-    forbidden.has(process.env.JWT_PRIVATE_KEY ?? '') ||
-    forbidden.has(process.env.JWT_PUBLIC_KEY ?? '')
-  ) {
-    throw new Error(
-      'Production secrets are missing or still use a development default',
-    );
-  }
-}
 
 const processLogger = new Logger('Process');
 
@@ -62,7 +35,7 @@ function installProcessErrorHandlers(): void {
 
 async function bootstrap() {
   installProcessErrorHandlers();
-  assertProductionSecrets();
+  assertStartupSecrets();
   if (process.env.MAIL_WORKER_PROCESS === 'true') {
     const context = await NestFactory.createApplicationContext(AppModule);
     context.enableShutdownHooks();

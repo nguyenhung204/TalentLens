@@ -2,6 +2,7 @@ import {
   Controller,
   Post,
   Get,
+  Query,
   Param,
   Body,
   HttpCode,
@@ -10,6 +11,7 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import { CvService } from './cv.service';
+import { pageParam } from '../database';
 import { RequestUploadDto, ConfirmCvUploadDto } from './dto';
 import { CvDocument, CvUploadResponse } from './interfaces';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -71,7 +73,12 @@ export class CvController {
   @HttpCode(HttpStatus.OK)
   async listCvDocuments(
     @CurrentUser() user: JwtPayload,
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string,
   ): Promise<CvDocument[]> {
-    return this.cvService.listCvDocuments(user.sub);
+    return this.cvService.listCvDocuments(user.sub, {
+      limit: pageParam(limit),
+      offset: pageParam(offset),
+    });
   }
 }

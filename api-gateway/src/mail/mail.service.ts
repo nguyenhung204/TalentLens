@@ -4,14 +4,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { DatabaseService, TransactionManager } from '../database';
 import { MailRepository } from '../database/repositories/mail.repository';
 import { MailAuthoringRepository } from '../database/repositories/mail-authoring.repository';
 import { GrpcClientService } from '../grpc-client';
 import { BullMQProducerService } from '../bullmq';
 import {
-  AdminQueueActionCommand,
   BulkSendInvitationEmailsCommand,
   BulkSendItemResult,
   BulkSendResult,
@@ -322,138 +321,6 @@ export class MailService {
       );
       return delivery;
     });
-  }
-
-  async receiveResendWebhook(
-    headers: Record<string, string | string[] | undefined>,
-    rawBody: Buffer,
-  ): Promise<void> {
-    this.verifyWebhookSignature(headers, rawBody);
-    const payload = JSON.parse(rawBody.toString('utf8')) as {
-      type?: string;
-      data?: { email_id?: string };
-    };
-    const eventType = payload.type ?? '';
-    const messageId = payload.data?.email_id;
-    const eventId = this.header(headers, 'svix-id');
-    if (!eventType || !messageId || !eventId)
-      throw new BadRequestException('Invalid Resend webhook payload');
-    const inserted = await this.db.query<{ id: string }>(
-      `INSERT INTO email_webhook_events (provider, provider_event_id, event_type, provider_message_id, payload)
-       VALUES ('resend', $1, $2, $3, $4::jsonb) ON CONFLICT (provider, provider_event_id) DO NOTHING RETURNING id`,
-      [eventId, eventType, messageId, rawBody.toString('utf8')],
-    );
-    if (!inserted.rows[0]) return;
-    const status =
-      eventType === 'email.delivered'
-        ? 'DELIVERED'
-        : eventType === 'email.bounced'
-          ? 'BOUNCED'
-          : eventType === 'email.complained'
-            ? 'COMPLAINED'
-            : eventType === 'email.sent'
-              ? 'SENT'
-              : null;
-    if (!status) return;
-    // Webhooks are asynchronous and can arrive out of order. In particular,
-    // Resend may deliver `email.sent` after `email.delivered`; do not let a
-    // late, less-final event overwrite the state already shown to HR.
-    await this.db.query(
-      `UPDATE email_deliveries SET status = $2, delivered_at = CASE WHEN $2 = 'DELIVERED' THEN NOW() ELSE delivered_at END,
-      failed_at = CASE WHEN $2 IN ('BOUNCED', 'COMPLAINED') THEN NOW() ELSE failed_at END, updated_at = NOW()
-      WHERE provider = 'resend' AND provider_message_id = $1
-        AND (status NOT IN ('DELIVERED', 'BOUNCED', 'COMPLAINED') OR status = $2)`,
-      [messageId, status],
-    );
-  }
-
-  async monitor(): Promise<Record<string, unknown>> {
-    const [queue, delivery, heartbeat] = await Promise.all([
-      this.producer.getCounts(),
-      this.db.query<{
-        sent: string;
-        delivered: string;
-        failed: string;
-        bounced: string;
-        oldest_queued: string | null;
-      }>(
-        "SELECT COUNT(*) FILTER (WHERE status = 'SENT')::text AS sent, COUNT(*) FILTER (WHERE status = 'DELIVERED')::text AS delivered, COUNT(*) FILTER (WHERE status = 'FAILED')::text AS failed, COUNT(*) FILTER (WHERE status = 'BOUNCED')::text AS bounced, MIN(queued_at) FILTER (WHERE status IN ('QUEUED', 'PROCESSING', 'RETRY_WAIT'))::text AS oldest_queued FROM email_deliveries",
-      ),
-      this.db.query<{ online: boolean }>(
-        "SELECT EXISTS (SELECT 1 FROM mail_worker_heartbeats WHERE last_seen_at > NOW() - INTERVAL '30 seconds') AS online",
-      ),
-    ]);
-    const row = delivery.rows[0];
-    const sent = Number(row?.sent ?? 0);
-    const delivered = Number(row?.delivered ?? 0);
-    const bounced = Number(row?.bounced ?? 0);
-    return {
-      queue,
-      workerOnline: heartbeat.rows[0]?.online ?? false,
-      sent,
-      delivered,
-      failed: Number(row?.failed ?? 0),
-      bounceRate:
-        sent + delivered + bounced ? bounced / (sent + delivered + bounced) : 0,
-      deliveryRate: sent + delivered ? delivered / (sent + delivered) : 0,
-      oldestQueued: row?.oldest_queued ?? null,
-    };
-  }
-
-  async adminQueueAction(command: AdminQueueActionCommand): Promise<void> {
-    if (command.action === 'pause') await this.producer.pause();
-    if (command.action === 'resume') await this.producer.resume();
-    if (command.action === 'retry-failed') await this.producer.retryFailed();
-    await this.db.query(
-      "INSERT INTO audit_logs (actor_user_id, action, entity_type, payload) VALUES ($1, $2, 'mail_queue', $3::jsonb)",
-      [
-        command.userId,
-        `mail.queue.${command.action}`,
-        JSON.stringify({ action: command.action }),
-      ],
-    );
-  }
-
-  private verifyWebhookSignature(
-    headers: Record<string, string | string[] | undefined>,
-    rawBody: Buffer,
-  ): void {
-    const secret = this.config.get<string>('RESEND_WEBHOOK_SECRET');
-    const id = this.header(headers, 'svix-id');
-    const timestamp = this.header(headers, 'svix-timestamp');
-    const signature = this.header(headers, 'svix-signature');
-    if (!secret || !id || !timestamp || !signature)
-      throw new BadRequestException('Invalid Resend webhook signature');
-    const expected = createHmac(
-      'sha256',
-      Buffer.from(
-        secret.startsWith('whsec_') ? secret.slice(6) : secret,
-        'base64',
-      ),
-    )
-      .update(`${id}.${timestamp}.${rawBody.toString('utf8')}`)
-      .digest('base64');
-    const expectedBuffer = Buffer.from(expected);
-    const valid = signature
-      .split(' ')
-      .map((item) => item.trim().replace(/^v1,/, ''))
-      .some((value) => {
-        const actual = Buffer.from(value);
-        return (
-          actual.length === expectedBuffer.length &&
-          timingSafeEqual(actual, expectedBuffer)
-        );
-      });
-    if (!valid)
-      throw new BadRequestException('Invalid Resend webhook signature');
-  }
-
-  private header(
-    headers: Record<string, string | string[] | undefined>,
-    name: string,
-  ): string | undefined {
-    const value = headers[name] ?? headers[name.toLowerCase()];
-    return Array.isArray(value) ? value[0] : value;
   }
 
   private renderMailVariables(

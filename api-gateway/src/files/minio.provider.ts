@@ -1,6 +1,7 @@
 import { Provider } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Client as MinioClient } from 'minio';
+import { requireConfig } from '../startup-secrets';
 
 export const MINIO_CLIENT = 'MINIO_CLIENT';
 export const MINIO_PRESIGN_CLIENT = 'MINIO_PRESIGN_CLIENT';
@@ -13,10 +14,8 @@ export const minioClientProvider: Provider = {
       configService.get<string>('MINIO_PORT') ?? '9000',
       10,
     );
-    const accessKey =
-      configService.get<string>('MINIO_ACCESS_KEY') ?? 'minioadmin';
-    const secretKey =
-      configService.get<string>('MINIO_SECRET_KEY') ?? 'minioadmin';
+    const accessKey = requireConfig(configService, 'MINIO_ACCESS_KEY');
+    const secretKey = requireConfig(configService, 'MINIO_SECRET_KEY');
 
     return new MinioClient({
       endPoint,
@@ -51,10 +50,8 @@ export const minioPresignClientProvider: Provider = {
     const useSSL =
       configService.get<string>('MINIO_PUBLIC_USE_SSL') === 'true' ||
       port === 443;
-    const accessKey =
-      configService.get<string>('MINIO_ACCESS_KEY') ?? 'minioadmin';
-    const secretKey =
-      configService.get<string>('MINIO_SECRET_KEY') ?? 'minioadmin';
+    const accessKey = requireConfig(configService, 'MINIO_ACCESS_KEY');
+    const secretKey = requireConfig(configService, 'MINIO_SECRET_KEY');
 
     return new MinioClient({
       endPoint,
