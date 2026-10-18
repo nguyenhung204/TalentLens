@@ -27,6 +27,7 @@ import { ConnectionStatus } from './connection-status';
 import { AudioInputSelect } from './audio-input-select';
 import { AudioResumePrompt } from './audio-resume-prompt';
 import { useMicHealthEvents, type MicHealthEvent } from '@/lib/audio/mic-health-events';
+import { micHealthToSignal } from '@/lib/proctoring/mic-health-bridge';
 import { showToast } from './toast-stack';
 import { confirmModal } from './confirm-dialog';
 import {
@@ -181,6 +182,8 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const handleMicHealth = useCallback(
     (event: MicHealthEvent) => {
       if (roomGate !== 'active') return;
+      const signal = micHealthToSignal(event, currentQuestionIndex);
+      if (signal) reportMicSignal(signal);
       if (event.type === 'low_input_level') {
         if (event.phase !== 'start') return;
         const now = Date.now();
@@ -197,7 +200,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
         showToast(t('room.audio.micRecoverFailed'), 'error', MIC_WARN_TOAST_MS);
       }
     },
-    [roomGate, t],
+    [roomGate, t, reportMicSignal, currentQuestionIndex],
   );
   useMicHealthEvents(handleMicHealth);
 
