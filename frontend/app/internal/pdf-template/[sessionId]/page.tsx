@@ -6,6 +6,14 @@ import {
   pdfSummaryText,
 } from '@/lib/pdf-report-data';
 import type { SkillAssessment } from '@/types/cv-analysis';
+import {
+  PdfProctoringSection,
+  PdfTranscriptSection,
+  buildPdfProctoringSummary,
+  buildPdfTranscript,
+  pdfDurationLabel,
+} from './pdf-proctoring';
+import { PdfCvFitSection } from './pdf-cv-fit';
 
 export const dynamic = 'force-dynamic';
 
@@ -61,6 +69,9 @@ export default async function PdfTemplatePage({ params }: PageProps) {
     hasReviewFlag(session?.summary?.needs_human_review);
   const briefing = pdfBriefing(bundle.cv);
   const coverage = pdfCoverageItems(session);
+  const proctoring = buildPdfProctoringSummary(bundle);
+  const transcript = buildPdfTranscript(bundle);
+  const duration = pdfDurationLabel(bundle);
 
   const summaryObj = (session?.summary ?? {}) as Record<string, unknown>;
   const rating = String(
@@ -131,7 +142,10 @@ export default async function PdfTemplatePage({ params }: PageProps) {
         <h1 className="text-xl font-semibold tracking-tight">
           Interview report
         </h1>
-        <p className="mt-1 text-xs text-gray-500">Session {sessionId}</p>
+        <p className="mt-1 text-xs text-gray-500">
+          <span>Session {sessionId}</span>
+          {duration && <span className="ml-4">Duration {duration}</span>}
+        </p>
       </header>
 
       {bundle.error && (
@@ -340,196 +354,17 @@ export default async function PdfTemplatePage({ params }: PageProps) {
             </div>
           </section>
 
-          {/* CV / JD Fit */}
-          {(bundle.jdMatch || briefing) && (
-            <section className="mt-8">
-              <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                CV / JD fit
-              </h2>
-              {bundle.jdMatch ? (
-                <>
-                  <div className="mt-2 flex flex-wrap gap-2 text-sm">
-                    {bundle.jdMatch.overall_score != null && (
-                      <span className="rounded border border-gray-300 bg-gray-50 px-2 py-0.5 text-xs font-medium">
-                        Match score: {Math.round(typeof bundle.jdMatch.overall_score === 'object' ? bundle.jdMatch.overall_score.score : bundle.jdMatch.overall_score)}%
-                      </span>
-                    )}
-                    {bundle.jdMatch.level_match && (
-                      <span className="rounded border border-blue-300 bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-800">
-                        Level: {bundle.jdMatch.level_match.detected_level || 'Detected'} / {bundle.jdMatch.level_match.expected_level || 'JD'}
-                      </span>
-                    )}
-                  </div>
+          <PdfCvFitSection
+            jdMatch={bundle.jdMatch}
+            briefing={briefing}
+            skillRows={skillRows}
+          />
 
-                  {/* Skills from JD Match */}
-                  {(bundle.jdMatch.skill_details ?? []).length > 0 && (
-                    <table className="mt-4 w-full border-collapse text-sm">
-                      <thead>
-                        <tr className="border-b border-gray-300 bg-gray-100 text-left text-xs uppercase tracking-wide text-gray-500">
-                          <th className="px-3 py-2 font-medium">Skill</th>
-                          <th className="px-3 py-2 font-medium">Status</th>
-                          <th className="px-3 py-2 font-medium">Evidence / Note</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(bundle.jdMatch.skill_details ?? []).slice(0, 15).map((s) => (
-                          <tr
-                            key={s.skill_name}
-                            className="border-b border-gray-200"
-                          >
-                            <td className="px-3 py-2 font-medium text-gray-900">{s.skill_name}</td>
-                            <td className="px-3 py-2">
-                              <span
-                                className={`inline-block rounded border px-2 py-0.5 text-xs font-medium ${
-                                  s.status === 'matched'
-                                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                                    : s.status === 'missing_critical'
-                                      ? 'border-red-300 bg-red-50 text-red-800'
-                                      : 'border-amber-300 bg-amber-50 text-amber-800'
-                                }`}
-                              >
-                                {s.status.replace(/_/g, ' ')}
-                              </span>
-                            </td>
-                            <td className="px-3 py-2 text-xs text-gray-600">
-                              {s.evidence || '-'}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-
-                  {/* Critical gaps */}
-                  {(bundle.jdMatch.critical_gaps ?? []).length > 0 && (
-                    <div className="mt-3">
-                      <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                        Critical gaps
-                      </div>
-                      <div className="mt-1.5 flex flex-wrap gap-1.5">
-                        {bundle.jdMatch.critical_gaps.slice(0, 6).map((g, i) => (
-                          <span
-                            key={i}
-                            className="rounded border border-red-200 bg-red-50 px-2 py-0.5 text-xs text-red-800"
-                          >
-                            {g}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </>
-              ) : briefing ? (
-                <>
-                  <div className="mt-2 flex flex-wrap gap-2 text-sm">
-                    {briefing.fit_score != null && (
-                      <span className="rounded border border-gray-300 bg-gray-50 px-2 py-0.5 text-xs font-medium">
-                        Fit score: {briefing.fit_score}
-                      </span>
-                    )}
-                    {briefing.hire_recommendation && (
-                      <span className="rounded border border-teal-300 bg-teal-50 px-2 py-0.5 text-xs font-medium text-teal-800">
-                        Decision: {briefing.hire_recommendation}
-                      </span>
-                    )}
-                  </div>
-
-                  {skillRows.length > 0 && (
-                    <table className="mt-4 w-full border-collapse text-sm">
-                      <thead>
-                        <tr className="border-b border-gray-300 bg-gray-100 text-left text-xs uppercase tracking-wide text-gray-500">
-                          <th className="px-3 py-2 font-medium">Skill</th>
-                          <th className="px-3 py-2 font-medium">Evidence</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {skillRows.slice(0, 15).map((row) => (
-                          <tr
-                            key={`${row.bucket}-${row.name}`}
-                            className="border-b border-gray-200"
-                          >
-                            <td className="px-3 py-2">{row.name}</td>
-                            <td className="px-3 py-2">
-                              <span
-                                className={`inline-block rounded border px-2 py-0.5 text-xs font-medium ${
-                                  row.bucket === 'well-evidenced'
-                                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                                    : row.bucket === 'unsupported'
-                                      ? 'border-red-300 bg-red-50 text-red-800'
-                                      : 'border-gray-300 bg-gray-50 text-gray-600'
-                                }`}
-                              >
-                                {row.bucket}
-                              </span>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-
-                  {briefing.top_strengths?.length > 0 && (
-                    <div className="mt-4">
-                      <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                        Strengths
-                      </div>
-                      <div className="mt-1.5 flex flex-wrap gap-1.5">
-                        {briefing.top_strengths.slice(0, 8).map((s, i) => (
-                          <span
-                            key={i}
-                            className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs text-emerald-800"
-                          >
-                            {s.claim.replace(/^Well-evidenced skill:\s*/i, '')}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {briefing.jd_gaps?.length > 0 && (
-                    <div className="mt-3">
-                      <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                        JD gaps
-                      </div>
-                      <div className="mt-1.5 flex flex-wrap gap-1.5">
-                        {briefing.jd_gaps.slice(0, 8).map((g, i) => (
-                          <span
-                            key={i}
-                            className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs text-amber-800"
-                          >
-                            {g.requirement}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </>
-              ) : null}
-            </section>
+          {(bundle.integrity || bundle.media) && (
+            <PdfProctoringSection summary={proctoring} />
           )}
 
-          {bundle.integrity && (
-            <section className="mt-8 border-t border-gray-200 pt-4">
-              <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                System status
-              </h2>
-              <p className="mt-1 text-sm">
-                Integrity:{' '}
-                <span className="font-medium">
-                  {String(bundle.integrity.integrity_tag ?? '-')}
-                </span>
-                {' · '}
-                Trust:{' '}
-                {bundle.integrity.final_trust_score != null
-                  ? Number(bundle.integrity.final_trust_score).toFixed(2)
-                  : '-'}
-              </p>
-              <p className="mt-1 text-xs text-gray-500">
-                Soft audit for HR review, observational only, not automatic
-                pass/fail.
-              </p>
-            </section>
-          )}
+          <PdfTranscriptSection entries={transcript} />
         </>
       )}
 

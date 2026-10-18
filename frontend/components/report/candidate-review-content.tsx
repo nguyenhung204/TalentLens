@@ -58,7 +58,7 @@ export function CandidateReviewContent({
   const { t, locale } = useI18n();
 
   const [tab, setTab] = useState<ReportTabId>('overview');
-  const { state, loading, error, setError, reportPending } =
+  const { state, loading, error, setError, reportPending, refresh } =
     useCandidateReviewData(campaignId, candidateId, t);
   const [exportingPdf, setExportingPdf] = useState(false);
 
@@ -316,6 +316,9 @@ export function CandidateReviewContent({
                 pipPlaybackUrl={state.pipPlaybackUrl}
                 pipStatus={state.pipStatus}
                 reviewCount={reviewCount}
+                sessionId={candidate.session_id ?? null}
+                transcriptReview={state.transcriptReview}
+                onTranscriptChanged={refresh}
               />
             )}
             {tab === 'proctor' && (
@@ -326,6 +329,10 @@ export function CandidateReviewContent({
                 integrityReport={state.integrityReport}
                 interruptEvents={state.interruptEvents}
                 technicalEvents={state.technicalEvents}
+                proctoringEvents={state.proctoringEvents}
+                captureFlags={state.captureFlags}
+                pipPlaybackUrl={state.pipPlaybackUrl}
+                pipStatus={state.pipStatus}
               />
             )}
             {tab === 'cvfit' && (

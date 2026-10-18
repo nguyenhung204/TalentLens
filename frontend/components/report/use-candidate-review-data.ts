@@ -1,9 +1,15 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TFunction } from '@/lib/i18n';
 import { backoffDelay, scheduleWhenVisible } from '@/lib/visibility-poll';
-import { listReports, loadCandidateReview } from '@/features/reports/api';
+import {
+  getTranscriptReview,
+  listReports,
+  loadCandidateReview,
+} from '@/features/reports/api';
+import type { ProctoringEvent, TranscriptReview } from '@/types/report-proctoring';
+import { normalizeCaptureFlags, normalizeProctoringEvents } from './report-insights';
 import { resolveHrBriefing } from '@/lib/hr-briefing';
 import type { CvAnalysisResult, HrBriefing } from '@/types/cv-analysis';
 import type { JdMatchResult } from '@/types/jd-match';
@@ -41,6 +47,11 @@ export interface ReportState {
   consentUnavailable: boolean;
   auditEntries: AuditEntry[];
   auditUnavailable: boolean;
+  /** P4: empty for sessions recorded before round 4. */
+  proctoringEvents: ProctoringEvent[];
+  captureFlags: string[];
+  /** P6: null when the endpoint is unavailable (older gateway). */
+  transcriptReview: TranscriptReview | null;
 }
 
 const EMPTY_STATE: ReportState = {
@@ -61,6 +72,9 @@ const EMPTY_STATE: ReportState = {
   consentUnavailable: false,
   auditEntries: [],
   auditUnavailable: false,
+  proctoringEvents: [],
+  captureFlags: [],
+  transcriptReview: null,
 };
 
 /**
@@ -119,6 +133,14 @@ export function useCandidateReviewData(
         }
 
         const bundle = resources.media ?? {};
+        const sessionId = resources.candidate.session_id;
+        const transcriptReview = sessionId
+          ? await getTranscriptReview(sessionId).catch(() => null)
+          : null;
+        if (cancelled) return;
+        const proctoringEvents = normalizeProctoringEvents(
+          bundle.proctoringEvents ?? bundle.proctoring_events,
+        );
         const cvAnalysis = resources.cvAnalysis;
         const jdMatch = resources.jdMatch;
         setState({
@@ -139,6 +161,12 @@ export function useCandidateReviewData(
           consentUnavailable: resources.consent.unavailable,
           auditEntries: resources.audit.data?.entries ?? [],
           auditUnavailable: resources.audit.unavailable,
+          proctoringEvents,
+          captureFlags: normalizeCaptureFlags(
+            bundle.captureFlags ?? bundle.capture_flags,
+            proctoringEvents,
+          ),
+          transcriptReview,
         });
         reportRetryAttemptRef.current = 0;
         setReportPending(false);
@@ -158,7 +186,11 @@ export function useCandidateReviewData(
     };
   }, [campaignId, candidateId, refreshKey, t]);
 
-  return { state, loading, error, setError, reportPending };
+  // Background refetch (after a transcript edit / re-evaluation); the page
+  // keeps rendering the current data until the new bundle lands.
+  const refresh = useCallback(() => setRefreshKey((value) => value + 1), []);
+
+  return { state, loading, error, setError, reportPending, refresh };
 }
 
 function normalizeChapters(raw: unknown): Chapter[] {
@@ -171,6 +203,10 @@ function normalizeChapters(raw: unknown): Chapter[] {
       start_ms: Number(chapter.start_ms ?? 0),
       end_ms: Number(chapter.end_ms ?? 0),
       sentence_text: String(chapter.sentence_text ?? chapter.text ?? ''),
+      speaker:
+        chapter.speaker === 'ai' || chapter.speaker === 'candidate'
+          ? chapter.speaker
+          : null,
     };
   });
 }

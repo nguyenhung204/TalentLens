@@ -6,6 +6,11 @@ import type { CvAnalysisResult } from '@/types/cv-analysis';
 import type { JdMatchResult } from '@/types/jd-match';
 import type { AuditEntry, SessionConsent, SessionDetail } from '@/types/report';
 import type {
+  ReEvaluationStarted,
+  TranscriptCorrectionResult,
+  TranscriptReview,
+} from '@/types/report-proctoring';
+import type {
   CandidateReviewResources,
   OptionalReportResource,
   PdfExportResult,
@@ -153,5 +158,39 @@ export function requestCandidateReportPdf(
     `/reports/export/${sessionPath(sessionId)}/pdf`,
     undefined,
     'Failed to export report',
+  );
+}
+
+/** P6: corrections, "needs re-evaluation" flag and the latest re-evaluation run. */
+export function getTranscriptReview(sessionId: string): Promise<TranscriptReview> {
+  return apiJson(
+    `/reports/${sessionPath(sessionId)}/transcript-review`,
+    undefined,
+    'Failed to load transcript corrections',
+  );
+}
+
+export function correctTranscript(
+  sessionId: string,
+  questionIndex: number,
+  body: { text: string; reason: string },
+): Promise<TranscriptCorrectionResult> {
+  return apiJson(
+    `/reports/${sessionPath(sessionId)}/transcript/${questionIndex}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+    'Failed to save transcript correction',
+  );
+}
+
+/** 202 while the run starts; 409 when one is already running. */
+export function requestReEvaluation(sessionId: string): Promise<ReEvaluationStarted> {
+  return apiJson(
+    `/reports/${sessionPath(sessionId)}/re-evaluate`,
+    { method: 'POST' },
+    'Failed to start re-evaluation',
   );
 }

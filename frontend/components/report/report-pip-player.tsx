@@ -11,6 +11,8 @@ import { Pause, Play } from '@phosphor-icons/react';
 import type { TFunction } from '@/lib/i18n';
 import { formatMs, questionLabel } from '@/lib/report-model';
 import type { Chapter } from '@/types/report';
+import type { ProctoringEvent } from '@/types/report-proctoring';
+import { SEVERITY_MARKER_CLASS, markerGeometry } from './report-insights';
 
 interface ChapterTick {
   globalIdx: number;
@@ -28,6 +30,10 @@ interface Props {
   activeChapter: number | null;
   onActiveChapterChange: (globalIdx: number | null) => void;
   onSeekReady?: (seek: (globalIdx: number, startMs: number) => void) => void;
+  /** P4 proctoring episodes drawn as a marker strip above the scrubber. */
+  markers?: ProctoringEvent[];
+  markerLabel?: (event: ProctoringEvent) => string;
+  onMarkerSelect?: (event: ProctoringEvent) => void;
 }
 
 function findChapterIndex(
@@ -55,6 +61,9 @@ export function ReportPipPlayer({
   activeChapter,
   onActiveChapterChange,
   onSeekReady,
+  markers = [],
+  markerLabel,
+  onMarkerSelect,
 }: Props) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const activeIdxRef = useRef(-1);
@@ -215,6 +224,36 @@ export function ReportPipPlayer({
           </div>
         )}
       </div>
+
+      {markers.length > 0 && durationMs > 0 && (
+        <div
+          className="relative ml-11 mr-[88px] h-3"
+          role="group"
+          aria-label={t('report.timeline.markersLabel')}
+          data-testid="proctor-marker-strip"
+        >
+          {markers.map((event) => {
+            const geometry = markerGeometry(event, durationMs);
+            if (!geometry) return null;
+            const label = markerLabel ? markerLabel(event) : event.type;
+            return (
+              <button
+                key={event.id}
+                type="button"
+                title={label}
+                aria-label={label}
+                data-severity={event.severity}
+                onClick={() => {
+                  seekTo(-1, event.startedAtMs);
+                  onMarkerSelect?.(event);
+                }}
+                className={`absolute top-0 h-3 min-w-[4px] rounded-sm opacity-80 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 ${SEVERITY_MARKER_CLASS[event.severity]}`}
+                style={{ left: `${geometry.left}%`, width: `${geometry.width}%` }}
+              />
+            );
+          })}
+        </div>
+      )}
 
       <div className="flex items-center gap-3">
         <button

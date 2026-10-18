@@ -1,11 +1,4 @@
-import {
-  Injectable,
-  Logger,
-  NotFoundException,
-  BadRequestException,
-  Inject,
-  OnModuleDestroy,
-} from '@nestjs/common';
+import { Injectable, Logger, Inject, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Client as MinioClient } from 'minio';
 import puppeteer, { Browser, Page } from 'puppeteer';
@@ -13,6 +6,7 @@ import pLimit from 'p-limit';
 import { DatabaseService } from '../database';
 import { MINIO_CLIENT, MINIO_PRESIGN_CLIENT } from '../files/minio.provider';
 import { runWithPdfQueueTimeout } from './pdf-queue';
+import { ReportAccessService } from './report-access.service';
 
 const BUCKET = 'interview-platform';
 const pdfLimit = pLimit(2);
@@ -38,7 +32,15 @@ export interface ReportListItem {
   report_status: 'ready' | 'processing' | 'attention';
   pip_status: string | null;
   pip_error: string | null;
+  /** GREEN | YELLOW | RED, or null while the integrity worker has not run. */
+  integrity_tag: string | null;
+  final_trust_score: number | null;
+  /** Transcript edited after the last re-evaluation started. */
+  needs_re_evaluation: boolean;
 }
+
+export const INTEGRITY_TAGS = ['GREEN', 'YELLOW', 'RED'] as const;
+export type IntegrityTagFilter = (typeof INTEGRITY_TAGS)[number] | 'NONE';
 
 const REPORT_LIST_DEFAULT_LIMIT = 500;
 const REPORT_LIST_MAX_LIMIT = 1000;
@@ -71,6 +73,7 @@ export class ReportService implements OnModuleDestroy {
     @Inject(MINIO_CLIENT) private readonly minio: MinioClient,
     @Inject(MINIO_PRESIGN_CLIENT) private readonly presign: MinioClient,
     private readonly config: ConfigService,
+    private readonly access: ReportAccessService,
   ) {}
 
   /**
@@ -79,7 +82,11 @@ export class ReportService implements OnModuleDestroy {
    */
   async listReports(
     userId: string,
-    page: { limit?: number; offset?: number } = {},
+    page: {
+      limit?: number;
+      offset?: number;
+      integrityTag?: IntegrityTagFilter;
+    } = {},
   ): Promise<ReportListItem[]> {
     // Optional pagination keeps the plain-array contract. Callers that send no
     // params get the newest REPORT_LIST_DEFAULT_LIMIT rows: a memory/latency
@@ -92,6 +99,8 @@ export class ReportService implements OnModuleDestroy {
       REPORT_LIST_MAX_LIMIT,
     );
     const offset = clampInt(page.offset, 0, 0, Number.MAX_SAFE_INTEGER);
+    // $4: NULL = all, 'NONE' = no integrity report yet, else exact tag.
+    const tag = page.integrityTag ?? null;
     const result = await this.db.query<ReportListItem>(
       `SELECT s.id AS session_id,
               candidate.id AS candidate_id,
@@ -102,7 +111,16 @@ export class ReportService implements OnModuleDestroy {
               s.completed_at,
               pip.status AS pip_status,
               COALESCE(pip.error_message, job.last_error) AS pip_error,
-              'ready' AS report_status
+              'ready' AS report_status,
+              UPPER(integrity.integrity_tag) AS integrity_tag,
+              integrity.final_trust_score::float8 AS final_trust_score,
+              (s.transcript_corrected_at IS NOT NULL AND NOT EXISTS (
+                 SELECT 1 FROM evaluation_runs AS run
+                 WHERE run.session_id = s.id
+                   AND run.run_trigger = 're_evaluation'
+                   AND run.status = 'completed'
+                   AND run.started_at >= s.transcript_corrected_at
+               )) AS needs_re_evaluation
        FROM interview_sessions AS s
        JOIN campaigns AS campaign ON campaign.id = s.campaign_id
        JOIN candidates AS candidate ON candidate.id = s.candidate_id
@@ -110,12 +128,18 @@ export class ReportService implements OnModuleDestroy {
          ON membership.org_id = campaign.organization_id
        LEFT JOIN interview_pip_media AS pip ON pip.session_id = s.id
        LEFT JOIN rich_media_jobs AS job ON job.session_id = s.id
+       LEFT JOIN integrity_reports AS integrity ON integrity.session_id = s.id
        WHERE membership.user_id = $1
          AND s.status = 'completed'
          AND pip.status = 'ready'
+         AND (
+           $4::text IS NULL
+           OR ($4::text = 'NONE' AND integrity.integrity_tag IS NULL)
+           OR UPPER(integrity.integrity_tag) = $4::text
+         )
        ORDER BY s.completed_at DESC NULLS LAST, s.created_at DESC, s.id
        LIMIT $2 OFFSET $3`,
-      [userId, limit, offset],
+      [userId, limit, offset, tag],
     );
     return result.rows;
   }
@@ -129,7 +153,7 @@ export class ReportService implements OnModuleDestroy {
     sessionId: string,
     accessToken: string | undefined,
   ): Promise<{ download_url: string; minio_path: string }> {
-    await this.assertHrAccess(userId, sessionId, true);
+    await this.access.assertReportReady(userId, sessionId);
 
     const queueWaitMs = 120_000;
 
@@ -205,6 +229,12 @@ export class ReportService implements OnModuleDestroy {
         timeout: 60_000,
       });
       await page.waitForSelector('#report-ready-to-print', { timeout: 60_000 });
+      // printToPDF does not wait for web fonts: printing before they load
+      // falls back to a system font without Vietnamese/punctuation glyphs,
+      // which pdftotext showed as "�".
+      await page
+        .evaluate('document.fonts.ready.then(() => true)')
+        .catch(() => undefined);
       const pdf = await page.pdf({
         format: 'A4',
         printBackground: true,
@@ -280,7 +310,10 @@ export class ReportService implements OnModuleDestroy {
     userId: string,
     sessionId: string,
   ): Promise<{ entries: AuditEntry[] }> {
-    const organizationId = await this.assertHrAccess(userId, sessionId, true);
+    const { organizationId } = await this.access.assertReportReady(
+      userId,
+      sessionId,
+    );
     await this.recordReportViewed(organizationId, userId, sessionId);
 
     const result = await this.db.query(
@@ -328,47 +361,5 @@ export class ReportService implements OnModuleDestroy {
         }`,
       );
     }
-  }
-
-  /**
-   * HR org members only — candidates (session owners) cannot export PDF.
-   * Returns the owning organization id so callers can attribute audit rows.
-   */
-  private async assertHrAccess(
-    userId: string,
-    sessionId: string,
-    requireReportReady = false,
-  ): Promise<string | null> {
-    const result = await this.db.query<{
-      id: string;
-      organization_id: string | null;
-      status: string;
-      pip_status: string | null;
-    }>(
-      `SELECT s.id, c.organization_id, s.status,
-              pip.status AS pip_status
-       FROM interview_sessions s
-       JOIN campaigns c ON c.id = s.campaign_id
-       JOIN organization_members om ON om.org_id = c.organization_id
-       LEFT JOIN interview_pip_media pip ON pip.session_id = s.id
-       WHERE s.id = $1 AND om.user_id = $2
-       GROUP BY s.id, c.organization_id, s.status, pip.status`,
-      [sessionId, userId],
-    );
-    const row = result.rows[0];
-    if (!row) {
-      throw new NotFoundException(
-        `Session ${sessionId} not found or forbidden`,
-      );
-    }
-    if (
-      requireReportReady &&
-      (row.status !== 'completed' || row.pip_status !== 'ready')
-    ) {
-      throw new BadRequestException(
-        `Report ${sessionId} is still processing rich media and offline STT`,
-      );
-    }
-    return row.organization_id ?? null;
   }
 }
