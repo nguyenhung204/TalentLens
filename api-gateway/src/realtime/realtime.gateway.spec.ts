@@ -403,6 +403,27 @@ describe('RealtimeGateway', () => {
       expect(client.join).toHaveBeenCalledWith('session:session-abc');
     });
 
+    it('extends the socket lifetime only after the join succeeds', async () => {
+      const extend = jest.spyOn(
+        (gateway as any).connections,
+        'extendForLiveSession',
+      );
+      const client = createMockSocket();
+      client.data = { userId: 'user-123' };
+
+      await gateway.handleSessionJoin(client, { sessionId: 'session-abc' });
+      expect(extend).toHaveBeenCalledWith(client);
+
+      extend.mockClear();
+      mockSessionQuery.getSession.mockRejectedValueOnce(new Error('nope'));
+      await expect(
+        gateway.handleSessionJoin(createMockSocket(), {
+          sessionId: 'session-abc',
+        }),
+      ).rejects.toThrow();
+      expect(extend).not.toHaveBeenCalled();
+    });
+
     it('should resolve and store the session language preference', async () => {
       const client = createMockSocket();
       client.data = { userId: 'user-123' };

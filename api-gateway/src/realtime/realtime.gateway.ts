@@ -261,6 +261,7 @@ export class RealtimeGateway
   ): Promise<{ acknowledged: boolean }> {
     this.connections.assertTokenActive(client);
     const session = await this.rooms.join(client, data?.sessionId);
+    this.connections.extendForLiveSession(client);
     this.audioIngress.resumeSession(data.sessionId);
     this.tts.initializeSession(data.sessionId, session.started_at);
     const userId = client.data?.userId as string | undefined;
