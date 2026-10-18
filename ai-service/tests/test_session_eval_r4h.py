@@ -125,6 +125,27 @@ def test_scores_are_clamped():
     assert [p.score for p in resp.per_question] == [10.0, 0.0]
 
 
+
+def test_scores_round_to_one_decimal_before_rating():
+    # 4.97 is shown as 5.0 (numeric(3,1), toFixed(1)), so it must be "average".
+    llm = ScriptedLLM(draft(pq(1, 4.97, ("I send an idempotency key", 1))))
+    resp = evaluate_session(llm, request(turn(1, "Retry safety?", EN_Q1)))
+    assert resp.per_question[0].score == pytest.approx(5.0)
+    assert resp.overall_score == pytest.approx(5.0)
+    assert resp.performance_rating == "average"
+
+
+def test_overall_from_rounds_half_up_before_rating():
+    from interview.evaluation.session_verify import overall_from
+
+    class Q:
+        def __init__(self, score: float) -> None:
+            self.score = score
+
+    # mean 8.45 -> shown 8.5 -> "excellent" (not "good" from the raw mean)
+    assert overall_from([Q(8.4), Q(8.5)]) == (8.5, "excellent")
+    assert overall_from([]) == (0.0, "poor")
+
 VI_Q1 = "Em dùng message queue để các service trao đổi với nhau."
 VI_Q3 = "Lần đó đơn hàng bị trừ kho hai lần, nên em làm thêm outbox pattern và consumer idempotent."
 

@@ -15,8 +15,8 @@ import (
 
 // versionedChanges lists every GetVersion change ID introduced for the async
 // turn path, Q1 prefetch, late-answer receipts, parallel evaluation emits,
-// greeting commands, record-only drain, route-failure stop and the
-// session.completed retry budget.
+// greeting commands, record-only drain, route-failure stop, the
+// session.completed retry budget and unanswered zero scores.
 var versionedChanges = []string{
 	asyncTurnSideEffectsChange,
 	prefetchQ1Change,
@@ -26,6 +26,7 @@ var versionedChanges = []string{
 	drainRecordOnlyChange,
 	routeFailureTerminalChange,
 	sessionCompletedRetryChange,
+	unansweredZeroScoresChange,
 }
 
 // versioningRecorder captures the activity calls the versioning tests assert on.

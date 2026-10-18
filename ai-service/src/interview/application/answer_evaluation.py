@@ -20,7 +20,7 @@ from ..evaluation.prompts import (
     normalize_expected_answer_fit,
     parse_semantic_match,
 )
-from ..evaluation.models import rating_for_score
+from ..evaluation.models import rating_for_score, round_score
 from ..evaluation.quote_alignment import load_sentence_chapters
 from ..evaluation.session import evaluate_session as run_evaluate_session
 from .errors import LLMServiceError
@@ -28,18 +28,22 @@ from .errors import LLMServiceError
 logger = logging.getLogger(__name__)
 
 
-def formula_overall(questions_and_answers: Any, *, fallback: float) -> tuple[float, str]:
+def formula_overall(questions_and_answers: Any) -> tuple[float, str]:
     """Mean of per-question scores (each clamped to 0-10) and its rating band.
 
-    Questions carry no weight today, so every question counts once. With no
-    scored question the model's value is the only signal and is kept.
+    Questions carry no weight today, so every question counts once. The
+    workflow sends every asked main question (unanswered ones as 0), so the
+    denominator matches the holistic pass. With no scored question the
+    session is 0 / "poor": a model-invented number is never kept. Scores are
+    rounded to one decimal (numeric(3,1), shown toFixed(1)) before the band
+    is picked so the label always matches the displayed value.
     """
     scores = [
-        max(0.0, min(10.0, float(qa.score)))
+        round_score(max(0.0, min(10.0, float(qa.score))))
         for qa in (questions_and_answers or [])
         if qa.score == qa.score  # drop NaN
     ]
-    overall = round(sum(scores) / len(scores), 2) if scores else float(fallback)
+    overall = round_score(sum(scores) / len(scores)) if scores else 0.0
     return overall, rating_for_score(overall)
 
 
@@ -185,7 +189,7 @@ class AnswerEvaluationMixin:
         start_time = time.monotonic()
 
         computed_overall, computed_rating = formula_overall(
-            request.questions_and_answers, fallback=5.0
+            request.questions_and_answers
         )
         user_prompt = build_session_summary_user_prompt(
             request.questions_and_answers,
@@ -220,11 +224,10 @@ class AnswerEvaluationMixin:
             )
 
             # The overall score is a formula over the per-question scores the
-            # workflow already computed, never the model's own number; the
-            # rating is the shared band for that score.
+            # workflow already computed, never the model's own number (not
+            # even with no scored question); the rating is the shared band.
             overall_score, performance_rating = formula_overall(
-                request.questions_and_answers,
-                fallback=model.overall_score,
+                request.questions_and_answers
             )
 
             summary_text = model.summary_text or (

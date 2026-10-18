@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strconv"
 	"testing"
+	"time"
 
 	pb "github.com/ai-interview/generated"
 )
@@ -209,5 +210,50 @@ func TestAppendExchanges_SkipsEmptyAndRepeat(t *testing.T) {
 	})
 	if len(got) != 1 || got[0].Answer != "a" {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+// Fallback (per-question) path must score the same asked set as the holistic
+// pass: unanswered main questions join the summary as 0.
+func TestUnansweredEvaluationRecords_ScoresSkippedMainQuestionsZero(t *testing.T) {
+	state := &WorkflowState{
+		Questions: []QuestionRecord{
+			{QuestionID: "greet", Topic: "greeting", QuestionIndex: 0},
+			{QuestionID: "q1", QuestionText: "Q one", Topic: "system design", QuestionIndex: 1},
+			{QuestionID: "q2", QuestionText: "Q two", Topic: "databases", QuestionIndex: 2},
+			{QuestionID: "", QuestionText: "Q three", Topic: "testing", QuestionIndex: 3},
+			{QuestionID: "fu", QuestionText: "Follow?", Topic: "follow_up", QuestionIndex: 4},
+		},
+		PendingAnswers: []PendingAnswer{
+			{QuestionID: "q1", QuestionText: "Q one", AnswerText: "answer one", QuestionIndex: 1},
+		},
+	}
+	at := time.Date(2026, 10, 18, 0, 0, 0, 0, time.UTC)
+	got := unansweredEvaluationRecords(state, at)
+	if len(got) != 2 {
+		t.Fatalf("want 2 unanswered records, got %+v", got)
+	}
+	if got[0].QuestionID != "q2" || got[0].QuestionIndex != 2 || got[0].Score != 0 || got[0].AnswerText != "" {
+		t.Fatalf("Q2 record wrong: %+v", got[0])
+	}
+	if got[1].QuestionID != "hr-q-3" || got[1].ExpectedAnswerFit != "no_match" || !got[1].EvaluatedAt.Equal(at) {
+		t.Fatalf("Q3 record wrong: %+v", got[1])
+	}
+}
+
+// No answers at all: every asked main question is a 0 record, so the summary
+// formula yields 0 instead of keeping a model-invented score.
+func TestUnansweredEvaluationRecords_NoAnswers(t *testing.T) {
+	state := &WorkflowState{
+		Questions: []QuestionRecord{
+			{QuestionID: "q1", QuestionText: "Q one", Topic: "go", QuestionIndex: 1},
+			{QuestionID: "q2", QuestionText: "Q two", Topic: "sql", QuestionIndex: 2},
+		},
+	}
+	if got := unansweredEvaluationRecords(state, time.Time{}); len(got) != 2 {
+		t.Fatalf("want 2 zero records, got %+v", got)
+	}
+	if got := unansweredEvaluationRecords(&WorkflowState{}, time.Time{}); len(got) != 0 {
+		t.Fatalf("no asked questions must yield nothing, got %+v", got)
 	}
 }

@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from .models import PerQuestionDraftModel, rating_for_score
+from .models import PerQuestionDraftModel, rating_for_score, round_score
 from .quote_alignment import normalize_quote, quote_found_in
 from .session_prompts import TurnView
 
@@ -226,7 +226,9 @@ def verify_questions(
         if draft.needs_human_review:
             result.review_reasons.append(draft.review_reason.strip() or text["unclear"])
 
-        result.score = round(float(score), 2)
+        # One decimal: the report stores numeric(3,1) and shows toFixed(1),
+        # so the rating must be derived from the value the candidate sees.
+        result.score = round_score(score)
         out.append(result)
     return out
 
@@ -236,7 +238,7 @@ def overall_from(questions: list[VerifiedQuestion]) -> tuple[float, str]:
         return 0.0, rating_for_score(0.0)
     total_weight = DEFAULT_QUESTION_WEIGHT * len(questions)
     overall = sum(q.score * DEFAULT_QUESTION_WEIGHT for q in questions) / total_weight
-    overall = round(overall, 2)
+    overall = round_score(overall)
     return overall, rating_for_score(overall)
 
 

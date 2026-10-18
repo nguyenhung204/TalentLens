@@ -457,8 +457,9 @@ class TestGenerateSessionSummary:
 
         assert isinstance(result, pb2.SessionSummaryResponse)
         assert result.session_id == "session-123"
-        # R4-H: mean of the question scores (7.5, 8.0), not the model's 7.2.
-        assert abs(result.overall_score - 7.75) < 0.01
+        # R4-H: mean of the question scores (7.5, 8.0), not the model's 7.2,
+        # rounded half-up to the one decimal the report stores.
+        assert abs(result.overall_score - 7.8) < 0.01
         assert result.performance_rating == "good"
         assert "solid technical knowledge" in result.summary_text
         assert len(result.strengths) == 3
@@ -476,7 +477,7 @@ class TestGenerateSessionSummary:
             "recommendations": ["Keep it up"],
         }
         result = service.generate_session_summary(summary_request)
-        assert abs(result.overall_score - 7.75) < 0.01
+        assert abs(result.overall_score - 7.8) < 0.01
         assert result.performance_rating == "good"
 
     def test_summary_question_scores_are_clamped(self, service, fake):
@@ -546,6 +547,24 @@ class TestGenerateSessionSummary:
         result = service.generate_session_summary(request)
 
         assert result.session_id == "session-empty"
+        # No scored question: 0 / poor, never the model's invented 7.2.
+        assert result.overall_score == 0.0
+        assert result.performance_rating == "poor"
+
+    def test_summary_unanswered_questions_count_as_zero(self, service, fake):
+        # The workflow sends unanswered main questions as 0-score entries, so
+        # the denominator is every asked question (same as the holistic pass).
+        fake.default = SAMPLE_SUMMARY_RESPONSE
+        result = service.generate_session_summary(_summary_request_with_scores(8.0, 7.0, 0.0))
+        assert result.overall_score == pytest.approx(5.0)
+        assert result.performance_rating == "average"
+
+    def test_summary_rounds_before_rating(self, service, fake):
+        fake.default = SAMPLE_SUMMARY_RESPONSE
+        # mean 4.95 -> shown 5.0 -> "average", not "needs improvement".
+        result = service.generate_session_summary(_summary_request_with_scores(4.9, 5.0))
+        assert result.overall_score == pytest.approx(5.0)
+        assert result.performance_rating == "average"
 
     def test_summary_formats_qa_pairs_in_prompt(self, service, fake, summary_request):
         fake.default = SAMPLE_SUMMARY_RESPONSE

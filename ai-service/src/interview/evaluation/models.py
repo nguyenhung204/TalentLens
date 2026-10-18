@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import math
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -171,6 +172,12 @@ RATING_BANDS: tuple[tuple[float, str], ...] = (
     (5.0, "average"),
     (3.0, "needs improvement"),
 )
+
+
+def round_score(score: float) -> float:
+    """One decimal, half away from zero (as Postgres numeric(3,1) and JS
+    toFixed(1) show it), so a rating is always picked from the shown value."""
+    return float(Decimal(str(float(score))).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
 
 
 def rating_for_score(score: float) -> str:
