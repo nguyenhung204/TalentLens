@@ -9,6 +9,8 @@ export const DEAD_LETTER_TOPIC_SUFFIX = '.dlq';
 export const DLQ_HEADER_REASON = 'x-dlq-reason';
 export const DLQ_HEADER_SOURCE_TOPIC = 'x-dlq-source-topic';
 export const DLQ_HEADER_ATTEMPTS = 'x-dlq-attempts';
+/** Which service parked the record (read by the admin DLQ archiver). */
+export const DLQ_HEADER_SOURCE_SERVICE = 'x-dlq-source-service';
 
 /** The shared producer retries forever during a broker outage; bound it here. */
 const DEAD_LETTER_PUBLISH_TIMEOUT_MS = 10_000;
@@ -91,6 +93,7 @@ export class KafkaDeadLetterService {
             [DLQ_HEADER_REASON]: reason,
             [DLQ_HEADER_SOURCE_TOPIC]: input.topic,
             [DLQ_HEADER_ATTEMPTS]: String(attempts),
+            [DLQ_HEADER_SOURCE_SERVICE]: 'api-gateway',
           },
         },
       ],

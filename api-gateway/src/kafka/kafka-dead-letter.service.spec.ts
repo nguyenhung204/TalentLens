@@ -49,6 +49,7 @@ describe('KafkaDeadLetterService', () => {
             'x-dlq-reason': 'Unexpected end of JSON input',
             'x-dlq-source-topic': 'session.completed',
             'x-dlq-attempts': '1',
+            'x-dlq-source-service': 'api-gateway',
           },
         },
       ],
