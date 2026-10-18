@@ -1,5 +1,5 @@
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
-import type { PoolClient } from 'pg';
+import type { PoolClient, QueryResult, QueryResultRow } from 'pg';
 import type { TransactionManager } from '../database';
 import type { SessionRow } from '../database/repositories/session.repository';
 
@@ -78,6 +78,41 @@ function capacityMode(env: NodeJS.ProcessEnv): CapacityMode {
   return raw === 'enforce' ? 'enforce' : DEFAULT_CAPACITY_MODE;
 }
 
+/** Anything that can run a parameterised query (PoolClient, DatabaseService). */
+export interface LiveSessionQueryable {
+  query<R extends QueryResultRow = QueryResultRow>(
+    text: string,
+    values?: unknown[],
+  ): Promise<QueryResult<R>>;
+}
+
+/**
+ * The single definition of "sessions holding a live seat": every 'starting'
+ * row plus interviewing/paused rows younger than the abandoned-seat age cap.
+ * Shared by admission control and the admin ops page so the number an admin
+ * sees is exactly the number admission compares against the capacity.
+ */
+export async function countLiveSessions(
+  db: LiveSessionQueryable,
+  maxAgeMinutes: number,
+  options: { excludeSessionId?: string } = {},
+): Promise<number> {
+  const counted = await db.query<{ live: number | string }>(
+    `SELECT COUNT(*)::int AS live
+     FROM interview_sessions
+     WHERE ($2::uuid IS NULL OR id <> $2::uuid)
+       AND (
+         status = 'starting'
+         OR (
+           status = ANY($1::text[])
+           AND COALESCE(started_at, created_at) > NOW() - make_interval(mins => $3)
+         )
+       )`,
+    [AGED_LIVE_SESSION_STATUSES, options.excludeSessionId ?? null, maxAgeMinutes],
+  );
+  return Number(counted.rows[0]?.live ?? 0);
+}
+
 export class LiveSessionAdmission {
   private readonly logger = new Logger(LiveSessionAdmission.name);
 
@@ -131,20 +166,9 @@ export class LiveSessionAdmission {
       await client.query('SELECT pg_advisory_xact_lock($1)', [
         LIVE_ADMISSION_LOCK_KEY,
       ]);
-      const counted = await client.query<{ live: number }>(
-        `SELECT COUNT(*)::int AS live
-         FROM interview_sessions
-         WHERE id <> $2
-           AND (
-             status = 'starting'
-             OR (
-               status = ANY($1::text[])
-               AND COALESCE(started_at, created_at) > NOW() - make_interval(mins => $3)
-             )
-           )`,
-        [AGED_LIVE_SESSION_STATUSES, sessionId, this.maxAgeMinutes],
-      );
-      const live = Number(counted.rows[0]?.live ?? 0);
+      const live = await countLiveSessions(client, this.maxAgeMinutes, {
+        excludeSessionId: sessionId,
+      });
       if (live >= capacity) {
         if (this.mode === 'enforce') {
           throw new CapacityFullException(this.retryAfterSec);

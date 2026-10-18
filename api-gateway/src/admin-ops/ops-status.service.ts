@@ -3,8 +3,8 @@ import { DatabaseService, TransactionManager } from '../database';
 import { DependencyCheckerService } from '../health/dependency-checker.service';
 import { MailQueueAdminService } from '../mail/mail-queue-admin.service';
 import {
-  LIVE_SESSION_STATUSES,
   LiveSessionAdmission,
+  countLiveSessions,
 } from '../interviews/live-session-admission';
 import { KafkaLagService, KafkaLagSnapshot } from './kafka-lag.service';
 import { INTEGRITY_GRACE_MINUTES } from './session-ops.service';
@@ -49,6 +49,7 @@ export interface OpsStatus {
     { status: ProbeState; detail?: string; lastSeenAt?: string }
   >;
   kafka: KafkaLagSnapshot;
+  /** capacity 0 = LIVE_SESSION_CAPACITY not configured (no limit). */
   liveSessions: { active: number; capacity: number; mode: string };
   richMedia: Record<string, number>;
   outbox: { pending: number; failed: number; oldestPendingAt: string | null };
@@ -178,12 +179,10 @@ export class OpsStatusService {
   }
 
   private async liveSessions(): Promise<OpsStatus['liveSessions']> {
-    const result = await this.db.query<{ active: string }>(
-      `SELECT COUNT(*)::text AS active FROM interview_sessions WHERE status = ANY($1::text[])`,
-      [LIVE_SESSION_STATUSES],
-    );
+    // Same predicate as admission (age cap included): abandoned rows past
+    // LIVE_SESSION_MAX_AGE_MIN do not hold a seat, so they are not "live".
     return {
-      active: Number(result.rows[0]?.active ?? 0),
+      active: await countLiveSessions(this.db, this.admission.maxAgeMinutes),
       capacity: this.admission.capacity,
       mode: this.admission.mode,
     };

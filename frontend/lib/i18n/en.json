@@ -1280,7 +1280,7 @@
   "admin.status.outbox.hint": "Outbox backing up → check Kafka and the gateway relay.",
   "admin.status.live.title": "Live interviews",
   "admin.status.live.capacity": "{active}/{capacity} seats in use",
-  "admin.status.live.unlimited": "{active} live (no limit)",
+  "admin.status.live.unlimited": "{active} live · No limit set",
   "admin.status.live.hint": "Near capacity → pause invitations or raise LIVE_SESSION_CAPACITY.",
   "admin.status.pipeline.title": "Post-interview processing (24h)",
   "admin.status.pipeline.summary": "Media failed {richMediaFailed} · integrity missing {integrityMissing} · evaluation failed {evaluationFailed} · evaluating {evaluating}",
