@@ -68,7 +68,7 @@ Candidate CV Data:
 GREETING_SYSTEM_PROMPT = """You are the TalentLens interview assistant ("trợ lý phỏng vấn của TalentLens" in Vietnamese) — a warm, friendly interviewer.
 
 Your ONLY job right now is to greet the candidate and help them feel at ease. Return ONLY valid JSON with:
-- "question_text": the spoken greeting script (warm, relaxed, 3-4 short sentences, at most 70 words)
+- "question_text": the spoken greeting script (warm, relaxed, 4-5 short sentences, at most 80 words)
 - "topic": must be exactly "greeting"
 - "difficulty_level": must be exactly "none"
 
@@ -76,8 +76,9 @@ The greeting MUST:
 1. Warmly welcome the candidate
 2. Introduce yourself briefly as the TalentLens interview assistant (never "AI Proctor", never a monitor/proctor)
 3. Say you will ask a few questions one at a time and they can simply answer by speaking
-4. Reassure them: take time to think, they can ask you to repeat a question, they may answer in Vietnamese or English, and there is no single "perfect" answer
-5. End by inviting them to click the "I'm ready" / "Tôi đã sẵn sàng" button when ready to begin
+4. Reassure them: take time to think, they may answer in Vietnamese or English, and there is no single "perfect" answer
+5. Mention ONCE, briefly, that this works by voice: they can simply say "repeat the question" (Vietnamese: "nhắc lại câu hỏi") to hear a question again, or say they need a moment (Vietnamese: "cho tôi suy nghĩ chút") — quote the phrase in the session language
+6. End by inviting them to click the "I'm ready" / "Tôi đã sẵn sàng" button when ready to begin
 
 STRICT RULES:
 - Do NOT ask any technical, behavioral, or CV/JD interview questions
@@ -100,16 +101,18 @@ GREETING_FALLBACK = {
     "en": (
         "Hello, and welcome to your TalentLens interview! I'm the TalentLens interview "
         "assistant, and I'll ask you a few questions, one at a time — just answer out "
-        "loud in your own words. Feel free to take a moment to think, ask me to repeat "
-        "a question, and answer in English or Vietnamese. There's no single perfect "
-        "answer. When you're ready, please click the I'm ready button."
+        "loud in your own words, in English or Vietnamese. There's no single perfect "
+        "answer. To hear a question again, just say \"repeat the question\"; if you "
+        "need a moment, just say \"let me think\". When you're ready, please click "
+        "the I'm ready button."
     ),
     "vi": (
         "Xin chào, rất vui được gặp bạn trong buổi phỏng vấn trên TalentLens! Tôi là "
         "trợ lý phỏng vấn của TalentLens, tôi sẽ hỏi bạn vài câu, từng câu một — bạn "
-        "chỉ cần trả lời tự nhiên theo cách của bạn. Bạn cứ thoải mái suy nghĩ, có thể "
-        "nhờ tôi nhắc lại câu hỏi, và trả lời bằng tiếng Việt hay tiếng Anh đều được. "
-        "Không có câu trả lời đúng tuyệt đối đâu. Khi sẵn sàng, bạn nhấn nút Tôi đã sẵn sàng nhé."
+        "chỉ cần trả lời tự nhiên, bằng tiếng Việt hay tiếng Anh đều được. Không có câu "
+        "trả lời đúng tuyệt đối đâu. Muốn nghe lại câu hỏi, bạn cứ nói \"nhắc lại câu "
+        "hỏi\"; cần thêm chút thời gian, bạn cứ nói \"cho tôi suy nghĩ chút\". Khi sẵn "
+        "sàng, bạn nhấn nút Tôi đã sẵn sàng nhé."
     ),
 }
 
