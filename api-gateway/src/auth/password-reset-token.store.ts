@@ -26,19 +26,32 @@ export class PasswordResetTokenStore {
         : DEFAULT_TTL_SECONDS;
   }
 
+  /**
+   * Keeps exactly one live token per user without a read-then-write race:
+   * the new token is stored first, then `SET ... GET` swaps the per-user
+   * pointer atomically and returns the hash it replaced, which is deleted.
+   * Two concurrent issues each delete the other's (or the old) token, so the
+   * survivor is always the one the pointer names.
+   */
   async issue(userId: string): Promise<string> {
     const token = randomBytes(32).toString('hex');
     const hash = this.hash(token);
-    const userKey = `${USER_PREFIX}${userId}`;
-    const previousHash = await this.redis.get(userKey);
-    if (previousHash) await this.redis.del(`${TOKEN_PREFIX}${previousHash}`);
     await this.redis.set(
       `${TOKEN_PREFIX}${hash}`,
       userId,
       'EX',
       this.ttlSeconds,
     );
-    await this.redis.set(userKey, hash, 'EX', this.ttlSeconds);
+    const previousHash = await this.redis.set(
+      `${USER_PREFIX}${userId}`,
+      hash,
+      'EX',
+      this.ttlSeconds,
+      'GET',
+    );
+    if (previousHash && previousHash !== hash) {
+      await this.redis.del(`${TOKEN_PREFIX}${previousHash}`);
+    }
     return token;
   }
 
