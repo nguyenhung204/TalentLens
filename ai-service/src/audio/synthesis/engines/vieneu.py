@@ -34,7 +34,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import Any, Generator
+from typing import TYPE_CHECKING, Any, Generator
 
 import numpy as np
 
@@ -48,7 +48,11 @@ from ..audio_processing import (
     normalize_peak,
 )
 from ..stream_packing import StreamPacker, pump_in_worker
+from .vieneu_voices import ensure_known_voice, preset_voice_names
 from infrastructure.settings import cfg
+
+if TYPE_CHECKING:
+    from ..capacity import SynthesisLimiter
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +70,6 @@ DEFAULT_SAMPLE_RATE = 48_000
 # Đoan Trang: Nữ · Bắc · Phong cách tự nhiên — warm, conversational, strong En–Vi code-switching.
 DEFAULT_VOICE_VI = "Đoan Trang"
 DEFAULT_STYLE_VI = "tu_nhien"
-FALLBACK_VOICE = "Đoan Trang"
 
 # Constants sourced from platform_settings at runtime via cfg.
 # These module-level names are read once at class-instantiation; VieNeuTTSEngine
@@ -158,56 +161,9 @@ class VieNeuTTSEngine:
             "tts.vieneu.style_vi", DEFAULT_STYLE_VI
         )
 
-    def _preset_voice_names(self, engine: Any) -> list[str]:
-        """Return the canonical short voice names the engine actually accepts.
-
-        VieNeu v3.3.0's list_preset_voices() yields (long_label, short_name)
-        tuples.  Only the short_name (index 1) is accepted by infer/infer_stream.
-        """
-        names: list[str] = []
-        list_fn = getattr(engine, "list_preset_voices", None)
-        if callable(list_fn):
-            try:
-                for item in list_fn() or []:
-                    if isinstance(item, (tuple, list)) and len(item) >= 2:
-                        # Prefer the short name (index 1) — the long label at
-                        # index 0 is display-only and rejected by infer().
-                        short = str(item[1]).strip()
-                        if short:
-                            names.append(short)
-                    elif isinstance(item, str) and item.strip():
-                        names.append(item.strip())
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("list_preset_voices failed: %s", exc)
-        stored = getattr(engine, "_preset_voices", None)
-        if isinstance(stored, dict):
-            names.extend(str(k) for k in stored.keys())
-        seen: set[str] = set()
-        out: list[str] = []
-        for n in names:
-            if n not in seen:
-                seen.add(n)
-                out.append(n)
-        return out
-
-    def _ensure_known_voice(self, engine: Any, voice: str) -> str:
-        requested = (voice or "").strip()
-        names = self._preset_voice_names(engine)
-        if not names:
-            return requested or FALLBACK_VOICE
-        if requested in names:
-            return requested
-        lowered = {n.casefold(): n for n in names}
-        if requested.casefold() in lowered:
-            return lowered[requested.casefold()]
-        fallback = FALLBACK_VOICE if FALLBACK_VOICE in names else names[0]
-        logger.warning(
-            "[VieNeu-TTS] Voice %r not in presets — using %r. Available: %s",
-            requested,
-            fallback,
-            names,
-        )
-        return fallback
+    # Preset lookup lives in vieneu_voices (pure functions, no engine state).
+    _preset_voice_names = staticmethod(preset_voice_names)
+    _ensure_known_voice = staticmethod(ensure_known_voice)
 
     def _ensure_engine(self) -> Any:
         if self._engine is not None:
@@ -425,8 +381,12 @@ class VieNeuTTSEngine:
         self,
         text: str,
         voice_hint: str = "vi",
+        limiter: SynthesisLimiter | None = None,
     ) -> Generator[bytes, None, None]:
-        """Yield true-stream mini-WAVs per sentence (worker-thread safe)."""
+        """Yield true-stream mini-WAVs per sentence (worker-thread safe).
+
+        ``limiter`` bounds engine steps on the worker (see ``_pump_packs``).
+        """
         clean_all = normalize_mixed_language_text((text or "").strip())
         if not clean_all:
             return
@@ -440,11 +400,9 @@ class VieNeuTTSEngine:
         if not sentences:
             return
         engine = self._ensure_engine()
-        # Read voice/style live from cfg (hot-reloadable).
-        live_voice_vi = self._voice_vi_override or cfg.get("tts.vieneu.voice_vi", DEFAULT_VOICE_VI)
-        live_style_vi = self._style_vi_override or cfg.get("tts.vieneu.style_vi", DEFAULT_STYLE_VI)
-        voice = self._ensure_known_voice(engine, self.resolve_voice(voice_hint, live_voice_vi))
-        style = live_style_vi
+        # Voice/style are read live from cfg (hot-reloadable).
+        voice = self._ensure_known_voice(engine, self.resolve_voice(voice_hint))
+        style = self.resolve_style(voice_hint)
         logger.info(
             "[VieNeu-TTS] synthesize hint=%s voice=%s style=%s sentences=%d chars=%d",
             voice_hint,
@@ -456,7 +414,7 @@ class VieNeuTTSEngine:
         speakable = [s.strip() for s in sentences if len(s.strip()) >= 2]
         if not speakable:
             return
-        yield from self._pump_packs(speakable, voice, style, engine)
+        yield from self._pump_packs(speakable, voice, style, engine, limiter)
 
     def _pump_packs(
         self,
@@ -464,16 +422,22 @@ class VieNeuTTSEngine:
         voice: str,
         style: str,
         engine: Any,
+        limiter: SynthesisLimiter | None = None,
     ) -> Generator[bytes, None, None]:
-        """Synthesize on a worker thread; yield packs as the consumer drains."""
+        """Synthesize on a worker thread; yield packs as the consumer drains.
+
+        The capacity slot is taken per engine step *inside* the infer lock
+        (lock order: infer lock -> slot), never around the consumer's next():
+        a consumer holding the slot while its worker waited for the infer lock
+        deadlocked against another worker parked on a full queue.
+        """
         def produce(stop: threading.Event) -> Generator[bytes, None, None]:
             for sentence in sentences:
                 if stop.is_set():
                     return
                 with self._infer_lock:
-                    yield from self._stream_sentence_wavs(
-                        sentence, voice, style, engine
-                    )
+                    wavs = self._stream_sentence_wavs(sentence, voice, style, engine)
+                    yield from limiter.iter_limited(wavs) if limiter else wavs
 
         yield from pump_in_worker(
             produce,

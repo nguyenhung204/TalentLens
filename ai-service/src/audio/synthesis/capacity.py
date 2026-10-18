@@ -5,7 +5,9 @@ Both are off by default (behaviour unchanged):
 * ``TTS_MAX_CONCURRENCY`` (default 0 = unlimited) bounds how many utterances
   synthesize at the same instant. The slot is held only while the engine is
   producing the next chunk, never while the gRPC consumer drains it, so a slow
-  client cannot pin a slot.
+  client cannot pin a slot. ``iter_limited`` must wrap the engine generator on
+  the thread that runs inference (VieNeu's worker, Piper's caller), never a
+  queue-draining consumer — see ``VieNeuTTSEngine._pump_packs``.
 * ``TTS_PHRASE_CACHE_MB`` (default 0 = off) caches the audio of *fixed*
   interviewer phrases (closing line, route fallback / redirect acks). Only text
   that exactly matches the fixed-phrase registry is cacheable — personalised

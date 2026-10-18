@@ -181,3 +181,63 @@ def test_cache_off_by_default_even_for_fixed_phrase(monkeypatch):
     list(service.generate(_req(CLOSING_EN)))
     list(service.generate(_req(CLOSING_EN)))
     assert piper.synthesize_stream.call_count == 2
+
+
+# --- limiter + VieNeu worker thread (no deadlock) ----------------------------
+
+PACKS_PER_UTTERANCE = 12
+STREAM_TIMEOUT_SECONDS = 10.0
+
+
+def _vieneu_service(monkeypatch, max_concurrency: str) -> TTSService:
+    from audio.synthesis.engines import vieneu as vieneu_module
+    from audio.synthesis.engines.vieneu import VieNeuTTSEngine
+
+    monkeypatch.setenv("TTS_MAX_CONCURRENCY", max_concurrency)
+    monkeypatch.delenv("TTS_PHRASE_CACHE_MB", raising=False)
+    _settings(monkeypatch, provider="vieneu")
+    # Tiny hand-off queue so a slow consumer parks its worker on put().
+    monkeypatch.setattr(vieneu_module, "STREAM_QUEUE_MAX_PACKS", 1)
+
+    def fake_sentence(self, text, voice, style, engine):  # noqa: ARG001
+        for index in range(PACKS_PER_UTTERANCE):
+            time.sleep(0.002)  # an "engine step"
+            yield f"{text[:1]}{index}".encode()
+
+    monkeypatch.setattr(VieNeuTTSEngine, "_stream_sentence_wavs", fake_sentence)
+    monkeypatch.setattr(VieNeuTTSEngine, "_ensure_known_voice", staticmethod(lambda e, v: v))
+    vieneu = VieNeuTTSEngine(engine=MagicMock())
+
+    def install(self):
+        self._vieneu = vieneu
+
+    with patch.object(TTSService, "_try_init_vieneu_lazy", install), patch.object(
+        TTSService, "_try_init_piper", return_value=None
+    ):
+        return TTSService()
+
+
+def test_two_vieneu_streams_with_one_slot_do_not_deadlock(monkeypatch):
+    """Old code held the slot around the consumer's next(): consumer A (slot)
+    waited for worker A, worker A for the infer lock held by worker B, worker B
+    for its full queue, and consumer B for the slot."""
+    service = _vieneu_service(monkeypatch, "1")
+    results: dict[str, list[bytes]] = {}
+
+    def consume(name: str, delay: float) -> None:
+        out: list[bytes] = []
+        for chunk in service.generate(_req(f"{name} xin chào bạn", voice="vi")):
+            time.sleep(delay)  # slow gRPC writer
+            out.append(chunk.data)
+        results[name] = out
+
+    threads = [
+        threading.Thread(target=consume, args=("A", 0.001), daemon=True),
+        threading.Thread(target=consume, args=("B", 0.004), daemon=True),
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(STREAM_TIMEOUT_SECONDS)
+    assert not any(t.is_alive() for t in threads), "TTS streams deadlocked"
+    assert [len(results[n]) for n in ("A", "B")] == [PACKS_PER_UTTERANCE] * 2

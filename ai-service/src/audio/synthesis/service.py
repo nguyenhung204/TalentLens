@@ -389,9 +389,10 @@ class TTSService:
     ) -> Iterator[pb2.AudioChunk]:
         """Yield mini-WAV / sentence WAV chunks from VieNeu."""
         assert self._vieneu is not None
+        # VieNeu synthesizes on its own worker thread: the slot is taken there.
         yield from self._emit(
             "vieneu",
-            self._vieneu.synthesize_stream(text, voice_hint=voice_id),
+            self._vieneu.synthesize_stream(text, voice_hint=voice_id, limiter=self._limiter),
             voice_id,
             session_id,
             cache_text,
@@ -406,9 +407,10 @@ class TTSService:
     ) -> Iterator[pb2.AudioChunk]:
         """Yield each sentence WAV as soon as Piper finishes it."""
         assert self._piper is not None
+        # Piper synthesizes inside next() on this thread: bound that step.
         yield from self._emit(
             "piper",
-            self._piper.synthesize_stream(text, voice_hint=voice_id),
+            self._limiter.iter_limited(self._piper.synthesize_stream(text, voice_hint=voice_id)),
             voice_id,
             session_id,
             cache_text,
@@ -422,9 +424,9 @@ class TTSService:
         session_id: str,
         cache_text: str | None,
     ) -> Iterator[pb2.AudioChunk]:
-        """Bounded-concurrency chunk stream; stores complete fixed phrases."""
+        """Chunk stream (already capacity-bounded); stores complete fixed phrases."""
         collected: list[bytes] | None = [] if cache_text is not None else None
-        for sequence_number, wav in enumerate(self._limiter.iter_limited(wavs)):
+        for sequence_number, wav in enumerate(wavs):
             if collected is not None:
                 collected.append(wav)
             yield pb2.AudioChunk(
