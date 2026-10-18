@@ -31,6 +31,7 @@ import generated_imports  # noqa: F401,E402
 import ai_service_pb2 as pb2  # noqa: E402
 
 from tests.fakes import FakeLLMClient  # noqa: E402
+from interview.evaluation.session_prompts import EVALUATION_LANGUAGE_INSTRUCTIONS  # noqa: E402
 
 
 # --- Sample LLM Responses ---
@@ -183,6 +184,18 @@ def summary_request():
                 ),
                 score=8.0,
             ),
+        ],
+    )
+
+
+def _summary_request_with_scores(*scores: float) -> pb2.SessionSummaryRequest:
+    return pb2.SessionSummaryRequest(
+        session_id="session-123",
+        questions_and_answers=[
+            pb2.QuestionAndAnswer(
+                question_id=f"q-{i}", question_text=f"Q{i}", answer_text=f"A{i}", score=score
+            )
+            for i, score in enumerate(scores, 1)
         ],
     )
 
@@ -367,7 +380,7 @@ class TestEvaluateAnswer:
 
         call = fake.calls[0]
         assert ANSWER_EVALUATION_SYSTEM_PROMPT in call.system_prompt
-        assert LANGUAGE_SYSTEM_INSTRUCTIONS["en"] in call.system_prompt
+        assert EVALUATION_LANGUAGE_INSTRUCTIONS["en"] in call.system_prompt
         assert "microservices architecture" in call.user_prompt
         assert "12 services" in call.user_prompt
 
@@ -444,14 +457,16 @@ class TestGenerateSessionSummary:
 
         assert isinstance(result, pb2.SessionSummaryResponse)
         assert result.session_id == "session-123"
-        assert abs(result.overall_score - 7.2) < 0.01
+        # R4-H: mean of the question scores (7.5, 8.0), not the model's 7.2.
+        assert abs(result.overall_score - 7.75) < 0.01
         assert result.performance_rating == "good"
         assert "solid technical knowledge" in result.summary_text
         assert len(result.strengths) == 3
         assert len(result.areas_for_improvement) == 2
         assert len(result.recommendations) == 2
+        assert "7.8/10 (good)" in fake.calls[0].user_prompt
 
-    def test_summary_score_clamped_to_range(self, service, fake, summary_request):
+    def test_summary_ignores_model_overall(self, service, fake, summary_request):
         fake.default = {
             "overall_score": 12.0,
             "performance_rating": "excellent",
@@ -461,18 +476,14 @@ class TestGenerateSessionSummary:
             "recommendations": ["Keep it up"],
         }
         result = service.generate_session_summary(summary_request)
-        assert result.overall_score == 10.0
+        assert abs(result.overall_score - 7.75) < 0.01
+        assert result.performance_rating == "good"
 
-    def test_summary_derives_rating_from_score(self, service, fake, summary_request):
-        fake.default = {
-            "overall_score": 8.5,
-            "performance_rating": "invalid_rating",
-            "summary_text": "Great session.",
-            "strengths": ["Strong"],
-            "areas_for_improvement": ["Minor"],
-            "recommendations": ["Continue"],
-        }
-        result = service.generate_session_summary(summary_request)
+    def test_summary_question_scores_are_clamped(self, service, fake):
+        fake.default = {"overall_score": 1.0, "summary_text": "x"}
+        request = _summary_request_with_scores(12.0, 9.0)
+        result = service.generate_session_summary(request)
+        assert abs(result.overall_score - 9.5) < 0.01
         assert result.performance_rating == "excellent"
 
     @pytest.mark.parametrize(
@@ -483,20 +494,20 @@ class TestGenerateSessionSummary:
             (5.5, "average"),
             (4.0, "needs improvement"),
             (2.0, "poor"),
+            (0.0, "poor"),
         ],
     )
-    def test_summary_rating_thresholds(
-        self, service, fake, summary_request, score, expected_rating
-    ):
+    def test_summary_rating_thresholds(self, service, fake, score, expected_rating):
         fake.default = {
-            "overall_score": score,
-            "performance_rating": "wrong",  # Force derivation from score
+            "overall_score": 5.0,
+            "performance_rating": "wrong",
             "summary_text": "Session text.",
             "strengths": ["S1"],
             "areas_for_improvement": ["A1"],
             "recommendations": ["R1"],
         }
-        result = service.generate_session_summary(summary_request)
+        result = service.generate_session_summary(_summary_request_with_scores(score))
+        assert result.overall_score == score
         assert result.performance_rating == expected_rating, (
             f"Score {score} should map to '{expected_rating}', "
             f"got '{result.performance_rating}'"

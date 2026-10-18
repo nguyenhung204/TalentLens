@@ -25,6 +25,7 @@ from interview.llm_service import (
 )
 
 from tests.fakes import FakeLLMClient
+from interview.evaluation.session_prompts import EVALUATION_LANGUAGE_INSTRUCTIONS
 
 
 # --- Strategies ---
@@ -186,7 +187,14 @@ class TestLanguageInstructionInAllPrompts:
         """
         service = LLMService(llm_client=FakeLLMClient())
 
-        expected_instruction = LANGUAGE_SYSTEM_INSTRUCTIONS[language_preference]
+        # Evaluation prompts use the evaluation rule (narrative in the session
+        # language, quotes verbatim in any language) instead of the
+        # conversational "do not use any English" rule (R4-H).
+        expected_instruction = (
+            LANGUAGE_SYSTEM_INSTRUCTIONS[language_preference]
+            if prompt_type == "question_generation"
+            else EVALUATION_LANGUAGE_INSTRUCTIONS[language_preference]
+        )
 
         if prompt_type == "question_generation":
             system_prompt = service._build_question_system_prompt(

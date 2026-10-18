@@ -45,7 +45,17 @@ def test_evaluate_session_maps_coverage_and_aligns_quote():
                 "strengths": ["transfer"],
                 "weaknesses": [],
                 "improvement_suggestions": [],
-            }
+            },
+            {
+                "question_index": 3,
+                "score": 8.0,
+                "evidence": [
+                    {
+                        "quote": "I used polymorphism via the strategy pattern.",
+                        "source_question_index": 3,
+                    }
+                ],
+            },
         ],
     }
     req = pb2.SessionEvaluationRequest(
@@ -83,3 +93,5 @@ def test_evaluate_session_maps_coverage_and_aligns_quote():
     assert resp.coverage[0].assigned_question_index == 1
     assert resp.coverage[0].start_ms == 41000
     assert resp.per_question[0].question_id == "hr-q-1"
+    # Q1's evidence was spoken in Q3: credited and labelled.
+    assert "Supplemented in Q3" in resp.per_question[0].semantic_match.hr_notes

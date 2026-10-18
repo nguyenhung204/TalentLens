@@ -10,7 +10,7 @@ import ai_service_pb2 as pb2
 from cv_analysis.llm_client.prompt_safety import UNTRUSTED_DATA_NOTICE, untrusted_block
 
 from ..prompts.evaluation_fewshot import EVALUATION_FEWSHOT_BLOCK
-from ..question_gen import LANGUAGE_SYSTEM_INSTRUCTIONS
+from .session_prompts import EVALUATION_LANGUAGE_INSTRUCTIONS
 
 # workflow-service folds the campaign expected answer into the JD context
 # under this marker (EvaluationRequest has no dedicated field). It is split
@@ -42,6 +42,13 @@ Return ONLY valid JSON with the following fields:
 - "answer_summary": a 1-3 sentence summary of what the candidate said (for HR reading)
 - "expected_answer_fit": one of "strong_match", "partial_match", "weak_match", "no_match"
 - "semantic_match": an object with keys "matched_concepts" (list), "missing_concepts" (list), "hr_notes" (plain-language string for HR)
+
+FAIRNESS (Vietnamese / English):
+Judge content only. Answers in Vietnamese, English, or Vietnamese with English technical
+terms are equally valid; never penalise language choice, accent, spoken grammar or filler
+words. When the rubric is in English and the answer in Vietnamese, match concepts by meaning.
+Write feedback professionally and specifically, balance strengths with gaps, and describe the
+answer rather than the person (no judgemental words).
 
 Your evaluation should:
 - Reference specific parts of the candidate's answer
@@ -133,8 +140,17 @@ def build_answer_evaluation_user_prompt(
     )
 
 
-def build_session_summary_user_prompt(questions_and_answers: Any) -> str:
-    """Summary user prompt; each answer is an inert CANDIDATE_ANSWER block."""
+def build_session_summary_user_prompt(
+    questions_and_answers: Any,
+    *,
+    overall_score: float | None = None,
+    performance_rating: str = "",
+) -> str:
+    """Summary user prompt; each answer is an inert CANDIDATE_ANSWER block.
+
+    When the system already computed the overall score it is stated as final,
+    so the narrative is written to agree with it.
+    """
     lines = [
         f"Q{i}: {untrusted_block('QUESTION', qa.question_text)}\n"
         f"A{i}: {untrusted_block('CANDIDATE_ANSWER', qa.answer_text)}\n"
@@ -142,7 +158,14 @@ def build_session_summary_user_prompt(questions_and_answers: Any) -> str:
         for i, qa in enumerate(questions_and_answers, 1)
     ]
     qa_pairs = "\n\n".join(lines) if lines else "No questions answered."
-    return SESSION_SUMMARY_USER_TEMPLATE.format(qa_pairs=qa_pairs)
+    prompt = SESSION_SUMMARY_USER_TEMPLATE.format(qa_pairs=qa_pairs)
+    if overall_score is not None:
+        prompt += (
+            "\n\nSystem-computed overall score (final, mean of the question scores): "
+            f"{overall_score:.1f}/10 ({performance_rating}). Use exactly this overall_score "
+            "and performance_rating; the narrative must agree with them."
+        )
+    return prompt
 
 
 EXPECTED_FIT_VALUES = frozenset(
@@ -151,9 +174,9 @@ EXPECTED_FIT_VALUES = frozenset(
 
 
 def build_evaluation_system_prompt(language_preference: str) -> str:
-    lang_instruction = LANGUAGE_SYSTEM_INSTRUCTIONS.get(
+    lang_instruction = EVALUATION_LANGUAGE_INSTRUCTIONS.get(
         language_preference,
-        LANGUAGE_SYSTEM_INSTRUCTIONS["en"],
+        EVALUATION_LANGUAGE_INSTRUCTIONS["en"],
     )
     return (
         f"{lang_instruction}\n\n{ANSWER_EVALUATION_SYSTEM_PROMPT}"
@@ -163,9 +186,9 @@ def build_evaluation_system_prompt(language_preference: str) -> str:
 
 
 def build_summary_system_prompt(language_preference: str) -> str:
-    lang_instruction = LANGUAGE_SYSTEM_INSTRUCTIONS.get(
+    lang_instruction = EVALUATION_LANGUAGE_INSTRUCTIONS.get(
         language_preference,
-        LANGUAGE_SYSTEM_INSTRUCTIONS["en"],
+        EVALUATION_LANGUAGE_INSTRUCTIONS["en"],
     )
     return f"{lang_instruction}\n\n{SESSION_SUMMARY_SYSTEM_PROMPT}\n\n{UNTRUSTED_DATA_NOTICE}"
 

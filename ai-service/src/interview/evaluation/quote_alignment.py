@@ -65,6 +65,58 @@ def align_quote_to_chapters(
     return start_i, max(start_i, end_i)
 
 
+# Markers the evaluator transcript wraps around low-confidence STT spans. A
+# quote copied with the marker still counts as the candidate's words.
+_UNCLEAR_MARKER = re.compile(r"\[(?:nghe không rõ|unclear audio):\s*(.*?)\]", re.IGNORECASE)
+_EDGE_PUNCT = " \t\r\n\"'“”‘’«».,;:!?…-–—()[]"
+FUZZY_QUOTE_MIN_CHARS = 8
+
+
+def normalize_quote(text: str) -> str:
+    """Casefold, unwrap unclear-audio markers, collapse whitespace, trim punctuation."""
+    unwrapped = _UNCLEAR_MARKER.sub(lambda m: m.group(1), text or "")
+    return _norm(unwrapped).strip(_EDGE_PUNCT)
+
+
+def quote_found_in(
+    quote: str,
+    texts: Sequence[str],
+    *,
+    threshold: float = QUOTE_MATCH_THRESHOLD,
+) -> bool:
+    """True when ``quote`` is (fuzzily) a verbatim span of one of ``texts``.
+
+    Exact containment always matches. Otherwise a word window of the quote's
+    length (±2 words) is compared with difflib, so small STT/punctuation drift
+    passes while an invented sentence does not. Very short quotes must match
+    exactly — fuzzy matching three characters proves nothing.
+    """
+    needle = normalize_quote(quote)
+    if not needle:
+        return False
+    haystacks = [normalize_quote(t) for t in texts if t and t.strip()]
+    if any(needle in hay for hay in haystacks):
+        return True
+    if len(needle) < FUZZY_QUOTE_MIN_CHARS:
+        return False
+    needle_words = needle.split()
+    width = len(needle_words)
+    for hay in haystacks:
+        words = hay.split()
+        if not words:
+            continue
+        for size in range(max(1, width - 2), width + 3):
+            if size > len(words):
+                if difflib.SequenceMatcher(None, needle, hay).ratio() >= threshold:
+                    return True
+                break
+            for start in range(0, len(words) - size + 1):
+                window = " ".join(words[start : start + size])
+                if difflib.SequenceMatcher(None, needle, window).ratio() >= threshold:
+                    return True
+    return False
+
+
 def load_sentence_chapters(session_id: str) -> list[dict[str, Any]]:
     """Best-effort load of interview_sentence_chapters; empty on failure."""
     if not session_id:
