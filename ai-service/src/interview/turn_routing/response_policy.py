@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Any
+import hashlib
+from typing import Any, Sequence
 
 import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
 from pydantic import ValidationError
 
 from .contracts import OverlapHitModel, TopicCandidateModel
+from .prompts import ROUTE_BRIDGE_POOL_NEXT, ROUTE_REPEAT_QUESTION_SPOKEN
 from .tool_schema import (
     ROUTE_FALLBACK_SPOKEN,
     ROUTE_META_ACK_SPOKEN,
@@ -297,13 +299,81 @@ def validate_spoken_language(text: str, expected: str) -> bool:
     return True
 
 
+# Router failure: an answer with at least this many words counts as "substantive"
+# enough to move on; below it, the current question is repeated (once).
+ROUTER_ERROR_SUBSTANTIVE_MIN_WORDS = {"en": 8, "vi": 12}
+
+
+def pick_bridge(
+    pool: dict[str, Sequence[str]], language: str, session_id: str, turn: int
+) -> str:
+    """Deterministically pick one phrase from a named pool by session + turn.
+
+    sha256 (not ``hash()``) so the choice is stable across processes/replays.
+    """
+    lang = language if language in ("en", "vi") else "en"
+    options = list(pool.get(lang) or pool.get("en") or ())
+    if not options:
+        return ""
+    digest = hashlib.sha256(f"{session_id or ''}:{int(turn)}".encode("utf-8")).digest()
+    return options[int.from_bytes(digest[:4], "big") % len(options)]
+
+
+def _already_repeated(history: Sequence[Any], language: str, question: str) -> bool:
+    """True if the repeat line was already spoken since ``question`` was asked."""
+    prefix = ROUTE_REPEAT_QUESTION_SPOKEN[language].split("{q}")[0].strip().casefold()
+    q = " ".join(question.casefold().split())
+    for turn in reversed(list(history or ())):
+        role = str(getattr(turn, "role", "") or "").strip().lower()
+        if role not in ("interviewer", "assistant", "ai"):
+            continue
+        text = " ".join(str(getattr(turn, "text", "") or "").casefold().split())
+        if text.startswith(prefix):
+            return True
+        if q and q in text:
+            return False  # reached the turn that asked the question
+    return False
+
+
 def route_next_turn_fallback(
     language: str,
     reason: str = "fallback",
+    *,
+    request: Any = None,
 ) -> pb2.RouteNextTurnResponse:
+    """Safe reply when the LLM router fails.
+
+    Never silently drops the candidate's question: with a substantive answer it
+    moves on with a neutral (pooled) acknowledge; otherwise it repeats the
+    CURRENT question once (``meta`` keeps the FSM on the same question; the
+    workflow caps meta turns per question). Without request context (stub
+    path) it keeps the legacy neutral ``next``.
+    """
     lang = language if language in ("en", "vi") else "en"
+    if request is None:
+        return pb2.RouteNextTurnResponse(
+            action="next",
+            spoken_text=ROUTE_FALLBACK_SPOKEN[lang],
+            reason=reason[:200],
+        )
+    history = list(getattr(request, "conversation_history", None) or [])
+    answer = str(getattr(request, "answer_text", "") or "").strip()
+    question = str(getattr(request, "current_question_text", "") or "").strip()
+    substantive = len(answer.split()) >= ROUTER_ERROR_SUBSTANTIVE_MIN_WORDS[lang]
+    if not substantive and question and not _already_repeated(history, lang, question):
+        return pb2.RouteNextTurnResponse(
+            action="meta",
+            spoken_text=ROUTE_REPEAT_QUESTION_SPOKEN[lang].format(q=question),
+            reason=f"router_error_repeat:{reason}"[:200],
+        )
+    bridge = pick_bridge(
+        ROUTE_BRIDGE_POOL_NEXT,
+        lang,
+        str(getattr(request, "session_id", "") or ""),
+        len(history),
+    )
     return pb2.RouteNextTurnResponse(
         action="next",
-        spoken_text=ROUTE_FALLBACK_SPOKEN[lang],
+        spoken_text=bridge or ROUTE_FALLBACK_SPOKEN[lang],
         reason=reason[:200],
     )

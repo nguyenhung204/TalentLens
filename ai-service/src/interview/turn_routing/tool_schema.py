@@ -297,7 +297,7 @@ ROUTE_NEXT_TURN_TOOLS: list[dict[str, Any]] = [
                 "Use when the candidate likely named a topic but ASR is uncertain "
                 "(phonetic mangle, confidence 0.60-0.85). Spoken text ONLY verifies "
                 "what you heard — do NOT ask a knowledge question. "
-                "Example: 'Anh nghe em nhắc đến Cilium, đúng không?'"
+                "Example: 'Tôi nghe bạn nhắc đến Cilium, đúng không?'"
             ),
             "parameters": _follow_up_tool_parameters(
                 spoken_description=(
