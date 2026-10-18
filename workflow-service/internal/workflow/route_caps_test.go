@@ -83,7 +83,7 @@ func TestResolveSilenceEscalation(t *testing.T) {
 		wantAction     string
 		wantSpokenNon  bool // true => spoken must be non-empty
 	}{
-		{name: "first silence defers to llm", encourageCount: 0, lang: "en", wantAction: "", wantSpokenNon: false},
+		{name: "first silence gentle nudge", encourageCount: 0, lang: "en", wantAction: "encourage", wantSpokenNon: true},
 		{name: "second silence nudges (en)", encourageCount: 1, lang: "en", wantAction: "encourage", wantSpokenNon: true},
 		{name: "second silence nudges (vi)", encourageCount: 1, lang: "vi", wantAction: "encourage", wantSpokenNon: true},
 		{name: "third silence advances (en)", encourageCount: 2, lang: "en", wantAction: "next", wantSpokenNon: true},
@@ -140,7 +140,7 @@ func TestResolveSpokenAfterCaps_KeepsLLMBridge(t *testing.T) {
 	t.Parallel()
 	bridge := "Tôi hiểu bạn chưa sẵn sàng. Hãy thử chia sẻ một điểm mạnh."
 	got := resolveSpokenAfterCaps("encourage", "next", bridge, "vi", "")
-	if got != routeFallbackSpoken("vi") {
+	if !containsString(bridgePoolNext("vi"), got) {
 		t.Fatalf("expected next fallback when caps remap encourage→next, got %q", got)
 	}
 	clarify := resolveSpokenAfterCaps("encourage", "clarify", bridge, "vi", "")
@@ -156,7 +156,7 @@ func TestResolveSpokenAfterCaps_KeepsLLMBridge(t *testing.T) {
 		t.Fatalf("expected clarify fallback when spoken empty, got %q", fallback)
 	}
 	nextFallback := resolveSpokenAfterCaps("encourage", "next", "", "vi", "")
-	if nextFallback != routeFallbackSpoken("vi") {
+	if !containsString(bridgePoolNext("vi"), nextFallback) {
 		t.Fatalf("expected route fallback when spoken empty, got %q", nextFallback)
 	}
 	redirect := resolveSpokenAfterCaps("redirect", "next", "ignored", "vi", "")

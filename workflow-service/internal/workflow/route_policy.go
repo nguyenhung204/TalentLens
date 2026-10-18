@@ -1,6 +1,9 @@
 package workflow
 
-import "strings"
+import (
+	"hash/fnv"
+	"strings"
+)
 
 const (
 	meatyWordThresholdEN     = 30
@@ -48,38 +51,59 @@ func answerIsMeaty(answerWordCount int, answerDurationMs int64, language string)
 // workflow advances to the next question.
 const maxMetaPerQuestion = 3
 
+// Silence ladder (no speech at all on a main question). The client reports a
+// silent window every SilenceNudgeIntervalSeconds (frontend timing.ts
+// NO_SPEECH_SILENCE_MS); keep the two in sync — TestSilenceLadderMatchesClientTiming
+// checks it. Tier 1 (~15 s): gentle "take your time"; tier 2 (~30 s): offer to
+// repeat the question; tier 3 (>= SilenceAdvanceAfterSeconds total): move on
+// kindly. Nudges are reassurance, never counted as a fault.
+const (
+	SilenceNudgeIntervalSeconds = 15
+	SilenceNudgesBeforeAdvance  = 2
+	SilenceAdvanceAfterSeconds  = SilenceNudgeIntervalSeconds * (SilenceNudgesBeforeAdvance + 1)
+)
+
 // resolveSilenceEscalation decides the deterministic reply to a SILENT turn
 // (empty answer), given how many encourage nudges already fired on this main
-// question. It returns ("", "") for the first silence so the caller defers to
-// the LLM for a natural first nudge; tier 2 emits a softer nudge; tier 3+ auto
-// advances. This keeps the tiered-silence policy in one testable place.
+// question. Every tier is deterministic (no LLM call) so the wording is always
+// the calm, pressure-free script.
 func resolveSilenceEscalation(encourageCount int, language string) (action, spoken string) {
 	switch {
-	case encourageCount >= 2:
+	case encourageCount >= SilenceNudgesBeforeAdvance:
 		return "next", silenceAdvanceSpoken(language)
 	case encourageCount == 1:
 		return "encourage", secondNudgeSpoken(language)
 	default:
-		return "", "" // first silence → let the LLM produce a natural nudge
+		return "encourage", firstNudgeSpoken(language)
 	}
 }
 
-// secondNudgeSpoken is the softer second silence prompt — it offers to repeat
-// the question and reassures the candidate, without revealing anything.
+// firstNudgeSpoken is the first, gentlest silence prompt (~15 s of silence).
+func firstNudgeSpoken(lang string) string {
+	if lang == "vi" {
+		return "Bạn cứ thoải mái suy nghĩ nhé, khi nào sẵn sàng thì bạn trả lời."
+	}
+	return "Take all the time you need to think — answer whenever you're ready."
+}
+
+// secondNudgeSpoken offers to repeat the question and reassures the candidate,
+// without revealing anything.
 func secondNudgeSpoken(lang string) string {
 	if lang == "vi" {
-		return "Nếu cần, tôi có thể nhắc lại câu hỏi. Bạn cứ từ từ trả lời theo ý mình nhé."
+		return "Nếu cần, tôi có thể nhắc lại câu hỏi — bạn chỉ cần nói \"nhắc lại\". Bạn cứ từ từ trả lời theo ý mình nhé."
 	}
-	return "If it helps, I can repeat the question. Take your time and answer in your own words."
+	return "If it helps, I can repeat the question — just say \"repeat\". Take your time and answer in your own words."
 }
 
 // silenceAdvanceSpoken gracefully moves on after repeated silence so the
 // interview never gets stuck waiting on a candidate who is not responding.
+// Later answers are evaluated across the whole session, so the candidate can
+// genuinely add to this topic afterwards.
 func silenceAdvanceSpoken(lang string) string {
 	if lang == "vi" {
-		return "Không sao, chúng ta sẽ chuyển sang câu hỏi tiếp theo nhé."
+		return "Không sao, chúng ta sang câu tiếp theo nhé — nếu nhớ ra điều gì, bạn có thể bổ sung trong các câu trả lời sau."
 	}
-	return "No problem, let's move on to the next question."
+	return "No problem, let's move on to the next question — if anything comes to mind later, feel free to add it in a later answer."
 }
 
 // applyRouteCaps enforces the per-question soft-turn budgets: up to 2 encourage
@@ -184,7 +208,7 @@ func resolveSpokenAfterCaps(routeAction, appliedAction, llmSpoken, language, con
 			return followUpFallbackSpoken(language, confirmTopic)
 		}
 		if action == "next" {
-			return routeFallbackSpoken(language)
+			return routeBridgeSpoken(language, routeAct+"|"+spoken)
 		}
 	}
 	if spoken != "" {
@@ -199,14 +223,42 @@ func resolveSpokenAfterCaps(routeAction, appliedAction, llmSpoken, language, con
 	if action == "follow_up" {
 		return followUpFallbackSpoken(language, confirmTopic)
 	}
-	return routeFallbackSpoken(language)
+	return routeBridgeSpoken(language, routeAct)
 }
 
 func routeFallbackSpoken(lang string) string {
+	return bridgePoolNext(lang)[0]
+}
+
+// bridgePoolNext is the named pool of neutral bridges before the next main
+// question (mirrors ai-service ROUTE_BRIDGE_POOL_NEXT). First entry is the
+// legacy default.
+func bridgePoolNext(lang string) []string {
 	if lang == "vi" {
-		return "Cảm ơn bạn. Chúng ta sẽ chuyển sang câu hỏi tiếp theo."
+		return []string{
+			"Cảm ơn bạn. Chúng ta sẽ chuyển sang câu hỏi tiếp theo.",
+			"Cảm ơn bạn đã chia sẻ. Chúng ta cùng sang câu tiếp theo nhé.",
+			"Tôi đã ghi nhận ý của bạn. Chúng ta tiếp tục nhé.",
+			"Cảm ơn bạn. Giờ tôi xin hỏi câu tiếp theo.",
+			"Rất cảm ơn phần chia sẻ của bạn. Chúng ta sang câu kế tiếp nhé.",
+		}
 	}
-	return "Thank you. Let's move on to the next question."
+	return []string{
+		"Thank you. Let's move on to the next question.",
+		"Thanks for sharing that. Let's go to the next question.",
+		"Got it, thank you. Here's the next one.",
+		"Thanks, I've noted that. Let's continue.",
+		"Alright, thank you. On to the next question.",
+	}
+}
+
+// routeBridgeSpoken picks a bridge deterministically from the pool (FNV of the
+// seed) so workflow replays stay identical while wording varies between turns.
+func routeBridgeSpoken(lang, seed string) string {
+	pool := bridgePoolNext(lang)
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(seed))
+	return pool[int(h.Sum32()%uint32(len(pool)))]
 }
 
 func openingBridge(lang string) string {
@@ -230,11 +282,13 @@ func redirectBarrierSpoken(lang string) string {
 	return "We can discuss those details later with HR. Let's move on to the next question."
 }
 
+// closingSpoken ends every interview type (no "technical round" assumption) and
+// states the next step without promising a timeline we cannot guarantee.
 func closingSpoken(lang string) string {
 	if lang == "vi" {
-		return "Cảm ơn bạn đã tham gia buổi phỏng vấn hôm nay. Chúng tôi đã thu thập đủ thông tin cần thiết. Đội ngũ HR sẽ xem xét kết quả và liên hệ sớm. Chúc bạn một ngày tốt lành!"
+		return "Buổi phỏng vấn của chúng ta đến đây là kết thúc. Cảm ơn bạn rất nhiều vì đã dành thời gian và chia sẻ cởi mở hôm nay. Đội ngũ tuyển dụng sẽ xem xét các câu trả lời của bạn và liên hệ với bạn về bước tiếp theo. Chúc bạn một ngày tốt lành!"
 	}
-	return "Thank you for your detailed answers today. We have gathered all the information needed for this technical round. Our HR team will review your results and contact you soon. Have a great day!"
+	return "That brings our interview to a close. Thank you sincerely for your time and for sharing so openly today. The hiring team will review your answers and contact you about the next step. Have a great day!"
 }
 
 func countWords(text string) int {

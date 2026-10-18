@@ -496,6 +496,9 @@ func TestRouteNextTurn_InvalidActionFails(t *testing.T) {
 	_, err := activities.RouteNextTurn(context.Background(), RouteNextTurnInput{
 		SessionID:          "session-1",
 		LanguagePreference: "en",
+		// Non-silent: a silent turn is answered by the deterministic ladder
+		// without calling the AI service.
+		AnswerText: "I built a payments service.",
 	})
 	if err == nil {
 		t.Fatal("invalid action should fail the activity")

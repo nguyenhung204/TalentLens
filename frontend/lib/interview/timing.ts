@@ -3,16 +3,80 @@
  *
  * Centralized so the Dual-Timer relationship is visible in one place:
  *   server trailing_silence + POST_FINAL_GRACE_MS = END_TURN_SILENCE_MS.
+ *
+ * Pressure-free policy (R4-I): candidates get generous thinking pauses. The
+ * silence ladder below MUST stay in sync with workflow-service
+ * `route_policy.go` (SilenceNudgeIntervalSeconds / SilenceAdvanceAfterSeconds);
+ * `TestSilenceLadderMatchesClientTiming` parses this file to enforce it.
  */
-
-/** No substantive speech yet — time to think / read the question. */
-export const NO_SPEECH_SILENCE_MS = 15_000;
 
 /**
- * Total end-of-speech budget until Thinking (Dual-Timer formula).
- * Server trailing_silence (1.5s) + open-ended grace (2.5s) = 4s max.
+ * No substantive speech yet — time to think / read the question. Each window
+ * reports one `session:no_answer`; server tier 1 = gentle "take your time",
+ * tier 2 = offer to repeat the question.
  */
-export const END_TURN_SILENCE_MS = 4_000;
+export const NO_SPEECH_SILENCE_MS = 15_000;
+
+/** Total silence before the server moves on (gently) to the next question. */
+export const SILENCE_ADVANCE_TOTAL_MS = 45_000;
+
+/**
+ * Default end-of-speech silence before the turn may close (was 4 s — too
+ * tight for people who pause to think mid-answer).
+ */
+export const END_TURN_SILENCE_MS = 6_000;
+
+/**
+ * Extended end-of-speech silence when the last words look unfinished
+ * (trailing connective / filler, dangling comma) or the answer is still short.
+ */
+export const END_TURN_SILENCE_EXTENDED_MS = 9_000;
+
+/** An answer shorter than this many words is "still short" → extended wait. */
+export const SHORT_ANSWER_WORDS = 12;
+
+/** "Give me more time" button: pause silence counting for this long. */
+export const EXTRA_THINK_TIME_MS = 30_000;
+
+/**
+ * Trailing words that signal the candidate has not finished the sentence
+ * (Vietnamese + English connectives and fillers).
+ */
+export const UNFINISHED_TRAILING_WORDS: readonly string[] = [
+  // Vietnamese
+  'và', 'thì', 'là', 'mà', 'nhưng', 'hoặc', 'hay', 'vì', 'nên', 'để', 'của',
+  'với', 'cho', 'khi', 'nếu', 'như', 'rồi', 'ừm', 'ờ', 'à', 'ừ', 'kiểu', 'tức là',
+  // English
+  'and', 'but', 'or', 'so', 'because', 'then', 'which', 'that', 'the', 'a', 'to',
+  'of', 'with', 'for', 'if', 'when', 'like', 'um', 'uh', 'erm', 'hmm',
+];
+
+/**
+ * End-of-speech silence for the text heard so far: extended when the answer
+ * looks unfinished or is still short, otherwise the default.
+ */
+export function resolveEndTurnSilenceMs(text: string): number {
+  const trimmed = (text ?? '').trim();
+  if (!trimmed) return END_TURN_SILENCE_EXTENDED_MS;
+  if (/[,;:\-–—…]$/.test(trimmed) || trimmed.endsWith('...')) {
+    return END_TURN_SILENCE_EXTENDED_MS;
+  }
+  const normalized = trimmed
+    .toLocaleLowerCase('vi')
+    .replace(/[.!?。"'”’)\]]+$/u, '')
+    .trim();
+  const words = normalized.split(/\s+/u).filter(Boolean);
+  if (words.length < SHORT_ANSWER_WORDS) return END_TURN_SILENCE_EXTENDED_MS;
+  const last = words[words.length - 1] ?? '';
+  const lastTwo = words.slice(-2).join(' ');
+  if (
+    UNFINISHED_TRAILING_WORDS.includes(last) ||
+    UNFINISHED_TRAILING_WORDS.includes(lastTwo)
+  ) {
+    return END_TURN_SILENCE_EXTENDED_MS;
+  }
+  return END_TURN_SILENCE_MS;
+}
 
 /**
  * After transcript:final (server already waited ~1.5s), wait only this grace
@@ -34,9 +98,9 @@ export const MAX_TURN_LISTEN_MS = 180_000;
  * The SERVER owns the escalation ladder (nudge #1 → softer nudge #2 →
  * auto-advance), keyed on its encourage count. The client just needs to keep
  * reporting continued silence on each ~NO_SPEECH_SILENCE_MS window so the ladder
- * can progress. 3 aligns with the server tiers (two nudges + the advance turn);
- * it is purely a safety ceiling so a broken/slow server can never make the
- * client spam no_answer forever.
+ * can progress. 3 = SILENCE_ADVANCE_TOTAL_MS / NO_SPEECH_SILENCE_MS (two nudges +
+ * the advance turn); it is also a safety ceiling so a broken/slow server can
+ * never make the client spam no_answer forever.
  */
 export const MAX_NO_ANSWER_PER_QUESTION = 3;
 
