@@ -23,6 +23,7 @@ export interface SessionRow {
   last_interrupt_reason: string | null;
   coverage_json: unknown;
   current_question_index?: number;
+  last_activity_at?: Date | null;
 }
 
 export interface CreateSessionInput {
@@ -198,6 +199,21 @@ export class SessionRepository extends BaseRepository {
       [limit],
     );
     return result.rows;
+  }
+
+  /**
+   * Record candidate activity on a live session (migration 47). Callers
+   * throttle; terminal rows are never touched so the reaper's marker on a
+   * closed session stays put.
+   */
+  async touchLastActivity(sessionId: string): Promise<void> {
+    await this.query(
+      `UPDATE interview_sessions
+       SET last_activity_at = NOW()
+       WHERE id = $1
+         AND status IN ('starting', 'interviewing', 'paused')`,
+      [sessionId],
+    );
   }
 
   async markAwaitingMedia(sessionId: string): Promise<void> {

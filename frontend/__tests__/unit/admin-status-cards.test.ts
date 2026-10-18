@@ -103,6 +103,15 @@ describe('buildStatusCards', () => {
     expect(level(s, 'live')).toBe('error');
   });
 
+  it('treats capacity 0 as "no limit set": never red, unlimited label', () => {
+    const s = healthy();
+    s.liveSessions = { active: 46, capacity: 0, mode: 'warn' };
+    const card = buildStatusCards(s).find((c) => c.key === 'live')!;
+    expect(card.level).toBe('ok');
+    expect(card.summaryKey).toBe('admin.status.live.unlimited');
+    expect(card.hintKey).toBeUndefined();
+  });
+
   it('turns the background-worker card red when a heartbeat goes stale', () => {
     const s = healthy();
     s.workers.integrityWorker = { status: 'down', detail: 'heartbeat_stale' };

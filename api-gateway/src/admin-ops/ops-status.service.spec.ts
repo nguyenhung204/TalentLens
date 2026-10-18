@@ -106,3 +106,39 @@ describe('OpsStatusService workers', () => {
     expect(status.errors).toContain('workerHeartbeats');
   });
 });
+
+describe('OpsStatusService liveSessions', () => {
+  it('counts live seats with the admission predicate (age cap included)', async () => {
+    const query = jest.fn((sql: string) => {
+      if (sql.includes('FROM interview_sessions') && sql.includes('COUNT(*)'))
+        return Promise.resolve({ rows: [{ live: 2 }] });
+      return Promise.resolve({ rows: [] });
+    });
+    const service = new OpsStatusService(
+      { query } as never,
+      {} as never,
+      { check: jest.fn().mockResolvedValue({}) } as never,
+      {
+        snapshot: jest.fn().mockResolvedValue({
+          available: true,
+          groups: [],
+          collectedAt: '',
+        }),
+      } as never,
+      { monitor: jest.fn().mockResolvedValue(null) } as never,
+    );
+
+    const status = await service.status();
+
+    expect(status.liveSessions.active).toBe(2);
+    const call = query.mock.calls.find(
+      ([sql]) =>
+        String(sql).includes('FROM interview_sessions') &&
+        String(sql).includes('make_interval'),
+    ) as unknown as [string, unknown[]];
+    expect(call).toBeDefined();
+    expect(call[0]).toMatch(/status = 'starting'\s+OR/);
+    // [aged statuses, no excluded session, default 180-minute age cap]
+    expect(call[1]).toEqual([['interviewing', 'paused'], null, 180]);
+  });
+});

@@ -14,6 +14,7 @@ import { InterviewRoomService } from '../interview-room.service';
 import { AudioIngressService } from '../audio-ingress.service';
 import { InterviewRealtimeLifecycleService } from '../interview-realtime-lifecycle.service';
 import { REDIS_CLIENT } from '../../common/redis';
+import { SessionActivityTracker } from '../session-activity-tracker';
 
 /**
  * Shared RealtimeGateway test wiring: real realtime services, mocked edges
@@ -53,6 +54,7 @@ export function createRealtimeGatewayMocks() {
       del: jest.fn().mockResolvedValue(1),
       eval: jest.fn().mockResolvedValue('created'),
     },
+    activity: { touch: jest.fn(), release: jest.fn() },
     grpc: {
       callNotifyCandidateEvent: jest
         .fn()
@@ -112,6 +114,7 @@ export async function buildRealtimeGateway(mocks: RealtimeGatewayMocks) {
       { provide: SttHotwordsService, useValue: mocks.hotwords },
       { provide: REDIS_CLIENT, useValue: mocks.redis },
       { provide: GrpcClientService, useValue: mocks.grpc },
+      { provide: SessionActivityTracker, useValue: mocks.activity },
     ],
   }).compile();
 

@@ -223,6 +223,24 @@ describe('RealtimeGateway', () => {
       );
     });
 
+    it('records candidate activity for the abandoned-session reaper', () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123', sessionId: 'session-1' };
+
+      gateway.handleAudioChunk(client, Buffer.from([0x01, 0x02]));
+
+      expect(mocks.activity.touch).toHaveBeenCalledWith('session-1');
+    });
+
+    it('releases activity tracking when the last socket of a session leaves', () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123', sessionId: 'session-1' };
+
+      gateway.handleDisconnect(client);
+
+      expect(mocks.activity.release).toHaveBeenCalledWith('session-1');
+    });
+
     it('should reject when no session is joined', () => {
       const client = createMockSocket();
       client.data = { userId: 'user-123' };

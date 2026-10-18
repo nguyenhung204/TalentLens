@@ -126,6 +126,10 @@ class StreamConfig:
     context_keep_seconds: float = 10.0
     # Leave a natural pause before finalizing an answer; the client adds its grace.
     trailing_silence_seconds: float = 1.5
+    # Server-side endpointing guard: a pending utterance is committed when no
+    # chunk arrives for this long (wall clock), as if trailing silence had
+    # been received. Covers stalled uplinks; 0 disables (stt.idle_finalize_ms).
+    idle_finalize_seconds: float = 1.8
     speech_rms: float = 350.0
     # Must stay ≤ speech_rms (clamped in from_db): an inverted pair made soft
     # speech count as "silence" and forced a final mid-answer.
@@ -224,6 +228,8 @@ class StreamConfig:
             partial_window_seconds=cfg.getfloat("stt.partial_window_seconds", 6.0),
             max_utterance_seconds=cfg.getfloat("stt.max_utterance_seconds", 16.0),
             trailing_silence_seconds=cfg.getfloat("stt.trailing_silence_seconds", 1.5),
+            idle_finalize_seconds=max(0, cfg.getint("stt.idle_finalize_ms", 1800))
+            / 1000.0,
             min_transcribe_seconds=cfg.getfloat("stt.min_transcribe_seconds", 0.8),
             speech_rms=speech_rms,
             silence_rms=min(cfg.getfloat("stt.silence_rms", 300.0), speech_rms),

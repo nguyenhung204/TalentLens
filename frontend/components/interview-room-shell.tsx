@@ -23,6 +23,7 @@ import { deriveTurnPhase, orbStateForPhase } from '@/lib/interview/turn-state-ma
 import { AiOrb } from './ai-orb';
 import { LiveTranscriptSubtitle } from './transcript-subtitle';
 import { InterviewPausedOverlay } from './interview-paused-overlay';
+import { forfeitReasons } from '@/lib/interview/forfeit-reason';
 import { ConnectionStatus } from './connection-status';
 import { AudioInputSelect } from './audio-input-select';
 import { AudioResumePrompt } from './audio-resume-prompt';
@@ -116,11 +117,13 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
           setAttemptsRemaining(checkpoint.attempts_remaining);
           setRoomGate('paused');
         } else if (status === 'forfeited') {
+          setInterruptReasons(forfeitReasons(checkpoint.session));
           setRoomGate('forfeited');
         } else if (
           status === 'completed' ||
           status === 'awaiting_media' ||
-          status === 'evaluating'
+          status === 'evaluating' ||
+          status === 'evaluation_failed'
         ) {
           setRoomGate('completed');
           router.push(`/interview/${sessionId}/complete`);

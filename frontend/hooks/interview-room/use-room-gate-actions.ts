@@ -10,6 +10,7 @@ import {
 } from '@/features/interviews/api';
 import type { ResumeInterviewCheckpoint } from '@/features/interviews/types';
 import { classifyStartFailure } from '@/lib/interview/start-failure';
+import { forfeitReasons } from '@/lib/interview/forfeit-reason';
 import { showToast } from '@/components/toast-stack';
 import type { TFunction } from '@/lib/i18n';
 import {
@@ -176,12 +177,14 @@ export function useRoomGateActions({
             showToast(t('toast.couldNotResume'), 'error');
             return;
           } else if (status === 'forfeited') {
+            setInterruptReasons(forfeitReasons(latest.session));
             setRoomGate('forfeited');
             return;
           } else if (
             status === 'completed' ||
             status === 'awaiting_media' ||
-            status === 'evaluating'
+            status === 'evaluating' ||
+            status === 'evaluation_failed'
           ) {
             setRoomGate('completed');
             router.push(`/interview/${sessionId}/complete`);
@@ -279,7 +282,8 @@ export function useRoomGateActions({
     if (
       currentStatus === 'completed' ||
       currentStatus === 'awaiting_media' ||
-      currentStatus === 'evaluating'
+      currentStatus === 'evaluating' ||
+      currentStatus === 'evaluation_failed'
     ) {
       setRoomGate('completed');
       router.push(`/interview/${sessionId}/complete`);
