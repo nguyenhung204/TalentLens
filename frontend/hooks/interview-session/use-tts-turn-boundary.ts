@@ -7,7 +7,7 @@ import type { InterviewAnswerSubmitRefs } from '../interview-answer/types';
 import type { SessionControlRefs, SocketEmit } from './types';
 
 /** Post-TTS echo guard window before STT is trusted again. */
-const POST_TTS_ECHO_GUARD_MS = 1000;
+export const POST_TTS_ECHO_GUARD_MS = 1000;
 
 interface UseTtsTurnBoundaryOptions {
   sessionId: string;

@@ -5,6 +5,9 @@ import type {
 } from '@/types/ws-events';
 import type { SessionEventContext, SocketEventHandler } from './types';
 
+/** SLO target: answer POST → first audible TTS chunk. */
+const POST_TO_FIRST_TTS_TARGET_MS = 3_500;
+
 /** audio:response / tts:stream → TTS player; processing receipts → safety timer. */
 export function createPlaybackHandlers(ctx: SessionEventContext): {
   handleAudioResponse: SocketEventHandler;
@@ -34,7 +37,7 @@ export function createPlaybackHandlers(ctx: SessionEventContext): {
         sessionId,
         questionId: postQuestionIdRef.current,
         ms: Math.max(0, Date.now() - postAt),
-        targetMaxMs: 3_500,
+        targetMaxMs: POST_TO_FIRST_TTS_TARGET_MS,
         at: Date.now(),
       });
     }
