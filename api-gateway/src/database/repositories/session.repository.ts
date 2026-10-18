@@ -268,7 +268,16 @@ export class SessionRepository extends BaseRepository {
       client,
       `UPDATE interview_sessions
        SET status = 'completed', completed_at = NOW(), overall_score = $1,
-           duration_seconds = $2, summary = $3,
+           -- workflow-service sends 0 (omitempty): derive the duration from
+           -- started_at..completed_at (= NOW() in this statement).
+           duration_seconds = CASE
+             WHEN $2::int > 0 THEN $2::int
+             ELSE COALESCE(
+               GREATEST(EXTRACT(EPOCH FROM (NOW() - started_at)), 0)::int,
+               0
+             )
+           END,
+           summary = $3,
            coverage_json = COALESCE($5::jsonb, coverage_json)
        WHERE id = $4`,
       [
