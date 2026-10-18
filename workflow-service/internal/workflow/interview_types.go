@@ -79,6 +79,8 @@ type WorkflowState struct {
 	CurrentSubPhase     string              `json:"currentSubPhase"` // "cv_discovery", "warm_up", "structured"
 	ConversationHistory []ConversationEntry `json:"conversationHistory"`
 	PendingAnswers      []PendingAnswer     `json:"pendingAnswers"`
+	// ActiveSoftPrompt is the soft turn the candidate is replying to, if any.
+	ActiveSoftPrompt *SoftPrompt `json:"activeSoftPrompt,omitempty"`
 
 	EncourageCount       int `json:"encourageCount"`
 	ClarifyCount         int `json:"clarifyCount"`
@@ -181,6 +183,25 @@ type PendingAnswer struct {
 	AnswerText      string `json:"answerText"`
 	AnswerAudioPath string `json:"answerAudioPath,omitempty"`
 	QuestionIndex   int    `json:"questionIndex"`
+	// Exchanges records each reply with the prompt it answered (main question
+	// or a clarify / follow-up / encourage turn) in conversation order.
+	Exchanges []AnswerExchange `json:"exchanges,omitempty"`
+}
+
+// AnswerExchange is one candidate reply and the interviewer prompt it answered.
+// Prompt is empty for the main question (its text is PendingAnswer.QuestionText).
+type AnswerExchange struct {
+	Kind   string `json:"kind"`
+	Prompt string `json:"prompt,omitempty"`
+	Answer string `json:"answer"`
+}
+
+// SoftPrompt is the clarify / follow-up / encourage text currently on screen
+// for a main question; the next reply to that question answers it.
+type SoftPrompt struct {
+	QuestionID string `json:"questionId"`
+	Kind       string `json:"kind"`
+	Prompt     string `json:"prompt"`
 }
 
 // WorkflowResult is the output of a completed interview workflow.

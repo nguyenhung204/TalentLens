@@ -106,11 +106,17 @@ func (r *interviewRun) appendCandidateAnswer(text string) {
 }
 
 // recordPendingAnswer stores the answer for deferred scoring against the
-// current main question.
+// current main question, tagged with the prompt it answered (the main question
+// or the soft turn on screen) so the evaluator sees the conversation order.
 func (r *interviewRun) recordPendingAnswer(signal SubmitAnswerSignal, questionText string) {
 	pendingQID := signal.QuestionID
 	if len(r.state.Questions) > 0 {
 		pendingQID = r.state.Questions[len(r.state.Questions)-1].QuestionID
+	}
+	exchange := AnswerExchange{Kind: "main", Answer: strings.TrimSpace(signal.AnswerText)}
+	if soft := r.state.ActiveSoftPrompt; soft != nil && soft.QuestionID == stripSoftTurnSuffix(pendingQID) {
+		exchange.Kind = soft.Kind
+		exchange.Prompt = soft.Prompt
 	}
 	upsertPendingAnswer(&r.state.PendingAnswers, PendingAnswer{
 		QuestionID:      pendingQID,
@@ -118,7 +124,30 @@ func (r *interviewRun) recordPendingAnswer(signal SubmitAnswerSignal, questionTe
 		AnswerText:      signal.AnswerText,
 		AnswerAudioPath: signal.AnswerAudioPath,
 		QuestionIndex:   r.state.QuestionIndex,
+		Exchanges:       []AnswerExchange{exchange},
 	})
+}
+
+// softPromptKinds are the live actions that put an interviewer prompt on
+// screen while staying on the same main question.
+var softPromptKinds = map[string]bool{
+	"encourage": true, "clarify": true, "redirect": true, "confirm": true, "follow_up": true,
+}
+
+// trackSoftPrompt remembers which soft turn the next reply answers. A meta or
+// wait turn keeps the current prompt; advancing to a new question clears it.
+func (r *interviewRun) trackSoftPrompt(baseQuestionID, action, spoken string) {
+	switch {
+	case softPromptKinds[action]:
+		r.state.ActiveSoftPrompt = &SoftPrompt{
+			QuestionID: baseQuestionID,
+			Kind:       action,
+			Prompt:     strings.TrimSpace(spoken),
+		}
+	case action == "meta" || action == "wait":
+	default:
+		r.state.ActiveSoftPrompt = nil
+	}
 }
 
 // emitAnswerProcessed closes Gateway's durable submission relay only after
@@ -330,6 +359,7 @@ func (r *interviewRun) failQuestionDelivery(err error) {
 
 func (r *interviewRun) applyLiveAction(signal SubmitAnswerSignal, action, spoken string, gate FollowUpGateResult) {
 	baseQuestionID := stripSoftTurnSuffix(signal.QuestionID)
+	r.trackSoftPrompt(baseQuestionID, action, spoken)
 	switch action {
 	case "wait":
 		return

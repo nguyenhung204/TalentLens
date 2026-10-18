@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"go.temporal.io/sdk/log"
@@ -47,6 +48,7 @@ func applyOverlapHits(
 			QuestionText:  questionTextForIndex(state, hit.QuestionIndex),
 			AnswerText:    marked,
 			QuestionIndex: hit.QuestionIndex,
+			Exchanges:     []AnswerExchange{{Kind: "carried_over", Answer: marked}},
 		})
 		future := workflow.ExecuteActivity(actCtx, AppendCrossAnswerActivityName, AppendCrossAnswerInput{
 			SessionID:     state.SessionID,
@@ -204,12 +206,93 @@ func upsertPendingAnswer(pending *[]PendingAnswer, a PendingAnswer) {
 		if a.QuestionIndex != 0 {
 			(*pending)[i].QuestionIndex = a.QuestionIndex
 		}
+		(*pending)[i].Exchanges = appendExchanges((*pending)[i].Exchanges, a.Exchanges)
 		return
 	}
 	if incoming != "" {
 		a.AnswerText = incoming
 	}
+	a.Exchanges = appendExchanges(nil, a.Exchanges)
 	*pending = append(*pending, a)
+}
+
+// appendExchanges adds non-empty exchanges, skipping an exact repeat of the
+// last one (the same reply delivered twice must not show up twice).
+func appendExchanges(existing, incoming []AnswerExchange) []AnswerExchange {
+	out := existing
+	for _, ex := range incoming {
+		ex.Answer = strings.TrimSpace(ex.Answer)
+		ex.Prompt = strings.TrimSpace(ex.Prompt)
+		if ex.Answer == "" {
+			continue
+		}
+		if n := len(out); n > 0 && out[n-1] == ex {
+			continue
+		}
+		out = append(out, ex)
+	}
+	return out
+}
+
+// isMainQuestionTopic reports whether a QuestionRecord is a scorable main
+// question (not greeting / closing / a soft turn).
+func isMainQuestionTopic(topic string) bool {
+	switch topic {
+	case "greeting", "encourage", "clarify", "redirect", "acknowledge", "follow_up", "confirm", "closing", "meta":
+		return false
+	}
+	return true
+}
+
+// buildEvaluationTurns lists every main question that was asked, answered or
+// not, in question order. Unanswered questions are sent with an empty answer
+// so the evaluator scores them 0 unless the content was answered elsewhere.
+func buildEvaluationTurns(state *WorkflowState) []SessionEvaluationTurn {
+	byIndex := map[int]SessionEvaluationTurn{}
+	order := []int{}
+	add := func(t SessionEvaluationTurn) {
+		if _, ok := byIndex[t.QuestionIndex]; !ok {
+			order = append(order, t.QuestionIndex)
+		}
+		byIndex[t.QuestionIndex] = t
+	}
+	for _, pending := range state.PendingAnswers {
+		if pending.QuestionIndex <= 0 {
+			continue
+		}
+		add(SessionEvaluationTurn{
+			QuestionIndex:    pending.QuestionIndex,
+			QuestionID:       pending.QuestionID,
+			QuestionText:     pending.QuestionText,
+			AnswerText:       pending.AnswerText,
+			ExpectedConcepts: conceptsForQuestion(state, pending.QuestionID, pending.QuestionIndex),
+			Exchanges:        append([]AnswerExchange(nil), pending.Exchanges...),
+		})
+	}
+	for _, q := range state.Questions {
+		if q.QuestionIndex <= 0 || !isMainQuestionTopic(q.Topic) {
+			continue
+		}
+		if _, answered := byIndex[q.QuestionIndex]; answered {
+			continue
+		}
+		text := q.QuestionText
+		if text == "" {
+			text = q.Text
+		}
+		add(SessionEvaluationTurn{
+			QuestionIndex:    q.QuestionIndex,
+			QuestionID:       q.QuestionID,
+			QuestionText:     text,
+			ExpectedConcepts: append([]string(nil), q.ExpectedConcepts...),
+		})
+	}
+	sort.Ints(order)
+	turns := make([]SessionEvaluationTurn, 0, len(order))
+	for _, idx := range order {
+		turns = append(turns, byIndex[idx])
+	}
+	return turns
 }
 
 func attachAnswersToQuestions(questions []QuestionRecord, evals []EvaluationRecord) []QuestionRecord {

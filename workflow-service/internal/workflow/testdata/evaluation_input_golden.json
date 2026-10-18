@@ -1,0 +1,99 @@
+{
+  "description": "Golden contract: interview_qa rows -> SessionEvaluationTurns. Closeout (workflow-service buildSessionEvaluationTurns) and HR re-evaluation (api-gateway buildEvaluationTurnsFromRows) must both produce expectedTurns from these rows.",
+  "expectedAnswers": {
+    "1": "  Dùng outbox pattern và consumer idempotent để mỗi event chỉ xử lý một lần.  ",
+    "2": "Explain connection pooling and query timeouts."
+  },
+  "rows": [
+    {
+      "question_index": 3,
+      "question_text": "Kể về một sự cố production bạn đã xử lý.",
+      "answer_text": "",
+      "expected_concepts": [],
+      "feedback": { "evaluation_input": { "questionId": "q-bank-3" } },
+      "corrected": false
+    },
+    {
+      "question_index": 0,
+      "question_text": "Greeting",
+      "answer_text": "Xin chào",
+      "expected_concepts": [],
+      "feedback": {},
+      "corrected": false
+    },
+    {
+      "question_index": 1,
+      "question_text": " Bạn đảm bảo dữ liệu nhất quán giữa các service thế nào? ",
+      "answer_text": "Em dùng message queue.\nNếu consumer chết thì message được gửi lại nhờ outbox pattern.",
+      "expected_concepts": ["outbox pattern", " ", "idempotent consumer"],
+      "feedback": {
+        "evaluation_input": {
+          "questionId": "q-bank-1",
+          "exchanges": [
+            { "kind": "main", "answer": "Em dùng message queue." },
+            { "kind": "follow_up", "prompt": "Nếu consumer bị chết giữa chừng thì sao?", "answer": "Nếu consumer chết thì message được gửi lại nhờ outbox pattern." },
+            { "kind": "clarify", "prompt": "  ", "answer": "" }
+          ]
+        },
+        "stt": {
+          "lowConfidence": true,
+          "segments": [
+            { "startMs": 0, "endMs": 900, "text": "Em dùng message queue.", "lowConfidence": false },
+            { "startMs": 900, "endMs": 2000, "text": " outbox pattern ", "lowConfidence": true },
+            { "startMs": 2000, "endMs": 2600, "text": "outbox pattern", "lowConfidence": true }
+          ]
+        },
+        "strengths": ["kept by the merge, ignored by the builder"]
+      },
+      "corrected": false
+    },
+    {
+      "question_index": 2,
+      "question_text": "How do you protect the database under load?",
+      "answer_text": "I use a connection pool and set query timeouts.",
+      "expected_concepts": ["connection pooling", "timeouts"],
+      "feedback": {
+        "stt": { "segments": [ { "text": "connection pool", "lowConfidence": true } ] }
+      },
+      "corrected": true
+    }
+  ],
+  "expectedTurns": [
+    {
+      "questionIndex": 1,
+      "questionId": "q-bank-1",
+      "questionText": "Bạn đảm bảo dữ liệu nhất quán giữa các service thế nào?",
+      "answerText": "Em dùng message queue.\nNếu consumer chết thì message được gửi lại nhờ outbox pattern.",
+      "expectedConcepts": ["outbox pattern", "idempotent consumer"],
+      "expectedAnswer": "Dùng outbox pattern và consumer idempotent để mỗi event chỉ xử lý một lần.",
+      "exchanges": [
+        { "kind": "main", "prompt": "", "answer": "Em dùng message queue." },
+        { "kind": "follow_up", "prompt": "Nếu consumer bị chết giữa chừng thì sao?", "answer": "Nếu consumer chết thì message được gửi lại nhờ outbox pattern." }
+      ],
+      "lowConfidenceSegments": ["outbox pattern"],
+      "answerCorrected": false
+    },
+    {
+      "questionIndex": 2,
+      "questionId": "hr-q-2",
+      "questionText": "How do you protect the database under load?",
+      "answerText": "I use a connection pool and set query timeouts.",
+      "expectedConcepts": ["connection pooling", "timeouts"],
+      "expectedAnswer": "Explain connection pooling and query timeouts.",
+      "exchanges": [],
+      "lowConfidenceSegments": [],
+      "answerCorrected": true
+    },
+    {
+      "questionIndex": 3,
+      "questionId": "q-bank-3",
+      "questionText": "Kể về một sự cố production bạn đã xử lý.",
+      "answerText": "",
+      "expectedConcepts": [],
+      "expectedAnswer": "",
+      "exchanges": [],
+      "lowConfidenceSegments": [],
+      "answerCorrected": false
+    }
+  ]
+}

@@ -230,16 +230,9 @@ func (r *interviewRun) evaluateAndComplete() (*WorkflowResult, error) {
 	var summary SessionSummary
 	holisticOK := false
 	if len(r.state.PendingAnswers) > 0 {
-		turns := make([]SessionEvaluationTurn, 0, len(r.state.PendingAnswers))
-		for _, pending := range r.state.PendingAnswers {
-			turns = append(turns, SessionEvaluationTurn{
-				QuestionIndex:    pending.QuestionIndex,
-				QuestionID:       pending.QuestionID,
-				QuestionText:     pending.QuestionText,
-				AnswerText:       pending.AnswerText,
-				ExpectedConcepts: conceptsForQuestion(r.state, pending.QuestionID, pending.QuestionIndex),
-			})
-		}
+		// Every asked main question, answered or not, with its follow-up
+		// exchanges (data only: the activity call itself is unchanged).
+		turns := buildEvaluationTurns(r.state)
 		var sessionEval SessionEvaluationResult
 		holisticErr := workflow.ExecuteActivity(r.evalCtx, EvaluateSessionActivityName, EvaluateSessionInput{
 			SessionID:          r.state.SessionID,
@@ -358,7 +351,10 @@ func (r *interviewRun) evaluateAndComplete() (*WorkflowResult, error) {
 
 	scores := make([]ScoreEntry, 0, len(r.state.Evaluations))
 	for _, eval := range r.state.Evaluations {
-		qIndex := questionIndexForID(r.state.Questions, r.state.PendingAnswers, eval.QuestionID)
+		qIndex := eval.QuestionIndex
+		if qIndex <= 0 {
+			qIndex = questionIndexForID(r.state.Questions, r.state.PendingAnswers, eval.QuestionID)
+		}
 		qText := getQuestionText(r.state, eval.QuestionID)
 		if qText == "" {
 			qText = getQuestionTextByID(r.state.Questions, eval.QuestionID)
