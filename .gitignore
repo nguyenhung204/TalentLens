@@ -93,3 +93,4 @@ out/
 !docs/**/*.pdf
 !frontend/public/**/*.pdf
 
+e2e-browser-out/
