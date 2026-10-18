@@ -40,7 +40,12 @@ class FakeMediaRecorder {
   static isTypeSupported = () => true;
   state: 'inactive' | 'recording' = 'inactive';
   ondataavailable: ((event: BlobEvent) => void) | null = null;
+  static failNext = false;
   constructor() {
+    if (FakeMediaRecorder.failNext) {
+      FakeMediaRecorder.failNext = false;
+      throw new DOMException('codec unavailable', 'NotSupportedError');
+    }
     recorders.push(this);
   }
   start() {
@@ -66,6 +71,7 @@ function deferred<T>() {
 describe('useAudioRecorder capture lifecycle', () => {
   beforeEach(() => {
     recorders.length = 0;
+    FakeMediaRecorder.failNext = false;
     getUserMedia = vi.fn();
     createNoiseGatedStream.mockReset();
     vi.stubGlobal('MediaRecorder', FakeMediaRecorder);
@@ -179,6 +185,34 @@ describe('useAudioRecorder capture lifecycle', () => {
     expect(stream.track.stop).toHaveBeenCalled();
     expect(result.current.isRecording).toBe(false);
     expect(result.current.permissionDenied).toBe(true);
+  });
+
+  it('releases a half-open capture so the next start retries (review #11)', async () => {
+    const firstStream = makeStream();
+    const firstGate = makeGate();
+    getUserMedia
+      .mockResolvedValueOnce(firstStream)
+      .mockImplementation(async () => makeStream());
+    createNoiseGatedStream
+      .mockResolvedValueOnce(firstGate)
+      .mockImplementation(async () => makeGate());
+    // The gate/stream refs are set before the recorder fails to construct.
+    FakeMediaRecorder.failNext = true;
+
+    const { result } = renderHook(() => useAudioRecorder({ onChunk: vi.fn() }));
+    await act(async () => {
+      await result.current.startRecording();
+    });
+    expect(result.current.permissionDenied).toBe(true);
+    expect(firstGate.dispose).toHaveBeenCalled();
+    expect(firstStream.track.stop).toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.startRecording();
+    });
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    expect(recorders).toHaveLength(1);
+    expect(result.current.isRecording).toBe(true);
   });
 
   it('can start again after stopRecording', async () => {
