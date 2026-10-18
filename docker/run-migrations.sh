@@ -93,12 +93,15 @@ for file in "$MIGRATIONS_DIR"/[0-9][0-9]-*.sql; do
     continue
   fi
 
-  checksum=$(sha256sum "$file" | awk '{print $1}')
+  # The ledger stores the LF form; the raw form is still accepted because
+  # older rows hashed whatever line endings the checkout had (autocrlf).
+  checksum=$(tr -d '\r' < "$file" | sha256sum | awk '{print $1}')
+  raw_checksum=$(sha256sum "$file" | awk '{print $1}')
   applied_checksum=$(psql_base --tuples-only --no-align \
     --command "SELECT checksum FROM schema_migrations WHERE name = '$name';")
 
   if [ -n "$applied_checksum" ]; then
-    if [ "$applied_checksum" != "$checksum" ]; then
+    if [ "$applied_checksum" != "$checksum" ] && [ "$applied_checksum" != "$raw_checksum" ]; then
       echo "FATAL: migration checksum changed after application: $name" >&2
       exit 1
     fi

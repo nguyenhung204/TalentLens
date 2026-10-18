@@ -6,6 +6,9 @@
 !ai-service/src/**
 !generated/python
 !generated/python/**
+# Rich-media ops entrypoints (the worker runs on this image).
+!ai-service/scripts/reprocess_rich_media.py
+!ai-service/scripts/benchmark_offline_stt.py
 
 # Training/eval data and caches are not runtime assets.
 ai-service/src/**/*.jsonl

@@ -7,3 +7,4 @@ scripts/*.sh text eol=lf
 *.proto text eol=lf
 *.pcm binary
 *.faiss binary
+*.sql text eol=lf
