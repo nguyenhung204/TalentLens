@@ -131,7 +131,7 @@ export class ReportService implements OnModuleDestroy {
        LEFT JOIN integrity_reports AS integrity ON integrity.session_id = s.id
        WHERE membership.user_id = $1
          AND s.status = 'completed'
-         AND pip.status = 'ready'
+         AND (pip.status IN ('ready', 'failed') OR job.status = 'failed')
          AND (
            $4::text IS NULL
            OR ($4::text = 'NONE' AND integrity.integrity_tag IS NULL)

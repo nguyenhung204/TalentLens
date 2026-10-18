@@ -1,13 +1,13 @@
 'use client';
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState, type RefObject } from 'react';
 import { Image as ImageIcon } from '@phosphor-icons/react';
 import type { TFunction } from '@/lib/i18n';
 import { formatMs, questionLabel } from '@/lib/report-model';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import type { ProctoringEvent, ProctoringSeverity } from '@/types/report-proctoring';
 import { EmptyNote, Eyebrow, Notice, Pill, ReportCard } from './primitives';
-import { ReportPipPlayer } from './report-pip-player';
+import { ReportPipPlayer, type PlaybackMemory } from './report-pip-player';
 import {
   SEVERITY_ORDER,
   filterProctoringEvents,
@@ -21,7 +21,13 @@ interface Props {
   captureFlags: string[];
   pipPlaybackUrl: string | null;
   pipStatus: string | null;
+  pipError?: string | null;
+  onRefreshPip?: () => Promise<string | null>;
+  playback?: RefObject<PlaybackMemory>;
 }
+
+const NO_CHAPTERS: never[] = [];
+const noopChapterChange = () => undefined;
 
 const SEVERITY_TONE: Record<ProctoringSeverity, 'neutral' | 'fair' | 'poor'> = {
   info: 'neutral',
@@ -56,7 +62,16 @@ export function markerTooltip(event: ProctoringEvent, t: TFunction): string {
  * timeline, a filterable event table and the session's capture limitations.
  * Signals are evidence for a human decision, never a verdict.
  */
-export function ProctoringTimeline({ t, events, captureFlags, pipPlaybackUrl, pipStatus }: Props) {
+export function ProctoringTimeline({
+  t,
+  events,
+  captureFlags,
+  pipPlaybackUrl,
+  pipStatus,
+  pipError = null,
+  onRefreshPip,
+  playback,
+}: Props) {
   const [filter, setFilter] = useState<ProctoringFilter>({ type: 'all', severity: 'all' });
   const [evidence, setEvidence] = useState<ProctoringEvent | null>(null);
   const seekRef = useRef<((globalIdx: number, startMs: number) => void) | null>(null);
@@ -108,9 +123,12 @@ export function ProctoringTimeline({ t, events, captureFlags, pipPlaybackUrl, pi
             t={t}
             src={pipPlaybackUrl}
             pipStatus={pipStatus}
-            chapters={[]}
+            pipError={pipError}
+            onRefreshSource={onRefreshPip}
+            playback={playback}
+            chapters={NO_CHAPTERS}
             activeChapter={null}
-            onActiveChapterChange={() => undefined}
+            onActiveChapterChange={noopChapterChange}
             onSeekReady={onSeekReady}
             markers={timed}
             markerLabel={(event) => markerTooltip(event, t)}
@@ -208,7 +226,7 @@ export function ProctoringTimeline({ t, events, captureFlags, pipPlaybackUrl, pi
                     </td>
                     <td className="py-2 pr-3 font-report-mono tabular-nums text-muted">{durationLabel(event, t)}</td>
                     <td className="py-2 pr-3 text-muted">
-                      {event.questionIndex != null ? questionLabel(event.questionIndex) : '-'}
+                      {event.questionIndex != null ? questionLabel(event.questionIndex, t) : '-'}
                     </td>
                     <td className="py-2">
                       {event.evidenceUrl ? (

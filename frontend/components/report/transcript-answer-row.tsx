@@ -99,7 +99,7 @@ export function AnswerRow({
               {qa.question_text}
             </span>
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted">
-              <span>{questionLabel(qa.question_index)}</span>
+              <span>{questionLabel(qa.question_index, t)}</span>
               {qa.question_source && (
                 <>
                   <span aria-hidden>·</span>

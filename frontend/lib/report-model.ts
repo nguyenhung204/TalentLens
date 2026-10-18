@@ -6,6 +6,7 @@
  * and in tests all come from one place.
  */
 
+import type { TFunction } from '@/lib/i18n';
 import type { CvAnalysisResult } from '@/types/cv-analysis';
 import type {
   AuditEntry,
@@ -105,9 +106,13 @@ export function toNumber(value: unknown): number | null {
   return Number.isFinite(num) ? num : null;
 }
 
-/** Workflow reserves index 0 for the greeting turn. */
-export function questionLabel(questionIndex: number): string {
-  return questionIndex <= 0 ? 'Greeting' : `Q${questionIndex}`;
+/**
+ * Workflow reserves index 0 for the greeting turn. Pass `t` for the localized
+ * greeting label; the English fallback only serves non-UI callers.
+ */
+export function questionLabel(questionIndex: number, t?: TFunction): string {
+  if (questionIndex > 0) return `Q${questionIndex}`;
+  return t ? t('review.questionGreeting') : 'Greeting';
 }
 
 /**
@@ -128,13 +133,17 @@ export function reportReference(
 
 /* ───────────────────────── tones ───────────────────────── */
 
-/** Scores are stored on a 0–10 scale. */
+/**
+ * Scores are stored on a 0–10 scale. Bands follow the evaluator's rating bands
+ * (ai-service RATING_BANDS: below 5 is weak, 7 and above is good or better) so
+ * a "Good" rating never renders with a "fair" colour.
+ */
 export function scoreTone(score: number | null | undefined): ReportTone {
   const num = toNumber(score);
   if (num == null) return 'neutral';
-  if (num < 4) return 'poor';
-  if (num < 6) return 'fair';
-  return 'good';
+  if (num >= 7) return 'good';
+  if (num >= 5) return 'fair';
+  return 'poor';
 }
 
 export function ratingTone(rating: string): ReportTone {

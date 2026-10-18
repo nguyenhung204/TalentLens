@@ -1,5 +1,6 @@
 'use client';
 
+import type { RefObject } from 'react';
 import { Warning } from '@phosphor-icons/react';
 import type { TFunction } from '@/lib/i18n';
 import {
@@ -15,6 +16,7 @@ import type { IntegrityReport, InterruptEvent, TechnicalEvent, TechnicalReport }
 import type { ProctoringEvent } from '@/types/report-proctoring';
 import { EmptyNote, Eyebrow, LogRow, MetricRow, Notice, Pill, ReportCard, SectionTitle, StatCell } from './primitives';
 import { ProctoringTimeline } from './proctoring-timeline';
+import type { PlaybackMemory } from './report-pip-player';
 import { countEventsByType, signalSubScores, voiceStatusKey } from './report-insights';
 
 interface Props {
@@ -29,6 +31,9 @@ interface Props {
   captureFlags?: string[];
   pipPlaybackUrl?: string | null;
   pipStatus?: string | null;
+  pipError?: string | null;
+  onRefreshPip?: () => Promise<string | null>;
+  playback?: RefObject<PlaybackMemory>;
 }
 
 type SignalKind = 'count' | 'duration' | 'percent' | 'voiceStatus';
@@ -62,6 +67,9 @@ export function TabProctor({
   captureFlags = [],
   pipPlaybackUrl = null,
   pipStatus = null,
+  pipError = null,
+  onRefreshPip,
+  playback,
 }: Props) {
   const alerts = securityAlerts(integrityReport);
   const needsReview = alerts.length > 0 || interruptEvents.length > 0 ||
@@ -95,6 +103,9 @@ export function TabProctor({
         captureFlags={captureFlags}
         pipPlaybackUrl={pipPlaybackUrl}
         pipStatus={pipStatus}
+        pipError={pipError}
+        onRefreshPip={onRefreshPip}
+        playback={playback}
       />
 
       {integrityReport ? (
@@ -163,7 +174,7 @@ export function TabProctor({
               <li key={event.id} className="flex items-start gap-2 text-[12.5px] text-foreground">
                 <Warning className="mt-0.5 shrink-0 text-warning" size={13} aria-hidden />
                 <span>{t('review.interruptRecorded', {
-                  question: questionLabel(event.question_index),
+                  question: questionLabel(event.question_index, t),
                   timestamp: formatDateTime(event.created_at, locale),
                   reason: event.reasons.map((reason) => eventLabel(reason, t)).join(', '),
                 })}</span>
@@ -178,7 +189,7 @@ export function TabProctor({
           <Eyebrow>{t('review.sessionEvents')}</Eyebrow>
           <ul className="mt-3 space-y-2.5">
             {technicalEvents.map((event) => (
-              <LogRow key={event.id} timestamp={formatDateTime(event.created_at, locale)} tag={questionLabel(event.question_index)} tone="fair">
+              <LogRow key={event.id} timestamp={formatDateTime(event.created_at, locale)} tag={questionLabel(event.question_index, t)} tone="fair">
                 {eventLabel(event.event_type, t)}
               </LogRow>
             ))}

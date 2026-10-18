@@ -4,10 +4,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TFunction } from '@/lib/i18n';
 import { backoffDelay, scheduleWhenVisible } from '@/lib/visibility-poll';
 import {
+  getReportMedia,
   getTranscriptReview,
   listReports,
   loadCandidateReview,
 } from '@/features/reports/api';
+import type { ReportMediaBundle } from '@/features/reports/types';
 import type { ProctoringEvent, TranscriptReview } from '@/types/report-proctoring';
 import { normalizeCaptureFlags, normalizeProctoringEvents } from './report-insights';
 import { resolveHrBriefing } from '@/lib/hr-briefing';
@@ -28,6 +30,8 @@ import type { CampaignSummary } from '@/features/campaigns/types';
 
 const REPORT_RETRY_INITIAL_MS = 5_000;
 const REPORT_RETRY_MAX_MS = 60_000;
+const MEDIA_POLL_INITIAL_MS = 10_000;
+const MEDIA_POLL_MAX_MS = 60_000;
 
 export interface ReportState {
   candidate: CampaignCandidate | null;
@@ -39,7 +43,10 @@ export interface ReportState {
   technicalReport: TechnicalReport | null;
   integrityReport: IntegrityReport | null;
   pipPlaybackUrl: string | null;
+  /** 'ready' | 'pending' | 'failed'; 'failed' also when the rich-media job gave up. */
   pipStatus: string | null;
+  /** Why the recording is unavailable, when the backend recorded a reason. */
+  pipError: string | null;
   cvAnalysis: CvAnalysisResult | null;
   jdMatch: JdMatchResult | null;
   briefing: HrBriefing | null;
@@ -65,6 +72,7 @@ const EMPTY_STATE: ReportState = {
   integrityReport: null,
   pipPlaybackUrl: null,
   pipStatus: null,
+  pipError: null,
   cvAnalysis: null,
   jdMatch: null,
   briefing: null,
@@ -147,13 +155,11 @@ export function useCandidateReviewData(
           candidate: resources.candidate,
           campaign: resources.campaign,
           session: resources.session,
-          chapters: normalizeChapters(bundle.chapters),
+          ...mediaFields(bundle),
           interruptEvents: bundle.interrupt_events ?? [],
           technicalEvents: bundle.technical_events ?? [],
           technicalReport: bundle.technical_report ?? null,
           integrityReport: bundle.integrity_report ?? null,
-          pipPlaybackUrl: bundle.pip_playback_url ?? null,
-          pipStatus: bundle.pip_media?.status ?? null,
           cvAnalysis,
           jdMatch,
           briefing: cvAnalysis ? resolveHrBriefing(cvAnalysis) : null,
@@ -190,7 +196,89 @@ export function useCandidateReviewData(
   // keeps rendering the current data until the new bundle lands.
   const refresh = useCallback(() => setRefreshKey((value) => value + 1), []);
 
-  return { state, loading, error, setError, reportPending, refresh };
+  const sessionId = state.candidate?.session_id ?? null;
+
+  /**
+   * Refetches only the media bundle (fresh presigned PiP URL, chapters,
+   * recording status). Used by the player when a URL expires mid-review and
+   * by the pending-recording poll below. Resolves to the new playback URL.
+   */
+  const refreshMedia = useCallback(async (): Promise<string | null> => {
+    if (!sessionId) return null;
+    const bundle = await getReportMedia(sessionId);
+    const fields = mediaFields(bundle ?? {});
+    setState((prev) =>
+      prev.candidate?.session_id === sessionId ? { ...prev, ...fields } : prev,
+    );
+    return fields.pipPlaybackUrl;
+  }, [sessionId]);
+
+  // The report can open before the recording exists (or an ops retry put it
+  // back in the queue): poll the media bundle alone, never the whole report.
+  const recordingPending =
+    !loading &&
+    !reportPending &&
+    sessionId != null &&
+    state.pipPlaybackUrl == null &&
+    state.pipStatus !== 'failed';
+  const mediaPollAttemptRef = useRef(0);
+  const [mediaPollKey, setMediaPollKey] = useState(0);
+  useEffect(() => {
+    if (!recordingPending) {
+      mediaPollAttemptRef.current = 0;
+      return;
+    }
+    let cancelled = false;
+    const delay = backoffDelay(mediaPollAttemptRef.current, {
+      initialMs: MEDIA_POLL_INITIAL_MS,
+      maxMs: MEDIA_POLL_MAX_MS,
+    });
+    mediaPollAttemptRef.current += 1;
+    const cancelPoll = scheduleWhenVisible(() => {
+      if (cancelled) return;
+      refreshMedia()
+        .catch(() => null)
+        .finally(() => {
+          if (!cancelled) setMediaPollKey((value) => value + 1);
+        });
+    }, delay);
+    return () => {
+      cancelled = true;
+      cancelPoll();
+    };
+  }, [recordingPending, refreshMedia, mediaPollKey]);
+
+  return {
+    state,
+    loading,
+    error,
+    setError,
+    reportPending,
+    refresh,
+    refreshMedia,
+  };
+}
+
+/** Recording-related slice of the report state, derived from one media bundle. */
+export function mediaFields(
+  bundle: ReportMediaBundle,
+): Pick<ReportState, 'chapters' | 'pipPlaybackUrl' | 'pipStatus' | 'pipError'> {
+  const pipPlaybackUrl = bundle.pip_playback_url ?? null;
+  const rawStatus = bundle.pip_media?.status ?? null;
+  // A failed rich-media job never produces a PiP: show "unavailable", not
+  // "processing", even when the PiP row is missing or still 'pending'.
+  const jobFailed = bundle.rich_media_status === 'failed';
+  const pipStatus =
+    !pipPlaybackUrl && (rawStatus === 'failed' || jobFailed)
+      ? 'failed'
+      : rawStatus;
+  const reason = bundle.pip_error ?? bundle.pip_media?.error_message ?? null;
+  return {
+    chapters: normalizeChapters(bundle.chapters),
+    pipPlaybackUrl,
+    pipStatus,
+    pipError: pipStatus === 'failed' && reason?.trim() ? reason.trim() : null,
+  };
 }
 
 function normalizeChapters(raw: unknown): Chapter[] {

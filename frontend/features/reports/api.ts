@@ -45,7 +45,8 @@ function getInterviewHistory(sessionId: string): Promise<SessionDetail> {
   );
 }
 
-function getReportMedia(sessionId: string): Promise<ReportMediaBundle> {
+/** HR media bundle only (PiP URL, chapters, proctoring) — cheap to poll. */
+export function getReportMedia(sessionId: string): Promise<ReportMediaBundle> {
   return apiJson(
     `/media/sessions/${sessionPath(sessionId)}`,
     undefined,

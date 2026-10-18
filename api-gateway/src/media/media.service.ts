@@ -15,7 +15,9 @@ import { ProctoringEventsService } from './proctoring-events.service';
 import { buildTechnicalReport } from './technical-report';
 
 const BUCKET = 'interview-platform';
-const EXPIRY = 900;
+/** Presigned GET lifetime: long enough for an HR review sitting; the player
+ * refetches the bundle on a media error if a link still expires mid-review. */
+const EXPIRY = 2 * 60 * 60;
 
 /** Disallowed personality/confidence signal types — observable only. */
 const BLOCKED_SIGNAL_TYPES = new Set([
@@ -185,6 +187,14 @@ export class MediaService {
         [sessionId],
       )
       .catch(() => ({ rows: [] as unknown[] }));
+    // Reconciliation job state: tells the review page whether a missing PiP is
+    // still being rendered or failed for good (and why).
+    const jobRow = await this.db
+      .query(
+        `SELECT status, last_error FROM rich_media_jobs WHERE session_id = $1`,
+        [sessionId],
+      )
+      .catch(() => ({ rows: [] as unknown[] }));
 
     const mediaWithUrls = await Promise.all(
       media.rows.map(async (row) => {
@@ -225,6 +235,8 @@ export class MediaService {
       }
     }
 
+    const job = (jobRow.rows[0] as Record<string, unknown> | undefined) ?? null;
+
     const chapterRows = chapters.rows as Array<{
       question_index: number;
       sentence_index: number;
@@ -262,6 +274,8 @@ export class MediaService {
       manifest: manifest.rows[0] ?? null,
       pip_media: pip ? { ...pip, playback_url: pip_playback_url } : null,
       pip_playback_url,
+      rich_media_status: typeof job?.status === 'string' ? job.status : null,
+      pip_error: pipError(pip, job),
       chapters: chapterRows,
       sentence_transcript: chapterRows.map((c) => ({
         question_index: c.question_index,
@@ -275,6 +289,18 @@ export class MediaService {
         'Observable signals only — not a judgment of personality or confidence.',
     };
   }
+}
+
+/** Failure reason for an unavailable recording (PiP row first, then job). */
+function pipError(
+  pip: Record<string, unknown> | null,
+  job: Record<string, unknown> | null,
+): string | null {
+  const fromPip =
+    typeof pip?.error_message === 'string' ? pip.error_message : '';
+  const fromJob = typeof job?.last_error === 'string' ? job.last_error : '';
+  const reason = (fromPip || fromJob).trim();
+  return reason ? reason.slice(0, 500) : null;
 }
 
 /** Camera chunks in a finalized manifest; null while no manifest exists. */

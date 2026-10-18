@@ -15,6 +15,8 @@ export interface ReportSessionAccess {
   organizationId: string | null;
   status: string;
   pipStatus: string | null;
+  /** rich_media_jobs.status; null for sessions without a reconciliation row. */
+  richMediaJobStatus?: string | null;
 }
 
 export interface ReportAccessOptions {
@@ -32,6 +34,21 @@ interface AccessRow {
   organization_id: string | null;
   status: string;
   pip_status: string | null;
+  job_status: string | null;
+}
+
+/**
+ * Rich media is finished once the PiP render reached a terminal state (ready
+ * or failed) or the reconciliation job gave up. A failed recording must not
+ * hide the report from HR: the review page shows "video unavailable" instead.
+ */
+export function isRichMediaFinished(
+  pipStatus: string | null | undefined,
+  jobStatus: string | null | undefined,
+): boolean {
+  return (
+    pipStatus === 'ready' || pipStatus === 'failed' || jobStatus === 'failed'
+  );
 }
 
 /**
@@ -52,13 +69,15 @@ export class ReportAccessService {
   ): Promise<ReportSessionAccess> {
     const member = await this.db.query<AccessRow>(
       `SELECT s.id, c.organization_id, s.status,
-              pip.status AS pip_status
+              pip.status AS pip_status,
+              job.status AS job_status
        FROM interview_sessions s
        JOIN campaigns c ON c.id = s.campaign_id
        JOIN organization_members om ON om.org_id = c.organization_id
        LEFT JOIN interview_pip_media pip ON pip.session_id = s.id
+       LEFT JOIN rich_media_jobs job ON job.session_id = s.id
        WHERE s.id = $1 AND om.user_id = $2
-       GROUP BY s.id, c.organization_id, s.status, pip.status`,
+       GROUP BY s.id, c.organization_id, s.status, pip.status, job.status`,
       [sessionId, userId],
     );
     let row: AccessRow | undefined = member.rows[0];
@@ -75,17 +94,24 @@ export class ReportAccessService {
       organizationId: row.organization_id ?? null,
       status: row.status,
       pipStatus: row.pip_status,
+      richMediaJobStatus: row.job_status ?? null,
     };
   }
 
-  /** Report must be final: session completed and rich media ready. */
+  /**
+   * Report must be final: session completed and rich media finished (PiP
+   * ready, PiP failed, or the rich-media job failed for good).
+   */
   async assertReportReady(
     userId: string,
     sessionId: string,
     options: ReportAccessOptions = {},
   ): Promise<ReportSessionAccess> {
     const access = await this.load(userId, sessionId, options);
-    if (access.status !== 'completed' || access.pipStatus !== 'ready') {
+    if (
+      access.status !== 'completed' ||
+      !isRichMediaFinished(access.pipStatus, access.richMediaJobStatus)
+    ) {
       throw new BadRequestException(
         `Report ${sessionId} is still processing rich media and offline STT`,
       );
@@ -99,10 +125,12 @@ export class ReportAccessService {
     options: ReportAccessOptions,
   ): Promise<AccessRow | undefined> {
     const result = await this.db.query<AccessRow>(
-      `SELECT s.id, c.organization_id, s.status, pip.status AS pip_status
+      `SELECT s.id, c.organization_id, s.status, pip.status AS pip_status,
+              job.status AS job_status
        FROM interview_sessions s
        LEFT JOIN campaigns c ON c.id = s.campaign_id
        LEFT JOIN interview_pip_media pip ON pip.session_id = s.id
+       LEFT JOIN rich_media_jobs job ON job.session_id = s.id
        WHERE s.id = $1
        LIMIT 1`,
       [sessionId],

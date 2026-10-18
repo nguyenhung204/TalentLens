@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { TFunction } from '@/lib/i18n';
 import {
   chaptersByQuestion,
@@ -11,10 +11,10 @@ import {
   readCoverageItems,
 } from '@/lib/report-model';
 import type { Chapter, InterruptEvent, SessionDetail } from '@/types/report';
-import type { TranscriptReview } from '@/types/report-proctoring';
+import type { ChapterSpeaker, TranscriptReview } from '@/types/report-proctoring';
 import { EmptyNote, Eyebrow, SectionTitle } from './primitives';
 import { ReEvaluateBanner } from './re-evaluate-banner';
-import { ReportPipPlayer } from './report-pip-player';
+import { ReportPipPlayer, type PlaybackMemory } from './report-pip-player';
 import { chapterSpeaker, correctionsByQuestion } from './report-insights';
 import { AnswerRow, SpeakerTag } from './transcript-answer-row';
 
@@ -25,6 +25,11 @@ interface Props {
   interruptEvents: InterruptEvent[];
   pipPlaybackUrl: string | null;
   pipStatus: string | null;
+  pipError?: string | null;
+  /** Refetches the media bundle only (fresh presigned URL). */
+  onRefreshPip?: () => Promise<string | null>;
+  /** Playback position shared with the proctoring tab's player. */
+  playback?: RefObject<PlaybackMemory>;
   reviewCount: number;
   /** P6: null hides editing (no session) or when the endpoint is unavailable. */
   sessionId?: string | null;
@@ -41,6 +46,9 @@ export function TabTranscript({
   interruptEvents,
   pipPlaybackUrl,
   pipStatus,
+  pipError = null,
+  onRefreshPip,
+  playback,
   reviewCount,
   sessionId = null,
   transcriptReview = null,
@@ -67,6 +75,14 @@ export function TabTranscript({
         ),
     [chapters],
   );
+  const questionTextByIndex = useMemo(
+    () => new Map((session?.questions ?? []).map((qa) => [qa.question_index, qa.question_text])),
+    [session],
+  );
+  const transcriptRows = useMemo(
+    () => withQuestionRows(transcriptChapters, questionTextByIndex),
+    [transcriptChapters, questionTextByIndex],
+  );
   const interruptsByQuestion = useMemo(() => {
     const map = new Map<number, InterruptEvent[]>();
     interruptEvents.forEach((event) => {
@@ -78,10 +94,6 @@ export function TabTranscript({
   }, [interruptEvents]);
 
   const questions = session?.questions ?? [];
-  const questionTextByIndex = useMemo(
-    () => new Map((session?.questions ?? []).map((qa) => [qa.question_index, qa.question_text])),
-    [session],
-  );
   const corrections = useMemo(
     () => correctionsByQuestion(transcriptReview?.corrections ?? []),
     [transcriptReview],
@@ -132,6 +144,27 @@ export function TabTranscript({
     else setActiveChapter(globalIdx);
   };
 
+  // Follow playback inside the transcript's own scroll box (never the page,
+  // which would push the video out of view). A manual scroll pauses it.
+  const listRef = useRef<HTMLOListElement | null>(null);
+  const userScrollUntilRef = useRef(0);
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list || activeChapter == null) return;
+    if (Date.now() < userScrollUntilRef.current) return;
+    const item = list.querySelector<HTMLElement>(`[data-chapter="${activeChapter}"]`);
+    if (!item) return;
+    const top = item.offsetTop;
+    const bottom = top + item.offsetHeight;
+    if (top >= list.scrollTop && bottom <= list.scrollTop + list.clientHeight) return;
+    const target = Math.max(0, top - list.clientHeight / 3);
+    if (typeof list.scrollTo === 'function') list.scrollTo({ top: target, behavior: 'smooth' });
+    else list.scrollTop = target;
+  }, [activeChapter]);
+  const pauseAutoScroll = () => {
+    userScrollUntilRef.current = Date.now() + 4_000;
+  };
+
   return (
     <div className="space-y-8">
       {/* Video player */}
@@ -142,6 +175,9 @@ export function TabTranscript({
             t={t}
             src={pipPlaybackUrl}
             pipStatus={pipStatus}
+            pipError={pipError}
+            onRefreshSource={onRefreshPip}
+            playback={playback}
             chapters={chapters}
             activeChapter={activeChapter}
             onActiveChapterChange={setActiveChapter}
@@ -153,40 +189,63 @@ export function TabTranscript({
       {/* Never hide a recovered transcript behind a per-question accordion. */}
       <section className="border-t border-border pt-8">
         <SectionTitle>{t('review.tabTranscript')}</SectionTitle>
-        {transcriptChapters.length === 0 ? (
+        {transcriptRows.length === 0 ? (
           <div className="mt-3">
             <EmptyNote>{t('review.chaptersPending')}</EmptyNote>
           </div>
         ) : (
-          <ol className="mt-3 space-y-1.5">
-            {transcriptChapters.map(({ chapter, globalIdx }) => (
-              <li key={`${chapter.question_index}-${chapter.sentence_index}-${globalIdx}`}>
-                <button
-                  type="button"
-                  onClick={() => seek(globalIdx, chapter.start_ms)}
-                  disabled={!pipPlaybackUrl}
-                  className={`w-full rounded-md border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                    activeChapter === globalIdx
-                      ? 'border-l-2 border-accent bg-surface-raised text-foreground'
-                      : 'border-border bg-surface hover:bg-surface-raised'
-                  }`}
+          <ol
+            ref={listRef}
+            onWheel={pauseAutoScroll}
+            onTouchMove={pauseAutoScroll}
+            className="relative mt-3 max-h-[480px] space-y-1.5 overflow-y-auto pr-1"
+            data-testid="transcript-chapter-list"
+          >
+            {transcriptRows.map((row) => {
+              const active = row.globalIdx != null && activeChapter === row.globalIdx;
+              const speaker: ChapterSpeaker =
+                row.speaker ??
+                chapterSpeaker(
+                  { sentence_text: row.text, question_index: row.questionIndex },
+                  questionTextByIndex.get(row.questionIndex),
+                );
+              return (
+                <li
+                  key={row.key}
+                  data-chapter={row.globalIdx ?? undefined}
+                  data-speaker={speaker}
                 >
-                  <span className="font-report-mono text-[11px] tabular-nums text-muted">
-                    {formatMs(chapter.start_ms)}
-                  </span>
-                  <span className="ml-2 text-[11px] text-muted">
-                    {questionLabel(chapter.question_index)}
-                  </span>
-                  <SpeakerTag
-                    t={t}
-                    speaker={chapterSpeaker(chapter, questionTextByIndex.get(chapter.question_index))}
-                  />
-                  <span className="mt-1 block text-[13px] leading-relaxed text-foreground">
-                    {chapter.sentence_text}
-                  </span>
-                </button>
-              </li>
-            ))}
+                  <button
+                    type="button"
+                    onClick={() => seek(row.globalIdx ?? -1, row.startMs)}
+                    disabled={!pipPlaybackUrl}
+                    aria-current={active ? 'true' : undefined}
+                    className={`w-full rounded-md border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                      active
+                        ? 'border-l-2 border-accent bg-surface-raised text-foreground'
+                        : speaker === 'ai'
+                          ? 'border-border bg-accent/5 hover:bg-surface-raised'
+                          : 'border-border bg-surface hover:bg-surface-raised'
+                    }`}
+                  >
+                    <span className="font-report-mono text-[11px] tabular-nums text-muted">
+                      {formatMs(row.startMs)}
+                    </span>
+                    <span className="ml-2 text-[11px] text-muted">
+                      {questionLabel(row.questionIndex, t)}
+                    </span>
+                    <SpeakerTag t={t} speaker={speaker} />
+                    <span
+                      className={`mt-1 block text-[13px] leading-relaxed text-foreground ${
+                        speaker === 'ai' ? 'font-medium' : ''
+                      }`}
+                    >
+                      {row.text}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
           </ol>
         )}
       </section>
@@ -266,4 +325,59 @@ export function TabTranscript({
       </section>
     </div>
   );
+}
+
+interface TranscriptRow {
+  key: string;
+  /** Chapter index for seeking/highlighting; null for a synthesized question row. */
+  globalIdx: number | null;
+  startMs: number;
+  questionIndex: number;
+  text: string;
+  /** Known speaker; null lets chapterSpeaker() infer it. */
+  speaker: ChapterSpeaker | null;
+}
+
+/**
+ * Chapter rows plus the AI question for every question whose chapters carry
+ * no AI sentence (older sessions only transcribed the candidate), placed at
+ * the question's first chapter so the transcript reads as a conversation.
+ */
+export function withQuestionRows(
+  chapters: Array<{ chapter: Chapter; globalIdx: number }>,
+  questionText: Map<number, string>,
+): TranscriptRow[] {
+  const hasAi = new Set<number>();
+  for (const { chapter } of chapters) {
+    const text = questionText.get(chapter.question_index);
+    if (chapterSpeaker(chapter, text) === 'ai') hasAi.add(chapter.question_index);
+  }
+  const rows: TranscriptRow[] = [];
+  const seen = new Set<number>();
+  for (const { chapter, globalIdx } of chapters) {
+    const qi = chapter.question_index;
+    if (!seen.has(qi)) {
+      seen.add(qi);
+      const text = questionText.get(qi)?.trim();
+      if (text && !hasAi.has(qi)) {
+        rows.push({
+          key: `question-${qi}`,
+          globalIdx: null,
+          startMs: chapter.start_ms,
+          questionIndex: qi,
+          text,
+          speaker: 'ai',
+        });
+      }
+    }
+    rows.push({
+      key: `${qi}-${chapter.sentence_index}-${globalIdx}`,
+      globalIdx,
+      startMs: chapter.start_ms,
+      questionIndex: qi,
+      text: chapter.sentence_text,
+      speaker: chapter.speaker ?? null,
+    });
+  }
+  return rows;
 }

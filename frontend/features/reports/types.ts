@@ -24,6 +24,10 @@ export interface ReportMediaBundle {
     status?: 'pending' | 'ready' | 'failed' | string;
     error_message?: string | null;
   } | null;
+  /** rich_media_jobs.status; 'failed' means no recording will be produced. */
+  rich_media_status?: string | null;
+  /** Why the recording is unavailable (PiP row first, then job error). */
+  pip_error?: string | null;
   /** P4 (round 4). Absent for older sessions; normalised by report-insights. */
   proctoringEvents?: unknown;
   proctoring_events?: unknown;

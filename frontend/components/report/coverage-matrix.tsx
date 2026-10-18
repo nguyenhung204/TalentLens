@@ -42,7 +42,7 @@ export function CoverageMatrix({ t, items, onPlay, canPlay }: Props) {
         <div key={assigned || 'unassigned'}>
           {assigned > 0 && grouped.length > 1 && (
             <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-muted">
-              {questionLabel(assigned)}
+              {questionLabel(assigned, t)}
             </p>
           )}
           <ul className="divide-y divide-border">

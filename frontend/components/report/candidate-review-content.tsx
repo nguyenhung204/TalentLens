@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
@@ -27,6 +27,7 @@ import { TabSession } from '@/components/report/tab-session';
 import { TabTranscript } from '@/components/report/tab-transcript';
 import type { ReportTabId } from '@/types/report';
 import { useCandidateReviewData } from './use-candidate-review-data';
+import { createPlaybackMemory, type PlaybackMemory } from './report-pip-player';
 
 const TAB_IDS: ReportTabId[] = [
   'overview',
@@ -58,8 +59,13 @@ export function CandidateReviewContent({
   const { t, locale } = useI18n();
 
   const [tab, setTab] = useState<ReportTabId>('overview');
-  const { state, loading, error, setError, reportPending, refresh } =
+  const { state, loading, error, setError, reportPending, refresh, refreshMedia } =
     useCandidateReviewData(campaignId, candidateId, t);
+  // One playback position for both recording players (transcript + proctor tabs).
+  const playback = useRef<PlaybackMemory>(createPlaybackMemory());
+  useEffect(() => {
+    playback.current = createPlaybackMemory();
+  }, [campaignId, candidateId]);
   const [exportingPdf, setExportingPdf] = useState(false);
 
   const reviewQuestions = useMemo(
@@ -315,6 +321,9 @@ export function CandidateReviewContent({
                 interruptEvents={state.interruptEvents}
                 pipPlaybackUrl={state.pipPlaybackUrl}
                 pipStatus={state.pipStatus}
+                pipError={state.pipError}
+                onRefreshPip={refreshMedia}
+                playback={playback}
                 reviewCount={reviewCount}
                 sessionId={candidate.session_id ?? null}
                 transcriptReview={state.transcriptReview}
@@ -333,6 +342,9 @@ export function CandidateReviewContent({
                 captureFlags={state.captureFlags}
                 pipPlaybackUrl={state.pipPlaybackUrl}
                 pipStatus={state.pipStatus}
+                pipError={state.pipError}
+                onRefreshPip={refreshMedia}
+                playback={playback}
               />
             )}
             {tab === 'cvfit' && (

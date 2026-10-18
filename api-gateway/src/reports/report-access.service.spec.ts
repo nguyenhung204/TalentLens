@@ -1,10 +1,13 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { MediaSessionAccess } from '../media/media-session-access.service';
 import {
   ADMIN_REPORT_ACCESS_ACTION,
   isPlatformAdmin,
 } from './admin-report-access';
-import { ReportAccessService } from './report-access.service';
+import {
+  ReportAccessService,
+  isRichMediaFinished,
+} from './report-access.service';
 
 const SESSION = {
   id: 's1',
@@ -107,6 +110,51 @@ describe('ReportAccessService', () => {
     await expect(
       access.load('admin-1', 's1', { platformAdmin: true }),
     ).resolves.toMatchObject({ sessionId: 's1' });
+  });
+});
+
+describe('report readiness gate', () => {
+  it('treats a failed PiP or failed rich-media job as finished', () => {
+    expect(isRichMediaFinished('ready', null)).toBe(true);
+    expect(isRichMediaFinished('failed', null)).toBe(true);
+    expect(isRichMediaFinished(null, 'failed')).toBe(true);
+    expect(isRichMediaFinished('pending', 'processing')).toBe(false);
+    expect(isRichMediaFinished(null, null)).toBe(false);
+  });
+
+  function gateDb(row: Record<string, unknown>) {
+    const query = jest.fn((sql: string) =>
+      Promise.resolve(
+        sql.includes('organization_members')
+          ? { rows: [{ ...SESSION, job_status: null, ...row }] }
+          : { rows: [] },
+      ),
+    );
+    return new ReportAccessService({ query } as never);
+  }
+
+  it('opens the report when the PiP render failed', async () => {
+    await expect(
+      gateDb({ pip_status: 'failed' }).assertReportReady('u1', 's1'),
+    ).resolves.toMatchObject({ pipStatus: 'failed' });
+  });
+
+  it('opens the report when the rich-media job failed before any PiP row', async () => {
+    await expect(
+      gateDb({ pip_status: null, job_status: 'failed' }).assertReportReady(
+        'u1',
+        's1',
+      ),
+    ).resolves.toMatchObject({ richMediaJobStatus: 'failed' });
+  });
+
+  it('still blocks while rich media is processing', async () => {
+    await expect(
+      gateDb({
+        pip_status: 'pending',
+        job_status: 'processing',
+      }).assertReportReady('u1', 's1'),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });
 
