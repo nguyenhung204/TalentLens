@@ -10,6 +10,7 @@ import { MailOutboxRelay } from './mail-outbox.relay';
 import { MailDeliveryWorker } from './mail-delivery.worker';
 import { MailAuthoringService } from './mail-authoring.service';
 import { MailAiService } from './mail-ai.service';
+import { AdminAuditService } from '../admin-ops/admin-audit.service';
 
 @Module({
   imports: [AuthModule, BullMQModule, GrpcClientModule],
@@ -20,6 +21,7 @@ import { MailAiService } from './mail-ai.service';
     MailQueueAdminService,
     MailAuthoringService,
     MailAiService,
+    AdminAuditService,
     MailOutboxRelay,
     MailDeliveryWorker,
   ],

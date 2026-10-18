@@ -8,12 +8,11 @@ import {
   UsePipes,
   ValidationPipe,
 } from '@nestjs/common';
-import { AnalyticsService } from './analytics.service';
+import { AnalyticsService, type AnalyticsView } from './analytics.service';
 import { GetAnalyticsDto } from './dto';
 import { RolesGuard } from '../auth/roles/roles.guard';
 import { Roles } from '../auth/roles/roles.decorator';
 import { Role } from '../auth/roles/role.enum';
-import type { AnalyticsResponse } from '../../../generated/ts/workflow_service';
 
 @Controller('analytics')
 @UseGuards(RolesGuard)
@@ -30,9 +29,7 @@ export class AnalyticsController {
       transform: true,
     }),
   )
-  async getAnalytics(
-    @Query() query: GetAnalyticsDto,
-  ): Promise<AnalyticsResponse> {
+  async getAnalytics(@Query() query: GetAnalyticsDto): Promise<AnalyticsView> {
     return this.analyticsService.getAnalytics(
       query.periodStart,
       query.periodEnd,

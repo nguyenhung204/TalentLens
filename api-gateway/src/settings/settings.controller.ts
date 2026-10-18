@@ -14,13 +14,10 @@ import {
 } from '@nestjs/common';
 import { SettingsService } from './settings.service';
 import { UpdateSettingDto } from './dto/update-setting.dto';
+import { BulkUpdateSettingsDto } from './dto/bulk-update-settings.dto';
 import { RolesGuard } from '../auth/roles/roles.guard';
 import { Roles } from '../auth/roles/roles.decorator';
 import { Role } from '../auth/roles/role.enum';
-
-interface BulkUpdateBody {
-  settings: { key: string; value: string }[];
-}
 
 @Controller('settings')
 @UseGuards(RolesGuard)
@@ -52,8 +49,9 @@ export class SettingsController {
   @Post('bulk')
   @Roles(Role.Admin)
   @HttpCode(HttpStatus.NO_CONTENT)
+  @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
   async bulkUpdate(
-    @Body() body: BulkUpdateBody,
+    @Body() body: BulkUpdateSettingsDto,
     @Request() req: { user: { sub: string } },
   ) {
     await this.settingsService.bulkUpdate(body.settings, req.user.sub);

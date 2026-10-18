@@ -1,4 +1,6 @@
+import { ValidationPipe } from '@nestjs/common';
 import { SettingsService } from './settings.service';
+import { BulkUpdateSettingsDto } from './dto/bulk-update-settings.dto';
 import type { PlatformSetting } from './interfaces/platform-setting.interface';
 
 const adminId = '11111111-1111-4111-8111-111111111111';
@@ -153,5 +155,91 @@ describe('SettingsService cache ordering', () => {
 
     expect(trace.slice(0, 2)).toEqual(['cache', 'db']);
     expect(client.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('records an audit row with before/after inside the bulk transaction', async () => {
+    const redis = new FakeRedis();
+    const sqls: string[] = [];
+    const client = {
+      query: jest.fn().mockImplementation(async (sql: string) => {
+        sqls.push(sql);
+        return { rows: [] };
+      }),
+      release: jest.fn(),
+    };
+    const db = {
+      query: jest
+        .fn()
+        .mockResolvedValueOnce({ rows: [dbRow('false')] })
+        .mockResolvedValueOnce({ rows: [dbRow('true')] }),
+      getClient: jest.fn().mockResolvedValue(client),
+    };
+    const audit = { record: jest.fn().mockResolvedValue(undefined) };
+    const service = new SettingsService(
+      db as never,
+      redis as never,
+      audit as never,
+    );
+
+    await service.bulkUpdate([{ key: 'tts.disabled', value: 'true' }], adminId);
+
+    expect(audit.record).toHaveBeenCalledWith(
+      {
+        actorUserId: adminId,
+        action: 'settings.bulk_update',
+        entityType: 'platform_settings',
+        payload: {
+          changes: [{ key: 'tts.disabled', before: 'false', after: 'true' }],
+        },
+      },
+      client,
+    );
+    expect(sqls[sqls.length - 1]).toBe('COMMIT');
+  });
+
+  it('rejects a non-string value with 400 instead of crashing', async () => {
+    const redis = new FakeRedis();
+    const db = {
+      query: jest.fn().mockResolvedValue({ rows: [dbRow('false')] }),
+      getClient: jest.fn(),
+    };
+    const service = new SettingsService(db as never, redis as never);
+
+    await expect(
+      service.bulkUpdate(
+        [{ key: 'tts.disabled', value: true as unknown as string }],
+        adminId,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(db.getClient).not.toHaveBeenCalled();
+  });
+});
+
+describe('BulkUpdateSettingsDto', () => {
+  const validate = async (body: unknown) => {
+    const pipe = new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+    });
+    return pipe.transform(body, {
+      type: 'body',
+      metatype: BulkUpdateSettingsDto,
+    });
+  };
+
+  it('rejects an empty body with 400', async () => {
+    await expect(validate({})).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('rejects a boolean value with 400', async () => {
+    await expect(
+      validate({ settings: [{ key: 'tts.disabled', value: true }] }),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('accepts a well-formed payload', async () => {
+    await expect(
+      validate({ settings: [{ key: 'tts.disabled', value: 'true' }] }),
+    ).resolves.toMatchObject({ settings: [{ key: 'tts.disabled' }] });
   });
 });

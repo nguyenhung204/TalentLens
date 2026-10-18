@@ -88,8 +88,8 @@ export class AdminOpsController {
   }
 
   @Get('sessions')
-  problemSessions() {
-    return this.sessions.listProblemSessions();
+  problemSessions(@Query('status') status?: string) {
+    return this.sessions.listProblemSessions(status || undefined);
   }
 
   @Post('sessions/:id/retry')

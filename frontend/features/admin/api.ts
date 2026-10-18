@@ -8,7 +8,7 @@ import type {
   DeadLetterPage,
   DeadLetterSummary,
   OpsStatus,
-  ProblemSession,
+  ProblemSessionPage,
   SessionRetryStep,
 } from './types';
 
@@ -67,8 +67,8 @@ export function listAuditLogs(filter: AuditLogFilter): Promise<AuditLogPage> {
   return apiJson(`/admin/ops/audit-logs${query({ ...filter })}`, undefined, 'Không tải được nhật ký');
 }
 
-export function listProblemSessions(): Promise<ProblemSession[]> {
-  return apiJson('/admin/ops/sessions', undefined, 'Không tải được danh sách phiên');
+export function listProblemSessions(status?: string): Promise<ProblemSessionPage> {
+  return apiJson(`/admin/ops/sessions${query({ status })}`, undefined, 'Không tải được danh sách phiên');
 }
 
 export function retrySessionStep(sessionId: string, step: SessionRetryStep) {

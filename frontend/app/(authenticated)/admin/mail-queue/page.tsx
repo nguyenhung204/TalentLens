@@ -21,14 +21,19 @@ export default function AdminMailQueuePage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<QueueAction | null>(null);
 
-  const load = useCallback(async () => {
-    setError(null);
-    try {
-      setMonitor(await getMailMonitor());
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('admin.mail.loadError'));
-    }
-  }, [t]);
+  // State is written only in promise callbacks, never synchronously in the
+  // mount effect (react-hooks/set-state-in-effect).
+  const load = useCallback(
+    () =>
+      getMailMonitor().then(
+        (next) => {
+          setMonitor(next);
+          setError(null);
+        },
+        (e: unknown) => setError(e instanceof Error ? e.message : t('admin.mail.loadError')),
+      ),
+    [t],
+  );
 
   useEffect(() => {
     void load();
@@ -99,7 +104,11 @@ export default function AdminMailQueuePage() {
               </Card>
             ))}
           </div>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+            <Card className="text-center">
+              <p className="text-[20px] font-semibold tabular-nums">{monitor.sent ?? 0}</p>
+              <p className="text-[12px] text-muted">{t('admin.mail.sent')}</p>
+            </Card>
             <Card className="text-center">
               <p className="text-[20px] font-semibold tabular-nums">{monitor.delivered}</p>
               <p className="text-[12px] text-muted">{t('admin.mail.delivered')}</p>
@@ -111,6 +120,7 @@ export default function AdminMailQueuePage() {
             <Card className="text-center">
               <p className="text-[20px] font-semibold tabular-nums">{Math.round(monitor.deliveryRate * 100)}%</p>
               <p className="text-[12px] text-muted">{t('admin.mail.deliveryRate')}</p>
+              <p className="mt-0.5 text-[11px] text-muted/70">{t('admin.mail.deliveryRateHint')}</p>
             </Card>
             <Card className="text-center">
               <p className="text-[20px] font-semibold tabular-nums">{Math.round(monitor.bounceRate * 100)}%</p>

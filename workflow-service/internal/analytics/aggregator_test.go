@@ -22,6 +22,7 @@ const (
 	modeOK    = "ok"
 	modeError = "error"
 	modeHang  = "hang"
+	modeEmpty = "empty"
 )
 
 var errFakeDB = errors.New("connection refused")
@@ -39,6 +40,8 @@ func (c *fakeConn) QueryContext(ctx context.Context, _ string, _ []driver.NamedV
 	case modeHang:
 		<-ctx.Done()
 		return nil, ctx.Err()
+	case modeEmpty:
+		return &fakeRows{values: []driver.Value{int64(2), int64(0), nil, nil}}, nil
 	default:
 		return &fakeRows{values: []driver.Value{int64(4), int64(3), 1200.5, 7.25}}, nil
 	}
@@ -79,10 +82,23 @@ func TestQuery_ReturnsDatabaseAggregate(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(4), result.TotalSessions)
 	assert.Equal(t, int64(3), result.CompletedSessions)
-	assert.Equal(t, 1200.5, result.AverageDuration)
-	assert.Equal(t, 7.25, result.AverageScore)
+	require.NotNil(t, result.AverageDuration)
+	require.NotNil(t, result.AverageScore)
+	assert.Equal(t, 1200.5, *result.AverageDuration)
+	assert.Equal(t, 7.25, *result.AverageScore)
 	assert.Equal(t, start, result.PeriodStart)
 	assert.Equal(t, end, result.PeriodEnd)
+}
+
+// No completed session in range: averages are "no data" (nil), not 0.
+func TestQuery_EmptyPeriodHasNilAverages(t *testing.T) {
+	result, err := NewAggregator(openFake(t, modeEmpty)).Query(context.Background(), time.Time{}, time.Now(), "daily")
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), result.TotalSessions)
+	assert.Equal(t, int64(0), result.CompletedSessions)
+	assert.Nil(t, result.AverageDuration)
+	assert.Nil(t, result.AverageScore)
 }
 
 // A DB outage must surface as an error, not as an all-zero report.

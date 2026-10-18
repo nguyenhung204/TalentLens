@@ -3,12 +3,21 @@
 import { useEffect } from 'react';
 import { useI18n, type TFunction } from '@/lib/i18n';
 import { useAnalyticsStore } from '@/stores/analytics-store';
+import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ErrorBanner, PageHeader } from '@/components/admin/admin-ui';
+
+/**
+ * Shown for an average that has no data (no completed session in range).
+ * Plain hyphen, per the zero-em-dash UI rule.
+ */
+const NO_DATA = '-';
 
 /** Localized duration, e.g. "3 phút 5 giây" / "3m 5s". */
 function formatDuration(seconds: number | null | undefined, t: TFunction): string {
-  if (seconds == null || !Number.isFinite(seconds)) return '-';
+  if (seconds == null || !Number.isFinite(seconds)) return NO_DATA;
   const total = Math.max(0, Math.round(seconds));
   const mins = Math.floor(total / 60);
   const secs = total % 60;
@@ -20,32 +29,36 @@ export default function AnalyticsPage() {
   const { t } = useI18n();
   const { metrics, isLoading, error, filters, fetchAnalytics, setFilters } =
     useAnalyticsStore();
+  const rangeValid = Boolean(
+    filters.periodStart && filters.periodEnd && filters.periodStart <= filters.periodEnd,
+  );
 
   useEffect(() => {
-    fetchAnalytics();
+    void fetchAnalytics();
   }, [fetchAnalytics]);
 
   return (
-    <div className="space-y-6">
-      <h1 className="text-[20px] font-semibold tracking-tight text-foreground">
-        {t('analytics.title')}
-      </h1>
+    <div className="space-y-5">
+      <PageHeader
+        title={t('analytics.title')}
+        subtitle={t('admin.analytics.subtitle')}
+        actions={
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!rangeValid}
+            loading={isLoading}
+            onClick={() => void fetchAnalytics()}
+          >
+            {t('admin.common.refresh')}
+          </Button>
+        }
+      />
 
-      {/* Error state */}
-      {error && (
-        <div
-          role="alert"
-          aria-live="assertive"
-          className="rounded-lg border border-destructive/30 bg-destructive-subtle px-4 py-3 text-sm text-destructive"
-        >
-          {error}
-        </div>
-      )}
+      {error && <ErrorBanner message={error} onRetry={() => void fetchAnalytics()} />}
 
-      {/* Time-range filter controls */}
       <Card>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          {/* Start Date */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="space-y-1">
             <label
               htmlFor="analytics-period-start"
@@ -57,12 +70,14 @@ export default function AnalyticsPage() {
               id="analytics-period-start"
               type="date"
               value={filters.periodStart}
+              max={filters.periodEnd || undefined}
+              aria-invalid={!rangeValid || undefined}
+              aria-describedby={!rangeValid ? 'analytics-range-error' : undefined}
               onChange={(e) => setFilters({ periodStart: e.target.value })}
               className="field-control"
             />
           </div>
 
-          {/* End Date */}
           <div className="space-y-1">
             <label
               htmlFor="analytics-period-end"
@@ -74,63 +89,54 @@ export default function AnalyticsPage() {
               id="analytics-period-end"
               type="date"
               value={filters.periodEnd}
+              min={filters.periodStart || undefined}
+              aria-invalid={!rangeValid || undefined}
+              aria-describedby={!rangeValid ? 'analytics-range-error' : undefined}
               onChange={(e) => setFilters({ periodEnd: e.target.value })}
               className="field-control"
             />
           </div>
-
-          {/* Granularity selector */}
-          <div className="space-y-1">
-            <label
-              htmlFor="analytics-granularity"
-              className="block text-[12px] font-medium uppercase tracking-wide text-muted"
-            >
-              {t('analytics.granularity')}
-            </label>
-            <select
-              id="analytics-granularity"
-              value={filters.granularity}
-              onChange={(e) =>
-                setFilters({
-                  granularity: e.target.value as 'daily' | 'weekly' | 'monthly',
-                })
-              }
-              className="field-control"
-            >
-              <option value="daily">{t('admin.analytics.daily')}</option>
-              <option value="weekly">{t('admin.analytics.weekly')}</option>
-              <option value="monthly">{t('admin.analytics.monthly')}</option>
-            </select>
-          </div>
         </div>
+        {!rangeValid && (
+          <p id="analytics-range-error" role="alert" className="mt-3 text-[12px] text-destructive">
+            {t('admin.common.rangeInvalid')}
+          </p>
+        )}
       </Card>
 
-      {/* Metrics cards */}
       {isLoading ? (
         <MetricsSkeletons />
       ) : (
         metrics && (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <MetricCard
-              label={t('analytics.totalSessions')}
-              value={String(metrics.totalSessions)}
-            />
-            <MetricCard
-              label={t('analytics.completedSessions')}
-              value={String(metrics.completedSessions)}
-            />
-            <MetricCard
-              label={t('analytics.avgScore')}
-              value={
-                metrics.averageScore != null
-                  ? `${metrics.averageScore.toFixed(1)} / 10`
-                  : '-'
-              }
-            />
-            <MetricCard
-              label={t('analytics.avgDuration')}
-              value={formatDuration(metrics.averageDuration, t)}
-            />
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <MetricCard
+                label={t('analytics.totalSessions')}
+                value={String(metrics.totalSessions)}
+              />
+              <MetricCard
+                label={t('analytics.completedSessions')}
+                value={String(metrics.completedSessions)}
+              />
+              <MetricCard
+                label={t('analytics.avgScore')}
+                value={
+                  metrics.averageScore != null && Number.isFinite(metrics.averageScore)
+                    ? `${metrics.averageScore.toFixed(1)} / 10`
+                    : NO_DATA
+                }
+              />
+              <MetricCard
+                label={t('analytics.avgDuration')}
+                value={formatDuration(metrics.averageDuration, t)}
+              />
+            </div>
+            {metrics.totalSessions === 0 && (
+              <EmptyState
+                title={t('admin.analytics.empty')}
+                description={t('admin.analytics.emptyHint')}
+              />
+            )}
           </div>
         )
       )}

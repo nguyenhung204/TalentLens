@@ -170,6 +170,43 @@ describe('SessionOpsService', () => {
     return { service, client, db, audit, producer };
   }
 
+  it('flags a truncated problem list and filters by status', async () => {
+    const { service, db } = setup(null);
+    const row = (i: number) => ({
+      id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+      status: 'evaluation_failed',
+      candidate_name: null,
+      campaign_title: null,
+      completed_at: null,
+      created_at: new Date('2026-10-01T00:00:00Z'),
+      rich_media_status: null,
+      rich_media_error: null,
+      rich_media_attempts: null,
+      has_integrity: true,
+      evaluation_status: 'failed',
+      evaluation_error: 'boom',
+      transcript_dirty: false,
+      integrity_due: false,
+    });
+    db.query.mockImplementation(async (sql: string): Promise<any> => {
+      if (sql.includes('to_regclass')) return { rows: [{ present: false }] };
+      return { rows: Array.from({ length: 201 }, (_, i) => row(i)) };
+    });
+
+    const page = await service.listProblemSessions('evaluation_failed');
+
+    expect(page.capped).toBe(true);
+    expect(page.items).toHaveLength(200);
+    expect(page.limit).toBe(200);
+    const listCall = db.query.mock.calls.find(([sql]) =>
+      String(sql).includes('WITH base'),
+    );
+    expect((listCall![1] as unknown[])[0]).toEqual(['evaluation_failed']);
+    await expect(service.listProblemSessions('bogus')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+  });
+
   it('re-arms a failed rich-media job and audits it', async () => {
     const { service, client, audit } = setup({
       status: 'failed',

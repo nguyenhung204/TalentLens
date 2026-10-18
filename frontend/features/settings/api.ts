@@ -2,7 +2,7 @@ import { apiJson, apiRequest } from '@/lib/api-client';
 import type { PlatformSetting, PlatformSettingUpdate } from './types';
 
 export function listPlatformSettings(): Promise<PlatformSetting[]> {
-  return apiJson('/settings', undefined, 'Failed to load settings');
+  return apiJson('/settings', undefined, 'Không tải được cài đặt');
 }
 
 export function updatePlatformSettings(
@@ -15,6 +15,6 @@ export function updatePlatformSettings(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ settings }),
     },
-    'Failed to save settings',
+    'Không lưu được cài đặt',
   );
 }

@@ -32,4 +32,6 @@ export const PLATFORM_SETTING_GROUP_ORDER = [
   'stt_endpointing',
   'stt_sensitivity',
   'stt_quality',
+  'stt_engine',
+  'stream_flow',
 ] as const;

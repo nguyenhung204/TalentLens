@@ -23,7 +23,7 @@ vi.mock('@/stores/auth-store', () => ({
 let mockMetrics: unknown = null;
 let mockIsLoading = false;
 let mockError: string | null = null;
-let mockFilters = { periodStart: '2024-01-01', periodEnd: '2024-01-31', granularity: 'daily' as const };
+let mockFilters = { periodStart: '2024-01-01', periodEnd: '2024-01-31' };
 const mockFetchAnalytics = vi.fn();
 const mockSetFilters = vi.fn();
 
@@ -56,7 +56,7 @@ describe('AnalyticsPage', () => {
     mockMetrics = null;
     mockIsLoading = false;
     mockError = null;
-    mockFilters = { periodStart: '2024-01-01', periodEnd: '2024-01-31', granularity: 'daily' };
+    mockFilters = { periodStart: '2024-01-01', periodEnd: '2024-01-31' };
   });
 
   afterEach(() => {
@@ -157,12 +157,19 @@ describe('AnalyticsPage', () => {
   // --- Time-range filter controls ---
 
   describe('filter controls', () => {
-    it('displays start date, end date, and granularity filter inputs', () => {
+    it('displays start and end date inputs, without the no-op granularity control', () => {
       renderAnalytics();
 
       expect(screen.getByLabelText('Start Date')).toBeInTheDocument();
       expect(screen.getByLabelText('End Date')).toBeInTheDocument();
-      expect(screen.getByLabelText('Granularity')).toBeInTheDocument();
+      expect(screen.queryByLabelText('Granularity')).not.toBeInTheDocument();
+    });
+
+    it('flags an inverted date range inline', () => {
+      mockFilters = { periodStart: '2024-02-10', periodEnd: '2024-02-01' };
+      renderAnalytics();
+
+      expect(screen.getByRole('alert')).toHaveTextContent('Start date must be on or before the end date');
     });
 
     it('displays current filter values', () => {
@@ -170,11 +177,9 @@ describe('AnalyticsPage', () => {
 
       const startInput = screen.getByLabelText('Start Date') as HTMLInputElement;
       const endInput = screen.getByLabelText('End Date') as HTMLInputElement;
-      const granularitySelect = screen.getByLabelText('Granularity') as HTMLSelectElement;
 
       expect(startInput.value).toBe('2024-01-01');
       expect(endInput.value).toBe('2024-01-31');
-      expect(granularitySelect.value).toBe('daily');
     });
 
     it('calls setFilters when start date changes', () => {
@@ -193,24 +198,6 @@ describe('AnalyticsPage', () => {
       fireEvent.change(endInput, { target: { value: '2024-02-28' } });
 
       expect(mockSetFilters).toHaveBeenCalledWith({ periodEnd: '2024-02-28' });
-    });
-
-    it('calls setFilters when granularity changes', () => {
-      renderAnalytics();
-
-      const granularitySelect = screen.getByLabelText('Granularity');
-      fireEvent.change(granularitySelect, { target: { value: 'weekly' } });
-
-      expect(mockSetFilters).toHaveBeenCalledWith({ granularity: 'weekly' });
-    });
-
-    it('supports monthly granularity option', () => {
-      renderAnalytics();
-
-      const granularitySelect = screen.getByLabelText('Granularity');
-      fireEvent.change(granularitySelect, { target: { value: 'monthly' } });
-
-      expect(mockSetFilters).toHaveBeenCalledWith({ granularity: 'monthly' });
     });
   });
 

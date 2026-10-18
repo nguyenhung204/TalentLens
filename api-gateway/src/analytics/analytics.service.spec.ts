@@ -54,6 +54,28 @@ describe('AnalyticsService', () => {
   });
 
   describe('getAnalytics', () => {
+    it('returns null averages for a period without completed sessions', async () => {
+      mockGrpcClient.callGetAnalytics.mockResolvedValue({
+        totalSessions: 3,
+        completedSessions: 0,
+        averageDuration: 0,
+        averageScore: 0,
+      });
+
+      const result = await service.getAnalytics(
+        '2024-01-01T00:00:00Z',
+        '2024-01-07T23:59:59Z',
+        GranularityParam.Daily,
+      );
+
+      expect(result).toEqual({
+        totalSessions: 3,
+        completedSessions: 0,
+        averageDuration: null,
+        averageScore: null,
+      });
+    });
+
     it('should call gRPC client with DAILY granularity', async () => {
       mockGrpcClient.callGetAnalytics.mockResolvedValue(mockResponse);
 

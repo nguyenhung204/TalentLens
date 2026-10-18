@@ -30,30 +30,39 @@ export function DeadLettersView() {
   const { t, locale } = useI18n();
   const [filter, setFilter] = useState<DeadLetterFilter>({ status: 'open', offset: 0, limit: DLQ_PAGE_SIZE });
   const [search, setSearch] = useState('');
-  const [page, setPage] = useState<DeadLetterPage | null>(null);
-  const [loading, setLoading] = useState(true);
+  /** The page together with the filter it answers, so `loading` is derived. */
+  const [result, setResult] = useState<{ filter: DeadLetterFilter; page: DeadLetterPage } | null>(null);
+  const [failedFilter, setFailedFilter] = useState<DeadLetterFilter | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [openId, setOpenId] = useState<string | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      setPage(await listDeadLetters(filter));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('admin.dlq.loadError'));
-    } finally {
-      setLoading(false);
-    }
-  }, [filter, t]);
+  // State is written only in promise callbacks, never synchronously in the
+  // mount effect; a fresh page also clears the selection.
+  const load = useCallback(
+    () =>
+      listDeadLetters(filter).then(
+        (next) => {
+          setResult({ filter, page: next });
+          setSelected(new Set());
+          setError(null);
+          setFailedFilter(null);
+        },
+        (e: unknown) => {
+          setError(e instanceof Error ? e.message : t('admin.dlq.loadError'));
+          setFailedFilter(filter);
+        },
+      ),
+    [filter, t],
+  );
 
   useEffect(() => {
     void load();
-    setSelected(new Set());
   }, [load]);
 
+  const page = result?.page ?? null;
+  const loading = result?.filter !== filter && failedFilter !== filter;
   const items = page?.items ?? [];
   const selectable = items.filter((i) => i.status !== 'discarded');
   const allSelected = selectable.length > 0 && selectable.every((i) => selected.has(i.id));

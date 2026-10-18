@@ -4,10 +4,12 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import Redis from 'ioredis';
 import { REDIS_CLIENT } from '../common/redis';
 import { DatabaseService } from '../database';
+import { AdminAuditService } from '../admin-ops/admin-audit.service';
 import type { PlatformSetting } from './interfaces/platform-setting.interface';
 
 const SETTINGS_CACHE_KEY = 'platform-settings:v1';
@@ -20,6 +22,7 @@ export class SettingsService {
   constructor(
     private readonly db: DatabaseService,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
+    @Optional() private readonly audit?: AdminAuditService,
   ) {}
 
   /** Return all settings, ordered by group then key. */
@@ -135,6 +138,24 @@ export class SettingsService {
           [value, updatedBy, key],
         );
       }
+      const changes = accepted
+        .map(({ key, value }) => ({
+          key,
+          before: current.find((setting) => setting.key === key)!.value,
+          after: value,
+        }))
+        .filter((change) => change.before !== change.after);
+      if (this.audit && changes.length > 0) {
+        await this.audit.record(
+          {
+            actorUserId: updatedBy,
+            action: 'settings.bulk_update',
+            entityType: 'platform_settings',
+            payload: { changes },
+          },
+          client,
+        );
+      }
       await client.query('COMMIT');
     } catch (err) {
       await client.query('ROLLBACK');
@@ -218,6 +239,9 @@ export class SettingsService {
   }
 
   private validateValue(row: PlatformSetting, raw: string): void {
+    if (typeof raw !== 'string') {
+      throw new BadRequestException(`"${row.key}" must be a string value`);
+    }
     if (row.type === 'boolean') {
       if (!['true', 'false'].includes(raw.toLowerCase())) {
         throw new BadRequestException(`"${row.key}" must be "true" or "false"`);
@@ -227,7 +251,7 @@ export class SettingsService {
 
     if (row.type === 'number') {
       const n = Number(raw);
-      if (isNaN(n)) {
+      if (raw.trim() === '' || !Number.isFinite(n)) {
         throw new BadRequestException(`"${row.key}" must be a number`);
       }
       if (row.min_value != null && n < row.min_value) {

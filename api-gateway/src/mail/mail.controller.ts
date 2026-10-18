@@ -155,8 +155,8 @@ export class MailController {
 
   @Post('admin/design-versions/:id/release')
   @Roles(Role.Admin)
-  releaseDesign(@Param('id') id: string) {
-    return this.authoring.releaseDesign(id);
+  releaseDesign(@CurrentUser() user: JwtPayload, @Param('id') id: string) {
+    return this.authoring.releaseDesign(id, user.sub);
   }
 
   @Get('campaigns/:campaignId/mail')

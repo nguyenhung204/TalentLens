@@ -291,12 +291,21 @@ func (s *WorkflowServicer) GetAnalytics(ctx context.Context, req *pb.AnalyticsQu
 		return nil, status.Errorf(codes.Unavailable, "analytics query failed: %v", err)
 	}
 
+	// The proto fields are plain doubles: a nil average goes out as 0 and the
+	// gateway turns it back into null when completed_sessions is 0.
 	return &pb.AnalyticsResponse{
 		TotalSessions:     result.TotalSessions,
 		CompletedSessions: result.CompletedSessions,
-		AverageDuration:   result.AverageDuration,
-		AverageScore:      result.AverageScore,
+		AverageDuration:   derefFloat(result.AverageDuration),
+		AverageScore:      derefFloat(result.AverageScore),
 	}, nil
+}
+
+func derefFloat(v *float64) float64 {
+	if v == nil {
+		return 0
+	}
+	return *v
 }
 
 // GetWorkflowStatus queries Temporal to return the current status of a workflow.

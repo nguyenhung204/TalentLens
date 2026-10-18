@@ -24,8 +24,11 @@ interface Props {
 /** Detail drawer: failure reason, attempts, redacted payload/headers, replay & discard. */
 export function DeadLetterDrawer({ id, onClose, onChanged }: Props) {
   const { t, locale } = useI18n();
-  const [detail, setDetail] = useState<DeadLetterDetail | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  /** Results are keyed by id so a stale detail never shows for a new row. */
+  const [loaded, setLoaded] = useState<{ id: string; detail: DeadLetterDetail } | null>(null);
+  const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
+  const detail = loaded && loaded.id === id ? loaded.detail : null;
+  const error = failed && failed.id === id ? failed.message : null;
   const [busy, setBusy] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [note, setNote] = useState('');
@@ -33,11 +36,13 @@ export function DeadLetterDrawer({ id, onClose, onChanged }: Props) {
   useEffect(() => {
     if (!id) return;
     let cancelled = false;
-    setDetail(null);
-    setError(null);
     getDeadLetter(id)
-      .then((d) => !cancelled && setDetail(d))
-      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : t('admin.dlq.loadError')));
+      .then((d) => {
+        if (!cancelled) setLoaded({ id, detail: d });
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setFailed({ id, message: e instanceof Error ? e.message : t('admin.dlq.loadError') });
+      });
     return () => {
       cancelled = true;
     };

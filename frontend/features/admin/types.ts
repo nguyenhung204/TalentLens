@@ -124,4 +124,21 @@ export interface ProblemSession {
   evaluationError: string | null;
 }
 
+/** `GET /admin/ops/sessions`: newest first, capped at `limit` rows. */
+export interface ProblemSessionPage {
+  items: ProblemSession[];
+  limit: number;
+  capped: boolean;
+}
+
+/** Post-interview statuses the problem list can be filtered by. */
+export const PROBLEM_SESSION_STATUSES = [
+  'awaiting_media',
+  'completed',
+  'evaluating',
+  'evaluation_failed',
+  'media_failed',
+  'system_failed',
+] as const;
+
 export type SessionRetryStep = 'rich_media' | 'integrity';

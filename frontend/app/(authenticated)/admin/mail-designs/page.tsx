@@ -10,7 +10,13 @@ import { Field, Input, Textarea } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { confirmModal } from '@/components/confirm-dialog';
 import { showToast } from '@/components/toast-stack';
-import { ErrorBanner, PageHeader, formatDateTime } from '@/components/admin/admin-ui';
+import {
+  ErrorBanner,
+  PageHeader,
+  enumLabel,
+  formatDateTime,
+  useUnsavedChangesGuard,
+} from '@/components/admin/admin-ui';
 import {
   createMailDesignDraft,
   createMailDesignVersion,
@@ -22,11 +28,11 @@ import type { MailDesignVersion } from '@/features/mail/types';
 import { useI18n } from '@/lib/i18n';
 
 const STARTER_HTML = `<!doctype html>
-<html>
+<html lang="vi">
   <body style="font-family:Arial,sans-serif">
     <main style="max-width:640px;margin:auto;padding:32px">
       <div>{{content_body}}</div>
-      <p><a href="{{interview_url}}">Start interview</a></p>
+      <p><a href="{{interview_url}}">Bắt đầu phỏng vấn</a></p>
     </main>
   </body>
 </html>`;
@@ -47,29 +53,55 @@ export default function AdminMailDesignsPage() {
   /** null = list view; 'new' = new design; otherwise the draft being edited. */
   const [editing, setEditing] = useState<MailDesignVersion | 'new' | null>(null);
   const [form, setForm] = useState<DraftForm>(EMPTY_FORM);
+  /** Snapshot of the form as last opened/saved, to detect unsaved edits. */
+  const [baseline, setBaseline] = useState<DraftForm>(EMPTY_FORM);
   const [busy, setBusy] = useState(false);
+  const formDirty =
+    editing !== null &&
+    (form.name !== baseline.name || form.style !== baseline.style || form.html !== baseline.html);
+  useUnsavedChangesGuard(formDirty && !busy, t('admin.designs.leaveConfirm'));
 
   const errorText = useCallback(
     (error: unknown) => (error instanceof Error ? error.message : t('admin.designs.actionError')),
     [t],
   );
 
-  const reload = useCallback(async () => {
-    setLoadError(null);
-    try {
-      setItems(await listAdminMailDesigns());
-    } catch (error) {
-      setLoadError(errorText(error));
-    }
-  }, [errorText]);
+  // State is written only in promise callbacks (react-hooks/set-state-in-effect).
+  const reload = useCallback(
+    () =>
+      listAdminMailDesigns().then(
+        (next) => {
+          setItems(next);
+          setLoadError(null);
+        },
+        (error: unknown) => setLoadError(errorText(error)),
+      ),
+    [errorText],
+  );
 
   useEffect(() => {
     void reload();
   }, [reload]);
 
   function openEditor(item?: MailDesignVersion) {
+    const next = item ? { name: item.design_name, style: item.style, html: item.html } : EMPTY_FORM;
     setEditing(item ?? 'new');
-    setForm(item ? { name: item.design_name, style: item.style, html: item.html } : EMPTY_FORM);
+    setForm(next);
+    setBaseline(next);
+  }
+
+  async function closeEditor() {
+    if (formDirty) {
+      const ok = await confirmModal({
+        title: t('admin.designs.discardTitle'),
+        description: t('admin.designs.leaveConfirm'),
+        confirmText: t('admin.designs.discardConfirm'),
+        cancelText: t('admin.designs.keepEditing'),
+        variant: 'destructive',
+      });
+      if (!ok) return;
+    }
+    setEditing(null);
   }
 
   async function save() {
@@ -81,6 +113,7 @@ export default function AdminMailDesignsPage() {
           ? await updateMailDesignDraft(editing.id, form)
           : await createMailDesignDraft({ ...form, language: locale });
       setEditing(saved);
+      setBaseline(form);
       showToast(t('admin.designs.saved'), 'success');
       await reload();
     } catch (error) {
@@ -138,7 +171,7 @@ export default function AdminMailDesignsPage() {
             <h2 className="font-semibold">
               {editing === 'new' ? t('mail.admin.newDraft') : `${editing.design_name} · v${editing.version_number}`}
             </h2>
-            <Button size="xs" variant="ghost" aria-label={t('admin.common.close')} onClick={() => setEditing(null)}>
+            <Button size="xs" variant="ghost" aria-label={t('admin.common.close')} onClick={() => void closeEditor()}>
               <X size={14} aria-hidden="true" />
             </Button>
           </div>
@@ -189,7 +222,7 @@ export default function AdminMailDesignsPage() {
                 <div>
                   <p className="font-medium">{item.design_name}</p>
                   <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
-                    <span>v{item.version_number} · {item.style}</span>
+                    <span>v{item.version_number} · {enumLabel(t, 'admin.designs.styleLabel', item.style)}</span>
                     <Badge variant={item.status === 'RELEASED' ? 'success' : 'neutral'}>
                       {item.status === 'RELEASED' ? t('mail.admin.released') : t('mail.admin.draft')}
                     </Badge>

@@ -42,8 +42,15 @@ export interface ProblemSession {
   evaluationError: string | null;
 }
 
+export interface ProblemSessionPage {
+  items: ProblemSession[];
+  /** Server cap on rows; `capped` means older problem sessions were cut off. */
+  limit: number;
+  capped: boolean;
+}
+
 /** Sessions that may legitimately still be waiting for post-processing. */
-const POST_INTERVIEW_STATUSES = [
+export const POST_INTERVIEW_STATUSES = [
   'awaiting_media',
   'completed',
   'evaluating',
@@ -56,7 +63,7 @@ const COMPLETED_STATUSES = ['completed', 'evaluating', 'evaluation_failed'];
 /** The integrity worker latches up to ~30 s on artifacts; give it ample slack. */
 export const INTEGRITY_GRACE_MINUTES = 15;
 const LOOKBACK_DAYS = 30;
-const PROBLEM_LIMIT = 200;
+export const PROBLEM_LIMIT = 200;
 const SESSION_COMPLETED_TOPIC = 'session.completed';
 const PUBLISH_TIMEOUT_MS = 10_000;
 const UUID_RE =
@@ -117,7 +124,13 @@ export class SessionOpsService {
     private readonly producer?: Producer,
   ) {}
 
-  async listProblemSessions(): Promise<ProblemSession[]> {
+  async listProblemSessions(status?: string): Promise<ProblemSessionPage> {
+    if (status && !POST_INTERVIEW_STATUSES.includes(status)) {
+      throw new BadRequestException(
+        `status must be one of: ${POST_INTERVIEW_STATUSES.join(', ')}`,
+      );
+    }
+    const statuses = status ? [status] : POST_INTERVIEW_STATUSES;
     // transcript_corrections is created by the report/transcript migration;
     // degrade gracefully on a database that does not have it yet.
     const corrections = await this.db.query<{ present: boolean }>(
@@ -170,14 +183,16 @@ export class SessionOpsService {
        ORDER BY COALESCE(completed_at, created_at) DESC
        LIMIT $5`,
       [
-        POST_INTERVIEW_STATUSES,
+        statuses,
         COMPLETED_STATUSES,
         INTEGRITY_GRACE_MINUTES,
         LOOKBACK_DAYS,
-        PROBLEM_LIMIT,
+        // One extra row tells the console the list was truncated.
+        PROBLEM_LIMIT + 1,
       ],
     );
-    return result.rows.map((row) => ({
+    const capped = result.rows.length > PROBLEM_LIMIT;
+    const items = result.rows.slice(0, PROBLEM_LIMIT).map((row) => ({
       sessionId: row.id,
       status: row.status,
       candidateName: row.candidate_name,
@@ -191,6 +206,7 @@ export class SessionOpsService {
       evaluationStatus: row.evaluation_status,
       evaluationError: row.evaluation_error,
     }));
+    return { items, limit: PROBLEM_LIMIT, capped };
   }
 
   async retry(

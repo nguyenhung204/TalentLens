@@ -1,8 +1,9 @@
 'use client';
 
+import { useEffect } from 'react';
 import { Badge, type BadgeVariant } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { useI18n } from '@/lib/i18n';
+import { useI18n, type TFunction } from '@/lib/i18n';
 import type { CardLevel } from '@/features/admin/status-cards';
 
 export const LEVEL_VARIANT: Record<CardLevel, BadgeVariant> = {
@@ -15,6 +16,61 @@ export const LEVEL_VARIANT: Record<CardLevel, BadgeVariant> = {
 export function LevelBadge({ level }: { level: CardLevel }) {
   const { t } = useI18n();
   return <Badge variant={LEVEL_VARIANT[level]}>{t(`admin.level.${level}`)}</Badge>;
+}
+
+/**
+ * Translate a backend enum (status, audit action, design style...) and fall
+ * back to the raw value when the dictionary has no entry, so a new enum value
+ * still renders something meaningful instead of an i18n key.
+ */
+export function enumLabel(t: TFunction, prefix: string, value: string | null | undefined): string {
+  if (!value) return '-';
+  const key = `${prefix}.${value}`;
+  const label = t(key);
+  return label === key ? value : label;
+}
+
+/** Today in the viewer's local time zone as yyyy-mm-dd (for <input type="date">). */
+export function localDay(date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Warn before discarding unsaved edits: browser reload/close (beforeunload)
+ * and in-app link navigation (capture-phase click on internal anchors, since
+ * the App Router exposes no route-change event to cancel).
+ */
+export function useUnsavedChangesGuard(dirty: boolean, message: string) {
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = message;
+      return message;
+    };
+    const onClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const anchor = (event.target as Element | null)?.closest?.('a[href]');
+      if (!(anchor instanceof HTMLAnchorElement) || anchor.target === '_blank') return;
+      const url = new URL(anchor.href, window.location.href);
+      if (url.origin !== window.location.origin) return;
+      if (url.pathname === window.location.pathname && url.search === window.location.search) return;
+      if (!window.confirm(message)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    document.addEventListener('click', onClick, true);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      document.removeEventListener('click', onClick, true);
+    };
+  }, [dirty, message]);
 }
 
 /** Locale-aware date-time, '-' for empty. */
