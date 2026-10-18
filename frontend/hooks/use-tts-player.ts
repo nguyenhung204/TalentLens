@@ -218,10 +218,13 @@ export function useTTSPlayer(options: UseTTSPlayerOptions = {}) {
     resumeHtmlAudio();
   }, [resumeHtmlAudio, resumeWebAudio]);
 
+  // Resume whenever the page becomes visible / focused again. This must not
+  // depend on fullscreen: iPhone has no element fullscreen, and an exited
+  // fullscreen is the proctor guard's business, not a reason to stay muted.
   useEffect(() => {
     const resumeBrowserAudio = () => {
       if (suspendedRef.current) return;
-      if (typeof document !== 'undefined' && !document.fullscreenElement) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (!playingRef.current) return;
       resumeWebAudio();
       resumeHtmlAudio();

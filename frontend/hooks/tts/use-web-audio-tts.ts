@@ -21,9 +21,18 @@ import {
   settlePreviousTail,
   type TailFade,
 } from './web-audio-seams';
+import { useTimeoutSlot } from './use-timeout-slot';
+import { useTtsContextKeeper, WEB_AUDIO_TTS_SOURCE } from './use-tts-context-keeper';
+import { reportTtsUnblocked } from '@/lib/audio/tts-audio-status';
 
 const MAX_TTS_MS = 90_000;
 const SUSPEND_WATCHDOG_MS = 2_500;
+/**
+ * While the "tap to continue listening" prompt is up, the scheduled audio
+ * waits for the tap instead of being dropped; after this the turn is released
+ * so half-duplex never deadlocks.
+ */
+const BLOCKED_MAX_WAIT_MS = 60_000;
 const PRIME_WAIT_FACTOR = 1.4;
 const MIN_PRIME_WAIT_MS = 400;
 const SCHEDULE_LEAD_SEC = 0.005;
@@ -74,41 +83,14 @@ export function useWebAudioTts({
     underruns: 0,
     maxGapMs: 0,
   });
-  const primeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const endWatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const suspendWatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const maxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [primeTimerRef, clearPrimeTimer] = useTimeoutSlot();
+  const [endWatchTimerRef, clearEndWatch] = useTimeoutSlot();
+  const [suspendWatchTimerRef, clearSuspendWatch] = useTimeoutSlot();
+  const [maxTimerRef, clearMaxTimer] = useTimeoutSlot();
   /** Last time a packet was scheduled — MAX_TTS_MS counts from here. */
   const lastScheduledAtRef = useRef(0);
   const pumpPendingRef = useRef<(generation: number) => boolean>(() => true);
-
-  const clearMaxTimer = useCallback(() => {
-    if (maxTimerRef.current) {
-      clearTimeout(maxTimerRef.current);
-      maxTimerRef.current = null;
-    }
-  }, []);
-
-  const clearEndWatch = useCallback(() => {
-    if (endWatchTimerRef.current) {
-      clearTimeout(endWatchTimerRef.current);
-      endWatchTimerRef.current = null;
-    }
-  }, []);
-
-  const clearSuspendWatch = useCallback(() => {
-    if (suspendWatchTimerRef.current) {
-      clearTimeout(suspendWatchTimerRef.current);
-      suspendWatchTimerRef.current = null;
-    }
-  }, []);
-
-  const clearPrimeTimer = useCallback(() => {
-    if (primeTimerRef.current) {
-      clearTimeout(primeTimerRef.current);
-      primeTimerRef.current = null;
-    }
-  }, []);
+  const keeper = useTtsContextKeeper(playingRef);
 
   const setPlaying = useCallback(
     (playing: boolean) => {
@@ -156,6 +138,7 @@ export function useWebAudioTts({
     };
     explicitStreamLifecycleRef.current = false;
     streamOpenRef.current = false;
+    reportTtsUnblocked(WEB_AUDIO_TTS_SOURCE);
   }, [
     clearEndWatch,
     clearMaxTimer,
@@ -171,9 +154,10 @@ export function useWebAudioTts({
       if (!graph) return null;
       audioContextRef.current = graph.context;
       gainNodeRef.current = graph.output;
+      keeper.attach(graph.context);
     }
     return audioContextRef.current;
-  }, []);
+  }, [keeper]);
 
   /**
    * Fires MAX_TTS_MS after the LAST scheduled packet. One timer per stream:
@@ -198,7 +182,7 @@ export function useWebAudioTts({
       };
       maxTimerRef.current = setTimeout(fire, MAX_TTS_MS);
     },
-    [generationRef, setPlaying, stop],
+    [generationRef, maxTimerRef, setPlaying, stop],
   );
 
   const armSuspendWatch = useCallback(
@@ -207,17 +191,30 @@ export function useWebAudioTts({
       if (suspendWatchTimerRef.current) return;
       const context = audioContextRef.current;
       if (!context) return;
-      suspendWatchTimerRef.current = setTimeout(() => {
+      const startedAt = Date.now();
+      const check = () => {
         suspendWatchTimerRef.current = null;
         if (generation !== generationRef.current || !playingRef.current) return;
-        if (context.state !== 'suspended') return;
-        console.warn('[TTS Web Audio] AudioContext suspended too long — forcing idle');
+        // `interrupted` is the iOS state after a call/Siri.
+        const state = String(context.state);
+        if (state !== 'suspended' && state !== 'interrupted') return;
+        if (
+          keeper.getStatus() === 'blocked' &&
+          Date.now() - startedAt < BLOCKED_MAX_WAIT_MS
+        ) {
+          suspendWatchTimerRef.current = setTimeout(check, SUSPEND_WATCHDOG_MS);
+          return;
+        }
+        console.warn('[TTS Web Audio] AudioContext suspended too long — forcing idle', {
+          state,
+        });
         generationRef.current += 1;
         stop();
         setPlaying(false);
-      }, SUSPEND_WATCHDOG_MS);
+      };
+      suspendWatchTimerRef.current = setTimeout(check, SUSPEND_WATCHDOG_MS);
     },
-    [generationRef, playingRef, setPlaying, stop],
+    [generationRef, keeper, playingRef, setPlaying, stop, suspendWatchTimerRef],
   );
 
   const schedulePcmBuffer = useCallback(
@@ -225,7 +222,7 @@ export function useWebAudioTts({
       const context = ensureAudioContext();
       if (!context) return 'failed';
 
-      void context.resume().catch(() => undefined);
+      keeper.ensureRunning();
       const now = context.currentTime;
       const scheduledEnd = nextPlayTimeRef.current;
       const gapSeconds = scheduledEnd > 0 ? now - scheduledEnd : 0;
@@ -296,11 +293,13 @@ export function useWebAudioTts({
       armMaxTimer,
       armSuspendWatch,
       clearEndWatch,
+      endWatchTimerRef,
       clearMaxTimer,
       clearSuspendWatch,
       ensureAudioContext,
       explicitStreamLifecycleRef,
       generationRef,
+      keeper,
       onFirstAudible,
       playingRef,
       setPlaying,
@@ -320,7 +319,7 @@ export function useWebAudioTts({
       primeTimerRef.current = null;
       void pumpPendingRef.current(generation);
     }, waitMs);
-  }, []);
+  }, [primeTimerRef]);
 
   /** (Re)start priming with a deadline proportional to the current target. */
   const beginPriming = useCallback(
@@ -462,22 +461,18 @@ export function useWebAudioTts({
   ]);
 
   const resume = useCallback(() => {
-    const context = audioContextRef.current;
-    if (context?.state === 'suspended') {
-      void context.resume().catch(() => undefined);
-    }
-  }, []);
+    if (audioContextRef.current) keeper.ensureRunning();
+  }, [keeper]);
 
+  /** Called from the room's start tap: creates/resumes inside the gesture. */
   const unlock = useCallback(() => {
-    const context = ensureAudioContext();
-    if (context) {
-      void context.resume().catch(() => undefined);
-    }
-  }, [ensureAudioContext]);
+    if (ensureAudioContext()) keeper.ensureRunning();
+  }, [ensureAudioContext, keeper]);
 
   useEffect(() => {
     return () => {
       stop();
+      keeper.detach();
       const context = audioContextRef.current;
       audioContextRef.current = null;
       gainNodeRef.current = null;
@@ -485,7 +480,7 @@ export function useWebAudioTts({
         void context.close().catch(() => undefined);
       }
     };
-  }, [stop]);
+  }, [keeper, stop]);
 
   return {
     enqueue,
