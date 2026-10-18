@@ -15,6 +15,7 @@ interface WorkletExports {
   StreamingResampler: ResamplerCtor;
   PcmFramer: FramerCtor;
   floatToInt16: (sample: number) => number;
+  monoFromInput: (input: Float32Array[] | undefined) => Float32Array;
 }
 
 /** Evaluate the public worklet file exactly as shipped (no registerProcessor in node). */
@@ -28,7 +29,7 @@ function loadWorklet(): WorkletExports {
   return cjs.exports;
 }
 
-const { StreamingResampler, PcmFramer, floatToInt16 } = loadWorklet();
+const { StreamingResampler, PcmFramer, floatToInt16, monoFromInput } = loadWorklet();
 
 function sine(freq: number, rate: number, seconds: number, amp = 0.5): Float32Array {
   const out = new Float32Array(Math.round(rate * seconds));
@@ -108,5 +109,29 @@ describe('pcm-capture worklet framing', () => {
     expect([bytes[0], bytes[1], bytes[2], bytes[3]]).toEqual([0x00, 0x40, 0x00, 0xe0]);
     // The remaining 100 samples wait for the next push.
     expect(framer.push(new Float32Array(2_460))).toHaveLength(1);
+  });
+});
+
+describe('monoFromInput', () => {
+  it('treats a channel-less input (Firefox silent source) as one silent quantum', () => {
+    for (const input of [undefined, [] as Float32Array[], [new Float32Array(0)]]) {
+      const out = monoFromInput(input);
+      expect(out.length).toBe(128);
+      expect(out.every((v) => v === 0)).toBe(true);
+    }
+  });
+
+  it('keeps silence flowing into frames so end of speech can be detected', () => {
+    const resampler = new StreamingResampler(48000, 16000);
+    const framer = new PcmFramer(2560);
+    let frames = 0;
+    // 1 s of channel-less quanta at 48 kHz → ~1 s of 16 kHz PCM (6 frames of 160 ms).
+    for (let i = 0; i < 375; i++) frames += framer.push(resampler.process(monoFromInput([]))).length;
+    expect(frames).toBeGreaterThanOrEqual(6);
+  });
+
+  it('downmixes multi-channel input', () => {
+    const out = monoFromInput([new Float32Array([1, 1]), new Float32Array([0, -1])]);
+    expect(Array.from(out)).toEqual([0.5, 0]);
   });
 });

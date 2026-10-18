@@ -143,6 +143,24 @@ PcmFramer.prototype.reset = function () {
   this.filled = 0;
 };
 
+// One render quantum. Firefox hands a processor 0 channels while its source
+// is digitally silent (e.g. a muted or idle track); treat that as silence so
+// audio time keeps flowing and the server can still detect end of speech.
+var RENDER_QUANTUM = 128;
+var SILENT_QUANTUM = new Float32Array(RENDER_QUANTUM);
+
+function monoFromInput(input) {
+  var channel = input && input[0];
+  if (!channel || channel.length === 0) return SILENT_QUANTUM;
+  if (input.length === 1) return channel;
+  var mono = new Float32Array(channel.length);
+  for (var c = 0; c < input.length; c++) {
+    var data = input[c];
+    for (var i = 0; i < data.length; i++) mono[i] += data[i] / input.length;
+  }
+  return mono;
+}
+
 if (typeof registerProcessor === 'function' && typeof AudioWorkletProcessor === 'function') {
   class PcmCaptureProcessor extends AudioWorkletProcessor {
     constructor(options) {
@@ -168,18 +186,7 @@ if (typeof registerProcessor === 'function' && typeof AudioWorkletProcessor === 
 
     process(inputs) {
       if (this.stopped) return false;
-      var input = inputs[0];
-      var channel = input && input[0];
-      if (!channel || channel.length === 0) return true;
-      var mono = channel;
-      if (input.length > 1) {
-        mono = new Float32Array(channel.length);
-        for (var c = 0; c < input.length; c++) {
-          var data = input[c];
-          for (var i = 0; i < data.length; i++) mono[i] += data[i] / input.length;
-        }
-      }
-      var frames = this.framer.push(this.resampler.process(mono));
+      var frames = this.framer.push(this.resampler.process(monoFromInput(inputs[0])));
       for (var f = 0; f < frames.length; f++) {
         this.port.postMessage(frames[f], [frames[f]]);
       }
@@ -194,5 +201,6 @@ if (typeof module !== 'undefined' && module.exports) {
     StreamingResampler: StreamingResampler,
     PcmFramer: PcmFramer,
     floatToInt16: floatToInt16,
+    monoFromInput: monoFromInput,
   };
 }
