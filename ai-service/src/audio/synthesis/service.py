@@ -38,6 +38,8 @@ DEFAULT_SAMPLE_RATE = 24000
 DEFAULT_CHANNELS = 1
 DEFAULT_BITS_PER_SAMPLE = 16
 DEFAULT_CHUNK_SIZE = 4096
+# Piper voices have no style axis; one fixed style keeps phrase-cache keys uniform.
+PIPER_STYLE = "default"
 
 
 class TTSError(Exception):
@@ -290,9 +292,7 @@ class TTSService:
         # Only fixed interviewer phrases are cacheable (never personalised text).
         cache_text = text if self._phrase_cache.is_cacheable(text) else None
         if cache_text is not None:
-            cached = self._phrase_cache.get(
-                self._phrase_cache.key(route, voice_id, "default", cache_text)
-            )
+            cached = self._phrase_cache.get(self._phrase_key(route, voice_id, cache_text))
             if cached is not None:
                 logger.info(
                     "[Hybrid-TTS] fixed-phrase cache hit route=%s session_id=%s",
@@ -437,10 +437,21 @@ class TTSService:
             )
         # Reached only when the engine finished cleanly (errors propagate first).
         if collected and cache_text is not None:
-            self._phrase_cache.put(
-                self._phrase_cache.key(engine, voice_id, "default", cache_text),
-                collected,
-            )
+            self._phrase_cache.put(self._phrase_key(engine, voice_id, cache_text), collected)
+
+    def _phrase_key(self, engine: str, voice_id: str, text: str) -> str:
+        """Cache key on the voice/style the engine will really use.
+
+        The request hint ("vi", "en") maps to an admin-configurable voice; a
+        key on the hint served the old voice after a hot-reload.
+        """
+        voice, style = voice_id, PIPER_STYLE
+        if engine == "vieneu" and self._vieneu is not None:
+            voice = self._vieneu.resolve_voice(voice_id)
+            style = self._vieneu.resolve_style(voice_id)
+        elif engine == "piper" and self._piper is not None:
+            voice = self._piper.resolve_voice_id(voice_id)
+        return self._phrase_cache.key(engine, str(voice), str(style), text)
 
     def shutdown(self) -> None:
         self._vieneu = None

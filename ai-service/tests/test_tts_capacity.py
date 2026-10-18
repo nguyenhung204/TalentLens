@@ -241,3 +241,19 @@ def test_two_vieneu_streams_with_one_slot_do_not_deadlock(monkeypatch):
         t.join(STREAM_TIMEOUT_SECONDS)
     assert not any(t.is_alive() for t in threads), "TTS streams deadlocked"
     assert [len(results[n]) for n in ("A", "B")] == [PACKS_PER_UTTERANCE] * 2
+
+
+def test_phrase_cache_key_uses_resolved_voice(monkeypatch):
+    """A voice change behind the same hint must not replay the old voice."""
+    piper = MagicMock()
+    piper.synthesize_stream.side_effect = lambda *a, **k: iter([b"C"])
+    piper.resolve_voice_id.return_value = "en_US-old"
+    service = _service(monkeypatch, piper, TTS_PHRASE_CACHE_MB="1")
+
+    list(service.generate(_req(CLOSING_EN, voice="en")))
+    list(service.generate(_req(CLOSING_EN, voice="en-us")))  # same voice: hit
+    assert piper.synthesize_stream.call_count == 1
+
+    piper.resolve_voice_id.return_value = "en_US-new"  # admin hot-reload
+    list(service.generate(_req(CLOSING_EN, voice="en")))
+    assert piper.synthesize_stream.call_count == 2
