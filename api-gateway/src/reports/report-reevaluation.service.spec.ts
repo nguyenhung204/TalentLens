@@ -3,7 +3,7 @@ import { ReportReEvaluationService } from './report-reevaluation.service';
 import type {
   EvaluateSessionRequest,
   EvaluateSessionResponse,
-} from './session-evaluation.client';
+} from '../grpc-client/ai-call.types';
 
 type QueryCall = { sql: string; params: unknown[] };
 
@@ -109,7 +109,7 @@ function makeHarness(
     })),
   };
   const evaluator = {
-    evaluateSession: jest.fn(options.evaluate ?? (async () => RESPONSE)),
+    callEvaluateSession: jest.fn(options.evaluate ?? (async () => RESPONSE)),
   };
   const service = new ReportReEvaluationService(
     db as never,
@@ -128,7 +128,7 @@ describe('ReportReEvaluationService', () => {
     await h.service.waitForRun('run-1');
 
     const request = (
-      h.evaluator.evaluateSession.mock.calls[0] as unknown[]
+      h.evaluator.callEvaluateSession.mock.calls[0] as unknown[]
     )[0] as EvaluateSessionRequest;
     expect(request.turns[0].answerText).toBe('Corrected: I use React hooks');
     expect(request.languagePreference).toBe('vi');
@@ -172,7 +172,7 @@ describe('ReportReEvaluationService', () => {
     await expect(h.service.request('user-1', 's1')).rejects.toBeInstanceOf(
       ConflictException,
     );
-    expect(h.evaluator.evaluateSession).not.toHaveBeenCalled();
+    expect(h.evaluator.callEvaluateSession).not.toHaveBeenCalled();
   });
 
   it('maps a concurrent insert (unique index) to 409', async () => {

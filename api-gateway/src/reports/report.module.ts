@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { GrpcClientModule } from '../grpc-client/grpc-client.module';
 import { RolesGuard } from '../auth/roles/roles.guard';
 import {
   minioClientProvider,
@@ -9,11 +10,10 @@ import { ReportController } from './report.controller';
 import { ReportAccessService } from './report-access.service';
 import { ReportReEvaluationService } from './report-reevaluation.service';
 import { ReportService } from './report.service';
-import { SessionEvaluationClient } from './session-evaluation.client';
 import { TranscriptCorrectionService } from './transcript-correction.service';
 
 @Module({
-  imports: [ConfigModule],
+  imports: [ConfigModule, GrpcClientModule],
   controllers: [ReportController],
   providers: [
     minioClientProvider,
@@ -22,7 +22,6 @@ import { TranscriptCorrectionService } from './transcript-correction.service';
     ReportAccessService,
     TranscriptCorrectionService,
     ReportReEvaluationService,
-    SessionEvaluationClient,
     RolesGuard,
   ],
 })
