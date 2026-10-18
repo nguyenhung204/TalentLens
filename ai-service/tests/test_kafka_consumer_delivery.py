@@ -193,6 +193,44 @@ def test_dlq_publish_failure_keeps_offset_and_never_logs_payload(monkeypatch, ca
     assert _committed_offsets(consumer._consumer) == [2]
 
 
+def test_retries_exhausted_notice_survives_a_failed_dlq_write(monkeypatch):
+    """DLQ write fails, succeeds on redelivery → cv.*.failed published once."""
+    monkeypatch.setattr(consumer_module, "MAX_HANDLER_ATTEMPTS", 1)
+    producer = MagicMock()
+    producer.publish_raw.side_effect = [RuntimeError("broker down"), None, None]
+    consumer = _consumer(producer)
+    record = _record("evt-exhausted", offset=12)
+
+    with patch.object(consumer, "_handle_cv_uploaded", side_effect=RuntimeError("db down")):
+        with patch.object(consumer_module, "publish_retries_exhausted") as notify:
+            assert consumer._process_message(record) is False
+            notify.assert_not_called()  # not settled yet
+            assert consumer._process_message(record) is True
+            # A later redelivery is a duplicate: no second notice.
+            assert consumer._process_message(record) is True
+
+    notify.assert_called_once()
+    assert notify.call_args.args[0] == "cv.uploaded"
+    assert str(notify.call_args.args[2]) == "db down"
+    assert consumer._idempotent_store.contains("evt-exhausted") is True
+
+
+def test_permanent_error_with_failed_dlq_write_never_notifies():
+    producer = MagicMock()
+    producer.publish_raw.side_effect = [RuntimeError("broker down"), None]
+    consumer = _consumer(producer)
+    record = _record("evt-perm-retry", offset=13)
+
+    with patch.object(
+        consumer, "_handle_cv_uploaded", side_effect=PermanentMessageError("missing fileId")
+    ):
+        with patch.object(consumer_module, "publish_retries_exhausted") as notify:
+            assert consumer._process_message(record) is False
+            assert consumer._process_message(record) is True
+
+    notify.assert_not_called()
+
+
 def test_undecodable_json_is_dead_lettered_not_raised_in_poll():
     raw = b"{not json"
     value = JsonValueDeserializer().deserialize("cv.uploaded", [], raw)
