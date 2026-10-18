@@ -212,6 +212,9 @@ COPY --from=dependencies /opt/venv /opt/venv
 COPY --from=dependencies --chown=app:app /opt/baked-minilm-onnx /opt/baked-minilm-onnx
 COPY --from=dependencies --chown=app:app /opt/baked-whisper-ggml /opt/baked-whisper-ggml
 COPY --chown=app:app ai-service/src/ ./src/
+# Operational entrypoints for the rich-media-worker (same image): one-session
+# PiP/chapter recovery and the offline STT benchmark.
+COPY --chown=app:app ai-service/scripts/reprocess_rich_media.py ai-service/scripts/benchmark_offline_stt.py ./scripts/
 COPY --chown=app:app generated/python/ ./generated/python/
 COPY --chmod=755 ai-service/docker-entrypoint.sh /docker-entrypoint.sh
 
