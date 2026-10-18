@@ -4,11 +4,16 @@ import {
   planTailFade,
   resolveOutputGain,
 } from '@/lib/tts-gapless-schedule';
+import { configurePlayAndRecordSession, hasAudioSessionApi } from '@/lib/audio/audio-session';
 
 /**
  * VieNeu streams 48 kHz. Running the context at the source rate lets the
  * browser resample once at the output stage instead of per AudioBuffer, which
  * can leave tiny discontinuities at every buffer seam.
+ *
+ * Not on WebKit (detected by its Audio Session API): forcing a rate that
+ * differs from the hardware route (44.1 kHz speakers, Bluetooth) glitches or
+ * speeds up playback there, so Safari keeps its native rate.
  */
 const PREFERRED_CONTEXT_SAMPLE_RATE = 48_000;
 
@@ -35,16 +40,24 @@ function getAudioContextCtor(): AudioContextCtor | null {
 }
 
 /** Context + clip-safe output gain, or null when Web Audio is unavailable. */
+export function shouldForceContextSampleRate(): boolean {
+  return !hasAudioSessionApi();
+}
+
 export function createTtsAudioGraph(): TtsAudioGraph | null {
   const Ctor = getAudioContextCtor();
   if (!Ctor) return null;
+  configurePlayAndRecordSession();
   try {
-    let context: AudioContext;
-    try {
-      context = new Ctor({ sampleRate: PREFERRED_CONTEXT_SAMPLE_RATE });
-    } catch {
-      context = new Ctor();
+    let context: AudioContext | null = null;
+    if (shouldForceContextSampleRate()) {
+      try {
+        context = new Ctor({ sampleRate: PREFERRED_CONTEXT_SAMPLE_RATE });
+      } catch (error) {
+        console.warn('[TTS Web Audio] 48 kHz context rejected — using native rate', error);
+      }
     }
+    context ??= new Ctor();
     const output = context.createGain();
     output.gain.value = resolveOutputGain(TTS_OUTPUT_GAIN);
     output.connect(context.destination);

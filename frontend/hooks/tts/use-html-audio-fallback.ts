@@ -7,6 +7,9 @@ import {
   type MutableRefObject,
 } from 'react';
 import { chunkToBlob } from '@/lib/audio/tts-chunk';
+import { reportTtsBlocked, reportTtsUnblocked } from '@/lib/audio/tts-audio-status';
+
+const HTML_AUDIO_TTS_SOURCE = 'html-audio';
 
 const MAX_TTS_MS = 90_000;
 const CHUNK_WATCHDOG_PAD_MS = 400;
@@ -73,6 +76,7 @@ export function useHtmlAudioFallback({
     stopCurrent();
     clearMaxTimer();
     queueRef.current = [];
+    reportTtsUnblocked(HTML_AUDIO_TTS_SOURCE);
   }, [clearMaxTimer, stopCurrent]);
 
   const finish = useCallback(() => {
@@ -124,7 +128,8 @@ export function useHtmlAudioFallback({
       };
       void audio.play().then(
         () => onFirstAudible(),
-        () => {
+        (error: unknown) => {
+          console.warn('[TTS HTML fallback] play() rejected — dropping turn', error);
           generationRef.current += 1;
           stop();
           finish();
@@ -162,11 +167,31 @@ export function useHtmlAudioFallback({
     [clearMaxTimer, finish, generationRef, onPlayingChange, playingRef, stop],
   );
 
+  /**
+   * Resume after the page was hidden / interrupted. A rejected play() (no
+   * user activation on iOS) is logged and surfaced as the shared
+   * "tap to continue listening" prompt, whose tap retries play().
+   */
   const resume = useCallback(() => {
     const audio = audioRef.current;
-    if (audio?.paused && playingRef.current) {
-      void audio.play().catch(() => undefined);
-    }
+    if (!audio?.paused || !playingRef.current) return;
+    audio.play().then(
+      () => reportTtsUnblocked(HTML_AUDIO_TTS_SOURCE),
+      (error: unknown) => {
+        console.warn('[TTS HTML fallback] resume failed', error);
+        reportTtsBlocked(HTML_AUDIO_TTS_SOURCE, async () => {
+          const current = audioRef.current;
+          if (!current || !current.paused) return true;
+          try {
+            await current.play();
+            return true;
+          } catch (retryError) {
+            console.warn('[TTS HTML fallback] resume from tap failed', retryError);
+            return false;
+          }
+        });
+      },
+    );
   }, [playingRef]);
 
   const hasActiveAudio = useCallback(() => Boolean(audioRef.current), []);

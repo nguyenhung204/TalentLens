@@ -2,7 +2,18 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { acquireInterviewMicrophone } from '@/lib/media-constraints';
-import { createNoiseGatedStream, type NoiseGatedStream } from '@/lib/audio-noise-gate';
+import {
+  createNoiseGatedStream,
+  LEVEL_METER_SCALE,
+  type NoiseGatedStream,
+} from '@/lib/audio-noise-gate';
+import {
+  advanceMicCheck,
+  INITIAL_MIC_CHECK,
+  MIC_CHECK_MIN_SPEECH_RMS,
+  micCheckProgress,
+  type MicCheckState,
+} from '@/lib/audio/mic-check';
 import { useAudioInputDevices } from '@/hooks/use-audio-input-devices';
 import { AudioInputSelect } from '@/components/audio-input-select';
 import { useI18n } from '@/lib/i18n';
@@ -10,10 +21,13 @@ import { useI18n } from '@/lib/i18n';
 export type DeviceStatus = 'idle' | 'testing' | 'ok' | 'denied';
 
 const WAVEFORM_METER_UPDATE_INTERVAL_MS = 100;
+/** Where the "loud enough" mark sits on the 0..1 meter. */
+const MIC_CHECK_METER_MARK = Math.min(1, MIC_CHECK_MIN_SPEECH_RMS * LEVEL_METER_SCALE);
 
 /**
- * Live microphone test with an animated waveform so the candidate can
- * see their voice being picked up before the interview starts.
+ * Live microphone test with an animated waveform. The step only passes
+ * (`onResult('ok')`) after the candidate has spoken loud enough for the
+ * server's speech gate; until then it reports 'testing' and guides them.
  */
 export function MicWaveform({
   onResult,
@@ -29,8 +43,11 @@ export function MicWaveform({
   const [active, setActive] = useState(false);
   const [level, setLevel] = useState(0);
   const [switching, setSwitching] = useState(false);
+  const [check, setCheck] = useState<MicCheckState>(INITIAL_MIC_CHECK);
+  const checkRef = useRef<MicCheckState>(INITIAL_MIC_CHECK);
   const startGenRef = useRef(0);
   const lastLevelUpdateAtRef = useRef(0);
+  const lastFrameAtRef = useRef(0);
 
   const {
     devices,
@@ -97,7 +114,9 @@ export function MicWaveform({
 
         const data = new Uint8Array(analyser.fftSize);
         setActive(true);
-        onResult('ok');
+        // A device switch after a passed check keeps it passed.
+        if (checkRef.current.phase !== 'passed') onResult('testing');
+        lastFrameAtRef.current = 0;
 
         const draw = (timestamp: number) => {
           const canvas = canvasRef.current;
@@ -113,17 +132,26 @@ export function MicWaveform({
           const { width, height } = canvas;
           ctx.clearRect(0, 0, width, height);
 
-          let sum = 0;
-          for (const v of data) {
-            const centered = (v - 128) / 128;
-            sum += centered * centered;
+          const frameMs = lastFrameAtRef.current
+            ? timestamp - lastFrameAtRef.current
+            : 0;
+          lastFrameAtRef.current = timestamp;
+          const previous = checkRef.current;
+          const next = advanceMicCheck(previous, gate.getInputRms(), frameMs);
+          if (next !== previous) {
+            checkRef.current = next;
+            if (next.phase === 'passed' && previous.phase !== 'passed') {
+              onResult('ok');
+            }
           }
           if (
             timestamp - lastLevelUpdateAtRef.current >=
             WAVEFORM_METER_UPDATE_INTERVAL_MS
           ) {
             lastLevelUpdateAtRef.current = timestamp;
-            setLevel(Math.min(1, Math.sqrt(sum / data.length) * 4));
+            // Post-gate level: what the interview will actually send.
+            setLevel(gate.getLevel());
+            setCheck(checkRef.current);
           }
 
           const accent = getComputedStyle(canvas).color || '#0d9488';
@@ -197,13 +225,24 @@ export function MicWaveform({
             className="h-10 flex-1 rounded-md border border-border bg-surface-raised text-accent"
           />
           <div className="flex flex-col items-center gap-1">
-            <div className="h-10 w-1.5 overflow-hidden rounded-full bg-muted/15">
+            <div
+              className="relative h-10 w-2 overflow-hidden rounded-full bg-muted/15"
+              role="meter"
+              aria-label={t('room.audio.micLevel')}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(level * 100)}
+            >
               <div
-                className="w-full rounded-full bg-success transition-[height] duration-75"
-                style={{
-                  height: `${Math.round(level * 100)}%`,
-                  marginTop: `${Math.round((1 - level) * 100)}%`,
-                }}
+                className={`absolute bottom-0 w-full rounded-full transition-[height] duration-75 ${
+                  level >= MIC_CHECK_METER_MARK ? 'bg-success' : 'bg-warning'
+                }`}
+                style={{ height: `${Math.round(level * 100)}%` }}
+              />
+              <div
+                aria-hidden
+                className="absolute left-0 w-full border-t border-foreground/50"
+                style={{ bottom: `${Math.round(MIC_CHECK_METER_MARK * 100)}%` }}
               />
             </div>
           </div>
@@ -216,6 +255,37 @@ export function MicWaveform({
           </button>
         </div>
       )}
+
+      {active && <MicCheckGuide check={check} />}
+    </div>
+  );
+}
+
+function MicCheckGuide({ check }: { check: MicCheckState }) {
+  const { t } = useI18n();
+  const progress = Math.round(micCheckProgress(check) * 100);
+  if (check.phase === 'passed') {
+    return (
+      <p className="text-xs font-medium text-success" role="status">
+        ✓ {t('room.audio.checkPassed')}
+      </p>
+    );
+  }
+  return (
+    <div className="space-y-1.5" role="status" aria-live="polite">
+      <p
+        className={`text-xs ${check.phase === 'too_quiet' ? 'text-warning' : 'text-muted'}`}
+      >
+        {check.phase === 'too_quiet'
+          ? t('room.audio.checkTooQuiet')
+          : t('room.audio.checkPrompt')}
+      </p>
+      <div className="h-1 w-full overflow-hidden rounded-full bg-muted/15">
+        <div
+          className="h-full rounded-full bg-accent transition-[width] duration-150"
+          style={{ width: `${progress}%` }}
+        />
+      </div>
     </div>
   );
 }

@@ -1291,5 +1291,17 @@
   "admin.system.kafkaGroups": "Kafka consumer groups",
   "admin.system.group": "Group",
   "admin.system.lag": "Lag",
-  "admin.system.topTopic": "Most lagging topic"
+  "admin.system.topTopic": "Most lagging topic",
+  "room.audio.micLevel": "Microphone level",
+  "room.audio.checkPrompt": "Say one sentence, e.g. \"Hello, I am ready for the interview\". The level bar should pass the line.",
+  "room.audio.checkTooQuiet": "We can hear you, but quietly. Speak a little louder or move closer to the microphone.",
+  "room.audio.checkPassed": "Your microphone picks you up clearly",
+  "room.audio.lowInput": "Your voice is a bit quiet — please speak closer to the microphone.",
+  "room.audio.micEnded": "The microphone was disconnected (perhaps you switched apps). Reconnecting…",
+  "room.audio.micRecovered": "Microphone reconnected. You can continue your answer.",
+  "room.audio.micRecoverFailed": "Could not turn the microphone back on. Check the browser microphone permission and reload the page.",
+  "room.audio.micMuted": "The system has paused your microphone (a call or voice assistant). Recording resumes when it is back.",
+  "room.audio.blockedHint": "Your browser has paused the interviewer audio.",
+  "room.audio.tapToResume": "Tap to continue listening",
+  "room.audio.resumeFailed": "Audio could not resume yet. Turn off silent mode or tap again."
 }

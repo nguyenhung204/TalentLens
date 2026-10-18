@@ -4,10 +4,8 @@ import { useEffect, useRef, useCallback, useState } from 'react';
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
 import { acquireInterviewMicrophone } from '@/lib/media-constraints';
 import { createNoiseGatedStream, type NoiseGatedStream } from '@/lib/audio-noise-gate';
-import {
-  createAudioLevelStore,
-  type AudioLevelSource,
-} from '@/lib/audio/audio-level-store';
+import type { AudioLevelSource } from '@/lib/audio/audio-level-store';
+import { useMicLevelLoop } from '@/lib/audio/use-mic-level-loop';
 import {
   listAudioInputDevices,
   readPreferredAudioInputId,
@@ -15,6 +13,9 @@ import {
   writePreferredAudioInputId,
   type AudioInputDevice,
 } from '@/lib/audio-devices';
+import { useUplinkProducer } from '@/lib/audio/use-uplink-producer';
+import { emitMicHealth, type MicHealthEvent } from '@/lib/audio/mic-health-events';
+import { useMicTrackRecovery, type MicRecoverResult } from '@/lib/audio/use-mic-track-recovery';
 
 /**
  * Pure function to determine if an audio chunk should be forwarded
@@ -29,24 +30,26 @@ export function shouldForwardChunk(
   return flowState === 'READY';
 }
 
-/** Keep the meter responsive without scheduling a React render on every RAF. */
-const METER_UPDATE_INTERVAL_MS = 100;
-
 interface UseAudioRecorderOptions {
   onChunk: (chunk: Blob) => void;
   /** Fired when the active mic disappears and a fallback is applied. */
   onDeviceLost?: (fallbackDeviceId: string | null) => void;
+  /**
+   * Mic health (low input level, muted/ended track, recovery). Also broadcast
+   * through `subscribeMicHealth` for the room UI and the proctoring reporter.
+   */
+  onMicHealth?: (event: MicHealthEvent) => void;
 }
 
 interface UseAudioRecorderReturn {
   startRecording: () => Promise<void>;
   stopRecording: () => void;
-  /** Pause MediaRecorder without releasing the mic (used while TTS plays). */
+  /** Stop producing chunks without releasing the mic (used while TTS plays). */
   pauseSending: () => void;
-  /** Start a fresh MediaRecorder on the existing mic stream (new WebM header). */
+  /** Start a fresh producer on the existing mic (new WebM header / PCM frame). */
   resumeSending: () => void;
   /**
-   * If chunks are currently being produced, close the current WebM segment and
+   * If chunks are currently being produced, close the current segment and
    * start a new one so the next chunk carries a container header (e.g. after
    * a socket reconnect). No-op while paused — resumeSending starts fresh anyway.
    */
@@ -66,18 +69,6 @@ interface UseAudioRecorderReturn {
   selectedDeviceId: string | null;
 }
 
-function pickMimeType(): string {
-  let mimeType = 'audio/webm;codecs=opus';
-  if (
-    typeof MediaRecorder !== 'undefined' &&
-    typeof MediaRecorder.isTypeSupported === 'function' &&
-    !MediaRecorder.isTypeSupported(mimeType)
-  ) {
-    mimeType = 'audio/webm';
-  }
-  return mimeType;
-}
-
 /**
  * Thrown inside openCapture when the capture it was opening was superseded
  * (stopRecording / unmount / device swap) while a permission prompt or the
@@ -95,33 +86,30 @@ function stopStreamTracks(stream: MediaStream): void {
 }
 
 /**
- * Manages microphone recording via the MediaRecorder API.
- * Captures audio at ≤250ms intervals through a gentle Web Audio noise gate,
- * gates chunk emission based on flowState, and supports mid-session mic hotswap.
+ * Manages microphone capture through a gentle Web Audio noise gate.
+ * Uplink: PCM16 16 kHz frames from an AudioWorklet (default), or MediaRecorder
+ * WebM/mp4 slices when the worklet is unavailable or
+ * NEXT_PUBLIC_AUDIO_UPLINK=webm. Gates chunk emission on flowState, supports
+ * mid-session mic hotswap, re-acquires an ended track, and reports quiet input.
  */
 export function useAudioRecorder({
   onChunk,
   onDeviceLost,
+  onMicHealth,
 }: UseAudioRecorderOptions): UseAudioRecorderReturn {
   const [isRecording, setIsRecording] = useState(false);
   const [permissionDenied, setPermissionDenied] = useState(false);
-  const [audioLevelStore] = useState(createAudioLevelStore);
-  const [isClipping, setIsClipping] = useState(false);
-  const isClippingRef = useRef(false);
   const [audioInputs, setAudioInputs] = useState<AudioInputDevice[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(
     () => readPreferredAudioInputId(),
   );
 
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const onMicHealthRef = useRef(onMicHealth);
   const rawStreamRef = useRef<MediaStream | null>(null);
   const gateRef = useRef<NoiseGatedStream | null>(null);
-  const animationFrameRef = useRef<number | null>(null);
   const onChunkRef = useRef(onChunk);
   const onDeviceLostRef = useRef(onDeviceLost);
-  const mimeTypeRef = useRef('audio/webm;codecs=opus');
   const selectedDeviceIdRef = useRef(selectedDeviceId);
-  const lastMeterUpdateAtRef = useRef(0);
   const sendingPausedRef = useRef(false);
   const swapLockRef = useRef(false);
   /**
@@ -131,6 +119,9 @@ export function useAudioRecorder({
   const captureGenerationRef = useRef(0);
   /** Shared by concurrent startRecording calls so the mic is opened once. */
   const startInFlightRef = useRef<Promise<void> | null>(null);
+  /** Late-bound to useMicTrackRecovery (declared after openCapture). */
+  const watchTrackRef = useRef<(stream: MediaStream) => void>(() => undefined);
+  const unwatchTrackRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
     onChunkRef.current = onChunk;
@@ -138,6 +129,9 @@ export function useAudioRecorder({
   useEffect(() => {
     onDeviceLostRef.current = onDeviceLost;
   }, [onDeviceLost]);
+  useEffect(() => {
+    onMicHealthRef.current = onMicHealth;
+  }, [onMicHealth]);
   useEffect(() => {
     selectedDeviceIdRef.current = selectedDeviceId;
   }, [selectedDeviceId]);
@@ -153,77 +147,40 @@ export function useAudioRecorder({
     isTTSPlayingRef.current = isTTSPlaying;
   }, [isTTSPlaying]);
 
-  const stopLevelLoop = useCallback(() => {
-    if (animationFrameRef.current !== null) {
-      cancelAnimationFrame(animationFrameRef.current);
-      animationFrameRef.current = null;
-    }
-    lastMeterUpdateAtRef.current = 0;
-    audioLevelStore.setLevel(0);
-    isClippingRef.current = false;
-    setIsClipping(false);
-  }, [audioLevelStore]);
-
-  const startLevelLoop = useCallback(() => {
-    stopLevelLoop();
-    const tick = (timestamp: number) => {
-      const gate = gateRef.current;
-      if (!gate) return;
-      if (timestamp - lastMeterUpdateAtRef.current >= METER_UPDATE_INTERVAL_MS) {
-        lastMeterUpdateAtRef.current = timestamp;
-        audioLevelStore.setLevel(gate.getLevel());
-        const clipping = gate.getClipping();
-        if (clipping !== isClippingRef.current) {
-          isClippingRef.current = clipping;
-          setIsClipping(clipping);
-        }
-      }
-      animationFrameRef.current = requestAnimationFrame(tick);
-    };
-    animationFrameRef.current = requestAnimationFrame(tick);
-  }, [audioLevelStore, stopLevelLoop]);
-
-  const attachDataHandler = useCallback((recorder: MediaRecorder) => {
-    recorder.ondataavailable = (event: BlobEvent) => {
-      if (event.data.size > 0) {
-        if (shouldForwardChunk(flowStateRef.current, isTTSPlayingRef.current)) {
-          onChunkRef.current(event.data);
-        }
-      }
-    };
+  const emitHealth = useCallback((event: MicHealthEvent) => {
+    emitMicHealth(event);
+    onMicHealthRef.current?.(event);
   }, []);
 
-  const startMediaRecorder = useCallback(
-    (stream: MediaStream) => {
-      const mimeType = mimeTypeRef.current || pickMimeType();
-      const mediaRecorder = new MediaRecorder(stream, { mimeType });
-      mediaRecorderRef.current = mediaRecorder;
-      attachDataHandler(mediaRecorder);
-      mediaRecorder.start(250);
-    },
-    [attachDataHandler],
-  );
+  const forwardChunk = useCallback((chunk: Blob) => {
+    if (sendingPausedRef.current) return;
+    if (shouldForwardChunk(flowStateRef.current, isTTSPlayingRef.current)) {
+      onChunkRef.current(chunk);
+    }
+  }, []);
+
+  const { producerRef, prepareCapture, setCaptureMode, startProducer, stopProducer } =
+    useUplinkProducer(forwardChunk);
+
+  const { audioLevelStore, isClipping, startLevelLoop, stopLevelLoop, resetLowInput } =
+    useMicLevelLoop({
+      gateRef,
+      isProducing: () => Boolean(producerRef.current) && !sendingPausedRef.current,
+      onHealth: emitHealth,
+    });
 
   const disposeCapture = useCallback(() => {
     captureGenerationRef.current += 1;
     startInFlightRef.current = null;
-    const recorder = mediaRecorderRef.current;
-    if (recorder && recorder.state !== 'inactive') {
-      recorder.ondataavailable = null;
-      try {
-        recorder.stop();
-      } catch {
-        // ignore
-      }
-    }
-    mediaRecorderRef.current = null;
+    stopProducer();
+    unwatchTrackRef.current();
 
     gateRef.current?.dispose();
     gateRef.current = null;
 
     rawStreamRef.current?.getTracks().forEach((t) => t.stop());
     rawStreamRef.current = null;
-  }, []);
+  }, [stopProducer]);
 
   const refreshDeviceList = useCallback(async () => {
     const list = await listAudioInputDevices();
@@ -252,6 +209,7 @@ export function useAudioRecorder({
         stopStreamTracks(stream);
         throw error;
       }
+      const mode = await prepareCapture(gate);
       if (isStale()) {
         gate.dispose();
         stopStreamTracks(stream);
@@ -259,6 +217,8 @@ export function useAudioRecorder({
       }
       rawStreamRef.current = stream;
       gateRef.current = gate;
+      setCaptureMode(mode);
+      watchTrackRef.current(stream);
       startLevelLoop();
 
       const list = await refreshDeviceList();
@@ -275,12 +235,11 @@ export function useAudioRecorder({
         writePreferredAudioInputId(resolved);
       }
 
-      mimeTypeRef.current = pickMimeType();
       if (startRecorder) {
-        startMediaRecorder(gate.processedStream);
+        startProducer(gate);
       }
     },
-    [refreshDeviceList, startLevelLoop, startMediaRecorder],
+    [prepareCapture, refreshDeviceList, setCaptureMode, startLevelLoop, startProducer],
   );
 
   /**
@@ -338,50 +297,28 @@ export function useAudioRecorder({
 
   const pauseSending = useCallback(() => {
     sendingPausedRef.current = true;
-    const recorder = mediaRecorderRef.current;
-    if (recorder && recorder.state !== 'inactive') {
-      recorder.ondataavailable = null;
-      try {
-        recorder.stop();
-      } catch {
-        // ignore
-      }
-    }
-    mediaRecorderRef.current = null;
-  }, []);
+    stopProducer();
+    resetLowInput();
+  }, [resetLowInput, stopProducer]);
 
   const resumeSending = useCallback(() => {
     sendingPausedRef.current = false;
     const gate = gateRef.current;
-    if (!gate || mediaRecorderRef.current) return;
-
-    const mimeType = mimeTypeRef.current || pickMimeType();
+    if (!gate || producerRef.current) return;
     try {
-      const mediaRecorder = new MediaRecorder(gate.processedStream, { mimeType });
-      mediaRecorderRef.current = mediaRecorder;
-      attachDataHandler(mediaRecorder);
-      mediaRecorder.start(250);
+      startProducer(gate);
     } catch (error) {
-      console.warn('Failed to resume MediaRecorder after TTS:', error);
+      console.warn('Failed to resume mic capture after TTS:', error);
     }
-  }, [attachDataHandler]);
+  }, [producerRef, startProducer]);
 
   const restartSegment = useCallback(() => {
     if (sendingPausedRef.current || !gateRef.current) return;
-    const recorder = mediaRecorderRef.current;
-    if (recorder && recorder.state !== 'inactive') {
-      // The tail of the old segment is a header-less continuation the new
-      // gateway stream cannot decode — drop it rather than send garbage.
-      recorder.ondataavailable = null;
-      try {
-        recorder.stop();
-      } catch {
-        // ignore
-      }
-    }
-    mediaRecorderRef.current = null;
+    // The tail of the old segment is a header-less continuation the new
+    // gateway stream cannot decode — drop it rather than send garbage.
+    stopProducer();
     resumeSending();
-  }, [resumeSending]);
+  }, [resumeSending, stopProducer]);
 
   const setAudioInputDevice = useCallback(
     async (deviceId: string): Promise<boolean> => {
@@ -421,6 +358,48 @@ export function useAudioRecorder({
     },
     [disposeCapture, isRecording, openCapture, stopLevelLoop],
   );
+
+  /**
+   * The mic track ended (iOS background, unplug) and the page is visible:
+   * re-open the same device (default as fallback) and continue the segment
+   * state the user was in.
+   */
+  const recoverCapture = useCallback(async (): Promise<MicRecoverResult> => {
+    if (swapLockRef.current || startInFlightRef.current) return 'stale';
+    if (!rawStreamRef.current) return 'stale';
+    swapLockRef.current = true;
+    const resume = !sendingPausedRef.current && !isTTSPlayingRef.current;
+    try {
+      disposeCapture();
+      stopLevelLoop();
+      const preferred = selectedDeviceIdRef.current;
+      try {
+        await openCapture(preferred, resume);
+      } catch (error) {
+        if (error instanceof StaleCaptureError || !preferred) throw error;
+        await openCapture(null, resume);
+      }
+      setPermissionDenied(false);
+      setIsRecording(true);
+      return 'ok';
+    } catch (error) {
+      if (error instanceof StaleCaptureError) return 'stale';
+      console.warn('[audio-recorder] could not re-acquire the microphone', error);
+      setIsRecording(false);
+      return 'failed';
+    } finally {
+      swapLockRef.current = false;
+    }
+  }, [disposeCapture, openCapture, stopLevelLoop]);
+
+  const { watch: watchTrack, unwatch: unwatchTrack } = useMicTrackRecovery({
+    recover: recoverCapture,
+    onEvent: (event) => onMicHealthRef.current?.(event),
+  });
+  useEffect(() => {
+    watchTrackRef.current = watchTrack;
+    unwatchTrackRef.current = unwatchTrack;
+  }, [watchTrack, unwatchTrack]);
 
   const stopRecording = useCallback(() => {
     stopLevelLoop();
