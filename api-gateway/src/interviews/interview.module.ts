@@ -9,6 +9,7 @@ import { AudioAssembledConsumer } from './audio-assembled.consumer';
 import { WorkflowEventsConsumer } from './workflow-events.consumer';
 import { WorkflowStartReconciliationService } from './workflow-start-reconciliation.service';
 import { AnswerSubmissionRelayWorker } from './answer-submission-relay.worker';
+import { AbandonedSessionReaperService } from './abandoned-session-reaper.service';
 import { OutboxModule } from '../outbox';
 import { GrpcClientModule } from '../grpc-client';
 import { RealtimeGatewayModule } from '../realtime';
@@ -32,6 +33,7 @@ import { InterviewReadModule } from './interview-read.module';
     WorkflowEventsConsumer,
     WorkflowStartReconciliationService,
     AnswerSubmissionRelayWorker,
+    AbandonedSessionReaperService,
   ],
   exports: [
     InterviewService,

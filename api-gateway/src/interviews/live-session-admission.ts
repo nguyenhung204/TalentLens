@@ -108,7 +108,11 @@ export async function countLiveSessions(
            AND COALESCE(started_at, created_at) > NOW() - make_interval(mins => $3)
          )
        )`,
-    [AGED_LIVE_SESSION_STATUSES, options.excludeSessionId ?? null, maxAgeMinutes],
+    [
+      AGED_LIVE_SESSION_STATUSES,
+      options.excludeSessionId ?? null,
+      maxAgeMinutes,
+    ],
   );
   return Number(counted.rows[0]?.live ?? 0);
 }

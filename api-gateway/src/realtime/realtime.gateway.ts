@@ -31,6 +31,7 @@ import { InterviewRealtimeLifecycleService } from './interview-realtime-lifecycl
 import { RealtimeConnectionService } from './realtime-connection.service';
 import { RealtimeEventEmitter } from './realtime-event-emitter.service';
 import { TtsPlaybackService } from './tts-playback.service';
+import { SessionActivityTracker } from './session-activity-tracker';
 
 function positiveEnvInt(name: string, fallback: number): number {
   const parsed = Number(process.env[name]);
@@ -80,6 +81,7 @@ export class RealtimeGateway
     private readonly audioIngress: AudioIngressService,
     private readonly tts: TtsPlaybackService,
     private readonly events: RealtimeEventEmitter,
+    private readonly activity: SessionActivityTracker,
   ) {}
 
   afterInit(): void {
@@ -99,6 +101,7 @@ export class RealtimeGateway
       this.events.countLocalSessionSockets(sessionId, client.id) > 0
     )
       return;
+    this.activity.release(sessionId);
     // A reconnect may land after the old socket closes. Keep local audio state
     // briefly for a same-instance reconnect, but always release it afterwards.
     this.audioIngress.deferSessionCleanup(sessionId);
@@ -125,6 +128,7 @@ export class RealtimeGateway
       );
     }
     if (!this.allowAudioChunk(client, sessionId)) return;
+    this.activity.touch(sessionId);
     this.audioIngress.handleChunk(
       sessionId,
       userId,
@@ -266,6 +270,7 @@ export class RealtimeGateway
     if (audioFormat === null) throw new WsException('Invalid audioFormat');
     const session = await this.rooms.join(client, data?.sessionId);
     this.connections.extendForLiveSession(client);
+    this.activity.touch(data.sessionId, true);
     client.data.audioFormat = audioFormat;
     this.audioIngress.setAudioFormat(data.sessionId, audioFormat);
     this.audioIngress.resumeSession(data.sessionId);

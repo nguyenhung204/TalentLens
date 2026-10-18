@@ -10,6 +10,7 @@ import { TtsPlaybackService } from './tts-playback.service';
 import { InterviewRoomService } from './interview-room.service';
 import { AudioIngressService } from './audio-ingress.service';
 import { InterviewRealtimeLifecycleService } from './interview-realtime-lifecycle.service';
+import { SessionActivityTracker } from './session-activity-tracker';
 import { InterviewReadModule } from '../interviews/interview-read.module';
 import {
   SESSION_REALTIME_NOTIFIER,
@@ -28,6 +29,7 @@ import {
     InterviewRoomService,
     AudioIngressService,
     InterviewRealtimeLifecycleService,
+    SessionActivityTracker,
     {
       provide: SESSION_REALTIME_NOTIFIER,
       useExisting: RealtimeGateway,
