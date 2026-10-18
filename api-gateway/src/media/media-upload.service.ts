@@ -9,29 +9,25 @@ import { randomUUID } from 'crypto';
 import { DatabaseService, InterviewLifecycleRepository } from '../database';
 import { OutboxService } from '../outbox/outbox.service';
 import { MINIO_CLIENT, MINIO_PRESIGN_CLIENT } from '../files/minio.provider';
-import { RequestMediaUploadDto } from './dto';
-import {
-  ReserveChunkDto,
-  VerifyChunkDto,
-  FinalizeManifestDto,
-} from '../interviews/dto';
+import { RequestMediaUploadDto, ReserveMediaChunkDto } from './dto';
+import { VerifyChunkDto, FinalizeManifestDto } from '../interviews/dto';
 import { MediaSessionAccess } from './media-session-access.service';
-import { UploadPolicy, verifyUploadedObject } from '../files/uploaded-object';
+import { verifyUploadedObject } from '../files/uploaded-object';
+import {
+  MAX_PROCTOR_SNAPSHOTS_PER_SESSION,
+  assertDeclaredContentType,
+  extensionForContentType,
+  storedTypeMatchesReservation,
+  uploadPolicyFor,
+} from './media-types';
+
+export {
+  MAX_MEDIA_CHUNK_BYTES,
+  MEDIA_CHUNK_UPLOAD_POLICY,
+} from './media-types';
 
 const BUCKET = 'interview-platform';
 const EXPIRY = 900;
-
-/**
- * A 10 s MediaRecorder timeslice at the frontend's bitrates (≤1.5 Mbps video
- * + 64 kbps audio) is ~2 MB; 64 MB leaves ample headroom for bursts while
- * stopping a client from parking arbitrary large objects in the bucket.
- */
-export const MAX_MEDIA_CHUNK_BYTES = 64 * 1024 * 1024;
-export const MEDIA_CHUNK_UPLOAD_POLICY: UploadPolicy = {
-  label: 'Media chunk',
-  maxBytes: MAX_MEDIA_CHUNK_BYTES,
-  allowedContentTypes: ['video/webm', 'audio/webm'],
-};
 
 /** Candidate-side recording pipeline: presign → PUT → verify → manifest. */
 @Injectable()
@@ -67,22 +63,43 @@ export class MediaUploadService {
   }
 
   /** Reserve a chunk upload slot — server assigns minio_path, client must verify after PUT. */
-  async reserveChunk(userId: string, sessionId: string, dto: ReserveChunkDto) {
-    const declaredType = dto.content_type.split(';')[0].trim().toLowerCase();
-    if (!MEDIA_CHUNK_UPLOAD_POLICY.allowedContentTypes.includes(declaredType)) {
-      throw new BadRequestException(
-        `Unsupported media content type "${dto.content_type}"`,
-      );
-    }
+  async reserveChunk(
+    userId: string,
+    sessionId: string,
+    dto: ReserveMediaChunkDto,
+  ) {
+    const declaredType = assertDeclaredContentType(
+      dto.media_type,
+      dto.content_type,
+    );
     await this.access.assertWriteAccess(userId, sessionId);
+    const isSnapshot = dto.media_type === 'proctor_snapshot';
+    if (isSnapshot) {
+      const used = await this.db.query(
+        `SELECT COUNT(*)::int AS n FROM media_upload_reservations
+         WHERE session_id = $1 AND media_type = 'proctor_snapshot'
+           AND status <> 'failed'`,
+        [sessionId],
+      );
+      if ((used.rows[0]?.n ?? 0) >= MAX_PROCTOR_SNAPSHOTS_PER_SESSION) {
+        throw new BadRequestException(
+          `Proctoring snapshot limit (${MAX_PROCTOR_SNAPSHOTS_PER_SESSION}) reached`,
+        );
+      }
+    }
     const reservationId = randomUUID();
-    const objectName = `sessions/${sessionId}/${dto.media_type}/q${dto.question_index}/chunk-${dto.chunk_index}-${reservationId}.webm`;
+    // The server names the object from the declared type: Safari records
+    // fragmented MP4, Chrome/Firefox WebM, evidence frames are JPEG.
+    const extension = extensionForContentType(declaredType);
+    const objectName = isSnapshot
+      ? `sessions/${sessionId}/proctor/q${dto.question_index}/snapshot-${dto.chunk_index}-${reservationId}${extension}`
+      : `sessions/${sessionId}/${dto.media_type}/q${dto.question_index}/chunk-${dto.chunk_index}-${reservationId}${extension}`;
     const minioPath = `s3://${BUCKET}/${objectName}`;
 
     await this.db.query(
       `INSERT INTO media_upload_reservations
-       (id, session_id, media_type, question_index, chunk_index, minio_path, status)
-       VALUES ($1,$2,$3,$4,$5,$6,'pending')`,
+       (id, session_id, media_type, question_index, chunk_index, minio_path, status, content_type)
+       VALUES ($1,$2,$3,$4,$5,$6,'pending',$7)`,
       [
         reservationId,
         sessionId,
@@ -90,6 +107,7 @@ export class MediaUploadService {
         dto.question_index,
         dto.chunk_index,
         minioPath,
+        declaredType,
       ],
     );
 
@@ -103,6 +121,10 @@ export class MediaUploadService {
       reservation_id: reservationId,
       upload_url: signed,
       minio_path: minioPath,
+      // Bucket-relative key; proctoring events reference evidence by it.
+      object_key: objectName,
+      content_type: declaredType,
+      max_bytes: uploadPolicyFor(dto.media_type).maxBytes,
       expires_in_seconds: EXPIRY,
     };
   }
@@ -127,12 +149,22 @@ export class MediaUploadService {
 
     let size: number;
     try {
-      ({ size } = await verifyUploadedObject(
+      let contentType: string;
+      ({ size, contentType } = await verifyUploadedObject(
         this.minio,
         BUCKET,
         objectName,
-        MEDIA_CHUNK_UPLOAD_POLICY,
+        uploadPolicyFor(String(row.media_type)),
       ));
+      const declared = (row.content_type as string | null | undefined) ?? null;
+      if (!storedTypeMatchesReservation(declared, contentType)) {
+        await this.minio
+          .removeObject(BUCKET, objectName)
+          .catch(() => undefined);
+        throw new BadRequestException(
+          `Uploaded content type "${contentType}" does not match the reserved "${declared}"`,
+        );
+      }
     } catch (error) {
       // Policy violations / missing object are final for this reservation
       // (the object, if any, was deleted). Storage outages propagate so the
@@ -178,6 +210,7 @@ export class MediaUploadService {
       const reservations = await client.query(
         `SELECT * FROM media_upload_reservations
          WHERE session_id = $1
+           AND media_type <> 'proctor_snapshot'
          ORDER BY media_type, question_index, chunk_index, created_at`,
         [sessionId],
       );

@@ -13,20 +13,27 @@ function webmStat(size: number, contentType = 'video/webm') {
   return { size, metaData: { 'content-type': contentType } };
 }
 
-function setup() {
+function setup(reservation: Record<string, unknown> = {}, snapshotCount = 0) {
   const db = {
-    query: jest.fn().mockImplementation((sql: string) =>
-      String(sql).includes('SELECT * FROM media_upload_reservations')
-        ? Promise.resolve({
-            rows: [
-              {
-                id: RESERVATION_ID,
-                minio_path: `s3://interview-platform/${OBJECT_NAME}`,
-              },
-            ],
-          })
-        : Promise.resolve({ rows: [] }),
-    ),
+    query: jest.fn().mockImplementation((sql: string) => {
+      const text = String(sql);
+      if (text.includes('SELECT * FROM media_upload_reservations')) {
+        return Promise.resolve({
+          rows: [
+            {
+              id: RESERVATION_ID,
+              media_type: 'video',
+              minio_path: `s3://interview-platform/${OBJECT_NAME}`,
+              ...reservation,
+            },
+          ],
+        });
+      }
+      if (text.includes("media_type = 'proctor_snapshot'")) {
+        return Promise.resolve({ rows: [{ n: snapshotCount }] });
+      }
+      return Promise.resolve({ rows: [] });
+    }),
   };
   const access = {
     assertWriteAccess: jest.fn().mockResolvedValue({ id: SESSION_ID }),
@@ -52,6 +59,7 @@ function setup() {
     access as any,
     minio as any,
     presign as any,
+    {} as any,
   );
   return { db, minio, presign, uploads, media };
 }
@@ -141,6 +149,108 @@ describe('MediaUploadService.reserveChunk', () => {
       }),
     ).rejects.toThrow(BadRequestException);
     expect(presign.presignedPutObject).not.toHaveBeenCalled();
+  });
+
+  const reserve = (
+    uploads: MediaUploadService,
+    media_type: 'video' | 'screen' | 'audio' | 'proctor_snapshot',
+    content_type: string,
+  ) =>
+    uploads.reserveChunk('user-1', SESSION_ID, {
+      media_type,
+      question_index: 2,
+      chunk_index: 3,
+      content_type,
+    });
+
+  const insertedReservation = (db: { query: jest.Mock }) =>
+    db.query.mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO media_upload_reservations'),
+    ) as [string, unknown[]];
+
+  it('names a Safari mp4 chunk .mp4 and records the declared type', async () => {
+    const { db, presign, uploads } = setup();
+
+    const result = await reserve(
+      uploads,
+      'video',
+      'video/mp4;codecs=avc1,mp4a',
+    );
+
+    expect(result.minio_path).toMatch(
+      /sessions\/session-1\/video\/q2\/chunk-3-.+\.mp4$/,
+    );
+    expect(result.content_type).toBe('video/mp4');
+    const [, params] = insertedReservation(db);
+    expect(params[6]).toBe('video/mp4');
+    expect(presign.presignedPutObject.mock.calls[0][1]).toMatch(/\.mp4$/);
+  });
+
+  it('keeps .webm for Chrome/Firefox recordings', async () => {
+    const { uploads } = setup();
+    const result = await reserve(uploads, 'screen', 'video/webm;codecs=vp9');
+    expect(result.minio_path).toMatch(/\.webm$/);
+  });
+
+  it('reserves a JPEG proctoring snapshot under the proctor prefix', async () => {
+    const { uploads } = setup();
+    const result = await reserve(uploads, 'proctor_snapshot', 'image/jpeg');
+    expect(result.object_key).toMatch(
+      /^sessions\/session-1\/proctor\/q2\/snapshot-3-.+\.jpg$/,
+    );
+    expect(result.max_bytes).toBe(200 * 1024);
+  });
+
+  it('refuses a video type for a snapshot and a JPEG for a video chunk', async () => {
+    const { uploads } = setup();
+    await expect(
+      reserve(uploads, 'proctor_snapshot', 'video/webm'),
+    ).rejects.toThrow(BadRequestException);
+    await expect(reserve(uploads, 'video', 'image/jpeg')).rejects.toThrow(
+      BadRequestException,
+    );
+  });
+
+  it('caps proctoring snapshots per session', async () => {
+    const { presign, uploads } = setup({}, 20);
+    await expect(
+      reserve(uploads, 'proctor_snapshot', 'image/jpeg'),
+    ).rejects.toThrow(/snapshot limit/);
+    expect(presign.presignedPutObject).not.toHaveBeenCalled();
+  });
+});
+
+describe('MediaUploadService.verifyChunk typed reservations', () => {
+  const verify = (uploads: MediaUploadService) =>
+    uploads.verifyChunk('user-1', SESSION_ID, {
+      reservation_id: RESERVATION_ID,
+      byte_size: 1,
+    });
+
+  it('accepts an mp4 object for an mp4 reservation', async () => {
+    const { minio, uploads } = setup({ content_type: 'video/mp4' });
+    minio.statObject.mockResolvedValue(webmStat(5000, 'video/mp4'));
+    await expect(verify(uploads)).resolves.toMatchObject({ verified: true });
+  });
+
+  it('rejects a webm object stored under an mp4 reservation', async () => {
+    const { db, minio, uploads } = setup({ content_type: 'video/mp4' });
+    minio.statObject.mockResolvedValue(webmStat(5000, 'video/webm'));
+    await expect(verify(uploads)).rejects.toThrow(/does not match/);
+    expect(minio.removeObject).toHaveBeenCalled();
+    expect(String(statusUpdates(db)[0][0])).toContain("status = 'failed'");
+  });
+
+  it('enforces the 200 KB JPEG policy for snapshots', async () => {
+    const { minio, uploads } = setup({
+      media_type: 'proctor_snapshot',
+      content_type: 'image/jpeg',
+    });
+    minio.statObject.mockResolvedValue(webmStat(200 * 1024 + 1, 'image/jpeg'));
+    await expect(verify(uploads)).rejects.toThrow(/maximum size/);
+
+    minio.statObject.mockResolvedValue(webmStat(30_000, 'image/jpeg'));
+    await expect(verify(uploads)).resolves.toMatchObject({ verified: true });
   });
 });
 

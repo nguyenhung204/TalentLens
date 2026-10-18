@@ -10,7 +10,9 @@ import { MINIO_CLIENT, MINIO_PRESIGN_CLIENT } from '../files/minio.provider';
 import { verifyUploadedObject } from '../files/uploaded-object';
 import { CreateSegmentDto, CreateSignalDto } from './dto';
 import { MediaSessionAccess } from './media-session-access.service';
-import { MEDIA_CHUNK_UPLOAD_POLICY } from './media-upload.service';
+import { MEDIA_CHUNK_UPLOAD_POLICY } from './media-types';
+import { ProctoringEventsService } from './proctoring-events.service';
+import { buildTechnicalReport } from './technical-report';
 
 const BUCKET = 'interview-platform';
 const EXPIRY = 900;
@@ -34,6 +36,7 @@ export class MediaService {
     @Inject(MINIO_CLIENT) private readonly minio: MinioClient,
     @Inject(MINIO_PRESIGN_CLIENT)
     private readonly presignClient: MinioClient,
+    private readonly proctoring: ProctoringEventsService,
   ) {}
 
   async createSegment(
@@ -124,68 +127,13 @@ export class MediaService {
       `SELECT * FROM technical_media_events WHERE session_id = $1 ORDER BY created_at`,
       [sessionId],
     );
-    const technicalReport = await this.db.query(
-      `SELECT * FROM technical_reports WHERE session_id = $1`,
-      [sessionId],
-    );
     const integrityReport = await this.db
       .query(`SELECT * FROM integrity_reports WHERE session_id = $1`, [
         sessionId,
       ])
       .catch(() => ({ rows: [] as unknown[] }));
-
-    // Fallback: If technical_report is missing, generate one on-the-fly from technical_media_events
-    let effectiveTechnicalReport = technicalReport.rows[0] ?? null;
-    if (!effectiveTechnicalReport && technicalEvents.rows.length > 0) {
-      const tabSwitches = technicalEvents.rows.filter(
-        (e) => e.event_type === 'tab_hidden',
-      ).length;
-      const fullscreenExits = technicalEvents.rows.filter(
-        (e) => e.event_type === 'fullscreen_exit',
-      ).length;
-      const screenStops = technicalEvents.rows.filter(
-        (e) => e.event_type === 'screen_share_stopped',
-      ).length;
-      effectiveTechnicalReport = {
-        session_id: sessionId,
-        tab_switch_count: tabSwitches,
-        fullscreen_exit_count: fullscreenExits,
-        screen_share_stop_count: screenStops,
-        face_present_ratio: null,
-        camera_coverage_ratio: null,
-        observations: [
-          ...(tabSwitches > 0
-            ? [
-                {
-                  type: 'tab_switch',
-                  count: tabSwitches,
-                  source: 'browser_telemetry',
-                },
-              ]
-            : []),
-          ...(fullscreenExits > 0
-            ? [
-                {
-                  type: 'fullscreen_exit',
-                  count: fullscreenExits,
-                  source: 'browser_telemetry',
-                },
-              ]
-            : []),
-          ...(screenStops > 0
-            ? [
-                {
-                  type: 'screen_share_stop',
-                  count: screenStops,
-                  source: 'browser_telemetry',
-                },
-              ]
-            : []),
-        ],
-        disclaimer:
-          'Technical observations derived from raw browser telemetry.',
-      };
-    }
+    const proctoringEvents = await this.proctoring.listForReview(sessionId);
+    const capture = await this.proctoring.sessionCapture(sessionId);
 
     // Fallback: If integrity_report is missing, synthesize one with the recorded violations
     let effectiveIntegrityReport = integrityReport.rows[0] ?? null;
@@ -215,7 +163,7 @@ export class MediaService {
     );
     const chapters = await this.db
       .query(
-        `SELECT id, question_index, sentence_index, start_ms, end_ms, sentence_text
+        `SELECT id, question_index, sentence_index, start_ms, end_ms, sentence_text, speaker
          FROM interview_sentence_chapters
          WHERE session_id = $1
          ORDER BY start_ms ASC, question_index ASC, sentence_index ASC`,
@@ -275,15 +223,34 @@ export class MediaService {
       start_ms: number;
       end_ms: number;
       sentence_text: string;
+      speaker: 'ai' | 'candidate' | null;
     }>;
+
+    const latestManifest =
+      (manifest.rows[0] as { manifest?: unknown } | undefined) ?? null;
+    const technicalReport = buildTechnicalReport({
+      sessionId,
+      proctoringEvents,
+      signals: signals.rows,
+      technicalEvents: technicalEvents.rows,
+      captureFlags: capture.captureFlags,
+      cameraChunkCount: cameraChunkCount(latestManifest?.manifest),
+      recordingDurationMs:
+        pip && String(pip.status) === 'ready'
+          ? Number(pip.duration_ms) || null
+          : null,
+    });
 
     return {
       media: mediaWithUrls,
       signals: signals.rows,
       interrupt_events: interrupts.rows,
       technical_events: technicalEvents.rows,
-      technical_report: effectiveTechnicalReport,
+      technical_report: technicalReport,
       integrity_report: effectiveIntegrityReport,
+      proctoringEvents,
+      captureFlags: capture.captureFlags,
+      recordingStartedAt: capture.recordingStartedAt,
       manifest: manifest.rows[0] ?? null,
       pip_media: pip ? { ...pip, playback_url: pip_playback_url } : null,
       pip_playback_url,
@@ -294,9 +261,19 @@ export class MediaService {
         start_ms: c.start_ms,
         end_ms: c.end_ms,
         text: c.sentence_text,
+        speaker: c.speaker ?? null,
       })),
       disclaimer:
         'Observable signals only — not a judgment of personality or confidence.',
     };
   }
+}
+
+/** Camera chunks in a finalized manifest; null while no manifest exists. */
+function cameraChunkCount(manifest: unknown): number | null {
+  const chunks = (manifest as { chunks?: unknown } | null | undefined)?.chunks;
+  if (!Array.isArray(chunks)) return null;
+  return chunks.filter(
+    (chunk) => (chunk as { media_type?: unknown })?.media_type === 'video',
+  ).length;
 }

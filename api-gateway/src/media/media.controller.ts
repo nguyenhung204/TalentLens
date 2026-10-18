@@ -1,4 +1,13 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { Role } from '../auth/roles/role.enum';
@@ -7,21 +16,21 @@ import { RolesGuard } from '../auth/roles/roles.guard';
 import {
   CreateSegmentDto,
   CreateSignalDto,
+  ProctorEventsBatchDto,
   RequestMediaUploadDto,
+  ReserveMediaChunkDto,
 } from './dto';
-import {
-  ReserveChunkDto,
-  VerifyChunkDto,
-  FinalizeManifestDto,
-} from '../interviews/dto';
+import { VerifyChunkDto, FinalizeManifestDto } from '../interviews/dto';
 import { MediaService } from './media.service';
 import { MediaUploadService } from './media-upload.service';
+import { ProctoringEventsService } from './proctoring-events.service';
 
 @Controller('media')
 export class MediaController {
   constructor(
     private readonly media: MediaService,
     private readonly uploads: MediaUploadService,
+    private readonly proctoring: ProctoringEventsService,
   ) {}
 
   @Post('sessions/:sessionId/upload-url')
@@ -37,7 +46,7 @@ export class MediaController {
   reserveChunk(
     @CurrentUser() user: JwtPayload,
     @Param('sessionId') sessionId: string,
-    @Body() dto: ReserveChunkDto,
+    @Body() dto: ReserveMediaChunkDto,
   ) {
     return this.uploads.reserveChunk(user.sub, sessionId, dto);
   }
@@ -76,6 +85,17 @@ export class MediaController {
     @Body() dto: CreateSignalDto,
   ) {
     return this.media.createSignal(user.sub, sessionId, dto);
+  }
+
+  /** Episodic proctoring evidence (contract P3), idempotent per clientEventId. */
+  @Post('sessions/:sessionId/proctor-events')
+  @HttpCode(HttpStatus.OK)
+  createProctorEvents(
+    @CurrentUser() user: JwtPayload,
+    @Param('sessionId') sessionId: string,
+    @Body() dto: ProctorEventsBatchDto,
+  ) {
+    return this.proctoring.ingest(user.sub, sessionId, dto);
   }
 
   @Get('sessions/:sessionId')
