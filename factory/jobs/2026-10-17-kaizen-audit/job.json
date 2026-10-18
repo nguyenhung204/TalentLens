@@ -55,7 +55,7 @@
     "status": "merged",
     "task": "I"
   },
-  "status": "round4 R4-F follow-ups in progress",
+  "status": "round4 done; awaiting user: real Safari/iPhone check, merge to main decision",
   "round2": {
     "user_requests": [
       "capacity: estimate not hard block",
@@ -127,7 +127,7 @@
       "report+transcript accuracy, quiet voice, transcript correction",
       "connected admin flow: data correction, DLQ, monitoring, logs; friendlier admin UI"
     ],
-    "status": "merged; R4-F follow-ups building",
+    "status": "merged + e2e verified (chromium, firefox); webkit-on-Windows lacks mediaDevices/MediaRecorder -> real Safari manual check pending",
     "contract": "round4-contract.md",
     "prompts": "prompts/round4-tasks.md",
     "tasks": [
@@ -153,13 +153,22 @@
       "R4-T1b",
       "R4-T4",
       "R4-T2",
-      "LEAD-mic-bridge"
+      "LEAD-mic-bridge",
+      "R4-F",
+      "LEAD-offline-model-preflight",
+      "LEAD-worker-dockerfile",
+      "LEAD-worklet-silence",
+      "R4-G",
+      "R4-H",
+      "R4-I",
+      "R4-J"
     ],
     "tests_after_merge": {
       "ai-service": "1296 pass (2 flaky in a loaded run, pass on rerun)",
       "gateway": "983 pass",
       "frontend": "608 pass"
     },
-    "incident": "lead git worktree remove --force wiped main node_modules via junctions; restored with npm ci (lockfile unchanged)"
+    "incident": "lead git worktree remove --force wiped main node_modules via junctions; restored with npm ci (lockfile unchanged)",
+    "migrations": "42-47 applied on local stack (backup scratchpad/pg-backup-before-r4ghij.sql)"
   }
 }
