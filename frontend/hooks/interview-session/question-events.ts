@@ -1,6 +1,10 @@
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
 import { emitInterviewSlo } from '@/lib/interview-slo';
 import { persistQuestion } from '@/lib/interview/session-question-storage';
+import {
+  requestExtraThinkTime,
+  voiceIntentTurnKind,
+} from '@/lib/interview/think-time';
 import type { SessionQuestionPayload } from '@/types/ws-events';
 import type { SessionQuestion } from '@/types/session';
 import type { SessionEventContext, SocketEventHandler } from './types';
@@ -81,9 +85,17 @@ export function createQuestionHandler(ctx: SessionEventContext): SocketEventHand
       return;
     }
 
+    const voiceIntent = voiceIntentTurnKind(next.questionId);
     if (!isSoftTopic(data.topic)) {
       answerRefs.mainQuestionRef.current = next;
       answerRefs.silentEncouragedMainTurnRef.current.clear();
+    } else if (voiceIntent) {
+      // The candidate just asked to hear the question again / for a moment:
+      // restart the silence count for this question (the server did too),
+      // and pause it for a spoken hold.
+      const mainId = answerRefs.mainQuestionRef.current?.questionId;
+      if (mainId) answerRefs.silentEncouragedMainTurnRef.current.delete(mainId);
+      if (voiceIntent === 'hold') requestExtraThinkTime(next.turnId);
     } else if (data.topic === 'redirect') {
       emitInterviewSlo({
         metric: 'redirect_soft_turn',

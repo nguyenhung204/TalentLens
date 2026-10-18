@@ -6,6 +6,7 @@ import {
   isSubstantiveAnswer,
   mergeAnswerSegments,
 } from '@/lib/interview/transcript';
+import { matchVoiceIntent } from '@/lib/interview/voice-intent';
 import type { StreamStatusPayload } from '@/types/ws-events';
 import type { SessionEventContext, SocketEventHandler } from './types';
 
@@ -141,6 +142,18 @@ export function createTranscriptHandlers(ctx: SessionEventContext): {
     }
 
     latestPartialRef.current = '';
+    // Spoken "nhắc lại câu hỏi" / "let me think": hand the turn to the
+    // workflow at once (it replays the question or holds), keeping any answer
+    // spoken before the request in the submitted text.
+    const merged = mergeAnswerSegments(answerBufferRef.current, text);
+    if (ctx.submitVoiceIntent && matchVoiceIntent(merged).intent) {
+      ctx.clearPendingCommit();
+      ctx.clearListenTimers();
+      answerBufferRef.current = merged;
+      lastFinalAtRef.current = Date.now();
+      ctx.submitVoiceIntent(merged);
+      return;
+    }
     if (isSubstantiveAnswer(text)) {
       ctx.clearPendingCommit();
       answerBufferRef.current = mergeAnswerSegments(answerBufferRef.current, text);

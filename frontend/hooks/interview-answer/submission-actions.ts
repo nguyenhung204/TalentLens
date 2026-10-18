@@ -113,6 +113,8 @@ interface SubmitTranscriptActionOptions {
   firstTtsLoggedForPostRef: MutableRefObject<boolean>;
   lastAnswerSubmissionRef: MutableRefObject<TrackedAnswerSubmission | null>;
   processingRetryUsedRef: MutableRefObject<string | null>;
+  /** Spoken repeat / hold request: short text is allowed. */
+  allowShort?: boolean;
 }
 
 /** Validate, persist identity, and POST a substantive candidate answer. */
@@ -138,10 +140,11 @@ export async function submitTranscriptForTurn({
   firstTtsLoggedForPostRef,
   lastAnswerSubmissionRef,
   processingRetryUsedRef,
+  allowShort = false,
 }: SubmitTranscriptActionOptions): Promise<boolean> {
   if (proctorPausedRef.current || isProcessingRef.current) return false;
   const trimmed = answerText.trim();
-  if (!isSubstantiveAnswer(trimmed)) return false;
+  if (allowShort ? !trimmed : !isSubstantiveAnswer(trimmed)) return false;
 
   const state = useInterviewSessionStore.getState();
   if (state.isTTSPlaying) return false;
