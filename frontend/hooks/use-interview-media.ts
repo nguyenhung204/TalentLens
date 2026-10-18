@@ -11,6 +11,19 @@ import {
 import type { InterviewMediaType } from '@/features/interviews/types';
 import { MediaUploadQueue } from '@/lib/interview/media-upload-queue';
 import { createIndexedDbSpillStore } from '@/lib/interview/media-spill-store';
+import type { CaptureFlag } from '@/lib/browser-capabilities';
+import {
+  resolveChunkContentType,
+  startStreamRecorder,
+} from '@/lib/proctoring/media-recorder';
+import { classifyDisplaySurface } from '@/lib/proctoring/screen-share';
+
+// Re-exported: existing callers/tests import these from the hook module.
+export {
+  pickRecorderMimeType,
+  startStreamRecorder,
+} from '@/lib/proctoring/media-recorder';
+export { testScreenShare } from '@/lib/proctoring/screen-share';
 
 const TIMESLICE_MS = 10_000;
 /**
@@ -24,83 +37,41 @@ export const CAMERA_AUDIO_BITRATE = 64_000;
 const MAX_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 400;
 
-const PLAIN_WEBM = 'video/webm';
-/** Prefer VP9 (cleaner timeslice boundaries) → VP8 → plain webm. */
-const VIDEO_ONLY_MIME_CANDIDATES = [
-  'video/webm;codecs=vp9',
-  'video/webm;codecs=vp8',
-  PLAIN_WEBM,
-];
-/**
- * A stream with an audio track needs a mime that names an audio codec too:
- * Firefox rejects `video/webm;codecs=vp8` for a stream carrying audio
- * ("An audio track cannot be recorded"). The backend accepts webm only.
- */
-const AUDIO_VIDEO_MIME_CANDIDATES = [
-  'video/webm;codecs=vp9,opus',
-  'video/webm;codecs=vp8,opus',
-  PLAIN_WEBM,
-];
+const CAMERA_CONSTRAINTS: MediaStreamConstraints = {
+  video: {
+    width: { ideal: 1280 },
+    height: { ideal: 720 },
+    frameRate: { ideal: 24 },
+  },
+  audio: INTERVIEW_AUDIO_CONSTRAINTS,
+};
+const SCREEN_VIDEO_CONSTRAINTS: MediaTrackConstraints = {
+  width: { max: 1920 },
+  height: { max: 1080 },
+  frameRate: { ideal: 24 },
+};
 
-export function pickRecorderMimeType(hasAudio: boolean): string {
-  const candidates = hasAudio
-    ? AUDIO_VIDEO_MIME_CANDIDATES
-    : VIDEO_ONLY_MIME_CANDIDATES;
-  for (const mime of candidates) {
-    if (
-      typeof MediaRecorder !== 'undefined' &&
-      MediaRecorder.isTypeSupported(mime)
-    ) {
-      return mime;
-    }
-  }
-  return PLAIN_WEBM;
-}
+/** Thrown when the campaign requires screen recording and the browser cannot share (iOS/iPadOS). */
+export const SCREEN_CAPTURE_UNSUPPORTED = 'SCREEN_CAPTURE_UNSUPPORTED';
+/** Thrown when a window/tab was shared instead of the entire screen. */
+export const ENTIRE_SCREEN_REQUIRED = 'ENTIRE_SCREEN_REQUIRED';
 
-function isNotSupportedError(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    (error as { name?: unknown }).name === 'NotSupportedError'
-  );
-}
-
-interface RecorderBitrates {
-  videoBitsPerSecond: number;
-  audioBitsPerSecond?: number;
-}
-
-/**
- * Creates and starts a recorder for `stream`. `isTypeSupported` can claim a
- * codec the encoder then refuses at construction/start time, so a
- * NotSupportedError is retried once with codec-less `video/webm`.
- */
-export function startStreamRecorder(
-  stream: MediaStream,
-  bitrates: RecorderBitrates,
-  onData: (event: BlobEvent) => void,
-  timesliceMs: number,
-): MediaRecorder {
-  const hasAudio = (stream.getAudioTracks?.() ?? []).length > 0;
-  const preferred = pickRecorderMimeType(hasAudio);
-  const create = (mimeType: string): MediaRecorder => {
-    const recorder = new MediaRecorder(stream, { mimeType, ...bitrates });
-    recorder.ondataavailable = onData;
-    recorder.start(timesliceMs);
-    return recorder;
-  };
-  try {
-    return create(preferred);
-  } catch (error) {
-    if (preferred === PLAIN_WEBM || !isNotSupportedError(error)) throw error;
-    return create(PLAIN_WEBM);
-  }
+/** Camera + (optional) screen streams acquired but not recording yet. */
+export interface AcquiredMedia {
+  camera: MediaStream;
+  screen: MediaStream | null;
+  /** Reduced-proctoring flags to record once recording starts. */
+  flags: CaptureFlag[];
 }
 
 interface UseInterviewMediaOptions {
   sessionId: string;
   questionIndex: number;
   onError?: (message: string) => void;
+  /** Campaign requires screen recording (default true, the safe side). */
+  screenRequired?: boolean;
+  /** Session capture flags for HR (screen_capture_unavailable, screen_surface_unverified). */
+  onCaptureFlag?: (flag: CaptureFlag) => void;
 }
 
 interface MediaChunkMeta {
@@ -108,6 +79,8 @@ interface MediaChunkMeta {
   questionIndex: number;
   mediaType: InterviewMediaType;
   chunkIndex: number;
+  /** Container the recorder really produced (webm or mp4 + codecs). */
+  contentType: string;
 }
 
 function stopStreamTracks(stream: MediaStream | null): void {
@@ -132,10 +105,70 @@ function waitForRecorderStop(rec: MediaRecorder | null): Promise<void> {
   });
 }
 
+export function releaseAcquiredMedia(media: AcquiredMedia | null | undefined): void {
+  if (!media) return;
+  stopStreamTracks(media.camera);
+  stopStreamTracks(media.screen);
+}
+
+/**
+ * Opens screen share and camera. `getDisplayMedia` is invoked synchronously,
+ * before anything is awaited, so it runs inside the click's user activation
+ * (Safari rejects it otherwise); the camera prompt runs in parallel.
+ */
+export function acquireInterviewStreams(screenRequired = true): Promise<AcquiredMedia> {
+  const devices = navigator.mediaDevices;
+  const canShare = !!devices && typeof devices.getDisplayMedia === 'function';
+  if (!canShare && screenRequired) {
+    return Promise.reject(new Error(SCREEN_CAPTURE_UNSUPPORTED));
+  }
+  let screenPromise: Promise<MediaStream | null>;
+  try {
+    screenPromise = canShare
+      ? devices.getDisplayMedia({ video: SCREEN_VIDEO_CONSTRAINTS, audio: false })
+      : Promise.resolve(null);
+  } catch (error) {
+    screenPromise = Promise.reject(error);
+  }
+  let cameraPromise: Promise<MediaStream>;
+  try {
+    cameraPromise = devices.getUserMedia(CAMERA_CONSTRAINTS);
+  } catch (error) {
+    cameraPromise = Promise.reject(error);
+  }
+  return Promise.allSettled([screenPromise, cameraPromise]).then(([screenRes, cameraRes]) => {
+    if (screenRes.status === 'rejected' || cameraRes.status === 'rejected') {
+      // Release whichever side was granted, or its light stays on.
+      if (screenRes.status === 'fulfilled') stopStreamTracks(screenRes.value);
+      if (cameraRes.status === 'fulfilled') stopStreamTracks(cameraRes.value);
+      throw screenRes.status === 'rejected'
+        ? screenRes.reason
+        : (cameraRes as PromiseRejectedResult).reason;
+    }
+    const camera = cameraRes.value;
+    const screen = screenRes.value;
+    const flags: CaptureFlag[] = [];
+    if (!screen) {
+      flags.push('screen_capture_unavailable');
+      return { camera, screen, flags };
+    }
+    const surface = classifyDisplaySurface(screen.getVideoTracks()[0]);
+    if (surface === 'wrong_surface') {
+      stopStreamTracks(camera);
+      stopStreamTracks(screen);
+      throw new Error(ENTIRE_SCREEN_REQUIRED);
+    }
+    if (surface === 'unverified') flags.push('screen_surface_unverified');
+    return { camera, screen, flags };
+  });
+}
+
 export function useInterviewMedia({
   sessionId,
   questionIndex,
   onError,
+  screenRequired = true,
+  onCaptureFlag,
 }: UseInterviewMediaOptions) {
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
@@ -149,13 +182,17 @@ export function useInterviewMedia({
   const uploadQueueRef = useRef<MediaUploadQueue<MediaChunkMeta> | null>(null);
   const questionIndexRef = useRef(questionIndex);
   const onErrorRef = useRef(onError);
+  const onCaptureFlagRef = useRef(onCaptureFlag);
   const sessionIdRef = useRef(sessionId);
+  const screenRequiredRef = useRef(screenRequired);
 
   useEffect(() => {
     questionIndexRef.current = questionIndex;
     onErrorRef.current = onError;
+    onCaptureFlagRef.current = onCaptureFlag;
     sessionIdRef.current = sessionId;
-  }, [onError, questionIndex, sessionId]);
+    screenRequiredRef.current = screenRequired;
+  }, [onError, onCaptureFlag, questionIndex, sessionId, screenRequired]);
 
   // Chunk indexes must be monotonic for the whole session. A pause creates a
   // new MediaRecorder, but resetting to zero makes the offline renderer weave
@@ -167,7 +204,7 @@ export function useInterviewMedia({
   /** Returns true once reserve -> PUT -> verify all succeeded. */
   const uploadChunk = useCallback(
     async (blob: Blob, meta: MediaChunkMeta): Promise<boolean> => {
-      const { sessionId: sid, questionIndex: qIdx, mediaType, chunkIndex } = meta;
+      const { sessionId: sid, questionIndex: qIdx, mediaType, chunkIndex, contentType } = meta;
       let attempt = 0;
       while (attempt <= MAX_RETRIES) {
         try {
@@ -176,13 +213,9 @@ export function useInterviewMedia({
             mediaType,
             questionIndex: qIdx,
             chunkIndex,
-            contentType: 'video/webm',
+            contentType,
           });
-          await uploadInterviewMediaChunk(
-            reservation.upload_url,
-            blob,
-            'video/webm',
-          );
+          await uploadInterviewMediaChunk(reservation.upload_url, blob, contentType);
           await verifyInterviewMediaChunk({
             sessionId: sid,
             reservationId: reservation.reservation_id,
@@ -230,6 +263,8 @@ export function useInterviewMedia({
       const idx = chunkCounters.current[key];
       chunkCounters.current[key] = idx + 1;
       const sid = sessionIdRef.current;
+      const recorder = event.target as MediaRecorder | null;
+      const contentType = resolveChunkContentType(recorder?.mimeType, event.data.type);
       // Stamp session/question at capture time: with a backlog, upload time
       // can lag the question the chunk was actually recorded during.
       getUploadQueue().enqueue(
@@ -239,6 +274,7 @@ export function useInterviewMedia({
           questionIndex: questionIndexRef.current,
           mediaType,
           chunkIndex: idx,
+          contentType,
         },
         event.data,
       );
@@ -246,52 +282,27 @@ export function useInterviewMedia({
     [getUploadQueue],
   );
 
-  const startRecording = useCallback(async (): Promise<{
+  /** Start the share/camera prompts now (call from the click handler, before any await). */
+  const acquireStreams = useCallback(
+    (): Promise<AcquiredMedia> => acquireInterviewStreams(screenRequiredRef.current),
+    [],
+  );
+
+  const startRecording = useCallback(async (
+    acquired?: Promise<AcquiredMedia> | AcquiredMedia,
+  ): Promise<{
     camera: MediaStream;
-    screen: MediaStream;
+    screen: MediaStream | null;
   }> => {
-    const camera = await navigator.mediaDevices.getUserMedia({
-      video: {
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-        frameRate: { ideal: 24 },
-      },
-      audio: INTERVIEW_AUDIO_CONSTRAINTS,
-    });
-
-    let screen: MediaStream;
-    try {
-      screen = await navigator.mediaDevices.getDisplayMedia({
-        video: {
-          width: { max: 1920 },
-          height: { max: 1080 },
-          frameRate: { ideal: 24 },
-        },
-        audio: false,
-      });
-    } catch (error) {
-      // Share cancelled/denied: the camera is not owned by any ref yet, so
-      // release it here or its light stays on until the tab closes.
-      stopStreamTracks(camera);
-      throw error;
-    }
-
-    const screenTrack = screen.getVideoTracks()[0];
-    const settings = screenTrack?.getSettings?.() ?? {};
-    if (settings.displaySurface && settings.displaySurface !== 'monitor') {
-      camera.getTracks().forEach((t) => t.stop());
-      screen.getTracks().forEach((t) => t.stop());
-      throw new Error('ENTIRE_SCREEN_REQUIRED');
-    }
-
-    try {
-      await screenTrack.applyConstraints({
-        width: { max: 1920 },
-        height: { max: 1080 },
-        frameRate: { ideal: 24 },
-      });
-    } catch {
-      // best-effort
+    const { camera, screen, flags } = await (acquired ??
+      acquireInterviewStreams(screenRequiredRef.current));
+    const screenTrack = screen?.getVideoTracks()[0];
+    if (screenTrack) {
+      try {
+        await screenTrack.applyConstraints(SCREEN_VIDEO_CONSTRAINTS);
+      } catch {
+        // best-effort
+      }
     }
 
     cameraStreamRef.current = camera;
@@ -300,7 +311,7 @@ export function useInterviewMedia({
     setScreenStream(screen);
 
     let camRec: MediaRecorder | null = null;
-    let scrRec: MediaRecorder;
+    let scrRec: MediaRecorder | null = null;
     try {
       camRec = startStreamRecorder(
         camera,
@@ -311,12 +322,14 @@ export function useInterviewMedia({
         handleChunk('video'),
         TIMESLICE_MS,
       );
-      scrRec = startStreamRecorder(
-        screen,
-        { videoBitsPerSecond: SCREEN_BITRATE },
-        handleChunk('screen'),
-        TIMESLICE_MS,
-      );
+      scrRec = screen
+        ? startStreamRecorder(
+            screen,
+            { videoBitsPerSecond: SCREEN_BITRATE },
+            handleChunk('screen'),
+            TIMESLICE_MS,
+          )
+        : null;
     } catch (error) {
       // Recording could not start: release devices instead of leaving the
       // camera light on behind an error screen.
@@ -339,6 +352,7 @@ export function useInterviewMedia({
     cameraRecorderRef.current = camRec;
     screenRecorderRef.current = scrRec;
     setIsRecording(true);
+    for (const flag of flags) onCaptureFlagRef.current?.(flag);
 
     return { camera, screen };
   }, [handleChunk]);
@@ -417,43 +431,10 @@ export function useInterviewMedia({
     cameraStream,
     screenStream,
     isRecording,
+    acquireStreams,
+    releaseStreams: releaseAcquiredMedia,
     startRecording,
     stopRecording,
     finalizeManifest,
   };
-}
-
-export function isMacOS(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  return /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
-}
-
-export async function testScreenShare(): Promise<string | null> {
-  try {
-    const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: true,
-      audio: false,
-    });
-    const track = stream.getVideoTracks()[0];
-    const settings = track?.getSettings?.() ?? {};
-
-    if (!track || track.readyState !== 'live') {
-      stream.getTracks().forEach((t) => t.stop());
-      return isMacOS() ? 'MAC_SCREEN_PERMISSION' : 'SCREEN_EMPTY';
-    }
-
-    if (settings.displaySurface && settings.displaySurface !== 'monitor') {
-      stream.getTracks().forEach((t) => t.stop());
-      return 'WRONG_SURFACE';
-    }
-
-    stream.getTracks().forEach((t) => t.stop());
-    return null;
-  } catch (e) {
-    const err = e as DOMException;
-    if (err.name === 'NotAllowedError') {
-      return isMacOS() ? 'MAC_SCREEN_PERMISSION' : 'NOT_ALLOWED';
-    }
-    return 'UNKNOWN';
-  }
 }

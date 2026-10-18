@@ -66,6 +66,11 @@ const h = vi.hoisted(() => {
     },
     showToast: vi.fn(),
     confirmModal: vi.fn(async () => true),
+    reporter: {
+      reporter: null,
+      reportCaptureFlag: vi.fn(),
+      reportMicSignal: vi.fn(),
+    },
   };
 });
 
@@ -85,6 +90,9 @@ vi.mock('@/hooks/use-proctor-guard', () => ({
   enterFullscreen: h.enterFullscreen,
 }));
 vi.mock('@/hooks/use-face-presence', () => ({ useFacePresence: () => undefined }));
+vi.mock('@/lib/proctoring/use-proctor-reporter', () => ({
+  useProctorReporter: () => h.reporter,
+}));
 vi.mock('@/features/interviews/api', () => h.api);
 vi.mock('@/lib/i18n', () => ({
   useI18n: () => h.i18n,
@@ -126,6 +134,11 @@ describe('InterviewRoomShell gates', () => {
     h.sessionOptions.length = 0;
     h.proctor.options = null;
     h.state.fullscreen = false;
+    // jsdom has no Fullscreen API; desktop browsers report it as enabled.
+    Object.defineProperty(document, 'fullscreenEnabled', {
+      configurable: true,
+      get: () => true,
+    });
     Object.defineProperty(document, 'fullscreenElement', {
       configurable: true,
       get: () => (h.state.fullscreen ? document.body : null),
@@ -171,6 +184,41 @@ describe('InterviewRoomShell gates', () => {
     });
     expect(h.session.sendJoined).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(lastAutoStartMic()).toBe(true));
+  });
+
+  it('no element fullscreen (iPhone): skips the fullscreen gate and flags the session', async () => {
+    Object.defineProperty(document, 'fullscreenEnabled', {
+      configurable: true,
+      get: () => false,
+    });
+    await startFromIdleGate();
+    expect(h.enterFullscreen).not.toHaveBeenCalled();
+    expect(h.reporter.reportCaptureFlag).toHaveBeenCalledWith('fullscreen_unavailable');
+    expect(h.session.sendJoined).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(lastAutoStartMic()).toBe(true));
+  });
+
+  it('acquires media before POST /start and releases it when start is refused', async () => {
+    const acquired = { camera: {}, screen: null, flags: [] };
+    const order: string[] = [];
+    const acquireStreams = vi.fn(() => {
+      order.push('acquire');
+      return Promise.resolve(acquired);
+    });
+    const releaseStreams = vi.fn();
+    Object.assign(h.media, { acquireStreams, releaseStreams });
+    h.api.startInterviewSession.mockImplementation(async () => {
+      order.push('start');
+      return { ok: false, status: 409, message: 'Session paused', code: 'SESSION_PAUSED' };
+    });
+    try {
+      await startFromIdleGate();
+      expect(order[0]).toBe('acquire');
+      await waitFor(() => expect(releaseStreams).toHaveBeenCalledWith(acquired));
+      expect(h.media.startRecording).not.toHaveBeenCalled();
+    } finally {
+      Object.assign(h.media, { acquireStreams: undefined, releaseStreams: undefined });
+    }
   });
 
   it('a rejected joined signal shows the system-failed overlay', async () => {

@@ -5,13 +5,18 @@
  */
 
 import { FilesetResolver, FaceLandmarker } from '@mediapipe/tasks-vision';
+import {
+  LOOKING_AWAY_MAX_PITCH_DEG,
+  LOOKING_AWAY_MAX_YAW_DEG,
+} from '../lib/proctoring/types';
 
 type WorkerInMessage =
   | { type: 'INIT'; wasmBase?: string; modelPath?: string }
   | {
       type: 'DETECT';
       requestId: number;
-      frame: ImageBitmap;
+      /** ImageData when the browser has no createImageBitmap. */
+      frame: ImageBitmap | ImageData;
       timestamp?: number;
     };
 
@@ -25,6 +30,8 @@ type WorkerOutMessage =
         requestId: number;
         numFaces: number;
         isGazeDeviated: boolean;
+        yaw?: number;
+        pitch?: number;
         timestamp: number;
       };
     };
@@ -36,6 +43,8 @@ const DEFAULT_WASM = '/models/wasm';
 const CDN_WASM =
   'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm';
 const DEFAULT_MODEL = '/models/face_landmarker.task';
+/** GPU first; WebGL can be missing or blocked (Safari workers, old GPUs), so retry on CPU. */
+const DELEGATES = ['GPU', 'CPU'] as const;
 
 function yawPitchFromMatrix(
   data: Float32Array | number[],
@@ -58,23 +67,31 @@ async function initLandmarker(wasmBase?: string, modelPath?: string) {
   let lastError: unknown = null;
   try {
     for (const base of bases) {
+      let filesetResolver: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>;
       try {
-        const filesetResolver = await FilesetResolver.forVisionTasks(base);
-        faceLandmarker = await FaceLandmarker.createFromOptions(filesetResolver, {
-          baseOptions: {
-            modelAssetPath: modelPath || DEFAULT_MODEL,
-            delegate: 'GPU',
-          },
-          outputFaceBlendshapes: false,
-          outputFacialTransformationMatrixes: true,
-          runningMode: 'IMAGE',
-          numFaces: 2,
-        });
-        const ready: WorkerOutMessage = { type: 'READY' };
-        self.postMessage(ready);
-        return;
+        filesetResolver = await FilesetResolver.forVisionTasks(base);
       } catch (error) {
         lastError = error;
+        continue;
+      }
+      for (const delegate of DELEGATES) {
+        try {
+          faceLandmarker = await FaceLandmarker.createFromOptions(filesetResolver, {
+            baseOptions: {
+              modelAssetPath: modelPath || DEFAULT_MODEL,
+              delegate,
+            },
+            outputFaceBlendshapes: false,
+            outputFacialTransformationMatrixes: true,
+            runningMode: 'IMAGE',
+            numFaces: 2,
+          });
+          const ready: WorkerOutMessage = { type: 'READY' };
+          self.postMessage(ready);
+          return;
+        } catch (error) {
+          lastError = error;
+        }
       }
     }
     const errMsg =
@@ -104,22 +121,21 @@ self.onmessage = async (event: MessageEvent<WorkerInMessage>) => {
   }
 
   if (data.type === 'DETECT' && faceLandmarker) {
-    const bitmap = data.frame;
+    const frame = data.frame;
     try {
-      const result = faceLandmarker.detect(bitmap);
+      const result = faceLandmarker.detect(frame);
       const numFaces = result.faceLandmarks?.length ?? 0;
       let isGazeDeviated = false;
+      let pose: { yaw: number; pitch: number } | null = null;
 
       if (numFaces === 1 && result.facialTransformationMatrixes?.length) {
         const matrix = result.facialTransformationMatrixes[0];
         const raw = (matrix as { data?: Float32Array | number[] }).data ?? matrix;
         if (raw && (raw as ArrayLike<number>).length >= 11) {
-          const { yaw, pitch } = yawPitchFromMatrix(
-            raw as Float32Array | number[],
-          );
-          if (Math.abs(yaw) > 45 || Math.abs(pitch) > 45) {
-            isGazeDeviated = true;
-          }
+          pose = yawPitchFromMatrix(raw as Float32Array | number[]);
+          isGazeDeviated =
+            Math.abs(pose.yaw) > LOOKING_AWAY_MAX_YAW_DEG ||
+            Math.abs(pose.pitch) > LOOKING_AWAY_MAX_PITCH_DEG;
         }
       }
 
@@ -129,6 +145,7 @@ self.onmessage = async (event: MessageEvent<WorkerInMessage>) => {
           requestId: data.requestId,
           numFaces,
           isGazeDeviated,
+          ...(pose ? { yaw: Math.round(pose.yaw), pitch: Math.round(pose.pitch) } : {}),
           timestamp: data.timestamp ?? Date.now(),
         },
       };
@@ -141,7 +158,7 @@ self.onmessage = async (event: MessageEvent<WorkerInMessage>) => {
       };
       self.postMessage(err);
     } finally {
-      bitmap.close();
+      if ('close' in frame && typeof frame.close === 'function') frame.close();
     }
   }
 };

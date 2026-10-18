@@ -8,6 +8,18 @@
 import { useEffect, useRef } from 'react';
 import { showToast } from '@/components/toast-stack';
 import { recordInterviewSignal } from '@/features/interviews/api';
+import type { CaptureFlag } from '@/lib/browser-capabilities';
+import { uploadProctorSnapshot } from '@/lib/proctoring/api';
+import { FaceEpisodeTracker } from '@/lib/proctoring/face-episodes';
+import {
+  captureSnapshotJpeg,
+  grabDetectionFrame,
+  isTooDark,
+  MAX_SNAPSHOTS_PER_SESSION,
+  measureBrightness,
+  type FrameGrabState,
+} from '@/lib/proctoring/frame-tools';
+import type { ProctorEventSink } from '@/lib/proctoring/types';
 
 const SAMPLE_INTERVAL_MS = 250; // ~4 FPS
 const DETECTION_MAX_WIDTH = 320;
@@ -48,6 +60,10 @@ interface UseFacePresenceOptions {
   enabled: boolean;
   questionIndex?: number;
   locale?: FacePresenceLocale;
+  /** Episode sink (P3). The cumulative `/signals` telemetry is kept as before. */
+  reporter?: ProctorEventSink | null;
+  /** `vision_unavailable` when MediaPipe cannot load, so the server never reads a null ratio as 1.0. */
+  onCaptureFlag?: (flag: CaptureFlag) => void;
 }
 
 export function useFacePresence({
@@ -56,6 +72,8 @@ export function useFacePresence({
   enabled,
   questionIndex = 0,
   locale = 'en',
+  reporter = null,
+  onCaptureFlag,
 }: UseFacePresenceOptions): void {
   const telemetryRef = useRef<FacePresenceTelemetry>({
     totalSamples: 0,
@@ -69,10 +87,15 @@ export function useFacePresence({
   const gazeSinceRef = useRef<number | null>(null);
   const lastToastAtRef = useRef<Record<string, number>>({});
   const questionIndexRef = useRef(questionIndex);
+  const reporterRef = useRef(reporter);
+  const onCaptureFlagRef = useRef(onCaptureFlag);
+  const snapshotsRef = useRef({ sessionId, count: 0 });
 
   useEffect(() => {
     questionIndexRef.current = questionIndex;
-  }, [questionIndex]);
+    reporterRef.current = reporter;
+    onCaptureFlagRef.current = onCaptureFlag;
+  }, [questionIndex, reporter, onCaptureFlag]);
 
   useEffect(() => {
     if (!enabled || !cameraStream || !sessionId) return;
@@ -87,6 +110,46 @@ export function useFacePresence({
     let nextRequestId = 0;
 
     const copy = TOAST_COPY[locale] ?? TOAST_COPY.en;
+    const brightnessCache: { canvas?: HTMLCanvasElement } = {};
+    const grabState: FrameGrabState = {};
+    let lastLuma: number | null = null;
+
+    if (snapshotsRef.current.sessionId !== sessionId) {
+      snapshotsRef.current = { sessionId, count: 0 };
+    }
+    const takeEvidence = (clientEventId: string) => {
+      const budget = snapshotsRef.current;
+      if (!video || budget.count >= MAX_SNAPSHOTS_PER_SESSION) return;
+      budget.count += 1;
+      const sequence = budget.count;
+      const qIdx = questionIndexRef.current;
+      void captureSnapshotJpeg(video)
+        .then(async (blob) => {
+          if (!blob) return;
+          const key = await uploadProctorSnapshot({
+            sessionId,
+            questionIndex: qIdx,
+            sequence,
+            blob,
+          });
+          reporterRef.current?.attachEvidence(clientEventId, key);
+        })
+        .catch(() => {
+          // Evidence is best-effort; the episode itself is still reported.
+        });
+    };
+    const episodes = new FaceEpisodeTracker({
+      getSink: () => reporterRef.current,
+      getQuestionIndex: () => questionIndexRef.current,
+      onEvidenceNeeded: (_type, clientEventId) => takeEvidence(clientEventId),
+    });
+    let visionFlagged = false;
+    const flagVisionUnavailable = (reason: string) => {
+      if (visionFlagged) return;
+      visionFlagged = true;
+      onCaptureFlagRef.current?.('vision_unavailable');
+      console.warn('[FacePresence] vision unavailable:', reason);
+    };
 
     const softToast = (key: string, message: string) => {
       const now = Date.now();
@@ -134,6 +197,7 @@ export function useFacePresence({
 
     const onResult = (numFaces: number, isGazeDeviated: boolean) => {
       const now = Date.now();
+      episodes.sample({ numFaces, gazeDeviated: isGazeDeviated, dark: isTooDark(lastLuma) }, now);
       const t = telemetryRef.current;
       t.totalSamples += 1;
       if (numFaces >= 1) t.facePresentSamples += 1;
@@ -179,7 +243,8 @@ export function useFacePresence({
         new URL('../workers/face-presence.worker.ts', import.meta.url),
         { type: 'module' },
       );
-    } catch {
+    } catch (error) {
+      flagVisionUnavailable(error instanceof Error ? error.message : 'worker');
       return;
     }
 
@@ -198,10 +263,7 @@ export function useFacePresence({
       }
       if (msg.type === 'DISABLED_AIR_GAPPED') {
         ready = false;
-        console.warn(
-          '[FacePresence] Vision disabled (air-gapped): local /models/wasm and CDN both failed.',
-          msg.error,
-        );
+        flagVisionUnavailable(String(msg.error ?? 'wasm'));
         return;
       }
       if (msg.type === 'ERROR') {
@@ -222,6 +284,7 @@ export function useFacePresence({
     };
 
     worker.onerror = () => {
+      if (!ready) flagVisionUnavailable('worker error');
       ready = false;
       inFlightRequestId = null;
     };
@@ -247,28 +310,23 @@ export function useFacePresence({
         const scale = Math.min(1, DETECTION_MAX_WIDTH / sourceWidth);
         const resizeWidth = Math.max(1, Math.round(sourceWidth * scale));
         const resizeHeight = Math.max(1, Math.round(sourceHeight * scale));
+        lastLuma = measureBrightness(video, brightnessCache);
         const requestId = ++nextRequestId;
         inFlightRequestId = requestId;
-        const bitmapPromise = createImageBitmap(video, {
-          resizeWidth,
-          resizeHeight,
-          resizeQuality: 'low',
-        });
-        void bitmapPromise
-          .then((bitmap) => {
+        void grabDetectionFrame(video, resizeWidth, resizeHeight, grabState)
+          .then((frame) => {
+            const isBitmap = typeof ImageBitmap !== 'undefined' && frame instanceof ImageBitmap;
             if (cancelled || !worker) {
-              bitmap.close();
+              if (isBitmap) (frame as ImageBitmap).close();
               releaseDetectionSlot(requestId);
               return;
             }
+            const transfer: Transferable[] = isBitmap
+              ? [frame as ImageBitmap]
+              : [(frame as ImageData).data.buffer];
             worker.postMessage(
-              {
-                type: 'DETECT',
-                requestId,
-                frame: bitmap,
-                timestamp: Date.now(),
-              },
-              [bitmap],
+              { type: 'DETECT', requestId, frame, timestamp: Date.now() },
+              transfer,
             );
           })
           .catch(() => {
@@ -288,6 +346,7 @@ export function useFacePresence({
       inFlightRequestId = null;
       if (intervalId) clearInterval(intervalId);
       if (flushId) clearInterval(flushId);
+      episodes.close(Date.now());
       void flushSignals();
       worker?.terminate();
       if (video) {

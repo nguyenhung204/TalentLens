@@ -11,6 +11,8 @@ import { useGreetingReady } from '@/hooks/interview-room/use-greeting-ready';
 import { useRoomGateActions } from '@/hooks/interview-room/use-room-gate-actions';
 import { useRoomMediaFinalize } from '@/hooks/interview-room/use-room-media-finalize';
 import type { RoomGate } from '@/hooks/interview-room/types';
+import { useProctorReporter } from '@/lib/proctoring/use-proctor-reporter';
+import { isScreenRequiredFor } from '@/lib/browser-capabilities';
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
 import {
   endInterviewSession,
@@ -72,6 +74,10 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
 
   const { getRecordingElapsedMs, markRecordingStarted, markRecordingPaused } =
     useRecordingTimeline();
+  // Proctoring evidence (P3), on the same recording clock as the PiP timeline.
+  const { reporter: proctorReporter, reportCaptureFlag, reportMicSignal } =
+    useProctorReporter({ sessionId, getRecordingElapsedMs });
+  const [screenRequired] = useState(() => isScreenRequiredFor(sessionId));
 
   const {
     isPlaying,
@@ -212,6 +218,8 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const {
     cameraStream,
     screenStream,
+    acquireStreams: acquireMedia,
+    releaseStreams: releaseMedia,
     startRecording: startMedia,
     stopRecording: stopMedia,
     finalizeManifest,
@@ -219,6 +227,8 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     sessionId,
     questionIndex: currentQuestionIndex,
     onError: (msg) => showToast(msg, 'error'),
+    screenRequired,
+    onCaptureFlag: reportCaptureFlag,
   });
 
   const stopAllAudio = useCallback(() => {
@@ -247,6 +257,8 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     screenStream,
     cameraStream,
     onInterrupt: handleInterrupt,
+    reporter: proctorReporter,
+    onMicSignal: reportMicSignal,
     onStopMedia: () => {
       markRecordingPaused();
       void stopMedia();
@@ -263,6 +275,8 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     enabled: roomGate === 'active',
     questionIndex: currentQuestionIndex,
     locale: locale === 'vi' ? 'vi' : 'en',
+    reporter: proctorReporter,
+    onCaptureFlag: reportCaptureFlag,
   });
 
   const awaitingGreeting =
@@ -301,6 +315,9 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     unlockAudio,
     resumeIncomingAudio,
     startMedia,
+    acquireMedia,
+    releaseMedia,
+    onCaptureFlag: reportCaptureFlag,
     markRecordingStarted,
     pushRecordingClock,
     resetGuard,
