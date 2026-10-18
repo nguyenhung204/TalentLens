@@ -1090,5 +1090,21 @@
   "common.deletePrompt": "Are you sure you want to delete this? This action cannot be undone.",
   "common.leaveRoomPrompt": "Are you sure you want to leave the interview early? Incomplete progress may not be fully evaluated.",
   "campaigns.removeCandidateHint": "This candidate will be removed from the interview campaign.",
-  "mail.invitation.revokeHint": "The invitation link will be revoked immediately."
+  "mail.invitation.revokeHint": "The invitation link will be revoked immediately.",
+  "room.compat.title": "This browser can't run the interview",
+  "room.compat.detail": "This browser is missing a few features the interview needs. Check the tips below, then open the interview link again.",
+  "room.compat.iosDetail": "iPhone and iPad can't share the screen, and this interview records the screen. Please use a computer (Chrome/Edge/Firefox/Safari on macOS).",
+  "room.compat.recommended": "Recommended: a recent Chrome, Edge or Firefox, or Safari 17+ on macOS.",
+  "room.compat.gapRecorder": "Recording is not available",
+  "room.compat.gapRecorderHint": "Update your browser to the latest version (Safari 14.1 or newer).",
+  "room.compat.gapCamera": "Camera and microphone are not available",
+  "room.compat.gapCameraHint": "Open the page in your main browser (not inside another app), over https, and allow camera/microphone.",
+  "room.compat.gapAudio": "Audio playback is not available",
+  "room.compat.gapAudioHint": "Update your browser or try another one.",
+  "room.compat.gapNetwork": "Live connection is not available",
+  "room.compat.gapNetworkHint": "Turn off blocking extensions or try another browser.",
+  "room.compat.gapScreen": "Screen sharing is not available",
+  "room.compat.gapScreenHint": "This interview records your screen. Please use a computer (Chrome/Edge/Firefox/Safari on macOS).",
+  "room.compat.screenRequiredDesktop": "This device can't share its screen. Please use a computer (Chrome/Edge/Firefox/Safari on macOS).",
+  "room.compat.screenOptionalUnavailable": "This device can't share its screen. You can still take the interview; the recruiter will see a note that the screen wasn't recorded."
 }

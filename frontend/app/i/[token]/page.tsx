@@ -12,6 +12,11 @@ import {
   type DeviceStatus,
 } from '@/components/device-check';
 import { testScreenShare } from '@/hooks/use-interview-media';
+import {
+  isElementFullscreenSupported,
+  rememberScreenRequirement,
+  requestElementFullscreen,
+} from '@/lib/browser-capabilities';
 import { MacScreenPermissionModal } from '@/components/mac-screen-permission-modal';
 import {
   cacheSessionLocale,
@@ -162,6 +167,11 @@ function InvitePrepFlow({
   const [screenModalVariant, setScreenModalVariant] = useState<
     'MAC_SCREEN_PERMISSION' | 'WRONG_SURFACE' | 'NOT_ALLOWED'
   >('NOT_ALLOWED');
+  // Verify response `screen_recording` mirrors the campaign's
+  // `screen_record_optional` (invites.service.ts): true = screen optional.
+  const screenRequired = invite.screen_recording !== true;
+  /** This browser cannot share the screen at all (iPhone/iPad). */
+  const [screenUnsupported, setScreenUnsupported] = useState(false);
 
   function goToLogin() {
     sessionStorage.setItem('redirect_after_login', `/i/${token}`);
@@ -187,6 +197,7 @@ function InvitePrepFlow({
       // The scoped session JWT (2h) arrived as an httpOnly cookie set by the
       // claim response, replacing the general access token for the interview.
       cacheSessionLocale(result.session_id, interviewLocale);
+      rememberScreenRequirement(result.session_id, screenRequired);
       setClaim(result);
       if (result.has_consent) {
         setConsentMic(true);
@@ -244,6 +255,13 @@ function InvitePrepFlow({
       setScreenStatus('ok');
       return;
     }
+    if (err === 'UNSUPPORTED') {
+      // Decision #2: required → must switch to a desktop browser; optional →
+      // continue, the session is flagged screen_capture_unavailable for HR.
+      setScreenUnsupported(true);
+      setScreenStatus(screenRequired ? 'denied' : 'ok');
+      return;
+    }
     setScreenStatus('denied');
     if (err === 'WRONG_SURFACE') {
       setScreenModalVariant('WRONG_SURFACE');
@@ -259,13 +277,10 @@ function InvitePrepFlow({
     // Anti-cheat: when the campaign records the screen, the interview
     // takes over the whole display so the candidate cannot use other
     // windows unnoticed.
-    if (consentScreen) {
-      try {
-        await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
-      } catch {
-        // Fullscreen may be blocked; interview still proceeds and the
-        // screen recording captures whatever the candidate shares.
-      }
+    // Fullscreen may be blocked or unsupported (iPhone); the interview still
+    // proceeds and the room records `fullscreen_unavailable` for HR.
+    if (consentScreen && isElementFullscreenSupported()) {
+      await requestElementFullscreen();
     }
     if (claim?.session_id) {
       cacheSessionLocale(claim.session_id, interviewLocale);
@@ -632,6 +647,20 @@ function InvitePrepFlow({
                     <p className="mt-2 text-xs text-muted">
                       {t('invite.deviceScreenHint')}
                     </p>
+                    {screenUnsupported && (
+                      <p
+                        role={screenRequired ? 'alert' : 'status'}
+                        className={`mt-2 rounded-md border px-3 py-2 text-xs ${
+                          screenRequired
+                            ? 'border-destructive/30 bg-destructive/10 text-destructive'
+                            : 'border-warning/30 bg-warning/10 text-foreground'
+                        }`}
+                      >
+                        {screenRequired
+                          ? t('room.compat.screenRequiredDesktop')
+                          : t('room.compat.screenOptionalUnavailable')}
+                      </p>
+                    )}
                   </div>
                 </div>
 

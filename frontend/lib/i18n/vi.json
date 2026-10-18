@@ -1090,5 +1090,21 @@
   "common.deletePrompt": "Bạn có chắc chắn muốn xóa không? Thao tác này không thể hoàn tác.",
   "common.leaveRoomPrompt": "Bạn có chắc chắn muốn rời buổi phỏng vấn sớm? Tiến trình chưa hoàn tất có thể không được tính điểm đầy đủ.",
   "campaigns.removeCandidateHint": "Ứng viên này sẽ bị xóa khỏi chiến dịch phỏng vấn.",
-  "mail.invitation.revokeHint": "Link mời đã gửi sẽ bị hủy hiệu lực ngay lập tức."
+  "mail.invitation.revokeHint": "Link mời đã gửi sẽ bị hủy hiệu lực ngay lập tức.",
+  "room.compat.title": "Trình duyệt chưa đáp ứng buổi phỏng vấn",
+  "room.compat.detail": "Trình duyệt này thiếu một vài tính năng cần thiết. Bạn hãy xem hướng dẫn bên dưới rồi mở lại đường dẫn phỏng vấn nhé.",
+  "room.compat.iosDetail": "iPhone và iPad không hỗ trợ chia sẻ màn hình, mà buổi phỏng vấn này yêu cầu ghi màn hình. Vui lòng dùng máy tính (Chrome/Edge/Firefox/Safari trên macOS).",
+  "room.compat.recommended": "Gợi ý: Chrome, Edge, Firefox bản mới, hoặc Safari 17 trở lên trên macOS.",
+  "room.compat.gapRecorder": "Không ghi hình được",
+  "room.compat.gapRecorderHint": "Hãy cập nhật trình duyệt lên bản mới nhất (Safari cần từ bản 14.1).",
+  "room.compat.gapCamera": "Không truy cập được camera và micro",
+  "room.compat.gapCameraHint": "Mở trang bằng trình duyệt chính (không mở trong ứng dụng khác), qua địa chỉ https, và cho phép camera/micro.",
+  "room.compat.gapAudio": "Không phát được âm thanh",
+  "room.compat.gapAudioHint": "Hãy cập nhật trình duyệt hoặc thử một trình duyệt khác.",
+  "room.compat.gapNetwork": "Không kết nối trực tiếp được",
+  "room.compat.gapNetworkHint": "Tắt tiện ích chặn kết nối hoặc thử một trình duyệt khác.",
+  "room.compat.gapScreen": "Không chia sẻ được màn hình",
+  "room.compat.gapScreenHint": "Buổi phỏng vấn này yêu cầu ghi màn hình. Vui lòng dùng máy tính (Chrome/Edge/Firefox/Safari trên macOS).",
+  "room.compat.screenRequiredDesktop": "Thiết bị này không chia sẻ được màn hình. Vui lòng dùng máy tính (Chrome/Edge/Firefox/Safari trên macOS).",
+  "room.compat.screenOptionalUnavailable": "Thiết bị này không chia sẻ được màn hình. Bạn vẫn có thể phỏng vấn; nhà tuyển dụng sẽ thấy ghi chú rằng phiên không có ghi màn hình."
 }

@@ -66,6 +66,11 @@ const h = vi.hoisted(() => {
     },
     showToast: vi.fn(),
     confirmModal: vi.fn(async () => true),
+    reporter: {
+      reporter: null,
+      reportCaptureFlag: vi.fn(),
+      reportMicSignal: vi.fn(),
+    },
   };
 });
 
@@ -85,6 +90,9 @@ vi.mock('@/hooks/use-proctor-guard', () => ({
   enterFullscreen: h.enterFullscreen,
 }));
 vi.mock('@/hooks/use-face-presence', () => ({ useFacePresence: () => undefined }));
+vi.mock('@/lib/proctoring/use-proctor-reporter', () => ({
+  useProctorReporter: () => h.reporter,
+}));
 vi.mock('@/features/interviews/api', () => h.api);
 vi.mock('@/lib/i18n', () => ({
   useI18n: () => h.i18n,
@@ -126,6 +134,11 @@ describe('InterviewRoomShell gates', () => {
     h.sessionOptions.length = 0;
     h.proctor.options = null;
     h.state.fullscreen = false;
+    // jsdom has no Fullscreen API; desktop browsers report it as enabled.
+    Object.defineProperty(document, 'fullscreenEnabled', {
+      configurable: true,
+      get: () => true,
+    });
     Object.defineProperty(document, 'fullscreenElement', {
       configurable: true,
       get: () => (h.state.fullscreen ? document.body : null),
