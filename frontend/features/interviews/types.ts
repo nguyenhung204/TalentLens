@@ -111,6 +111,8 @@ export interface InterviewSessionCheckpoint {
   session: {
     status: string;
     language_preference?: string | null;
+    /** 'abandoned_timeout' when the server closed an idle session. */
+    last_interrupt_reason?: string | null;
   };
   completed_qa: unknown[];
   current_question_index: number;

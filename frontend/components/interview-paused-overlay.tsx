@@ -1,6 +1,7 @@
 'use client';
 
 import { useI18n } from '@/lib/i18n';
+import { ABANDONED_TIMEOUT_REASON } from '@/lib/interview/forfeit-reason';
 
 interface InterviewPausedOverlayProps {
   forfeited: boolean;
@@ -20,6 +21,7 @@ export function InterviewPausedOverlay({
   busy,
 }: InterviewPausedOverlayProps) {
   const { t } = useI18n();
+  const abandoned = forfeited && reasons.includes(ABANDONED_TIMEOUT_REASON);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/95 backdrop-blur-sm">
@@ -28,11 +30,13 @@ export function InterviewPausedOverlay({
           {forfeited ? t('interview.forfeitedTitle') : t('interview.pausedTitle')}
         </h2>
         <p className="mt-2 text-sm text-muted">
-          {forfeited
+          {abandoned
+            ? t('interview.abandonedDetail')
+            : forfeited
             ? t('interview.forfeitedDetail')
             : t('interview.pausedDetail').replace('{count}', String(attemptsRemaining))}
         </p>
-        {reasons.length > 0 && (
+        {reasons.length > 0 && !abandoned && (
           <ul className="mt-4 space-y-1 text-left text-xs text-muted">
             {reasons.map((r) => (
               <li key={r} className="rounded-md bg-foreground/5 px-2 py-1">

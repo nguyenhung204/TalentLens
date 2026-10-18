@@ -309,6 +309,7 @@
   "interview.pausedDetail": "A proctoring rule was triggered. You have {count} attempt(s) remaining.",
   "interview.forfeitedTitle": "Interview ended",
   "interview.forfeitedDetail": "Maximum violation attempts reached. This session cannot be continued.",
+  "interview.abandonedDetail": "This interview was closed automatically because you were away for too long. If something went wrong, please contact the recruiter for help.",
   "interview.systemFailedTitle": "Interview interrupted",
   "interview.systemFailedDetail": "A temporary system issue stopped this interview before it could finish. This attempt was not counted as completed.",
   "interview.capacityFull": "All interview rooms are busy right now. Your session is saved — please press Start again in about {seconds} seconds.",

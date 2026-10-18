@@ -309,6 +309,7 @@
   "interview.pausedDetail": "Một quy tắc giám sát đã bị kích hoạt. Bạn còn {count} lượt.",
   "interview.forfeitedTitle": "Phỏng vấn đã kết thúc",
   "interview.forfeitedDetail": "Đã hết số lần vi phạm cho phép. Không thể tiếp tục phiên này.",
+  "interview.abandonedDetail": "Phiên phỏng vấn đã tự đóng vì bạn rời đi quá lâu mà không quay lại. Nếu bạn gặp sự cố, vui lòng liên hệ nhà tuyển dụng để được hỗ trợ.",
   "interview.systemFailedTitle": "Phỏng vấn bị gián đoạn",
   "interview.systemFailedDetail": "Hệ thống gặp sự cố tạm thời nên buổi phỏng vấn dừng trước khi hoàn tất. Lần thử này không được ghi nhận là đã hoàn thành.",
   "interview.capacityFull": "Hiện tất cả phòng phỏng vấn đều đang bận. Phiên của bạn vẫn được giữ — vui lòng bấm Bắt đầu lại sau khoảng {seconds} giây.",
