@@ -306,6 +306,8 @@ services:
       HF_TOKEN: ${HF_TOKEN:-}
       HUGGING_FACE_HUB_TOKEN: ${HF_TOKEN:-}
       ASSEMBLE_OFFLINE_STT: ${ASSEMBLE_OFFLINE_STT:-true}
+      # Same model as the rich-media worker (one model, one cached backend).
+      ASSEMBLE_OFFLINE_WHISPER_MODEL: ${ASSEMBLE_OFFLINE_WHISPER_MODEL:-${RICH_MEDIA_WHISPER_MODEL:-medium}}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
@@ -552,6 +554,7 @@ services:
       PDF_FRONTEND_URL: ${PDF_FRONTEND_URL:-http://frontend:3000}
       PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:3000}
       JD_PREFILTER_LIMIT: ${JD_PREFILTER_LIMIT:-300}
+      DLQ_ARCHIVER_ENABLED: ${DLQ_ARCHIVER_ENABLED:-true}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_WEBHOOK_SECRET: ${RESEND_WEBHOOK_SECRET:-}
       MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-interviews@bcn.id.vn}
@@ -627,6 +630,9 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        # NEXT_PUBLIC_* are inlined at build time; rebuild after changing.
+        NEXT_PUBLIC_AUDIO_UPLINK: ${NEXT_PUBLIC_AUDIO_UPLINK:-pcm}
     container_name: interview-frontend
     restart: on-failure
     environment:
@@ -635,6 +641,7 @@ services:
       # Server-side PDF template fetch (Docker network — never localhost).
       API_INTERNAL_URL: http://api-gateway:3001
       NEXT_PUBLIC_INTERVIEW_HOOK_V2: ${NEXT_PUBLIC_INTERVIEW_HOOK_V2:-true}
+      NEXT_PUBLIC_AUDIO_UPLINK: ${NEXT_PUBLIC_AUDIO_UPLINK:-pcm}
     ports:
       - "${INFRA_BIND_ADDR:-127.0.0.1}:3000:3000"
       - "${INFRA_BIND_ADDR_V6:-[::1]}:3000:3000"

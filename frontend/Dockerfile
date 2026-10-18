@@ -14,7 +14,11 @@ COPY . .
 RUN mkdir -p public/models/wasm \
     && cp node_modules/@mediapipe/tasks-vision/wasm/vision_wasm* public/models/wasm/
 
+# Mic uplink: pcm (default, all browsers) | webm (MediaRecorder rollback).
+ARG NEXT_PUBLIC_AUDIO_UPLINK=pcm
+
 ENV NEXT_PUBLIC_API_URL=http://localhost:3001 \
+    NEXT_PUBLIC_AUDIO_UPLINK=${NEXT_PUBLIC_AUDIO_UPLINK} \
     NEXT_TELEMETRY_DISABLED=1
 
 RUN npm run build
