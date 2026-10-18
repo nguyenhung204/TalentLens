@@ -20,8 +20,8 @@ function healthy(): OpsStatus {
       aiService: { status: 'up' },
       workflowService: { status: 'up' },
       mailWorker: { status: 'up' },
-      richMediaWorker: { status: 'unknown' },
-      integrityWorker: { status: 'unknown' },
+      richMediaWorker: { status: 'up' },
+      integrityWorker: { status: 'up' },
     },
     kafka: { available: true, groups: [{ groupId: 'g1', totalLag: 0, topics: [] }], collectedAt: '' },
     liveSessions: { active: 2, capacity: 30, mode: 'warn' },
@@ -101,6 +101,25 @@ describe('buildStatusCards', () => {
     expect(level(s, 'live')).toBe('warn');
     s.liveSessions = { active: 30, capacity: 30, mode: 'enforce' };
     expect(level(s, 'live')).toBe('error');
+  });
+
+  it('turns the background-worker card red when a heartbeat goes stale', () => {
+    const s = healthy();
+    s.workers.integrityWorker = { status: 'down', detail: 'heartbeat_stale' };
+    const card = buildStatusCards(s).find((c) => c.key === 'workers')!;
+    expect(card.level).toBe('error');
+    expect(card.summaryKey).toBe('admin.status.workers.down');
+    expect(card.summaryParams).toMatchObject({ count: 1 });
+    expect(card.hintKey).toBe('admin.status.workers.hint');
+  });
+
+  it('shows background workers grey until they ever report', () => {
+    const s = healthy();
+    s.workers.richMediaWorker = { status: 'unknown', detail: 'no_heartbeat' };
+    s.workers.integrityWorker = { status: 'unknown', detail: 'no_heartbeat' };
+    const card = buildStatusCards(s).find((c) => c.key === 'workers')!;
+    expect(card.level).toBe('unknown');
+    expect(card.summaryKey).toBe('admin.status.workers.unknown');
   });
 
   it('grey-outs a section whose probe failed server-side', () => {

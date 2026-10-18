@@ -11,10 +11,43 @@ import { INTEGRITY_GRACE_MINUTES } from './session-ops.service';
 
 export type ProbeState = 'up' | 'down' | 'unknown';
 
+/** A worker whose heartbeat row is older than this is shown as down. */
+export const WORKER_HEARTBEAT_STALE_SECONDS = 60;
+/** worker_heartbeats.worker_name (migration 46) → status key. */
+export const HEARTBEAT_WORKERS: Readonly<Record<string, string>> = {
+  richMediaWorker: 'rich-media-worker',
+  integrityWorker: 'integrity-worker',
+};
+
+export interface WorkerHeartbeatRow {
+  worker_name: string;
+  host: string | null;
+  last_seen_at: Date | string;
+  age_seconds: number | string;
+}
+
+/** up = fresh row, down = stale ("mất kết nối"), unknown = never reported. */
+export function heartbeatState(row: WorkerHeartbeatRow | undefined): {
+  status: ProbeState;
+  detail?: string;
+  lastSeenAt?: string;
+} {
+  if (!row) return { status: 'unknown', detail: 'no_heartbeat' };
+  const lastSeenAt = new Date(row.last_seen_at).toISOString();
+  const age = Number(row.age_seconds);
+  if (!Number.isFinite(age) || age > WORKER_HEARTBEAT_STALE_SECONDS) {
+    return { status: 'down', detail: 'heartbeat_stale', lastSeenAt };
+  }
+  return { status: 'up', lastSeenAt };
+}
+
 export interface OpsStatus {
   collectedAt: string;
   dependencies: Record<string, { status: ProbeState; error?: string }>;
-  workers: Record<string, { status: ProbeState; detail?: string }>;
+  workers: Record<
+    string,
+    { status: ProbeState; detail?: string; lastSeenAt?: string }
+  >;
   kafka: KafkaLagSnapshot;
   liveSessions: { active: number; capacity: number; mode: string };
   richMedia: Record<string, number>;
@@ -78,6 +111,7 @@ export class OpsStatusService {
       deadLetters,
       mail,
       pipeline,
+      heartbeats,
     ] = await Promise.all([
       safe('dependencies', {} as OpsStatus['dependencies'], () =>
         this.deps.check(),
@@ -105,6 +139,11 @@ export class OpsStatusService {
         { evaluating: 0, evaluationFailed: 0, integrityMissing: 0 },
         () => this.pipeline(),
       ),
+      safe<Map<string, WorkerHeartbeatRow> | null>(
+        'workerHeartbeats',
+        null,
+        () => this.workerHeartbeats(),
+      ),
     ]);
 
     const depState = (name: string): ProbeState =>
@@ -116,11 +155,12 @@ export class OpsStatusService {
       mailWorker: {
         status: mail ? (mail.workerOnline ? 'up' : 'down') : 'unknown',
       },
-      // No heartbeat exists for the ai-service rich-media / integrity workers;
-      // their health shows through the rich-media and integrity backlogs.
-      richMediaWorker: { status: 'unknown', detail: 'no_heartbeat' },
-      integrityWorker: { status: 'unknown', detail: 'no_heartbeat' },
     };
+    for (const [key, workerName] of Object.entries(HEARTBEAT_WORKERS)) {
+      workers[key] = heartbeats
+        ? heartbeatState(heartbeats.get(workerName))
+        : { status: 'unknown', detail: 'heartbeat_unavailable' };
+    }
 
     return {
       collectedAt: new Date().toISOString(),
@@ -147,6 +187,18 @@ export class OpsStatusService {
       capacity: this.admission.capacity,
       mode: this.admission.mode,
     };
+  }
+
+  private async workerHeartbeats(): Promise<Map<string, WorkerHeartbeatRow>> {
+    // Age is computed by PostgreSQL so gateway/DB clock skew cannot fake it.
+    const result = await this.db.query<WorkerHeartbeatRow>(
+      `SELECT worker_name, host, last_seen_at,
+              EXTRACT(EPOCH FROM (NOW() - last_seen_at))::float8 AS age_seconds
+       FROM worker_heartbeats
+       WHERE worker_name = ANY($1::text[])`,
+      [Object.values(HEARTBEAT_WORKERS)],
+    );
+    return new Map(result.rows.map((row) => [row.worker_name, row]));
   }
 
   private async richMedia(): Promise<Record<string, number>> {

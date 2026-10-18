@@ -73,6 +73,27 @@ export function buildStatusCards(status: OpsStatus): StatusCard[] {
     hintKey: servicesLevel === 'ok' ? undefined : 'admin.status.services.hint',
   });
 
+  // Background workers report through worker_heartbeats (stale > 60 s = down).
+  const bgWorkers: Array<[string, ProbeState | undefined]> = [
+    ['richMediaWorker', status.workers.richMediaWorker?.status],
+    ['integrityWorker', status.workers.integrityWorker?.status],
+  ];
+  const bgDown = bgWorkers.filter(([, s]) => s === 'down').map(([n]) => n);
+  const bgLevel = worst(bgWorkers.map(([, s]) => probeLevel(s)));
+  cards.push({
+    key: 'workers',
+    level: bgLevel,
+    titleKey: 'admin.status.workers.title',
+    summaryKey:
+      bgLevel === 'unknown'
+        ? 'admin.status.workers.unknown'
+        : bgDown.length
+          ? 'admin.status.workers.down'
+          : 'admin.status.workers.ok',
+    summaryParams: { count: bgDown.length },
+    hintKey: bgLevel === 'ok' || bgLevel === 'unknown' ? undefined : 'admin.status.workers.hint',
+  });
+
   const maxLag = status.kafka.groups.reduce((max, g) => Math.max(max, g.totalLag), 0);
   const laggiest = status.kafka.groups.find((g) => g.totalLag === maxLag);
   const kafkaLevel: CardLevel = !status.kafka.available
