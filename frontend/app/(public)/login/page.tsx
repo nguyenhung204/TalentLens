@@ -74,7 +74,7 @@ export default function LoginPage() {
         const roles = user?.roles ?? [];
         router.push(
           roles.includes('admin')
-            ? '/admin/analytics'
+            ? '/admin/system'
             : roles.includes('recruiter')
               ? '/jobs'
               : '/candidate',

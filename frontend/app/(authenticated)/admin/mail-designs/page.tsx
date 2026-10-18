@@ -1,31 +1,222 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { AdminGuard } from '@/components/admin-guard';
+import { useCallback, useEffect, useState } from 'react';
+import { X } from '@phosphor-icons/react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Field, Input, Textarea } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
+import { confirmModal } from '@/components/confirm-dialog';
 import { showToast } from '@/components/toast-stack';
-import { createMailDesignDraft, createMailDesignVersion, listAdminMailDesigns, releaseMailDesign, updateMailDesignDraft } from '@/features/mail/api';
+import { ErrorBanner, PageHeader, formatDateTime } from '@/components/admin/admin-ui';
+import {
+  createMailDesignDraft,
+  createMailDesignVersion,
+  listAdminMailDesigns,
+  releaseMailDesign,
+  updateMailDesignDraft,
+} from '@/features/mail/api';
 import type { MailDesignVersion } from '@/features/mail/types';
 import { useI18n } from '@/lib/i18n';
 
-const starterHtml = '<!doctype html><html><body style="font-family:Arial,sans-serif"><main style="max-width:640px;margin:auto;padding:32px"><div>{{content_body}}</div><p><a href="{{interview_url}}">Start interview</a></p></main></body></html>';
+const STARTER_HTML = `<!doctype html>
+<html>
+  <body style="font-family:Arial,sans-serif">
+    <main style="max-width:640px;margin:auto;padding:32px">
+      <div>{{content_body}}</div>
+      <p><a href="{{interview_url}}">Start interview</a></p>
+    </main>
+  </body>
+</html>`;
 
-function Manager() {
-  const { t, locale } = useI18n();
-  const [items, setItems] = useState<MailDesignVersion[]>([]);
-  const [draft, setDraft] = useState<MailDesignVersion | null>(null);
-  const [name, setName] = useState('');
-  const [html, setHtml] = useState(starterHtml);
-  const [style, setStyle] = useState('clean');
-  const [busy, setBusy] = useState(false);
-  const reload = () => void listAdminMailDesigns().then(setItems).catch((error: unknown) => showToast(error instanceof Error ? error.message : t('mail.delivery.failed'), 'error'));
-  useEffect(reload, [t]);
-  function begin(item?: MailDesignVersion) { setDraft(item ?? null); setName(item?.design_name ?? ''); setHtml(item?.html ?? starterHtml); setStyle(item?.style ?? 'clean'); }
-  async function save() { if (!name.trim() || !html.trim()) return; setBusy(true); try { const saved = draft ? await updateMailDesignDraft(draft.id, { name, html, style }) : await createMailDesignDraft({ name, html, style, language: locale }); setDraft(saved); reload(); } catch (error) { showToast(error instanceof Error ? error.message : t('mail.delivery.failed'), 'error'); } finally { setBusy(false); } }
-  async function release(id: string) { try { await releaseMailDesign(id); reload(); } catch (error) { showToast(error instanceof Error ? error.message : t('mail.delivery.failed'), 'error'); } }
-  async function nextVersion(designId: string) { try { begin(await createMailDesignVersion(designId)); } catch (error) { showToast(error instanceof Error ? error.message : t('mail.delivery.failed'), 'error'); } }
-  return <div className="space-y-6"><header className="flex items-center justify-between"><h1 className="text-[24px] font-semibold">{t('mail.admin.title')}</h1><Button size="sm" onClick={() => begin()}>{t('mail.admin.newDraft')}</Button></header>{draft ? <Card className="space-y-4"><div className="flex justify-between"><h2 className="font-semibold">{t('mail.admin.draft')}</h2><Button size="xs" variant="ghost" onClick={() => setDraft(null)}>×</Button></div><input className="field-control w-full" value={name} onChange={(event) => setName(event.target.value)} /><input className="field-control w-full" value={style} onChange={(event) => setStyle(event.target.value)} /><textarea className="field-control min-h-72 w-full font-mono text-xs" value={html} onChange={(event) => setHtml(event.target.value)} /><Button loading={busy} onClick={() => void save()}>{t('mail.editor.saveDesign')}</Button></Card> : <div className="grid gap-3">{items.map((item) => <Card key={item.id}><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="font-medium">{item.design_name}</p><p className="mt-1 text-xs text-muted">v{item.version_number} · {item.style} · {item.status === 'RELEASED' ? t('mail.admin.released') : t('mail.admin.draft')}</p></div><div className="flex gap-2">{item.status === 'DRAFT' ? <><Button size="xs" variant="secondary" onClick={() => begin(item)}>{t('mail.editor.designTitle')}</Button><Button size="xs" onClick={() => void release(item.id)}>{t('mail.admin.release')}</Button></> : <Button size="xs" variant="secondary" onClick={() => void nextVersion(item.design_id)}>{t('mail.admin.newVersion')}</Button>}</div></div></Card>)}</div>}</div>;
+interface DraftForm {
+  name: string;
+  style: string;
+  html: string;
 }
 
-export default function AdminMailDesignsPage() { return <AdminGuard><Manager /></AdminGuard>; }
+const EMPTY_FORM: DraftForm = { name: '', style: 'clean', html: STARTER_HTML };
+
+/** Access is enforced by the admin layout (AdminGuard). */
+export default function AdminMailDesignsPage() {
+  const { t, locale } = useI18n();
+  const [items, setItems] = useState<MailDesignVersion[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  /** null = list view; 'new' = new design; otherwise the draft being edited. */
+  const [editing, setEditing] = useState<MailDesignVersion | 'new' | null>(null);
+  const [form, setForm] = useState<DraftForm>(EMPTY_FORM);
+  const [busy, setBusy] = useState(false);
+
+  const errorText = useCallback(
+    (error: unknown) => (error instanceof Error ? error.message : t('admin.designs.actionError')),
+    [t],
+  );
+
+  const reload = useCallback(async () => {
+    setLoadError(null);
+    try {
+      setItems(await listAdminMailDesigns());
+    } catch (error) {
+      setLoadError(errorText(error));
+    }
+  }, [errorText]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  function openEditor(item?: MailDesignVersion) {
+    setEditing(item ?? 'new');
+    setForm(item ? { name: item.design_name, style: item.style, html: item.html } : EMPTY_FORM);
+  }
+
+  async function save() {
+    if (!form.name.trim() || !form.html.trim()) return;
+    setBusy(true);
+    try {
+      const saved =
+        editing && editing !== 'new'
+          ? await updateMailDesignDraft(editing.id, form)
+          : await createMailDesignDraft({ ...form, language: locale });
+      setEditing(saved);
+      showToast(t('admin.designs.saved'), 'success');
+      await reload();
+    } catch (error) {
+      showToast(errorText(error), 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function release(item: MailDesignVersion) {
+    const ok = await confirmModal({
+      title: t('admin.designs.releaseTitle', { name: item.design_name }),
+      description: t('admin.designs.releaseBody'),
+      confirmText: t('mail.admin.release'),
+      cancelText: t('admin.common.cancel'),
+      variant: 'primary',
+    });
+    if (!ok) return;
+    try {
+      await releaseMailDesign(item.id);
+      showToast(t('admin.designs.releasedToast'), 'success');
+      await reload();
+    } catch (error) {
+      showToast(errorText(error), 'error');
+    }
+  }
+
+  async function nextVersion(designId: string) {
+    try {
+      openEditor(await createMailDesignVersion(designId));
+    } catch (error) {
+      showToast(errorText(error), 'error');
+    }
+  }
+
+  return (
+    <div>
+      <PageHeader
+        title={t('mail.admin.title')}
+        subtitle={t('admin.designs.subtitle')}
+        actions={
+          !editing && (
+            <Button size="sm" onClick={() => openEditor()}>
+              {t('mail.admin.newDraft')}
+            </Button>
+          )
+        }
+      />
+
+      {loadError && <ErrorBanner message={loadError} onRetry={() => void reload()} />}
+
+      {editing ? (
+        <Card className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="font-semibold">
+              {editing === 'new' ? t('mail.admin.newDraft') : `${editing.design_name} · v${editing.version_number}`}
+            </h2>
+            <Button size="xs" variant="ghost" aria-label={t('admin.common.close')} onClick={() => setEditing(null)}>
+              <X size={14} aria-hidden="true" />
+            </Button>
+          </div>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className="space-y-3">
+              <Field label={t('admin.designs.name')} htmlFor="design-name" required>
+                <Input id="design-name" value={form.name}
+                  onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
+              </Field>
+              <Field label={t('admin.designs.style')} htmlFor="design-style" hint={t('admin.designs.styleHint')}>
+                <Input id="design-style" value={form.style}
+                  onChange={(e) => setForm((f) => ({ ...f, style: e.target.value }))} />
+              </Field>
+              <Field label={t('admin.designs.html')} htmlFor="design-html" hint={t('admin.designs.htmlHint')} required>
+                <Textarea id="design-html" value={form.html} spellCheck={false}
+                  className="min-h-72 w-full font-mono text-xs"
+                  onChange={(e) => setForm((f) => ({ ...f, html: e.target.value }))} />
+              </Field>
+              <Button loading={busy} disabled={!form.name.trim() || !form.html.trim()} onClick={() => void save()}>
+                {t('mail.editor.saveDesign')}
+              </Button>
+            </div>
+            <div className="space-y-1.5">
+              <p className="text-[12px] font-medium uppercase tracking-wide text-muted">{t('admin.designs.preview')}</p>
+              {/* Empty sandbox: no scripts, forms or same-origin access for untrusted HTML. */}
+              <iframe
+                title={t('admin.designs.preview')}
+                sandbox=""
+                srcDoc={form.html}
+                className="h-[480px] w-full rounded-md border border-border bg-white"
+              />
+            </div>
+          </div>
+        </Card>
+      ) : items === null && !loadError ? (
+        <div className="grid gap-3">{[1, 2].map((i) => <Skeleton key={i} className="h-16 w-full" />)}</div>
+      ) : items && items.length === 0 ? (
+        <EmptyState
+          title={t('admin.designs.empty')}
+          description={t('admin.designs.emptyHint')}
+          action={<Button size="sm" onClick={() => openEditor()}>{t('mail.admin.newDraft')}</Button>}
+        />
+      ) : (
+        <div className="grid gap-3">
+          {(items ?? []).map((item) => (
+            <Card key={item.id}>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="font-medium">{item.design_name}</p>
+                  <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
+                    <span>v{item.version_number} · {item.style}</span>
+                    <Badge variant={item.status === 'RELEASED' ? 'success' : 'neutral'}>
+                      {item.status === 'RELEASED' ? t('mail.admin.released') : t('mail.admin.draft')}
+                    </Badge>
+                    {item.released_at && <span>{formatDateTime(item.released_at, locale)}</span>}
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  {item.status === 'DRAFT' ? (
+                    <>
+                      <Button size="xs" variant="secondary" onClick={() => openEditor(item)}>
+                        {t('mail.editor.designTitle')}
+                      </Button>
+                      <Button size="xs" onClick={() => void release(item)}>
+                        {t('mail.admin.release')}
+                      </Button>
+                    </>
+                  ) : (
+                    <Button size="xs" variant="secondary" onClick={() => void nextVersion(item.design_id)}>
+                      {t('mail.admin.newVersion')}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

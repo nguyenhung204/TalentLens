@@ -1,0 +1,35 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { OutboxModule } from '../outbox';
+import { BullMQModule } from '../bullmq';
+import { GrpcClientModule } from '../grpc-client/grpc-client.module';
+import { DependencyCheckerService } from '../health/dependency-checker.service';
+import { MailQueueAdminService } from '../mail/mail-queue-admin.service';
+import { AdminAuditService } from './admin-audit.service';
+import { AdminOpsController } from './admin-ops.controller';
+import { DeadLettersService } from './dead-letters.service';
+import { DlqArchiverConsumer } from './dlq-archiver.consumer';
+import { KafkaLagService } from './kafka-lag.service';
+import { OpsStatusService } from './ops-status.service';
+import { SessionOpsService } from './session-ops.service';
+
+/**
+ * Admin operations console: system status, DLQ triage (with the archiver that
+ * collects every `<topic>.dlq` record), audit log browsing and session retry.
+ * Health probes and the mail monitor are reused, not reimplemented.
+ */
+@Module({
+  imports: [ConfigModule, OutboxModule, BullMQModule, GrpcClientModule],
+  controllers: [AdminOpsController],
+  providers: [
+    AdminAuditService,
+    DeadLettersService,
+    DlqArchiverConsumer,
+    KafkaLagService,
+    OpsStatusService,
+    SessionOpsService,
+    DependencyCheckerService,
+    MailQueueAdminService,
+  ],
+})
+export class AdminOpsModule {}

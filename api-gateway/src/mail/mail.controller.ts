@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -223,7 +224,9 @@ export class MailController {
     @Param('action') action: string,
   ) {
     if (!['pause', 'resume', 'retry-failed'].includes(action)) {
-      throw new Error('Unknown mail queue action');
+      throw new BadRequestException(
+        'action must be one of: pause, resume, retry-failed',
+      );
     }
     return this.queueAdmin.adminQueueAction({
       userId: user.sub,
