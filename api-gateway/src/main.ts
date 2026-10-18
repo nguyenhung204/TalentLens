@@ -6,6 +6,7 @@ import { NestFactory } from '@nestjs/core';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module.js';
+import { MailWorkerModule } from './mail/mail-worker.module.js';
 import { CREDENTIALED_CORS } from './common/cors-origins.js';
 import { RedisIoAdapter } from './realtime/redis-io.adapter.js';
 import { assertStartupSecrets } from './startup-secrets.js';
@@ -37,7 +38,8 @@ async function bootstrap() {
   installProcessErrorHandlers();
   assertStartupSecrets();
   if (process.env.MAIL_WORKER_PROCESS === 'true') {
-    const context = await NestFactory.createApplicationContext(AppModule);
+    const context =
+      await NestFactory.createApplicationContext(MailWorkerModule);
     context.enableShutdownHooks();
     return;
   }
