@@ -55,7 +55,7 @@
     "status": "merged",
     "task": "I"
   },
-  "status": "round4 build in progress",
+  "status": "round4 R4-F follow-ups in progress",
   "round2": {
     "user_requests": [
       "capacity: estimate not hard block",
@@ -127,7 +127,7 @@
       "report+transcript accuracy, quiet voice, transcript correction",
       "connected admin flow: data correction, DLQ, monitoring, logs; friendlier admin UI"
     ],
-    "status": "building",
+    "status": "merged; R4-F follow-ups building",
     "contract": "round4-contract.md",
     "prompts": "prompts/round4-tasks.md",
     "tasks": [
@@ -146,6 +146,20 @@
       "R4-T4",
       "R4-T5"
     ],
-    "merged": []
+    "merged": [
+      "R4-T3",
+      "R4-T5",
+      "R4-T1a",
+      "R4-T1b",
+      "R4-T4",
+      "R4-T2",
+      "LEAD-mic-bridge"
+    ],
+    "tests_after_merge": {
+      "ai-service": "1296 pass (2 flaky in a loaded run, pass on rerun)",
+      "gateway": "983 pass",
+      "frontend": "608 pass"
+    },
+    "incident": "lead git worktree remove --force wiped main node_modules via junctions; restored with npm ci (lockfile unchanged)"
   }
 }
