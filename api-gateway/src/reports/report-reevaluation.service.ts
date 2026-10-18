@@ -9,10 +9,14 @@ import type { PoolClient } from 'pg';
 import { DatabaseService, TransactionManager } from '../database';
 import { ReportAccessService } from './report-access.service';
 import { GrpcClientService } from '../grpc-client/grpc-client.service';
-import type {
-  EvaluateSessionResponse,
-  EvaluateSessionTurn,
-} from '../grpc-client/ai-call.types';
+import type { EvaluateSessionResponse } from '../grpc-client/ai-call.types';
+import {
+  buildEvaluationTurnsFromRows,
+  hasAnsweredTurn,
+  resolveExpectedAnswer,
+  type EvaluationQaRow,
+  type EvaluationTurn,
+} from './evaluation-input.builder';
 
 /** A run still "running" after this long died with its gateway pod. */
 export const RE_EVALUATION_STALE_MINUTES = 10;
@@ -37,13 +41,6 @@ interface RunContext {
   sessionId: string;
   organizationId: string | null;
   userId: string;
-}
-
-interface QaRow {
-  question_index: number;
-  question_text: string;
-  answer_text: string | null;
-  expected_concepts: unknown;
 }
 
 /**
@@ -169,7 +166,7 @@ export class ReportReEvaluationService implements OnModuleDestroy {
       const { turns, jdText, language } = await this.loadInputs(
         context.sessionId,
       );
-      if (turns.length === 0) {
+      if (!hasAnsweredTurn(turns)) {
         throw new Error('No answered questions to evaluate');
       }
       const response = await this.grpc.callEvaluateSession({
@@ -192,14 +189,21 @@ export class ReportReEvaluationService implements OnModuleDestroy {
     }
   }
 
+  /**
+   * Same input as interview closeout: every question row (unanswered ones
+   * included), the follow-up exchanges and question id closeout stored in
+   * feedback.evaluation_input, STT low-confidence spans unless HR corrected
+   * the text, and the campaign / invite expected answer per question.
+   */
   private async loadInputs(sessionId: string): Promise<{
-    turns: EvaluateSessionTurn[];
+    turns: EvaluationTurn[];
     jdText: string;
     language: string;
   }> {
     const [qa, session] = await Promise.all([
-      this.db.query<QaRow>(
-        `SELECT question_index, question_text, answer_text, expected_concepts
+      this.db.query<EvaluationQaRow>(
+        `SELECT question_index, question_text, answer_text, expected_concepts,
+                feedback, answer_text_corrected_at IS NOT NULL AS corrected
          FROM interview_qa
          WHERE session_id = $1 AND question_index > 0
          ORDER BY question_index`,
@@ -208,26 +212,38 @@ export class ReportReEvaluationService implements OnModuleDestroy {
       this.db.query<{
         language_preference: string | null;
         description_text: string | null;
+        questions_snapshot: unknown;
       }>(
-        `SELECT s.language_preference, jd.description_text
+        `SELECT s.language_preference, jd.description_text, i.questions_snapshot
          FROM interview_sessions s
          LEFT JOIN job_descriptions jd ON jd.id = s.job_description_id
+         LEFT JOIN invites i ON i.id = s.invite_id
          WHERE s.id = $1`,
         [sessionId],
       ),
     ]);
-    const turns = qa.rows.map((row) => ({
-      questionIndex: row.question_index,
-      // interview_qa stores no question id; the workflow uses the same
-      // synthetic id when the model omits one.
-      questionId: `hr-q-${row.question_index}`,
-      questionText: row.question_text ?? '',
-      answerText: row.answer_text ?? '',
-      expectedConcepts: toStringArray(row.expected_concepts),
-      expectedAnswer: '',
-    }));
+    const campaign = await this.db.query<{ expected_answer: string | null }>(
+      `SELECT cq.expected_answer
+       FROM interview_sessions s
+       JOIN campaign_questions cq ON cq.campaign_id = s.campaign_id
+       WHERE s.id = $1
+       ORDER BY cq.sort_order ASC, cq.created_at ASC`,
+      [sessionId],
+    );
+    const snapshot = session.rows[0]?.questions_snapshot ?? null;
+    const campaignExpected = (campaign.rows ?? []).map(
+      (row) => row.expected_answer,
+    );
+    const expectedAnswers = new Map<number, string>();
+    for (const row of qa.rows) {
+      const index = Number(row.question_index);
+      expectedAnswers.set(
+        index,
+        resolveExpectedAnswer(index, snapshot, campaignExpected),
+      );
+    }
     return {
-      turns,
+      turns: buildEvaluationTurnsFromRows(qa.rows, expectedAnswers),
       jdText: session.rows[0]?.description_text ?? '',
       language: session.rows[0]?.language_preference ?? 'en',
     };
@@ -235,14 +251,13 @@ export class ReportReEvaluationService implements OnModuleDestroy {
 
   private async persist(
     context: RunContext,
-    turns: EvaluateSessionTurn[],
+    turns: EvaluationTurn[],
     response: EvaluateSessionResponse,
   ): Promise<void> {
     const reEvaluatedAt = new Date().toISOString();
-    const knownIndexes = new Set(turns.map((turn) => turn.questionIndex));
     await this.tx.execute(async (client) => {
       for (const entry of response.perQuestion ?? []) {
-        const questionIndex = resolveQuestionIndex(entry, knownIndexes);
+        const questionIndex = resolveQuestionIndex(entry, turns);
         if (questionIndex == null) continue;
         const semantic = entry.semanticMatch
           ? {
@@ -419,14 +434,16 @@ async function writeAudit(
 
 function resolveQuestionIndex(
   entry: { questionIndex: number; questionId: string },
-  known: Set<number>,
+  turns: EvaluationTurn[],
 ): number | null {
-  if (entry.questionIndex > 0 && known.has(entry.questionIndex)) {
+  if (
+    entry.questionIndex > 0 &&
+    turns.some((turn) => turn.questionIndex === entry.questionIndex)
+  ) {
     return entry.questionIndex;
   }
-  const match = /^hr-q-(\d+)$/.exec(entry.questionId ?? '');
-  const fromId = match ? Number(match[1]) : NaN;
-  return known.has(fromId) ? fromId : null;
+  const byId = turns.find((turn) => turn.questionId === entry.questionId);
+  return byId ? byId.questionIndex : null;
 }
 
 function normalizeFit(raw: string | undefined): string | null {
@@ -436,18 +453,6 @@ function normalizeFit(raw: string | undefined): string | null {
     .toLowerCase()
     .replace(/[\s-]+/g, '_');
   return EXPECTED_FIT_VALUES.has(normalized) ? normalized : null;
-}
-
-function toStringArray(value: unknown): string[] {
-  if (Array.isArray(value)) return value.map(String).filter(Boolean);
-  if (typeof value === 'string') {
-    try {
-      return toStringArray(JSON.parse(value));
-    } catch {
-      return [];
-    }
-  }
-  return [];
 }
 
 function errorMessage(error: unknown): string {

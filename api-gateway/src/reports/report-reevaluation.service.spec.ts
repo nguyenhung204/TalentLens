@@ -50,6 +50,7 @@ function makeHarness(
     running?: boolean;
     uniqueViolation?: boolean;
     evaluate?: () => Promise<EvaluateSessionResponse>;
+    qaRows?: Array<Record<string, unknown>>;
   } = {},
 ) {
   const txCalls: QueryCall[] = [];
@@ -80,20 +81,34 @@ function makeHarness(
     query: jest.fn(async (sql: string) => {
       if (sql.includes('FROM interview_qa')) {
         return {
-          rows: [
+          rows: options.qaRows ?? [
             {
               question_index: 1,
               question_text: 'Explain hooks',
               answer_text: 'Corrected: I use React hooks',
               expected_concepts: ['hooks'],
+              feedback: {},
+              corrected: true,
             },
+          ],
+        };
+      }
+      if (sql.includes('campaign_questions')) {
+        return {
+          rows: [
+            { expected_answer: 'campaign answer 1' },
+            { expected_answer: 'campaign answer 2' },
           ],
         };
       }
       if (sql.includes('FROM interview_sessions s')) {
         return {
           rows: [
-            { language_preference: 'vi', description_text: 'Frontend JD' },
+            {
+              language_preference: 'vi',
+              description_text: 'Frontend JD',
+              questions_snapshot: [{ expected_answer: 'Hooks manage state' }],
+            },
           ],
         };
       }
@@ -165,6 +180,97 @@ describe('ReportReEvaluationService', () => {
           c.sql.includes("SET status = 'completed'") && c.params[0] === 'run-1',
       ),
     ).toBe(true);
+  });
+
+  it('sends the closeout input: stored question id, exchanges, skipped questions, expected answers', async () => {
+    const h = makeHarness({
+      qaRows: [
+        {
+          question_index: 2,
+          question_text: 'Explain effects',
+          answer_text: '',
+          expected_concepts: [],
+          feedback: { evaluation_input: { questionId: 'q-bank-2' } },
+          corrected: false,
+        },
+        {
+          question_index: 1,
+          question_text: 'Explain hooks',
+          answer_text: 'I use React hooks.\nuseEffect cleans up.',
+          expected_concepts: ['hooks'],
+          feedback: {
+            evaluation_input: {
+              questionId: 'q-bank-1',
+              exchanges: [
+                { kind: 'main', answer: 'I use React hooks.' },
+                {
+                  kind: 'follow_up',
+                  prompt: 'What about cleanup?',
+                  answer: 'useEffect cleans up.',
+                },
+              ],
+            },
+            stt: { segments: [{ text: 'useEffect', lowConfidence: true }] },
+          },
+          corrected: false,
+        },
+      ],
+    });
+    await h.service.request('user-1', 's1');
+    await h.service.waitForRun('run-1');
+    const request = (
+      h.evaluator.callEvaluateSession.mock.calls[0] as unknown[]
+    )[0] as EvaluateSessionRequest;
+    expect(request.turns).toEqual([
+      {
+        questionIndex: 1,
+        questionId: 'q-bank-1',
+        questionText: 'Explain hooks',
+        answerText: 'I use React hooks.\nuseEffect cleans up.',
+        expectedConcepts: ['hooks'],
+        // Invite snapshot wins over the campaign list; never an empty string.
+        expectedAnswer: 'Hooks manage state',
+        exchanges: [
+          { kind: 'main', prompt: '', answer: 'I use React hooks.' },
+          {
+            kind: 'follow_up',
+            prompt: 'What about cleanup?',
+            answer: 'useEffect cleans up.',
+          },
+        ],
+        lowConfidenceSegments: ['useEffect'],
+        answerCorrected: false,
+      },
+      {
+        questionIndex: 2,
+        questionId: 'q-bank-2',
+        questionText: 'Explain effects',
+        answerText: '',
+        expectedConcepts: [],
+        expectedAnswer: 'campaign answer 2',
+        exchanges: [],
+        lowConfidenceSegments: [],
+        answerCorrected: false,
+      },
+    ]);
+  });
+
+  it('fails the run when no question has an answer', async () => {
+    const h = makeHarness({
+      qaRows: [
+        {
+          question_index: 1,
+          question_text: 'Q',
+          answer_text: '',
+          expected_concepts: [],
+          feedback: {},
+          corrected: false,
+        },
+      ],
+    });
+    await h.service.request('user-1', 's1');
+    await h.service.waitForRun('run-1');
+    expect(h.evaluator.callEvaluateSession).not.toHaveBeenCalled();
   });
 
   it('returns 409 while a run is already in progress', async () => {
