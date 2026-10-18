@@ -290,7 +290,8 @@ def test_durable_idempotency_layer_survives_memory_loss_and_db_errors():
     durable.contains.side_effect = RuntimeError("db down")
     durable.claim.side_effect = RuntimeError("db down")
     durable.mark_processed.side_effect = RuntimeError("db down")
-    assert store.claim("evt-new", "cv.uploaded") is ClaimResult.CLAIMED  # memory claim
+    # No process-local claim: another replica could not see it. Retry later.
+    assert store.claim("evt-new", "cv.uploaded") is ClaimResult.IN_FLIGHT
     store.mark_processed("evt-new", "cv.uploaded")  # must not raise
     assert store.contains("evt-new") is True  # memory fast path
     assert store.contains("evt-unknown") is False  # degrade, do not crash
