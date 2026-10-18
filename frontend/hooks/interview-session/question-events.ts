@@ -25,9 +25,14 @@ function isSoftTopic(topic: string | undefined): boolean {
  * replayed/late closing does not strand the candidate in
  * "Question N / Answer out loud".
  */
-function enterClosingTurn(ctx: SessionEventContext): void {
+function enterClosingTurn(ctx: SessionEventContext, closingId: string): void {
   const { control, answerRefs } = ctx;
+  if (!control.isConcludingRef.current) {
+    control.closingStreamStartedRef.current = false;
+  }
   control.isConcludingRef.current = true;
+  // The goodbye's playback_finished must echo this id to finish the handshake.
+  if (closingId) control.closingQuestionIdRef.current = closingId;
   ctx.setConcluding(true);
   control.proctorPausedRef.current = true;
   control.suppressTtsRef.current = false;
@@ -72,7 +77,7 @@ export function createQuestionHandler(ctx: SessionEventContext): SocketEventHand
     socketEmit('session:question_ack', { turnId: next.turnId });
 
     if (data.topic === 'closing') {
-      enterClosingTurn(ctx);
+      enterClosingTurn(ctx, data.questionId);
       return;
     }
 

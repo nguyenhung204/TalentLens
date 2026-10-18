@@ -10,6 +10,7 @@ export function useSessionControlRefs(): SessionControlRefs {
     proctorPausedRef: { current: false },
     isConcludingRef: { current: false },
     closingQuestionIdRef: { current: null },
+    closingStreamStartedRef: { current: false },
     wasTtsPlayingRef: { current: false },
     activeTtsStreamIdRef: { current: null },
     echoGuardUntilRef: { current: 0 },

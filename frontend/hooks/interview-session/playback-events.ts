@@ -52,6 +52,9 @@ export function createPlaybackHandlers(ctx: SessionEventContext): {
     ) return;
     if (data.status === 'started') {
       control.activeTtsStreamIdRef.current = streamId;
+      if (control.isConcludingRef.current) {
+        control.closingStreamStartedRef.current = true;
+      }
       ctx.beginStream();
       return;
     }

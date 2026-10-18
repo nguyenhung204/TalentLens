@@ -43,15 +43,20 @@ export function useTtsTurnBoundary({
     echoGuardUntilRef,
     isConcludingRef,
     closingQuestionIdRef,
+    closingStreamStartedRef,
   } = control;
   useEffect(() => {
     if (wasTtsPlayingRef.current && !isTTSPlaying) {
       echoGuardUntilRef.current = Date.now() + POST_TTS_ECHO_GUARD_MS;
       const current = useInterviewSessionStore.getState().currentQuestion;
       const mainId = answerRefs.mainQuestionRef.current?.questionId;
-      // While concluding, only the closing turn id can finalize the handshake.
+      // Only the goodbye audio may finalize the handshake: residual audio of
+      // the previous question that stops after concluding began must still
+      // report its own id, or the gateway terminates before the goodbye plays.
+      const closingAudioEnded =
+        isConcludingRef.current && closingStreamStartedRef.current;
       const qid =
-        (isConcludingRef.current && closingQuestionIdRef.current) ||
+        (closingAudioEnded && closingQuestionIdRef.current) ||
         mainId ||
         current?.questionId ||
         '';
@@ -98,5 +103,6 @@ export function useTtsTurnBoundary({
     echoGuardUntilRef,
     isConcludingRef,
     closingQuestionIdRef,
+    closingStreamStartedRef,
   ]);
 }

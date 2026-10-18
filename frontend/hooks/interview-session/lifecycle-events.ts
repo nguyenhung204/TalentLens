@@ -25,6 +25,8 @@ export function createLifecycleHandlers(ctx: SessionEventContext): {
 
   const handleSessionResumed = () => {
     control.isConcludingRef.current = false;
+    control.closingQuestionIdRef.current = null;
+    control.closingStreamStartedRef.current = false;
     control.proctorPausedRef.current = false;
     control.suppressTtsRef.current = false;
     answerRefs.latestPartialRef.current = '';
@@ -37,11 +39,18 @@ export function createLifecycleHandlers(ctx: SessionEventContext): {
   };
 
   const handleSessionConcluding = (payload: unknown) => {
-    control.isConcludingRef.current = true;
     const closingId = (payload as Partial<SessionConcludingPayload> | null)
       ?.questionId;
-    control.closingQuestionIdRef.current =
+    const nextClosingId =
       typeof closingId === 'string' && closingId ? closingId : null;
+    // A replayed concluding (or one following a closing session:question)
+    // must not forget that the goodbye stream already started.
+    if (!control.isConcludingRef.current) {
+      control.closingStreamStartedRef.current = false;
+    }
+    control.isConcludingRef.current = true;
+    control.closingQuestionIdRef.current =
+      nextClosingId ?? control.closingQuestionIdRef.current;
     ctx.setConcluding(true);
     control.proctorPausedRef.current = true;
     control.suppressTtsRef.current = false;
@@ -54,6 +63,8 @@ export function createLifecycleHandlers(ctx: SessionEventContext): {
 
   const handleSessionTerminated = (payload: unknown) => {
     control.isConcludingRef.current = false;
+    control.closingQuestionIdRef.current = null;
+    control.closingStreamStartedRef.current = false;
     ctx.setConcluding(false);
     ctx.clearListenTimers();
     ctx.clearPendingCommit();
