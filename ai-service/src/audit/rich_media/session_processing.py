@@ -24,9 +24,10 @@ from .chapters import (
     build_chapters_for_qa,
     compute_question_timeline_offsets,
     ensure_pcm_wav_16k,
-    transcribe_answer_text_offline,
     wav_duration_ms,
 )
+from .offline_answer_stt import transcribe_answer_offline
+from .offline_backend import rich_media_whisper_model
 from .offline_transcription import (
     mark_offline_attempted,
     maybe_emit_offline_ready,
@@ -44,6 +45,7 @@ from .repository import (
     _fetch_media_start_by_question,
     _persist_probed_chunk_timeline,
     _session_language,
+    _session_stt_hotwords,
     _replace_chapters,
     _upsert_pip,
 )
@@ -124,6 +126,35 @@ def _wait_for_media_chunks(conn, session_id: str) -> dict[str, list[tuple[int, s
     return media
 
 
+def _load_session_hotwords(conn, session_id: str) -> list[str]:
+    """Hotwords are an accuracy hint only: a lookup failure never blocks media."""
+    try:
+        return _session_stt_hotwords(conn, session_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("STT hotwords lookup failed session=%s: %s", session_id, exc)
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        return []
+
+
+def transcribe_answer_for_write_back(
+    wav_path: Path,
+    *,
+    language: str | None,
+    hotwords: list[str],
+) -> str:
+    """Backup offline transcript: same hotwords + Silero VAD as assemble-time
+    re-STT, decoded with the rich-media model (degenerate output -> "")."""
+    return transcribe_answer_offline(
+        wav_path,
+        language=language,
+        hotwords=hotwords,
+        model_name=rich_media_whisper_model(),
+    )
+
+
 def process_session(
     conn,
     minio_client: Minio,
@@ -133,6 +164,7 @@ def process_session(
     wait_for_media: bool = True,
 ) -> RichMediaResult:
     lang = _session_language(conn, session_id)
+    hotwords = _load_session_hotwords(conn, session_id)
     qa_rows = _fetch_qa_audio(conn, session_id)
     media = (
         _wait_for_media_chunks(conn, session_id)
@@ -283,8 +315,8 @@ def process_session(
                 all_chapters.extend(chapters)
                 # Backup write-back for report/eval when assemble-time STT skipped.
                 try:
-                    offline_text = transcribe_answer_text_offline(
-                        dest, language=lang, retain_rejected=True
+                    offline_text = transcribe_answer_for_write_back(
+                        dest, language=lang, hotwords=hotwords
                     )
                     if offline_text:
                         write_back_answer_text(
