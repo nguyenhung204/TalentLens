@@ -102,6 +102,7 @@ export function createAnswerProcessingGuard({
       questionText: submission.questionText,
       answerText: submission.answerText,
       answerDurationMs: submission.answerDurationMs,
+      answerStartMs: submission.answerStartMs,
     }).then(armProcessingSafety, failProcessing);
   }
 

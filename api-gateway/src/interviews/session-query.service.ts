@@ -19,13 +19,20 @@ export class SessionQueryService {
 
   /**
    * Correct TTS adelay after the client reports when speech was actually audible.
-   * Matches persist path pattern sessions/{sid}/tts/{qid}-*.wav
+   * Matches the exact persist key sessions/{sid}/tts/{qid}-{seq}.wav and, when
+   * known, the provisional start the clip row was inserted with.
    */
   async updateTtsPlayhead(
     sessionId: string,
     questionId: string,
     startMs: number,
+    provisionalStartMs?: number | null,
   ): Promise<number> {
-    return this.media.updateTtsPlayhead(sessionId, questionId, startMs);
+    return this.media.updateTtsPlayhead(
+      sessionId,
+      questionId,
+      startMs,
+      provisionalStartMs,
+    );
   }
 }

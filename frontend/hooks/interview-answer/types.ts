@@ -7,10 +7,29 @@ import type { SessionQuestion } from '@/types/session';
 
 export type { EndpointingPath, PersistedAnswerSubmission } from '@/features/interviews/types';
 
+/** Recording-clock ms (proctor pauses excluded) when the mic opened for a turn. */
+export interface AnswerStartMark {
+  turnId: string;
+  elapsedMs: number;
+}
+
+/** The mark's ms when it belongs to ``turnId``; null otherwise (stale turn). */
+export function answerStartMsForTurn(
+  mark: AnswerStartMark | null | undefined,
+  turnId: string,
+): number | null {
+  if (!mark || mark.turnId !== turnId) return null;
+  return Number.isFinite(mark.elapsedMs)
+    ? Math.max(0, Math.floor(mark.elapsedMs))
+    : null;
+}
+
 /** In-memory retry payload. Persisted storage intentionally omits answer text. */
 export interface TrackedAnswerSubmission extends PersistedAnswerSubmission {
   answerText: string;
   retryable: boolean;
+  /** Same value on retry so the gateway payload hash stays identical. */
+  answerStartMs?: number | null;
 }
 
 /** Shared mutable state coordinated by transcript, endpointing, and socket handlers. */

@@ -33,11 +33,14 @@ from .offline_transcription import (
     write_back_answer_text,
 )
 from .timeline import (
+    answer_starts_on_recording_clock,
     question_starts_from_chunk_durations,
     remap_chapters_to_questions,
 )
 
 from .repository import (
+    _fetch_answer_start_by_question,
+    _fetch_question_tts_end_by_question,
     _fetch_tts_clips,
     _fetch_qa_audio,
     _fetch_media_chunks,
@@ -95,6 +98,39 @@ def _pip_duration_is_acceptable(
         return rendered > 0
     ratio = min(1.0, max(0.0, float(minimum_ratio)))
     return rendered >= max(1_000, int(expected * ratio))
+
+
+def _summarize_warnings(warnings: list[str], *, limit: int = 1500) -> str | None:
+    """Compact, bounded warning text for ``interview_pip_media.error_message``."""
+    if not warnings:
+        return None
+    text = f"{len(warnings)} warning(s): " + "; ".join(warnings)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _answer_timeline_starts(
+    conn,
+    session_id: str,
+    question_indices: list[int],
+    chunk_start_by_q: dict[int, int],
+) -> dict[int, int]:
+    """Answer-WAV starts on the recording clock (real, else TTS-end estimate)."""
+    answer_start_by_q = _fetch_answer_start_by_question(conn, session_id)
+    try:
+        question_tts_end_by_q = _fetch_question_tts_end_by_question(conn, session_id)
+    except Exception as exc:  # noqa: BLE001 — estimate only
+        logger.warning("Question TTS lookup failed session=%s: %s", session_id, exc)
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        question_tts_end_by_q = {}
+    return answer_starts_on_recording_clock(
+        question_indices,
+        answer_start_by_q=answer_start_by_q,
+        chunk_start_by_q=chunk_start_by_q,
+        question_tts_end_by_q=question_tts_end_by_q,
+    )
 
 
 def _media_chunk_count(media: dict[str, list[tuple[int, str, int]]]) -> int:
@@ -171,6 +207,9 @@ def process_session(
     )
 
     work = Path(tempfile.mkdtemp(prefix=f"richmedia_{session_id[:8]}_"))
+    # Non-fatal losses (a chunk / clip that failed to download) are surfaced in
+    # interview_pip_media.error_message instead of vanishing into logs.
+    warnings: list[str] = []
     try:
         # --- Download camera/screen first so we can ffprobe real durations ---
         # Gateway finalize still writes chunk_index*10s placeholders; chapter
@@ -189,6 +228,7 @@ def process_session(
                 screen_meta.append((path, qi, dest))
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Download screen chunk failed: %s", exc)
+                warnings.append(f"screen chunk {Path(key).name} not downloaded: {exc}")
         for i, (_ms, path, qi) in enumerate(media.get("video") or []):
             bkt, key = parse_s3_path(path, bucket)
             dest = work / f"camera_{i:04d}{Path(key).suffix or '.webm'}"
@@ -198,6 +238,7 @@ def process_session(
                 camera_meta.append((path, qi, dest))
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Download camera chunk failed: %s", exc)
+                warnings.append(f"camera chunk {Path(key).name} not downloaded: {exc}")
 
         if not screen_local and not camera_local:
             if wait_for_media:
@@ -282,6 +323,7 @@ def process_session(
                         qi,
                         conv_exc,
                     )
+                    warnings.append(f"answer audio q{qi} unreadable: {conv_exc}")
                     continue
                 local_wavs[qi] = dest
                 try:
@@ -295,10 +337,16 @@ def process_session(
                     qi,
                     exc,
                 )
+                warnings.append(f"answer audio q{qi} not downloaded: {exc}")
 
+        # Anchor each answer WAV where it really starts, not at the first
+        # chunk tagged with the question (which overlaps greeting/question TTS).
+        answer_starts = _answer_timeline_starts(
+            conn, session_id, list(local_wavs.keys()), media_start_by_q
+        )
         offsets = compute_question_timeline_offsets(
             list(local_wavs.keys()),
-            media_start_by_q=media_start_by_q,
+            media_start_by_q=answer_starts,
             wav_duration_by_q=wav_duration_by_q,
         )
 
@@ -381,28 +429,34 @@ def process_session(
                 tts_local.append(TtsClip(path=dest, start_ms=start_ms))
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Download TTS clip failed: %s", exc)
+                warnings.append(f"AI voice clip {Path(path).name} not downloaded: {exc}")
 
+        stitch_errors: list[str] = []
         ok = stitch_pip_from_chunks(
             screen_chunks=screen_local,
             camera_chunks=camera_local,
             output_path=out_mp4,
             work_dir=work,
             tts_clips=tts_local,
+            errors=stitch_errors,
         )
         if not ok:
+            message = "ffmpeg PiP stitch failed"
+            if stitch_errors:
+                message = f"{message}: {stitch_errors[-1]}"[:2000]
             _upsert_pip(
                 conn,
                 session_id,
                 minio_path=None,
                 duration_ms=0,
                 status="failed",
-                error_message="ffmpeg PiP stitch failed",
+                error_message=message,
             )
             return RichMediaResult(
                 pip_status="failed",
                 duration_ms=0,
                 chapter_count=len(all_chapters),
-                error_message="ffmpeg PiP stitch failed",
+                error_message=message,
             )
 
         duration_ms = probe_duration_ms(out_mp4)
@@ -441,6 +495,7 @@ def process_session(
             minio_path=minio_path,
             duration_ms=duration_ms,
             status="ready",
+            error_message=_summarize_warnings(warnings),
         )
         logger.info("PiP ready session=%s path=%s", session_id, minio_path)
 

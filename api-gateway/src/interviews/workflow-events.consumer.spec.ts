@@ -1,6 +1,7 @@
 import {
   WorkflowEventsConsumer,
   isNonAnswerAction,
+  toAnswerStartMs,
 } from './workflow-events.consumer';
 
 describe('WorkflowEventsConsumer answer_processed receipt', () => {
@@ -235,6 +236,58 @@ describe('WorkflowEventsConsumer poison messages', () => {
       expect.objectContaining({
         reason: 'invalid input syntax for type uuid',
       }),
+    );
+  });
+});
+
+describe('answer start promotion (PiP timeline anchor)', () => {
+  it('parses the pg BIGINT string and rejects junk', () => {
+    expect(toAnswerStartMs('37250')).toBe(37_250);
+    expect(toAnswerStartMs(12.9)).toBe(12);
+    expect(toAnswerStartMs(null)).toBeNull();
+    expect(toAnswerStartMs('')).toBeNull();
+    expect(toAnswerStartMs('-5')).toBeNull();
+    expect(toAnswerStartMs('nope')).toBeNull();
+  });
+
+  it('promotes answer_start_ms from the receipt into interview_qa', async () => {
+    const submissions = {
+      recordWorkflowReceipt: jest.fn().mockResolvedValue({
+        user_id: 'user-1',
+        session_id: 'session-1',
+        submission_id: 'submission-1',
+        turn_id: 'session-1:T2',
+        qa_id: null,
+        question_index: 1,
+        question_text: 'Question',
+        answer_text: 'Answer',
+        answer_audio_path: null,
+        answer_start_ms: '37250',
+      }),
+      attachQAForSession: jest.fn(),
+    };
+    const qa = { upsertAnswer: jest.fn().mockResolvedValue({ id: 'qa-1' }) };
+    const consumer = new WorkflowEventsConsumer(
+      { sendTurnProcessed: jest.fn() } as any,
+      {} as any,
+      {} as any,
+      submissions as any,
+      qa as any,
+      { execute: jest.fn((work) => work({})) } as any,
+      { deadLetter: jest.fn() } as any,
+    );
+
+    await (consumer as any).handleAnswerProcessed({
+      sessionId: 'session-1',
+      submissionId: 'submission-1',
+      turnId: 'session-1:T2',
+      status: 'accepted',
+      appliedAction: 'next',
+    });
+
+    expect(qa.upsertAnswer).toHaveBeenCalledWith(
+      expect.objectContaining({ answerStartMs: 37_250 }),
+      {},
     );
   });
 });

@@ -223,6 +223,7 @@ def _scan_second_voice(
     """Sliding second-speaker scan over each usable answer (see second_voice.py)."""
     reference_qi = voice.get("reference_question_index")
     starts: dict[int, int] = proctoring.get("media_start_by_question") or {}
+    answer_starts: dict[int, int] = proctoring.get("answer_start_by_question") or {}
     tts_windows: list[tuple[int, int]] = proctoring.get("tts_windows") or []
     reference = None
     answers: list[AnswerAudio] = []
@@ -232,14 +233,17 @@ def _scan_second_voice(
             continue
         if q_idx == reference_qi:
             reference = audio
-        offset = starts.get(q_idx)
+        real_start = answer_starts.get(q_idx)
+        offset = real_start if real_start is not None else starts.get(q_idx)
         excluded: list[tuple[int, int]] = []
-        if offset is not None:
+        # Echo exclusion needs the real answer start: the chunk placeholder
+        # sits up to ~30 s early, so its windows land on candidate speech.
+        if real_start is not None:
             length_ms = int(audio.size * 1000 / TARGET_SR)
             excluded = [
-                (s - offset, e - offset)
+                (max(0, s - real_start), e - real_start)
                 for s, e in tts_windows
-                if s < offset + length_ms and e > offset
+                if s < real_start + length_ms and e > real_start
             ]
         answers.append(
             AnswerAudio(

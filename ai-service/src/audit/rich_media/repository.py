@@ -274,6 +274,61 @@ def _session_stt_hotwords(conn, session_id: str) -> list[str]:
     return [str(word).strip() for word in raw if isinstance(word, str) and word.strip()]
 
 
+def _fetch_answer_start_by_question(conn, session_id: str) -> dict[int, int]:
+    """Real answer starts on the recording clock (``interview_qa.answer_start_ms``).
+
+    Sampled by the browser when the mic opened for the answer turn (migration
+    48). A volume without the column degrades to ``{}`` (estimate fallback).
+    """
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT question_index, answer_start_ms
+                FROM interview_qa
+                WHERE session_id = %s
+                  AND answer_start_ms IS NOT NULL
+                """,
+                (session_id,),
+            )
+            rows = cur.fetchall()
+    except Exception:  # noqa: BLE001 — pre-migration-48 volume
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        return {}
+    return {int(qi): max(0, int(ms)) for qi, ms in rows if ms is not None}
+
+
+def _fetch_question_tts_end_by_question(conn, session_id: str) -> dict[int, int]:
+    """End of each question's first (main question) TTS clip, recording clock.
+
+    Soft turns (encourage/clarify…) share the index but come later, so the
+    earliest clip per index is the question itself. Index 0 (greeting,
+    closing, non-bank ids) is skipped.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT question_index, start_ms, end_ms
+            FROM interview_media
+            WHERE session_id = %s
+              AND media_type = 'tts'
+              AND question_index > 0
+            ORDER BY start_ms ASC, created_at ASC
+            """,
+            (session_id,),
+        )
+        rows = cur.fetchall()
+    ends: dict[int, int] = {}
+    for qi, start_ms, end_ms in rows:
+        qi_i = int(qi)
+        if qi_i not in ends:
+            ends[qi_i] = max(int(start_ms or 0), int(end_ms or 0))
+    return ends
+
+
 def _fetch_tts_windows(conn, session_id: str) -> list[tuple[int, int]]:
     """``[(start_ms, end_ms), ...]`` of persisted AI TTS clips (recording clock)."""
     with conn.cursor() as cur:

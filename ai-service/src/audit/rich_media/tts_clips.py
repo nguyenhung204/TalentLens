@@ -43,6 +43,20 @@ def _safe_key_part(value: str, *, fallback: str = "unknown", max_len: int = 80) 
     return cleaned[:max_len]
 
 
+def tts_clip_key_pattern(question_id: str) -> str:
+    """POSIX regex matching exactly ``.../tts/{qid}-{seq}.wav`` for one id.
+
+    ``seq`` never contains ``-``, so ``hr-q-2`` does not match the soft-turn
+    clip ``hr-q-2-encourage-1-<seq>.wav`` (a ``LIKE '%/tts/hr-q-2-%'`` did, and
+    ``_`` in a sanitised id was a LIKE wildcard). Mirrors the gateway's
+    ``ttsClipKeyPattern``.
+    """
+    qid = _safe_key_part(question_id, fallback="unknown")
+    # Sanitised ids hold only [A-Za-z0-9._-]; '.' is the one regex metachar.
+    escaped = qid.replace(".", r"\.")
+    return rf"/tts/{escaped}-[^/-]+\.wav$"
+
+
 def wav_duration_ms(wav_bytes: bytes) -> int:
     """Return PCM duration in ms; 0 on parse failure."""
     if not wav_bytes:
@@ -106,13 +120,21 @@ def persist_tts_clip(
     """Upload WAV + insert interview_media(media_type='tts'). Returns s3 path or None.
 
     ``seq`` defaults to a unique suffix so replay never overwrites prior objects.
-    Prior TTS rows for the same question_id are replaced so PiP does not double-amix.
+    A prior row of the *same* question key whose window overlaps this clip is
+    the same playback persisted again (retry / barge-in re-request) and is
+    replaced so PiP does not double-amix. A non-overlapping one is a genuine
+    repeat-question replay and is kept.
     """
     if not wav_bytes or not session_id:
         return None
     sid = _safe_key_part(session_id, fallback="session")
     qid = _safe_key_part(question_id, fallback="unknown")
-    seq_part = str(seq) if seq is not None else uuid.uuid4().hex[:12]
+    # No '-' in seq: the exact key pattern relies on it.
+    seq_part = (
+        _safe_key_part(str(seq), fallback="0").replace("-", "_")
+        if seq is not None
+        else uuid.uuid4().hex[:12]
+    )
     object_key = f"sessions/{sid}/tts/{qid}-{seq_part}.wav"
     try:
         minio_client.put_object(
@@ -142,15 +164,22 @@ def persist_tts_clip(
         conn = db_connect()
         try:
             with conn.cursor() as cur:
-                # Drop prior clips for this question so replay does not double-amix.
+                # Same playback persisted twice → keep only the newest copy.
                 cur.execute(
                     """
                     DELETE FROM interview_media
                     WHERE session_id = %s
                       AND media_type = 'tts'
-                      AND minio_path LIKE %s
+                      AND minio_path ~ %s
+                      AND start_ms < %s
+                      AND GREATEST(end_ms, start_ms + 1) > %s
                     """,
-                    (session_id, f"%/tts/{qid}-%"),
+                    (
+                        session_id,
+                        tts_clip_key_pattern(question_id),
+                        max(end_ms, start_ms + 1),
+                        start_ms,
+                    ),
                 )
                 cur.execute(
                     """

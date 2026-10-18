@@ -28,6 +28,7 @@ export interface AnswerSubmissionRow {
   answer_text: string;
   answer_audio_path: string | null;
   answer_duration_ms: number;
+  answer_start_ms?: string | number | null;
   qa_id: string | null;
   status: AnswerSubmissionStatus;
   workflow_status: WorkflowSubmissionStatus | null;
@@ -55,6 +56,8 @@ export interface CreateAnswerSubmissionInput {
   answerText: string;
   answerAudioPath?: string | null;
   answerDurationMs: number;
+  /** Recording-clock ms when the mic opened for the answer (migration 48). */
+  answerStartMs?: number | null;
 }
 
 /**
@@ -72,8 +75,8 @@ export class AnswerSubmissionRepository extends BaseRepository {
       `INSERT INTO interview_answer_submissions (
          session_id, user_id, submission_id, payload_hash, question_id, turn_id,
          question_index, question_text, answer_text, answer_audio_path,
-         answer_duration_ms
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         answer_duration_ms, answer_start_ms
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
        ON CONFLICT (session_id, submission_id) DO NOTHING
        RETURNING *`,
       [
@@ -88,6 +91,7 @@ export class AnswerSubmissionRepository extends BaseRepository {
         input.answerText,
         input.answerAudioPath ?? null,
         input.answerDurationMs,
+        input.answerStartMs ?? null,
       ],
     );
     if (inserted.rows[0]) return { created: true, row: inserted.rows[0] };

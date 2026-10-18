@@ -4,6 +4,7 @@ import {
   startInterviewSession,
   submitInterviewAnswer,
 } from '@/features/interviews/api';
+import { answerStartMsForTurn } from '@/hooks/interview-answer/types';
 
 describe('interview API contract', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
@@ -81,5 +82,33 @@ describe('interview API contract', () => {
     expect(fetchMock.mock.calls[1][0]).toBe(
       'http://localhost:3001/media/sessions/session-1/reserve-chunk',
     );
+  });
+
+  it('sends answer_start_ms only when the recording-clock mark exists', async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    const base = {
+      sessionId: 'session-1',
+      questionIndex: 1,
+      questionId: 'hr-q-1',
+      turnId: 'session-1:T2',
+      submissionId: 'submission-1',
+      questionText: 'Intro?',
+      answerText: 'I build APIs.',
+      answerDurationMs: 3_000,
+    };
+    await submitInterviewAnswer({ ...base, answerStartMs: 37_250 });
+    await submitInterviewAnswer({ ...base, answerStartMs: null });
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).answer_start_ms).toBe(37_250);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).not.toHaveProperty(
+      'answer_start_ms',
+    );
+  });
+
+  it('answer start mark applies only to its own turn', () => {
+    const mark = { turnId: 'session-1:T2', elapsedMs: 37_250.7 };
+    expect(answerStartMsForTurn(mark, 'session-1:T2')).toBe(37_250);
+    expect(answerStartMsForTurn(mark, 'session-1:T3')).toBeNull();
+    expect(answerStartMsForTurn(null, 'session-1:T2')).toBeNull();
   });
 });

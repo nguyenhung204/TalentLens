@@ -26,6 +26,8 @@ export interface UpsertAnswerInput {
   questionText: string;
   answerText: string;
   answerAudioPath?: string | null;
+  /** Recording-clock ms when the mic opened for this answer (migration 48). */
+  answerStartMs?: number | null;
 }
 
 export interface OfflineTranscriptProgress {
@@ -45,8 +47,8 @@ export class InterviewQARepository extends BaseRepository {
     input: UpsertAnswerInput,
     client?: PoolClient,
   ): Promise<QARow> {
-    const sql = `INSERT INTO interview_qa (session_id, question_index, question_text, answer_text, answer_audio_path)
-       VALUES ($1, $2, $3, $4, $5)
+    const sql = `INSERT INTO interview_qa (session_id, question_index, question_text, answer_text, answer_audio_path, answer_start_ms)
+       VALUES ($1, $2, $3, $4, $5, $6)
        ON CONFLICT (session_id, question_index)
        DO UPDATE SET
          answer_text = CASE
@@ -61,7 +63,10 @@ export class InterviewQARepository extends BaseRepository {
            ELSE interview_qa.answer_text || E'\\n' || EXCLUDED.answer_text
          END,
          question_text = EXCLUDED.question_text,
-         answer_audio_path = COALESCE(EXCLUDED.answer_audio_path, interview_qa.answer_audio_path)
+         answer_audio_path = COALESCE(EXCLUDED.answer_audio_path, interview_qa.answer_audio_path),
+         -- Follows the newest turn like answer_audio_path: the stored WAV is
+         -- the latest turn's recording, so its start must be too.
+         answer_start_ms = COALESCE(EXCLUDED.answer_start_ms, interview_qa.answer_start_ms)
        RETURNING *`;
     const values = [
       input.sessionId,
@@ -69,6 +74,7 @@ export class InterviewQARepository extends BaseRepository {
       input.questionText,
       input.answerText,
       input.answerAudioPath ?? null,
+      input.answerStartMs ?? null,
     ];
     const result = client
       ? await this.queryWith<QARow>(client, sql, values)

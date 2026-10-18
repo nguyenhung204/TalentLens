@@ -57,3 +57,47 @@ describe('TtsPlaybackService stream lifecycle', () => {
     expect(second.sendStreamState).toHaveBeenCalledWith(2, 'started');
   });
 });
+
+describe('TtsPlaybackService recording-clock timing', () => {
+  afterEach(() => jest.useRealTimers());
+
+  it('caps extrapolation from a stale clock sample (proctor pause)', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_000_000);
+    const generateTTS = jest.fn();
+    const service = new TtsPlaybackService(
+      { generateTTS } as never,
+      {} as never,
+    );
+    service.recordClock('s1', 30_000.6);
+    // 90 s of wall time pass while the browser clock was frozen.
+    jest.setSystemTime(1_090_000);
+    service.request('u1', 's1', 'Câu hỏi', 'vi', 'hr-q-1', callbacks());
+
+    const request = generateTTS.mock.calls[0][0];
+    expect(request.ttsStartMs).toBe(36_000);
+    expect(Number.isInteger(request.ttsStartMs)).toBe(true);
+  });
+
+  it('corrects only the clip inserted with this playback’s provisional start', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(2_000_000);
+    const updateTtsPlayhead = jest.fn().mockResolvedValue(1);
+    const service = new TtsPlaybackService(
+      { generateTTS: jest.fn() } as never,
+      { updateTtsPlayhead } as never,
+    );
+    service.recordClock('s1', 40_000);
+    service.request('u1', 's1', 'Nhắc lại', 'vi', 'hr-q-2', callbacks());
+    service.applyPlayhead('s1', 'hr-q-2', 41_250.9);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(updateTtsPlayhead).toHaveBeenCalledWith(
+      's1',
+      'hr-q-2',
+      41_250,
+      40_000,
+    );
+  });
+});

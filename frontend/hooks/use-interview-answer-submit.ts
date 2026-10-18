@@ -20,6 +20,7 @@ import {
   submitTranscriptForTurn,
 } from './interview-answer/submission-actions';
 import type {
+  AnswerStartMark,
   EndpointingPath,
   InterviewAnswerSubmitRefs,
   PersistedAnswerSubmission,
@@ -42,6 +43,8 @@ interface UseInterviewAnswerSubmitOptions {
   proctorPausedRef: MutableRefObject<boolean>;
   /** Speech-clock start (ms since epoch) for answer_duration_ms. */
   listenStartedAtRef: MutableRefObject<number | null>;
+  /** Recording-clock ms when the mic opened for the turn (PiP anchor). */
+  answerStartRef?: MutableRefObject<AnswerStartMark | null>;
 }
 
 /** Stable answer-submit facade for transcript, endpointing, and socket handlers. */
@@ -53,6 +56,7 @@ export function useInterviewAnswerSubmit({
   clearListenTimersRef,
   proctorPausedRef,
   listenStartedAtRef,
+  answerStartRef,
 }: UseInterviewAnswerSubmitOptions) {
   const setPartialTranscript = useInterviewSessionStore(
     (state) => state.setPartialTranscript,
@@ -251,6 +255,7 @@ export function useInterviewAnswerSubmit({
         armListenTimersRef,
         proctorPausedRef,
         listenStartedAtRef,
+        answerStartRef,
         isProcessingRef,
         submittedTurnIdsRef,
         noAnswerSentForTurnRef,
@@ -270,6 +275,7 @@ export function useInterviewAnswerSubmit({
       beginProcessing,
       endProcessing,
       listenStartedAtRef,
+      answerStartRef,
       proctorPausedRef,
       resetAnswerBuffers,
       sessionId,

@@ -288,8 +288,13 @@ def stitch_pip_from_chunks(
     output_path: Path,
     work_dir: Path,
     tts_clips: list[TtsClip] | None = None,
+    errors: list[str] | None = None,
 ) -> bool:
-    """Remux → concat → overlay; mic from camera + optional delayed TTS amix."""
+    """Remux → concat → overlay; mic from camera + optional delayed TTS amix.
+
+    ``errors`` (optional) collects a short reason for each failed FFmpeg pass
+    so the caller can persist it in ``interview_pip_media.error_message``.
+    """
     clips = list(tts_clips or [])
     if not screen_chunks and not camera_chunks:
         logger.warning("No screen or camera chunks to stitch")
@@ -316,34 +321,44 @@ def stitch_pip_from_chunks(
     _write_concat_list(screen_cfr, screen_list)
     _write_concat_list(camera_cfr, camera_list)
 
-    video_duration_ms = sum(probe_duration_ms(p) for p in screen_cfr)
-    if video_duration_ms <= 0:
-        video_duration_ms = sum(probe_duration_ms(p) for p in camera_cfr)
+    screen_ms = sum(probe_duration_ms(p) for p in screen_cfr)
+    camera_ms = (
+        screen_ms if single_track else sum(probe_duration_ms(p) for p in camera_cfr)
+    )
+    # The recording lasts as long as its longest track: a screen share that
+    # stopped early is padded (last frame cloned) under the camera.
+    video_duration_ms = max(screen_ms, camera_ms)
+    screen_pad_ms = max(0, camera_ms - screen_ms) if screen_ms > 0 else 0
+    # Silent mic only when ffprobe *shows* no audio stream; unknown = has audio.
+    mic_present = any(has_audio_stream(p) is not False for p in camera_cfr)
     logger.info(
-        "PiP stitch video_duration_ms=%d tts_clips=%d",
+        "PiP stitch video_duration_ms=%d screen_ms=%d camera_ms=%d "
+        "screen_pad_ms=%d mic_present=%s tts_clips=%d",
         video_duration_ms,
+        screen_ms,
+        camera_ms,
+        screen_pad_ms,
+        mic_present,
         len(clips),
     )
 
     ffmpeg = _ffmpeg_bin()
     if single_track:
         return _stitch_single_track(
-            ffmpeg, screen_list, output_path, clips, video_duration_ms
+            ffmpeg,
+            screen_list,
+            output_path,
+            clips,
+            video_duration_ms,
+            mic_present=mic_present,
+            errors=errors,
         )
 
-    # Prefer camera mic; on missing [1:a] inject anullsrc (Fatal crash otherwise).
-    if _stitch_dual(
-        ffmpeg,
-        screen_list,
-        camera_list,
-        output_path,
-        clips,
-        video_duration_ms,
-        use_anullsrc=False,
-    ):
-        return True
-
-    logger.warning("PiP stitch with camera audio failed, retrying anullsrc mic base")
+    # A camera with a mic must keep it: a failure is reported, never retried
+    # with silent audio (that shipped "ready" recordings without the voice).
+    # anullsrc is the mic base only when the camera input has no audio stream.
+    if not mic_present:
+        logger.warning("Camera input has no audio stream; using anullsrc mic base")
     return _stitch_dual(
         ffmpeg,
         screen_list,
@@ -351,8 +366,41 @@ def stitch_pip_from_chunks(
         output_path,
         clips,
         video_duration_ms,
-        use_anullsrc=True,
+        use_anullsrc=not mic_present,
+        screen_pad_ms=screen_pad_ms,
+        errors=errors,
     )
+
+
+def has_audio_stream(path: Path) -> bool | None:
+    """True/False when ffprobe can tell whether ``path`` has an audio stream;
+    None when probing itself failed (callers must not assume silence)."""
+    ffprobe = shutil.which("ffprobe") or "ffprobe"
+    try:
+        proc = subprocess.run(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-select_streams",
+                "a",
+                "-show_entries",
+                "stream=index",
+                "-of",
+                "csv=p=0",
+                str(path),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("ffprobe audio check failed: %s", exc)
+        return None
+    if proc.returncode != 0:
+        return None
+    return bool(proc.stdout.strip())
 
 
 def probe_duration_ms(path: Path) -> int:

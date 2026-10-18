@@ -192,6 +192,7 @@ export class InterviewService {
         answerText: dto.answer_text,
         answerAudioPath: dto.answer_audio_path ?? null,
         answerDurationMs: dto.answer_duration_ms ?? 0,
+        answerStartMs: dto.answer_start_ms ?? null,
       });
 
       if (!claim.created) {
@@ -236,6 +237,10 @@ export class InterviewService {
           answerText: dto.answer_text,
           answerAudioPath: dto.answer_audio_path ?? '',
           answerDurationMs: dto.answer_duration_ms ?? 0,
+          // Only when sent, so retries from older clients keep their hash.
+          ...(dto.answer_start_ms != null
+            ? { answerStartMs: dto.answer_start_ms }
+            : {}),
         }),
       )
       .digest('hex');

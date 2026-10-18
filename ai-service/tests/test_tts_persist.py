@@ -16,6 +16,7 @@ from audit.tts_persist import (
     question_index_from_id,
     wav_duration_ms,
 )
+from audit.rich_media.tts_clips import tts_clip_key_pattern
 
 
 def _wav_bytes(*, frames: bytes = b"\x00\x01" * 100, rate: int = 22050) -> bytes:
@@ -123,3 +124,61 @@ def test_persist_tts_clip_unique_seq_by_default():
         db_connect=None,
     )
     assert a and b and a != b
+
+
+def test_tts_clip_key_pattern_is_exact_per_question():
+    import re
+
+    pattern = tts_clip_key_pattern("hr-q-2")
+    assert re.search(pattern, "s3://b/sessions/s/tts/hr-q-2-69b56d0cf8c9.wav")
+    # Soft-turn sibling and a longer index must not match (old LIKE did).
+    assert not re.search(pattern, "s3://b/sessions/s/tts/hr-q-2-encourage-1-4c1ef70633ab.wav")
+    assert not re.search(pattern, "s3://b/sessions/s/tts/hr-q-20-abc.wav")
+    # '_' is literal, not a single-char wildcard.
+    assert not re.search(tts_clip_key_pattern("a b"), "/tts/aXb-abc.wav")
+    assert re.search(tts_clip_key_pattern("a b"), "/tts/a_b-abc.wav")
+
+
+def test_persist_tts_clip_replaces_only_overlapping_same_key_rows():
+    minio = MagicMock()
+    conn = MagicMock()
+    cur = MagicMock()
+    conn.cursor.return_value.__enter__.return_value = cur
+    conn.cursor.return_value.__exit__.return_value = False
+
+    persist_tts_clip(
+        minio_client=minio,
+        bucket="b",
+        session_id="s1",
+        question_id="hr-q-2",
+        tts_start_ms=78_000,
+        wav_bytes=_wav_bytes(),
+        db_connect=lambda: conn,
+    )
+
+    delete_sql, delete_args = cur.execute.call_args_list[0][0]
+    assert "LIKE" not in delete_sql
+    assert "minio_path ~ %s" in delete_sql
+    assert "start_ms < %s" in delete_sql
+    assert delete_args[1] == tts_clip_key_pattern("hr-q-2")
+    # Window bounds: a repeat-question replay earlier in the session (its
+    # end_ms <= 78000) survives; only an overlapping copy is replaced.
+    assert delete_args[3] == 78_000
+    assert delete_args[2] > 78_000
+
+
+def test_persist_tts_clip_seq_never_contains_a_dash():
+    minio = MagicMock()
+    path = persist_tts_clip(
+        minio_client=minio,
+        bucket="b",
+        session_id="s1",
+        question_id="hr-q-1",
+        tts_start_ms=0,
+        wav_bytes=_wav_bytes(),
+        db_connect=None,
+        seq="a-b",
+    )
+    import re
+
+    assert path and re.search(tts_clip_key_pattern("hr-q-1"), path)

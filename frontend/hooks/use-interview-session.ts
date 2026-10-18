@@ -6,6 +6,7 @@ import { useAudioRecorder } from './use-audio-recorder';
 import { useTTSPlayer } from './use-tts-player';
 import { useFlowControl } from './use-flow-control';
 import { useInterviewAnswerSubmit } from './use-interview-answer-submit';
+import type { AnswerStartMark } from './interview-answer/types';
 import { useInterviewEndpointing } from './use-interview-endpointing';
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
 import { showToast } from '@/components/toast-stack';
@@ -232,6 +233,17 @@ export function useInterviewSession({
     [socketEmit, sessionId],
   );
 
+  // Recording-clock ms when the mic first opens for a turn: the answer WAV
+  // starts here, so rich-media chapters / echo exclusion anchor on it.
+  const answerStartRef = useRef<AnswerStartMark | null>(null);
+  const markAnswerStart = useCallback(() => {
+    const turnId = useInterviewSessionStore.getState().currentQuestion?.turnId;
+    if (!turnId || answerStartRef.current?.turnId === turnId) return;
+    const elapsed = getRecordingElapsedMsRef.current?.() ?? null;
+    if (elapsed == null || !Number.isFinite(elapsed)) return;
+    answerStartRef.current = { turnId, elapsedMs: Math.floor(elapsed) };
+  }, []);
+
   const {
     enqueueChunk,
     beginStream,
@@ -257,10 +269,18 @@ export function useInterviewSession({
     // Do NOT start answer_duration clock here — silence after TTS would
     // inflate meaty/clarify. Clock starts on first substantive speech.
     const resumeTimer = window.setTimeout(() => {
+      markAnswerStart();
       resumeSending();
     }, POST_TTS_ECHO_GUARD_MS);
     return () => window.clearTimeout(resumeTimer);
-  }, [isTTSPlaying, isProcessing, pauseSending, resumeSending, autoStartMic]);
+  }, [
+    isTTSPlaying,
+    isProcessing,
+    pauseSending,
+    resumeSending,
+    autoStartMic,
+    markAnswerStart,
+  ]);
 
   const control = useSessionControlRefs();
   const { proctorPausedRef, suppressTtsRef, listenStartedAtRef } = control;
@@ -291,6 +311,7 @@ export function useInterviewSession({
     clearListenTimersRef: clearListenTimersBridgeRef,
     proctorPausedRef,
     listenStartedAtRef,
+    answerStartRef,
   });
 
   const {

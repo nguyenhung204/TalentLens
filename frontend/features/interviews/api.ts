@@ -128,6 +128,9 @@ export function submitInterviewAnswer(
         question_text: input.questionText,
         answer_text: input.answerText,
         answer_duration_ms: input.answerDurationMs,
+        ...(input.answerStartMs != null
+          ? { answer_start_ms: input.answerStartMs }
+          : {}),
       }),
     },
     'Failed to submit interview answer',

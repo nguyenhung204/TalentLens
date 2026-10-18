@@ -109,8 +109,11 @@ def compute_question_timeline_offsets(
 ) -> dict[int, int]:
     """Map each question_index → global PiP timeline offset (ms).
 
-    Prefer min(interview_media.start_ms) per question. Fallback: cumulative
-    sum of prior answer WAV durations (ordered by question_index).
+    ``media_start_by_q`` must be where each answer WAV *starts* on the
+    recording clock — see ``timeline.answer_starts_on_recording_clock`` (real
+    ``answer_start_ms``, else max(chunk start, question TTS end)). Never pass
+    raw first-chunk starts: that chunk begins before the question is spoken.
+    Fallback: cumulative sum of prior answer WAV durations.
     """
     media_start_by_q = media_start_by_q or {}
     wav_duration_by_q = wav_duration_by_q or {}

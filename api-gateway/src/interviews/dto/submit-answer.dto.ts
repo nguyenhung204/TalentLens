@@ -53,4 +53,15 @@ export class SubmitAnswerDto {
   @Min(0)
   @Max(120_000)
   answer_duration_ms?: number;
+
+  /**
+   * Recording-clock ms (proctor pauses excluded) when the mic opened for this
+   * answer turn. Anchors the answer WAV on the PiP timeline (migration 48).
+   */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(86_400_000)
+  answer_start_ms?: number;
 }

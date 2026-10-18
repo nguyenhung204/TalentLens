@@ -86,6 +86,7 @@ describe('InterviewService', () => {
       expect.objectContaining({
         submissionId: 'submission-1',
         questionId: 'question-1',
+        answerStartMs: null,
       }),
     );
     expect(qaRepo.upsertAnswer).not.toHaveBeenCalled();

@@ -9,7 +9,12 @@ import { isSubstantiveAnswer } from '@/lib/interview/transcript';
 import { SERVER_TRAILING_SILENCE_MS, emitInterviewSlo } from '@/lib/interview-slo';
 import type { SessionQuestion } from '@/types/session';
 import { createAnswerSubmissionId, persistAnswerSubmission } from './submission-storage';
-import type { EndpointingPath, TrackedAnswerSubmission } from './types';
+import {
+  answerStartMsForTurn,
+  type AnswerStartMark,
+  type EndpointingPath,
+  type TrackedAnswerSubmission,
+} from './types';
 
 interface NoAnswerActionOptions {
   sessionId: string;
@@ -102,6 +107,8 @@ interface SubmitTranscriptActionOptions {
   armListenTimersRef: MutableRefObject<() => void>;
   proctorPausedRef: MutableRefObject<boolean>;
   listenStartedAtRef: MutableRefObject<number | null>;
+  /** Recording-clock ms when the mic opened for a turn (PiP answer anchor). */
+  answerStartRef?: MutableRefObject<AnswerStartMark | null>;
   isProcessingRef: MutableRefObject<boolean>;
   submittedTurnIdsRef: MutableRefObject<Set<string>>;
   noAnswerSentForTurnRef: MutableRefObject<string | null>;
@@ -129,6 +136,7 @@ export async function submitTranscriptForTurn({
   armListenTimersRef,
   proctorPausedRef,
   listenStartedAtRef,
+  answerStartRef,
   isProcessingRef,
   submittedTurnIdsRef,
   noAnswerSentForTurnRef,
@@ -163,6 +171,7 @@ export async function submitTranscriptForTurn({
       ? 0
       : Math.min(120_000, Math.max(0, Date.now() - startedAt));
   listenStartedAtRef.current = null;
+  const answerStartMs = answerStartMsForTurn(answerStartRef?.current, turnId);
 
   const submissionId = createAnswerSubmissionId();
   lastAnswerSubmissionRef.current = {
@@ -173,6 +182,7 @@ export async function submitTranscriptForTurn({
     questionText: mainQuestion.questionText,
     answerText: trimmed,
     answerDurationMs,
+    answerStartMs,
     retryable: true,
   };
   persistAnswerSubmission(sessionId, {
@@ -221,6 +231,7 @@ export async function submitTranscriptForTurn({
       questionText: mainQuestion.questionText,
       answerText: trimmed,
       answerDurationMs,
+      answerStartMs,
     });
     return true;
   } catch {

@@ -19,6 +19,42 @@ def question_starts_from_chunk_durations(
     return starts
 
 
+def answer_starts_on_recording_clock(
+    question_indices: list[int],
+    *,
+    answer_start_by_q: dict[int, int] | None = None,
+    chunk_start_by_q: dict[int, int] | None = None,
+    question_tts_end_by_q: dict[int, int] | None = None,
+) -> dict[int, int]:
+    """Where each answer WAV begins on the PiP / recording timeline (ms).
+
+    1. ``answer_start_by_q`` — real start sampled by the browser when the mic
+       opened for the answer (``interview_qa.answer_start_ms``).
+    2. Otherwise ``max(chunk start, end of that question's TTS clip)``: the
+       first 10 s chunk tagged with a question usually begins while the
+       greeting / question is still being spoken, and the candidate cannot
+       answer before the question audio ends.
+    3. Neither known → omitted (caller falls back to cumulative WAV order).
+    """
+    answer_start_by_q = answer_start_by_q or {}
+    chunk_start_by_q = chunk_start_by_q or {}
+    question_tts_end_by_q = question_tts_end_by_q or {}
+    starts: dict[int, int] = {}
+    for qi in sorted(set(int(q) for q in question_indices)):
+        real = answer_start_by_q.get(qi)
+        if real is not None:
+            starts[qi] = max(0, int(real))
+            continue
+        candidates = [
+            int(v)
+            for v in (chunk_start_by_q.get(qi), question_tts_end_by_q.get(qi))
+            if v is not None
+        ]
+        if candidates:
+            starts[qi] = max(0, max(candidates))
+    return starts
+
+
 # A sentence is the AI's when at least this share of it lies inside a TTS clip.
 AI_SPEAKER_MIN_OVERLAP = 0.5
 

@@ -33,6 +33,8 @@ export interface SubmitInterviewAnswerInput {
   questionText: string;
   answerText: string;
   answerDurationMs: number;
+  /** Recording-clock ms when the mic opened for this answer turn. */
+  answerStartMs?: number | null;
 }
 
 export type EndpointingPath =

@@ -54,3 +54,26 @@ describe('InterviewQARepository audio attach idempotency', () => {
     expect(sql).toContain('AND answer_text_corrected_at IS NULL');
   });
 });
+
+describe('InterviewQARepository answer start (migration 48)', () => {
+  const query = jest.fn();
+  const repository = new InterviewQARepository({
+    query,
+  } as unknown as DatabaseService);
+
+  it('stores answer_start_ms following the newest turn like the audio path', async () => {
+    query.mockResolvedValue({ rows: [{ id: 'qa-1' }] });
+    await repository.upsertAnswer({
+      sessionId: 's1',
+      questionIndex: 1,
+      questionText: 'Q',
+      answerText: 'A',
+      answerStartMs: 37_250,
+    });
+    const [sql, values] = query.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain(
+      'answer_start_ms = COALESCE(EXCLUDED.answer_start_ms, interview_qa.answer_start_ms)',
+    );
+    expect(values[5]).toBe(37_250);
+  });
+});

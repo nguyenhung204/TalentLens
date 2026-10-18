@@ -65,8 +65,8 @@ def fetch_proctoring_context(conn: Any, session_id: str) -> dict[str, Any]:
         for t, n, d in episode_rows
     }
 
-    # Answer start on the recording clock ~ first camera chunk of the question
-    # (rich-media rewrites these from probed durations; placeholder otherwise).
+    # First camera chunk of the question: a placeholder / estimate only (the
+    # chunk begins while the question is still being spoken). Display offset.
     starts = _query(
         conn,
         """
@@ -74,6 +74,17 @@ def fetch_proctoring_context(conn: Any, session_id: str) -> dict[str, Any]:
         FROM interview_media
         WHERE session_id = %s AND media_type = 'video'
         GROUP BY question_index
+        """,
+        (session_id,),
+    )
+    # Real answer start sampled by the browser when the mic opened (migration
+    # 48). Only this may anchor TTS echo exclusion inside the answer WAV.
+    answer_starts = _query(
+        conn,
+        """
+        SELECT question_index, answer_start_ms
+        FROM interview_qa
+        WHERE session_id = %s AND answer_start_ms IS NOT NULL
         """,
         (session_id,),
     )
@@ -93,5 +104,8 @@ def fetch_proctoring_context(conn: Any, session_id: str) -> dict[str, Any]:
         "interrupt_reasons": sorted(reasons),
         "episodes": episodes,
         "media_start_by_question": {int(q): int(s or 0) for q, s in starts},
+        "answer_start_by_question": {
+            int(q): max(0, int(s)) for q, s in answer_starts if s is not None
+        },
         "tts_windows": [(int(s or 0), int(e or 0)) for s, e in tts],
     }

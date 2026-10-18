@@ -42,6 +42,13 @@ export function isNonAnswerAction(appliedAction?: string): boolean {
   return NON_ANSWER_ACTIONS.has((appliedAction ?? '').trim().toLowerCase());
 }
 
+/** BIGINT arrives from pg as a string; null when absent/invalid. */
+export function toAnswerStartMs(raw: unknown): number | null {
+  if (raw == null || raw === '') return null;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
+}
+
 /**
  * Represents a question generated event published by the Workflow Service
  * when a new interview question is produced by the AI Service.
@@ -392,6 +399,7 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
           questionText: receipt.question_text,
           answerText: receipt.answer_text,
           answerAudioPath: receipt.answer_audio_path,
+          answerStartMs: toAnswerStartMs(receipt.answer_start_ms),
         },
         client,
       );
