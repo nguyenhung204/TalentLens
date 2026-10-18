@@ -54,8 +54,25 @@ async function readUser(response: Response): Promise<SessionUser | null> {
 /** Web Lock name that serialises refresh across every tab of this origin. */
 const REFRESH_LOCK = 'talentlens-auth-refresh';
 
-function rotate(): Promise<SessionUser | null> {
-  return request('/auth/refresh', { method: 'POST' }).then(readUser);
+/**
+ * Upper bound for one refresh while the cross-tab lock is held. A hung request
+ * would otherwise keep the lock forever and stall every tab's 401 recovery;
+ * aborting maps to "no session" (same as any failed rotation).
+ */
+const REFRESH_TIMEOUT_MS = 15_000;
+
+async function rotate(): Promise<SessionUser | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REFRESH_TIMEOUT_MS);
+  try {
+    const response = await request('/auth/refresh', {
+      method: 'POST',
+      signal: controller.signal,
+    });
+    return await readUser(response);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
