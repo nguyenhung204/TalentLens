@@ -415,13 +415,17 @@ describe('RealtimeGateway', () => {
       expect(extend).toHaveBeenCalledWith(client);
 
       extend.mockClear();
-      mockSessionQuery.getSession.mockRejectedValueOnce(new Error('nope'));
+      // Another user's session: the ownership check fails, nothing extends.
+      mockSessionQuery.getSession.mockResolvedValueOnce({
+        user_id: 'someone-else',
+      });
+      const intruder = createMockSocket();
+      intruder.data = { userId: 'user-123' };
       await expect(
-        gateway.handleSessionJoin(createMockSocket(), {
-          sessionId: 'session-abc',
-        }),
+        gateway.handleSessionJoin(intruder, { sessionId: 'session-abc' }),
       ).rejects.toThrow();
       expect(extend).not.toHaveBeenCalled();
+      extend.mockRestore();
     });
 
     it('should resolve and store the session language preference', async () => {
