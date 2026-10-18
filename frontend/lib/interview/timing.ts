@@ -13,7 +13,8 @@
 /**
  * No substantive speech yet — time to think / read the question. Each window
  * reports one `session:no_answer`; server tier 1 = gentle "take your time",
- * tier 2 = offer to repeat the question.
+ * tier 2 = spoken hint "just say 'repeat the question'" (the candidate asks
+ * by voice; there is no repeat button).
  */
 export const NO_SPEECH_SILENCE_MS = 15_000;
 
@@ -35,7 +36,10 @@ export const END_TURN_SILENCE_EXTENDED_MS = 9_000;
 /** An answer shorter than this many words is "still short" → extended wait. */
 export const SHORT_ANSWER_WORDS = 12;
 
-/** "Give me more time" button: pause silence counting for this long. */
+/**
+ * Spoken "give me a moment" hold: pause silence counting for this long.
+ * Must equal workflow-service `VoiceHoldSeconds` (checked by a Go test).
+ */
 export const EXTRA_THINK_TIME_MS = 30_000;
 
 /**

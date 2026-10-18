@@ -76,6 +76,10 @@ def test_persona_is_friendly_assistant_not_proctor():
     assert "nhắc lại câu hỏi" in vi and "tiếng Anh" in vi and "đúng tuyệt đối" in vi
     en = question_gen.GREETING_FALLBACK["en"]
     assert "repeat" in en and "Vietnamese" in en and "perfect answer" in en
+    # Voice-first help: the greeting names the spoken phrases once.
+    assert '"cho tôi suy nghĩ chút"' in vi and '"nhắc lại câu hỏi"' in vi
+    assert '"repeat the question"' in en and '"let me think"' in en
+    assert '"repeat the question"' in question_gen.GREETING_SYSTEM_PROMPT
     assert "Introduce yourself briefly as the TalentLens interview assistant" in (
         question_gen.GREETING_SYSTEM_PROMPT
     )

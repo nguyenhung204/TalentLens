@@ -48,6 +48,11 @@ export interface AnswerCommands {
   failProcessing: () => void;
   resetAnswerBuffers: () => void;
   syncDraftTranscript: () => void;
+  /**
+   * Submit a spoken "repeat the question" / "let me think" turn at once
+   * (short text allowed); the workflow answers it.
+   */
+  submitVoiceIntent?: (text: string) => void;
 }
 
 /** TTS player commands consumed by socket handlers. */

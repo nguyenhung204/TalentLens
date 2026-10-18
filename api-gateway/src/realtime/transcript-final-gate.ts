@@ -6,6 +6,7 @@
  * finals can flush once their combination is substantive.
  */
 import { Logger } from '@nestjs/common';
+import { matchVoiceIntent } from './voice-intent';
 
 /**
  * STT snippets that should never become candidate answers: punctuation,
@@ -204,6 +205,13 @@ export function evaluateTranscriptFinal(
   // short answers ("yes", "không", "5") submit immediately — coalescing or
   // dropping them swallows valid answers to closed questions.
   if (isAcronymOnly(words) || isShortValidAnswer(clean)) {
+    coalesceBySession.delete(sessionId);
+    return { shouldSubmit: true, cleanText: merged };
+  }
+
+  // Spoken "nhắc lại câu hỏi" / "let me think" is short by nature: flush it
+  // at once so the room can hand the turn to the workflow without waiting.
+  if (matchVoiceIntent(merged).intent) {
     coalesceBySession.delete(sessionId);
     return { shouldSubmit: true, cleanText: merged };
   }

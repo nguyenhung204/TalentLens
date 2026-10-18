@@ -1,6 +1,6 @@
 /**
- * R4-I — pressure-free interview room: adaptive end-of-speech timing, the
- * "more time to think" hold, support buttons, and calm candidate copy.
+ * Pressure-free interview room: adaptive end-of-speech timing, the spoken
+ * "give me a moment" hold, the voice-first support area, calm candidate copy.
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -80,17 +80,9 @@ describe('think-time hold', () => {
   });
 });
 
-describe('RoomSupportActions', () => {
-  const env = process.env.NEXT_PUBLIC_ROOM_REPEAT_QUESTION;
-  beforeEach(() => {
-    clearThinkHold();
-    delete process.env.NEXT_PUBLIC_ROOM_REPEAT_QUESTION;
-  });
-  afterEach(() => {
-    clearThinkHold();
-    if (env === undefined) delete process.env.NEXT_PUBLIC_ROOM_REPEAT_QUESTION;
-    else process.env.NEXT_PUBLIC_ROOM_REPEAT_QUESTION = env;
-  });
+describe('RoomSupportActions (voice-first: no repeat / more-time buttons)', () => {
+  beforeEach(() => clearThinkHold());
+  afterEach(() => clearThinkHold());
 
   it('renders nothing while not listening', () => {
     const { container } = render(
@@ -99,15 +91,22 @@ describe('RoomSupportActions', () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it('"more time" starts a hold and shows the reassurance', () => {
+  it('shows only the finish button plus the spoken hint', () => {
     render(<RoomSupportActions turnId="t1" listening onFinishAnswer={() => undefined} />);
-    const btn = screen.getByRole('button', { name: 'room.support.moreTime' });
+    const buttons = screen.getAllByRole('button');
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].textContent).toBe('room.support.finishAnswer');
+    expect(screen.queryByRole('button', { name: /repeat|moreTime/ })).toBeNull();
+    expect(screen.getByText('room.support.voiceHint')).toBeTruthy();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('a spoken hold on this turn shows the calm status line', () => {
+    render(<RoomSupportActions turnId="t1" listening onFinishAnswer={() => undefined} />);
     act(() => {
-      fireEvent.click(btn);
+      requestExtraThinkTime('t1');
     });
-    expect(thinkHoldRemainingMs('t1')).toBeGreaterThan(29_000);
     expect(screen.getByRole('status').textContent).toBe('room.support.moreTimeActive');
-    expect(btn).toHaveProperty('disabled', true);
   });
 
   it('finish answer button calls the handler', () => {
@@ -116,31 +115,18 @@ describe('RoomSupportActions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'room.support.finishAnswer' }));
     expect(onFinish).toHaveBeenCalledOnce();
   });
+});
 
-  it('repeat button is flag-gated; without it the spoken hint is shown', () => {
-    const onRepeat = vi.fn();
-    const { rerender } = render(
-      <RoomSupportActions
-        turnId="t1"
-        listening
-        onFinishAnswer={() => undefined}
-        onRepeatQuestion={onRepeat}
-      />,
-    );
-    expect(screen.queryByRole('button', { name: 'room.support.repeat' })).toBeNull();
-    expect(screen.getByText('room.support.repeatHint')).toBeTruthy();
-
-    process.env.NEXT_PUBLIC_ROOM_REPEAT_QUESTION = 'on';
-    rerender(
-      <RoomSupportActions
-        turnId="t1"
-        listening
-        onFinishAnswer={() => undefined}
-        onRepeatQuestion={onRepeat}
-      />,
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'room.support.repeat' }));
-    expect(onRepeat).toHaveBeenCalledOnce();
+describe('voice hint copy', () => {
+  it('names the spoken phrases in both languages', () => {
+    expect(vi_['room.support.voiceHint']).toContain('nhắc lại câu hỏi');
+    expect(vi_['room.support.voiceHint']).toContain('cho tôi suy nghĩ chút');
+    expect(en['room.support.voiceHint']).toContain('repeat the question');
+    expect(en['room.support.voiceHint']).toContain('let me think');
+    for (const dict of [vi_, en] as Record<string, string>[]) {
+      expect(dict['room.support.repeat']).toBeUndefined();
+      expect(dict['room.support.moreTime']).toBeUndefined();
+    }
   });
 });
 

@@ -7,7 +7,7 @@ import (
 )
 
 var (
-	softTurnSuffix = regexp.MustCompile(`-(encourage|clarify|redirect|followup|confirm)-\d+$`)
+	softTurnSuffix = regexp.MustCompile(`-(encourage|clarify|redirect|followup|confirm|repeat|hold)-\d+$`)
 	hrQuestionID   = regexp.MustCompile(`^hr-q-(\d+)$`)
 )
 

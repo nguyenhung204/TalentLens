@@ -103,6 +103,9 @@ export const useInterviewSessionStore = create<InterviewSessionStore>((set) => (
         question.topic === 'follow_up' ||
         question.topic === 'confirm' ||
         question.topic === 'acknowledge' ||
+        // meta = interaction turn: a spoken "repeat the question" replay,
+        // a "give me a moment" reply, a hearing check. Same question.
+        question.topic === 'meta' ||
         question.topic === 'closing';
       return {
         questions: [...prev.questions, question],

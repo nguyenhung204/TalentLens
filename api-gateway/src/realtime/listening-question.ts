@@ -3,7 +3,7 @@
  * Mic assembly and interview_qa attach must use the main question id.
  */
 const SOFT_TURN_SUFFIX_RE =
-  /-(?:encourage|clarify|redirect|followup|confirm)-\d+$/i;
+  /-(?:encourage|clarify|redirect|followup|confirm|meta|repeat|hold)-\d+$/i;
 
 export function toMainListeningQuestionId(questionId: string): string {
   return (questionId || '').trim().replace(SOFT_TURN_SUFFIX_RE, '');

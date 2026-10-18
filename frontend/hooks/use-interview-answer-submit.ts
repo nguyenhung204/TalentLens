@@ -239,7 +239,7 @@ export function useInterviewAnswerSubmit({
   ]);
 
   const submitAnswerFromTranscript = useCallback(
-    (answerText: string) =>
+    (answerText: string, allowShort = false) =>
       submitTranscriptForTurn({
         sessionId,
         answerText,
@@ -262,6 +262,7 @@ export function useInterviewAnswerSubmit({
         firstTtsLoggedForPostRef,
         lastAnswerSubmissionRef,
         processingRetryUsedRef,
+        allowShort,
       }),
     [
       addFinalTranscript,
@@ -274,6 +275,13 @@ export function useInterviewAnswerSubmit({
       sessionId,
       setPartialTranscript,
     ],
+  );
+
+  const submitVoiceIntent = useCallback(
+    (text: string) => {
+      void submitAnswerFromTranscript(text, true);
+    },
+    [submitAnswerFromTranscript],
   );
 
   const refs = useMemo<InterviewAnswerSubmitRefs>(
@@ -300,6 +308,7 @@ export function useInterviewAnswerSubmit({
 
   return {
     submitAnswerFromTranscript,
+    submitVoiceIntent,
     retrySubmitAnswer,
     emitNoAnswer,
     beginProcessing,

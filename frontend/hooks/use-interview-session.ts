@@ -271,6 +271,7 @@ export function useInterviewSession({
 
   const {
     submitAnswerFromTranscript,
+    submitVoiceIntent,
     emitNoAnswer,
     beginProcessing,
     endProcessing,
@@ -407,6 +408,7 @@ export function useInterviewSession({
     failProcessing,
     resetAnswerBuffers,
     syncDraftTranscript,
+    submitVoiceIntent,
     armListenTimers,
     armSilenceTimer,
     armPostFinalGrace,

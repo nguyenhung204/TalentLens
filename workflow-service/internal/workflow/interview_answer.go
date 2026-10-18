@@ -30,6 +30,12 @@ func (r *interviewRun) handleAnswer(signal SubmitAnswerSignal) {
 		"answerLen", len(signal.AnswerText),
 	)
 
+	// Spoken "repeat the question" / "give me a moment": answered at once
+	// without the LLM router, never scored, never advances the question.
+	if r.handleVoiceIntent(signal, async) {
+		return
+	}
+
 	resolvedIndex := r.resolveQuestionIndex(signal)
 	currentQuestionText := r.questionTextFor(signal, resolvedIndex)
 	expectedConcepts := conceptsForQuestion(r.state, signal.QuestionID, resolvedIndex)
@@ -445,6 +451,7 @@ func (r *interviewRun) applyLiveAction(signal SubmitAnswerSignal, action, spoken
 		r.state.ClarifyCount = 0
 		r.state.ConsecutiveRedirects = 0
 		r.state.MetaCount = 0
+		r.state.resetVoiceIntents()
 		r.state.resetFollowUpOnNext()
 
 		if r.state.isFinalQuestion() {

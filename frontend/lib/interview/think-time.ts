@@ -1,10 +1,12 @@
 /**
- * "More time to think" hold for the live interview (R4-I).
+ * "Give me a moment" hold for the live interview.
  *
- * A tiny module-level store (no React state, no global store churn): the room
- * button sets a hold for the CURRENT turn, and the endpointing silence timer
- * defers its no-answer / end-of-turn decision while the hold is active.
- * Holds are per turn — a new question never inherits an old hold.
+ * The candidate asks BY VOICE ("cho tôi suy nghĩ chút", "let me think"); the
+ * workflow answers with a short warm reply on a `<question>-hold-N` turn and
+ * pauses its silence ladder. When that turn arrives the room sets a hold here
+ * so the endpointing silence timer defers its no-answer decision too.
+ * A tiny module-level store (no React state, no global store churn); holds
+ * are per turn — a new question never inherits an old hold.
  */
 import { EXTRA_THINK_TIME_MS } from './timing';
 
@@ -51,4 +53,17 @@ export function subscribeThinkHold(listener: () => void): () => void {
   return () => {
     listeners.delete(listener);
   };
+}
+
+const VOICE_INTENT_TURN_RE = /-(repeat|hold)-\d+$/;
+
+/**
+ * Which spoken request a workflow turn answers, from its question id
+ * (`q-1-repeat-2`, `q-1-hold-1`); null for any other turn.
+ */
+export function voiceIntentTurnKind(
+  questionId: string | null | undefined,
+): 'repeat' | 'hold' | null {
+  const match = VOICE_INTENT_TURN_RE.exec((questionId ?? '').trim());
+  return match ? (match[1] as 'repeat' | 'hold') : null;
 }

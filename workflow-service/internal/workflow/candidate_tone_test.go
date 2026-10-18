@@ -150,6 +150,9 @@ func TestSilenceLadderMatchesClientTiming(t *testing.T) {
 	if got := read("MAX_NO_ANSWER_PER_QUESTION"); got != SilenceNudgesBeforeAdvance+1 {
 		t.Fatalf("MAX_NO_ANSWER_PER_QUESTION=%d, want %d", got, SilenceNudgesBeforeAdvance+1)
 	}
+	if got := read("EXTRA_THINK_TIME_MS"); got != VoiceHoldSeconds*1000 {
+		t.Fatalf("EXTRA_THINK_TIME_MS=%d, server spoken hold=%ds", got, VoiceHoldSeconds)
+	}
 }
 
 func TestFollowUpPlaceholderLanguage(t *testing.T) {

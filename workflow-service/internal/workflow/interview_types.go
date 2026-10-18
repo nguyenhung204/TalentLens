@@ -88,6 +88,13 @@ type WorkflowState struct {
 	// MetaCount tracks interaction (meta) turns on the current main question so
 	// a candidate cannot stall or fish for hints indefinitely. Reset on advance.
 	MetaCount int `json:"metaCount"`
+	// RepeatCount / HoldCount track spoken "repeat the question" and "give me
+	// a moment" requests on the current main question (voice-intent fast
+	// path). SilenceHoldUntil pauses the silence ladder after a hold request.
+	// All three reset when the interview advances to the next main question.
+	RepeatCount      int       `json:"repeatCount,omitempty"`
+	HoldCount        int       `json:"holdCount,omitempty"`
+	SilenceHoldUntil time.Time `json:"silenceHoldUntil,omitempty"`
 
 	FollowUpDepth     int      `json:"followUpDepth"`
 	MaxFollowUpDepth  int      `json:"maxFollowUpDepth"`
@@ -117,6 +124,9 @@ type QuestionRecord struct {
 	QuestionID       string    `json:"questionId"`
 	QuestionText     string    `json:"questionText"`
 	Text             string    `json:"text"` // Alias for QuestionText (used by state machine tests)
+	// PlainText is the question without the spoken bridge prepended to
+	// QuestionText; a spoken "repeat the question" replays this.
+	PlainText string `json:"plainText,omitempty"`
 	AnswerText       string    `json:"answerText,omitempty"`
 	Topic            string    `json:"topic"`
 	DifficultyLevel  string    `json:"difficultyLevel"`
