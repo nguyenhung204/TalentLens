@@ -1,126 +1,129 @@
-"""Export speechbrain/spkrec-ecapa-voxceleb to a standalone ONNX model.
+"""Fetch + verify the ECAPA-TDNN speaker model used by the integrity worker.
 
-Usage (inside a container or venv with torch + speechbrain):
-    python export_ecapa_onnx.py --out /output/ecapa-tdnn.onnx
+The deployed ``data/ecapa-onnx/ecapa-tdnn.onnx`` is WeSpeaker's official ONNX
+export of ECAPA-TDNN (c512, 192-dim, trained on VoxCeleb2 dev):
 
-The exported model:
-    input:  audio_signal  float32  [1, T]   (raw PCM @ 16 kHz, variable length)
-    output: embedding     float32  [1, 192] (L2-normalised speaker embedding)
+    https://huggingface.co/Wespeaker/wespeaker-voxceleb-ecapa-tdnn512
+    file   voxceleb_ECAPA512.onnx
+    sha256 f901ae3571912bad4e11e157744cb8b7d77a0b46923b83c410bdbb6c77d69736
+    size   24,861,931 bytes
 
-Tested with:
-    torch       >= 2.0
-    speechbrain >= 1.0
-    onnx        >= 1.14
-    onnxruntime >= 1.16 (CPU verify)
+This script downloads that exact file (stdlib only + onnxruntime/numpy for
+the check), verifies the SHA-256 and the I/O signature and writes it to
+``--out``. Usage (repo root):
+
+    python scripts/export_ecapa_onnx.py --out data/ecapa-onnx/ecapa-tdnn.onnx
+    python scripts/export_ecapa_onnx.py --verify-only --out data/ecapa-onnx/ecapa-tdnn.onnx
+
+Model contract (implemented in ai-service/src/audit/integrity/audio_io.py):
+
+    input  feats  float32 [B, T, 80]
+    output embs   float32 [B, 192]   (not normalised; the worker L2-normalises)
+
+    feats = torchaudio.compliance.kaldi.fbank(
+        wav * (1 << 15),           # float [-1, 1] -> int16 range
+        num_mel_bins=80, frame_length=25, frame_shift=10,
+        dither=0.0,                # training used 1.0; inference must be 0
+        sample_frequency=16000, window_type="hamming", use_energy=False)
+    feats = feats - feats.mean(dim=0)   # per-utterance CMN — REQUIRED
+
+Without the CMN line different speakers score ~0.9 cosine and the voice check
+never fires. Audio is 16 kHz mono.
+
+Re-exporting from the checkpoint instead (same weights, different file hash):
+
+    git clone https://github.com/wenet-e2e/wespeaker && cd wespeaker
+    pip install -r requirements.txt
+    # avg_model.pt + config.yaml from the HF repo above
+    python wespeaker/bin/export_onnx.py --config config.yaml \\
+        --checkpoint avg_model.pt --output_model ecapa-tdnn.onnx
+
+Note: the previous version of this script exported SpeechBrain's
+``spkrec-ecapa-voxceleb`` (raw-PCM input ``audio_signal``). That is NOT the
+deployed model; the worker still accepts such a model (auto-detected) but the
+thresholds in voice.py / second_voice.py are calibrated for WeSpeaker.
 """
 
 from __future__ import annotations
 
 import argparse
-import os
+import hashlib
+import shutil
 import sys
+import tempfile
+import urllib.request
 from pathlib import Path
 
-import numpy as np
-import torch
+HF_REPO = "Wespeaker/wespeaker-voxceleb-ecapa-tdnn512"
+HF_FILE = "voxceleb_ECAPA512.onnx"
+MODEL_URL = f"https://huggingface.co/{HF_REPO}/resolve/main/{HF_FILE}"
+MODEL_SHA256 = "f901ae3571912bad4e11e157744cb8b7d77a0b46923b83c410bdbb6c77d69736"
+MODEL_SIZE = 24_861_931
 
 
-# ---------------------------------------------------------------------------
-# SpeechBrain ECAPA wrapper that strips the HyperMixture / PLDA layers and
-# exposes a single forward(audio_signal) → embedding interface.
-# ---------------------------------------------------------------------------
+def sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
-def load_speechbrain_ecapa(cache_dir: str) -> torch.nn.Module:
-    """Download + load the SpeechBrain ECAPA-TDNN speaker encoder."""
+
+def download(url: str, dest: Path) -> None:
+    print(f"[ecapa] Downloading {url}")
+    with urllib.request.urlopen(url, timeout=120) as resp, dest.open("wb") as out:
+        shutil.copyfileobj(resp, out, length=1 << 20)
+
+
+def verify(path: Path) -> None:
+    digest = sha256_of(path)
+    if digest != MODEL_SHA256:
+        raise SystemExit(
+            f"[ecapa] SHA-256 mismatch for {path}: {digest} (expected {MODEL_SHA256})"
+        )
+    print(f"[ecapa] sha256 OK ({path.stat().st_size} bytes)")
     try:
-        from speechbrain.pretrained import EncoderClassifier  # type: ignore[import]
+        import numpy as np
+        import onnxruntime as ort  # type: ignore[import-untyped]
     except ImportError:
-        # speechbrain >= 1.0 moved it
-        from speechbrain.inference.classifiers import EncoderClassifier  # type: ignore[import]
-
-    print("[export] Downloading speechbrain/spkrec-ecapa-voxceleb …")
-    classifier = EncoderClassifier.from_hparams(
-        source="speechbrain/spkrec-ecapa-voxceleb",
-        savedir=os.path.join(cache_dir, "spkrec-ecapa-voxceleb"),
-        run_opts={"device": "cpu"},
-    )
-    return classifier
-
-
-class EmbeddingWrapper(torch.nn.Module):
-    """Thin wrapper: raw PCM float32 [1, T] → L2-norm embedding [1, D]."""
-
-    def __init__(self, classifier) -> None:
-        super().__init__()
-        # The actual encoder lives at classifier.mods.embedding_model
-        self.encoder = classifier.mods.embedding_model
-
-    def forward(self, audio_signal: torch.Tensor) -> torch.Tensor:
-        # audio_signal: [1, T]  (no length tensor needed for ONNX export)
-        lengths = torch.ones(audio_signal.shape[0], device=audio_signal.device)
-        emb = self.encoder(audio_signal, lengths)   # [1, D]
-        # L2 normalise
-        norm = torch.linalg.norm(emb, dim=-1, keepdim=True).clamp(min=1e-8)
-        return emb / norm
+        print("[ecapa] onnxruntime/numpy not installed — skipped the I/O check")
+        return
+    sess = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    inp, out = sess.get_inputs()[0], sess.get_outputs()[0]
+    print(f"[ecapa] input  {inp.name} {inp.shape}")
+    print(f"[ecapa] output {out.name} {out.shape}")
+    if inp.name != "feats" or inp.shape[-1] != 80:
+        raise SystemExit("[ecapa] unexpected input — expected feats [B, T, 80]")
+    emb = sess.run(None, {inp.name: np.zeros((1, 200, 80), dtype=np.float32)})[0]
+    if emb.shape != (1, 192):
+        raise SystemExit(f"[ecapa] unexpected embedding shape {emb.shape}")
+    print("[ecapa] model verified")
 
 
-# ---------------------------------------------------------------------------
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--out", default="data/ecapa-onnx/ecapa-tdnn.onnx")
+    parser.add_argument("--url", default=MODEL_URL, help="mirror of the same file")
+    parser.add_argument("--verify-only", action="store_true")
+    parser.add_argument("--force", action="store_true", help="re-download")
+    args = parser.parse_args()
 
-def export(out_path: Path, cache_dir: str, opset: int = 14) -> None:
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-
-    classifier = load_speechbrain_ecapa(cache_dir)
-    wrapper = EmbeddingWrapper(classifier).eval().cpu()
-
-    # Dummy input: 3 s of silence @ 16 kHz
-    dummy = torch.zeros(1, 3 * 16_000, dtype=torch.float32)
-
-    print("[export] Running torch.onnx.export …")
-    torch.onnx.export(
-        wrapper,
-        (dummy,),
-        str(out_path),
-        opset_version=opset,
-        input_names=["audio_signal"],
-        output_names=["embedding"],
-        dynamic_axes={
-            "audio_signal": {1: "num_samples"},   # variable-length audio
-            "embedding":    {0: "batch"},
-        },
-        do_constant_folding=True,
-    )
-    print(f"[export] Saved ONNX model → {out_path}  ({out_path.stat().st_size // 1024} KB)")
-
-    # Quick verify with onnxruntime
-    print("[export] Verifying with onnxruntime …")
-    import onnxruntime as ort  # type: ignore[import]
-
-    sess = ort.InferenceSession(str(out_path), providers=["CPUExecutionProvider"])
-    inp_name = sess.get_inputs()[0].name
-    print(f"[export]   input name  : {inp_name}")
-    print(f"[export]   input shape : {sess.get_inputs()[0].shape}")
-    print(f"[export]   output shape: {sess.get_outputs()[0].shape}")
-
-    audio_np = np.zeros((1, 3 * 16_000), dtype=np.float32)
-    emb = sess.run(None, {inp_name: audio_np})[0]
-    print(f"[export]   embedding shape : {emb.shape}")
-    print(f"[export]   embedding norm  : {np.linalg.norm(emb[0]):.4f}  (should be ~1.0)")
-    print("[export] ✅  ONNX model verified OK")
+    out = Path(args.out)
+    if args.verify_only:
+        verify(out)
+        return
+    if out.is_file() and not args.force and sha256_of(out) == MODEL_SHA256:
+        print(f"[ecapa] {out} already present")
+        verify(out)
+        return
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        part = Path(tmp) / HF_FILE
+        download(args.url, part)
+        verify(part)
+        part.replace(out)
+    print(f"[ecapa] saved {out}")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Export ECAPA-TDNN to ONNX")
-    parser.add_argument(
-        "--out",
-        default="/output/ecapa-tdnn.onnx",
-        help="Output path for the .onnx file",
-    )
-    parser.add_argument(
-        "--cache",
-        default="/tmp/sb_cache",
-        help="Directory to cache SpeechBrain downloads",
-    )
-    parser.add_argument("--opset", type=int, default=14)
-    args = parser.parse_args()
-
-    export(Path(args.out), cache_dir=args.cache, opset=args.opset)
+    sys.exit(main())

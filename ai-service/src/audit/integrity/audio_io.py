@@ -17,9 +17,53 @@ TARGET_SR = 16_000
 
 
 # ---------------------------------------------------------------------------
-# Log-mel filterbank (80-dim, 25ms frame, 10ms shift) — no dependencies beyond
-# numpy.  Matches the WeSpeaker ECAPA training config exactly.
+# Log-mel filterbank — numpy port of ``torchaudio.compliance.kaldi.fbank`` with
+# the exact settings WeSpeaker uses to train/extract its ECAPA-TDNN models
+# (``wespeaker/bin/infer_onnx.py``/``wespeaker.cli.speaker``):
+#
+#   kaldi.fbank(wav * (1 << 15), num_mel_bins=80, frame_length=25,
+#               frame_shift=10, dither=0.0, sample_frequency=16000,
+#               window_type="hamming", use_energy=False)
+#   feats = feats - feats.mean(dim=0)          # per-utterance CMN
+#
+# Kaldi defaults apply otherwise: snip_edges, per-frame DC removal, per-frame
+# pre-emphasis 0.97, FFT padded to a power of two, mel 20 Hz..Nyquist computed
+# on the FFT-bin centre frequencies, power spectrum, log floor = float32 eps.
+# Verified against kaldi-native-fbank (max abs diff < 1e-3).
 # ---------------------------------------------------------------------------
+
+_FBANK_EPS = float(np.finfo(np.float32).eps)
+_MEL_BANK_CACHE: dict[tuple[int, int, int], np.ndarray] = {}
+
+
+def _kaldi_mel(hz: np.ndarray | float) -> np.ndarray:
+    return 1127.0 * np.log1p(np.asarray(hz, dtype=np.float64) / 700.0)
+
+
+def _kaldi_mel_banks(num_bins: int, n_fft: int, sample_rate: int) -> np.ndarray:
+    """[num_bins, n_fft//2 + 1] triangular weights (Nyquist column is 0)."""
+    key = (num_bins, n_fft, sample_rate)
+    cached = _MEL_BANK_CACHE.get(key)
+    if cached is not None:
+        return cached
+    num_fft_bins = n_fft // 2
+    mel_low = float(_kaldi_mel(20.0))
+    mel_high = float(_kaldi_mel(sample_rate / 2.0))
+    delta = (mel_high - mel_low) / (num_bins + 1)
+    mel = _kaldi_mel(np.arange(num_fft_bins) * (sample_rate / n_fft))
+    banks = np.zeros((num_bins, num_fft_bins + 1), dtype=np.float64)
+    for b in range(num_bins):
+        left = mel_low + b * delta
+        center = left + delta
+        right = center + delta
+        up = (mel - left) / (center - left)
+        down = (right - mel) / (right - center)
+        w = np.where(mel <= center, up, down)
+        w[(mel <= left) | (mel >= right)] = 0.0
+        banks[b, :num_fft_bins] = w
+    _MEL_BANK_CACHE[key] = banks
+    return banks
+
 
 def _log_mel_fbank(
     audio_pcm_16k: np.ndarray,
@@ -28,69 +72,48 @@ def _log_mel_fbank(
     frame_length_ms: float = 25.0,
     frame_shift_ms: float = 10.0,
     sample_rate: int = 16_000,
-    dither: float = 0.0,  # disabled for inference
+    preemph: float = 0.97,
 ) -> np.ndarray:
-    """Return float32 [T, num_mel_bins] log-mel filterbank.
+    """Return float32 [T, num_mel_bins] Kaldi log-mel fbank (no CMN).
 
-    Pure-numpy implementation compatible with WeSpeaker / Kaldi convention.
+    ``audio_pcm_16k`` is float in [-1, 1]; it is scaled to the int16 range as
+    WeSpeaker does. Dither is always 0 (deterministic inference).
     """
-    audio = np.asarray(audio_pcm_16k, dtype=np.float64)
-    if audio.size == 0:
-        return np.zeros((0, num_mel_bins), dtype=np.float32)
-
-    # Pre-emphasis
-    pre = np.append(audio[0], audio[1:] - 0.97 * audio[:-1])
-
+    audio = np.asarray(audio_pcm_16k, dtype=np.float64) * 32768.0
     frame_len = int(sample_rate * frame_length_ms / 1000.0)
     frame_shift = int(sample_rate * frame_shift_ms / 1000.0)
-    # Pad so last frame is complete
-    num_frames = 1 + max(0, (len(pre) - frame_len) // frame_shift)
-    padded_len = frame_len + (num_frames - 1) * frame_shift
-    pre = np.pad(pre, (0, max(0, padded_len - len(pre))))
+    if audio.size < frame_len:
+        return np.zeros((0, num_mel_bins), dtype=np.float32)
+    num_frames = 1 + (audio.size - frame_len) // frame_shift  # snip_edges
 
-    # Frame + window
-    idx = (
-        np.arange(frame_len)[None, :]
-        + np.arange(num_frames)[:, None] * frame_shift
-    )
-    frames = pre[idx] * np.hamming(frame_len)[None, :]
+    idx = np.arange(frame_len)[None, :] + np.arange(num_frames)[:, None] * frame_shift
+    frames = audio[idx]
+    frames = frames - frames.mean(axis=1, keepdims=True)  # remove_dc_offset
+    emph = frames.copy()
+    emph[:, 1:] -= preemph * frames[:, :-1]
+    emph[:, 0] -= preemph * frames[:, 0]
+    n = np.arange(frame_len)
+    window = 0.54 - 0.46 * np.cos(2.0 * np.pi * n / (frame_len - 1))  # hamming
+    emph *= window[None, :]
 
-    # Power spectrum (one-sided)
     n_fft = 1
     while n_fft < frame_len:
         n_fft <<= 1
-    mag = np.abs(np.fft.rfft(frames, n=n_fft)) ** 2  # [T, n_fft//2+1]
+    power = np.abs(np.fft.rfft(emph, n=n_fft, axis=1)) ** 2  # [T, n_fft//2+1]
+    mel = power @ _kaldi_mel_banks(num_mel_bins, n_fft, sample_rate).T
+    return np.log(np.maximum(mel, _FBANK_EPS)).astype(np.float32)
 
-    # Mel filterbank
-    fmin, fmax = 20.0, sample_rate / 2.0
 
-    def _hz_to_mel(hz: float) -> float:
-        return 1127.0 * np.log1p(hz / 700.0)
+def wespeaker_features(audio_pcm_16k: np.ndarray) -> np.ndarray:
+    """WeSpeaker ECAPA input: Kaldi fbank + per-utterance mean normalisation.
 
-    def _mel_to_hz(mel: float) -> float:
-        return 700.0 * (np.exp(mel / 1127.0) - 1.0)
-
-    mel_min = _hz_to_mel(fmin)
-    mel_max = _hz_to_mel(fmax)
-    mel_pts = np.linspace(mel_min, mel_max, num_mel_bins + 2)
-    hz_pts = np.array([_mel_to_hz(m) for m in mel_pts])
-    bin_pts = np.floor((n_fft + 1) * hz_pts / sample_rate).astype(int)
-
-    n_spec = n_fft // 2 + 1
-    fbank = np.zeros((num_mel_bins, n_spec), dtype=np.float64)
-    for m in range(1, num_mel_bins + 1):
-        lo, cen, hi = bin_pts[m - 1], bin_pts[m], bin_pts[m + 1]
-        for k in range(lo, cen):
-            if 0 <= k < n_spec:
-                fbank[m - 1, k] = (k - lo) / max(cen - lo, 1)
-        for k in range(cen, hi):
-            if 0 <= k < n_spec:
-                fbank[m - 1, k] = (hi - k) / max(hi - cen, 1)
-
-    features = mag @ fbank.T  # [T, num_mel_bins]
-    features = np.where(features < 1e-10, 1e-10, features)
-    features = np.log(features).astype(np.float32)
-    return features
+    Without the CMN step every utterance carries the channel/loudness offset,
+    and the embeddings of *different* speakers collapse to cosine ~0.9.
+    """
+    feats = _log_mel_fbank(audio_pcm_16k)
+    if feats.shape[0] == 0:
+        return feats
+    return (feats - feats.mean(axis=0, keepdims=True)).astype(np.float32)
 
 
 class AudioDecodeError(Exception):

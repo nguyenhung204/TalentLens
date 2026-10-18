@@ -40,9 +40,11 @@ HOP_MS = 500
 MIN_EPISODE_MS = 2000
 # Windows below ~-40 dBFS carry no usable speaker information.
 MIN_WINDOW_RMS = 0.01
-# Absolute similarity floor; the effective threshold adapts per candidate
-# (spread of the reference's own windows) but never exceeds this ceiling.
-SIM_THRESHOLD_CEILING = _env_float("SECOND_VOICE_SIM_THRESHOLD", 0.5)
+# The effective threshold adapts per candidate (spread of the reference's own
+# windows) but stays within [FLOOR, CEILING]. Measured with the WeSpeaker ECAPA
+# model (CMN features) on fixtures/audio, 1.5 s windows vs reference centroid:
+# same voice 0.60-0.85, a different voice -0.08-0.28.
+SIM_THRESHOLD_CEILING = _env_float("SECOND_VOICE_SIM_THRESHOLD", 0.40)
 SIM_THRESHOLD_FLOOR = 0.25
 ADAPTIVE_MARGIN = 0.10
 MIN_REFERENCE_WINDOWS = 3

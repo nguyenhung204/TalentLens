@@ -117,6 +117,28 @@ class TestBehaviourSignals:
         )
         assert w1["vision_score"] < w0["vision_score"]
 
+    def test_face_missing_penalty_counts_episodes_not_legacy_ticks(self):
+        # One 80 s absence: the legacy counter ticks every 2.5 s (33 "events"
+        # = full cap) but it is ONE proctoring episode.
+        proctoring = {"episodes": {"face_missing": {"count": 1, "duration_ms": 80_000}}}
+        _s, _t, _a, w = _trust_score(
+            _vision(0.9, face_missing_events=33), GOOD_VOICE, CADENCE, proctoring
+        )
+        assert w["vision_score"] == 0.88  # 0.9 - 1 * 0.02, not 0.9 - 0.30
+
+    def test_episodes_without_face_missing_mean_no_penalty(self):
+        proctoring = {"episodes": {"window_blur": {"count": 1, "duration_ms": 500}}}
+        _s, _t, _a, w = _trust_score(
+            _vision(0.9, face_missing_events=12), GOOD_VOICE, CADENCE, proctoring
+        )
+        assert w["vision_score"] == 0.9
+
+    def test_legacy_counter_is_the_fallback_without_episodes(self):
+        _s, _t, _a, w = _trust_score(
+            _vision(0.9, face_missing_events=5), GOOD_VOICE, CADENCE, {"episodes": {}}
+        )
+        assert w["vision_score"] == 0.8
+
 
 # ---------------------------------------------------------------------------
 # second_voice: deterministic fake embedder — the "speaker" is the tone
@@ -240,3 +262,26 @@ class TestForfeitedTrigger:
         monkeypatch.setattr(integrity_worker, "_is_forfeited", lambda c, s: True)
         worker._handle_message(msg)
         assert calls == [("s1",)]
+
+
+class TestWorkerStartup:
+    def test_logging_is_configured_before_the_auditor_loads(self, monkeypatch):
+        order: list[str] = []
+        monkeypatch.setattr(
+            integrity_worker, "_configure_logging", lambda: order.append("logging")
+        )
+
+        class _Worker:
+            def __init__(self) -> None:
+                order.append("worker")
+
+            def stop(self) -> None:
+                pass
+
+            def run_forever(self) -> None:
+                order.append("run")
+
+        monkeypatch.setattr(integrity_worker, "IntegrityAuditWorker", _Worker)
+        monkeypatch.setattr(integrity_worker.signal, "signal", lambda *_a: None)
+        integrity_worker.main()
+        assert order == ["logging", "worker", "run"]

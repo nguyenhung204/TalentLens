@@ -339,6 +339,14 @@ def audit_session(
     return report
 
 
+def _configure_logging() -> None:
+    """Idempotent; must run before the auditor is built so model-load logs show."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+    )
+
+
 class IntegrityAuditWorker:
     def __init__(self) -> None:
         self._stop = threading.Event()
@@ -352,10 +360,7 @@ class IntegrityAuditWorker:
         self._stop.set()
 
     def run_forever(self) -> None:
-        logging.basicConfig(
-            level=logging.INFO,
-            format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-        )
+        _configure_logging()
         logger.info("Integrity audit worker starting (topic=%s)", TOPIC)
         health = WorkerHealthServer(int(os.environ.get("WORKER_HEALTH_PORT", "8091")))
         health.start()
@@ -433,6 +438,7 @@ class IntegrityAuditWorker:
 
 
 def main() -> None:
+    _configure_logging()
     worker = IntegrityAuditWorker()
 
     def _handle(signum: int, _frame: object) -> None:

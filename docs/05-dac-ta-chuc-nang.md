@@ -1249,7 +1249,7 @@ campaign_candidate đều chuyển sang trạng thái hoàn thành trong cùng m
 `vision_telemetry`, `voice_biometrics`, `behavioral_cadence`, `action_taken` (mặc định
 `'NONE'`), `scorecard` (chứa toàn bộ báo cáo).
 
-Ngưỡng so khớp giọng: `VOICE_SIMILARITY_THRESHOLD`, mặc định **0.72**.
+Ngưỡng so khớp giọng: `VOICE_SIMILARITY_THRESHOLD`, mặc định **0.40** (embedding WeSpeaker ECAPA có chuẩn hoá trung bình theo câu).
 
 ---
 

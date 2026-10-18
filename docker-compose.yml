@@ -375,7 +375,7 @@ services:
       DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — see .env.example}
       ECAPA_MODEL_DIR: /opt/app-home/ecapa-onnx
       ECAPA_ONNX_PATH: /opt/app-home/ecapa-onnx/ecapa-tdnn.onnx
-      VOICE_SIMILARITY_THRESHOLD: ${VOICE_SIMILARITY_THRESHOLD:-0.72}
+      VOICE_SIMILARITY_THRESHOLD: ${VOICE_SIMILARITY_THRESHOLD:-0.40}
       ORT_INTRA_OP_NUM_THREADS: "1"
       ORT_INTER_OP_NUM_THREADS: "1"
       OMP_NUM_THREADS: "1"

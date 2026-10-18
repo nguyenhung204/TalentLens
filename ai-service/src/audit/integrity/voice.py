@@ -35,11 +35,16 @@ from .audio_io import (  # noqa: F401 — re-exported for existing importers
     is_noise_like,
     load_pcm_16k_mono,
     spectral_embedding,
+    wespeaker_features,
 )
 
 logger = logging.getLogger("integrity.voice_audit")
 
-DEFAULT_SIM_THRESHOLD = 0.72
+# Cosine threshold for WeSpeaker ECAPA embeddings of whole answers (with CMN).
+# Measured on fixtures/audio: same voice across files 0.65-0.88, same file
+# halves 0.72-0.88; different voices 0.02-0.12. 0.40 sits in the gap with
+# slack for real microphones/rooms (lower same-speaker scores than TTS).
+DEFAULT_SIM_THRESHOLD = 0.40
 
 
 def _env_float(name: str, default: float) -> float:
@@ -158,8 +163,10 @@ class VoiceprintAuditor:
             return spectral_embedding(audio_pcm_16k)
 
         if self._use_fbank:
-            # WeSpeaker ECAPA: input feats [B, T, 80]
-            feats = _log_mel_fbank(audio_pcm_16k)   # [T, 80]
+            # WeSpeaker ECAPA: input feats [B, T, 80] = Kaldi fbank minus the
+            # per-utterance mean (CMN). Without CMN different speakers score
+            # ~0.9 and the voice check never fires.
+            feats = wespeaker_features(audio_pcm_16k)   # [T, 80]
             if feats.shape[0] == 0:
                 return np.zeros(192, dtype=np.float32)
             input_tensor = feats[np.newaxis, :, :]   # [1, T, 80]

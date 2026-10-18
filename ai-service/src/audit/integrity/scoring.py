@@ -93,10 +93,14 @@ def _trust_score(
     face_ratio = vision.get("face_present_ratio")
     vision_verified = isinstance(face_ratio, (int, float)) and "vision_unavailable" not in flags
     vision_score: float | None = None
-    face_missing = max(
-        int(vision.get("face_missing_events") or 0),
-        _episode_count(proctoring, "face_missing"),
-    )
+    # Client proctoring episodes are the unit of the penalty. The legacy
+    # vision counter ticks every ~2.5 s while the face is missing (one 80 s
+    # absence = 33 "events" = full cap), so it is only a fallback for sessions
+    # recorded before proctoring_events existed.
+    if proctoring.get("episodes"):
+        face_missing = _episode_count(proctoring, "face_missing")
+    else:
+        face_missing = int(vision.get("face_missing_events") or 0)
     if vision_verified:
         vision_score = float(face_ratio)
         if int(vision.get("multiple_faces_events") or 0) > 0:
