@@ -124,6 +124,8 @@ services:
       MINIO_API_CORS_ALLOW_ORIGIN: "*"
     ports:
       - "${INFRA_BIND_ADDR:-127.0.0.1}:9000:9000"  # MinIO API
+      # Presigned URLs use MINIO_PUBLIC_HOST=localhost, which resolves to ::1 first.
+      - "${INFRA_BIND_ADDR_V6:-[::1]}:9000:9000"
       - "${INFRA_BIND_ADDR:-127.0.0.1}:9001:9001"  # MinIO Console (basic)
       - "${INFRA_BIND_ADDR:-127.0.0.1}:9002:9002"  # MinIO Admin Console (full-featured)
     volumes:
@@ -547,6 +549,8 @@ services:
       MAIL_OUTBOX_RELAY_ENABLED: "true"
     ports:
       - "${INFRA_BIND_ADDR:-127.0.0.1}:3001:3001"
+      # localhost resolves to ::1 first for Node and some tools; publish both loopbacks.
+      - "${INFRA_BIND_ADDR_V6:-[::1]}:3001:3001"
     depends_on:
       postgres:
         condition: service_healthy
@@ -622,6 +626,7 @@ services:
       NEXT_PUBLIC_INTERVIEW_HOOK_V2: ${NEXT_PUBLIC_INTERVIEW_HOOK_V2:-true}
     ports:
       - "${INFRA_BIND_ADDR:-127.0.0.1}:3000:3000"
+      - "${INFRA_BIND_ADDR_V6:-[::1]}:3000:3000"
     depends_on:
       api-gateway:
         condition: service_healthy
