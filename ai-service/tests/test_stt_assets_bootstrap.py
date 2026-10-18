@@ -45,7 +45,7 @@ def _fake_download(*, filename, local_dir, **_kwargs):
 
 def test_downloads_offline_assembly_model_when_enabled(tmp_path, monkeypatch):
     monkeypatch.setenv("ASSEMBLE_OFFLINE_STT", "true")
-    monkeypatch.setenv("ASSEMBLE_OFFLINE_WHISPER_MODEL", "medium")
+    monkeypatch.setenv("RICH_MEDIA_WHISPER_MODEL", "medium")
     with patch("stt_assets_bootstrap.hf_hub_download", side_effect=_fake_download) as download:
         ensure_required_models(tmp_path)
 
@@ -55,13 +55,13 @@ def test_downloads_offline_assembly_model_when_enabled(tmp_path, monkeypatch):
 
 def test_skips_offline_model_when_disabled_or_same_as_live(tmp_path, monkeypatch):
     monkeypatch.setenv("ASSEMBLE_OFFLINE_STT", "true")
-    monkeypatch.setenv("ASSEMBLE_OFFLINE_WHISPER_MODEL", "large-v3-turbo-q5_0")
+    monkeypatch.setenv("RICH_MEDIA_WHISPER_MODEL", "large-v3-turbo-q5_0")
     with patch("stt_assets_bootstrap.hf_hub_download", side_effect=_fake_download) as download:
         ensure_required_models(tmp_path)
     assert [c.kwargs["filename"] for c in download.call_args_list] == ["ggml-large-v3-turbo-q5_0.bin"]
 
     monkeypatch.setenv("ASSEMBLE_OFFLINE_STT", "0")
-    monkeypatch.setenv("ASSEMBLE_OFFLINE_WHISPER_MODEL", "medium")
+    monkeypatch.setenv("RICH_MEDIA_WHISPER_MODEL", "medium")
     with patch("stt_assets_bootstrap.hf_hub_download", side_effect=_fake_download) as download:
         ensure_required_models(tmp_path)
     assert download.call_count == 0

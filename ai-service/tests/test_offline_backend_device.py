@@ -17,9 +17,9 @@ def _clean_cache():
     offline_backend.reset_offline_whisper_cache()
 
 
-def test_device_defaults_to_cpu(monkeypatch):
+def test_device_defaults_to_auto_gpu_when_visible(monkeypatch):
     monkeypatch.delenv("RICH_MEDIA_WHISPER_DEVICE", raising=False)
-    assert chapters.offline_whisper_device() == "cpu"
+    assert chapters.offline_whisper_device() == "auto"
 
 
 def test_device_explicit_override(monkeypatch):
@@ -29,7 +29,7 @@ def test_device_explicit_override(monkeypatch):
 
 def test_loader_gets_model_dir_and_env_is_untouched(monkeypatch, tmp_path):
     (tmp_path / "ggml-small.bin").write_bytes(b"w")
-    monkeypatch.delenv("RICH_MEDIA_WHISPER_DEVICE", raising=False)
+    monkeypatch.setenv("RICH_MEDIA_WHISPER_DEVICE", "cpu")
     monkeypatch.setenv("RICH_MEDIA_WHISPER_MODEL", "small")
     monkeypatch.delenv("WHISPER_MODEL_DIR", raising=False)
     monkeypatch.setenv("BAKED_WHISPER_HOME", str(tmp_path))

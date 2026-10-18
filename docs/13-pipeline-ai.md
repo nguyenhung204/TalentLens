@@ -850,8 +850,9 @@ Bảng `integrity_reports` với `UNIQUE (session_id)`:
 | `compute_question_timeline_offsets(indices, media_start_by_q, wav_duration_by_q)` | Tính offset để quy các câu trả lời rời về **một trục thời gian toàn cục** của video PiP |
 | `build_chapters_for_qa(wav, question_index, timeline_offset_ms, language)` | Chép lời mức từ, nhóm thành câu, trả danh sách chương |
 
-Model dùng cho worker này: `RICH_MEDIA_WHISPER_MODEL=base`, `WHISPER_DEVICE=cpu`,
-`WHISPER_N_THREADS=1`, `WHISPER_MODEL_DIR=/opt/baked-whisper-ggml`.
+Model dùng cho worker này: chính model Admin `stt.model` (mặc định `large-v3-turbo-q5_0`,
+cùng model với STT trực tuyến), thiết bị `RICH_MEDIA_WHISPER_DEVICE=auto` (GPU nếu có),
+trọng số đọc từ `./data/whisper-ggml` (mount chỉ đọc). `RICH_MEDIA_WHISPER_MODEL` chỉ dùng để ghi đè.
 
 Ghi vào DB theo kiểu **xoá hết rồi chèn lại** (`_replace_chapters`) với
 `ON CONFLICT (session_id, question_index, sentence_index) DO UPDATE` — an toàn khi chạy lại.
@@ -873,16 +874,16 @@ từ PiP (`ensure_pcm_wav_16k(out_mp4, ...)`) rồi tạo chương với `questi
 Chú thích ghi lý do: tính năng tìm kiếm/nhảy nhanh ("Netflix seek") cần có chương, kể cả
 khi WAV bị thiếu hoặc gắn sai — ví dụ khi lượt chào chiếm mất đường dẫn audio của câu 1.
 
-### Cấu hình giảm tải CPU
+### Cấu hình tài nguyên
 
 | Cơ chế | Chi tiết |
 |--------|----------|
 | Biến môi trường | `os.environ.setdefault("OMP_NUM_THREADS", "1")`, `setdefault("WHISPER_N_THREADS", "1")` |
-| Model | `base` thay vì `large-v3-turbo-q5_0` |
-| Thiết bị | CPU |
+| Model | Admin `stt.model` — không hạ cấp |
+| Thiết bị | GPU (`auto`), một job mỗi lần → thêm VRAM của đúng một model |
 | Kafka | `max_poll_records=1`, `consumer_timeout_ms=1000` |
 | Consumer group | Riêng biệt (`ai-service-rich-media-lowprio`) để không tranh với integrity worker |
-| Image | `Dockerfile.workers` target `rich-media-worker` — FFmpeg + pywhispercpp + ggml-base, **không** CUDA / TTS / gRPC |
+| Image | Dùng chung image `ai-service` (FFmpeg + whisper.cpp CUDA); model = Admin `stt.model`, chạy GPU |
 
 Chú thích đầu tệp ghi rõ: "Never runs on the live STT/TTS path — separate consumer group
 + process."

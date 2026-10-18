@@ -86,7 +86,6 @@ def test_write_back_uses_offline_answer_stt_with_hotwords(monkeypatch):
         return "em làm PostgreSQL"
 
     monkeypatch.setattr(session_processing, "transcribe_answer_offline", fake_transcribe)
-    monkeypatch.setattr(session_processing, "rich_media_whisper_model", lambda: "medium")
 
     text = session_processing.transcribe_answer_for_write_back(
         Path("a.wav"), language="vi", hotwords=["PostgreSQL"]
@@ -97,7 +96,7 @@ def test_write_back_uses_offline_answer_stt_with_hotwords(monkeypatch):
         "path": Path("a.wav"),
         "language": "vi",
         "hotwords": ["PostgreSQL"],
-        "model_name": "medium",
+        "model_name": None,
     }
 
 

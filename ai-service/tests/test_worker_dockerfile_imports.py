@@ -21,7 +21,6 @@ DOCKERFILE = SERVICE_ROOT / "Dockerfile.workers"
 
 STAGE_ENTRYPOINTS = {
     "integrity-worker": "audit.integrity.worker",
-    "rich-media-worker": "audit.rich_media.worker",
 }
 _IMPORT_GUARDS = {"ImportError", "ModuleNotFoundError", "Exception", "BaseException"}
 

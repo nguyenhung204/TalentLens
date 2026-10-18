@@ -305,9 +305,9 @@ services:
       HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
       HF_TOKEN: ${HF_TOKEN:-}
       HUGGING_FACE_HUB_TOKEN: ${HF_TOKEN:-}
-      ASSEMBLE_OFFLINE_STT: ${ASSEMBLE_OFFLINE_STT:-true}
-      # Same model as the rich-media worker (one model, one cached backend).
-      ASSEMBLE_OFFLINE_WHISPER_MODEL: ${ASSEMBLE_OFFLINE_WHISPER_MODEL:-${RICH_MEDIA_WHISPER_MODEL:-medium}}
+      # Off: the rich-media-worker runs the offline re-STT out of band on the
+      # GPU; an in-process pass would stall the next question's live partials.
+      ASSEMBLE_OFFLINE_STT: ${ASSEMBLE_OFFLINE_STT:-false}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
@@ -403,17 +403,19 @@ services:
     networks:
       - interview-net
 
-  # Offline PiP stitch + sentence chapters.
-  # Slim CPU image: FFmpeg + pywhispercpp + baked ggml-base — no CUDA / TTS / gRPC.
+  # Offline PiP stitch, sentence chapters and the offline answer re-STT.
+  # Runs on the ai-service image (same whisper.cpp CUDA build and GGML mount),
+  # so offline transcripts use the Admin `stt.model` on the GPU.
   rich-media-worker:
     build:
       context: .
-      dockerfile: ai-service/Dockerfile.workers
-      target: rich-media-worker
+      dockerfile: ai-service/Dockerfile
       args:
-        RICH_MEDIA_WHISPER_MODEL: ${RICH_MEDIA_WHISPER_MODEL:-medium}
+        INCLUDE_CUDA: ${INCLUDE_CUDA:-1}
     container_name: interview-rich-media-worker
     restart: unless-stopped
+    # ai-service owns the model preflight/download; this worker only reads it.
+    entrypoint: []
     command: ["python", "-m", "audit.rich_media.worker"]
     environment:
       KAFKA_BROKERS: kafka:9092
@@ -426,11 +428,14 @@ services:
       DB_NAME: interview_platform
       DB_USER: interview
       DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — see .env.example}
-      WHISPER_MODEL_DIR: /opt/baked-whisper-ggml
-      BAKED_WHISPER_HOME: /opt/baked-whisper-ggml
-      WHISPER_MODEL: ${RICH_MEDIA_WHISPER_MODEL:-medium}
-      RICH_MEDIA_WHISPER_MODEL: ${RICH_MEDIA_WHISPER_MODEL:-medium}
-      RICH_MEDIA_WHISPER_DEVICE: auto
+      # Model = Admin `stt.model`; RICH_MEDIA_WHISPER_MODEL only overrides it.
+      SETTINGS_API_URL: ${SETTINGS_API_URL:-http://api-gateway:3001/internal/settings}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN is required — see .env.example}
+      WHISPER_MODEL_DIR: /opt/app-home/whisper-ggml
+      RICH_MEDIA_WHISPER_MODEL: ${RICH_MEDIA_WHISPER_MODEL:-}
+      RICH_MEDIA_WHISPER_DEVICE: ${RICH_MEDIA_WHISPER_DEVICE:-auto}
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
       GROQ_API_KEY: ${GROQ_API_KEY}
       GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
       RICH_MEDIA_LLM_ADJUDICATION: "true"
@@ -439,6 +444,10 @@ services:
       RICH_MEDIA_LATCH_SEC: ${RICH_MEDIA_LATCH_SEC:-8}
       RICH_MEDIA_LATCH_MAX_RETRIES: ${RICH_MEDIA_LATCH_MAX_RETRIES:-8}
       WORKER_HEALTH_PORT: "8092"
+    gpus: all
+    volumes:
+      # GGML weights + Silero, downloaded by ai-service's preflight.
+      - ./data/whisper-ggml:/opt/app-home/whisper-ggml:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -450,8 +459,9 @@ services:
         condition: service_completed_successfully
       minio-init:
         condition: service_completed_successfully
+      # Healthy = model preflight finished, so the GGML file is on the mount.
       ai-service:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/health', timeout=2)"]
       interval: 15s

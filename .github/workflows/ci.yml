@@ -71,10 +71,6 @@ jobs:
         run: |
           docker build --target integrity-worker -f ai-service/Dockerfile.workers -t ai-interview-integrity-worker .
           docker run --rm --entrypoint python ai-interview-integrity-worker -c "import audit.worker_health, audit.integrity.worker"
-      - name: Build and smoke-test rich-media worker
-        run: |
-          docker build --target rich-media-worker -f ai-service/Dockerfile.workers -t ai-interview-rich-media-worker .
-          docker run --rm --entrypoint python ai-interview-rich-media-worker -c "import audit.worker_health, audit.rich_media.worker"
       - name: Build workflow-service image and assert it runs as non-root
         run: |
           docker build -f workflow-service/Dockerfile -t ai-interview-workflow-service .

@@ -187,7 +187,7 @@ và `create_llm_client` (`ai-service/src/cv_analysis/llm_provider.py`).
 | Model | Dùng cho | Biến / thư mục |
 |-------|----------|----------------|
 | whisper.cpp GGML, mặc định `large-v3-turbo-q5_0` | STT trực tuyến | `WHISPER_MODEL`, `WHISPER_MODEL_DIR=/opt/app-home/whisper-ggml`, mount `./data/whisper-ggml` |
-| whisper.cpp `base` | Chép lời hậu kỳ trong `rich-media-worker` | `RICH_MEDIA_WHISPER_MODEL=base`, `WHISPER_DEVICE=cpu`, `WHISPER_N_THREADS=1` |
+| whisper.cpp (Admin `stt.model`) | Chép lời hậu kỳ trong `rich-media-worker` | Cùng model với STT trực tuyến, `RICH_MEDIA_WHISPER_DEVICE=auto` (GPU) |
 | Silero VAD (ONNX) | Phát hiện tiếng nói | Nằm cạnh trọng số GGML (`silero_vad.onnx`) |
 | VieNeu TTS (ONNX) | TTS phiên tiếng Việt (code-switch thuật ngữ tiếng Anh trong cùng lượt) | `VIENEU_BACKEND=onnx`, `VIENEU_PRECISION` (compose mặc định `fp32`, giá trị admin trong `platform_settings` mặc định `int8`), giọng `tts.vieneu.voice_vi` (mặc định `Đoan Trang`), `tts.vieneu.style_vi=tu_nhien`. Không có giọng tiếng Anh riêng cho VieNeu |
 | Piper (ONNX) | TTS phiên tiếng Anh + dự phòng khi VieNeu lỗi | `PIPER_VOICE_DIR=/app/data/piper_voices`, `PIPER_VOICE_VI=vi_VN-vais1000-medium`, `PIPER_VOICE_EN=en_US-lessac-medium` |
@@ -213,7 +213,7 @@ vào volume bind-mount ở lần dùng đầu tiên.
 | `mail-worker` | build từ `api-gateway/Dockerfile` (cùng image, `MAIL_WORKER_PROCESS=true`) | — | — |
 | `frontend` | build từ `frontend/Dockerfile` | 3000 | 3000 |
 | `integrity-worker` | `ai-service/Dockerfile.workers` target `integrity-worker` | — | — |
-| `rich-media-worker` | `ai-service/Dockerfile.workers` target `rich-media-worker` | — | — |
+| `rich-media-worker` | `ai-service/Dockerfile` (image ai-service, CUDA) | — | GPU |
 
 Cổng host của PostgreSQL và Temporal được chú thích trong `docker-compose.yml` là bị
 ảnh hưởng bởi dải cổng loại trừ của Hyper-V trên Windows; đó là lý do Temporal được

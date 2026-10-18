@@ -267,6 +267,12 @@ class RichMediaWorker:
 
 
 def main() -> None:
+    # Admin settings carry ``stt.model``: the offline passes use the model the
+    # operator chose for live STT.
+    from infrastructure.settings import cfg
+
+    cfg.refresh_once(timeout=5.0)
+    cfg.start_background_refresh()
     worker = RichMediaWorker()
 
     def _handle(signum: int, _frame: object) -> None:

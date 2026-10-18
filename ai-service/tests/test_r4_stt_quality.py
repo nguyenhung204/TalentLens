@@ -246,23 +246,26 @@ def test_offline_answer_uses_hotwords_vad_and_no_conditioning(monkeypatch, tmp_p
         seen_model.append(name)
         return backend
 
-    monkeypatch.setenv("ASSEMBLE_OFFLINE_WHISPER_MODEL", "medium")
     monkeypatch.setattr(offline_answer_stt, "get_offline_whisper_backend", _get_backend)
     monkeypatch.setattr(offline_answer_stt, "_vad_trim", lambda audio: audio)
     text = offline_answer_stt.transcribe_answer_offline(
         wav, language="vi", hotwords=["Kubernetes", "Đại học Bách khoa"]
     )
     assert text == "Em dùng Kubernetes"
-    assert seen_model == ["medium"]
+    assert seen_model == [None]
     kwargs = backend.transcribe.call_args.kwargs
     assert kwargs["condition_on_previous_text"] is False
     assert kwargs["vad_filter"] is True
     assert "Kubernetes" in kwargs["initial_prompt"] and "Bách khoa" in kwargs["initial_prompt"]
 
 
-def test_offline_model_defaults_to_rich_media_model(monkeypatch) -> None:
-    from audit.rich_media.offline_backend import assemble_offline_whisper_model
+def test_offline_model_follows_admin_stt_model(monkeypatch) -> None:
+    from audit.rich_media.offline_backend import offline_whisper_model
+    from infrastructure.settings import cfg
 
-    monkeypatch.delenv("ASSEMBLE_OFFLINE_WHISPER_MODEL", raising=False)
+    monkeypatch.delenv("RICH_MEDIA_WHISPER_MODEL", raising=False)
+    monkeypatch.setattr(cfg, "get", lambda key, default="": "large-v3-turbo-q5_0" if key == "stt.model" else default)
+    assert offline_whisper_model() == "large-v3-turbo-q5_0"
+
     monkeypatch.setenv("RICH_MEDIA_WHISPER_MODEL", "small")
-    assert assemble_offline_whisper_model() == "small"
+    assert offline_whisper_model() == "small"

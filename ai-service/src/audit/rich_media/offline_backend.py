@@ -14,63 +14,52 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _model_lock = threading.Lock()
-# Keyed by model name: the assembly-time pass (ASSEMBLE_OFFLINE_WHISPER_MODEL)
-# and the rich-media pass share one cached backend when they use one model.
+# One offline model at a time: when the admin switches ``stt.model`` the old
+# backend is dropped so its GPU memory is released.
 _cached_backends: dict[str, Any] = {}
 
-# Dedicated inference lock for the offline CPU pass. Kept SEPARATE from the
-# realtime whisper.cpp _INFER_LOCK so a long offline re-transcription (tens of
-# seconds on CPU for a full answer WAV) can never serialize behind / in front of
-# the live GPU partials of the next question. Without this, finalize-time
-# offline STT blocked realtime partials for ~30s (observed lock wait 29s).
+# Dedicated inference lock for the offline pass. Kept SEPARATE from the
+# realtime whisper.cpp _INFER_LOCK so a long offline re-transcription can never
+# serialize behind / in front of the live partials of the next question.
 _OFFLINE_INFER_LOCK = threading.Lock()
+
+_DEFAULT_STT_MODEL = "large-v3-turbo-q5_0"
 
 
 def offline_whisper_device() -> str:
-    """``RICH_MEDIA_WHISPER_DEVICE`` (default ``cpu``).
+    """``RICH_MEDIA_WHISPER_DEVICE`` (default ``auto``: GPU when visible, else CPU)."""
+    return os.environ.get("RICH_MEDIA_WHISPER_DEVICE", "").strip().lower() or "auto"
 
-    Offline STT is background work; defaulting to ``auto`` put a second whisper
-    model on the GPU inside ai-service and competed with live STT for VRAM.
-    ``cuda``/``auto`` remain available when set explicitly.
+
+def offline_whisper_model() -> str:
+    """Model for every offline pass (assembly re-STT, chapters, write-back).
+
+    The Admin setting ``stt.model`` is the single source of truth, so offline
+    transcripts use the same model the operator chose for live STT.
+    ``RICH_MEDIA_WHISPER_MODEL`` is an explicit operator override only.
     """
-    return os.environ.get("RICH_MEDIA_WHISPER_DEVICE", "").strip().lower() or "cpu"
+    override = os.environ.get("RICH_MEDIA_WHISPER_MODEL", "").strip()
+    if override:
+        return override
+    from infrastructure.settings import cfg
 
-
-def rich_media_whisper_model() -> str:
-    return (
-        os.environ.get("RICH_MEDIA_WHISPER_MODEL", "").strip()
-        or os.environ.get("WHISPER_MODEL", "base").strip()
-        or "base"
-    )
-
-
-def assemble_offline_whisper_model() -> str:
-    """``ASSEMBLE_OFFLINE_WHISPER_MODEL``; defaults to the rich-media model
-    so both passes share one loaded backend (and one model cache)."""
-    return (
-        os.environ.get("ASSEMBLE_OFFLINE_WHISPER_MODEL", "").strip()
-        or rich_media_whisper_model()
-    )
+    return cfg.get("stt.model", _DEFAULT_STT_MODEL).strip() or _DEFAULT_STT_MODEL
 
 
 def get_offline_whisper_backend(model_name: str | None = None) -> Any | None:
-    """Process-wide cached WhisperCppBackend for offline chapter STT.
+    """Process-wide cached WhisperCppBackend for offline STT.
 
-    CPU unless ``RICH_MEDIA_WHISPER_DEVICE`` says otherwise. Prefers
-    ``RICH_MEDIA_WHISPER_MODEL`` (default base)
-    and resolves weights from ``BAKED_WHISPER_HOME`` when the mount is incomplete.
-    Never uses CUDA / fp16 — rich-media-worker images are CPU-only.
+    Device from :func:`offline_whisper_device`, model from
+    :func:`offline_whisper_model`; weights resolve from the shared GGML mount
+    (``WHISPER_MODEL_DIR``) or the image bake.
     """
-    model_name = (model_name or "").strip() or rich_media_whisper_model()
-    # Offline chapters must stay on a small CPU model even if live STT uses turbo.
-    # This is post-interview work, so accuracy matters more than realtime
-    # latency. Do not silently downgrade a configured offline model to `base`:
-    # Vietnamese names and organisations are where small is materially better.
+    model_name = (model_name or "").strip() or offline_whisper_model()
 
     with _model_lock:
         cached = _cached_backends.get(model_name)
         if cached is not None:
             return cached
+        _cached_backends.clear()
         from audio.transcription.engines.model_loader import (
             WhisperModelLoader,
             resolve_ggml_path,
@@ -85,12 +74,13 @@ def get_offline_whisper_backend(model_name: str | None = None) -> Any | None:
         device, compute_type = resolve_device_and_compute_type(offline_whisper_device())
 
         logger.info(
-            "Offline STT device selection (rich media chapters): device=%s, compute_type=%s",
+            "Offline STT: model=%s device=%s compute_type=%s",
+            model_name,
             device,
             compute_type,
         )
-        # Pass a dedicated lock so this CPU backend never contends with the
-        # realtime GPU stream engines on the shared module-wide _INFER_LOCK.
+        # Dedicated lock: never contend with the realtime stream engines on the
+        # shared module-wide _INFER_LOCK.
         loader = WhisperModelLoader(
             model_name,
             device,
@@ -98,15 +88,15 @@ def get_offline_whisper_backend(model_name: str | None = None) -> Any | None:
             infer_lock=_OFFLINE_INFER_LOCK,
             allow_cpu_heavy=True,
             model_dir=model_dir,
-            # Never touch CUDA_VISIBLE_DEVICES: in ai-service this CPU model
-            # lives next to the live CUDA whisper + TTS.
+            # Never touch CUDA_VISIBLE_DEVICES: a CPU fallback must not hide
+            # the GPU from other models in the same process.
             hide_cuda_on_cpu=False,
         )
         loader.load()
         if loader.model is None:
             path = resolve_ggml_path(model_name, model_dir)
             logger.error(
-                "Whisper model failed to load for offline chapters "
+                "Offline whisper model failed to load "
                 "(model=%s path=%s exists=%s)",
                 model_name,
                 path,
@@ -139,6 +129,7 @@ def _resolve_offline_model_dir(model_name: str) -> Path | None:
         if path.is_file():
             return root
     return None
+
 
 def reset_offline_whisper_cache() -> None:
     """Test helper — clear cached backends."""

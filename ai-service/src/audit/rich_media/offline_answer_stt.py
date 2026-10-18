@@ -2,8 +2,8 @@
 
 Same session hotwords as the live stream (stable ``Keywords:`` prompt), Silero
 VAD before decoding (whisper.cpp has no built-in VAD filter), no conditioning
-on previous text, and the model from ``ASSEMBLE_OFFLINE_WHISPER_MODEL``
-(default: the rich-media model, sharing its cached backend).
+on previous text, and the offline model (Admin ``stt.model``, shared cached
+backend).
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 from typing import Any, Sequence
 
-from .offline_backend import assemble_offline_whisper_model, get_offline_whisper_backend
+from .offline_backend import get_offline_whisper_backend
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +56,7 @@ def transcribe_answer_offline(
     from audio.transcription.config import build_initial_prompt
     from audio.transcription.hypothesis import is_degenerate_hypothesis
 
-    backend = get_offline_whisper_backend(model_name or assemble_offline_whisper_model())
+    backend = get_offline_whisper_backend(model_name)
     if backend is None:
         return ""
     audio = _load_wav_f32(wav_path)

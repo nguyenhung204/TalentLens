@@ -35,19 +35,14 @@ services:
       TTS_PHRASE_CACHE_MB: "200"
       # No second live transcription of every answer; rich-media does it later.
       ASSEMBLE_OFFLINE_STT: "false"
-      RICH_MEDIA_WHISPER_DEVICE: cpu
       ORT_INTRA_OP_NUM_THREADS: "2"
       OMP_NUM_THREADS: "2"
 
+  # Offline re-STT keeps the Admin `stt.model` on the GPU (no downgrade);
+  # one job at a time, so it adds a single model's VRAM.
   rich-media-worker:
-    mem_limit: 1.5g
-    build:
-      args:
-        RICH_MEDIA_WHISPER_MODEL: small
+    mem_limit: 2g
     environment:
-      WHISPER_MODEL: small
-      RICH_MEDIA_WHISPER_MODEL: small
-      RICH_MEDIA_WHISPER_DEVICE: cpu
       WHISPER_N_THREADS: "2"
       OMP_NUM_THREADS: "2"
 

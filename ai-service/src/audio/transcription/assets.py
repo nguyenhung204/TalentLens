@@ -27,13 +27,13 @@ def offline_assembly_model() -> tuple[str, int] | None:
     net would fail to load its model and silently keep the live transcript.
     """
     from audio.recording.offline_transcribe import offline_stt_enabled
-    from audit.rich_media.offline_backend import assemble_offline_whisper_model
+    from audit.rich_media.offline_backend import offline_whisper_model
 
     from .engines.model_loader import resolve_ggml_path
 
     if not offline_stt_enabled():
         return None
-    filename = resolve_ggml_path(assemble_offline_whisper_model()).name
+    filename = resolve_ggml_path(offline_whisper_model()).name
     if any(filename == name for name, _ in REQUIRED_MODELS):
         return None
     return filename, MIN_OFFLINE_MODEL_BYTES

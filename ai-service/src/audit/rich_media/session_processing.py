@@ -27,7 +27,6 @@ from .chapters import (
     wav_duration_ms,
 )
 from .offline_answer_stt import transcribe_answer_offline
-from .offline_backend import rich_media_whisper_model
 from .offline_transcription import (
     mark_offline_attempted,
     maybe_emit_offline_ready,
@@ -146,12 +145,11 @@ def transcribe_answer_for_write_back(
     hotwords: list[str],
 ) -> str:
     """Backup offline transcript: same hotwords + Silero VAD as assemble-time
-    re-STT, decoded with the rich-media model (degenerate output -> "")."""
+    re-STT, decoded with the offline model (degenerate output -> "")."""
     return transcribe_answer_offline(
         wav_path,
         language=language,
         hotwords=hotwords,
-        model_name=rich_media_whisper_model(),
     )
 
 
