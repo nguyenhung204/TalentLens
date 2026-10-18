@@ -70,7 +70,8 @@ def _aggregate_vision(signals: list[tuple]) -> dict[str, Any]:
     )
     return {
         "face_present_ratio": ratio,
-        "face_in_frame_ratio": ratio if ratio is not None else 1.0,
+        # No telemetry (vision off / WASM failed) is unknown, not perfect.
+        "face_in_frame_ratio": ratio,
         "looking_away_ms": looking_away_ms_max,
         "multiple_faces_events": multiple_faces_max,
         "face_missing_events": face_missing_max,

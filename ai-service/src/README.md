@@ -23,7 +23,7 @@ logic.
 | CV scoring, validation, and JD matching | `cv_analysis/` |
 | Voice/vision integrity report | `audit/integrity/` |
 | PiP rendering, chapters, offline transcript | `audit/rich_media/` |
-| Objective proctoring signals | `audit/proctoring/` |
+| Objective proctoring signals (integrity, second voice) | `audit/integrity/` |
 | Kafka transport and event handlers | `messaging/` |
 | Settings, observability, persistence, and service wiring | `infrastructure/` |
 | gRPC transport adapter | `ai_servicer.py` |

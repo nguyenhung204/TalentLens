@@ -37,7 +37,10 @@ from .artifacts import (
     _fetch_session_artifacts,
     wait_for_session_artifacts,
 )
+from .proctoring_context import fetch_proctoring_context
 from .scoring import build_integrity_report
+from .audio_io import TARGET_SR
+from .second_voice import AnswerAudio, detect_second_voice, persist_second_voice_events
 from .vision import _aggregate_vision
 from .voice import VoiceprintAuditor
 from ..object_storage import download_minio_object, minio_client_from_env, parse_s3_path
@@ -47,6 +50,11 @@ logger = logging.getLogger("integrity.worker")
 
 
 TOPIC = "session.completed"
+# A forfeited session never emits session.completed, but the browser still
+# finalizes its recording (gateway publishes session.media_ready). Audit
+# forfeited sessions from that event so HR gets real evidence, not just a
+# synthetic RED.
+FORFEIT_TRIGGER_TOPIC = "session.media_ready"
 GROUP_ID = "ai-service-integrity-audit"
 # One audit = artifact latch (~30s worst case) + voiceprint over a handful of
 # WAVs; leave ample head-room so the broker never evicts us mid-audit.
@@ -181,6 +189,13 @@ def _upsert_report(conn, session_id: str, report: dict[str, Any]) -> None:
     conn.commit()
 
 
+def _is_forfeited(conn: Any, session_id: str) -> bool:
+    with conn.cursor() as cur:
+        cur.execute("SELECT status FROM interview_sessions WHERE id = %s", (session_id,))
+        row = cur.fetchone()
+    return bool(row) and str(row[0]) == "forfeited"
+
+
 def _expected_audio_from_payload(data: dict[str, Any]) -> int:
     scores = data.get("scores")
     if isinstance(scores, list) and scores:
@@ -192,6 +207,55 @@ def _expected_audio_from_payload(data: dict[str, Any]) -> int:
         if isinstance(raw, str) and raw.isdigit():
             return int(raw)
     return 0
+
+
+def _scan_second_voice(
+    auditor: VoiceprintAuditor,
+    downloaded: list[tuple[int, str, Path]],
+    voice: dict[str, Any],
+    proctoring: dict[str, Any],
+) -> dict[str, Any]:
+    """Sliding second-speaker scan over each usable answer (see second_voice.py)."""
+    reference_qi = voice.get("reference_question_index")
+    starts: dict[int, int] = proctoring.get("media_start_by_question") or {}
+    tts_windows: list[tuple[int, int]] = proctoring.get("tts_windows") or []
+    reference = None
+    answers: list[AnswerAudio] = []
+    for q_idx, _s3, path in downloaded:
+        audio, _reason = auditor._load_usable(path)
+        if audio is None:
+            continue
+        if q_idx == reference_qi:
+            reference = audio
+        offset = starts.get(q_idx)
+        excluded: list[tuple[int, int]] = []
+        if offset is not None:
+            length_ms = int(audio.size * 1000 / TARGET_SR)
+            excluded = [
+                (s - offset, e - offset)
+                for s, e in tts_windows
+                if s < offset + length_ms and e > offset
+            ]
+        answers.append(
+            AnswerAudio(
+                question_index=q_idx,
+                audio=audio,
+                recording_offset_ms=offset,
+                excluded_ms=excluded,
+            )
+        )
+    if voice.get("status") != "COMPLETED":
+        reference = None  # no trustworthy reference voice
+    try:
+        return detect_second_voice(
+            answers,
+            reference,
+            auditor.embed,
+            has_speaker_model=auditor.has_onnx_model,
+        )
+    except Exception as exc:  # noqa: BLE001 — evidence scan must not fail the audit
+        logger.warning("second_voice scan failed: %s", exc)
+        return {"status": "UNVERIFIED", "reason": f"error: {exc}", "episodes": []}
 
 
 def audit_session(
@@ -206,52 +270,59 @@ def audit_session(
     artifacts = artifacts or _fetch_session_artifacts(conn, session_id)
     vision = _aggregate_vision(artifacts["signals"])
     cadence = _aggregate_cadence(artifacts["qa"])
+    proctoring = fetch_proctoring_context(conn, session_id)
 
     audio_paths: list[tuple[int, str]] = []
     for question_index, path, _fb in artifacts["qa"]:
         if path:
             audio_paths.append((int(question_index), str(path)))
 
+    skipped_meta = {
+        "verification": "UNVERIFIED",
+        "embedder": auditor.embedder,
+        "embedder_type": auditor.embedder_type,
+        "disclaimer": auditor.disclaimer,
+    }
     voice: dict[str, Any]
-    if len(audio_paths) < 2:
-        voice = {
-            "status": "SKIPPED_INSUFFICIENT_AUDIO",
-            "embedder": auditor.embedder,
-            "embedder_type": auditor.embedder_type,
-            "disclaimer": auditor.disclaimer,
-        }
-    else:
-        with tempfile.TemporaryDirectory(prefix="integrity_") as tmp:
-            downloaded: list[tuple[int, str, Path]] = []
-            for q_idx, s3_path in audio_paths:
-                bkt, key = parse_s3_path(s3_path, bucket)
-                dest = Path(tmp) / f"q{q_idx}.wav"
-                try:
-                    download_minio_object(minio_client, bkt, key, dest)
-                    downloaded.append((q_idx, s3_path, dest))
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning("Skip download session=%s q=%s: %s", session_id, q_idx, exc)
+    second_voice: dict[str, Any]
+    with tempfile.TemporaryDirectory(prefix="integrity_") as tmp:
+        downloaded: list[tuple[int, str, Path]] = []
+        for q_idx, s3_path in audio_paths:
+            bkt, key = parse_s3_path(s3_path, bucket)
+            dest = Path(tmp) / f"q{q_idx}.wav"
+            try:
+                download_minio_object(minio_client, bkt, key, dest)
+                downloaded.append((q_idx, s3_path, dest))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Skip download session=%s q=%s: %s", session_id, q_idx, exc)
+
+        if len(audio_paths) < 2:
+            voice = {"status": "SKIPPED_INSUFFICIENT_AUDIO", **skipped_meta}
+        else:
             baseline, turns = _select_baseline_and_turns(downloaded)
             if baseline is None or not turns:
-                voice = {
-                    "status": (
-                        "SKIPPED_NO_VALID_BASELINE"
-                        if baseline is None
-                        else "SKIPPED_INSUFFICIENT_AUDIO"
-                    ),
-                    "embedder": auditor.embedder,
-                    "embedder_type": auditor.embedder_type,
-                    "disclaimer": auditor.disclaimer,
-                    "overall_consistency_score": 1.0,
-                }
+                status = (
+                    "SKIPPED_NO_VALID_BASELINE"
+                    if baseline is None
+                    else "SKIPPED_INSUFFICIENT_AUDIO"
+                )
+                voice = {"status": status, **skipped_meta}
             else:
-                voice = auditor.verify_session_integrity(baseline, turns)
+                voice = auditor.verify_session_integrity(
+                    baseline,
+                    turns,
+                    question_index_by_path={str(p): q for q, _s3, p in downloaded},
+                )
+        second_voice = _scan_second_voice(auditor, downloaded, voice, proctoring)
 
+    persist_second_voice_events(conn, session_id, second_voice)
     report = build_integrity_report(
         session_id=session_id,
         vision=vision,
         voice=voice,
         cadence=cadence,
+        proctoring=proctoring,
+        second_voice=second_voice,
     )
     _upsert_report(conn, session_id, report)
     logger.info(
@@ -308,7 +379,7 @@ class IntegrityAuditWorker:
     def _consume_loop(self) -> None:
         SettledWorkerConsumer(
             name="integrity-audit",
-            topics=[TOPIC],
+            topics=[TOPIC, FORFEIT_TRIGGER_TOPIC],
             group_id=GROUP_ID,
             brokers=self._brokers,
             handle=self._handle_message,
@@ -319,13 +390,17 @@ class IntegrityAuditWorker:
     def _handle_message(self, message: Any) -> None:
         """Audit one session; raising makes the shared loop retry / dead-letter."""
         session_id, data = unwrap_session_event(message.value)
+        topic = getattr(message, "topic", TOPIC)
         if not session_id:
-            raise PermanentMessageError("session.completed without sessionId")
+            raise PermanentMessageError(f"{topic} without sessionId")
 
         expected_audio = _expected_audio_from_payload(data)
         conn = _db_connect()
         try:
             _ensure_integrity_schema(conn)
+            if topic == FORFEIT_TRIGGER_TOPIC and not _is_forfeited(conn, session_id):
+                # Completed sessions are audited from session.completed.
+                return
             artifacts = wait_for_session_artifacts(
                 conn,
                 session_id,
