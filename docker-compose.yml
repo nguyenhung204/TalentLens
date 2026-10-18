@@ -17,7 +17,10 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./docker/init-db:/docker-entrypoint-initdb.d
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U interview -d interview_platform"]
+      # TCP, not the unix socket: the entrypoint's temporary init server listens
+      # on the socket only, so a socket probe reports healthy before
+      # docker-entrypoint-initdb.d has finished.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U interview -d interview_platform"]
       interval: 5s
       timeout: 5s
       retries: 5
