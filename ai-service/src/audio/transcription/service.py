@@ -39,6 +39,8 @@ class TranscriptionService:
         language_hint: str | None = None,
         hotwords: list[str] | None = None,
         cadence_out: dict[str, Any] | None = None,
+        input_format: str | None = None,
+        stt_out: dict[str, Any] | None = None,
     ) -> Generator[pb2.AudioResult, None, None]:
         cleaned_hotwords = normalize_hotwords(hotwords)
         logger.info(
@@ -57,6 +59,9 @@ class TranscriptionService:
             stream_engine.set_language_hint(language_hint)
         if hasattr(stream_engine, "set_hotwords"):
             stream_engine.set_hotwords(cleaned_hotwords)
+        if input_format and hasattr(stream_engine, "set_input_format"):
+            # Declared uplink container (x-audio-format): no auto-detection.
+            stream_engine.set_input_format(input_format)
         chunk_count = 0
         start_time = time.monotonic()
         stream_finalized = False
@@ -132,6 +137,7 @@ class TranscriptionService:
                 )
             )
         finally:
+            self._capture_stt_confidence(stream_engine, stt_out)
             if stream_engine is not self._engine:
                 stream_engine.reset()
 
@@ -141,6 +147,25 @@ class TranscriptionService:
             chunk_count,
             elapsed_ms,
         )
+
+    @staticmethod
+    def _capture_stt_confidence(
+        stream_engine: Any, stt_out: dict[str, Any] | None
+    ) -> None:
+        """Copy the stream's STT confidence summary (P5) before the engine resets."""
+        if stt_out is None:
+            return
+        summary_fn = getattr(stream_engine, "stt_confidence_summary", None)
+        if not callable(summary_fn):
+            return
+        try:
+            summary = summary_fn()
+        except Exception as exc:  # noqa: BLE001 — never break a stream for metrics
+            logger.debug("STT confidence summary unavailable: %s", exc)
+            return
+        if isinstance(summary, dict) and summary:
+            stt_out.clear()
+            stt_out.update(summary)
 
     def _make_result(self, segment: TranscriptionSegment) -> pb2.AudioResult:
         # Intentionally omit cadence — keep realtime gRPC payload small.

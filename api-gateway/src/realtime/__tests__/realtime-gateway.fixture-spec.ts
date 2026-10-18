@@ -35,6 +35,7 @@ export function createRealtimeGatewayMocks() {
       cancelTTS: jest.fn(),
       hasActiveStream: jest.fn(),
       destroyAll: jest.fn(),
+      setSessionAudioFormat: jest.fn(),
     },
     sessionQuery: {
       getSession: jest.fn().mockResolvedValue({

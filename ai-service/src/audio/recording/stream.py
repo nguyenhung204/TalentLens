@@ -139,12 +139,20 @@ def iter_stream_audio(
         [Iterator[pb2.AudioChunk], grpc.ServicerContext],
         Iterator[pb2.AudioResult],
     ],
+    audio_format: str | None = None,
 ) -> Iterator[pb2.AudioResult]:
-    """Bidirectional streaming for real-time audio processing."""
+    """Bidirectional streaming for real-time audio processing.
+
+    ``audio_format`` (``pcm`` / ``webm``) is the declared uplink container
+    (gRPC ``x-audio-format``); when omitted it is read from the call metadata,
+    and when still absent the legacy auto-detect path is used.
+    """
+    audio_format, hotwords = _resolve_stream_metadata(context, audio_format, hotwords)
     logger.info(
-        "StreamAudio stream opened (language=%s hotwords=%s)",
+        "StreamAudio stream opened (language=%s hotwords=%s audio_format=%s)",
         language_hint,
         hotwords,
+        audio_format or "auto",
     )
 
     if transcription_service is None:
@@ -160,6 +168,7 @@ def iter_stream_audio(
     finalize_started = False
     too_long = False
     cadence_out: dict = {}
+    stt_out: dict = {}
 
     def _wrapped_chunks():
         nonlocal assembly_state, too_long
@@ -188,6 +197,7 @@ def iter_stream_audio(
                             language_hint,
                             next_turn_id,
                         )
+                        _annotate_assembly(assembly_state, audio_format, hotwords)
                     if chunk.data:
                         assembly_state = audio_assembler.append_chunk(
                             assembly_state, chunk.data
@@ -212,6 +222,7 @@ def iter_stream_audio(
             language_hint=language_hint,
             hotwords=hotwords,
             cadence_out=cadence_out,
+            **_optional_stream_kwargs(audio_format, stt_out),
         )
 
         if too_long:
@@ -220,6 +231,8 @@ def iter_stream_audio(
 
         if cadence_out and assembly_state is not None:
             assembly_state.cadence = dict(cadence_out)
+        if stt_out and assembly_state is not None:
+            assembly_state.stt_confidence = dict(stt_out)
 
         if audio_assembler is not None and assembly_state is not None:
             # From here the guard / finish_assembly own the temp files.
@@ -239,6 +252,46 @@ def iter_stream_audio(
         if not finalize_started:
             discard_assembly(audio_assembler, assembly_state)
         logger.info("StreamAudio stream closed")
+
+
+def _resolve_stream_metadata(
+    context: grpc.ServicerContext,
+    audio_format: str | None,
+    hotwords: list[str],
+) -> tuple[str | None, list[str]]:
+    """Declared uplink format + URI-decoded hotwords from the call metadata."""
+    try:
+        from servicer_support.rpc_context import (
+            extract_audio_format,
+            extract_stt_hotwords,
+        )
+    except Exception:  # noqa: BLE001 — keep the legacy path if imports fail
+        return audio_format, hotwords
+    if audio_format is None:
+        audio_format = extract_audio_format(context)
+    decoded = extract_stt_hotwords(context)
+    return audio_format, (decoded if decoded is not None else hotwords)
+
+
+def _optional_stream_kwargs(audio_format: str | None, stt_out: dict) -> dict:
+    """Only pass the new kwargs when set, so older engines/fakes keep working."""
+    kwargs: dict[str, Any] = {"stt_out": stt_out}
+    if audio_format:
+        kwargs["input_format"] = audio_format
+    return kwargs
+
+
+def _annotate_assembly(
+    assembly_state: Any, audio_format: str | None, hotwords: list[str]
+) -> None:
+    """Record the declared container + session hotwords on the assembly."""
+    if assembly_state is None:
+        return
+    try:
+        assembly_state.input_format = audio_format
+        assembly_state.hotwords = list(hotwords or [])
+    except Exception:  # noqa: BLE001 — fakes / frozen states
+        pass
 
 
 def _would_exceed_cap(assembly_state: Any, data: bytes) -> bool:

@@ -20,6 +20,7 @@ import {
   toMainListeningQuestionId,
 } from './listening-question';
 import { RealtimeEventEmitter } from './realtime-event-emitter.service';
+import type { AudioUplinkFormat } from './audio-stream-metadata';
 
 const configuredDisconnectGraceMs = Number(
   process.env.REALTIME_DISCONNECT_GRACE_MS,
@@ -186,6 +187,17 @@ export class AudioIngressService {
   }
 
   /**
+   * Declared mic container from session:join (contract P1); every new
+   * StreamAudio call for the session carries it as x-audio-format.
+   */
+  setAudioFormat(
+    sessionId: string,
+    format: AudioUplinkFormat | undefined,
+  ): void {
+    this.streams.setSessionAudioFormat(sessionId, format);
+  }
+
+  /**
    * Emit any short final still held in the coalesce buffer before the next
    * question goes out. The buffer is keyed per turn (`sessionId:turnId`), so
    * each buffered turn is flushed with its own turnId; clients drop it as a
@@ -223,6 +235,7 @@ export class AudioIngressService {
     this.clearTurnBoundState(sessionId);
     this.userBySession.delete(sessionId);
     this.streams.endStream(sessionId);
+    this.streams.setSessionAudioFormat(sessionId, undefined);
     clearAssembledEmitsForSession(this.assembledEmits, sessionId);
   }
 

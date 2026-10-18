@@ -44,6 +44,7 @@ from .models import (
     AudioAssemblyResult,
     AudioAssemblyState,
 )
+from .wav_prepare import note_chunk_offset, write_answer_wav
 from .offline_transcribe import (
     offline_stt_enabled as _offline_stt_enabled,
     offline_transcribe_best_effort,
@@ -166,6 +167,7 @@ class AudioAssemblerService:
                 f"session={state.session_id}, question={state.question_id}"
             )
 
+        note_chunk_offset(state, state.total_bytes_written, chunk_data)
         try:
             with open(state.temp_file_path, "ab") as f:
                 f.write(chunk_data)
@@ -225,13 +227,12 @@ class AudioAssemblerService:
         object_key = path_template.format(**path_values)
         minio_path = f"s3://{self._bucket_name}/{object_key}"
 
-        # Browser chunks are raw PCM16, not a WAV file. Wrap them before
-        # storage so every object advertised as audio/wav is decodable later.
+        # Declared PCM is written as-is; WebM/Ogg (declared or detected) is
+        # decoded to PCM16 16 kHz first, so every object advertised as
+        # audio/wav really is speech, not container bytes behind a RIFF header.
         upload_path = f"{state.temp_file_path}.upload.wav"
         try:
-            from audio.clip_guard import read_pcm16, write_wav16k_mono
-
-            write_wav16k_mono(Path(upload_path), read_pcm16(Path(state.temp_file_path)))
+            write_answer_wav(state, Path(upload_path))
             file_size = os.path.getsize(upload_path)
         except (OSError, ValueError) as e:
             self._publish_failure_event(state, str(e))

@@ -192,6 +192,20 @@ export class InterviewQARepository extends BaseRepository {
     );
   }
 
+  /** STT confidence summary for HR review (contract P5: feedback.stt). */
+  async addSttFeedback(
+    qaId: string,
+    stt: Record<string, unknown> | object,
+  ): Promise<void> {
+    await this.query(
+      `UPDATE interview_qa
+       SET feedback = COALESCE(feedback, '{}'::jsonb)
+         || jsonb_build_object('stt', $1::jsonb)
+       WHERE id = $2`,
+      [JSON.stringify(stt), qaId],
+    );
+  }
+
   async markOfflineTranscriptFailed(qaId: string): Promise<void> {
     await this.query(
       `UPDATE interview_qa

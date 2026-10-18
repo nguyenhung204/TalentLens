@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from urllib.parse import unquote
 
 import grpc
 
@@ -20,6 +21,19 @@ METADATA_CONVERSATION_HISTORY = "x-conversation-history"
 METADATA_STT_HOTWORDS = "x-stt-hotwords"
 METADATA_QUESTION_ID = "x-question-id"
 METADATA_TURN_ID = "x-turn-id"
+# P1 uplink contract: declared mic container so STT/assembly never guess.
+METADATA_AUDIO_FORMAT = "x-audio-format"
+# "uri" → each comma-separated hotword is percent-encoded (gRPC metadata is
+# ASCII-only and a comma inside a hotword must not split it).
+METADATA_STT_HOTWORDS_ENCODING = "x-stt-hotwords-encoding"
+
+# Wire values (gateway enum) → internal engine format names.
+AUDIO_FORMAT_PCM = "pcm"
+AUDIO_FORMAT_WEBM = "webm"
+_AUDIO_FORMAT_WIRE: dict[str, str] = {
+    "pcm_s16le_16k": AUDIO_FORMAT_PCM,
+    "webm_opus": AUDIO_FORMAT_WEBM,
+}
 
 # Default values when metadata is not provided
 DEFAULT_LANGUAGE_PREFERENCE = "en"
@@ -78,6 +92,56 @@ def extract_metadata_value(context: grpc.ServicerContext, key: str) -> str | Non
         if k == key:
             return v
     return None
+
+
+def parse_audio_format(raw: str | None) -> str | None:
+    """Map an ``x-audio-format`` value to ``pcm`` / ``webm`` (None = legacy sniffing).
+
+    Unknown values are treated as absent: the legacy auto-detect path is the
+    safe fallback for an old or misconfigured client.
+    """
+    if not raw:
+        return None
+    return _AUDIO_FORMAT_WIRE.get(str(raw).strip().lower())
+
+
+def extract_audio_format(context: grpc.ServicerContext) -> str | None:
+    """Declared uplink format of a StreamAudio call (None when not declared)."""
+    try:
+        return parse_audio_format(extract_metadata_value(context, METADATA_AUDIO_FORMAT))
+    except Exception:  # noqa: BLE001 — metadata access must never break a stream
+        return None
+
+
+def decode_stt_hotwords(raw: str | None, encoding: str | None = None) -> list[str]:
+    """Split ``x-stt-hotwords``; percent-decode each item when encoding is ``uri``."""
+    if not raw:
+        return []
+    uri = (encoding or "").strip().lower() == "uri"
+    out: list[str] = []
+    for part in str(raw).split(","):
+        item = unquote(part) if uri else part
+        item = item.strip()
+        if item:
+            out.append(item)
+    return out
+
+
+def extract_stt_hotwords(context: grpc.ServicerContext) -> list[str] | None:
+    """Hotwords re-read with their declared encoding; None when not URI-encoded.
+
+    None tells the caller to keep the legacy (plain comma split) list it
+    already has.
+    """
+    try:
+        encoding = extract_metadata_value(context, METADATA_STT_HOTWORDS_ENCODING)
+        if (encoding or "").strip().lower() != "uri":
+            return None
+        return decode_stt_hotwords(
+            extract_metadata_value(context, METADATA_STT_HOTWORDS), encoding
+        )
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def extract_bilingual_metadata(context: grpc.ServicerContext) -> dict:

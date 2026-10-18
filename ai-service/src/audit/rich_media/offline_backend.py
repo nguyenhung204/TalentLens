@@ -14,8 +14,9 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _model_lock = threading.Lock()
-_cached_backend: Any | None = None
-_cached_model_name: str | None = None
+# Keyed by model name: the assembly-time pass (ASSEMBLE_OFFLINE_WHISPER_MODEL)
+# and the rich-media pass share one cached backend when they use one model.
+_cached_backends: dict[str, Any] = {}
 
 # Dedicated inference lock for the offline CPU pass. Kept SEPARATE from the
 # realtime whisper.cpp _INFER_LOCK so a long offline re-transcription (tens of
@@ -35,7 +36,24 @@ def offline_whisper_device() -> str:
     return os.environ.get("RICH_MEDIA_WHISPER_DEVICE", "").strip().lower() or "cpu"
 
 
-def get_offline_whisper_backend() -> Any | None:
+def rich_media_whisper_model() -> str:
+    return (
+        os.environ.get("RICH_MEDIA_WHISPER_MODEL", "").strip()
+        or os.environ.get("WHISPER_MODEL", "base").strip()
+        or "base"
+    )
+
+
+def assemble_offline_whisper_model() -> str:
+    """``ASSEMBLE_OFFLINE_WHISPER_MODEL``; defaults to the rich-media model
+    so both passes share one loaded backend (and one model cache)."""
+    return (
+        os.environ.get("ASSEMBLE_OFFLINE_WHISPER_MODEL", "").strip()
+        or rich_media_whisper_model()
+    )
+
+
+def get_offline_whisper_backend(model_name: str | None = None) -> Any | None:
     """Process-wide cached WhisperCppBackend for offline chapter STT.
 
     CPU unless ``RICH_MEDIA_WHISPER_DEVICE`` says otherwise. Prefers
@@ -43,20 +61,16 @@ def get_offline_whisper_backend() -> Any | None:
     and resolves weights from ``BAKED_WHISPER_HOME`` when the mount is incomplete.
     Never uses CUDA / fp16 — rich-media-worker images are CPU-only.
     """
-    global _cached_backend, _cached_model_name
-    model_name = (
-        os.environ.get("RICH_MEDIA_WHISPER_MODEL", "").strip()
-        or os.environ.get("WHISPER_MODEL", "base").strip()
-        or "base"
-    )
+    model_name = (model_name or "").strip() or rich_media_whisper_model()
     # Offline chapters must stay on a small CPU model even if live STT uses turbo.
     # This is post-interview work, so accuracy matters more than realtime
     # latency. Do not silently downgrade a configured offline model to `base`:
     # Vietnamese names and organisations are where small is materially better.
 
     with _model_lock:
-        if _cached_backend is not None and _cached_model_name == model_name:
-            return _cached_backend
+        cached = _cached_backends.get(model_name)
+        if cached is not None:
+            return cached
         from audio.transcription.engines.model_loader import (
             WhisperModelLoader,
             resolve_ggml_path,
@@ -99,9 +113,8 @@ def get_offline_whisper_backend() -> Any | None:
                 path.is_file(),
             )
             return None
-        _cached_backend = loader.model
-        _cached_model_name = model_name
-        return _cached_backend
+        _cached_backends[model_name] = loader.model
+        return loader.model
 
 
 def _resolve_offline_model_dir(model_name: str) -> Path | None:
@@ -128,8 +141,6 @@ def _resolve_offline_model_dir(model_name: str) -> Path | None:
     return None
 
 def reset_offline_whisper_cache() -> None:
-    """Test helper — clear cached backend."""
-    global _cached_backend, _cached_model_name
+    """Test helper — clear cached backends."""
     with _model_lock:
-        _cached_backend = None
-        _cached_model_name = None
+        _cached_backends.clear()

@@ -33,7 +33,7 @@ def offline_transcribe_best_effort(
 ) -> str | None:
     """Re-transcribe assembled WAV for report write-back (best-effort).
 
-    The assembled temp file is headerless raw PCM16; we first run it through
+    ``source_path`` is the decoded answer WAV; we first run it through
     the clip guard, which measures clipping, softly reconstructs clipped runs,
     normalizes headroom, and writes a proper RIFF WAV that the offline ffmpeg
     path can read. Disabled when ``ASSEMBLE_OFFLINE_STT=0``. Never raises —
@@ -86,11 +86,12 @@ def offline_transcribe_best_effort(
         transcribe_path = path
 
     try:
-        from audit.rich_media.chapters import transcribe_answer_text_offline
+        from audit.rich_media.offline_answer_stt import transcribe_answer_offline
 
-        text = transcribe_answer_text_offline(
+        text = transcribe_answer_offline(
             Path(transcribe_path),
             language=state.language,
+            hotwords=list(getattr(state, "hotwords", None) or []),
         )
         text = (text or "").strip()
         if text:

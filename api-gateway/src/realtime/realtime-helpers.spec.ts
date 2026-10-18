@@ -9,11 +9,35 @@ import { SessionConcludingCoordinator } from './session-concluding.coordinator';
 describe('evaluateTranscriptFinal', () => {
   it('suppresses STT noise and empty finals', () => {
     const coalesce = new Map<string, string>();
-    expect(STT_NOISE_RE.test('yes')).toBe(true);
-    expect(evaluateTranscriptFinal('s1', 'yes', coalesce).shouldSubmit).toBe(
-      false,
+    expect(STT_NOISE_RE.test('thank you.')).toBe(true);
+    expect(evaluateTranscriptFinal('s1', '...', coalesce).reason).toBe('noise');
+    expect(evaluateTranscriptFinal('s1', '*music*', coalesce).reason).toBe(
+      'noise',
     );
+    expect(evaluateTranscriptFinal('s1', 'ờ', coalesce).reason).toBe('noise');
     expect(evaluateTranscriptFinal('s1', '  ', coalesce).reason).toBe('empty');
+  });
+
+  it('submits complete short answers instead of dropping them (R4-T2)', () => {
+    for (const answer of [
+      'yes',
+      'No.',
+      'có',
+      'Không',
+      'dạ',
+      'vâng',
+      '5',
+      '12',
+    ]) {
+      const coalesce = new Map<string, string>();
+      const result = evaluateTranscriptFinal('s1', answer, coalesce);
+      expect({ answer, submit: result.shouldSubmit }).toEqual({
+        answer,
+        submit: true,
+      });
+      expect(result.cleanText).toBe(answer);
+      expect(STT_NOISE_RE.test(answer)).toBe(false);
+    }
   });
 
   it('coalesces short weak finals then submits merged text', () => {

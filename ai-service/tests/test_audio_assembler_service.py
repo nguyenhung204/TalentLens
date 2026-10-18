@@ -491,7 +491,7 @@ class TestBackgroundOfflineStt:
         release = threading.Event()
         seen_paths: list[str] = []
 
-        def slow_transcribe(path, *, language=None):
+        def slow_transcribe(path, *, language=None, hotwords=None):
             seen_paths.append(str(path))
             # The WAV must still exist while the background job uses it.
             assert os.path.exists(path)
@@ -500,7 +500,7 @@ class TestBackgroundOfflineStt:
             return "offline answer text"
 
         monkeypatch.setattr(
-            "audit.rich_media.chapters.transcribe_answer_text_offline",
+            "audit.rich_media.offline_answer_stt.transcribe_answer_offline",
             slow_transcribe,
         )
         state = assembler.begin_assembly("sess-1", "q-1", "user-1", language="vi")
@@ -536,7 +536,7 @@ class TestBackgroundOfflineStt:
         import audio.assembler as assembler_module
 
         monkeypatch.setattr(
-            "audit.rich_media.chapters.transcribe_answer_text_offline",
+            "audit.rich_media.offline_answer_stt.transcribe_answer_offline",
             lambda *_a, **_k: "never",
         )
         # Exhaust the bounded queue.
@@ -568,7 +568,7 @@ class TestBackgroundOfflineStt:
             raise RuntimeError("whisper missing")
 
         monkeypatch.setattr(
-            "audit.rich_media.chapters.transcribe_answer_text_offline", boom
+            "audit.rich_media.offline_answer_stt.transcribe_answer_offline", boom
         )
         state = assembler.begin_assembly("sess-1", "q-1", "user-1")
         assembler.append_chunk(state, b"audio data")
