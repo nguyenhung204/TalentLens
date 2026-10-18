@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -47,5 +48,20 @@ func TestMatchVoiceIntent_LongAnswerNeverHijacked(t *testing.T) {
 	long := "Trong dự án trước tôi thường nhắc lại câu hỏi của khách hàng, sau đó tôi viết tài liệu đặc tả và thống nhất phạm vi với đội."
 	if intent, _ := matchVoiceIntent(long); intent != "" {
 		t.Fatalf("long answer mentioning nhắc lại must not match, got %q", intent)
+	}
+}
+
+// The spoken hints (greeting + ~30 s silence step) must name a phrase the fast
+// path actually recognises.
+func TestSilenceHintNamesARecognisedPhrase(t *testing.T) {
+	t.Parallel()
+	for lang, phrase := range map[string]string{"vi": "nhắc lại câu hỏi", "en": "repeat the question"} {
+		hint := secondNudgeSpoken(lang)
+		if !strings.Contains(hint, phrase) {
+			t.Fatalf("%s hint must quote %q: %q", lang, phrase, hint)
+		}
+		if intent, _ := matchVoiceIntent(phrase); intent != VoiceIntentRepeat {
+			t.Fatalf("hinted phrase %q is not recognised", phrase)
+		}
 	}
 }

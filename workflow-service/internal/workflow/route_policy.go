@@ -54,8 +54,8 @@ const maxMetaPerQuestion = 3
 // Silence ladder (no speech at all on a main question). The client reports a
 // silent window every SilenceNudgeIntervalSeconds (frontend timing.ts
 // NO_SPEECH_SILENCE_MS); keep the two in sync — TestSilenceLadderMatchesClientTiming
-// checks it. Tier 1 (~15 s): gentle "take your time"; tier 2 (~30 s): offer to
-// repeat the question; tier 3 (>= SilenceAdvanceAfterSeconds total): move on
+// checks it. Tier 1 (~15 s): gentle "take your time"; tier 2 (~30 s): hint that
+// the candidate can just say "repeat the question"; tier 3 (>= SilenceAdvanceAfterSeconds total): move on
 // kindly. Nudges are reassurance, never counted as a fault.
 const (
 	SilenceNudgeIntervalSeconds = 15
@@ -86,13 +86,14 @@ func firstNudgeSpoken(lang string) string {
 	return "Take all the time you need to think — answer whenever you're ready."
 }
 
-// secondNudgeSpoken offers to repeat the question and reassures the candidate,
-// without revealing anything.
+// secondNudgeSpoken (~30 s of silence) points the candidate to the spoken
+// "repeat the question" request the workflow answers on the voice-intent fast
+// path, without revealing anything about the answer.
 func secondNudgeSpoken(lang string) string {
 	if lang == "vi" {
-		return "Nếu cần, tôi có thể nhắc lại câu hỏi — bạn chỉ cần nói \"nhắc lại\". Bạn cứ từ từ trả lời theo ý mình nhé."
+		return "Nếu cần, bạn cứ nói \"nhắc lại câu hỏi\" nhé."
 	}
-	return "If it helps, I can repeat the question — just say \"repeat\". Take your time and answer in your own words."
+	return "If it helps, just say \"repeat the question\"."
 }
 
 // silenceAdvanceSpoken gracefully moves on after repeated silence so the

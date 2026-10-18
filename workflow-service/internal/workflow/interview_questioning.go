@@ -143,6 +143,7 @@ func (r *interviewRun) generateNextBankQuestion(spokenBridge string, recordHisto
 	}
 
 	emitText := nextQuestion.QuestionText
+	nextQuestion.PlainText = strings.TrimSpace(nextQuestion.QuestionText)
 	if spokenBridge != "" {
 		emitText = prependAcknowledge(spokenBridge, nextQuestion.QuestionText)
 		nextQuestion.QuestionText = emitText

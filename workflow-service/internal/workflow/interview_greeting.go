@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"strings"
 	"time"
 
 	"go.temporal.io/sdk/workflow"
@@ -70,6 +71,7 @@ func (r *interviewRun) runGreeting() (*WorkflowResult, error) {
 
 	// The ready gate ends the welcome, not the conversation. Join Q1 to a
 	// brief spoken transition so it does not sound like an unrelated prompt.
+	firstQuestion.PlainText = strings.TrimSpace(firstQuestion.QuestionText)
 	firstQuestion.QuestionText = prependAcknowledge(
 		openingBridge(r.state.LanguagePreference),
 		firstQuestion.QuestionText,
