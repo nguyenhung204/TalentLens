@@ -16,18 +16,23 @@ export class FakeRedis {
   /** Command call log, used to assert TTLs are actually passed to Redis. */
   readonly calls: { command: string; args: unknown[] }[] = [];
 
+  /** `SET key value EX ttl [GET]` — with GET, resolves the previous value. */
   set(
     key: string,
     value: string,
     mode: 'EX',
     ttlSeconds: number,
-  ): Promise<'OK'> {
-    this.calls.push({ command: 'set', args: [key, value, mode, ttlSeconds] });
+    get?: 'GET',
+  ): Promise<'OK' | string | null> {
+    const args: unknown[] = [key, value, mode, ttlSeconds];
+    if (get) args.push(get);
+    this.calls.push({ command: 'set', args });
+    const previous = this.read(key);
     this.store.set(key, {
       value,
       expiresAtMs: Date.now() + ttlSeconds * 1000,
     });
-    return Promise.resolve('OK');
+    return Promise.resolve(get ? previous : 'OK');
   }
 
   getdel(key: string): Promise<string | null> {

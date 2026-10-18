@@ -18,7 +18,11 @@ import {
   WORKFLOW_REALTIME_NOTIFIER,
   type WorkflowRealtimeNotifier,
 } from './session-realtime.notifier';
-import { isTransientConsumerError, KafkaDeadLetterService } from '../kafka';
+import {
+  isTransientConsumerError,
+  KafkaDeadLetterService,
+  PermanentConsumerError,
+} from '../kafka';
 
 const TOPIC_QUESTION_GENERATED = 'workflow.question_generated';
 const TOPIC_EVALUATION_COMPLETED = 'workflow.evaluation_completed';
@@ -362,7 +366,7 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
       // Temporal's receipt is the only promotion authority. A stale row never
       // reaches interview_qa, and a mismatched receipt aborts atomically.
       if (receipt.turn_id !== event.turnId) {
-        throw new Error(
+        throw new PermanentConsumerError(
           `answer_processed turn mismatch for submission ${event.submissionId}`,
         );
       }

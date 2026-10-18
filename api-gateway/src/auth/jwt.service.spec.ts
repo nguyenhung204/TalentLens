@@ -1,5 +1,8 @@
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { JwtService, parseAccessExpirySeconds } from './jwt.service';
 import { JwtPayload } from './interfaces/index';
 
@@ -195,5 +198,56 @@ describe('JwtService', () => {
         );
       },
     );
+  });
+
+  describe('RS256 key configuration', () => {
+    const payload: JwtPayload = {
+      sub: '550e8400-e29b-41d4-a716-446655440000',
+      email: 'keys@example.com',
+      roles: ['candidate'],
+    };
+    const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+    let dir: string;
+    beforeAll(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jwt-keys-'));
+      fs.writeFileSync(path.join(dir, 'private.pem'), privateKey);
+      fs.writeFileSync(path.join(dir, 'public.pem'), publicKey);
+    });
+    afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    it('loads a pair from *_PATH files', () => {
+      const service = new JwtService(
+        new ConfigService({
+          JWT_PRIVATE_KEY_PATH: path.join(dir, 'private.pem'),
+          JWT_PUBLIC_KEY_PATH: path.join(dir, 'public.pem'),
+        }),
+      );
+      expect(service.verify(service.sign(payload))?.sub).toBe(payload.sub);
+    });
+
+    it('fails fast when a *_PATH points to a missing file', () => {
+      expect(
+        () =>
+          new JwtService(
+            new ConfigService({
+              JWT_PRIVATE_KEY_PATH: path.join(dir, 'nope.pem'),
+              JWT_PUBLIC_KEY_PATH: path.join(dir, 'public.pem'),
+            }),
+          ),
+      ).toThrow('JWT_PRIVATE_KEY_PATH points to a missing file');
+    });
+
+    it.each([
+      ['private only', { JWT_PRIVATE_KEY: privateKey }],
+      ['public only', { JWT_PUBLIC_KEY: publicKey }],
+    ])('refuses half a key pair (%s)', (_label, env) => {
+      expect(() => new JwtService(new ConfigService(env))).toThrow(
+        /key pair is incomplete/,
+      );
+    });
   });
 });

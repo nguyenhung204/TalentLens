@@ -20,6 +20,9 @@ const STRONG_ENV = {
   INTERNAL_API_TOKEN: 'internal-shared-secret-for-tests',
 };
 
+/** STRONG_ENV key paths are fictional; pretend the mounted files exist. */
+const keyFilesExist = () => true;
+
 describe('assertStartupSecrets', () => {
   const warn = jest.fn();
   beforeEach(() => warn.mockReset());
@@ -33,7 +36,9 @@ describe('assertStartupSecrets', () => {
         'MINIO_SECRET_KEY',
       ] as const) {
         const env = { ...STRONG_ENV, NODE_ENV: nodeEnv, [name]: undefined };
-        expect(() => assertStartupSecrets(env, { warn })).toThrow(name);
+        expect(() =>
+          assertStartupSecrets(env, { warn }, keyFilesExist),
+        ).toThrow(name);
       }
     },
   );
@@ -46,7 +51,11 @@ describe('assertStartupSecrets', () => {
 
   it('boots silently with strong secrets in production', () => {
     expect(() =>
-      assertStartupSecrets({ ...STRONG_ENV, NODE_ENV: 'production' }, { warn }),
+      assertStartupSecrets(
+        { ...STRONG_ENV, NODE_ENV: 'production' },
+        { warn },
+        keyFilesExist,
+      ),
     ).not.toThrow();
     expect(warn).not.toHaveBeenCalled();
   });
@@ -59,7 +68,7 @@ describe('assertStartupSecrets', () => {
         'postgres://interview:interview_secret@postgres:5432/interview_platform',
       MINIO_SECRET_KEY: 'minioadmin123',
     };
-    expect(() => assertStartupSecrets(env, { warn })).toThrow(
+    expect(() => assertStartupSecrets(env, { warn }, keyFilesExist)).toThrow(
       /DATABASE_URL \(password\).*MINIO_SECRET_KEY/,
     );
   });
@@ -71,7 +80,7 @@ describe('assertStartupSecrets', () => {
       JWT_PRIVATE_KEY_PATH: undefined,
       JWT_PUBLIC_KEY_PATH: undefined,
     };
-    expect(() => assertStartupSecrets(env, { warn })).toThrow(
+    expect(() => assertStartupSecrets(env, { warn }, keyFilesExist)).toThrow(
       /JWT_PRIVATE_KEY/,
     );
   });
@@ -84,7 +93,9 @@ describe('assertStartupSecrets', () => {
       MINIO_ACCESS_KEY: 'minioadmin',
       MINIO_SECRET_KEY: 'minioadmin123',
     };
-    expect(() => assertStartupSecrets(env, { warn })).not.toThrow();
+    expect(() =>
+      assertStartupSecrets(env, { warn }, keyFilesExist),
+    ).not.toThrow();
     expect(warn).toHaveBeenCalledTimes(1);
     const message = String(warn.mock.calls[0][0]);
     expect(message).toContain('MINIO_SECRET_KEY');
@@ -100,10 +111,38 @@ describe('assertStartupSecrets', () => {
       NODE_ENV: 'production',
       INTERNAL_API_TOKEN: '',
     };
-    expect(() => assertStartupSecrets(env, { warn })).toThrow(
+    expect(() => assertStartupSecrets(env, { warn }, keyFilesExist)).toThrow(
       /INTERNAL_API_TOKEN/,
     );
   });
+
+  it.each(['development', 'production'])(
+    'fails fast in NODE_ENV=%p when a key path points to no file',
+    (nodeEnv) => {
+      const fileExists = (p: string) => p !== '/run/secrets/jwt_private.pem';
+      expect(() =>
+        assertStartupSecrets(
+          { ...STRONG_ENV, NODE_ENV: nodeEnv },
+          { warn },
+          fileExists,
+        ),
+      ).toThrow('JWT_PRIVATE_KEY_PATH (file not found)');
+    },
+  );
+
+  it.each(['development', 'production'])(
+    'fails fast in NODE_ENV=%p with only one half of the RS256 pair',
+    (nodeEnv) => {
+      const env = {
+        ...STRONG_ENV,
+        NODE_ENV: nodeEnv,
+        JWT_PUBLIC_KEY_PATH: undefined,
+      };
+      expect(() => assertStartupSecrets(env, { warn }, keyFilesExist)).toThrow(
+        /JWT_PUBLIC_KEY \/ JWT_PUBLIC_KEY_PATH \(RS256 pair is incomplete\)/,
+      );
+    },
+  );
 
   it('flags a DATABASE_URL without a password as weak', () => {
     expect(

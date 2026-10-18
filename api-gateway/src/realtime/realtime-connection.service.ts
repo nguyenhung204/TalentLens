@@ -8,6 +8,12 @@ import { JwtService } from '../auth/jwt.service';
 export const AUTH_EXPIRED_EVENT = 'auth:expired';
 /** Node timers overflow above 2^31-1 ms (~24.8 days). */
 const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+/**
+ * How long a socket that joined a live interview may outlive its access
+ * token: the 30-minute interview limit (workflow-service
+ * DefaultSessionTimeout) plus 5 minutes for the closing turn and playback.
+ */
+export const LIVE_SESSION_SOCKET_MAX_MS = 35 * 60 * 1000;
 
 /** Authentication and user-room membership for Socket.IO connections. */
 @Injectable()
@@ -58,6 +64,21 @@ export class RealtimeConnectionService {
       this.expire(client);
       throw new WsException('Token expired');
     }
+  }
+
+  /**
+   * After a successful session:join, keep the socket up to
+   * LIVE_SESSION_SOCKET_MAX_MS from now even if the access token expires
+   * first, so a 15-minute token never cuts a 30-minute interview. Only
+   * extends, never shortens; the token is still checked on every join.
+   */
+  extendForLiveSession(client: Socket): void {
+    const tokenExp = client.data?.tokenExp as number | undefined;
+    if (tokenExp === undefined) return;
+    const liveDeadlineMs = Date.now() + LIVE_SESSION_SOCKET_MAX_MS;
+    if (liveDeadlineMs <= tokenExp * 1000) return;
+    this.disconnect(client);
+    this.scheduleExpiry(client, liveDeadlineMs / 1000);
   }
 
   private scheduleExpiry(client: Socket, exp: number | undefined): void {

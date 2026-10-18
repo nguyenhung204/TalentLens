@@ -59,7 +59,7 @@ export function fillMailVariables(
   variables: Record<string, string>,
 ): string {
   return template.replaceAll(/\{\{([a-z_]+)\}\}/g, (match, name: string) =>
-    name in variables ? variables[name] : match,
+    Object.hasOwn(variables, name) ? variables[name] : match,
   );
 }
 

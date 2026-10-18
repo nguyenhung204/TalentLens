@@ -17,7 +17,10 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./docker/init-db:/docker-entrypoint-initdb.d
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U interview -d interview_platform"]
+      # TCP, not the unix socket: the entrypoint's temporary init server listens
+      # on the socket only, so a socket probe reports healthy before
+      # docker-entrypoint-initdb.d has finished.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U interview -d interview_platform"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -524,6 +527,14 @@ services:
       # Refresh tokens live in Redis (REDIS_URL above), never in PostgreSQL.
       # This value is both the Redis TTL and the refresh cookie Max-Age.
       JWT_REFRESH_EXPIRY_DAYS: ${JWT_REFRESH_EXPIRY_DAYS:-7}
+      # Optional RS256 key pair (required when NODE_ENV=production). Set both or
+      # neither; a path that does not exist stops the gateway. To use files, add
+      # a volume `./secrets/jwt:/run/secrets/jwt:ro` to this service and set
+      # JWT_PRIVATE_KEY_PATH=/run/secrets/jwt/private.pem and
+      # JWT_PUBLIC_KEY_PATH=/run/secrets/jwt/public.pem. Unset in dev = an
+      # ephemeral pair per boot (sessions end on restart).
+      JWT_PRIVATE_KEY_PATH: ${JWT_PRIVATE_KEY_PATH:-}
+      JWT_PUBLIC_KEY_PATH: ${JWT_PUBLIC_KEY_PATH:-}
       # Tokens are delivered as httpOnly cookies. localhost:3000 → localhost:3001
       # is same-site, so `lax` works in dev; use `none` (+HTTPS) across sites.
       COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}

@@ -403,6 +403,31 @@ describe('RealtimeGateway', () => {
       expect(client.join).toHaveBeenCalledWith('session:session-abc');
     });
 
+    it('extends the socket lifetime only after the join succeeds', async () => {
+      const extend = jest.spyOn(
+        (gateway as any).connections,
+        'extendForLiveSession',
+      );
+      const client = createMockSocket();
+      client.data = { userId: 'user-123' };
+
+      await gateway.handleSessionJoin(client, { sessionId: 'session-abc' });
+      expect(extend).toHaveBeenCalledWith(client);
+
+      extend.mockClear();
+      // Another user's session: the ownership check fails, nothing extends.
+      mockSessionQuery.getSession.mockResolvedValueOnce({
+        user_id: 'someone-else',
+      });
+      const intruder = createMockSocket();
+      intruder.data = { userId: 'user-123' };
+      await expect(
+        gateway.handleSessionJoin(intruder, { sessionId: 'session-abc' }),
+      ).rejects.toThrow();
+      expect(extend).not.toHaveBeenCalled();
+      extend.mockRestore();
+    });
+
     it('should resolve and store the session language preference', async () => {
       const client = createMockSocket();
       client.data = { userId: 'user-123' };

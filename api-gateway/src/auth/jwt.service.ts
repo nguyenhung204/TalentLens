@@ -33,43 +33,42 @@ export class JwtService {
   private readonly algorithm = 'RS256';
 
   constructor(private readonly configService: ConfigService) {
-    const privateKeyPath = this.configService.get<string>(
-      'JWT_PRIVATE_KEY_PATH',
-      '',
-    );
-    const publicKeyPath = this.configService.get<string>(
-      'JWT_PUBLIC_KEY_PATH',
-      '',
-    );
-    const privateKeyEnv = this.configService.get<string>('JWT_PRIVATE_KEY', '');
-    const publicKeyEnv = this.configService.get<string>('JWT_PUBLIC_KEY', '');
-
-    if (privateKeyPath && fs.existsSync(privateKeyPath)) {
-      this.privateKey = fs.readFileSync(privateKeyPath, 'utf8');
-    } else if (privateKeyEnv) {
-      this.privateKey = privateKeyEnv;
-    } else {
-      // Generate a key pair for development
-      const { privateKey, publicKey } = this.generateKeyPair();
+    const privateKey = this.readKey('JWT_PRIVATE_KEY_PATH', 'JWT_PRIVATE_KEY');
+    const publicKey = this.readKey('JWT_PUBLIC_KEY_PATH', 'JWT_PUBLIC_KEY');
+    if (privateKey && publicKey) {
       this.privateKey = privateKey;
       this.publicKey = publicKey;
-    }
-
-    if (publicKeyPath && fs.existsSync(publicKeyPath)) {
-      this.publicKey = fs.readFileSync(publicKeyPath, 'utf8');
-    } else if (publicKeyEnv) {
-      this.publicKey = publicKeyEnv;
-    } else if (!this.publicKey) {
-      // Derive public key from private key
-      const keyObject = crypto.createPrivateKey(this.privateKey);
-      this.publicKey = keyObject
-        .export({ type: 'spki', format: 'pem' })
-        .toString();
+    } else if (privateKey || publicKey) {
+      // Half a pair would sign with one key and verify with another (or an
+      // ephemeral one), silently rejecting every token.
+      throw new Error(
+        'RS256 key pair is incomplete: configure both JWT_PRIVATE_KEY(_PATH) and JWT_PUBLIC_KEY(_PATH), or neither',
+      );
+    } else {
+      // Development only: assertStartupSecrets refuses production without keys.
+      const generated = this.generateKeyPair();
+      this.privateKey = generated.privateKey;
+      this.publicKey = generated.publicKey;
     }
 
     this.accessExpirySeconds = parseAccessExpirySeconds(
       this.configService.get<string | number>(ACCESS_EXPIRY_ENV),
     );
+  }
+
+  /**
+   * An explicitly set *_PATH must point at a file: a wrong mount is a
+   * configuration error, never a reason to fall back to another key source.
+   */
+  private readKey(pathKey: string, inlineKey: string): string {
+    const keyPath = this.configService.get<string>(pathKey, '').trim();
+    if (keyPath) {
+      if (!fs.existsSync(keyPath)) {
+        throw new Error(`${pathKey} points to a missing file`);
+      }
+      return fs.readFileSync(keyPath, 'utf8');
+    }
+    return this.configService.get<string>(inlineKey, '');
   }
 
   sign(payload: JwtPayload, expirySeconds?: number): string {

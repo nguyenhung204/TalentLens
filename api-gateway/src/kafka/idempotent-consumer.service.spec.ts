@@ -110,7 +110,11 @@ describe('IdempotentConsumerService', () => {
       expect(sql).toMatch(
         /event_id LIKE \$3\s+AND processed_at < NOW\(\) - INTERVAL '1 hour' \* \$2/,
       );
-      expect(params).toEqual([72, AI_SERVICE_PROCESSED_EVENTS_TTL_HOURS, 'ai-service:%']);
+      expect(params).toEqual([
+        72,
+        AI_SERVICE_PROCESSED_EVENTS_TTL_HOURS,
+        'ai-service:%',
+      ]);
       expect(AI_SERVICE_PROCESSED_EVENTS_TTL_HOURS).toBe(168);
     });
 
@@ -119,7 +123,10 @@ describe('IdempotentConsumerService', () => {
         providers: [
           IdempotentConsumerService,
           { provide: DatabaseService, useValue: mockPool },
-          { provide: ConfigService, useValue: { get: jest.fn().mockReturnValue('240') } },
+          {
+            provide: ConfigService,
+            useValue: { get: jest.fn().mockReturnValue('240') },
+          },
         ],
       }).compile();
       const longTtl = module.get(IdempotentConsumerService);

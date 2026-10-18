@@ -131,7 +131,15 @@ jobs:
               -e 's/^REDIS_PASSWORD=$/REDIS_PASSWORD=ci-only-redis/' \
               -e 's/^MINIO_ROOT_USER=$/MINIO_ROOT_USER=ci-only-minio/' \
               -e 's/^MINIO_ROOT_PASSWORD=$/MINIO_ROOT_PASSWORD=ci-only-minio-secret/' \
+              -e 's/^INTERNAL_API_TOKEN=$/INTERNAL_API_TOKEN=ci-only-internal-token/' \
               .env.example > "$RUNNER_TEMP/ci.env"
+          # Every ${VAR:?...} the compose files require must be filled above.
+          for var in $(grep -ohE '\$\{[A-Z0-9_]+:\?' docker-compose*.yml | sed -E 's/^\$\{([A-Z0-9_]+):\?$/\1/' | sort -u); do
+            if ! grep -qE "^${var}=.+" "$RUNNER_TEMP/ci.env"; then
+              echo "::error::required compose variable ${var} is empty in the CI env file"
+              exit 1
+            fi
+          done
           docker compose --env-file "$RUNNER_TEMP/ci.env" -f docker-compose.yml config -q
           docker compose --env-file "$RUNNER_TEMP/ci.env" -f docker-compose.yml -f docker-compose.gpu.yml config -q
       - name: docker compose config fails without POSTGRES_PASSWORD

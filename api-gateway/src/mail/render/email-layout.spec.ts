@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { fillMailVariables } from './invitation-mail';
 import {
   DEFAULT_DESIGN_SHELL,
   MAIL_STRINGS,
@@ -231,5 +232,20 @@ describe('password reset mail', () => {
       `Đặt lại mật khẩu / Reset password: ${resetUrl}`,
     );
     expect(mail.html).toMatchSnapshot();
+  });
+});
+
+describe('placeholder lookup ignores the prototype chain', () => {
+  it('drops {{constructor}} from a design shell instead of crashing', () => {
+    const shell = `<table><tr><td>{{constructor}}{{__proto__}}{{content_body}}</td></tr></table>`;
+    const { html } = render('en', shell);
+    expect(html).not.toContain('{{');
+    expect(html).not.toContain('function');
+  });
+
+  it('leaves {{constructor}} untouched in subject/body text', () => {
+    expect(fillMailVariables('Hi {{constructor}}', { a: 'b' })).toBe(
+      'Hi {{constructor}}',
+    );
   });
 });
