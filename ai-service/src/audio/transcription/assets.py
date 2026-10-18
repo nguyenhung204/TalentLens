@@ -16,6 +16,27 @@ WHISPER_REPOSITORY = "ggerganov/whisper.cpp"
 REQUIRED_MODELS: tuple[tuple[str, int], ...] = (
     ("ggml-large-v3-turbo-q5_0.bin", 500_000_000),
 )
+# Smallest real GGML (tiny) is ~75 MB; anything below this is an error page.
+MIN_OFFLINE_MODEL_BYTES = 30_000_000
+
+
+def offline_assembly_model() -> tuple[str, int] | None:
+    """GGML file the assembly-time offline re-STT needs, when it is enabled.
+
+    The image bakes only the live model, so without this the offline safety
+    net would fail to load its model and silently keep the live transcript.
+    """
+    from audio.recording.offline_transcribe import offline_stt_enabled
+    from audit.rich_media.offline_backend import assemble_offline_whisper_model
+
+    from .engines.model_loader import resolve_ggml_path
+
+    if not offline_stt_enabled():
+        return None
+    filename = resolve_ggml_path(assemble_offline_whisper_model()).name
+    if any(filename == name for name, _ in REQUIRED_MODELS):
+        return None
+    return filename, MIN_OFFLINE_MODEL_BYTES
 
 
 def model_dir() -> Path:
@@ -30,7 +51,9 @@ def ensure_required_models(target_dir: Path | None = None) -> None:
     """
     root = target_dir or model_dir()
     root.mkdir(parents=True, exist_ok=True)
-    for filename, minimum_bytes in REQUIRED_MODELS:
+    offline = offline_assembly_model()
+    models = REQUIRED_MODELS + ((offline,) if offline else ())
+    for filename, minimum_bytes in models:
         path = root / filename
         if path.is_file() and path.stat().st_size >= minimum_bytes:
             logger.info("Whisper model ready: %s", filename)
