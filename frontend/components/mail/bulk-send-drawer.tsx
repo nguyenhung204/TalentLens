@@ -1,16 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  CheckCircle,
-  EnvelopeSimple,
-  PaperPlaneTilt,
-  Users,
-  WarningCircle,
-} from '@phosphor-icons/react';
+import { ArrowLeft, ArrowRight, PaperPlaneTilt } from '@phosphor-icons/react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { RightDrawer, RightDrawerContent } from '@/components/ui/right-drawer';
@@ -24,6 +15,11 @@ import { useMailLibraryQuery } from '@/features/mail/queries';
 import { useOrgStore } from '@/stores/org-store';
 import { useI18n } from '@/lib/i18n';
 import { showToast } from '@/components/toast-stack';
+import {
+  BulkSendResultStep,
+  BulkSendStepper,
+  type BulkSendStep,
+} from './bulk-send-steps';
 
 interface BulkSendDrawerProps {
   open: boolean;
@@ -31,7 +27,7 @@ interface BulkSendDrawerProps {
   onSuccess: () => void;
 }
 
-type Step = 'candidates' | 'template' | 'preview' | 'result';
+type Step = BulkSendStep;
 
 export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps) {
   const { t } = useI18n();
@@ -203,25 +199,7 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
         className="max-w-2xl"
       >
         <div className="space-y-6">
-          {/* Stepper indicator */}
-          <div className="flex items-center justify-between border-b border-border pb-4 text-[13px]">
-            <div className={`flex items-center gap-1.5 font-medium ${step === 'candidates' ? 'text-accent' : 'text-muted'}`}>
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-surface-raised text-[11px]">1</span>
-              Chọn ứng viên ({selectedInviteIds.size})
-            </div>
-            <div className={`flex items-center gap-1.5 font-medium ${step === 'template' ? 'text-accent' : 'text-muted'}`}>
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-surface-raised text-[11px]">2</span>
-              Nội dung
-            </div>
-            <div className={`flex items-center gap-1.5 font-medium ${step === 'preview' ? 'text-accent' : 'text-muted'}`}>
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-surface-raised text-[11px]">3</span>
-              Xem trước
-            </div>
-            <div className={`flex items-center gap-1.5 font-medium ${step === 'result' ? 'text-accent' : 'text-muted'}`}>
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-surface-raised text-[11px]">4</span>
-              Kết quả
-            </div>
-          </div>
+          <BulkSendStepper step={step} selectedCount={selectedInviteIds.size} />
 
           {/* ── STEP 1: CANDIDATES SELECTOR ── */}
           {step === 'candidates' && (
@@ -461,53 +439,13 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
 
           {/* ── STEP 4: RESULTS SUMMARY ── */}
           {step === 'result' && sendResult && (
-            <div className="space-y-4">
-              <div className="rounded-lg border border-border bg-surface p-5 text-center">
-                {sendResult.failed === 0 ? (
-                  <CheckCircle size={44} className="mx-auto text-green-600" />
-                ) : (
-                  <WarningCircle size={44} className="mx-auto text-amber-600" />
-                )}
-                <h3 className="mt-2 text-[16px] font-semibold text-foreground">
-                  {sendResult.failed === 0
-                    ? 'Đã gửi thành công toàn bộ batch!'
-                    : `Hoàn tất batch: ${sendResult.succeeded} thành công, ${sendResult.failed} thất bại`}
-                </h3>
-                <p className="mt-1 text-[13px] text-muted">
-                  Tổng cộng {sendResult.total} email được xử lý qua hệ thống hàng đợi gửi thư.
-                </p>
-              </div>
-
-              <div className="max-h-[18rem] overflow-y-auto rounded-lg border border-border bg-surface divide-y divide-border text-[13px]">
-                {sendResult.details.map((item, index) => (
-                  <div key={`${item.invite_id}-${index}`} className="flex items-center justify-between p-3">
-                    <div className="min-w-0">
-                      <p className="font-medium text-foreground truncate">{item.candidate_name || item.recipient || item.invite_id}</p>
-                      <p className="text-[11px] text-muted truncate">{item.recipient}</p>
-                      {item.error && <p className="text-[11px] text-destructive truncate">{item.error}</p>}
-                    </div>
-                    <div>
-                      {item.status === 'QUEUED' ? (
-                        <Badge variant="success">Đã đưa vào hàng đợi</Badge>
-                      ) : (
-                        <Badge variant="destructive">Thất bại</Badge>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="flex justify-end pt-4 border-t border-border">
-                <Button
-                  onClick={() => {
-                    onClose();
-                    onSuccess();
-                  }}
-                >
-                  <Check size={14} className="mr-1.5" /> Hoàn tất
-                </Button>
-              </div>
-            </div>
+            <BulkSendResultStep
+              result={sendResult}
+              onDone={() => {
+                onClose();
+                onSuccess();
+              }}
+            />
           )}
         </div>
       </RightDrawerContent>

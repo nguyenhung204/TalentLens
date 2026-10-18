@@ -32,6 +32,13 @@ import {
   RoomSystemFailed,
 } from './interview-room-overlays';
 
+/** Toast duration after a successful mic switch. */
+const DEVICE_SWITCHED_TOAST_MS = 2_500;
+/** Minimum gap between two mic-clipping warnings. */
+const CLIP_WARN_THROTTLE_MS = 15_000;
+/** Clipping toast stays longer: the fix (lower mic gain) takes reading. */
+const CLIP_WARN_TOAST_MS = 6_000;
+
 interface InterviewRoomShellProps {
   sessionId: string;
 }
@@ -138,7 +145,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const handleMicChange = useCallback(
     (deviceId: string) => {
       void setAudioInputDevice(deviceId).then((ok) => {
-        if (ok) showToast(t('device.switched'), 'success', 2500);
+        if (ok) showToast(t('device.switched'), 'success', DEVICE_SWITCHED_TOAST_MS);
         else showToast(t('device.disconnected'), 'error');
       });
     },
@@ -152,9 +159,9 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   useEffect(() => {
     if (!isClipping || roomGate !== 'active') return;
     const now = Date.now();
-    if (now - lastClipWarnRef.current < 15000) return;
+    if (now - lastClipWarnRef.current < CLIP_WARN_THROTTLE_MS) return;
     lastClipWarnRef.current = now;
-    showToast(t('mic.clipping'), 'error', 6000);
+    showToast(t('mic.clipping'), 'error', CLIP_WARN_TOAST_MS);
   }, [isClipping, roomGate, t]);
 
   const isTTSPlaying = useInterviewSessionStore((s) => s.isTTSPlaying);

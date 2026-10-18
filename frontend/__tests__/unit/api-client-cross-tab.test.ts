@@ -88,6 +88,36 @@ describe('refreshSession across tabs', () => {
     expect(server.presented).toEqual(['token-0']);
   });
 
+  it('aborts a hung refresh so the cross-tab lock is released (review #17)', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () =>
+              reject(new DOMException('aborted', 'AbortError')),
+            );
+          }),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+      vi.stubGlobal('navigator', { locks: fakeLockManager() });
+      const tabA = await openTab();
+      const tabB = await openTab();
+
+      const hung = tabA.refreshSession();
+      const queued = tabB.refreshSession();
+      await vi.advanceTimersByTimeAsync(15_000);
+      await expect(hung).resolves.toBeNull();
+      // Tab B got the lock only after A's request was aborted.
+      await vi.advanceTimersByTimeAsync(15_000);
+      await expect(queued).resolves.toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('falls back to an unguarded refresh when Web Locks are unavailable', async () => {
     const server = fakeRefreshServer();
     vi.stubGlobal('fetch', server.fetchMock);

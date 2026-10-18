@@ -17,6 +17,12 @@ export interface SessionControlRefs {
   proctorPausedRef: MutableRefObject<boolean>;
   isConcludingRef: MutableRefObject<boolean>;
   closingQuestionIdRef: MutableRefObject<string | null>;
+  /**
+   * True once a tts:stream started after concluding began — only then is the
+   * audio that is playing the goodbye, so only then may playback_finished
+   * carry the closing question id.
+   */
+  closingStreamStartedRef: MutableRefObject<boolean>;
   wasTtsPlayingRef: MutableRefObject<boolean>;
   /** Only the matching explicit gateway end can complete this TTS turn. */
   activeTtsStreamIdRef: MutableRefObject<number | null>;

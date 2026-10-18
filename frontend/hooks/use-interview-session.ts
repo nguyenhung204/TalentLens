@@ -16,7 +16,10 @@ import { AudioUplink } from '@/lib/interview/audio-uplink';
 import { readPersistedQuestion } from '@/lib/interview/session-question-storage';
 import { useSessionControlRefs } from './interview-session/use-session-control-refs';
 import { useAnswerRecovery } from './interview-session/use-answer-recovery';
-import { useTtsTurnBoundary } from './interview-session/use-tts-turn-boundary';
+import {
+  POST_TTS_ECHO_GUARD_MS,
+  useTtsTurnBoundary,
+} from './interview-session/use-tts-turn-boundary';
 import { useSessionSignals } from './interview-session/use-session-signals';
 import { useSessionSocketEvents } from './interview-session/use-session-socket-events';
 import {
@@ -255,7 +258,7 @@ export function useInterviewSession({
     // inflate meaty/clarify. Clock starts on first substantive speech.
     const resumeTimer = window.setTimeout(() => {
       resumeSending();
-    }, 1000);
+    }, POST_TTS_ECHO_GUARD_MS);
     return () => window.clearTimeout(resumeTimer);
   }, [isTTSPlaying, isProcessing, pauseSending, resumeSending, autoStartMic]);
 

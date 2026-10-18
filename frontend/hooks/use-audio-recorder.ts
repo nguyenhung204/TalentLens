@@ -318,6 +318,11 @@ export function useAudioRecorder({
         setIsRecording(true);
       } catch (error) {
         if (error instanceof StaleCaptureError) return;
+        // A failure after openCapture stored the stream/gate (device list,
+        // MediaRecorder construction) would leave the refs set and turn every
+        // later startRecording into a no-op — release the half-open capture.
+        disposeCapture();
+        stopLevelLoop();
         setPermissionDenied(true);
       }
     };
@@ -329,7 +334,7 @@ export function useAudioRecorder({
     });
     startInFlightRef.current = attempt;
     return attempt;
-  }, [openCapture]);
+  }, [disposeCapture, openCapture, stopLevelLoop]);
 
   const pauseSending = useCallback(() => {
     sendingPausedRef.current = true;

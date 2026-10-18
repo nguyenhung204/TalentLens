@@ -112,12 +112,108 @@ describe('useInterviewSession lifecycle', () => {
       }),
     );
 
+    act(() =>
+      fire('tts:stream', { sessionId: 's-1', streamId: 9, status: 'started' }),
+    );
     act(() => useInterviewSessionStore.getState().setTTSPlaying(true));
     act(() => useInterviewSessionStore.getState().setTTSPlaying(false));
 
     expect(socketEmit).toHaveBeenCalledWith(
       'tts:playback_finished',
       expect.objectContaining({ sessionId: 's-1', questionId: 'closing-1' }),
+    );
+  });
+
+  it('reports the old question id when its audio ends after concluding but before the goodbye stream', () => {
+    renderHook(() => useInterviewSession({ sessionId: 's-1' }));
+    act(() => fire('session:question', questionPayload));
+    act(() =>
+      fire('tts:stream', { sessionId: 's-1', streamId: 1, status: 'started' }),
+    );
+    act(() => useInterviewSessionStore.getState().setTTSPlaying(true));
+    act(() =>
+      fire('session:concluding', {
+        sessionId: 's-1',
+        message: 'Thank you',
+        fallbackTtlMs: 5000,
+        questionId: 'closing-1',
+      }),
+    );
+    // Residual audio of q-1 stops before the goodbye stream has started.
+    act(() => useInterviewSessionStore.getState().setTTSPlaying(false));
+
+    const finished = socketEmit.mock.calls.filter(
+      ([event]) => event === 'tts:playback_finished',
+    );
+    expect(finished).toHaveLength(1);
+    expect(finished[0][1]).toMatchObject({ questionId: 'q-1' });
+
+    act(() =>
+      fire('tts:stream', { sessionId: 's-1', streamId: 2, status: 'started' }),
+    );
+    act(() => useInterviewSessionStore.getState().setTTSPlaying(true));
+    act(() => useInterviewSessionStore.getState().setTTSPlaying(false));
+    expect(socketEmit).toHaveBeenLastCalledWith(
+      'tts:playback_finished',
+      expect.objectContaining({ questionId: 'closing-1' }),
+    );
+  });
+
+  it('echoes the closing session:question id without a concluding event', () => {
+    renderHook(() => useInterviewSession({ sessionId: 's-1' }));
+    act(() => fire('session:question', questionPayload));
+    act(() =>
+      fire('session:question', {
+        questionId: 'closing-q',
+        turnId: 'turn-closing',
+        questionText: 'Goodbye',
+        topic: 'closing',
+      }),
+    );
+    act(() =>
+      fire('tts:stream', { sessionId: 's-1', streamId: 3, status: 'started' }),
+    );
+    act(() => useInterviewSessionStore.getState().setTTSPlaying(true));
+    act(() => useInterviewSessionStore.getState().setTTSPlaying(false));
+
+    expect(socketEmit).toHaveBeenLastCalledWith(
+      'tts:playback_finished',
+      expect.objectContaining({ questionId: 'closing-q' }),
+    );
+  });
+
+  it('forgets the closing id once the session resumes', () => {
+    renderHook(() => useInterviewSession({ sessionId: 's-1' }));
+    act(() => fire('session:question', questionPayload));
+    act(() =>
+      fire('session:question', {
+        questionId: 'closing-q',
+        turnId: 'turn-closing',
+        questionText: 'Goodbye',
+        topic: 'closing',
+      }),
+    );
+    act(() =>
+      fire('tts:stream', { sessionId: 's-1', streamId: 4, status: 'started' }),
+    );
+    act(() => fire('session:resumed', { sessionId: 's-1' }));
+    // A later concluding without an id must not reuse the stale closing id.
+    act(() =>
+      fire('session:concluding', {
+        sessionId: 's-1',
+        message: 'Bye',
+        fallbackTtlMs: 5000,
+      }),
+    );
+    act(() =>
+      fire('tts:stream', { sessionId: 's-1', streamId: 5, status: 'started' }),
+    );
+    act(() => useInterviewSessionStore.getState().setTTSPlaying(true));
+    act(() => useInterviewSessionStore.getState().setTTSPlaying(false));
+
+    expect(socketEmit).toHaveBeenLastCalledWith(
+      'tts:playback_finished',
+      expect.objectContaining({ questionId: 'q-1' }),
     );
   });
 
