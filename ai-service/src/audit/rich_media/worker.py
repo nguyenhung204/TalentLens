@@ -54,12 +54,25 @@ TOPICS = ["session.completed", "session.media_ready"]
 GROUP_ID = "ai-service-rich-media-lowprio"
 RECONCILE_INTERVAL_SECONDS = float(os.environ.get("RICH_MEDIA_RECONCILE_INTERVAL_SECONDS", "30"))
 RECONCILE_BATCH_SIZE = int(os.environ.get("RICH_MEDIA_RECONCILE_BATCH_SIZE", "20"))
-JOBS_PER_PASS = int(os.environ.get("RICH_MEDIA_JOBS_PER_PASS", "1"))
-JOB_LOOP_TICK_SECONDS = 1.0
+# Upper bound of jobs run per drain pass before the loop re-checks stop /
+# reconciliation. The loop drains again immediately while work remains, so
+# this bounds latency of those checks, not throughput.
+JOBS_PER_PASS = max(1, int(os.environ.get("RICH_MEDIA_JOBS_PER_PASS", "5")))
+# Idle wait once no job is due (also the retry-after-error wait).
+JOB_LOOP_TICK_SECONDS = float(os.environ.get("RICH_MEDIA_JOB_IDLE_SECONDS", "1.0"))
 JOB_THREAD_JOIN_SECONDS = float(os.environ.get("RICH_MEDIA_JOB_JOIN_SECONDS", "20"))
 # Intake only enqueues a DB job per record, but keep the historical head-room.
 MAX_POLL_INTERVAL_MS = 1_200_000
 RECONNECT_DELAY_SECONDS = 5
+
+
+def _close_quietly(conn) -> None:
+    if conn is None:
+        return
+    try:
+        conn.close()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 class RichMediaWorker:
@@ -117,13 +130,22 @@ class RichMediaWorker:
         self._job_thread.start()
 
     def _job_loop(self) -> None:
-        """Reconcile + drain due jobs, independent of the Kafka poll loop."""
+        """Reconcile periodically; drain due jobs continuously.
+
+        Draining used to happen only inside the 30s reconcile pass (one job
+        each), capping throughput at ~2 jobs/min regardless of backlog.
+        """
         while not self._stop.is_set():
+            ran = 0
             try:
                 self._reconcile_if_due()
+                ran = self._drain_pass()
             except Exception as exc:  # noqa: BLE001
                 logger.error("Rich media job loop error: %s", exc, exc_info=True)
-            self._stop.wait(JOB_LOOP_TICK_SECONDS)
+            if ran < JOBS_PER_PASS:
+                # Queue empty (or error): idle briefly. A full pass means more
+                # work is likely due, so loop again right away.
+                self._stop.wait(JOB_LOOP_TICK_SECONDS)
 
     def _run_forever(self) -> None:
         while not self._stop.is_set():
@@ -145,6 +167,7 @@ class RichMediaWorker:
         ).run()
 
     def _reconcile_if_due(self) -> None:
+        """Discover sessions with incomplete outputs (Kafka-independent backfill)."""
         now = time.monotonic()
         if now - self._last_reconcile_at < RECONCILE_INTERVAL_SECONDS:
             return
@@ -157,22 +180,29 @@ class RichMediaWorker:
             discovered = enqueue_unhealthy_sessions(conn, limit=RECONCILE_BATCH_SIZE)
             if discovered:
                 logger.info("Rich media reconciliation queued=%s", discovered)
-            self._drain_due_jobs(conn)
         except Exception as exc:  # noqa: BLE001
             logger.error("Rich media reconciliation failed: %s", exc, exc_info=True)
         finally:
-            if conn is not None:
-                try:
-                    conn.close()
-                except Exception:  # noqa: BLE001
-                    pass
+            _close_quietly(conn)
 
-    def _drain_due_jobs(self, conn) -> None:
-        for _ in range(max(1, JOBS_PER_PASS)):
+    def _drain_pass(self) -> int:
+        """Run up to ``JOBS_PER_PASS`` due jobs on one connection; returns count."""
+        conn = _db_connect()
+        try:
+            _ensure_schema(conn)
+            return self._drain_due_jobs(conn)
+        finally:
+            _close_quietly(conn)
+
+    def _drain_due_jobs(self, conn) -> int:
+        ran = 0
+        while ran < JOBS_PER_PASS and not self._stop.is_set():
             job = claim_due_job(conn)
             if job is None:
-                return
+                break
             self._run_job(conn, job)
+            ran += 1
+        return ran
 
     def _run_job(self, conn, job: RichMediaJob) -> None:
         try:
@@ -226,10 +256,7 @@ class RichMediaWorker:
             _ensure_schema(conn)
             enqueue_job(conn, session_id, revision)
         finally:
-            try:
-                conn.close()
-            except Exception:  # noqa: BLE001
-                pass
+            _close_quietly(conn)
         logger.info("Rich media queued session=%s topic=%s", session_id, topic)
 
 

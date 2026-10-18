@@ -19,6 +19,18 @@ RETRY_INITIAL_SECONDS = float(
 )
 RETRY_MAX_SECONDS = float(os.environ.get("RICH_MEDIA_RETRY_MAX_SECONDS", "1800"))
 LEASE_SECONDS = int(os.environ.get("RICH_MEDIA_JOB_LEASE_SECONDS", "2700"))
+# Retries stop here and the job lands in an explicit 'failed' state, so a
+# permanently broken session (e.g. no verified camera/screen media) does not
+# cycle forever. With the defaults the last retry is ~1h after the first.
+MAX_ATTEMPTS = max(1, int(os.environ.get("RICH_MEDIA_MAX_ATTEMPTS", "8")))
+
+# Never-tried work (fresh sessions, or an expired lease of one) goes before
+# retries, then by due time. Ordering only by next_attempt_at let a backlog of
+# overdue retries starve a just-completed interview indefinitely.
+CLAIM_ORDER_SQL = (
+    "CASE WHEN attempt_count = 0 THEN 0 ELSE 1 END ASC, "
+    "next_attempt_at ASC, created_at ASC"
+)
 
 
 @dataclass(frozen=True)
@@ -139,7 +151,9 @@ def claim_due_job(conn: Any) -> RichMediaJob | None:
             FROM rich_media_jobs
             WHERE (status IN ('pending', 'retry_wait') AND next_attempt_at <= NOW())
                OR (status = 'processing' AND lease_expires_at <= NOW())
-            ORDER BY next_attempt_at ASC, created_at ASC
+            ORDER BY """
+            + CLAIM_ORDER_SQL
+            + """
             LIMIT 1
             FOR UPDATE SKIP LOCKED
             """
@@ -195,8 +209,13 @@ def mark_ready(conn: Any, job: RichMediaJob) -> bool:
 
 
 def schedule_retry(conn: Any, job: RichMediaJob, error: str) -> bool:
-    """Release a failed lease and retain the job with capped exponential backoff."""
+    """Release a failed lease: capped exponential backoff, then 'failed'.
+
+    After ``MAX_ATTEMPTS`` attempts the job is parked as ``failed`` (terminal
+    until a newer manifest revision re-enqueues it) instead of retrying.
+    """
     next_attempt = int(job.attempt_count) + 1
+    exhausted = next_attempt >= MAX_ATTEMPTS
     delay_seconds = min(
         RETRY_MAX_SECONDS,
         RETRY_INITIAL_SECONDS * (2 ** min(next_attempt - 1, 16)),
@@ -205,7 +224,7 @@ def schedule_retry(conn: Any, job: RichMediaJob, error: str) -> bool:
         cur.execute(
             """
             UPDATE rich_media_jobs
-               SET status = 'retry_wait',
+               SET status = %s,
                    attempt_count = %s,
                    next_attempt_at = NOW() + (%s * INTERVAL '1 second'),
                    lease_token = NULL,
@@ -217,6 +236,7 @@ def schedule_retry(conn: Any, job: RichMediaJob, error: str) -> bool:
                AND lease_token = %s
             """,
             (
+                "failed" if exhausted else "retry_wait",
                 next_attempt,
                 delay_seconds,
                 error[:4000],
@@ -263,6 +283,15 @@ def enqueue_unhealthy_sessions(conn: Any, *, limit: int = 20) -> int:
                     SELECT 1 FROM interview_sentence_chapters AS chapter
                     WHERE chapter.session_id = s.id
                 )
+              )
+              -- Skip sessions already queued, running or terminally failed at
+              -- this revision: re-enqueueing them is a no-op, and keeping them
+              -- in the oldest-first LIMIT window would hide newer sessions.
+              AND NOT EXISTS (
+                SELECT 1 FROM rich_media_jobs AS job
+                WHERE job.session_id = s.id
+                  AND job.status IN ('pending', 'processing', 'retry_wait', 'failed')
+                  AND job.manifest_revision >= s.media_manifest_revision
               )
             ORDER BY s.created_at ASC
             LIMIT %s

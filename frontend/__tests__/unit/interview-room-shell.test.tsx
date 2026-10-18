@@ -313,6 +313,10 @@ describe('InterviewRoomShell active controls', () => {
       }),
     );
     const ready = await screen.findByRole('button', { name: 'room.imReady' });
+    // Locked until the greeting audio has played through.
+    expect((ready as HTMLButtonElement).disabled).toBe(true);
+    act(() => useInterviewSessionStore.getState().setTTSPlaying(true));
+    act(() => useInterviewSessionStore.getState().setTTSPlaying(false));
     await waitFor(() => expect((ready as HTMLButtonElement).disabled).toBe(false));
     await act(async () => {
       fireEvent.click(ready);

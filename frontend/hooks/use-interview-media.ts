@@ -24,13 +24,28 @@ export const CAMERA_AUDIO_BITRATE = 64_000;
 const MAX_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 400;
 
+const PLAIN_WEBM = 'video/webm';
 /** Prefer VP9 (cleaner timeslice boundaries) → VP8 → plain webm. */
-function pickRecorderMimeType(): string {
-  const candidates = [
-    'video/webm;codecs=vp9',
-    'video/webm;codecs=vp8',
-    'video/webm',
-  ];
+const VIDEO_ONLY_MIME_CANDIDATES = [
+  'video/webm;codecs=vp9',
+  'video/webm;codecs=vp8',
+  PLAIN_WEBM,
+];
+/**
+ * A stream with an audio track needs a mime that names an audio codec too:
+ * Firefox rejects `video/webm;codecs=vp8` for a stream carrying audio
+ * ("An audio track cannot be recorded"). The backend accepts webm only.
+ */
+const AUDIO_VIDEO_MIME_CANDIDATES = [
+  'video/webm;codecs=vp9,opus',
+  'video/webm;codecs=vp8,opus',
+  PLAIN_WEBM,
+];
+
+export function pickRecorderMimeType(hasAudio: boolean): string {
+  const candidates = hasAudio
+    ? AUDIO_VIDEO_MIME_CANDIDATES
+    : VIDEO_ONLY_MIME_CANDIDATES;
   for (const mime of candidates) {
     if (
       typeof MediaRecorder !== 'undefined' &&
@@ -39,7 +54,47 @@ function pickRecorderMimeType(): string {
       return mime;
     }
   }
-  return 'video/webm';
+  return PLAIN_WEBM;
+}
+
+function isNotSupportedError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: unknown }).name === 'NotSupportedError'
+  );
+}
+
+interface RecorderBitrates {
+  videoBitsPerSecond: number;
+  audioBitsPerSecond?: number;
+}
+
+/**
+ * Creates and starts a recorder for `stream`. `isTypeSupported` can claim a
+ * codec the encoder then refuses at construction/start time, so a
+ * NotSupportedError is retried once with codec-less `video/webm`.
+ */
+export function startStreamRecorder(
+  stream: MediaStream,
+  bitrates: RecorderBitrates,
+  onData: (event: BlobEvent) => void,
+  timesliceMs: number,
+): MediaRecorder {
+  const hasAudio = (stream.getAudioTracks?.() ?? []).length > 0;
+  const preferred = pickRecorderMimeType(hasAudio);
+  const create = (mimeType: string): MediaRecorder => {
+    const recorder = new MediaRecorder(stream, { mimeType, ...bitrates });
+    recorder.ondataavailable = onData;
+    recorder.start(timesliceMs);
+    return recorder;
+  };
+  try {
+    return create(preferred);
+  } catch (error) {
+    if (preferred === PLAIN_WEBM || !isNotSupportedError(error)) throw error;
+    return create(PLAIN_WEBM);
+  }
 }
 
 interface UseInterviewMediaOptions {
@@ -244,22 +299,42 @@ export function useInterviewMedia({
     setCameraStream(camera);
     setScreenStream(screen);
 
-    const mimeType = pickRecorderMimeType();
-    const camRec = new MediaRecorder(camera, {
-      mimeType,
-      videoBitsPerSecond: CAMERA_BITRATE,
-      audioBitsPerSecond: CAMERA_AUDIO_BITRATE,
-    });
-    const scrRec = new MediaRecorder(screen, {
-      mimeType,
-      videoBitsPerSecond: SCREEN_BITRATE,
-    });
-
-    camRec.ondataavailable = handleChunk('video');
-    scrRec.ondataavailable = handleChunk('screen');
-
-    camRec.start(TIMESLICE_MS);
-    scrRec.start(TIMESLICE_MS);
+    let camRec: MediaRecorder | null = null;
+    let scrRec: MediaRecorder;
+    try {
+      camRec = startStreamRecorder(
+        camera,
+        {
+          videoBitsPerSecond: CAMERA_BITRATE,
+          audioBitsPerSecond: CAMERA_AUDIO_BITRATE,
+        },
+        handleChunk('video'),
+        TIMESLICE_MS,
+      );
+      scrRec = startStreamRecorder(
+        screen,
+        { videoBitsPerSecond: SCREEN_BITRATE },
+        handleChunk('screen'),
+        TIMESLICE_MS,
+      );
+    } catch (error) {
+      // Recording could not start: release devices instead of leaving the
+      // camera light on behind an error screen.
+      if (camRec && camRec.state !== 'inactive') {
+        try {
+          camRec.stop();
+        } catch {
+          // ignore
+        }
+      }
+      stopStreamTracks(camera);
+      stopStreamTracks(screen);
+      cameraStreamRef.current = null;
+      screenStreamRef.current = null;
+      setCameraStream(null);
+      setScreenStream(null);
+      throw error;
+    }
 
     cameraRecorderRef.current = camRec;
     screenRecorderRef.current = scrRec;

@@ -11,6 +11,54 @@ export type TtsFirstAudibleInfo = {
   delayMs: number;
 };
 
+const SILENT_WAV_SAMPLE_RATE = 8000;
+/** 20 ms of silence: enough for Firefox to accept the media metadata. */
+const SILENT_WAV_SAMPLES = 160;
+
+/**
+ * Builds a valid 16-bit mono PCM WAV of silence. The previous hard-coded
+ * warm-up clip had a 0-byte data chunk, which Firefox rejects with
+ * NS_ERROR_DOM_MEDIA_METADATA_ERR, so the autoplay unlock never happened.
+ */
+export function buildSilentWav(
+  samples = SILENT_WAV_SAMPLES,
+  sampleRate = SILENT_WAV_SAMPLE_RATE,
+): Uint8Array {
+  const dataBytes = samples * 2;
+  const bytes = new Uint8Array(44 + dataBytes);
+  const view = new DataView(bytes.buffer);
+  const ascii = (offset: number, text: string) => {
+    for (let i = 0; i < text.length; i += 1) {
+      view.setUint8(offset + i, text.charCodeAt(i));
+    }
+  };
+  ascii(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  ascii(8, 'WAVE');
+  ascii(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM fmt chunk size
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); // byte rate
+  view.setUint16(32, 2, true); // block align
+  view.setUint16(34, 16, true); // bits per sample
+  ascii(36, 'data');
+  view.setUint32(40, dataBytes, true);
+  return bytes; // samples stay zero = silence
+}
+
+let silentWavDataUri: string | null = null;
+
+export function getSilentWavDataUri(): string {
+  if (!silentWavDataUri) {
+    let binary = '';
+    for (const byte of buildSilentWav()) binary += String.fromCharCode(byte);
+    silentWavDataUri = `data:audio/wav;base64,${btoa(binary)}`;
+  }
+  return silentWavDataUri;
+}
+
 type UseTTSPlayerOptions = {
   /** Fires once per synthesis turn when the user can first hear speech. */
   onFirstAudible?: (info: TtsFirstAudibleInfo) => void;
@@ -100,8 +148,7 @@ export function useTTSPlayer(options: UseTTSPlayerOptions = {}) {
     // permission alongside the AudioContext used for gapless PCM playback.
     try {
       const warmupAudio = new Audio();
-      warmupAudio.src =
-        'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=';
+      warmupAudio.src = getSilentWavDataUri();
       void warmupAudio.play().then(
         () => warmupAudio.pause(),
         () => undefined,
