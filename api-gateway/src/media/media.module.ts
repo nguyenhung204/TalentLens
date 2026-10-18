@@ -9,6 +9,7 @@ import { MediaController } from './media.controller';
 import { MediaService } from './media.service';
 import { MediaUploadService } from './media-upload.service';
 import { MediaSessionAccess } from './media-session-access.service';
+import { ProctoringEventsService } from './proctoring-events.service';
 import { OutboxModule } from '../outbox/outbox.module';
 
 @Module({
@@ -20,6 +21,7 @@ import { OutboxModule } from '../outbox/outbox.module';
     MediaService,
     MediaUploadService,
     MediaSessionAccess,
+    ProctoringEventsService,
     RolesGuard,
   ],
   exports: [MediaService],

@@ -128,9 +128,46 @@ class TestBaselineResilience:
         _write_garbage(turn)
         auditor = VoiceprintAuditor(ecapa_model_path=tmp_path / "missing.onnx")
         result = auditor.verify_session_integrity(base, [turn])
-        # Neutral skip, not the old ERROR_LOADING_BASELINE hard failure.
+        # Neutral skip, not the old ERROR_LOADING_BASELINE hard failure — and
+        # never a fabricated perfect score (R4: unusable audio = UNVERIFIED).
         assert result["status"] == "SKIPPED_NO_VALID_BASELINE"
-        assert result["overall_consistency_score"] == 1.0
+        assert result["verification"] == "UNVERIFIED"
+        assert "overall_consistency_score" not in result
+
+    def test_noise_wav_from_broken_assembler_is_unverified(self, tmp_path: Path):
+        # Round-4 §0.1: WebM bytes wrapped as PCM decode to loud white noise;
+        # noise-vs-noise used to score 0.999 and a meaningless GREEN.
+        base = tmp_path / "q0.wav"
+        turn = tmp_path / "q1.wav"
+        for p, seed in ((base, 1), (turn, 2)):
+            noise = np.random.default_rng(seed).integers(
+                -18000, 18000, size=32000, dtype=np.int16
+            )
+            with wave.open(str(p), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(16000)
+                wf.writeframes(noise.tobytes())
+        auditor = VoiceprintAuditor(ecapa_model_path=tmp_path / "missing.onnx")
+        result = auditor.verify_session_integrity(base, [turn])
+        assert result["verification"] == "UNVERIFIED"
+        assert result["status"] != "COMPLETED"
+
+    def test_details_turn_is_the_real_question_index(self, tmp_path: Path):
+        base = tmp_path / "q0.wav"
+        t3 = tmp_path / "q3.wav"
+        t5 = tmp_path / "q5.wav"
+        for p in (base, t3, t5):
+            _write_sine_wav(p, 220.0)
+        auditor = VoiceprintAuditor(ecapa_model_path=tmp_path / "missing.onnx")
+        result = auditor.verify_session_integrity(
+            base,
+            [t3, t5],
+            question_index_by_path={str(base): 0, str(t3): 3, str(t5): 5},
+        )
+        assert result["status"] == "COMPLETED"
+        assert [d["turn"] for d in result["details"]] == [3, 5]
+        assert result["reference_question_index"] == 0
 
     def test_never_returns_error_loading_baseline(self, tmp_path: Path):
         base = tmp_path / "q0.wav"
