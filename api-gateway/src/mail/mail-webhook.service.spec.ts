@@ -3,6 +3,7 @@ import { createHmac } from 'node:crypto';
 import {
   MailWebhookService,
   statusesThatMayBecome,
+  WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS,
 } from './mail-webhook.service';
 import { MAIL_STATUS } from './mail.types';
 
@@ -12,11 +13,11 @@ const SECRET = `whsec_${SECRET_BYTES.toString('base64')}`;
 function signedRequest(
   event: { type: string; email_id: string },
   id = 'evt-1',
+  timestamp = String(Math.floor(Date.now() / 1000)),
 ) {
   const rawBody = Buffer.from(
     JSON.stringify({ type: event.type, data: { email_id: event.email_id } }),
   );
-  const timestamp = '1760000000';
   const signature = createHmac('sha256', SECRET_BYTES)
     .update(`${id}.${timestamp}.${rawBody.toString('utf8')}`)
     .digest('base64');
@@ -123,5 +124,42 @@ describe('MailWebhookService', () => {
       ),
     ).rejects.toThrow(BadRequestException);
     expect(query).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['too old', -(WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS + 1)],
+    ['too far in the future', WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS + 1],
+  ])(
+    'rejects a correctly signed replay whose timestamp is %s',
+    async (_label, offsetSeconds) => {
+      const timestamp = String(Math.floor(Date.now() / 1000) + offsetSeconds);
+      const { headers, rawBody } = signedRequest(
+        { type: 'email.delivered', email_id: 'msg-1' },
+        'evt-replay',
+        timestamp,
+      );
+
+      await expect(
+        service.receiveResendWebhook(headers, rawBody),
+      ).rejects.toThrow('timestamp out of range');
+      expect(query).not.toHaveBeenCalled();
+    },
+  );
+
+  it('accepts a timestamp inside the tolerance window', async () => {
+    query.mockResolvedValueOnce({ rows: [{ id: 'row' }] });
+    query.mockResolvedValueOnce({ rows: [] });
+    const timestamp = String(
+      Math.floor(Date.now() / 1000) - WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS + 5,
+    );
+    const { headers, rawBody } = signedRequest(
+      { type: 'email.delivered', email_id: 'msg-1' },
+      'evt-in-window',
+      timestamp,
+    );
+
+    await expect(
+      service.receiveResendWebhook(headers, rawBody),
+    ).resolves.toBeUndefined();
   });
 });

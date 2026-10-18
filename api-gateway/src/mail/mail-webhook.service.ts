@@ -17,6 +17,9 @@ const RESEND_EVENT_STATUS: Readonly<Record<string, WebhookStatus>> = {
   'email.complained': MAIL_STATUS.COMPLAINED,
 };
 
+/** Svix replay window: signed timestamps further than this from now are refused. */
+export const WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS = 5 * 60;
+
 const FINAL_STATUSES: readonly MailStatus[] = [
   MAIL_STATUS.DELIVERED,
   MAIL_STATUS.BOUNCED,
@@ -89,6 +92,8 @@ export class MailWebhookService {
     const signature = header(headers, 'svix-signature');
     if (!secret || !id || !timestamp || !signature)
       throw new BadRequestException('Invalid Resend webhook signature');
+    if (!isWithinTolerance(timestamp))
+      throw new BadRequestException('Resend webhook timestamp out of range');
     const expected = createHmac(
       'sha256',
       Buffer.from(
@@ -112,6 +117,12 @@ export class MailWebhookService {
     if (!valid)
       throw new BadRequestException('Invalid Resend webhook signature');
   }
+}
+
+function isWithinTolerance(timestamp: string): boolean {
+  if (!/^\d+$/.test(timestamp)) return false;
+  const skewSeconds = Math.abs(Date.now() / 1000 - Number(timestamp));
+  return skewSeconds <= WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS;
 }
 
 function header(headers: WebhookHeaders, name: string): string | undefined {
