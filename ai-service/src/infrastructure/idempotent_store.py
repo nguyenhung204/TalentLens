@@ -12,8 +12,14 @@ never both run it, and a restart does not forget which events were handled.
 Two TTLs on purpose: the in-memory map is only a hot cache (short TTL, bounded
 memory); the durable marks must outlive Kafka redelivery windows, so they use
 a much longer TTL. A claim also carries a lease so a crashed worker's claim
-expires and the event can be taken over. If PostgreSQL is unavailable the
-store degrades to memory-only (logged) rather than halting consumption.
+expires and the event can be taken over, and a random ``claim_token``
+(migration 41): ``release`` / ``mark_processed`` only act while the row still
+carries this worker's token, so a worker whose lease expired cannot drop or
+finish a claim another worker took over.
+
+If PostgreSQL is unavailable a claim answers IN_FLIGHT (the consumer re-polls
+later) instead of falling back to a process-local claim, which another replica
+could not see. Lookups and completion marks still degrade to memory (logged).
 """
 
 from __future__ import annotations
@@ -22,6 +28,7 @@ import logging
 import os
 import threading
 import time
+import uuid
 from enum import Enum
 from typing import Any, Callable, Optional
 
@@ -61,8 +68,9 @@ class PostgresProcessedEvents:
 
     A row with ``claim_expires_at IS NULL`` is a completed mark (the API
     Gateway's rows always look like that); a non-null value is a live claim
-    lease (migration 36). Claiming is one atomic statement, so two consumers
-    that receive the same event (rebalance, replica overlap) never both run it.
+    lease (migration 36) owned by ``claim_token`` (migration 41). Claiming is
+    one atomic statement, so two consumers that receive the same event
+    (rebalance, replica overlap) never both run it.
     """
 
     def __init__(
@@ -92,24 +100,31 @@ class PostgresProcessedEvents:
                 return cur.fetchone() is not None
 
     def claim(
-        self, event_id: str, topic: str, ttl_seconds: float, lease_seconds: float
+        self,
+        event_id: str,
+        topic: str,
+        ttl_seconds: float,
+        lease_seconds: float,
+        token: str,
     ) -> ClaimResult:
-        """Insert a claim, or take over an expired claim / expired mark."""
+        """Insert a claim owned by ``token``, or take over an expired claim / mark."""
         key = self._key(event_id)
         with self._connection_factory() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "INSERT INTO processed_events (event_id, topic, processed_at, claim_expires_at) "
-                    "VALUES (%s, %s, NOW(), NOW() + (%s * INTERVAL '1 second')) "
+                    "INSERT INTO processed_events "
+                    "(event_id, topic, processed_at, claim_expires_at, claim_token) "
+                    "VALUES (%s, %s, NOW(), NOW() + (%s * INTERVAL '1 second'), %s) "
                     "ON CONFLICT (event_id) DO UPDATE SET "
                     "topic = EXCLUDED.topic, processed_at = EXCLUDED.processed_at, "
-                    "claim_expires_at = EXCLUDED.claim_expires_at "
+                    "claim_expires_at = EXCLUDED.claim_expires_at, "
+                    "claim_token = EXCLUDED.claim_token "
                     "WHERE (processed_events.claim_expires_at IS NOT NULL "
                     "       AND processed_events.claim_expires_at < NOW()) "
                     "   OR (processed_events.claim_expires_at IS NULL "
                     "       AND processed_events.processed_at < NOW() - (%s * INTERVAL '1 second')) "
                     "RETURNING event_id",
-                    (key, topic or "ai-service", float(lease_seconds), float(ttl_seconds)),
+                    (key, topic or "ai-service", float(lease_seconds), token, float(ttl_seconds)),
                 )
                 claimed = cur.fetchone() is not None
                 state = None
@@ -127,26 +142,36 @@ class PostgresProcessedEvents:
         # Live claim elsewhere (or the row vanished between the two reads).
         return ClaimResult.IN_FLIGHT
 
-    def mark_processed(self, event_id: str, topic: str = "") -> None:
+    def mark_processed(self, event_id: str, topic: str = "", token: str | None = None) -> None:
+        """Complete the caller's claim; never overwrite another worker's live claim.
+
+        Matches when the row still carries ``token``, holds no live claim, or is
+        missing. ``token=None`` (no claim held, e.g. a deferred dead-letter)
+        only matches the last two.
+        """
         with self._connection_factory() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "INSERT INTO processed_events (event_id, topic, processed_at, claim_expires_at) "
-                    "VALUES (%s, %s, NOW(), NULL) "
+                    "INSERT INTO processed_events "
+                    "(event_id, topic, processed_at, claim_expires_at, claim_token) "
+                    "VALUES (%s, %s, NOW(), NULL, NULL) "
                     "ON CONFLICT (event_id) DO UPDATE SET processed_at = NOW(), "
-                    "claim_expires_at = NULL",
-                    (self._key(event_id), topic or "ai-service"),
+                    "claim_expires_at = NULL, claim_token = NULL "
+                    "WHERE processed_events.claim_token = %s "
+                    "   OR processed_events.claim_expires_at IS NULL "
+                    "   OR processed_events.claim_expires_at < NOW()",
+                    (self._key(event_id), topic or "ai-service", token),
                 )
             conn.commit()
 
-    def release(self, event_id: str) -> None:
-        """Drop an unfinished claim so the retry can claim again."""
+    def release(self, event_id: str, token: str) -> None:
+        """Drop the caller's unfinished claim so the retry can claim again."""
         with self._connection_factory() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     "DELETE FROM processed_events WHERE event_id = %s "
-                    "AND claim_expires_at IS NOT NULL",
-                    (self._key(event_id),),
+                    "AND claim_expires_at IS NOT NULL AND claim_token = %s",
+                    (self._key(event_id), token),
                 )
             conn.commit()
 
@@ -183,6 +208,7 @@ class IdempotentStore:
         self._cleanup_interval_seconds = cleanup_interval_seconds
         self._store: dict[str, float] = {}
         self._in_flight: dict[str, float] = {}  # event_id -> lease expiry (monotonic)
+        self._claim_tokens: dict[str, str] = {}  # event_id -> this worker's durable token
         self._lock = threading.Lock()
         self._cleanup_thread: Optional[threading.Thread] = None
         self._running = False
@@ -264,31 +290,35 @@ class IdempotentStore:
             return ClaimResult.ALREADY_PROCESSED
         if self._durable is None:
             return self._memory_claim(event_id)
+        token = uuid.uuid4().hex
         try:
             result = self._durable.claim(
-                event_id, topic, self._durable_ttl_seconds, self._claim_lease_seconds
+                event_id, topic, self._durable_ttl_seconds, self._claim_lease_seconds, token
             )
         except Exception as exc:  # noqa: BLE001
+            # A process-local claim is invisible to other replicas, so two of
+            # them could both run the event. Report busy; the consumer re-polls.
             logger.warning(
-                "Durable idempotency claim failed for %s (memory only): %s", event_id, exc
+                "Durable idempotency claim failed for %s (retrying later): %s", event_id, exc
             )
-            return self._memory_claim(event_id)
+            return ClaimResult.IN_FLIGHT
         with self._lock:
             if result is ClaimResult.ALREADY_PROCESSED:
                 self._store[event_id] = time.time()
             elif result is ClaimResult.CLAIMED:
-                # Mirror the durable claim so a memory-only fallback agrees.
                 self._in_flight[event_id] = time.monotonic() + self._claim_lease_seconds
+                self._claim_tokens[event_id] = token
         return result
 
     def release(self, event_id: str) -> None:
         """Give up a claim after a retryable failure so the retry can claim it."""
         with self._lock:
             self._in_flight.pop(event_id, None)
-        if self._durable is None:
+            token = self._claim_tokens.pop(event_id, None)
+        if self._durable is None or token is None:
             return
         try:
-            self._durable.release(event_id)
+            self._durable.release(event_id, token)
         except Exception as exc:  # noqa: BLE001
             # The lease still expires on its own; the retry is only delayed.
             logger.warning("Durable claim release failed for %s: %s", event_id, exc)
@@ -302,10 +332,11 @@ class IdempotentStore:
         """
         with self._lock:
             self._in_flight.pop(event_id, None)
+            token = self._claim_tokens.pop(event_id, None)
             self._store[event_id] = time.time()
         if self._durable is not None:
             try:
-                self._durable.mark_processed(event_id, topic)
+                self._durable.mark_processed(event_id, topic, token)
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "Durable idempotency mark failed for %s (memory only): %s",
@@ -342,6 +373,7 @@ class IdempotentStore:
 
             for event_id in [k for k, exp in self._in_flight.items() if exp <= now_monotonic]:
                 del self._in_flight[event_id]
+                self._claim_tokens.pop(event_id, None)
 
         if expired_keys:
             logger.debug(f"Cleaned up {len(expired_keys)} expired event IDs")

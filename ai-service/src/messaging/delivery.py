@@ -61,6 +61,20 @@ MAX_DLQ_REASON_CHARS = 500
 RecordPosition = tuple[str, int, int]
 
 
+@dataclass(frozen=True)
+class PendingDeadLetter:
+    """A dead-letter write that failed and is retried on redelivery.
+
+    ``cause`` is the handler error that led to the dead-letter (None for
+    decode / missing-header poison), so the caller can still run its
+    "retries exhausted" side effects once the write finally succeeds.
+    """
+
+    reason: str
+    attempts: int
+    cause: BaseException | None = None
+
+
 class DeadLetterProducer(Protocol):
     """Anything that can republish raw bytes (``AIKafkaProducer.publish_raw``)."""
 
@@ -202,7 +216,7 @@ class RecordSettler:
         # Only the record at the head of a rewound partition can be in these
         # maps, so they stay tiny.
         self._attempts: dict[RecordPosition, int] = {}
-        self._pending_dead_letters: dict[RecordPosition, tuple[str, int]] = {}
+        self._pending_dead_letters: dict[RecordPosition, PendingDeadLetter] = {}
         self.retry_backoff = 0.0
 
     # ── commit / rewind ────────────────────────────────────────────────────
@@ -253,13 +267,13 @@ class RecordSettler:
         key = position or (str(getattr(message, "topic", "")), -1, -1)
         if isinstance(error, PermanentMessageError):
             self._attempts.pop(key, None)
-            return self.dead_letter(message, describe_error(error), 1, event_id)
+            return self.dead_letter(message, describe_error(error), 1, event_id, cause=error)
 
         attempt = self._attempts.get(key, 0) + 1
         self._attempts[key] = attempt
         if attempt >= self.policy.max_attempts:
             self._attempts.pop(key, None)
-            return self.dead_letter(message, describe_error(error), attempt, event_id)
+            return self.dead_letter(message, describe_error(error), attempt, event_id, cause=error)
 
         delay = self.policy.backoff_seconds(attempt)
         logger.warning(
@@ -274,9 +288,18 @@ class RecordSettler:
         return self._rewind(message, delay, event_id)
 
     def dead_letter(
-        self, message: Any, reason: str, attempts: int, event_id: str | None = None
+        self,
+        message: Any,
+        reason: str,
+        attempts: int,
+        event_id: str | None = None,
+        *,
+        cause: BaseException | None = None,
     ) -> bool:
-        """Publish to ``<topic>.dlq`` and commit; on publish failure rewind."""
+        """Publish to ``<topic>.dlq`` and commit; on publish failure rewind.
+
+        ``cause`` is remembered with a failed write (see :class:`PendingDeadLetter`).
+        """
         position = record_position(message)
         topic = str(getattr(message, "topic", "") or "unknown")
         dlq_topic = dead_letter_topic(topic)
@@ -293,7 +316,7 @@ class RecordSettler:
             )
         except Exception as publish_err:  # noqa: BLE001
             if position is not None:
-                self._pending_dead_letters[position] = (reason, attempts)
+                self._pending_dead_letters[position] = PendingDeadLetter(reason, attempts, cause)
             logger.error(
                 "DLQ publish to %s failed for %s event=%s (%s); offset NOT committed, "
                 "will retry the dead-letter write",
@@ -317,14 +340,22 @@ class RecordSettler:
         self.commit(message, f"dead-lettered:{event_id}")
         return True
 
+    def pending_dead_letter(self, message: Any) -> PendingDeadLetter | None:
+        """The failed dead-letter write waiting for this record, if any."""
+        position = record_position(message)
+        if position is None:
+            return None
+        return self._pending_dead_letters.get(position)
+
     def retry_pending_dead_letter(self, message: Any, event_id: str | None = None) -> bool | None:
         """Finish an earlier failed DLQ write for this record.
 
         Returns None when nothing is pending (process the record normally),
         else the settlement result of the dead-letter retry.
         """
-        position = record_position(message)
-        if position is None or position not in self._pending_dead_letters:
+        pending = self.pending_dead_letter(message)
+        if pending is None:
             return None
-        reason, attempts = self._pending_dead_letters[position]
-        return self.dead_letter(message, reason, attempts, event_id)
+        return self.dead_letter(
+            message, pending.reason, pending.attempts, event_id, cause=pending.cause
+        )

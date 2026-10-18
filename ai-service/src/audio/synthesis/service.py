@@ -38,6 +38,8 @@ DEFAULT_SAMPLE_RATE = 24000
 DEFAULT_CHANNELS = 1
 DEFAULT_BITS_PER_SAMPLE = 16
 DEFAULT_CHUNK_SIZE = 4096
+# Piper voices have no style axis; one fixed style keeps phrase-cache keys uniform.
+PIPER_STYLE = "default"
 
 
 class TTSError(Exception):
@@ -290,9 +292,7 @@ class TTSService:
         # Only fixed interviewer phrases are cacheable (never personalised text).
         cache_text = text if self._phrase_cache.is_cacheable(text) else None
         if cache_text is not None:
-            cached = self._phrase_cache.get(
-                self._phrase_cache.key(route, voice_id, "default", cache_text)
-            )
+            cached = self._phrase_cache.get(self._phrase_key(route, voice_id, cache_text))
             if cached is not None:
                 logger.info(
                     "[Hybrid-TTS] fixed-phrase cache hit route=%s session_id=%s",
@@ -389,9 +389,10 @@ class TTSService:
     ) -> Iterator[pb2.AudioChunk]:
         """Yield mini-WAV / sentence WAV chunks from VieNeu."""
         assert self._vieneu is not None
+        # VieNeu synthesizes on its own worker thread: the slot is taken there.
         yield from self._emit(
             "vieneu",
-            self._vieneu.synthesize_stream(text, voice_hint=voice_id),
+            self._vieneu.synthesize_stream(text, voice_hint=voice_id, limiter=self._limiter),
             voice_id,
             session_id,
             cache_text,
@@ -406,9 +407,10 @@ class TTSService:
     ) -> Iterator[pb2.AudioChunk]:
         """Yield each sentence WAV as soon as Piper finishes it."""
         assert self._piper is not None
+        # Piper synthesizes inside next() on this thread: bound that step.
         yield from self._emit(
             "piper",
-            self._piper.synthesize_stream(text, voice_hint=voice_id),
+            self._limiter.iter_limited(self._piper.synthesize_stream(text, voice_hint=voice_id)),
             voice_id,
             session_id,
             cache_text,
@@ -422,9 +424,9 @@ class TTSService:
         session_id: str,
         cache_text: str | None,
     ) -> Iterator[pb2.AudioChunk]:
-        """Bounded-concurrency chunk stream; stores complete fixed phrases."""
+        """Chunk stream (already capacity-bounded); stores complete fixed phrases."""
         collected: list[bytes] | None = [] if cache_text is not None else None
-        for sequence_number, wav in enumerate(self._limiter.iter_limited(wavs)):
+        for sequence_number, wav in enumerate(wavs):
             if collected is not None:
                 collected.append(wav)
             yield pb2.AudioChunk(
@@ -435,10 +437,21 @@ class TTSService:
             )
         # Reached only when the engine finished cleanly (errors propagate first).
         if collected and cache_text is not None:
-            self._phrase_cache.put(
-                self._phrase_cache.key(engine, voice_id, "default", cache_text),
-                collected,
-            )
+            self._phrase_cache.put(self._phrase_key(engine, voice_id, cache_text), collected)
+
+    def _phrase_key(self, engine: str, voice_id: str, text: str) -> str:
+        """Cache key on the voice/style the engine will really use.
+
+        The request hint ("vi", "en") maps to an admin-configurable voice; a
+        key on the hint served the old voice after a hot-reload.
+        """
+        voice, style = voice_id, PIPER_STYLE
+        if engine == "vieneu" and self._vieneu is not None:
+            voice = self._vieneu.resolve_voice(voice_id)
+            style = self._vieneu.resolve_style(voice_id)
+        elif engine == "piper" and self._piper is not None:
+            voice = self._piper.resolve_voice_id(voice_id)
+        return self._phrase_cache.key(engine, str(voice), str(style), text)
 
     def shutdown(self) -> None:
         self._vieneu = None

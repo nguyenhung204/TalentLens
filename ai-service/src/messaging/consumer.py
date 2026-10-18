@@ -242,11 +242,12 @@ class AIKafkaConsumer:
         event_id = self._extract_event_id(message)
         topic = message.topic
 
-        pending = self._settler.retry_pending_dead_letter(message, event_id)
-        if pending is not None:
-            if pending and event_id is not None:
-                self._idempotent_store.mark_processed(event_id, topic)
-            return pending
+        pending_dead_letter = self._settler.pending_dead_letter(message)
+        if pending_dead_letter is not None:
+            settled = bool(self._settler.retry_pending_dead_letter(message, event_id))
+            if settled:
+                self._after_dead_lettered(topic, message, event_id, pending_dead_letter.cause)
+            return settled
 
         decode_failure = undecodable_reason(message)
         if decode_failure is not None:
@@ -280,16 +281,27 @@ class AIKafkaConsumer:
             )
             settled = self._settler.failed(message, e, event_id)
             if settled:
-                # Dead-lettered: a redelivery must not run the handler again.
-                self._idempotent_store.mark_processed(event_id, topic)
-                if not isinstance(e, PermanentMessageError):
-                    self._notify_retries_exhausted(topic, message.value, e)
+                self._after_dead_lettered(topic, message, event_id, e)
             else:
                 self._idempotent_store.release(event_id)
             return settled
 
         self._idempotent_store.mark_processed(event_id, topic)
         return self._settler.succeeded(message, event_id)
+
+    def _after_dead_lettered(
+        self, topic: str, message: Any, event_id: Optional[str], cause: Optional[BaseException]
+    ) -> None:
+        """Side effects of a handler failure that ended in the DLQ.
+
+        Runs once, whether the dead-letter write succeeded first time or only
+        on a later redelivery (``retry_pending_dead_letter``).
+        """
+        if event_id is not None:
+            # Dead-lettered: a redelivery must not run the handler again.
+            self._idempotent_store.mark_processed(event_id, topic)
+        if cause is not None and not isinstance(cause, PermanentMessageError):
+            self._notify_retries_exhausted(topic, message.value, cause)
 
     def _notify_retries_exhausted(self, topic: str, payload: Any, error: Exception) -> None:
         try:
