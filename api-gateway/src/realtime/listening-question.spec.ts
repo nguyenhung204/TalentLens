@@ -13,6 +13,12 @@ describe('listening-question helpers', () => {
     expect(toMainListeningQuestionId('hr-q-2')).toBe('hr-q-2');
   });
 
+  it('strips spoken repeat / hold / meta turns too', () => {
+    expect(toMainListeningQuestionId('hr-q-1-repeat-2')).toBe('hr-q-1');
+    expect(toMainListeningQuestionId('hr-q-1-hold-1')).toBe('hr-q-1');
+    expect(toMainListeningQuestionId('hr-q-1-meta-1')).toBe('hr-q-1');
+  });
+
   it('detects greeting/closing non-answer turns', () => {
     expect(isNonAnswerListeningId('greeting')).toBe(true);
     expect(isNonAnswerListeningId('sess-closing')).toBe(true);

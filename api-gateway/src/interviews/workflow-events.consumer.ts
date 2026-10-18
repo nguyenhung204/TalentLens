@@ -31,6 +31,18 @@ const TOPIC_ANSWER_PROCESSED = 'workflow.answer_processed';
 const GROUP_ID = 'api-gateway-workflow-events';
 
 /**
+ * Accepted turns the workflow did not treat as an answer: an interaction
+ * (meta) turn, or a spoken repeat / need-time request (voice-intent fast
+ * path). "repeat_after_answer" / "hold_after_answer" carry a partial answer
+ * and are promoted as usual.
+ */
+const NON_ANSWER_ACTIONS = new Set(['meta', 'repeat', 'hold']);
+
+export function isNonAnswerAction(appliedAction?: string): boolean {
+  return NON_ANSWER_ACTIONS.has((appliedAction ?? '').trim().toLowerCase());
+}
+
+/**
  * Represents a question generated event published by the Workflow Service
  * when a new interview question is produced by the AI Service.
  */
@@ -362,6 +374,9 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
       );
       if (!receipt || event.status !== 'accepted' || receipt.qa_id)
         return receipt;
+      // "Can you repeat the question?" / "let me think" is not an answer:
+      // the workflow did not score it, so it stays out of the transcript.
+      if (isNonAnswerAction(event.appliedAction)) return receipt;
 
       // Temporal's receipt is the only promotion authority. A stale row never
       // reaches interview_qa, and a mismatched receipt aborts atomically.

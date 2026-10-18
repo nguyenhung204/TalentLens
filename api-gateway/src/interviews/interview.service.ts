@@ -36,6 +36,7 @@ import {
 } from './session-realtime.notifier';
 import { AnswerSubmissionRelayWorker } from './answer-submission-relay.worker';
 import { LiveSessionAdmission } from './live-session-admission';
+import { SESSION_CLOSING_TEXT } from './closing-phrase';
 
 @Injectable()
 export class InterviewService {
@@ -463,10 +464,7 @@ export class InterviewService {
     }
 
     const language = session.language_preference === 'vi' ? 'vi' : 'en';
-    const closingText =
-      language === 'vi'
-        ? 'Cảm ơn bạn đã tham gia buổi phỏng vấn hôm nay. Chúng tôi sẽ tổng hợp kết quả và phản hồi sớm.'
-        : 'Thank you for joining the interview today. We will review your responses and follow up soon.';
+    const closingText = SESSION_CLOSING_TEXT[language];
     const words = closingText.split(/\s+/).filter(Boolean).length;
     const estimatedTtsDurationMs = Math.max(2500, words * 420);
     const fallbackTtlMs = estimatedTtsDurationMs + 3000;

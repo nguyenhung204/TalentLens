@@ -28,13 +28,18 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
-# Closing line spoken by api-gateway (interview.service.ts endSession). Kept in
-# sync by hand; a drift only costs a cache miss, never wrong audio.
+# Closing line spoken by api-gateway (interviews/closing-phrase.ts, used by
+# endSession) — identical to workflow-service closingSpoken. Kept in sync by
+# hand; a drift only costs a cache miss, never wrong audio.
 GATEWAY_CLOSING_PHRASES: tuple[str, ...] = (
-    "Cảm ơn bạn đã tham gia buổi phỏng vấn hôm nay. "
-    "Chúng tôi sẽ tổng hợp kết quả và phản hồi sớm.",
-    "Thank you for joining the interview today. "
-    "We will review your responses and follow up soon.",
+    "Buổi phỏng vấn của chúng ta đến đây là kết thúc. "
+    "Cảm ơn bạn rất nhiều vì đã dành thời gian và chia sẻ cởi mở hôm nay. "
+    "Đội ngũ tuyển dụng sẽ xem xét các câu trả lời của bạn và liên hệ với bạn "
+    "về bước tiếp theo. Chúc bạn một ngày tốt lành!",
+    "That brings our interview to a close. "
+    "Thank you sincerely for your time and for sharing so openly today. "
+    "The hiring team will review your answers and contact you about the next "
+    "step. Have a great day!",
 )
 
 _WS = re.compile(r"\s+")

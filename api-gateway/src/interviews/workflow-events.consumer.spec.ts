@@ -1,4 +1,7 @@
-import { WorkflowEventsConsumer } from './workflow-events.consumer';
+import {
+  WorkflowEventsConsumer,
+  isNonAnswerAction,
+} from './workflow-events.consumer';
 
 describe('WorkflowEventsConsumer answer_processed receipt', () => {
   it('closes the matching durable submission and emits its real Temporal status', async () => {
@@ -83,6 +86,76 @@ describe('WorkflowEventsConsumer answer_processed receipt', () => {
     });
 
     expect(qa.upsertAnswer).not.toHaveBeenCalled();
+  });
+
+  function receiptConsumer() {
+    const realtime = { sendTurnProcessed: jest.fn() };
+    const submissions = {
+      recordWorkflowReceipt: jest.fn().mockResolvedValue({
+        user_id: 'user-1',
+        session_id: 'session-1',
+        submission_id: 'submission-1',
+        turn_id: 'session-1:T2',
+        qa_id: null,
+        question_index: 1,
+        question_text: 'Question',
+        answer_text: 'Tôi nghĩ là REST, bạn nhắc lại câu hỏi được không?',
+        answer_audio_path: null,
+      }),
+      attachQAForSession: jest.fn(),
+    };
+    const qa = { upsertAnswer: jest.fn().mockResolvedValue({ id: 'qa-1' }) };
+    const consumer = new WorkflowEventsConsumer(
+      realtime as any,
+      {} as any,
+      {} as any,
+      submissions as any,
+      qa as any,
+      { execute: jest.fn((work) => work({})) } as any,
+      { deadLetter: jest.fn() } as any,
+    );
+    return { consumer, qa, realtime };
+  }
+
+  it.each(['repeat', 'hold', 'meta'])(
+    'keeps a spoken %s request out of interview_qa but still notifies the room',
+    async (appliedAction) => {
+      const { consumer, qa, realtime } = receiptConsumer();
+      await (consumer as any).handleAnswerProcessed({
+        sessionId: 'session-1',
+        submissionId: 'submission-1',
+        turnId: 'session-1:T2',
+        status: 'accepted',
+        appliedAction,
+      });
+      expect(qa.upsertAnswer).not.toHaveBeenCalled();
+      expect(realtime.sendTurnProcessed).toHaveBeenCalledWith(
+        'user-1',
+        expect.objectContaining({ status: 'accepted', appliedAction }),
+      );
+    },
+  );
+
+  it('promotes a partial answer spoken before a repeat request', async () => {
+    const { consumer, qa } = receiptConsumer();
+    await (consumer as any).handleAnswerProcessed({
+      sessionId: 'session-1',
+      submissionId: 'submission-1',
+      turnId: 'session-1:T2',
+      status: 'accepted',
+      appliedAction: 'repeat_after_answer',
+    });
+    expect(qa.upsertAnswer).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('isNonAnswerAction', () => {
+  it('only matches pure interaction turns', () => {
+    expect(isNonAnswerAction('repeat')).toBe(true);
+    expect(isNonAnswerAction('HOLD')).toBe(true);
+    expect(isNonAnswerAction('repeat_after_answer')).toBe(false);
+    expect(isNonAnswerAction('next')).toBe(false);
+    expect(isNonAnswerAction(undefined)).toBe(false);
   });
 });
 

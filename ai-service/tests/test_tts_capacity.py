@@ -112,6 +112,22 @@ def test_registry_contains_fixed_lines_only():
     assert not any("{" in p for p in phrases)
 
 
+def test_gateway_closing_phrases_match_gateway_and_promise_no_timeline():
+    from pathlib import Path
+
+    gateway = (
+        Path(__file__).resolve().parents[2]
+        / "api-gateway" / "src" / "interviews" / "closing-phrase.ts"
+    )
+    if not gateway.exists():
+        pytest.skip("api-gateway source not available")
+    source = gateway.read_text(encoding="utf-8")
+    for phrase in GATEWAY_CLOSING_PHRASES:
+        assert f"'{phrase}'" in source
+        lowered = phrase.lower()
+        assert "soon" not in lowered and "sớm" not in lowered
+
+
 def test_cache_lru_evicts_by_bytes():
     cache = PhraseCache(10, phrases=lambda: frozenset())
     cache.put("a", [b"12345"])
