@@ -48,7 +48,7 @@ def _flatten(value):
 
 def test_vi_fixed_texts_have_no_english_and_use_toi_ban():
     tables = _fixed_text_tables()
-    assert "ROUTE_BRIDGE_POOL_NEXT" in tables and "ROUTE_REPEAT_QUESTION_SPOKEN" in tables
+    assert "ROUTE_BRIDGE_POOL_NEXT" in tables and "ROUTE_REPEAT_QUESTION_TEMPLATE" in tables
     for name, table in tables.items():
         for text in _flatten(table["vi"]):
             assert VI_DIACRITICS.search(text), (name, text)

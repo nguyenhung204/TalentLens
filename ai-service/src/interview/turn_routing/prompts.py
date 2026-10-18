@@ -205,7 +205,8 @@ ROUTE_BRIDGE_POOL_NEXT = {
 
 # Router failure while the candidate has not answered substantively yet:
 # repeat the CURRENT question once instead of silently skipping it.
-ROUTE_REPEAT_QUESTION_SPOKEN = {
+# (Not suffixed ``_SPOKEN``: a template, not a cacheable fixed phrase.)
+ROUTE_REPEAT_QUESTION_TEMPLATE = {
     "en": "Sorry, let me repeat the question: {q}",
     "vi": "Xin lỗi bạn, tôi nhắc lại câu hỏi nhé: {q}",
 }

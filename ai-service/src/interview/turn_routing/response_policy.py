@@ -10,7 +10,7 @@ import ai_service_pb2 as pb2
 from pydantic import ValidationError
 
 from .contracts import OverlapHitModel, TopicCandidateModel
-from .prompts import ROUTE_BRIDGE_POOL_NEXT, ROUTE_REPEAT_QUESTION_SPOKEN
+from .prompts import ROUTE_BRIDGE_POOL_NEXT, ROUTE_REPEAT_QUESTION_TEMPLATE
 from .tool_schema import (
     ROUTE_FALLBACK_SPOKEN,
     ROUTE_META_ACK_SPOKEN,
@@ -321,7 +321,7 @@ def pick_bridge(
 
 def _already_repeated(history: Sequence[Any], language: str, question: str) -> bool:
     """True if the repeat line was already spoken since ``question`` was asked."""
-    prefix = ROUTE_REPEAT_QUESTION_SPOKEN[language].split("{q}")[0].strip().casefold()
+    prefix = ROUTE_REPEAT_QUESTION_TEMPLATE[language].split("{q}")[0].strip().casefold()
     q = " ".join(question.casefold().split())
     for turn in reversed(list(history or ())):
         role = str(getattr(turn, "role", "") or "").strip().lower()
@@ -363,7 +363,7 @@ def route_next_turn_fallback(
     if not substantive and question and not _already_repeated(history, lang, question):
         return pb2.RouteNextTurnResponse(
             action="meta",
-            spoken_text=ROUTE_REPEAT_QUESTION_SPOKEN[lang].format(q=question),
+            spoken_text=ROUTE_REPEAT_QUESTION_TEMPLATE[lang].format(q=question),
             reason=f"router_error_repeat:{reason}"[:200],
         )
     bridge = pick_bridge(
