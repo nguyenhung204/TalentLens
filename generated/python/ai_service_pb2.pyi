@@ -409,20 +409,36 @@ class RouteNextTurnResponse(_message.Message):
     def __init__(self, action: _Optional[str] = ..., spoken_text: _Optional[str] = ..., reason: _Optional[str] = ..., overlap_hits: _Optional[_Iterable[_Union[OverlapHit, _Mapping]]] = ..., follow_up: _Optional[_Union[TopicCandidate, _Mapping]] = ..., concepts_covered_delta: _Optional[_Iterable[str]] = ..., relevance: _Optional[float] = ..., missing_concepts: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class SessionEvaluationTurn(_message.Message):
-    __slots__ = ("question_index", "question_id", "question_text", "answer_text", "expected_concepts", "expected_answer")
+    __slots__ = ("question_index", "question_id", "question_text", "answer_text", "expected_concepts", "expected_answer", "exchanges", "low_confidence_segments", "answer_corrected")
     QUESTION_INDEX_FIELD_NUMBER: _ClassVar[int]
     QUESTION_ID_FIELD_NUMBER: _ClassVar[int]
     QUESTION_TEXT_FIELD_NUMBER: _ClassVar[int]
     ANSWER_TEXT_FIELD_NUMBER: _ClassVar[int]
     EXPECTED_CONCEPTS_FIELD_NUMBER: _ClassVar[int]
     EXPECTED_ANSWER_FIELD_NUMBER: _ClassVar[int]
+    EXCHANGES_FIELD_NUMBER: _ClassVar[int]
+    LOW_CONFIDENCE_SEGMENTS_FIELD_NUMBER: _ClassVar[int]
+    ANSWER_CORRECTED_FIELD_NUMBER: _ClassVar[int]
     question_index: int
     question_id: str
     question_text: str
     answer_text: str
     expected_concepts: _containers.RepeatedScalarFieldContainer[str]
     expected_answer: str
-    def __init__(self, question_index: _Optional[int] = ..., question_id: _Optional[str] = ..., question_text: _Optional[str] = ..., answer_text: _Optional[str] = ..., expected_concepts: _Optional[_Iterable[str]] = ..., expected_answer: _Optional[str] = ...) -> None: ...
+    exchanges: _containers.RepeatedCompositeFieldContainer[SessionEvaluationExchange]
+    low_confidence_segments: _containers.RepeatedScalarFieldContainer[str]
+    answer_corrected: bool
+    def __init__(self, question_index: _Optional[int] = ..., question_id: _Optional[str] = ..., question_text: _Optional[str] = ..., answer_text: _Optional[str] = ..., expected_concepts: _Optional[_Iterable[str]] = ..., expected_answer: _Optional[str] = ..., exchanges: _Optional[_Iterable[_Union[SessionEvaluationExchange, _Mapping]]] = ..., low_confidence_segments: _Optional[_Iterable[str]] = ..., answer_corrected: _Optional[bool] = ...) -> None: ...
+
+class SessionEvaluationExchange(_message.Message):
+    __slots__ = ("kind", "prompt", "answer")
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    PROMPT_FIELD_NUMBER: _ClassVar[int]
+    ANSWER_FIELD_NUMBER: _ClassVar[int]
+    kind: str
+    prompt: str
+    answer: str
+    def __init__(self, kind: _Optional[str] = ..., prompt: _Optional[str] = ..., answer: _Optional[str] = ...) -> None: ...
 
 class SessionEvaluationRequest(_message.Message):
     __slots__ = ("session_id", "job_description_text", "competencies", "turns", "language_preference")

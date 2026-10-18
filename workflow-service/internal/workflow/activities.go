@@ -130,6 +130,9 @@ type SessionEvaluationTurn struct {
 	AnswerText       string   `json:"answerText"`
 	ExpectedConcepts []string `json:"expectedConcepts,omitempty"`
 	ExpectedAnswer   string   `json:"expectedAnswer,omitempty"`
+	// Exchanges keeps conversation order inside the question (main answer,
+	// then each soft-turn prompt with its reply) for the evaluator.
+	Exchanges []AnswerExchange `json:"exchanges,omitempty"`
 }
 
 // CoverageItem is one global-rubric cell for the HR matrix.

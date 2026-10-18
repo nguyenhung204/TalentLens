@@ -20,11 +20,27 @@ from ..evaluation.prompts import (
     normalize_expected_answer_fit,
     parse_semantic_match,
 )
+from ..evaluation.models import rating_for_score
 from ..evaluation.quote_alignment import load_sentence_chapters
 from ..evaluation.session import evaluate_session as run_evaluate_session
 from .errors import LLMServiceError
 
 logger = logging.getLogger(__name__)
+
+
+def formula_overall(questions_and_answers: Any, *, fallback: float) -> tuple[float, str]:
+    """Mean of per-question scores (each clamped to 0-10) and its rating band.
+
+    Questions carry no weight today, so every question counts once. With no
+    scored question the model's value is the only signal and is kept.
+    """
+    scores = [
+        max(0.0, min(10.0, float(qa.score)))
+        for qa in (questions_and_answers or [])
+        if qa.score == qa.score  # drop NaN
+    ]
+    overall = round(sum(scores) / len(scores), 2) if scores else float(fallback)
+    return overall, rating_for_score(overall)
 
 
 class AnswerEvaluationMixin:
@@ -64,7 +80,7 @@ class AnswerEvaluationMixin:
             parsed = self._llm_client.generate_json(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
-                temperature=0.2,
+                temperature=0.0,
                 max_tokens=4096,
             )
 
@@ -139,7 +155,7 @@ class AnswerEvaluationMixin:
         request: pb2.SessionEvaluationRequest,
         language_preference: str = "en",
     ) -> pb2.SessionEvaluationResponse:
-        """Holistic Evidence Hunter pass over the full transcript."""
+        """Holistic pass over the full transcript (formula-scored, quote-verified)."""
         chapters = load_sentence_chapters(request.session_id or "")
         return run_evaluate_session(
             self._llm_client,
@@ -168,7 +184,14 @@ class AnswerEvaluationMixin:
         """
         start_time = time.monotonic()
 
-        user_prompt = build_session_summary_user_prompt(request.questions_and_answers)
+        computed_overall, computed_rating = formula_overall(
+            request.questions_and_answers, fallback=5.0
+        )
+        user_prompt = build_session_summary_user_prompt(
+            request.questions_and_answers,
+            overall_score=computed_overall if request.questions_and_answers else None,
+            performance_rating=computed_rating,
+        )
 
         # Build language-aware system prompt for summary
         system_prompt = self._build_summary_system_prompt(language_preference)
@@ -177,7 +200,7 @@ class AnswerEvaluationMixin:
             parsed = self._llm_client.generate_json(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
-                temperature=0.2,
+                temperature=0.0,
                 max_tokens=4096,
             )
 
@@ -196,13 +219,13 @@ class AnswerEvaluationMixin:
                 f"needs_human_review={model.needs_human_review}"
             )
 
-            overall_score = model.overall_score
-            # Already one of the five literals: pydantic enforces the type and
-            # SessionSummaryModel.derive_rating_when_invalid healed anything
-            # off-spec from the score. The old re-derivation here was
-            # unreachable twice over — validation rejected bad input upstream,
-            # and the Literal made the `not in valid_ratings` guard always False.
-            performance_rating = model.performance_rating
+            # The overall score is a formula over the per-question scores the
+            # workflow already computed, never the model's own number; the
+            # rating is the shared band for that score.
+            overall_score, performance_rating = formula_overall(
+                request.questions_and_answers,
+                fallback=model.overall_score,
+            )
 
             summary_text = model.summary_text or (
                 "Session completed. Please review individual question scores for details."

@@ -1,102 +1,60 @@
-"""Holistic Evidence Hunter evaluation for a full interview transcript."""
+"""Holistic evaluation of a full interview transcript.
+
+One model pass scores every question from evidence anywhere in the session.
+Everything that must be trustworthy is then decided deterministically in
+``session_verify``: quote verification, human-review flags, the overall score
+(mean of per-question scores) and the rating band. The narrative summary is
+regenerated from the computed scores when it contradicts them.
+"""
 
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Callable
 
 import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
 
-from cv_analysis.llm_client.prompt_safety import UNTRUSTED_DATA_NOTICE, untrusted_block
+from cv_analysis.groq_client import GroqLLMClientError
+from cv_analysis.llm_client.parsing import PARSE_ERROR_PREFIX
+from cv_analysis.llm_client.prompt_safety import UNTRUSTED_DATA_NOTICE
 
+from ..application.errors import LLMServiceError
 from .models import SessionSummaryModel
 from .quote_alignment import align_quote_to_chapters
-from ..question_gen import LANGUAGE_SYSTEM_INSTRUCTIONS
+from .session_prompts import (
+    EVALUATION_LANGUAGE_INSTRUCTIONS,
+    TurnView,
+    build_session_prompts,
+    build_summary_writer_prompts,
+    turn_views,
+)
+from .session_verify import (
+    REVIEW_FLAG,
+    VerifiedQuestion,
+    VerifiedSession,
+    summary_contradicts,
+    verify_session,
+)
 
 logger = logging.getLogger(__name__)
 
-EVIDENCE_HUNTER_SYSTEM = """You are an expert interview evaluator running a SINGLE holistic pass.
+# Deterministic sampling: the same transcript must yield the same scores. The
+# shared LLM client exposes no seed parameter (see env-requests R4-H).
+EVALUATION_TEMPERATURE = 0.0
+# Output budget grows with the session: each per-question item with evidence
+# and feedback is ~400-500 tokens; the summary/coverage block ~900.
+MAX_TOKENS_BASE = 900
+MAX_TOKENS_PER_QUESTION = 500
+MAX_TOKENS_CEILING = 8000
+MAX_TOKENS_FLOOR = 1500
+RETRY_TOKEN_FACTOR = 1.5
+SUMMARY_WRITER_MAX_TOKENS = 900
 
-Ignore question-turn boundaries. Hunt for evidence across the FULL transcript.
-For every concept in the GLOBAL RUBRIC, decide covered | vague | missing and
-extract an EXACT quote from the candidate (verbatim substring of their answers).
-Never invent quotes. Never invent start timestamps.
-
-Return ONLY valid JSON with:
-- "overall_score": 0.0-10.0
-- "performance_rating": excellent | good | average | needs improvement | poor
-- "summary_text": 1-3 paragraph HR narrative
-- "strengths": list of strings
-- "areas_for_improvement": list of strings
-- "recommendations": list of strings
-- "coverage": list of objects:
-  {{"concept": str, "status": "covered"|"vague"|"missing", "quote": str,
-    "source_question_index": int, "assigned_question_index": int}}
-- "per_question": list of objects:
-  {{"question_index": int, "question_id": str, "score": 0-10,
-    "answer_summary": str, "expected_answer_fit": "strong_match"|"partial_match"|"weak_match"|"no_match",
-    "semantic_match": {{"matched_concepts": [], "missing_concepts": [], "hr_notes": ""}},
-    "strengths": [], "weaknesses": [], "improvement_suggestions": []}}
-
-Rules:
-- assigned_question_index is the bank question the concept belongs to.
-- source_question_index is where the quote was spoken (may differ — that is expected).
-- covered = clear demonstration; vague = mentioned without substance; missing = no evidence.
-- Derive per_question scores from coverage of that question's concepts (do not call a second model).
-"""
-
-EVIDENCE_HUNTER_USER = """Language: {language}
-
-Job context:
-{job_description}
-
-GLOBAL RUBRIC (union of expected_concepts):
-{rubric}
-
-TRANSCRIPT (each turn has question_index):
-{transcript}
-"""
-
-
-def _union_rubric(turns: list[Any]) -> list[str]:
-    seen: set[str] = set()
-    out: list[str] = []
-    for turn in turns:
-        assigned = int(getattr(turn, "question_index", 0) or 0)
-        concepts = list(getattr(turn, "expected_concepts", None) or [])
-        extra = str(getattr(turn, "expected_answer", "") or "").strip()
-        for raw in concepts:
-            key = str(raw).strip()
-            if not key:
-                continue
-            low = key.casefold()
-            if low in seen:
-                continue
-            seen.add(low)
-            out.append(f"Q{assigned}: {key}")
-        if extra and extra.casefold() not in seen:
-            # Keep rubric paragraph as a single assigned blob only when no concepts.
-            if not concepts:
-                seen.add(extra.casefold())
-                snippet = extra if len(extra) < 80 else extra[:77] + "…"
-                out.append(f"Q{assigned}: {snippet}")
-    return out
-
-
-def _format_transcript(turns: list[Any]) -> str:
-    blocks: list[str] = []
-    for turn in turns:
-        idx = int(getattr(turn, "question_index", 0) or 0)
-        q = str(getattr(turn, "question_text", "") or "").strip()
-        a = str(getattr(turn, "answer_text", "") or "").strip()
-        qid = str(getattr(turn, "question_id", "") or "")
-        blocks.append(
-            f"[Q{idx} id={qid}]\n"
-            f"Q: {untrusted_block('QUESTION', q)}\n"
-            f"A: {untrusted_block('CANDIDATE_ANSWER', a or '(empty)')}"
-        )
-    return "\n\n".join(blocks) if blocks else "(none)"
+FALLBACK_SUMMARY = {
+    "vi": "Điểm tổng {overall:.1f}/10 ({rating}) trên {count} câu hỏi. Vui lòng xem nhận xét từng câu để biết chi tiết.",
+    "en": "Overall score {overall:.1f}/10 ({rating}) across {count} questions. See the per-question feedback for details.",
+}
 
 
 def _status_norm(raw: str) -> str:
@@ -108,6 +66,166 @@ def _status_norm(raw: str) -> str:
     return "missing"
 
 
+def max_tokens_for(question_count: int) -> int:
+    budget = MAX_TOKENS_BASE + MAX_TOKENS_PER_QUESTION * max(1, question_count)
+    return max(MAX_TOKENS_FLOOR, min(MAX_TOKENS_CEILING, budget))
+
+
+def _is_parse_failure(error: GroqLLMClientError) -> bool:
+    return PARSE_ERROR_PREFIX in str(error)
+
+
+def _usable(parsed: Any) -> bool:
+    return isinstance(parsed, dict) and isinstance(parsed.get("per_question"), list)
+
+
+def _generate_draft(
+    generate_json: Callable[..., Any],
+    system: str,
+    user: str,
+    question_count: int,
+    session_id: str,
+) -> dict[str, Any]:
+    """One call, plus one retry with a larger budget for truncated/invalid JSON.
+
+    A second failure raises LLMServiceError: the workflow then falls back to
+    per-question evaluation instead of persisting a half-parsed session.
+    """
+    budget = max_tokens_for(question_count)
+    last_error: Exception | None = None
+    for attempt in range(2):
+        try:
+            parsed = generate_json(
+                system_prompt=system,
+                user_prompt=user,
+                temperature=EVALUATION_TEMPERATURE,
+                max_tokens=budget,
+            )
+        except GroqLLMClientError as error:
+            if not _is_parse_failure(error):
+                raise LLMServiceError(
+                    f"Session evaluation failed: {error}",
+                    operation="evaluate_session",
+                    session_id=session_id,
+                ) from error
+            last_error = error
+        else:
+            if _usable(parsed):
+                return parsed
+            last_error = ValueError("evaluator JSON has no per_question list")
+        logger.warning(
+            "EvaluateSession draft unusable (attempt %d, max_tokens=%d): %s",
+            attempt + 1,
+            budget,
+            last_error,
+        )
+        budget = min(MAX_TOKENS_CEILING, int(budget * RETRY_TOKEN_FACTOR))
+    raise LLMServiceError(
+        f"Session evaluation returned unusable JSON twice: {last_error}",
+        operation="evaluate_session",
+        session_id=session_id,
+    )
+
+
+def _summary_fields(parsed: dict[str, Any], verified: VerifiedSession) -> dict[str, Any]:
+    return {
+        "overall_score": verified.overall_score,
+        "performance_rating": verified.performance_rating,
+        "summary_text": parsed.get("summary_text", ""),
+        "strengths": parsed.get("strengths") or [],
+        "areas_for_improvement": parsed.get("areas_for_improvement") or [],
+        "recommendations": parsed.get("recommendations") or [],
+    }
+
+
+def _consistent_summary(
+    generate_json: Callable[..., Any],
+    parsed: dict[str, Any],
+    verified: VerifiedSession,
+    *,
+    language: str,
+    language_instruction: str,
+) -> SessionSummaryModel:
+    """Keep the model's narrative only if it agrees with the computed score."""
+    summary = SessionSummaryModel.model_validate(_summary_fields(parsed, verified))
+    if summary.summary_text and not summary_contradicts(
+        summary.summary_text, verified.overall_score, verified.performance_rating
+    ):
+        return summary
+
+    system, user = build_summary_writer_prompts(
+        overall=verified.overall_score,
+        rating=verified.performance_rating,
+        per_question=[
+            (q.view.index, q.view.question_text, q.score, q.draft.answer_summary)
+            for q in verified.questions
+        ],
+        language_instruction=language_instruction,
+        untrusted_notice=UNTRUSTED_DATA_NOTICE,
+    )
+    try:
+        rewritten = generate_json(
+            system_prompt=system,
+            user_prompt=user,
+            temperature=EVALUATION_TEMPERATURE,
+            max_tokens=SUMMARY_WRITER_MAX_TOKENS,
+        )
+    except GroqLLMClientError as error:
+        logger.warning("Summary rewrite failed; using template summary: %s", error)
+        rewritten = {}
+    if isinstance(rewritten, dict):
+        candidate = SessionSummaryModel.model_validate(
+            {**_summary_fields(parsed, verified), **{k: v for k, v in rewritten.items() if v}}
+            | {"overall_score": verified.overall_score, "performance_rating": verified.performance_rating}
+        )
+        if candidate.summary_text and not summary_contradicts(
+            candidate.summary_text, verified.overall_score, verified.performance_rating
+        ):
+            return candidate
+    template = FALLBACK_SUMMARY.get(language, FALLBACK_SUMMARY["en"])
+    summary.summary_text = template.format(
+        overall=verified.overall_score,
+        rating=verified.performance_rating,
+        count=len(verified.questions),
+    )
+    return summary
+
+
+def _per_question_pb(q: VerifiedQuestion) -> pb2.PerQuestionEval:
+    draft = q.draft
+    notes = [draft.semantic_match.hr_notes.strip()] if draft.semantic_match.hr_notes.strip() else []
+    notes.extend(q.notes)
+    notes.extend(q.review_reasons)
+    answer_summary = draft.answer_summary.strip()
+    if q.needs_review:
+        # The report UI flags a question by this marker (lib/report-model.ts).
+        answer_summary = f"{answer_summary}\n{REVIEW_FLAG}".strip()
+    return pb2.PerQuestionEval(
+        question_index=q.view.index,
+        question_id=q.view.question_id,
+        score=q.score,
+        answer_summary=answer_summary,
+        expected_answer_fit=draft.expected_answer_fit,
+        semantic_match=pb2.SemanticMatch(
+            matched_concepts=list(draft.semantic_match.matched_concepts),
+            missing_concepts=list(draft.semantic_match.missing_concepts),
+            hr_notes="\n".join(dict.fromkeys(notes)),
+        ),
+        strengths=list(draft.strengths),
+        weaknesses=list(draft.weaknesses),
+        improvement_suggestions=list(draft.improvement_suggestions),
+    )
+
+
+def resolve_language(request: Any, metadata_language: str) -> str:
+    """Request field first (both callers set it), then gRPC metadata."""
+    for candidate in (getattr(request, "language_preference", ""), metadata_language):
+        value = str(candidate or "").strip().lower()
+        if value in EVALUATION_LANGUAGE_INSTRUCTIONS:
+            return value
+    return "en"
+
+
 def evaluate_session(
     llm_client: Any,
     request: pb2.SessionEvaluationRequest,
@@ -115,121 +233,62 @@ def evaluate_session(
     chapters: list[dict[str, Any]] | None = None,
     language_preference: str = "en",
 ) -> pb2.SessionEvaluationResponse:
-    lang = language_preference if language_preference in ("en", "vi") else "en"
-    turns = list(request.turns or [])
-    rubric = _union_rubric(turns)
-    user = EVIDENCE_HUNTER_USER.format(
+    lang = resolve_language(request, language_preference)
+    views: list[TurnView] = turn_views(list(request.turns or []))
+    language_instruction = EVALUATION_LANGUAGE_INSTRUCTIONS[lang]
+    system, user = build_session_prompts(
+        views,
+        job_description=request.job_description_text or "",
         language=lang,
-        job_description=untrusted_block(
-            "JOB_DESCRIPTION", (request.job_description_text or "").strip() or "(none)"
-        ),
-        rubric="\n".join(f"- {item}" for item in rubric) or "(none)",
-        transcript=_format_transcript(turns),
+        language_instruction=language_instruction,
+        untrusted_notice=UNTRUSTED_DATA_NOTICE,
     )
-    lang_instruction = LANGUAGE_SYSTEM_INSTRUCTIONS.get(
-        lang, LANGUAGE_SYSTEM_INSTRUCTIONS["en"]
+    parsed = _generate_draft(
+        llm_client.generate_json, system, user, len(views), request.session_id or ""
     )
-    system = f"{lang_instruction}\n\n{EVIDENCE_HUNTER_SYSTEM}\n\n{UNTRUSTED_DATA_NOTICE}"
-
-    parsed = llm_client.generate_json(
-        system_prompt=system,
-        user_prompt=user,
-        temperature=0.2,
-        max_tokens=2500,
+    verified = verify_session(parsed, views, language=lang, status_norm=_status_norm)
+    summary = _consistent_summary(
+        llm_client.generate_json,
+        parsed,
+        verified,
+        language=lang,
+        language_instruction=language_instruction,
     )
-
-    if not isinstance(parsed, dict):
-        parsed = {}
-
-    summary = SessionSummaryModel.model_validate(
-        {
-            "overall_score": parsed.get("overall_score", 5.0),
-            "performance_rating": parsed.get("performance_rating", "average"),
-            "summary_text": parsed.get("summary_text", ""),
-            "strengths": parsed.get("strengths") or [],
-            "areas_for_improvement": parsed.get("areas_for_improvement") or [],
-            "recommendations": parsed.get("recommendations") or [],
-        }
-    )
+    summary_text = summary.summary_text
+    if verified.any_review:
+        summary_text = f"{summary_text}\n{REVIEW_FLAG}".strip()
 
     chapter_list = chapters or []
     coverage_out: list[pb2.CoverageItem] = []
-    for item in parsed.get("coverage") or []:
-        if not isinstance(item, dict):
-            continue
-        quote = str(item.get("quote") or "").strip()
-        start_ms, end_ms = align_quote_to_chapters(quote, chapter_list)
+    for item in verified.coverage:
+        start_ms, end_ms = align_quote_to_chapters(item["quote"], chapter_list)
         coverage_out.append(
             pb2.CoverageItem(
-                concept=str(item.get("concept") or "").strip(),
-                status=_status_norm(str(item.get("status") or "")),
-                quote=quote,
-                source_question_index=int(item.get("source_question_index") or 0),
-                assigned_question_index=int(item.get("assigned_question_index") or 0),
+                concept=item["concept"],
+                status=item["status"],
+                quote=item["quote"],
+                source_question_index=item["source_question_index"],
+                assigned_question_index=item["assigned_question_index"],
                 start_ms=int(start_ms or 0),
                 end_ms=int(end_ms or 0),
             )
         )
 
-    per_out: list[pb2.PerQuestionEval] = []
-    by_index = {
-        int(getattr(t, "question_index", 0) or 0): t for t in turns
-    }
-    raw_per = parsed.get("per_question") or []
-    if not raw_per:
-        raw_per = [
-            {
-                "question_index": int(getattr(t, "question_index", 0) or 0),
-                "question_id": str(getattr(t, "question_id", "") or ""),
-                "score": summary.overall_score,
-                "answer_summary": "",
-                "expected_answer_fit": "partial_match",
-                "semantic_match": {
-                    "matched_concepts": [],
-                    "missing_concepts": [],
-                    "hr_notes": "",
-                },
-                "strengths": summary.strengths[:1],
-                "weaknesses": summary.areas_for_improvement[:1],
-                "improvement_suggestions": summary.recommendations[:1],
-            }
-            for t in turns
-        ]
-    for item in raw_per:
-        if not isinstance(item, dict):
-            continue
-        idx = int(item.get("question_index") or 0)
-        qid = str(item.get("question_id") or "")
-        if not qid and idx in by_index:
-            qid = str(getattr(by_index[idx], "question_id", "") or "")
-        sm = item.get("semantic_match") or {}
-        if not isinstance(sm, dict):
-            sm = {}
-        per_out.append(
-            pb2.PerQuestionEval(
-                question_index=idx,
-                question_id=qid,
-                score=float(item.get("score") or 5.0),
-                answer_summary=str(item.get("answer_summary") or ""),
-                expected_answer_fit=str(item.get("expected_answer_fit") or "partial_match"),
-                semantic_match=pb2.SemanticMatch(
-                    matched_concepts=list(sm.get("matched_concepts") or []),
-                    missing_concepts=list(sm.get("missing_concepts") or []),
-                    hr_notes=str(sm.get("hr_notes") or ""),
-                ),
-                strengths=list(item.get("strengths") or []),
-                weaknesses=list(item.get("weaknesses") or []),
-                improvement_suggestions=list(item.get("improvement_suggestions") or []),
-            )
-        )
-
+    logger.info(
+        "Session evaluated: session_id=%s questions=%d overall=%.2f rating=%s review=%d",
+        request.session_id,
+        len(verified.questions),
+        verified.overall_score,
+        verified.performance_rating,
+        sum(1 for q in verified.questions if q.needs_review),
+    )
     return pb2.SessionEvaluationResponse(
-        overall_score=summary.overall_score,
-        performance_rating=summary.performance_rating,
-        summary_text=summary.summary_text,
+        overall_score=verified.overall_score,
+        performance_rating=verified.performance_rating,
+        summary_text=summary_text,
         strengths=summary.strengths,
         areas_for_improvement=summary.areas_for_improvement,
         recommendations=summary.recommendations,
         coverage=coverage_out,
-        per_question=per_out,
+        per_question=[_per_question_pb(q) for q in verified.questions],
     )

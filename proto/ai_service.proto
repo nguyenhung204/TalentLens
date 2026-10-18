@@ -320,6 +320,19 @@ message SessionEvaluationTurn {
   string answer_text = 4;
   repeated string expected_concepts = 5;
   string expected_answer = 6;
+  // Conversation order inside this question: the main answer, then each
+  // clarify / follow-up / encourage prompt with the candidate's reply.
+  repeated SessionEvaluationExchange exchanges = 7;
+  // STT spans flagged lowConfidence (feedback.stt.segments); empty when HR
+  // corrected the transcript.
+  repeated string low_confidence_segments = 8;
+  bool answer_corrected = 9;  // answer_text is an HR-corrected transcript
+}
+
+message SessionEvaluationExchange {
+  string kind = 1;    // main | clarify | follow_up | encourage | redirect | confirm | carried_over
+  string prompt = 2;  // interviewer text for soft turns; empty for main
+  string answer = 3;  // candidate reply as captured live
 }
 
 message SessionEvaluationRequest {

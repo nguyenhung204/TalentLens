@@ -107,7 +107,7 @@ def run_evaluation_loop(
             user_prompt=revise_user_prompt
             + f"\n\nCritic notes: {notes}\n\nDraft JSON:\n"
             + model.model_dump_json(),
-            temperature=0.2,
+            temperature=0.0,
             max_tokens=4096,
         )
         model = EvaluationResultModel.model_validate(revised)
@@ -181,7 +181,7 @@ def run_summary_loop(
             user_prompt=revise_user_prompt
             + f"\n\nCritic notes: {notes}\n\nDraft JSON:\n"
             + model.model_dump_json(),
-            temperature=0.2,
+            temperature=0.0,
             max_tokens=4096,
         )
         model = SessionSummaryModel.model_validate(revised)

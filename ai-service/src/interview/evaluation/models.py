@@ -160,18 +160,135 @@ class SessionSummaryModel(BaseModel):
             score = float(data.get("overall_score", 5.0))
         except (TypeError, ValueError):
             score = 5.0
+        return {**data, "performance_rating": rating_for_score(score)}
 
-        if score >= 8.5:
-            derived = "excellent"
-        elif score >= 7.0:
-            derived = "good"
-        elif score >= 5.0:
-            derived = "average"
-        elif score >= 3.0:
-            derived = "needs improvement"
-        else:
-            derived = "poor"
-        return {**data, "performance_rating": derived}
+
+# Rating bands (shared by the summary prompt, the parser and the holistic
+# formula so the label can never disagree with the number).
+RATING_BANDS: tuple[tuple[float, str], ...] = (
+    (8.5, "excellent"),
+    (7.0, "good"),
+    (5.0, "average"),
+    (3.0, "needs improvement"),
+)
+
+
+def rating_for_score(score: float) -> str:
+    """Map a 0-10 score onto the five performance ratings."""
+    for floor, label in RATING_BANDS:
+        if score >= floor:
+            return label
+    return "poor"
+
+
+def clamp_score(value: Any) -> float | None:
+    """0-10 score, or None when the value is missing / not a finite number.
+
+    0 stays 0: callers must not ``or`` a default onto a falsy score.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        score = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(score):
+        return None
+    return max(0.0, min(10.0, score))
+
+
+class EvidenceModel(BaseModel):
+    quote: str = ""
+    source_question_index: int = 0
+
+    @field_validator("quote", mode="before")
+    @classmethod
+    def coerce_quote(cls, v: Any) -> str:
+        return _as_str(v).strip()
+
+    @field_validator("source_question_index", mode="before")
+    @classmethod
+    def coerce_index(cls, v: Any) -> int:
+        return _as_int(v)
+
+
+class PerQuestionDraftModel(BaseModel):
+    """One holistic per-question item exactly as the model returned it."""
+
+    question_index: int = 0
+    score: float | None = None
+    evidence: list[EvidenceModel] = Field(default_factory=list)
+    answer_summary: str = ""
+    expected_answer_fit: ExpectedAnswerFit = "partial_match"
+    semantic_match: SemanticMatchModel = Field(default_factory=SemanticMatchModel)
+    strengths: list[str] = Field(default_factory=list)
+    weaknesses: list[str] = Field(default_factory=list)
+    improvement_suggestions: list[str] = Field(default_factory=list)
+    needs_human_review: bool = False
+    review_reason: str = ""
+
+    @field_validator("question_index", mode="before")
+    @classmethod
+    def coerce_index(cls, v: Any) -> int:
+        return _as_int(v)
+
+    @field_validator("score", mode="before")
+    @classmethod
+    def coerce_score(cls, v: Any) -> float | None:
+        return clamp_score(v)
+
+    @field_validator("evidence", mode="before")
+    @classmethod
+    def coerce_evidence(cls, v: Any) -> list[Any]:
+        if v is None:
+            return []
+        if not isinstance(v, list):
+            v = [v]
+        out: list[Any] = []
+        for item in v:
+            if isinstance(item, str):
+                out.append({"quote": item})
+            elif isinstance(item, dict):
+                out.append(item)
+        return out
+
+    @field_validator("answer_summary", "review_reason", mode="before")
+    @classmethod
+    def coerce_text_fields(cls, v: Any) -> str:
+        return _as_str(v)
+
+    @field_validator(
+        "strengths", "weaknesses", "improvement_suggestions", mode="before"
+    )
+    @classmethod
+    def coerce_list_fields(cls, v: Any) -> list[str]:
+        return _as_str_list(v)
+
+    @field_validator("expected_answer_fit", mode="before")
+    @classmethod
+    def normalize_fit(cls, v: Any) -> str:
+        return EvaluationResultModel.normalize_fit(v)
+
+    @field_validator("needs_human_review", mode="before")
+    @classmethod
+    def coerce_review(cls, v: Any) -> bool:
+        if isinstance(v, str):
+            return v.strip().lower() in {"true", "yes", "1"}
+        return bool(v)
+
+    @field_validator("semantic_match", mode="before")
+    @classmethod
+    def coerce_semantic(cls, v: Any) -> Any:
+        return v if isinstance(v, dict) else {}
+
+
+def _as_int(v: Any) -> int:
+    if isinstance(v, bool):
+        return 0
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        return 0
 
 
 def _as_str(v: Any) -> str:
