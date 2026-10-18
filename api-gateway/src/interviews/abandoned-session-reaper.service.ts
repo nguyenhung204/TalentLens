@@ -214,8 +214,9 @@ export class AbandonedSessionReaperService
         await this.failCloseout(session.sessionId, 'workflow_missing');
         return;
       }
-      // Forfeit is already final in the DB; an unreachable workflow on a
-      // closeout is retried implicitly by failStaleCloseouts after the grace.
+      // Forfeit is already final in the DB. A closeout whose workflow could
+      // not be reached is moved to evaluation_failed by failStaleCloseouts
+      // once ABANDONED_CLOSEOUT_GRACE_MIN has passed without session.completed.
       this.logger.warn(
         `Workflow signal for abandoned session ${session.sessionId} failed: ${message}`,
       );
