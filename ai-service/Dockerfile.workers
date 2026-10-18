@@ -50,6 +50,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 COPY --chown=app:app ai-service/src/audit/__init__.py ./src/audit/
 COPY --chown=app:app ai-service/src/audit/object_storage.py ./src/audit/
 COPY --chown=app:app ai-service/src/audit/worker_health.py ./src/audit/
+COPY --chown=app:app ai-service/src/audit/worker_heartbeat.py ./src/audit/
 COPY --chown=app:app ai-service/src/audit/integrity/ ./src/audit/integrity/
 # Settled Kafka consumer (retry/DLQ) shared by both workers; package is lazy.
 COPY --chown=app:app ai-service/src/messaging/ ./src/messaging/
@@ -94,10 +95,12 @@ RUN mkdir -p "$BAKED_WHISPER_HOME" \
 COPY --chown=app:app ai-service/src/audit/__init__.py ./src/audit/
 COPY --chown=app:app ai-service/src/audit/object_storage.py ./src/audit/
 COPY --chown=app:app ai-service/src/audit/worker_health.py ./src/audit/
+COPY --chown=app:app ai-service/src/audit/worker_heartbeat.py ./src/audit/
 COPY --chown=app:app ai-service/src/audit/rich_media/ ./src/audit/rich_media/
 # Rich-media downloads objects through the shared integrity voice I/O helpers.
 COPY --chown=app:app ai-service/src/audit/integrity/__init__.py ./src/audit/integrity/
 COPY --chown=app:app ai-service/src/audit/integrity/voice.py ./src/audit/integrity/
+COPY --chown=app:app ai-service/src/audit/integrity/audio_io.py ./src/audit/integrity/
 
 # Settled Kafka consumer (retry/DLQ) shared by both workers; package is lazy.
 COPY --chown=app:app ai-service/src/messaging/ ./src/messaging/
@@ -111,9 +114,13 @@ COPY --chown=app:app ai-service/src/infrastructure/connection_config.py ./src/in
 # Minimal transcription surface for offline Whisper (avoid full live STT package).
 COPY --chown=app:app ai-service/docker/worker-audio-init.py ./src/audio/__init__.py
 COPY --chown=app:app ai-service/docker/worker-transcription-init.py ./src/audio/transcription/__init__.py
+# Offline answer re-STT reads PCM16 WAVs through the shared clip guard.
+COPY --chown=app:app ai-service/src/audio/clip_guard.py ./src/audio/
 COPY --chown=app:app ai-service/src/audio/transcription/config.py ./src/audio/transcription/
 COPY --chown=app:app ai-service/src/audio/transcription/device.py ./src/audio/transcription/
 COPY --chown=app:app ai-service/src/audio/transcription/hypothesis.py ./src/audio/transcription/
+COPY --chown=app:app ai-service/src/audio/transcription/hallucination_phrases.py ./src/audio/transcription/
+COPY --chown=app:app ai-service/src/audio/transcription/language_filters.py ./src/audio/transcription/
 COPY --chown=app:app ai-service/src/audio/transcription/engines/ ./src/audio/transcription/engines/
 # Explicit operational entrypoint for safe, one-session recovery of a failed
 # PiP/chapter job. It shares this image's exact FFmpeg and Whisper runtime.

@@ -46,6 +46,11 @@ export async function runInterviewFlow({ page, context, R, ev, step, shot, rel, 
   const deviceRow = (re) => dev.locator('div.rounded-lg.border').filter({ hasText: re }).first();
   // mic
   await dev.getByRole('button', { name: 'Test', exact: true }).first().click();
+  // The mic check requires one spoken sentence above the level line. Chromium's
+  // native fake capture loops the WAV; the Web Audio injected mic is silent
+  // until we play the answer into it.
+  await sleep(500);
+  await page.evaluate(() => (window.__e2eSpeak ? window.__e2eSpeak() : null)).catch(() => {});
   await dev.getByText('Working').first().waitFor({ timeout: 15000 }).catch(() => {});
   // camera
   const camBtn = dev.getByRole('button', { name: /^(Test|Retest|Test again)$/ }).nth(1);
