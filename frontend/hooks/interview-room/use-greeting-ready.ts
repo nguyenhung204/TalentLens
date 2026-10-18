@@ -1,11 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { showToast } from '@/components/toast-stack';
 import type { TFunction } from '@/lib/i18n';
 
-/** Fallback before "I'm ready" unlocks when greeting TTS never finishes. */
-const READY_FALLBACK_MS = 3000;
+/**
+ * Unlock "I'm ready" after this long when greeting TTS never started
+ * (autoplay blocked / TTS failed). Once greeting audio has started, the
+ * button waits for it to finish instead.
+ */
+export const READY_FALLBACK_MS = 3000;
 
 interface UseGreetingReadyOptions {
   isGreeting: boolean;
@@ -28,21 +32,33 @@ export function useGreetingReady({
   const [readyEnabled, setReadyEnabled] = useState(false);
   const [readySent, setReadySent] = useState(false);
 
-  // Enable "I'm ready" when TTS finishes OR after 3s fallback (autoplay blocked / TTS failed).
+  // `!isTTSPlaying` is also true BEFORE the greeting audio starts, so it only
+  // counts once this greeting turn has actually been heard playing.
+  const greetingTtsStartedRef = useRef(false);
+
+  // New greeting turn: lock the button and arm the never-started fallback.
   useEffect(() => {
     if (!isGreeting || readySent) {
       return;
     }
+    greetingTtsStartedRef.current = false;
     setReadyEnabled(false);
-    const timer = window.setTimeout(() => setReadyEnabled(true), READY_FALLBACK_MS);
+    const timer = window.setTimeout(() => {
+      if (!greetingTtsStartedRef.current) setReadyEnabled(true);
+    }, READY_FALLBACK_MS);
     return () => window.clearTimeout(timer);
   }, [isGreeting, greetingQuestionId, readySent]);
 
   useEffect(() => {
-    if (isGreeting && !isTTSPlaying && !readySent) {
+    if (!isGreeting || readySent) return;
+    if (isTTSPlaying) {
+      greetingTtsStartedRef.current = true;
+      setReadyEnabled(false);
+    } else if (greetingTtsStartedRef.current) {
       setReadyEnabled(true);
     }
-  }, [isGreeting, isTTSPlaying, readySent]);
+    // greetingQuestionId: re-latch "started" if a new turn begins mid-playback.
+  }, [isGreeting, greetingQuestionId, isTTSPlaying, readySent]);
 
   useEffect(() => {
     if (!isGreeting) {
