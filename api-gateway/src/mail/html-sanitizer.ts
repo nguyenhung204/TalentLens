@@ -32,22 +32,52 @@ export function sanitizeMailDesignHtml(value: string): string {
   if (!html || html.length > MAX_HTML_LENGTH) {
     throw new BadRequestException('Mail design HTML is empty or too large');
   }
-  // Strip any unknown {{...}} placeholders AI may have invented — only the
-  // whitelisted set is meaningful at render time.
-  const stripped = html.replaceAll(/\{\{[a-z_]+\}\}/g, (match) =>
-    KNOWN_TEMPLATE_VARS.has(match) ? match : '',
+  const safe = untilStable(html, (current) =>
+    stripUnknownPlaceholders(stripDangerousMarkup(current)),
   );
-  const safe = stripped
-    .replace(FORBIDDEN_ELEMENTS, '')
-    .replace(EVENT_ATTRIBUTE, '')
-    .replace(DANGEROUS_URL, '');
-  if (EXTERNAL_RESOURCE.test(safe)) {
+  // search() ignores lastIndex, unlike test() on a /g regex shared across calls.
+  if (safe.search(EXTERNAL_RESOURCE) !== -1) {
     throw new BadRequestException('External mail resources are not allowed');
   }
   if (!safe.includes('{{content_body}}')) {
     throw new BadRequestException('Mail design must include {{content_body}}');
   }
   return safe;
+}
+
+/**
+ * Every removal can splice a new match together (`<scr<script>ipt>`,
+ * `<scr{{x}}ipt>`, an event attribute split around another), so the passes
+ * repeat until a full round changes nothing. Each round only shrinks the
+ * string, so this terminates.
+ */
+function untilStable(html: string, pass: (value: string) => string): string {
+  let previous: string;
+  let current = html;
+  do {
+    previous = current;
+    current = pass(current);
+  } while (current !== previous);
+  return current;
+}
+
+function stripDangerousMarkup(html: string): string {
+  return html
+    .replace(FORBIDDEN_ELEMENTS, '')
+    .replace(EVENT_ATTRIBUTE, '')
+    .replace(DANGEROUS_URL, '');
+}
+
+/**
+ * Runs after tag removal so a placeholder split by markup
+ * (`{{constr<script>uctor}}`) is judged in its final form. Only the
+ * whitelisted set is meaningful at render time; anything AI invented is
+ * dropped.
+ */
+function stripUnknownPlaceholders(html: string): string {
+  return html.replaceAll(/\{\{[a-z_]+\}\}/g, (match) =>
+    KNOWN_TEMPLATE_VARS.has(match) ? match : '',
+  );
 }
 
 export function validateMailText(

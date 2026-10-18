@@ -275,7 +275,7 @@ export function renderEmail(model: EmailModel): RenderedEmail {
     )
     .replaceAll(/\{\{([a-z_]+)\}\}/g, (match, name: string) => {
       if (name === 'content_body') return match;
-      return name in values ? escapeHtml(values[name]) : '';
+      return Object.hasOwn(values, name) ? escapeHtml(values[name]) : '';
     })
     .replaceAll('{{content_body}}', () => blocks.join(''));
 
