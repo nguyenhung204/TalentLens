@@ -72,6 +72,3 @@ export interface CandidateReviewResources {
   jdMatch: JdMatchResult | null;
 }
 
-export interface PdfExportResult {
-  download_url?: string;
-}

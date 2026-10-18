@@ -1,15 +1,7 @@
-import { Injectable, Logger, Inject, OnModuleDestroy } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { Client as MinioClient } from 'minio';
-import puppeteer, { Browser, Page } from 'puppeteer';
-import pLimit from 'p-limit';
+import { Injectable, Logger } from '@nestjs/common';
 import { DatabaseService } from '../database';
-import { MINIO_CLIENT, MINIO_PRESIGN_CLIENT } from '../files/minio.provider';
-import { runWithPdfQueueTimeout } from './pdf-queue';
 import { ReportAccessService } from './report-access.service';
 
-const BUCKET = 'interview-platform';
-const pdfLimit = pLimit(2);
 /** Collapse repeated report opens by the same recruiter into one audit row. */
 const VIEW_DEDUPE_MINUTES = 30;
 
@@ -56,23 +48,11 @@ function clampInt(
 }
 
 @Injectable()
-export class ReportService implements OnModuleDestroy {
+export class ReportService {
   private readonly logger = new Logger(ReportService.name);
-  private browser: Browser | null = null;
-  /** Shared launch so concurrent renders never start two browsers. */
-  private launchingBrowser: Promise<Browser> | null = null;
-  /** Renders currently using the browser; recycling waits for them. */
-  private inFlightRenders = 0;
-  private exportCount = 0;
-  private lastUsedAt = 0;
-  private readonly maxExportsBeforeRecycle = 50;
-  private readonly idleRecycleMs = 60 * 60 * 1000;
 
   constructor(
     private readonly db: DatabaseService,
-    @Inject(MINIO_CLIENT) private readonly minio: MinioClient,
-    @Inject(MINIO_PRESIGN_CLIENT) private readonly presign: MinioClient,
-    private readonly config: ConfigService,
     private readonly access: ReportAccessService,
   ) {}
 
@@ -142,167 +122,6 @@ export class ReportService implements OnModuleDestroy {
       [userId, limit, offset, tag],
     );
     return result.rows;
-  }
-
-  /**
-   * @param accessToken bare JWT (no `Bearer ` prefix) used by the headless
-   * browser to authenticate its callbacks into the API.
-   */
-  async exportSessionPdf(
-    userId: string,
-    sessionId: string,
-    accessToken: string | undefined,
-    viewer: { platformAdmin?: boolean } = {},
-  ): Promise<{ download_url: string; minio_path: string }> {
-    await this.access.assertReportReady(userId, sessionId, {
-      platformAdmin: viewer.platformAdmin,
-      operation: 'report_read',
-    });
-
-    const queueWaitMs = 120_000;
-
-    return runWithPdfQueueTimeout(
-      queueWaitMs,
-      async () => {
-        const frontendBase =
-          this.config.get<string>('PDF_FRONTEND_URL') ||
-          this.config.get<string>('FRONTEND_INTERNAL_URL') ||
-          'http://frontend:3000';
-        const printUrl = `${frontendBase.replace(/\/$/, '')}/internal/pdf-template/${sessionId}`;
-
-        const pdfBuffer = await this.renderPdf(printUrl, accessToken);
-
-        const objectKey = `interview-reports/${sessionId}/report.pdf`;
-        await this.minio.putObject(
-          BUCKET,
-          objectKey,
-          pdfBuffer,
-          pdfBuffer.length,
-          { 'Content-Type': 'application/pdf' },
-        );
-
-        const minioPath = `s3://${BUCKET}/${objectKey}`;
-        const download_url = await this.presign.presignedGetObject(
-          BUCKET,
-          objectKey,
-          900,
-        );
-
-        this.logger.log(`PDF exported session=${sessionId} path=${minioPath}`);
-        return { download_url, minio_path: minioPath };
-      },
-      pdfLimit,
-    );
-  }
-
-  async onModuleDestroy(): Promise<void> {
-    const browser = this.browser;
-    this.browser = null;
-    await browser?.close().catch(() => undefined);
-  }
-
-  private async renderPdf(
-    printUrl: string,
-    accessToken: string | undefined,
-  ): Promise<Buffer> {
-    this.inFlightRenders += 1;
-    try {
-      return await this.renderPdfPage(printUrl, accessToken);
-    } finally {
-      this.inFlightRenders -= 1;
-    }
-  }
-
-  private async renderPdfPage(
-    printUrl: string,
-    accessToken: string | undefined,
-  ): Promise<Buffer> {
-    const browser = await this.getOrRecycleBrowser();
-    const page: Page = await browser.newPage();
-    try {
-      if (accessToken) {
-        // Auth travels only on the HTTP request to the template (and any
-        // residual in-page fetches). Never put JWTs in the URL — they leak
-        // into access logs, APM, and crash dumps.
-        await page.setExtraHTTPHeaders({
-          Authorization: `Bearer ${accessToken}`,
-        });
-      }
-      await page.goto(printUrl, {
-        waitUntil: 'domcontentloaded',
-        timeout: 60_000,
-      });
-      await page.waitForSelector('#report-ready-to-print', { timeout: 60_000 });
-      // printToPDF does not wait for web fonts: printing before they load
-      // falls back to a system font without Vietnamese/punctuation glyphs,
-      // which pdftotext showed as "�".
-      await page
-        .evaluate('document.fonts.ready.then(() => true)')
-        .catch(() => undefined);
-      const pdf = await page.pdf({
-        format: 'A4',
-        printBackground: true,
-        margin: { top: '20px', bottom: '20px', left: '20px', right: '20px' },
-      });
-      this.exportCount += 1;
-      this.lastUsedAt = Date.now();
-      return Buffer.from(pdf);
-    } finally {
-      try {
-        await page.close();
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-
-  private async getOrRecycleBrowser(): Promise<Browser> {
-    const idle =
-      this.lastUsedAt > 0 && Date.now() - this.lastUsedAt > this.idleRecycleMs;
-    const overQuota = this.exportCount >= this.maxExportsBeforeRecycle;
-    // Only recycle when the caller is the sole in-flight render (pdfLimit may
-    // allow several): closing the browser would kill the other renders' pages.
-    // A deferred recycle simply happens on the next idle-enough call.
-    if (this.browser && (idle || overQuota) && this.inFlightRenders <= 1) {
-      this.logger.log(
-        `Recycling Puppeteer browser (exports=${this.exportCount}, idle=${idle})`,
-      );
-      const retired = this.browser;
-      // Detach first so a render starting during close() launches a new one.
-      this.browser = null;
-      this.exportCount = 0;
-      try {
-        await retired.close();
-      } catch {
-        /* ignore */
-      }
-    }
-    if (!this.browser || !this.browser.connected) {
-      this.launchingBrowser ??= this.launchBrowser().finally(() => {
-        this.launchingBrowser = null;
-      });
-      this.browser = await this.launchingBrowser;
-    }
-    return this.browser;
-  }
-
-  private async launchBrowser(): Promise<Browser> {
-    const executablePath =
-      process.env.PUPPETEER_EXECUTABLE_PATH ||
-      process.env.CHROME_PATH ||
-      undefined;
-    const browser = await puppeteer.launch({
-      headless: true,
-      ...(executablePath ? { executablePath } : {}),
-      args: [
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--disable-dev-shm-usage',
-        '--disable-gpu',
-      ],
-    });
-    this.lastUsedAt = Date.now();
-    return browser;
   }
 
   /**

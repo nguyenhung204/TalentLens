@@ -10,11 +10,8 @@ COPY generated/ts/package.json generated/ts/package-lock.json* /generated/ts/
 RUN --mount=type=cache,target=/root/.npm \
   if [ -f /generated/ts/package-lock.json ]; then npm ci --prefix /generated/ts; else npm install --prefix /generated/ts; fi
 
-# Install deps and build api-gateway. Puppeteer >= 20 reads
-# PUPPETEER_SKIP_DOWNLOAD; without it npm ci downloads Chrome (the runtime
-# image uses the system chromium).
+# Install deps and build api-gateway.
 COPY api-gateway/package*.json ./
-ENV PUPPETEER_SKIP_DOWNLOAD=true
 RUN --mount=type=cache,target=/root/.npm npm ci
 
 # Proto stubs after npm ci, so a proto change does not reinstall packages.
@@ -27,20 +24,8 @@ FROM node:22-alpine
 
 WORKDIR /app
 
-# Chromium for Puppeteer PDF export (use system browser, not bundled Chrome).
-RUN apk add --no-cache \
-      curl \
-      chromium \
-      nss \
-      freetype \
-      harfbuzz \
-      ca-certificates \
-      ttf-freefont \
-      font-noto
-
-ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
-    PUPPETEER_SKIP_DOWNLOAD=true \
-    CHROME_PATH=/usr/bin/chromium
+# curl backs the compose healthcheck.
+RUN apk add --no-cache curl ca-certificates
 
 COPY --from=builder /app/package*.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev

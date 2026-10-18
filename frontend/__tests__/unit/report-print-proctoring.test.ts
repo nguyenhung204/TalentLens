@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildPdfProctoringSummary,
-  buildPdfTranscript,
-  pdfDurationLabel,
-} from '@/app/internal/pdf-template/[sessionId]/pdf-proctoring';
-import type { PdfReportBundle } from '@/lib/pdf-report-data';
+  buildReportPrintProctoringSummary,
+  buildReportPrintTranscript,
+  reportPrintDurationLabel,
+} from '@/app/(print)/reports/[sessionId]/print/report-print-proctoring';
+import { translate, type TFunction } from '@/lib/i18n';
+import type { ReportPrintBundle } from '@/lib/report-print-data';
 
-function bundle(overrides: Partial<PdfReportBundle> = {}): PdfReportBundle {
+const t: TFunction = (key, params) => translate('en', key, params);
+
+function bundle(overrides: Partial<ReportPrintBundle> = {}): ReportPrintBundle {
   return {
     session: {
       id: 's1',
@@ -46,9 +49,9 @@ function bundle(overrides: Partial<PdfReportBundle> = {}): PdfReportBundle {
   };
 }
 
-describe('PDF proctoring mapping', () => {
+describe('report print proctoring mapping', () => {
   it('summarises presence, gaze, faces, voices, interrupts and key events', () => {
-    const summary = buildPdfProctoringSummary(bundle());
+    const summary = buildReportPrintProctoringSummary(bundle(), t);
     expect(summary).toMatchObject({
       tag: 'YELLOW',
       trust: '0.60',
@@ -61,24 +64,24 @@ describe('PDF proctoring mapping', () => {
     });
     // info events are left out of the key-event list; capture flags become notes.
     expect(summary.keyEvents).toEqual([
-      { time: '1:01', label: 'Another voice', severity: 'critical', duration: '0:02', question: 'Q2' },
+      { time: '1:01', label: 'Another voice', severity: 'Important', duration: '0:02', question: 'Q2' },
     ]);
-    expect(summary.captureFlags[0]).toContain('did not confirm');
+    expect(summary.captureFlags[0]).toContain('did not say');
   });
 
   it('tolerates old sessions without integrity or media', () => {
-    const summary = buildPdfProctoringSummary(bundle({ integrity: null, media: null }));
+    const summary = buildReportPrintProctoringSummary(bundle({ integrity: null, media: null }), t);
     expect(summary).toMatchObject({ tag: null, facePresent: null, interrupts: 0, keyEvents: [] });
   });
 
   it('builds the per-question transcript with edited / low-confidence marks', () => {
-    const entries = buildPdfTranscript(bundle());
+    const entries = buildReportPrintTranscript(bundle(), t);
     expect(entries.map((entry) => entry.label)).toEqual(['Greeting', 'Q1', 'Q2']);
     expect(entries[1]).toMatchObject({ answer: 'Kubernetes', edited: true, lowConfidence: true });
     expect(entries[2].answer).toBeNull();
   });
 
   it('derives the duration when duration_seconds is 0', () => {
-    expect(pdfDurationLabel(bundle())).toBe('3:45');
+    expect(reportPrintDurationLabel(bundle())).toBe('3:45');
   });
 });

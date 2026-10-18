@@ -177,7 +177,7 @@ endpoint cần nó, thay vì đi kèm mọi lời gọi API.
 
 1. Cookie httpOnly `access_token` (`extractAccessTokenFromCookie`) — dành cho trình duyệt.
 2. Header `Authorization: Bearer <token>` — chú thích mã nguồn nêu mục đích: giữ lại cho
-   bên gọi máy-tới-máy (kết xuất PDF bằng SSR, health probe).
+   bên gọi máy-tới-máy và health probe.
 
 `JwtStrategy.validate` từ chối payload thiếu `sub`, `email` hoặc `roles` với
 `401` "Invalid token payload".
@@ -1340,46 +1340,32 @@ cho ứng viên.
 | **Nơi cài đặt** | `ReportService.getSessionAudit`; `GET /reports/:sessionId/audit` |
 | **Quyền** | `@Roles(Role.Recruiter, Role.Admin)` |
 
-Endpoint riêng dành cho HR đọc dữ liệu audit của buổi phỏng vấn, tách khỏi luồng xuất PDF.
+Endpoint riêng dành cho HR đọc dữ liệu audit của buổi phỏng vấn, tách khỏi luồng xuất báo cáo.
 
 ---
 
-### F-G7. Xuất báo cáo PDF
+### F-G7. Xuất báo cáo (in / lưu PDF từ trình duyệt)
 
 | Hạng mục | Nội dung |
 |----------|----------|
 | **Actor** | Recruiter, Admin |
-| **Nơi cài đặt** | `api-gateway/src/reports/report.service.ts`, `pdf-queue.ts`; `GET /reports/export/:sessionId/pdf` |
+| **Nơi cài đặt** | `frontend/app/(print)/reports/[sessionId]/print/` (trang in), `loadReportPrintBundle` trong `frontend/features/reports/api.ts` |
 
 **Luồng chính**
 
-1. `assertHrAccess`: truy vấn `interview_sessions JOIN campaigns JOIN organization_members`.
-   Không có hàng → `404` "Session {id} not found or forbidden".
-   **Ứng viên (chủ session) không xuất được PDF** — chú thích mã nguồn ghi rõ điều này.
-2. Đưa job vào hàng đợi qua `runWithPdfQueueTimeout` với `queueWaitMs = 120 000` và
-   `pLimit(2)` — tối đa **2 job PDF đồng thời**.
-3. Dựng URL in: `{PDF_FRONTEND_URL}/internal/pdf-template/{sessionId}?printAuth={token}`.
-4. Puppeteer mở trang:
-   - Đặt header `Authorization`;
-   - Chạy `evaluateOnNewDocument` để ghi token vào `sessionStorage` **trước khi** mọi
-     script của trang chạy, để `apiFetch` phía client đọc được;
-   - `page.goto` với `waitUntil: 'domcontentloaded'`, timeout **60 000 ms**;
-   - Chờ selector `#report-ready-to-print` xuất hiện, timeout **60 000 ms**;
-   - Xuất PDF khổ **A4**, `printBackground: true`, lề 20px mỗi phía.
-5. Upload lên MinIO tại `interview-reports/{sessionId}/report.pdf` với
-   `Content-Type: application/pdf`.
-6. Trả về `download_url` (presigned GET, hạn **900 giây**) và `minio_path`.
+1. Trên trang báo cáo, HR bấm **Xuất báo cáo**: mở `/reports/{sessionId}/print` ở tab mới.
+2. Layout `(print)` dùng cùng `AuthGuard` + `RoleGuard` (recruiter, admin) như khu HR nhưng
+   không có topbar/sidebar.
+3. Trang tải dữ liệu bằng phiên đăng nhập của chính HR (cookie httpOnly qua `apiJson`):
+   `GET /history/:sessionId` (bắt buộc), `GET /media/sessions/:sessionId`,
+   `GET /reports/:sessionId/transcript-review`, `GET /cv/:id/analysis`, `GET /cv/:id/match`
+   (tuỳ chọn). API vẫn kiểm tra quyền như mọi lần xem báo cáo.
+4. Khi dữ liệu và web font đã sẵn sàng, trang tự gọi `window.print()`; HR chọn
+   "Lưu dưới dạng PDF" trong hộp thoại in. Nút **In / Lưu PDF** cho phép in lại.
+5. CSS in: khổ **A4**, lề 12 mm, các khối Q&A không bị cắt ngang trang.
 
-**Quản lý vòng đời trình duyệt Puppeteer**
-
-| Tham số | Giá trị |
-|---------|---------|
-| Số lần xuất trước khi tái tạo trình duyệt | `maxExportsBeforeRecycle` = **50** |
-| Thời gian rảnh trước khi tái tạo | `idleRecycleMs` = **1 giờ** |
-| Cờ khởi chạy | `--no-sandbox`, `--disable-setuid-sandbox`, `--disable-dev-shm-usage`, `--disable-gpu` |
-| Đường dẫn Chrome | `PUPPETEER_EXECUTABLE_PATH` hoặc `CHROME_PATH` (nếu có) |
-
-Cơ chế này chống rò rỉ bộ nhớ khi service chạy dài.
+Không còn render phía server: api-gateway không cài Chromium/Puppeteer và không lưu file PDF
+lên MinIO.
 
 ---
 
@@ -1490,7 +1476,7 @@ Index hỗ trợ: `idx_outbox_events_status_created (status, created_at) WHERE s
 **Cấu hình** — `MEDIA_RETENTION_DAYS`, mặc định **90** ngày.
 
 **Giới hạn đã ghi nhận** — Job này chỉ xoá `interview_media`. Các đối tượng khác trên
-MinIO (audio câu trả lời tại `users/{userId}/audio/...`, video PiP, báo cáo PDF) **không**
+MinIO (audio câu trả lời tại `users/{userId}/audio/...`, video PiP) **không**
 nằm trong phạm vi job này. Bảng `consents.retention_days` tồn tại nhưng không được job
 này tham chiếu — job dùng biến môi trường toàn cục.
 

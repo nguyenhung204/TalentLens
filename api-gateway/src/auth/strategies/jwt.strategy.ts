@@ -10,7 +10,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
   constructor(private readonly jwtService: JwtService) {
     super({
       // Browsers authenticate with the httpOnly cookie; the Bearer header is
-      // kept for server-to-server callers (SSR PDF rendering, health probes).
+      // kept for server-to-server callers and health probes.
       jwtFromRequest: ExtractJwt.fromExtractors([
         extractAccessTokenFromCookie,
         ExtractJwt.fromAuthHeaderAsBearerToken(),

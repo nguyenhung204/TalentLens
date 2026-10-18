@@ -1,6 +1,6 @@
 /**
  * Characterization tests for CandidateReviewContent: data loading states,
- * pending-report back-off, tab navigation, PDF export and props handed to tabs.
+ * pending-report back-off, tab navigation, report export and props handed to tabs.
  */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,7 +13,6 @@ const h = vi.hoisted(() => ({
   },
   listReports: vi.fn<() => Promise<Array<{ session_id: string }>>>(),
   loadCandidateReview: vi.fn<(...a: unknown[]) => Promise<unknown>>(),
-  requestCandidateReportPdf: vi.fn<(...a: unknown[]) => Promise<unknown>>(),
   scheduled: [] as Array<{ callback: () => void; delayMs: number }>,
   tabProps: {} as Record<string, Record<string, unknown>>,
 }));
@@ -29,7 +28,6 @@ vi.mock('@/lib/i18n', () => ({ useI18n: () => h.i18n }));
 vi.mock('@/features/reports/api', () => ({
   listReports: h.listReports,
   loadCandidateReview: h.loadCandidateReview,
-  requestCandidateReportPdf: h.requestCandidateReportPdf,
   getTranscriptReview: () => Promise.resolve(null),
   getReportMedia: () => Promise.resolve({}),
 }));
@@ -102,7 +100,6 @@ describe('CandidateReviewContent', () => {
     h.tabProps = {};
     h.listReports.mockResolvedValue([{ session_id: 'sess-1' }]);
     h.loadCandidateReview.mockResolvedValue(resources());
-    h.requestCandidateReportPdf.mockResolvedValue({ download_url: 'https://pdf' });
   });
 
   afterEach(() => {
@@ -186,22 +183,13 @@ describe('CandidateReviewContent', () => {
     expect(await screen.findByText('boom')).toBeTruthy();
   });
 
-  it('exports the PDF in a new window and reports export failures', async () => {
-    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+  it('opens the print view of the report in a new tab', async () => {
     render(<CandidateReviewContent campaignId="c-1" candidateId="cand-1" />);
     await screen.findByText('Ada Lovelace');
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /review.exportPdf/ }));
-    });
-    expect(h.requestCandidateReportPdf).toHaveBeenCalledWith('sess-1');
-    expect(open).toHaveBeenCalledWith('https://pdf', '_blank', 'noopener,noreferrer');
-
-    h.requestCandidateReportPdf.mockRejectedValue(new Error('pdf down'));
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /review.exportPdf/ }));
-    });
-    expect((await screen.findByRole('alert')).textContent).toBe('pdf down');
+    const link = screen.getByRole('link', { name: /review.exportReport/ });
+    expect(link.getAttribute('href')).toBe('/reports/sess-1/print');
+    expect(link.getAttribute('target')).toBe('_blank');
   });
 
   it('hides export and notes missing session when the candidate never interviewed', async () => {
@@ -215,7 +203,7 @@ describe('CandidateReviewContent', () => {
     );
     render(<CandidateReviewContent campaignId="c-1" candidateId="cand-1" />);
     expect(await screen.findByText('review.noSession')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /review.exportPdf/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /review.exportReport/ })).toBeNull();
     expect(h.tabProps.overview).toMatchObject({ reviewCount: 0, questionCount: 0 });
   });
 });

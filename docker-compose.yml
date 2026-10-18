@@ -561,7 +561,6 @@ services:
       NODE_ENV: ${NODE_ENV:-development}
       PORT: "3001"
       KAFKAJS_NO_PARTITIONER_WARNING: "1"
-      PDF_FRONTEND_URL: ${PDF_FRONTEND_URL:-http://frontend:3000}
       PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:3000}
       JD_PREFILTER_LIMIT: ${JD_PREFILTER_LIMIT:-300}
       DLQ_ARCHIVER_ENABLED: ${DLQ_ARCHIVER_ENABLED:-true}
@@ -648,8 +647,6 @@ services:
     environment:
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3001}
       API_PUBLIC_URL: ${API_PUBLIC_URL:-http://localhost:3001}
-      # Server-side PDF template fetch (Docker network — never localhost).
-      API_INTERNAL_URL: http://api-gateway:3001
       NEXT_PUBLIC_INTERVIEW_HOOK_V2: ${NEXT_PUBLIC_INTERVIEW_HOOK_V2:-true}
       NEXT_PUBLIC_AUDIO_UPLINK: ${NEXT_PUBLIC_AUDIO_UPLINK:-pcm}
     ports:

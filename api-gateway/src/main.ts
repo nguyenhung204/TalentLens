@@ -72,8 +72,8 @@ async function bootstrap() {
   // the JWT strategy tries to read them off the request.
   app.use(cookieParser());
 
-  // Enable CORS for browser clients. Puppeteer PDF uses SSR (no CORS),
-  // but keep Docker service origins allowlisted for any residual client calls.
+  // Enable CORS for browser clients; Docker service origins stay allowlisted
+  // for in-network callers.
   // `credentials: true` with an explicit allowlist is what lets the auth
   // cookies cross from the frontend origin to the API.
   app.enableCors(CREDENTIALED_CORS);

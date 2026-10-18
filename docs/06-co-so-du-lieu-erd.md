@@ -1226,7 +1226,6 @@ Bucket duy nhất: **`interview-platform`**, chế độ `anonymous set none` (b
 | Media upload đơn | `sessions/{sessionId}/q{question_index}/{media_type}-{uuid}.webm` | Gateway `MediaService.requestUploadUrl` | 900 giây |
 | Media theo chunk | `sessions/{sessionId}/{media_type}/q{question_index}/chunk-{chunk_index}-{uuid}.webm` | Gateway `MediaService.reserveChunk` | 900 giây |
 | Video PiP đã ghép | `sessions/{sessionId}/pip/interview-pip.mp4` | `rich-media-worker` | 900 giây (khi đọc) |
-| Báo cáo PDF | `interview-reports/{sessionId}/report.pdf` | Gateway `ReportService` | 900 giây |
 | Tệp CV | Do `FileService` / `CvService` sinh | Gateway | — |
 | Clip TTS (phục vụ ghép PiP offline) | Ghi bởi `audit/tts_persist.py` (kèm bản ghi `interview_media` với `media_type = 'tts'`) | AI Service `GenerateTTS` (best-effort, ngoài luồng gRPC) | — |
 

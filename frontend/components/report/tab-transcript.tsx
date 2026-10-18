@@ -170,7 +170,7 @@ export function TabTranscript({
       {/* Video player */}
       <section>
         <Eyebrow>{t('review.pipPlayback')}</Eyebrow>
-        <div className="mt-3 overflow-hidden rounded-lg bg-black">
+        <div className="mt-3">
           <ReportPipPlayer
             t={t}
             src={pipPlaybackUrl}

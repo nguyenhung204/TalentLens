@@ -158,7 +158,7 @@ Mỗi ca phải có ảnh giao diện, response HTTP đã che token/PII, log ser
 
 **Endpoint đối chiếu:** POST end; POST awaiting-media.
 
-### TC-09 — HR xem hồ sơ, audit và xuất PDF
+### TC-09 — HR xem hồ sơ, audit và xuất báo cáo
 
 **Mục tiêu:** HR chỉ xem session thuộc tổ chức và xuất báo cáo khi phụ thuộc sẵn sàng.
 
@@ -166,9 +166,9 @@ Mỗi ca phải có ảnh giao diện, response HTTP đã che token/PII, log ser
 |---|---|---|
 | 1 | ACC-HR-A mở danh sách report. | Chỉ report đúng phạm vi được trả. |
 | 2 | Mở dữ liệu session, consent, media và audit. | Dữ liệu có quyền được trả; audit xem được ghi nhận có kiểm soát. |
-| 3 | Xuất PDF. | Có URL PDF có thời hạn khi renderer sẵn sàng. |
-| 4 | ACC-HR-B thao tác với session ORG-A. | Không truy cập report, media, audit hoặc PDF. |
-| 5 | Renderer/queue PDF lỗi. | Không trả file giả; có trạng thái để thử lại. |
+| 3 | Xuất báo cáo (mở `/reports/{sessionId}/print`). | Bản in tải đủ dữ liệu bằng phiên HR và mở hộp thoại in của trình duyệt. |
+| 4 | ACC-HR-B thao tác với session ORG-A. | Không truy cập report, media, audit hoặc bản in. |
+| 5 | API dữ liệu báo cáo lỗi. | Bản in hiện lỗi, không mở hộp thoại in với dữ liệu thiếu. |
 
 **Endpoint đối chiếu:** GET /reports; GET audit; GET export PDF.
 

@@ -7,10 +7,10 @@
 | Base URL (dev) | `http://localhost:3001` |
 | Global prefix | **Không có.** `main.ts` không gọi `setGlobalPrefix`, nên đường dẫn nằm ngay gốc (`/auth/login`, `/interviews/sessions`, …) |
 | Cổng | `PORT`, mặc định `3000` trong mã nguồn; `docker-compose.yml` đặt `PORT=3001` |
-| Định dạng | JSON (trừ `GET /reports/export/:sessionId/pdf` trả JSON chứa URL tải, và SSE cho stream phân tích CV) |
+| Định dạng | JSON (trừ SSE cho stream phân tích CV) |
 | Validation | `ValidationPipe` toàn cục với `whitelist: true`, `forbidNonWhitelisted: true`, `transform: true` |
 | Xác thực | `JwtAuthGuard` đăng ký làm `APP_GUARD` toàn cục trong `auth.module.ts`. Mọi route yêu cầu JWT trừ khi có `@Public()` |
-| Nguồn token | Ưu tiên **cookie httpOnly** `access_token`; dự phòng header `Authorization: Bearer <token>` (dành cho gọi máy-tới-máy như SSR kết xuất PDF) |
+| Nguồn token | Ưu tiên **cookie httpOnly** `access_token`; dự phòng header `Authorization: Bearer <token>` (dành cho gọi máy-tới-máy) |
 | Phân quyền | `RolesGuard` gắn cục bộ bằng `@UseGuards(RolesGuard)` + `@Roles(...)` |
 
 ### Cơ chế cookie
@@ -151,7 +151,6 @@ cookie khỏi request.
 | 83 | GET | `/history/:sessionId` | Chủ session **hoặc** HR của tổ chức | 200 |
 | 84 | GET | `/analytics` | `admin` | 200 |
 | 85 | GET | `/reports` | `recruiter`, `admin` | 200 |
-| 86 | GET | `/reports/export/:sessionId/pdf` | `recruiter`, `admin` | 200 |
 | 87 | GET | `/reports/:sessionId/audit` | `recruiter`, `admin` | 200 |
 | 88 | GET | `/interviews/sessions/:sessionId/submissions/:submissionId` | Đã đăng nhập (chủ session) | 200 |
 | 89 | GET | `/settings` | `admin` | 200 |
@@ -670,7 +669,6 @@ Bảo vệ: `RolesGuard` với vai trò `Recruiter` và `Admin`.
 | Endpoint | Quyền | Tham số | Phản hồi | Mục đích |
 |----------|-------|---------|----------|----------|
 | `GET /reports` | `recruiter`, `admin` | — | `ReportListItem[]` | Liệt kê hàng đợi báo cáo của các phiên đã hoàn tất thuộc tổ chức |
-| `GET /reports/export/:sessionId/pdf` | `recruiter`, `admin` | `sessionId` (path) | `{ download_url, minio_path }` | Xuất báo cáo PDF qua Puppeteer headless browser |
 | `GET /reports/:sessionId/audit` | `recruiter`, `admin` | `sessionId` (path) | `AuditEntry[]` | Truy xuất toàn bộ audit log của phiên phỏng vấn |
 
 ### Chi tiết `GET /reports`
@@ -679,14 +677,14 @@ Truy vấn các phiên có `status = 'completed'` thuộc các chiến dịch m�
 - `attention`: Quá trình ghép PiP hoặc Rich Media job gặp lỗi (`pip.status = 'failed'` hoặc `job.status = 'failed'`).
 - `processing`: Các trạng thái xử lý trung gian còn lại.
 
-### Chi tiết `GET /reports/export/:sessionId/pdf`
-- Giới hạn tải: Điều tiết bởi `pLimit(2)` — tối đa 2 tác vụ render PDF đồng thời trong toàn gateway để bảo vệ RAM/CPU của Node.js.
-- Cơ chế xác thực lặp: Trích xuất `access_token` từ cookie hoặc `Authorization` header để truyền vào Puppeteer, giúp browser nội bộ có thể gọi ngược lại giao diện `/internal/pdf-template/:sessionId` một cách an toàn.
-- File PDF sau khi sinh được tải lên MinIO tại `interview-reports/{sessionId}/report.pdf` và trả về presigned URL có hiệu lực trong 900 giây.
+### Xuất báo cáo
+Không có endpoint riêng: trang `/reports/:sessionId/print` của frontend tải dữ liệu qua các
+endpoint đọc báo cáo thông thường rồi gọi `window.print()`; HR lưu PDF từ hộp thoại in của
+trình duyệt.
 
 **Quy tắc phân quyền dữ liệu** — `assertHrAccess` yêu cầu tồn tại chuỗi
 `interview_sessions → campaigns → organization_members` khớp người gọi. Ứng viên chủ
-session **không** xuất được PDF; lỗi trả `404` "Session {id} not found or forbidden".
+session **không** đọc được báo cáo HR; lỗi trả `404` "Session {id} not found or forbidden".
 
 ## 7.17. Nhóm Hệ thống
 

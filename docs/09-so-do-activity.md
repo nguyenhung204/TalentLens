@@ -529,7 +529,7 @@ flowchart TD
     RMDONE --> READY
 ```
 
-## 9.11. HR xem lại và xuất báo cáo PDF
+## 9.11. HR xem lại và xuất báo cáo
 
 ```mermaid
 flowchart TD
@@ -556,23 +556,12 @@ flowchart TD
     NOPIP --> RETM["Trả gói review<br/>+ disclaimer 'Observable signals only...'"]
 
     RETM --> AUDIT["GET /reports/:sessionId/audit<br/>(tuỳ chọn)"]
-    AUDIT --> PDF["GET /reports/export/:sessionId/pdf"]
-    PDF --> HRACC{"Tồn tại chuỗi<br/>interview_sessions → campaigns<br/>→ organization_members?"}
-    HRACC -->|Không| E404B(["404 Session not found or forbidden<br/>(ứng viên KHÔNG xuất được PDF)"])
-    HRACC -->|Có| QUEUE["runWithPdfQueueTimeout<br/>pLimit(2), chờ tối đa 120s"]
-    QUEUE --> BROWSER{"Cần tái tạo<br/>trình duyệt?"}
-    BROWSER -->|"exportCount ≥ 50<br/>hoặc rảnh > 1 giờ"| RECYCLE["Đóng và mở lại Puppeteer"]
-    BROWSER -->|Không| REUSE["Dùng lại instance"]
-    RECYCLE --> PAGE
-    REUSE --> PAGE["browser.newPage()"]
-    PAGE --> AUTH["setExtraHTTPHeaders Authorization<br/>+ evaluateOnNewDocument ghi token vào<br/>sessionStorage TRƯỚC mọi script trang"]
-    AUTH --> GOTO["page.goto<br/>{PDF_FRONTEND_URL}/internal/pdf-template/{sessionId}<br/>?printAuth={token}<br/>waitUntil=domcontentloaded, timeout 60s"]
-    GOTO --> WAITSEL["waitForSelector #report-ready-to-print<br/>timeout 60s"]
-    WAITSEL --> RENDER["page.pdf A4, printBackground,<br/>lề 20px mỗi phía"]
-    RENDER --> CLOSEP["page.close() trong finally"]
-    CLOSEP --> UPLOAD["putObject interview-reports/{sessionId}/report.pdf<br/>Content-Type: application/pdf"]
-    UPLOAD --> SIGNPDF["presignedGetObject 900s"]
-    SIGNPDF --> RETPDF(["{ download_url, minio_path }"])
+    AUDIT --> PRINT["Bấm Xuất báo cáo:<br/>mở /reports/{sessionId}/print (tab mới)"]
+    PRINT --> PLOAD["Tải history, media, transcript-review,<br/>CV analysis/match bằng cookie của HR"]
+    PLOAD --> PREADY{"Tải được<br/>history?"}
+    PREADY -->|Không| PERR(["Hiện lỗi, không in"])
+    PREADY -->|Có| PFONT["Chờ document.fonts.ready"]
+    PFONT --> PDIALOG(["window.print():<br/>HR chọn Lưu dưới dạng PDF"])
 ```
 
 ## 9.12. Đẩy sự kiện outbox sang Kafka
@@ -636,7 +625,7 @@ flowchart TD
 ```
 
 Phạm vi: job này **chỉ** xoá `interview_media`. Audio câu trả lời
-(`users/{userId}/audio/...`), video PiP, và báo cáo PDF **không** nằm trong phạm vi.
+(`users/{userId}/audio/...`), và video PiP **không** nằm trong phạm vi.
 Cột `consents.retention_days` tồn tại nhưng job dùng biến môi trường toàn cục
 `MEDIA_RETENTION_DAYS` (mặc định 90) thay vì giá trị theo từng session.
 

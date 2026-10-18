@@ -3,18 +3,14 @@ import {
   Body,
   Controller,
   Get,
-  Headers,
   HttpCode,
   Param,
   ParseIntPipe,
   Patch,
   Post,
   Query,
-  Req,
   UseGuards,
 } from '@nestjs/common';
-import type { Request } from 'express';
-import { extractAccessTokenFromCookie } from '../auth/auth-cookies';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { Role } from '../auth/roles/role.enum';
@@ -51,25 +47,6 @@ export class ReportController {
       limit: limit === undefined ? undefined : Number(limit),
       offset: offset === undefined ? undefined : Number(offset),
       integrityTag: parseIntegrityTag(integrityTag),
-    });
-  }
-
-  @Get('export/:sessionId/pdf')
-  @Roles(Role.Recruiter, Role.Admin)
-  exportPdf(
-    @CurrentUser() user: JwtPayload,
-    @Param('sessionId') sessionId: string,
-    @Req() req: Request,
-    @Headers('authorization') authorization?: string,
-  ) {
-    // Puppeteer renders the report by calling the API back, so it needs the
-    // caller's access token. Browsers authenticate with the httpOnly cookie;
-    // the Bearer header remains for service-to-service callers.
-    const accessToken =
-      extractAccessTokenFromCookie(req) ??
-      (authorization?.replace(/^Bearer\s+/i, '').trim() || undefined);
-    return this.reports.exportSessionPdf(user.sub, sessionId, accessToken, {
-      platformAdmin: isPlatformAdmin(user),
     });
   }
 

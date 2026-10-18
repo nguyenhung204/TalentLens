@@ -4,14 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
-  DownloadSimple,
   Hourglass,
+  Printer,
   ShieldCheck,
 } from '@phosphor-icons/react';
 import { useI18n } from '@/lib/i18n';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { requestCandidateReportPdf } from '@/features/reports/api';
 import {
   deriveSystemStatus,
   formatDateTime,
@@ -59,14 +58,13 @@ export function CandidateReviewContent({
   const { t, locale } = useI18n();
 
   const [tab, setTab] = useState<ReportTabId>('overview');
-  const { state, loading, error, setError, reportPending, refresh, refreshMedia } =
+  const { state, loading, error, reportPending, refresh, refreshMedia } =
     useCandidateReviewData(campaignId, candidateId, t);
   // One playback position for both recording players (transcript + proctor tabs).
   const playback = useRef<PlaybackMemory>(createPlaybackMemory());
   useEffect(() => {
     playback.current = createPlaybackMemory();
   }, [campaignId, candidateId]);
-  const [exportingPdf, setExportingPdf] = useState(false);
 
   const reviewQuestions = useMemo(
     () => (state.session?.questions ?? []).filter(qaNeedsReview),
@@ -126,22 +124,6 @@ export function CandidateReviewContent({
       return nextId;
     });
   }, []);
-
-  const exportPdf = useCallback(async () => {
-    const sessionId = state.candidate?.session_id;
-    if (!sessionId || exportingPdf) return;
-    setExportingPdf(true);
-    try {
-      const result = await requestCandidateReportPdf(sessionId);
-      if (result.download_url) {
-        window.open(result.download_url, '_blank', 'noopener,noreferrer');
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('review.exportFailed'));
-    } finally {
-      setExportingPdf(false);
-    }
-  }, [state.candidate?.session_id, exportingPdf, setError, t]);
 
   if (loading) {
     return (
@@ -219,15 +201,16 @@ export function CandidateReviewContent({
             })}
           </span>
           {candidate.session_id && (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => void exportPdf()}
-              disabled={exportingPdf}
-              loading={exportingPdf}
-              leftIcon={!exportingPdf ? <DownloadSimple size={13} aria-hidden /> : undefined}
-            >
-              {exportingPdf ? t('review.exportingPdf') : t('review.exportPdf')}
+            // The print view opens the browser's print dialog ("Save as PDF").
+            <Button variant="secondary" size="sm" asChild>
+              <a
+                href={`/reports/${encodeURIComponent(candidate.session_id)}/print`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <Printer size={13} aria-hidden />
+                {t('review.exportReport')}
+              </a>
             </Button>
           )}
         </div>

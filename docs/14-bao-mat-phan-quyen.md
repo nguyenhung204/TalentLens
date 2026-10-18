@@ -188,7 +188,7 @@ tổ chức này hiện có cùng quyền truy cập dữ liệu.
 | `/mail/admin/designs`, `/mail/admin/designs/:id/versions`, `/mail/admin/design-versions/:id`, `/mail/admin/design-versions/:id/release` | `@Roles(Admin)` | `admin` |
 | `/mail/monitor`, `/mail/monitor/:action` | `@Roles(Admin)` | `admin` |
 | `/analytics` | `@Roles(Admin)` | `admin` |
-| `/reports/export/:sessionId/pdf`, `/reports/:sessionId/audit` | `@Roles(Recruiter, Admin)` | `recruiter`, `admin` |
+| `/reports`, `/reports/:sessionId/audit` | `@Roles(Recruiter, Admin)` | `recruiter`, `admin` |
 | `/settings`, `/settings/:key`, `/settings/bulk` | `@UseGuards(RolesGuard)` + `@Roles(Admin)` | `admin` |
 | `/internal/settings` (GET) | `@Public()` — chỉ dùng nội bộ (AI Service), không thuộc CORS công khai | — |
 
@@ -380,11 +380,9 @@ thi bằng Redis — nhưng guard chưa được gắn nên bảng chưa có tá
 | Cơ chế | Ngưỡng | Nơi |
 |--------|--------|-----|
 | Chặn spam telemetry | > 12 bản ghi `observable_signals` / 10 giây / session | `MediaService.createSignal` |
-| Hàng đợi PDF | Tối đa 2 job đồng thời, chờ tối đa 120 giây | `ReportService` + `pdf-queue.ts` |
 | Backpressure audio | Tín hiệu `READY` / `WAIT`, đệm 10 MB | `AudioFlowController` ↔ `FlowController` |
 | Retry outbox | Tối đa 5 lần, backoff luỹ thừa trong SQL | `OutboxRelayWorker` |
 | Retry gRPC | Tối đa 3 lần, backoff hệ số 2.0, trần 30 giây | `retryGRPCCall` |
-| Tái tạo trình duyệt PDF | Sau 50 lần xuất hoặc 1 giờ rảnh | `ReportService.getOrRecycleBrowser` |
 
 ### Giới hạn kích thước đầu vào
 
@@ -427,20 +425,11 @@ escape `\uXXXX`, xử lý cả surrogate pair. Chú thích ghi rõ vấn đề �
 xuất UTF-8 thô cho dấu ba chấm, dấu ngoặc thông minh, tiếng Việt… và từng làm
 `GenerateQuestion` sập giữa buổi phỏng vấn.
 
-### Bảo mật khi kết xuất PDF
+### Bảo mật khi xuất báo cáo
 
-`ReportService.renderPdf` truyền token bằng **ba đường** cho trang mẫu:
-
-1. Header `Authorization` qua `setExtraHTTPHeaders`
-2. `sessionStorage` qua `evaluateOnNewDocument` (chạy **trước** mọi script của trang)
-3. Query param `printAuth` trên URL
-
-Puppeteer chạy với `--no-sandbox` và `--disable-setuid-sandbox` — chấp nhận được trong
-container cách ly, nhưng cần lưu ý nếu chạy trực tiếp trên host.
-
-**Rủi ro cần lưu ý** — Token xuất hiện trong query string `?printAuth=`. URL này chỉ được
-dùng nội bộ giữa Gateway và frontend qua mạng Docker (`PDF_FRONTEND_URL` mặc định
-`http://frontend:3000`), nhưng vẫn có thể lọt vào log truy cập của frontend.
+Báo cáo được in từ trình duyệt của HR (`/reports/[sessionId]/print` rồi `window.print()`).
+Trang dùng chính cookie phiên đăng nhập, nên không có token nào phải chuyển cho một trình
+duyệt headless hay đặt trên URL, và api-gateway không chạy Chromium.
 
 ## 14.7. Lưu trữ và bảo mật dữ liệu
 
@@ -505,7 +494,6 @@ Tệp này nằm ở `docker/seed/` và chỉ được `docker/run-migrations.sh
 
 - Audio câu trả lời tại `users/{userId}/audio/{sessionId}/{questionId}.wav`
 - Video PiP tại `sessions/{sessionId}/pip/interview-pip.mp4`
-- Báo cáo PDF tại `interview-reports/{sessionId}/report.pdf`
 - Tệp CV
 - Các bản ghi `interview_qa`, `interview_sentence_chapters`, `integrity_reports`,
   `observable_signals`, `technical_media_events`
@@ -631,7 +619,7 @@ Kiểm thử xâm nhập và rà soát bảo mật chuyên sâu vẫn cần th�
 | 2 | JWT sinh khoá mới mỗi instance nếu không cấp khoá | `JwtService.generateKeyPair()` trong nhánh mặc định |
 | 3 | (Đã xử lý) `JWT_SECRET` đã bị xoá khỏi compose | `JwtService` chỉ đọc `JWT_PRIVATE_KEY*` / `JWT_PUBLIC_KEY*` |
 | 4 | Token có thể đi qua query string ở WebSocket | `extractToken` đọc `handshake.query.token` |
-| 5 | Token PDF đi qua query string `?printAuth=` | `ReportService.exportSessionPdf` |
+| 5 | (Đã xử lý) Token PDF từng đi qua query string `?printAuth=` | Bỏ xuất PDF phía server; báo cáo in từ trình duyệt bằng cookie của HR |
 | 6 | CORS của MinIO mở cho mọi origin | `MINIO_API_CORS_ALLOW_ORIGIN: "*"` |
 | 7 | Mật khẩu user `temporal` hard-code | `01-schema.sql`: `CREATE USER temporal WITH PASSWORD 'temporal_secret'` (biến `TEMPORAL_DB_PASSWORD` đã bị xoá) |
 | 8 | (Đã xử lý) Tài khoản seed mật khẩu cố định nay chỉ chạy khi `SEED_DEMO_DATA=true` | `docker/seed/10-seed-accounts.sql` |
@@ -643,7 +631,7 @@ Kiểm thử xâm nhập và rà soát bảo mật chuyên sâu vẫn cần th�
 | 14 | `evaluation_runs` / `evaluation_results` chưa được ghi | Điểm ghi trực tiếp vào `interview_qa` |
 | 15 | Proctoring do client tự báo cáo | `POST /interviews/sessions/:id/interrupt` nhận `reasons[]` từ client |
 | 16 | `IdempotentStore` của Workflow Service không bền vững | In-memory, mất khi restart |
-| 17 | Puppeteer chạy với `--no-sandbox` | `ReportService.getOrRecycleBrowser` |
+| 17 | (Đã xử lý) Puppeteer từng chạy với `--no-sandbox` | Đã gỡ Puppeteer/Chromium khỏi api-gateway |
 | 18 | Email thư mời **đã gửi thật qua Resend**, nhưng `sendInviteEmailStub` vẫn tồn tại như lớp dự phòng | Khi `MAIL_DELIVERY_ENABLED` chưa bật, hệ thống quay về ghi log; khi bật, mail đi qua `MailService` → `MailDeliveryWorker` → Resend |
 | 19 | Không có endpoint đặt lại mật khẩu | Trang `/forgot-password` tồn tại nhưng không có route backend |
 | 20 | Mất Redis làm mất toàn bộ phiên refresh | `RefreshTokenStore` chỉ lưu ở Redis |

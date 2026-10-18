@@ -3,8 +3,8 @@ import { SITE_URL } from '@/lib/site-config';
 
 /**
  * Public marketing routes are indexable by default. Everything else —
- * auth forms, the whole authenticated app, candidate invite links, and
- * internal render targets — is explicitly disallowed so it never leaks
+ * auth forms, the whole authenticated app (report print views included) and
+ * candidate invite links — is explicitly disallowed so it never leaks
  * into search results.
  */
 export default function robots(): MetadataRoute.Robots {
@@ -26,7 +26,7 @@ export default function robots(): MetadataRoute.Robots {
         '/cv',
         '/i/',
         '/interview',
-        '/internal',
+        '/reports',
       ],
     },
     sitemap: `${SITE_URL}/sitemap.xml`,

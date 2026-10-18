@@ -610,18 +610,8 @@ classDiagram
 
     class ReportService {
         -pool: Pool
-        -minio: MinioClient
-        -presign: MinioClient
-        -config: ConfigService
-        -browser: Browser
-        -exportCount: number
-        -lastUsedAt: number
-        -maxExportsBeforeRecycle: number = 50
-        -idleRecycleMs: number = 3600000
-        +exportSessionPdf(userId, sessionId, authHeader)
+        +listReports(userId, page)
         +getSessionAudit(userId, sessionId)
-        -renderPdf(printUrl, authHeader) Promise~Buffer~
-        -getOrRecycleBrowser() Promise~Browser~
         -assertHrAccess(userId, sessionId) Promise~void~
     }
 
@@ -1672,9 +1662,9 @@ classDiagram
         Song ngữ vi / en
     }
 
-    class PdfReportData {
+    class ReportPrintData {
         <<module>>
-        Tổng hợp dữ liệu cho trang mẫu PDF
+        Kiểu dữ liệu và helper cho bản in báo cáo
     }
 
     class HrBriefingLib {
@@ -1708,7 +1698,7 @@ classDiagram
 | `(authenticated)` | `/campaigns`, `/campaigns/new`, `/campaigns/[id]`, `/campaigns/[id]/candidates/[candidateId]/review`, `/campaigns/[id]/imports/[itemId]`, `/candidates`, `/candidate`, `/cv/[id]/analysis`, `/organization`, `/question-bank`, `/admin/analytics`, `/admin/settings` |
 | Thư mời | `/i/[token]` |
 | Phòng phỏng vấn | `/interview/[sessionId]`, `/interview/[sessionId]/complete` |
-| Nội bộ (SSR cho PDF) | `/internal/pdf-template/[sessionId]` |
+| Bản in báo cáo (`(print)`, không có app shell) | `/reports/[sessionId]/print` |
 
 **Cờ tính năng** — `NEXT_PUBLIC_INTERVIEW_HOOK_V2` (mặc định `true` trong
 `docker-compose.yml`) chọn phiên bản hook điều phối buổi phỏng vấn.

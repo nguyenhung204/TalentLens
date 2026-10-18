@@ -1,10 +1,9 @@
 /**
- * PDF sections for proctoring signals and the per-question transcript.
- * The data mapping is a pure function so it can be unit-tested without SSR.
- * Separators avoid U+00B7 and other punctuation that the print fallback font
- * rendered as "�".
+ * Print-view sections for proctoring signals and the per-question transcript.
+ * The data mapping is a pure function so it can be unit-tested without a DOM.
  */
-import type { PdfReportBundle } from '@/lib/pdf-report-data';
+import type { TFunction } from '@/lib/i18n';
+import type { ReportPrintBundle } from '@/lib/report-print-data';
 import {
   normalizeCaptureFlags,
   normalizeProctoringEvents,
@@ -14,31 +13,7 @@ import {
 
 const KEY_EVENT_LIMIT = 15;
 
-const EVENT_LABEL: Record<string, string> = {
-  face_missing: 'Face not visible',
-  multiple_faces: 'Multiple faces',
-  looking_away: 'Looking away',
-  low_light: 'Frame too dark',
-  tab_hidden: 'Left the interview tab',
-  window_blur: 'Left the interview window',
-  fullscreen_exit: 'Exited fullscreen',
-  mic_muted: 'Microphone muted',
-  mic_ended: 'Microphone disconnected',
-  camera_ended: 'Camera disconnected',
-  screen_ended: 'Screen sharing stopped',
-  copy_paste: 'Copy/paste',
-  low_input_level: 'Voice too quiet',
-  second_voice: 'Another voice',
-};
-
-const FLAG_LABEL: Record<string, string> = {
-  screen_capture_unavailable: 'Device cannot share its screen (no screen recording).',
-  screen_surface_unverified: 'Browser did not confirm what was shared (whole screen or a window).',
-  fullscreen_unavailable: 'Browser has no fullscreen mode; only tab switches were monitored.',
-  vision_unavailable: 'Face detection could not run; no camera figures.',
-};
-
-export interface PdfKeyEvent {
+export interface ReportPrintKeyEvent {
   time: string;
   label: string;
   severity: string;
@@ -46,7 +21,7 @@ export interface PdfKeyEvent {
   question: string | null;
 }
 
-export interface PdfProctoringSummary {
+export interface ReportPrintProctoringSummary {
   tag: string | null;
   trust: string | null;
   facePresent: string | null;
@@ -58,10 +33,10 @@ export interface PdfProctoringSummary {
   interrupts: number;
   attempts: string | null;
   captureFlags: string[];
-  keyEvents: PdfKeyEvent[];
+  keyEvents: ReportPrintKeyEvent[];
 }
 
-export interface PdfTranscriptEntry {
+export interface ReportPrintTranscriptEntry {
   questionIndex: number;
   label: string;
   question: string;
@@ -86,7 +61,20 @@ function percent(value: number | null): string | null {
   return `${Math.round(value <= 1 ? value * 100 : value)}%`;
 }
 
-export function buildPdfProctoringSummary(bundle: PdfReportBundle): PdfProctoringSummary {
+/** Known codes use the shared report labels; unknown ones fall back to the code. */
+function labelOr(t: TFunction, key: string, code: string): string {
+  const label = t(key);
+  return label === key ? code.replace(/_/g, ' ') : label;
+}
+
+export function questionLabel(t: TFunction, questionIndex: number): string {
+  return questionIndex > 0 ? `Q${questionIndex}` : t('review.questionGreeting');
+}
+
+export function buildReportPrintProctoringSummary(
+  bundle: ReportPrintBundle,
+  t: TFunction,
+): ReportPrintProctoringSummary {
   const integrity = bundle.integrity ?? {};
   const media = bundle.media ?? {};
   const vision = (integrity.vision_telemetry ?? {}) as Record<string, unknown>;
@@ -111,26 +99,29 @@ export function buildPdfProctoringSummary(bundle: PdfReportBundle): PdfProctorin
     interrupts,
     attempts: attempt == null ? null : maxAttempts ? `${attempt}/${maxAttempts}` : String(attempt),
     captureFlags: normalizeCaptureFlags(media.captureFlags ?? media.capture_flags, events).map(
-      (flag) => FLAG_LABEL[flag] ?? flag.replace(/_/g, ' '),
+      (flag) => labelOr(t, `report.flag.${flag}`, flag),
     ),
     keyEvents: events
       .filter((event) => event.type !== 'capture_flag' && event.severity !== 'info')
       .slice(0, KEY_EVENT_LIMIT)
       .map((event) => ({
         time: formatClock(event.startedAtMs),
-        label: EVENT_LABEL[event.type] ?? event.type.replace(/_/g, ' '),
-        severity: event.severity,
+        label: labelOr(t, `report.event.${event.type}`, event.type),
+        severity: labelOr(t, `report.severity.${event.severity}`, event.severity),
         duration: event.durationMs && event.durationMs > 0 ? formatClock(event.durationMs) : null,
         question: event.questionIndex != null && event.questionIndex > 0 ? `Q${event.questionIndex}` : null,
       })),
   };
 }
 
-export function buildPdfTranscript(bundle: PdfReportBundle): PdfTranscriptEntry[] {
+export function buildReportPrintTranscript(
+  bundle: ReportPrintBundle,
+  t: TFunction,
+): ReportPrintTranscriptEntry[] {
   const edited = new Set((bundle.transcriptReview?.corrections ?? []).map((c) => c.question_index));
   return (bundle.session?.questions ?? []).map((qa) => ({
     questionIndex: qa.question_index,
-    label: qa.question_index > 0 ? `Q${qa.question_index}` : 'Greeting',
+    label: questionLabel(t, qa.question_index),
     question: qa.question_text,
     answer: qa.answer_text?.replace(/\n?\[needs_human_review\]/gi, '').trim() || null,
     edited: edited.has(qa.question_index),
@@ -138,38 +129,56 @@ export function buildPdfTranscript(bundle: PdfReportBundle): PdfTranscriptEntry[
   }));
 }
 
-export function pdfDurationLabel(bundle: PdfReportBundle): string | null {
+export function reportPrintDurationLabel(bundle: ReportPrintBundle): string | null {
   const seconds = sessionDurationSeconds(bundle.session);
   return seconds == null ? null : formatClock(seconds * 1000);
 }
 
-function Stat({ label, value }: { label: string; value: string | number | null }) {
+function Stat({ label, value, empty }: { label: string; value: string | number | null; empty: string }) {
   return (
     <div className="rounded border border-gray-200 px-2 py-1.5">
       <div className="text-[10px] uppercase tracking-wide text-gray-500">{label}</div>
-      <div className="text-sm font-medium tabular-nums text-gray-900">{value ?? 'n/a'}</div>
+      <div className="text-sm font-medium tabular-nums text-gray-900">{value ?? empty}</div>
     </div>
   );
 }
 
-export function PdfProctoringSection({ summary }: { summary: PdfProctoringSummary }) {
+export function ReportPrintProctoringSection({
+  summary,
+  t,
+}: {
+  summary: ReportPrintProctoringSummary;
+  t: TFunction;
+}) {
+  const na = t('reportPrint.notAvailable');
   return (
     <section className="qa-block mt-8 border-t border-gray-200 pt-4">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Proctoring signals</h2>
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+        {t('reportPrint.proctoringTitle')}
+      </h2>
       <p className="mt-1 text-sm">
-        <span>Integrity: <span className="font-medium">{summary.tag ?? 'n/a'}</span></span>
-        <span className="ml-4">Trust: <span className="font-medium">{summary.trust ?? 'n/a'}</span></span>
+        <span>
+          {t('reportPrint.integrity')}: <span className="font-medium">{summary.tag ?? na}</span>
+        </span>
+        <span className="ml-4">
+          {t('reportPrint.trust')}: <span className="font-medium">{summary.trust ?? na}</span>
+        </span>
       </p>
       <div className="mt-3 grid grid-cols-4 gap-2">
-        <Stat label="Face present" value={summary.facePresent} />
+        <Stat label={t('reportPrint.facePresent')} value={summary.facePresent} empty={na} />
         <Stat
-          label="Looking away"
+          label={t('reportPrint.lookingAway')}
           value={summary.lookingAwaySeconds != null ? `${summary.lookingAwaySeconds}s` : summary.lookingAwayEpisodes || null}
+          empty={na}
         />
-        <Stat label="Multiple faces" value={summary.multipleFaces} />
-        <Stat label="Other voice" value={summary.secondVoice || summary.voiceMismatches || 0} />
-        <Stat label="Interruptions" value={summary.interrupts} />
-        <Stat label="Attempts used" value={summary.attempts} />
+        <Stat label={t('reportPrint.multipleFaces')} value={summary.multipleFaces} empty={na} />
+        <Stat
+          label={t('reportPrint.otherVoice')}
+          value={summary.secondVoice || summary.voiceMismatches || 0}
+          empty={na}
+        />
+        <Stat label={t('reportPrint.interruptions')} value={summary.interrupts} empty={na} />
+        <Stat label={t('reportPrint.attemptsUsed')} value={summary.attempts} empty={na} />
       </div>
       {summary.captureFlags.length > 0 && (
         <ul className="mt-3 list-disc pl-4 text-xs text-gray-700">
@@ -180,11 +189,11 @@ export function PdfProctoringSection({ summary }: { summary: PdfProctoringSummar
         <table className="mt-3 w-full border-collapse text-xs">
           <thead>
             <tr className="border-b border-gray-300 text-left uppercase tracking-wide text-gray-500">
-              <th className="py-1 pr-2 font-medium">Time</th>
-              <th className="py-1 pr-2 font-medium">Event</th>
-              <th className="py-1 pr-2 font-medium">Severity</th>
-              <th className="py-1 pr-2 font-medium">Duration</th>
-              <th className="py-1 font-medium">Question</th>
+              <th className="py-1 pr-2 font-medium">{t('report.timeline.colTime')}</th>
+              <th className="py-1 pr-2 font-medium">{t('report.timeline.colType')}</th>
+              <th className="py-1 pr-2 font-medium">{t('report.timeline.colSeverity')}</th>
+              <th className="py-1 pr-2 font-medium">{t('report.timeline.colDuration')}</th>
+              <th className="py-1 font-medium">{t('report.timeline.colQuestion')}</th>
             </tr>
           </thead>
           <tbody>
@@ -192,7 +201,7 @@ export function PdfProctoringSection({ summary }: { summary: PdfProctoringSummar
               <tr key={`${event.time}-${index}`} className="border-b border-gray-100">
                 <td className="py-1 pr-2 tabular-nums">{event.time}</td>
                 <td className="py-1 pr-2">{event.label}</td>
-                <td className="py-1 pr-2 capitalize">{event.severity}</td>
+                <td className="py-1 pr-2">{event.severity}</td>
                 <td className="py-1 pr-2 tabular-nums">{event.duration ?? '-'}</td>
                 <td className="py-1">{event.question ?? '-'}</td>
               </tr>
@@ -200,18 +209,24 @@ export function PdfProctoringSection({ summary }: { summary: PdfProctoringSummar
           </tbody>
         </table>
       )}
-      <p className="mt-2 text-xs text-gray-500">
-        Signals are evidence for a human reviewer, not an automatic pass/fail decision.
-      </p>
+      <p className="mt-2 text-xs text-gray-500">{t('reportPrint.signalsDisclaimer')}</p>
     </section>
   );
 }
 
-export function PdfTranscriptSection({ entries }: { entries: PdfTranscriptEntry[] }) {
+export function ReportPrintTranscriptSection({
+  entries,
+  t,
+}: {
+  entries: ReportPrintTranscriptEntry[];
+  t: TFunction;
+}) {
   if (entries.length === 0) return null;
   return (
     <section className="mt-8">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Transcript</h2>
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+        {t('review.transcript')}
+      </h2>
       <div className="mt-3 space-y-3">
         {entries.map((entry) => (
           <div key={entry.questionIndex} className="qa-block border-b border-gray-100 pb-2">
@@ -219,13 +234,13 @@ export function PdfTranscriptSection({ entries }: { entries: PdfTranscriptEntry[
               {entry.label}. {entry.question}
             </p>
             <p className="mt-1 whitespace-pre-line text-sm text-gray-800">
-              {entry.answer ?? <span className="italic text-gray-500">No answer recorded</span>}
+              {entry.answer ?? <span className="italic text-gray-500">{t('reportPrint.noAnswer')}</span>}
             </p>
             {(entry.edited || entry.lowConfidence) && (
               <p className="mt-1 text-[11px] text-amber-800">
-                {entry.edited && <span>Edited by HR (original kept in the audit trail)</span>}
+                {entry.edited && <span>{t('reportPrint.editedByHr')}</span>}
                 {entry.edited && entry.lowConfidence && <span> | </span>}
-                {entry.lowConfidence && <span>Low speech-recognition confidence</span>}
+                {entry.lowConfidence && <span>{t('reportPrint.lowConfidence')}</span>}
               </p>
             )}
           </div>

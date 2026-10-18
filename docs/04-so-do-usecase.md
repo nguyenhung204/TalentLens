@@ -121,7 +121,7 @@ flowchart LR
             G3(["UC-G3 Kiểm tra liêm chính"])
             G4(["UC-G4 Tạo chương chép lời và video PiP"])
             G5(["UC-G5 Xem lại buổi phỏng vấn"])
-            G6(["UC-G6 Xuất báo cáo PDF"])
+            G6(["UC-G6 Xuất báo cáo"])
             G7(["UC-G7 Xem lịch sử phỏng vấn"])
         end
 
@@ -234,7 +234,7 @@ flowchart TB
     G3(["UC-G3 Kiểm tra liêm chính"])
     G4(["UC-G4 Chương chép lời + PiP"])
     G5(["UC-G5 Xem lại buổi phỏng vấn"])
-    G6(["UC-G6 Xuất PDF"])
+    G6(["UC-G6 Xuất báo cáo"])
     D2(["UC-D2 Soạn bộ câu hỏi"])
     D3(["UC-D3 Gợi ý câu hỏi theo JD"])
     E1(["UC-E1 Phát hành thư mời"])
@@ -313,7 +313,7 @@ flowchart LR
 Lưu ý quyền: khi ứng viên xem chi tiết session của chính mình
 (`GET /history/:sessionId`), trường `feedback` của mỗi câu bị lọc bỏ hai namespace
 `proctor_signals` và `integrity` (hàm `scrubCandidateFeedback`). Ứng viên **không**
-xuất được PDF (`ReportService.assertHrAccess` chỉ cho thành viên tổ chức).
+xem hay xuất được báo cáo HR (`ReportAccessService` chỉ cho thành viên tổ chức).
 
 ### 4.4.2. HR / Recruiter
 
@@ -359,7 +359,7 @@ flowchart LR
             V16(["Xem thẻ điểm liêm chính"])
             V17(["Xem chương chép lời và video PiP"])
             V18(["Xem điểm và phản hồi từng câu"])
-            V19(["Xuất báo cáo PDF"])
+            V19(["Xuất báo cáo"])
             V20(["Đối sánh CV với JD"])
         end
     end
@@ -408,7 +408,7 @@ flowchart LR
         W5(["Xoá câu hỏi kho"])
         W6(["Xem analytics tổng hợp theo khoảng thời gian"])
         W7(["Xem media buổi phỏng vấn"])
-        W8(["Xuất báo cáo PDF"])
+        W8(["Xuất báo cáo"])
         W9(["Chỉnh tham số TTS/STT (Admin Settings)"])
         W10(["Phát hành mail design hệ thống (mail_designs / mail_design_versions)"])
         W11(["Giám sát hàng đợi mail (pause / resume / retry-failed)"])
@@ -528,7 +528,7 @@ flowchart LR
 | UC-G3 | Kiểm tra liêm chính | `integrity-worker` tiêu thụ `session.completed` |
 | UC-G4 | Chương chép lời + PiP | `rich-media-worker` tiêu thụ `session.completed` / `session.media_ready` |
 | UC-G5 | Xem lại buổi phỏng vấn | `GET /media/sessions/:sessionId`, `GET /history/:sessionId`, `GET /reports/:sessionId/audit` |
-| UC-G6 | Xuất PDF | `GET /reports/export/:sessionId/pdf` |
+| UC-G6 | Xuất báo cáo | Trang `/reports/:sessionId/print` (in / lưu PDF bằng trình duyệt) |
 | UC-G7 | Xem lịch sử | `GET /history` |
 | UC-H1 | Quản lý kho câu hỏi | Nhóm endpoint `/question-bank` |
 | UC-H2 | Xem analytics | `GET /analytics` |

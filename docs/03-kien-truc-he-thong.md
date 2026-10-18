@@ -61,7 +61,6 @@ flowchart TB
     BROWSER -->|REST + WebSocket| GW
     BROWSER -->|"PUT/GET presigned"| MN
 
-    FE -->|"SSR fetch mẫu PDF<br/>API_INTERNAL_URL"| GW
     GW -->|"gRPC: StreamAudio, GenerateTTS"| AI
     GW -->|"gRPC: InitiateWorkflow, SubmitAnswer,<br/>NotifyCandidateEvent, GetAnalytics,<br/>GetWorkflowStatus"| WF
     WF -->|"gRPC: GenerateQuestion, RouteNextTurn,<br/>EvaluateAnswer, GenerateSessionSummary,<br/>EvaluateSession"| AI
@@ -94,8 +93,8 @@ flowchart TB
 
 | Container | Trách nhiệm chính | Không làm gì |
 |-----------|-------------------|--------------|
-| `frontend` | Render UI, thu audio/video/màn hình từ trình duyệt, proctoring phía client (MediaPipe), phát TTS, render mẫu PDF cho SSR | Không gọi trực tiếp AI Service hay Workflow Service |
-| `api-gateway` | Điểm vào duy nhất cho trình duyệt. Xác thực, RBAC, CRUD nghiệp vụ, phát presigned URL, cầu nối WebSocket ↔ gRPC, ghi outbox, kết xuất PDF, nhận webhook Resend (HMAC) | Không chứa logic điều phối phỏng vấn, không gọi LLM trực tiếp, không gửi email trực tiếp (chỉ ghi `email_deliveries` + `mail_outbox`) |
+| `frontend` | Render UI, thu audio/video/màn hình từ trình duyệt, proctoring phía client (MediaPipe), phát TTS, bản in báo cáo (in / lưu PDF bằng trình duyệt) | Không gọi trực tiếp AI Service hay Workflow Service |
+| `api-gateway` | Điểm vào duy nhất cho trình duyệt. Xác thực, RBAC, CRUD nghiệp vụ, phát presigned URL, cầu nối WebSocket ↔ gRPC, ghi outbox, nhận webhook Resend (HMAC) | Không chứa logic điều phối phỏng vấn, không gọi LLM trực tiếp, không gửi email trực tiếp (chỉ ghi `email_deliveries` + `mail_outbox`) |
 | `mail-worker` | Tiến trình Node riêng, chạy cùng image với `api-gateway` nhưng ở chế độ `MAIL_WORKER_PROCESS=true` (application context). Relay `mail_outbox` → BullMQ `mail`, tiêu thụ job, gọi Resend API, áp rate limiter | Không mở cổng HTTP, không phục vụ REST hay WebSocket |
 | `workflow-service` | Điều phối buổi phỏng vấn bằng Temporal, áp trần soft-turn, nạp ngữ cảnh JD/CV/câu hỏi từ Postgres, phát sự kiện Kafka | Không phục vụ HTTP cho trình duyệt, không truy cập MinIO |
 | `ai-service` | Toàn bộ suy luận AI: STT streaming, TTS streaming, sinh câu hỏi, điều hướng lượt, chấm điểm, tóm tắt, phân tích CV, đối sánh JD, soạn nháp nội dung email (`mail_ai`), ghép audio lên MinIO | Không giữ trạng thái buổi phỏng vấn (trạng thái nằm ở Temporal); không trực tiếp gửi email |
@@ -153,7 +152,7 @@ flowchart TB
         S7["CampaignsService · CampaignQuestionsService<br/>CampaignCandidatesService · CvImportService"]
         S8["InvitesService"]
         S9["MediaService"]
-        S10["ReportService (Puppeteer)"]
+        S10["ReportService"]
         S11["RetentionService"]
         S12["OutboxService"]
         S13["MailService<br/>(gửi, resend, danh sách, monitor)"]

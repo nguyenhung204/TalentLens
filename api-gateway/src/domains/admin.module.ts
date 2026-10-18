@@ -8,7 +8,7 @@ import { SettingsModule } from '../settings/settings.module';
 /**
  * AdminModule — platform administration and observability.
  *
- * Groups: analytics dashboard, PDF/rich-media reports, media retention
+ * Groups: analytics dashboard, rich-media reports, media retention
  * policy enforcement, runtime settings management, and the operations
  * console (system status, DLQ triage, audit logs).
  */

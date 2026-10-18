@@ -273,22 +273,18 @@ Phần lớn tham số **TTS và STT** không còn cấu hình bằng biến mô
 Biến môi trường `STT_*` / `VIENEU_*` vẫn tồn tại trong `docker-compose.yml` như override
 khẩn cấp; khi `platform_settings` có giá trị, giá trị DB được ưu tiên cho các tham số tương ứng.
 
-### Rich media và PDF
+### Rich media
 
 | Biến | Mặc định |
 |------|----------|
-| `PDF_FRONTEND_URL` | `http://frontend:3000` |
-| `API_INTERNAL_URL` | `http://api-gateway:3001` |
 | `RICH_MEDIA_LATCH_SEC` | `8` |
 | `RICH_MEDIA_LATCH_MAX_RETRIES` | `8` |
-| `PUPPETEER_EXECUTABLE_PATH` / `CHROME_PATH` | Không đặt (dùng Chrome nội bộ của Puppeteer) |
 
 ### Frontend
 
 | Biến | Mặc định |
 |------|----------|
 | `NEXT_PUBLIC_API_URL` | `http://localhost:3001` |
-| `API_INTERNAL_URL` | `http://api-gateway:3001` |
 | `NEXT_PUBLIC_INTERVIEW_HOOK_V2` | `true` |
 
 `.env.example` ghi chú về `NEXT_PUBLIC_INTERVIEW_HOOK_V2`: đặt `false` là **no-op** — V2 là
@@ -588,8 +584,8 @@ mã nguồn và chú thích của chính repository.
 | 14 | Tracing | Đặt `OTEL_EXPORTER_OTLP_ENDPOINT` | Hiện rỗng trong compose |
 | 15 | Kafka partition và replication | Tăng từ 1 partition / RF 1 | Cấu hình `kafka-init` chỉ phù hợp dev |
 | 16 | Số instance Temporal worker | Triển khai nhiều pod | Chú thích nêu 5+ pod đạt 5000+ workflow đồng thời |
-| 17 | Đường dẫn Chrome cho PDF | Cân nhắc `PUPPETEER_EXECUTABLE_PATH` | Giảm kích thước image |
-| 18 | Sandbox Puppeteer | Đánh giá lại `--no-sandbox` | Hiện tắt sandbox |
+| 17 | (Đã xử lý) Chrome cho PDF | Đã gỡ Puppeteer/Chromium; báo cáo in từ trình duyệt | Image api-gateway nhẹ hơn |
+| 18 | (Đã xử lý) Sandbox Puppeteer | Không còn Puppeteer | — |
 | 19 | Nghiệm thu SLO | Hoàn thành danh sách trong `voice-interview-phase1-slo.md` | Tài liệu ghi rõ nghiệm thu cần đo trên audio thật ở staging, không chỉ pytest/vitest |
 | 20 | Đặt lại mật khẩu | Bổ sung luồng backend | Trang `/forgot-password` chưa có endpoint tương ứng |
 
@@ -617,4 +613,4 @@ mã nguồn và chú thích của chính repository.
 | Workflow Service gRPC | `localhost:50052` |
 | Link mời ứng viên | `http://localhost:3000/i/{token}` |
 | Phòng phỏng vấn | `http://localhost:3000/interview/{sessionId}` |
-| Mẫu PDF (nội bộ) | `http://frontend:3000/internal/pdf-template/{sessionId}` |
+| Bản in báo cáo | `http://localhost:3000/reports/{sessionId}/print` |

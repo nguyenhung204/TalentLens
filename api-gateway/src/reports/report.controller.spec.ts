@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { ROLES_KEY } from '../auth/roles/roles.decorator';
 import { Role } from '../auth/roles/role.enum';
-// report.service pulls in puppeteer (ESM); the controller only needs the tag list.
+// The controller only needs the tag list; keep the service's DB deps out.
 jest.mock('./report.service', () => ({
   INTEGRITY_TAGS: ['GREEN', 'YELLOW', 'RED'],
   ReportService: class {},

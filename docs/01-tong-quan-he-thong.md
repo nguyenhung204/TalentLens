@@ -28,7 +28,7 @@ Hệ thống phục vụ hai phía:
   (kho thiết kế hệ thống do admin phát hành, mẫu riêng của tổ chức, các tác vụ biên tập
   nội dung `generate` / `rewrite` / `shorten` / `expand` / `professional` / `friendly` /
   `improve_cta` / `custom`), và sau buổi phỏng vấn xem lại bản ghi âm/ghi hình, bản
-  chép lời theo câu, điểm số từng câu, thẻ điểm liêm chính, và xuất báo cáo PDF.
+  chép lời theo câu, điểm số từng câu, thẻ điểm liêm chính, và xuất báo cáo (in / lưu PDF từ trình duyệt).
 - **Phía quản trị (System Admin):** ngoài quản lý kho câu hỏi hệ thống và analytics,
   admin còn phát hành các phiên bản thiết kế email hệ thống (`mail_designs` /
   `mail_design_versions`), giám sát hàng đợi gửi mail (`/mail/monitor`), và điều khiển
@@ -111,7 +111,7 @@ Ba vai trò được định nghĩa tại `api-gateway/src/auth/roles/role.enum.
 | Vai trò (`Role`) | Giá trị | Ghi chú |
 |------------------|---------|---------|
 | `Role.Admin` | `admin` | Quản trị hệ thống. Quản lý kho câu hỏi hệ thống, xem analytics |
-| `Role.Recruiter` | `recruiter` | HR. Quản lý campaign, ứng viên, thư mời, xem media, xuất PDF |
+| `Role.Recruiter` | `recruiter` | HR. Quản lý campaign, ứng viên, thư mời, xem media, xuất báo cáo |
 | `Role.Candidate` | `candidate` | Ứng viên. Vai trò mặc định khi đăng ký |
 
 Mã nguồn có khai báo `ROLE_HIERARCHY` (admin ⊇ recruiter ⊇ candidate) nhưng phần chú
@@ -192,7 +192,7 @@ d:\ai-interview
 | `realtime` | Socket.IO namespace `/interview` (phiên phỏng vấn) và `/events` (`hr-events.gateway.ts` — tiến độ phân tích CV, cập nhật campaign/candidate, thông báo tạo invite) |
 | `history` | Lịch sử phỏng vấn của ứng viên và chi tiết session |
 | `analytics` | Chuyển tiếp truy vấn analytics sang Workflow Service |
-| `reports` | Kết xuất PDF bằng Puppeteer |
+| `reports` | Hàng đợi báo cáo HR, audit, sửa transcript và đánh giá lại |
 | `retention` | Tác vụ xoá media hết hạn lưu trữ |
 | `outbox` | Ghi sự kiện outbox và worker relay sang Kafka |
 | `kafka` | Dịch vụ chống xử lý trùng (idempotent consumer) |

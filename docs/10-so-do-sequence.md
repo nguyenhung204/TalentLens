@@ -870,45 +870,34 @@ sequenceDiagram
     end
 ```
 
-## 10.14. HR xuất báo cáo PDF
+## 10.14. HR xuất báo cáo (in / lưu PDF từ trình duyệt)
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor HR as HR
-    participant GW as api-gateway<br/>ReportService
-    participant PG as PostgreSQL
-    participant PQ as pdf-queue (pLimit 2)
-    participant PP as Puppeteer
-    participant FE as frontend (SSR)
-    participant MN as MinIO
+    participant FE as frontend<br/>/reports/{sessionId}/print
+    participant GW as api-gateway
+    participant BR as Hộp thoại in<br/>của trình duyệt
 
-    HR->>GW: GET /reports/export/{sessionId}/pdf<br/>(cookie access_token + header Authorization)
-    GW->>PG: SELECT s.id FROM interview_sessions s<br/>JOIN campaigns c ON c.id = s.campaign_id<br/>JOIN organization_members om ON om.org_id = c.organization_id<br/>WHERE s.id = $1 AND om.user_id = $2
-    alt Không có hàng
-        GW-->>HR: 404 Session not found or forbidden<br/>(ứng viên chủ session KHÔNG xuất được PDF)
+    HR->>FE: Bấm "Xuất báo cáo" (mở tab mới)
+    FE->>GW: GET /history/{sessionId} (cookie access_token)
+    alt Không có quyền / lỗi
+        GW-->>FE: 403 / 404
+        FE-->>HR: Hiện lỗi, không in
     else Có quyền HR
-        GW->>PQ: runWithPdfQueueTimeout(120000, task, pdfLimit)
-        Note over PQ: Tối đa 2 job đồng thời, chờ tối đa 120s
-        PQ->>GW: Thực thi task
-        GW->>GW: getOrRecycleBrowser:<br/>tái tạo nếu exportCount ≥ 50<br/>hoặc rảnh > 1 giờ
-        GW->>PP: browser.newPage()
-        GW->>PP: setExtraHTTPHeaders { Authorization }
-        GW->>PP: evaluateOnNewDocument<br/>sessionStorage.setItem('auth_token', bearer)<br/>(TRƯỚC mọi script của trang)
-        GW->>PP: page.goto(<br/>{PDF_FRONTEND_URL}/internal/pdf-template/{sessionId}<br/>?printAuth={bearer},<br/>waitUntil='domcontentloaded', timeout 60000)
-        PP->>FE: HTTP GET trang mẫu
-        FE->>GW: apiFetch các endpoint dữ liệu<br/>(token từ sessionStorage / header)
-        GW-->>FE: dữ liệu session, QA, media, integrity
-        FE-->>PP: HTML đã render + thẻ #report-ready-to-print
-        GW->>PP: waitForSelector('#report-ready-to-print', timeout 60000)
-        GW->>PP: page.pdf({ format: 'A4', printBackground: true,<br/>margin 20px mỗi phía })
-        PP-->>GW: PDF buffer
-        GW->>PP: page.close() (trong finally)
-        GW->>GW: exportCount += 1, lastUsedAt = now
-        GW->>MN: putObject interview-reports/{sessionId}/report.pdf<br/>Content-Type application/pdf
-        GW->>MN: presignedGetObject (900s)
-        MN-->>GW: download URL
-        GW-->>HR: 200 { download_url, minio_path }
+        GW-->>FE: session + questions[]
+        par Dữ liệu tuỳ chọn
+            FE->>GW: GET /media/sessions/{sessionId}
+        and
+            FE->>GW: GET /reports/{sessionId}/transcript-review
+        and
+            FE->>GW: GET /cv/{cvId}/analysis, /cv/{cvId}/match
+        end
+        GW-->>FE: media, integrity, corrections, CV/JD
+        FE->>FE: Render bản in (A4) và chờ document.fonts.ready
+        FE->>BR: window.print()
+        BR-->>HR: "Lưu dưới dạng PDF" (hoặc in giấy)
     end
 ```
 

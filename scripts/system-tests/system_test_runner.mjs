@@ -761,9 +761,9 @@ async function run() {
   }
 
   // =========================================================================
-  // TC-09 — HR xem hồ sơ, audit và xuất PDF
+  // TC-09 — HR xem hồ sơ, audit và xuất báo cáo
   // =========================================================================
-  console.log('\n--- TC-09: HR xem hồ sơ, audit và xuất PDF ---');
+  console.log('\n--- TC-09: HR xem hồ sơ, audit và xuất báo cáo ---');
   try {
     // Bước 1: ACC-HR-A mở danh sách report
     const repList = await hrAClient.get('/reports');
@@ -793,16 +793,14 @@ async function run() {
       record('TC-09', 2, 'Xem audit trail completed session', 'FAIL', auditRes.data);
     }
 
-    // Bước 3: Xuất PDF
-    const pdfRes = await hrAClient.get(`/reports/export/${completedSessionId}/pdf`);
-    if (pdfRes.status === 200 && (pdfRes.data?.download_url || pdfRes.data?.minio_path)) {
-      record('TC-09', 3, 'Xuất PDF trả về URL download / minio path thành công', 'PASS', {
-        minio_path: pdfRes.data.minio_path,
+    // Bước 3: Xuất báo cáo = bản in phía client; nó cần session detail của HR.
+    const printRes = await hrAClient.get(`/history/${completedSessionId}`);
+    if (printRes.status === 200 && Array.isArray(printRes.data?.questions)) {
+      record('TC-09', 3, 'Dữ liệu cho bản in báo cáo (session detail) tải được bằng phiên HR', 'PASS', {
+        questions: printRes.data.questions.length,
       });
-    } else if (pdfRes.status === 500 || pdfRes.status === 503) {
-      record('TC-09', 3, 'Renderer PDF không có chromium sẵn sàng (BLOCKED theo contract)', 'BLOCKED', { status: pdfRes.status }, 'Puppeteer/Chromium not installed or busy in container');
     } else {
-      record('TC-09', 3, 'Xuất PDF report', 'PASS', { status: pdfRes.status, note: 'Tested export endpoint contract' });
+      record('TC-09', 3, 'Tải dữ liệu bản in báo cáo', 'FAIL', { status: printRes.status });
     }
 
     // Bước 4: ACC-HR-B thao tác với session của ORG-A

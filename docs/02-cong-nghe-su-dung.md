@@ -19,7 +19,7 @@ flowchart TB
     end
 
     subgraph BFF["Tầng API"]
-        NEST["NestJS 11 · Node.js · TypeScript 5.7<br/>Socket.IO 4.8 · Passport JWT<br/>kafkajs · pg · minio · bullmq<br/>Puppeteer 25 · OpenTelemetry"]
+        NEST["NestJS 11 · Node.js · TypeScript 5.7<br/>Socket.IO 4.8 · Passport JWT<br/>kafkajs · pg · minio · bullmq<br/>OpenTelemetry"]
     end
 
     subgraph ORCH["Tầng điều phối"]
@@ -75,7 +75,7 @@ flowchart TB
 
 | Thành phần | Phiên bản | Vai trò |
 |------------|-----------|---------|
-| Next.js | 16.2.9 | App Router, SSR cho trang mẫu PDF |
+| Next.js | 16.2.9 | App Router; bản in báo cáo render phía client |
 | React / React DOM | 19.2.4 | UI |
 | TypeScript | ^5 | Ngôn ngữ |
 | Tailwind CSS | ^4 (`@tailwindcss/postcss`) | Styling |
@@ -102,7 +102,6 @@ flowchart TB
 | Hàng đợi | `bullmq` ^5.52.2 trên `ioredis` ^5.11.1 |
 | Temporal | `@temporalio/client` ^1.11.6 |
 | Email giao dịch | Resend qua REST API `https://api.resend.com/emails` (gọi bằng `fetch` thuần, không dùng SDK); xác thực webhook bằng HMAC SHA-256 qua `RESEND_WEBHOOK_SECRET` |
-| PDF | `puppeteer` ^25.4.0, giới hạn đồng thời bằng `p-limit` ^3.1.0 |
 | Validation | `class-validator` ^0.15.1, `class-transformer` |
 | Observability | `@opentelemetry/sdk-node`, auto-instrumentations, exporter OTLP gRPC |
 | Kiểm thử | Jest 30 + ts-jest, `fast-check` ^4.8.0, supertest |
