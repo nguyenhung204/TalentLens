@@ -55,7 +55,7 @@
     "status": "merged",
     "task": "I"
   },
-  "status": "round2 done; not pushed, not merged to main",
+  "status": "round3 Y + round4 discovery in progress",
   "round2": {
     "user_requests": [
       "capacity: estimate not hard block",
@@ -85,5 +85,46 @@
       "LEAD-ellipsis",
       "LEAD-migration-40"
     ]
+  },
+  "round3": {
+    "user_requests": [
+      "run real e2e (stack, browsers)",
+      "code review",
+      "explain 24 review-list files"
+    ],
+    "e2e": {
+      "stack": "up (GPU, RTX3050 4GB)",
+      "migrations_on_copy": "34,36,37,39,40 OK + idempotent",
+      "system_tests_run1": "TC 52/52 PASS, PT-03 PASS, all realtime audio tests TIMEOUT",
+      "bugs_found_and_fixed": [
+        "IPv6 localhost bind (f9dc455)",
+        "mail-worker stole Kafka partitions -> questions never delivered (pre-existing since 7e7f6bb)"
+      ]
+    },
+    "review": "VERDICT CHANGES: 3 High, 7 Medium (finding #5 deliberately not fixed)",
+    "tasks": {
+      "X1": "gateway+infra review fixes",
+      "X2": "frontend review fixes",
+      "X3": "ai-service review fixes",
+      "BROWSER-E2E": "scripts/system-tests/e2e_browser_interview.mjs",
+      "Y": "e2e browser fixes (prompts/round3-Y-e2e-fixes.md) - rerun after interruption"
+    },
+    "local_changes": ".env appended REDIS_PASSWORD, INTERNAL_API_TOKEN, SEED_DEMO_DATA (backup scratchpad/env.backup-before-e2e); DB dump scratchpad/pg-backup-before-kaizen.sql",
+    "merged": [
+      "X1",
+      "X2",
+      "X3",
+      "BROWSER-E2E"
+    ]
+  },
+  "round4": {
+    "user_requests": [
+      "research AI-interview edge cases and fix",
+      "Safari support",
+      "report gaze/multi-face/multi-voice signals",
+      "report+transcript accuracy, quiet voice, transcript correction",
+      "connected admin flow: data correction, DLQ, monitoring, logs; friendlier admin UI"
+    ],
+    "status": "discovery"
   }
 }
