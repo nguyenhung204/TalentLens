@@ -1,6 +1,7 @@
 'use client';
 
 import { Warning } from '@phosphor-icons/react';
+import { sessionDurationSeconds } from './report-insights';
 import type { TFunction } from '@/lib/i18n';
 import {
   formatDuration,
@@ -117,7 +118,7 @@ export function ReportSidebar({
           <MetricRow
             asDefinition
             label={t('review.duration')}
-            value={formatDuration(session?.duration_seconds)}
+            value={formatDuration(sessionDurationSeconds(session))}
           />
           <MetricRow
             asDefinition

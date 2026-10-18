@@ -122,6 +122,8 @@ export interface Chapter {
   start_ms: number;
   end_ms: number;
   sentence_text: string;
+  /** Set by the rich-media worker (round 4); inferred when absent. */
+  speaker?: 'ai' | 'candidate' | null;
 }
 
 export interface SessionConsent {

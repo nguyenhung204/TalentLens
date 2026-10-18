@@ -30,6 +30,7 @@ vi.mock('@/features/reports/api', () => ({
   listReports: h.listReports,
   loadCandidateReview: h.loadCandidateReview,
   requestCandidateReportPdf: h.requestCandidateReportPdf,
+  getTranscriptReview: () => Promise.resolve(null),
 }));
 vi.mock('@/lib/visibility-poll', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/visibility-poll')>();

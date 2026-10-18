@@ -24,6 +24,13 @@ export interface ReportMediaBundle {
     status?: 'pending' | 'ready' | 'failed' | string;
     error_message?: string | null;
   } | null;
+  /** P4 (round 4). Absent for older sessions; normalised by report-insights. */
+  proctoringEvents?: unknown;
+  proctoring_events?: unknown;
+  captureFlags?: string[];
+  capture_flags?: string[];
+  recordingStartedAt?: string | null;
+  recording_started_at?: string | null;
 }
 
 /** One HR report queue entry, keyed by the completed interview session. */
@@ -38,6 +45,10 @@ export interface ReportListItem {
   report_status: 'ready' | 'processing' | 'attention';
   pip_status: string | null;
   pip_error: string | null;
+  /** GREEN | YELLOW | RED; null until the integrity worker has run. */
+  integrity_tag?: string | null;
+  final_trust_score?: number | string | null;
+  needs_re_evaluation?: boolean;
 }
 
 /** A non-critical report resource: unavailable data should not hide the report. */

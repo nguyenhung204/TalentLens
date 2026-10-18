@@ -12,7 +12,10 @@ import {
   trustTone,
 } from '@/lib/report-model';
 import type { IntegrityReport, InterruptEvent, TechnicalEvent, TechnicalReport } from '@/types/report';
+import type { ProctoringEvent } from '@/types/report-proctoring';
 import { EmptyNote, Eyebrow, LogRow, MetricRow, Notice, Pill, ReportCard, SectionTitle, StatCell } from './primitives';
+import { ProctoringTimeline } from './proctoring-timeline';
+import { countEventsByType, signalSubScores, voiceStatusKey } from './report-insights';
 
 interface Props {
   t: TFunction;
@@ -21,6 +24,11 @@ interface Props {
   integrityReport: IntegrityReport | null;
   interruptEvents: InterruptEvent[];
   technicalEvents: TechnicalEvent[];
+  /** P4; empty for sessions recorded before round 4. */
+  proctoringEvents?: ProctoringEvent[];
+  captureFlags?: string[];
+  pipPlaybackUrl?: string | null;
+  pipStatus?: string | null;
 }
 
 type SignalKind = 'count' | 'duration' | 'percent' | 'voiceStatus';
@@ -50,17 +58,25 @@ export function TabProctor({
   integrityReport,
   interruptEvents,
   technicalEvents,
+  proctoringEvents = [],
+  captureFlags = [],
+  pipPlaybackUrl = null,
+  pipStatus = null,
 }: Props) {
   const alerts = securityAlerts(integrityReport);
   const needsReview = alerts.length > 0 || interruptEvents.length > 0 ||
     (integrityReport?.integrity_tag != null && integrityReport.integrity_tag.toUpperCase() !== 'GREEN');
-  const scorecard = integrityReport?.scorecard ?? {};
+  // Sub-scores live in scorecard.weights_applied (the scorecard is the full
+  // worker report); reading scorecard.voice_score never matched anything.
+  const subScores = signalSubScores(integrityReport);
   const signalScores = [
-    { label: t('review.signalVoiceConsistency'), value: toNumber(scorecard.voice_score) },
-    { label: t('review.signalAnswerRhythm'), value: toNumber(scorecard.cadence_score) },
-    { label: t('review.signalCameraObservation'), value: toNumber(scorecard.vision_score) },
+    { label: t('review.signalVoiceConsistency'), value: subScores.voice },
+    { label: t('review.signalAnswerRhythm'), value: subScores.cadence },
+    { label: t('review.signalCameraObservation'), value: subScores.vision },
   ].filter((signal): signal is { label: string; value: number } => signal.value != null);
   const trust = toNumber(integrityReport?.final_trust_score);
+  const stats = proctorStats(technicalReport, integrityReport, interruptEvents, technicalEvents, proctoringEvents);
+  const visionUnavailable = captureFlags.includes('vision_unavailable');
 
   return (
     <div className="space-y-6">
@@ -73,9 +89,25 @@ export function TabProctor({
         <p className="mt-1">{t('review.conditionsHint')}</p>
       </Notice>
 
+      <ProctoringTimeline
+        t={t}
+        events={proctoringEvents}
+        captureFlags={captureFlags}
+        pipPlaybackUrl={pipPlaybackUrl}
+        pipStatus={pipStatus}
+      />
+
       {integrityReport ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <SignalPanel title={t('review.cameraObservations')} rows={signalRows(integrityReport.vision_telemetry, VISION_FIELDS, t)} t={t} />
+          <SignalPanel
+            title={t('review.cameraObservations')}
+            rows={
+              visionUnavailable
+                ? [{ label: t('review.signalCameraObservation'), value: t('report.vision.unavailable') }]
+                : signalRows(integrityReport.vision_telemetry, VISION_FIELDS, t)
+            }
+            t={t}
+          />
           <SignalPanel title={t('review.voiceObservations')} rows={signalRows(integrityReport.voice_biometrics, VOICE_FIELDS, t)} t={t} />
           <SignalPanel title={t('review.answerObservations')} rows={signalRows(integrityReport.behavioral_cadence, CADENCE_FIELDS, t)} t={t} />
         </div>
@@ -83,12 +115,14 @@ export function TabProctor({
         <EmptyNote>{t('review.noIntegrityReport')}</EmptyNote>
       )}
 
-      {technicalReport ? (
-        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-4">
-          <StatCell label={t('review.facePresent')} value={formatPercent(technicalReport.face_present_ratio)} />
-          <StatCell label={t('review.cameraCoverage')} value={formatPercent(technicalReport.camera_coverage_ratio)} />
-          <StatCell label={t('review.tabSwitches')} value={technicalReport.tab_switch_count} />
-          <StatCell label={t('review.screenShareStops')} value={technicalReport.screen_share_stop_count} />
+      {stats ? (
+        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-3" data-testid="proctor-stats">
+          <StatCell label={t('review.facePresent')} value={stats.facePresent ?? t('report.stats.noData')} />
+          <StatCell label={t('review.cameraCoverage')} value={stats.cameraCoverage ?? t('report.stats.noData')} />
+          <StatCell label={t('review.tabSwitches')} value={stats.tabSwitches} />
+          <StatCell label={t('report.stats.fullscreenExits')} value={stats.fullscreenExits} />
+          <StatCell label={t('review.screenShareStops')} value={stats.screenShareStops} />
+          <StatCell label={t('report.stats.cameraStops')} value={stats.cameraStops} />
         </div>
       ) : (
         <EmptyNote>{t('review.noTechnicalReport')}</EmptyNote>
@@ -181,12 +215,8 @@ function signalRows(source: Record<string, unknown> | null, fields: SignalField[
 function signalValue(value: unknown, kind: SignalKind, t: TFunction): string {
   if (kind === 'duration') return formatMs(toNumber(value) ?? 0);
   if (kind === 'percent') return formatPercent(toNumber(value));
-  if (kind === 'voiceStatus') {
-    const status = String(value).toUpperCase();
-    if (status.includes('INSUFFICIENT_AUDIO')) return t('review.voiceNotEnoughAudio');
-    if (status === 'READY' || status === 'OK') return t('review.voiceCheckComplete');
-    return t('review.signalUnavailable');
-  }
+  // The worker writes COMPLETED (voice.py); READY/OK are kept for old rows.
+  if (kind === 'voiceStatus') return t(voiceStatusKey(value));
   return String(toNumber(value) ?? 0);
 }
 
@@ -202,4 +232,53 @@ function stabilityLabel(tag: string | null | undefined, t: TFunction): string {
     case 'RED': return t('review.stabilityConcern');
     default: return t('review.stabilityUnavailable');
   }
+}
+
+export interface ProctorStats {
+  facePresent: string | null;
+  cameraCoverage: string | null;
+  tabSwitches: number;
+  fullscreenExits: number;
+  screenShareStops: number;
+  cameraStops: number;
+}
+
+/**
+ * Stat cells. technical_reports is rarely written, so ratios fall back to the
+ * integrity vision telemetry and counts to the raw interrupt, technical and
+ * P4 events instead of rendering empty cells.
+ */
+export function proctorStats(
+  technical: TechnicalReport | null,
+  integrity: IntegrityReport | null,
+  interrupts: InterruptEvent[],
+  technicalEvents: TechnicalEvent[],
+  proctoringEvents: ProctoringEvent[],
+): ProctorStats | null {
+  const hasData =
+    technical != null || integrity != null || interrupts.length > 0 ||
+    technicalEvents.length > 0 || proctoringEvents.length > 0;
+  if (!hasData) return null;
+  const vision = integrity?.vision_telemetry ?? {};
+  const faceRatio =
+    toNumber(technical?.face_present_ratio) ??
+    toNumber(vision.face_present_ratio) ??
+    toNumber(vision.face_in_frame_ratio);
+  const coverage = toNumber(technical?.camera_coverage_ratio);
+  const reasons = interrupts.flatMap((event) => event.reasons ?? []);
+  const byType = countEventsByType(proctoringEvents);
+  const count = (techType: string, reason: string, p4Type: string) =>
+    Math.max(
+      technicalEvents.filter((event) => event.event_type === techType).length,
+      reasons.filter((value) => value === reason).length,
+      byType.get(p4Type) ?? 0,
+    );
+  return {
+    facePresent: faceRatio == null ? null : formatPercent(faceRatio),
+    cameraCoverage: coverage == null ? null : formatPercent(coverage),
+    tabSwitches: technical?.tab_switch_count ?? count('tab_hidden', 'tab_hidden', 'tab_hidden'),
+    fullscreenExits: technical?.fullscreen_exit_count ?? count('fullscreen_exit', 'fullscreen_exit', 'fullscreen_exit'),
+    screenShareStops: technical?.screen_share_stop_count ?? count('screen_share_stopped', 'screen_share_stopped', 'screen_ended'),
+    cameraStops: count('camera_stopped', 'camera_stopped', 'camera_ended'),
+  };
 }

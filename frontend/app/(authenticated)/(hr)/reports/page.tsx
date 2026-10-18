@@ -1,17 +1,33 @@
 'use client';
 
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { FileText } from '@phosphor-icons/react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useI18n } from '@/lib/i18n';
 import { useReportsQuery } from '@/hooks/queries/use-reports';
 import type { ReportListItem } from '@/features/reports/types';
+import {
+  TAG_FILTERS,
+  filterReportsByTag,
+  reportIntegrityTag,
+  type TagFilter,
+} from '@/features/reports/list-filter';
 import { Badge, type BadgeVariant } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/data-table';
+
+function integrityBadgeVariant(tag: Exclude<TagFilter, 'all'>): BadgeVariant {
+  return tag === 'GREEN' ? 'success' : tag === 'YELLOW' ? 'warning' : tag === 'RED' ? 'destructive' : 'neutral';
+}
+
+function formatTrust(value: ReportListItem['final_trust_score']): string {
+  const num = value == null || value === '' ? NaN : Number(value);
+  return Number.isFinite(num) ? `${Math.round((num <= 1 ? num * 100 : num))}%` : '-';
+}
 
 function reportBadgeVariant(status: ReportListItem['report_status']): BadgeVariant {
   return status === 'ready' ? 'success' : status === 'attention' ? 'destructive' : 'warning';
@@ -20,11 +36,13 @@ function reportBadgeVariant(status: ReportListItem['report_status']): BadgeVaria
 export default function ReportsPage() {
   const { t } = useI18n();
   const reportsQuery = useReportsQuery();
-  const reports = reportsQuery.data ?? [];
+  const [tagFilter, setTagFilter] = useState<TagFilter>('all');
+  const allReports = useMemo(() => reportsQuery.data ?? [], [reportsQuery.data]);
+  const reports = useMemo(() => filterReportsByTag(allReports, tagFilter), [allReports, tagFilter]);
   const loading = reportsQuery.isPending;
-  const readyCount = reports.filter((report) => report.report_status === 'ready').length;
-  const processingCount = reports.filter((report) => report.report_status === 'processing').length;
-  const attentionCount = reports.filter((report) => report.report_status === 'attention').length;
+  const readyCount = allReports.filter((report) => report.report_status === 'ready').length;
+  const processingCount = allReports.filter((report) => report.report_status === 'processing').length;
+  const attentionCount = allReports.filter((report) => report.report_status === 'attention').length;
 
   const columns: ColumnDef<ReportListItem, unknown>[] = [
     {
@@ -38,6 +56,24 @@ export default function ReportsPage() {
     {
       accessorKey: 'report_status', header: t('reports.colStatus'),
       cell: ({ row }) => <Badge variant={reportBadgeVariant(row.original.report_status)}>{t(`reports.status.${row.original.report_status}` as 'reports.status.ready')}</Badge>,
+    },
+    {
+      id: 'integrity', header: t('report.list.colIntegrity'),
+      accessorFn: (row) => reportIntegrityTag(row),
+      cell: ({ row }) => {
+        const tag = reportIntegrityTag(row.original);
+        return (
+          <div className="flex flex-col items-start gap-1">
+            <Badge variant={integrityBadgeVariant(tag)}>{t(`report.list.tag.${tag}`)}</Badge>
+            {row.original.needs_re_evaluation && <span className="text-[11px] text-warning">{t('report.list.needsReEval')}</span>}
+          </div>
+        );
+      },
+    },
+    {
+      id: 'trust', header: t('report.list.colTrust'),
+      accessorFn: (row) => Number(row.final_trust_score ?? -1),
+      cell: ({ row }) => <span className="font-report-mono text-[12px] tabular-nums text-foreground">{formatTrust(row.original.final_trust_score)}</span>,
     },
     {
       accessorKey: 'session_id', header: t('reports.colSessionId'),
@@ -65,9 +101,28 @@ export default function ReportsPage() {
         </>}
       </div>
 
+      {!loading && allReports.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('report.list.filterTag')}>
+          <span className="text-[12px] text-muted">{t('report.list.filterTag')}:</span>
+          {TAG_FILTERS.map((value) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={tagFilter === value}
+              onClick={() => setTagFilter(value)}
+              className={`rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
+                tagFilter === value ? 'border-accent bg-accent text-white' : 'border-border text-muted hover:text-foreground'
+              }`}
+            >
+              {value === 'all' ? t('report.list.filterAll') : t(`report.list.tag.${value}`)}
+            </button>
+          ))}
+        </div>
+      )}
+
       {loading ? (
         <div className="space-y-2"><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /></div>
-      ) : reports.length === 0 ? (
+      ) : allReports.length === 0 ? (
         <EmptyState icon={<FileText size={34} />} title={t('reports.emptyTitle')} description={t('reports.emptyDescription')} />
       ) : (
         <DataTable columns={columns} data={reports} searchPlaceholder={t('reports.search')} emptyMessage={t('reports.emptySearch')} />

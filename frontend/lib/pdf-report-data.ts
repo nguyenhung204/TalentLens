@@ -12,6 +12,7 @@ export interface PdfQaEntry {
   answer_summary?: string | null;
   expected_answer_fit?: string | null;
   semantic_match?: Record<string, unknown> | null;
+  feedback?: Record<string, unknown> | null;
 }
 
 export interface PdfSessionDetail {
@@ -20,6 +21,12 @@ export interface PdfSessionDetail {
   summary: Record<string, unknown> | null;
   coverage_json?: unknown;
   cv_document_id?: string | null;
+  started_at?: string | null;
+  created_at?: string | null;
+  completed_at?: string | null;
+  duration_seconds?: number | null;
+  attempt_count?: number | null;
+  max_attempts?: number | null;
   questions: PdfQaEntry[];
 }
 
@@ -38,6 +45,10 @@ export interface PdfReportBundle {
   cv: CvAnalysisResult | null;
   jdMatch: JdMatchResult | null;
   integrity: Record<string, unknown> | null;
+  /** Raw media bundle (P4 proctoring events, interrupts); null if unavailable. */
+  media?: Record<string, unknown> | null;
+  /** P6 corrections; null when the endpoint is unavailable. */
+  transcriptReview?: { corrections?: Array<{ question_index: number }> } | null;
   error: string | null;
 }
 
@@ -87,12 +98,19 @@ export async function loadPdfReportBundle(
 
     let chapters: PdfChapter[] = [];
     let integrity: Record<string, unknown> | null = null;
-    const mediaRes = await serverGet(`/media/sessions/${sessionId}`, authToken);
+    let media: Record<string, unknown> | null = null;
+    const [mediaRes, reviewRes] = await Promise.all([
+      serverGet(`/media/sessions/${sessionId}`, authToken),
+      serverGet(`/reports/${sessionId}/transcript-review`, authToken).catch(() => null),
+    ]);
     if (mediaRes.ok) {
-      const media = await mediaRes.json();
-      chapters = media.chapters ?? media.sentence_transcript ?? [];
-      integrity = media.integrity_report ?? null;
+      media = (await mediaRes.json()) as Record<string, unknown>;
+      chapters = (media.chapters ?? media.sentence_transcript ?? []) as PdfChapter[];
+      integrity = (media.integrity_report as Record<string, unknown> | null) ?? null;
     }
+    const transcriptReview = reviewRes?.ok
+      ? ((await reviewRes.json()) as PdfReportBundle['transcriptReview'])
+      : null;
 
     let cv: CvAnalysisResult | null = null;
     let jdMatch: JdMatchResult | null = null;
@@ -113,7 +131,7 @@ export async function loadPdfReportBundle(
       }
     }
 
-    return { session, chapters, cv, jdMatch, integrity, error: null };
+    return { session, chapters, cv, jdMatch, integrity, media, transcriptReview, error: null };
   } catch (e) {
     return {
       session: null,
