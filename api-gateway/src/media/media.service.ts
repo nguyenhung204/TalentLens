@@ -109,8 +109,16 @@ export class MediaService {
     return result.rows[0];
   }
 
-  async listForSession(userId: string, sessionId: string) {
-    const session = await this.access.assertReadAccess(userId, sessionId);
+  async listForSession(
+    userId: string,
+    sessionId: string,
+    viewer: { platformAdmin?: boolean } = {},
+  ) {
+    const session = await this.access.assertReadAccess(
+      userId,
+      sessionId,
+      viewer,
+    );
     const media = await this.db.query(
       `SELECT * FROM interview_media WHERE session_id = $1 ORDER BY question_index, start_ms`,
       [sessionId],

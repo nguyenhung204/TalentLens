@@ -87,8 +87,12 @@ export class ReportReEvaluationService implements OnModuleDestroy {
   async request(
     userId: string,
     sessionId: string,
+    viewer: { platformAdmin?: boolean } = {},
   ): Promise<ReEvaluationStarted> {
-    const access = await this.access.load(userId, sessionId);
+    const access = await this.access.load(userId, sessionId, {
+      platformAdmin: viewer.platformAdmin,
+      operation: 're_evaluate',
+    });
     if (!RE_EVALUABLE_STATUSES.has(access.status)) {
       throw new BadRequestException(
         `Session ${sessionId} cannot be re-evaluated in status ${access.status}`,

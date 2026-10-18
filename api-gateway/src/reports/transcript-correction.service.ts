@@ -172,8 +172,12 @@ export class TranscriptCorrectionService {
   async getReview(
     userId: string,
     sessionId: string,
+    viewer: { platformAdmin?: boolean } = {},
   ): Promise<TranscriptReview> {
-    await this.access.load(userId, sessionId);
+    await this.access.load(userId, sessionId, {
+      platformAdmin: viewer.platformAdmin,
+      operation: 'transcript_review',
+    });
     const [corrections, session, run] = await Promise.all([
       this.db.query<TranscriptCorrectionView>(
         `SELECT tc.id, tc.question_index, tc.previous_text, tc.corrected_text,

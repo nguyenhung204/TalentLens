@@ -20,6 +20,7 @@ import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { Role } from '../auth/roles/role.enum';
 import { Roles } from '../auth/roles/roles.decorator';
 import { RolesGuard } from '../auth/roles/roles.guard';
+import { isPlatformAdmin } from './admin-report-access';
 import { CorrectTranscriptDto } from './dto';
 import { ReportReEvaluationService } from './report-reevaluation.service';
 import {
@@ -67,7 +68,9 @@ export class ReportController {
     const accessToken =
       extractAccessTokenFromCookie(req) ??
       (authorization?.replace(/^Bearer\s+/i, '').trim() || undefined);
-    return this.reports.exportSessionPdf(user.sub, sessionId, accessToken);
+    return this.reports.exportSessionPdf(user.sub, sessionId, accessToken, {
+      platformAdmin: isPlatformAdmin(user),
+    });
   }
 
   @Get(':sessionId/audit')
@@ -76,7 +79,9 @@ export class ReportController {
     @CurrentUser() user: JwtPayload,
     @Param('sessionId') sessionId: string,
   ) {
-    return this.reports.getSessionAudit(user.sub, sessionId);
+    return this.reports.getSessionAudit(user.sub, sessionId, {
+      platformAdmin: isPlatformAdmin(user),
+    });
   }
 
   /** Corrections, re-evaluation status and the "needs re-evaluation" flag. */
@@ -86,7 +91,9 @@ export class ReportController {
     @CurrentUser() user: JwtPayload,
     @Param('sessionId') sessionId: string,
   ) {
-    return this.corrections.getReview(user.sub, sessionId);
+    return this.corrections.getReview(user.sub, sessionId, {
+      platformAdmin: isPlatformAdmin(user),
+    });
   }
 
   @Patch(':sessionId/transcript/:questionIndex')
@@ -113,7 +120,9 @@ export class ReportController {
     @CurrentUser() user: JwtPayload,
     @Param('sessionId') sessionId: string,
   ) {
-    return this.reEvaluation.request(user.sub, sessionId);
+    return this.reEvaluation.request(user.sub, sessionId, {
+      platformAdmin: isPlatformAdmin(user),
+    });
   }
 }
 

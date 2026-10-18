@@ -1,13 +1,17 @@
 import {
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { DatabaseService } from '../database';
+import { recordAdminReportAccess } from '../reports/admin-report-access';
 
 /** Who may write (the candidate) or read (candidate or org HR) session media. */
 @Injectable()
 export class MediaSessionAccess {
+  private readonly logger = new Logger(MediaSessionAccess.name);
+
   constructor(private readonly db: DatabaseService) {}
 
   /** Only the candidate who owns the session may upload its media. */
@@ -25,8 +29,15 @@ export class MediaSessionAccess {
     return result.rows[0];
   }
 
-  /** The candidate, or an HR member of the campaign's organization. */
-  async assertReadAccess(userId: string, sessionId: string) {
+  /**
+   * The candidate, an HR member of the campaign's organization, or a
+   * platform admin (cross-organization support access, always audited).
+   */
+  async assertReadAccess(
+    userId: string,
+    sessionId: string,
+    options: { platformAdmin?: boolean } = {},
+  ) {
     const result = await this.db.query(
       `SELECT s.id, s.user_id, s.campaign_id, s.status
        FROM interview_sessions s WHERE s.id = $1`,
@@ -45,6 +56,19 @@ export class MediaSessionAccess {
         [session.campaign_id, userId],
       );
       if (hr.rows[0]) return session;
+    }
+    if (options.platformAdmin) {
+      const org = await this.db.query<{ organization_id: string | null }>(
+        `SELECT organization_id FROM campaigns WHERE id = $1`,
+        [session.campaign_id ?? null],
+      );
+      await recordAdminReportAccess(this.db, this.logger, {
+        actorUserId: userId,
+        sessionId,
+        organizationId: org.rows[0]?.organization_id ?? null,
+        operation: 'media_read',
+      });
+      return session;
     }
     throw new ForbiddenException('No access to this session media');
   }
