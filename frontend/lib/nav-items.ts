@@ -14,6 +14,8 @@ import {
   Gauge,
   VideoCamera,
   FileText,
+  Pulse,
+  WarningCircle,
 } from '@phosphor-icons/react';
 import { useAuthStore } from '@/stores/auth-store';
 
@@ -42,6 +44,10 @@ export const NAV_ITEMS: NavItem[] = [
   { href: '/reports', labelKey: 'nav.reports', icon: FileText, hrOnly: true },
   { href: '/settings', labelKey: 'nav.settings', icon: SlidersHorizontal, hrOnly: true },
   { href: '/candidate', labelKey: 'nav.home', icon: House, candidateOnly: true },
+  // Admin: operations first (the post-login landing page), then data and config.
+  // The full grouped admin menu lives in components/admin/admin-nav.tsx.
+  { href: '/admin/system', labelKey: 'admin.nav.system', icon: Pulse, adminOnly: true },
+  { href: '/admin/sessions', labelKey: 'admin.nav.sessions', icon: WarningCircle, adminOnly: true },
   { href: '/question-bank', labelKey: 'nav.questionBank', icon: Question, adminOnly: true },
   { href: '/admin/analytics', labelKey: 'nav.analytics', icon: ChartBar, adminOnly: true },
   { href: '/admin/settings', labelKey: 'nav.platformSettings', icon: Buildings, adminOnly: true },

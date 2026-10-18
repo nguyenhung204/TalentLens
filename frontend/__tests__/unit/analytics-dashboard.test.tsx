@@ -6,17 +6,17 @@ import React from 'react';
 const mockReplace = vi.fn();
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: mockReplace }),
+  usePathname: () => '/admin/analytics',
 }));
 
 // Configurable auth store mock
 let mockUser: { email: string; roles: string[] } | null = null;
 
 vi.mock('@/stores/auth-store', () => ({
-  useAuthStore: () => ({
-    isAuthenticated: !!mockUser,
-    isLoading: false,
-    user: mockUser,
-  }),
+  useAuthStore: (selector?: (state: unknown) => unknown) => {
+    const state = { isAuthenticated: !!mockUser, isLoading: false, user: mockUser };
+    return selector ? selector(state) : state;
+  },
 }));
 
 // Configurable analytics store mock
@@ -63,43 +63,27 @@ describe('AnalyticsPage', () => {
     cleanup();
   });
 
-  // --- Role-based access control ---
+  // --- Access control lives in the admin layout (AdminGuard) ---
 
-  describe('role-based access control', () => {
-    it('redirects non-admin users to home', () => {
+  describe('access control', () => {
+    it('does not run its own role check or redirect', () => {
       mockUser = { email: 'user@example.com', roles: ['candidate'] };
       renderAnalytics();
-
-      expect(mockReplace).toHaveBeenCalledWith('/');
-    });
-
-    it('redirects users with no roles to home', () => {
-      mockUser = { email: 'user@example.com', roles: [] };
-      renderAnalytics();
-
-      expect(mockReplace).toHaveBeenCalledWith('/');
-    });
-
-    it('redirects when user is null', () => {
-      mockUser = null;
-      renderAnalytics();
-
-      expect(mockReplace).toHaveBeenCalledWith('/');
-    });
-
-    it('does not redirect admin users', () => {
-      mockUser = { email: 'admin@example.com', roles: ['admin'] };
-      renderAnalytics();
-
       expect(mockReplace).not.toHaveBeenCalled();
     });
 
-    it('renders nothing for non-admin before redirect completes', () => {
-      mockUser = { email: 'user@example.com', roles: ['candidate'] };
-      const { container } = renderAnalytics();
-
-      // The page returns null when access is denied
-      expect(container.innerHTML).toBe('');
+    it('admin layout redirects non-admin users and hides the page', async () => {
+      mockUser = { email: 'user@example.com', roles: ['recruiter'] };
+      const { default: AdminLayout } = await import('@/app/(authenticated)/admin/layout');
+      render(
+        <I18nProvider>
+          <AdminLayout>
+            <p>secret</p>
+          </AdminLayout>
+        </I18nProvider>,
+      );
+      expect(mockReplace).toHaveBeenCalledWith('/jobs');
+      expect(screen.queryByText('secret')).not.toBeInTheDocument();
     });
   });
 

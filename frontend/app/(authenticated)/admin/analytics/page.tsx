@@ -1,43 +1,29 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { useI18n } from '@/lib/i18n';
-import { useAuthStore } from '@/stores/auth-store';
+import { useEffect } from 'react';
+import { useI18n, type TFunction } from '@/lib/i18n';
 import { useAnalyticsStore } from '@/stores/analytics-store';
 import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 
+/** Localized duration, e.g. "3 phút 5 giây" / "3m 5s". */
+function formatDuration(seconds: number | null | undefined, t: TFunction): string {
+  if (seconds == null || !Number.isFinite(seconds)) return '-';
+  const total = Math.max(0, Math.round(seconds));
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return t('admin.analytics.duration', { minutes: mins, seconds: secs });
+}
+
+/** Access is enforced once by the admin layout (AdminGuard); no per-page check. */
 export default function AnalyticsPage() {
-  const router = useRouter();
   const { t } = useI18n();
-  const { user } = useAuthStore();
   const { metrics, isLoading, error, filters, fetchAnalytics, setFilters } =
     useAnalyticsStore();
 
-  const [accessChecked, setAccessChecked] = useState(false);
-
-  // Check admin role on mount; redirect non-admin users
   useEffect(() => {
-    if (!user || !user.roles.includes('admin')) {
-      router.replace('/');
-      return;
-    }
-    setAccessChecked(true);
     fetchAnalytics();
-  }, [user, router, fetchAnalytics]);
-
-  // Don't render until access is confirmed
-  if (!accessChecked) {
-    return null;
-  }
-
-  function formatDuration(seconds: number | null | undefined): string {
-    if (seconds == null || !Number.isFinite(seconds)) return '-';
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.round(seconds % 60);
-    return `${mins}m ${secs}s`;
-  }
+  }, [fetchAnalytics]);
 
   return (
     <div className="space-y-6">
@@ -111,9 +97,9 @@ export default function AnalyticsPage() {
               }
               className="field-control"
             >
-              <option value="daily">Daily</option>
-              <option value="weekly">Weekly</option>
-              <option value="monthly">Monthly</option>
+              <option value="daily">{t('admin.analytics.daily')}</option>
+              <option value="weekly">{t('admin.analytics.weekly')}</option>
+              <option value="monthly">{t('admin.analytics.monthly')}</option>
             </select>
           </div>
         </div>
@@ -143,7 +129,7 @@ export default function AnalyticsPage() {
             />
             <MetricCard
               label={t('analytics.avgDuration')}
-              value={formatDuration(metrics.averageDuration)}
+              value={formatDuration(metrics.averageDuration, t)}
             />
           </div>
         )

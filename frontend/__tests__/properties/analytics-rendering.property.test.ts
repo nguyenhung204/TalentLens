@@ -25,8 +25,9 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/i18n', () => ({
   useI18n: () => ({
     locale: 'en',
-    t: (key: string) => {
+    t: (key: string, params?: Record<string, string | number>) => {
       const translations: Record<string, string> = {
+        'admin.analytics.duration': '{minutes}m {seconds}s',
         'analytics.title': 'Analytics',
         'analytics.totalSessions': 'Total Sessions',
         'analytics.completedSessions': 'Completed Sessions',
@@ -36,7 +37,10 @@ vi.mock('@/lib/i18n', () => ({
         'analytics.periodEnd': 'End Date',
         'analytics.granularity': 'Granularity',
       };
-      return translations[key] ?? key;
+      const template = translations[key] ?? key;
+      return template.replace(/\{(\w+)\}/g, (m, name: string) =>
+        params && name in params ? String(params[name]) : m,
+      );
     },
     setLocale: vi.fn(),
   }),

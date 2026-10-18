@@ -1,11 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useI18n } from '@/lib/i18n';
-import { useAuthStore } from '@/stores/auth-store';
 import { Card } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { EmptyState } from '@/components/ui/empty-state';
+import { SettingsDiffDialog } from '@/components/admin/settings-diff-dialog';
 import {
   listPlatformSettings,
   updatePlatformSettings,
@@ -31,6 +32,7 @@ function SettingControl({
   draft: string;
   onChange: (key: string, value: string) => void;
 }) {
+  const { t } = useI18n();
   const isDirty = draft !== setting.value;
 
   if (setting.type === 'boolean') {
@@ -55,7 +57,7 @@ function SettingControl({
           />
         </div>
         <span className={`text-sm ${isDirty ? 'font-medium text-primary' : 'text-muted'}`}>
-          {draft === 'true' ? 'Enabled' : 'Disabled'}
+          {draft === 'true' ? t('admin.settings.on') : t('admin.settings.off')}
         </span>
       </label>
     );
@@ -134,9 +136,10 @@ function SettingRow({
   draft: string;
   onChange: (key: string, value: string) => void;
 }) {
+  const { t, locale } = useI18n();
   const isDirty = draft !== setting.value;
   const updated = new Date(setting.updated_at);
-  const dateStr = updated.toLocaleString(undefined, {
+  const dateStr = updated.toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-GB', {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
@@ -155,7 +158,7 @@ function SettingRow({
             <p className="text-sm font-medium text-foreground">{setting.label}</p>
             {isDirty && (
               <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary">
-                changed
+                {t('admin.settings.changed')}
               </span>
             )}
           </div>
@@ -163,8 +166,9 @@ function SettingRow({
             {setting.description}
           </p>
           <p className="mt-1 text-[11px] text-muted/60">
-            key: <code className="font-mono">{setting.key}</code>
-            {' · '}updated {dateStr}
+            <code className="font-mono">{setting.key}</code>
+            {' · '}
+            {t('adminSettings.updatedAt', { date: dateStr })}
           </p>
         </div>
         <div className="shrink-0 pt-0.5">
@@ -213,28 +217,18 @@ function GroupCard({
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
+/** Access is enforced by the admin layout (AdminGuard). */
 export default function AdminSettingsPage() {
-  const router = useRouter();
   const { t } = useI18n();
-  const { user } = useAuthStore();
 
-  const [accessChecked, setAccessChecked] = useState(false);
   const [settings, setSettings] = useState<PlatformSetting[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const saveErrorRef = useRef<string | null>(null);
-
-  // ── Access guard ────────────────────────────────────────────────────────
-  useEffect(() => {
-    if (!user || !user.roles.includes('admin')) {
-      router.replace('/');
-      return;
-    }
-    setAccessChecked(true);
-  }, [user, router]);
+  const [search, setSearch] = useState('');
+  const [reviewOpen, setReviewOpen] = useState(false);
 
   // ── Load settings ───────────────────────────────────────────────────────
   const load = useCallback(async () => {
@@ -252,8 +246,8 @@ export default function AdminSettingsPage() {
   }, [t]);
 
   useEffect(() => {
-    if (accessChecked) load();
-  }, [accessChecked, load]);
+    void load();
+  }, [load]);
 
   // ── Draft management ────────────────────────────────────────────────────
   const handleChange = useCallback((key: string, value: string) => {
@@ -266,11 +260,10 @@ export default function AdminSettingsPage() {
 
   const isDirty = dirtyEntries.length > 0;
 
-  // ── Save ────────────────────────────────────────────────────────────────
+  // ── Save (after the operator reviewed the diff) ─────────────────────────
   const handleSave = async () => {
     if (!isDirty) return;
     setIsSaving(true);
-    saveErrorRef.current = null;
     setError(null);
     try {
       await updatePlatformSettings(dirtyEntries);
@@ -279,6 +272,7 @@ export default function AdminSettingsPage() {
       setSettings(fresh);
       setDrafts(Object.fromEntries(fresh.map((s) => [s.key, s.value])));
       setSavedAt(new Date());
+      setReviewOpen(false);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : t('adminSettings.saveError');
       setError(msg);
@@ -288,8 +282,18 @@ export default function AdminSettingsPage() {
   };
 
   // ── Grouped settings ────────────────────────────────────────────────────
+  const needle = search.trim().toLowerCase();
+  const visible = useMemo(
+    () =>
+      needle
+        ? settings.filter((s) =>
+            [s.key, s.label, s.description].some((v) => (v ?? '').toLowerCase().includes(needle)),
+          )
+        : settings,
+    [settings, needle],
+  );
   const byGroup: Record<string, PlatformSetting[]> = {};
-  for (const s of settings) {
+  for (const s of visible) {
     (byGroup[s.group_name] ??= []).push(s);
   }
   const orderedGroups = [
@@ -300,8 +304,6 @@ export default function AdminSettingsPage() {
       ),
     ),
   ];
-
-  if (!accessChecked) return null;
 
   return (
     <div className="space-y-6">
@@ -327,7 +329,7 @@ export default function AdminSettingsPage() {
             </span>
           )}
           <button
-            onClick={handleSave}
+            onClick={() => setReviewOpen(true)}
             disabled={!isDirty || isSaving}
             className="btn-primary px-4 py-2 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
           >
@@ -373,6 +375,42 @@ export default function AdminSettingsPage() {
           ))}
         </div>
       )}
+
+      {!isLoading && settings.length > 0 && (
+        <div>
+          <label htmlFor="settings-search" className="sr-only">
+            {t('admin.settings.search')}
+          </label>
+          <Input
+            id="settings-search"
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t('admin.settings.searchPlaceholder')}
+            className="max-w-md"
+          />
+        </div>
+      )}
+
+      {!isLoading && needle && orderedGroups.length === 0 && (
+        <EmptyState title={t('admin.settings.noMatch')} />
+      )}
+
+      <SettingsDiffDialog
+        open={reviewOpen}
+        onOpenChange={setReviewOpen}
+        changes={dirtyEntries.map((entry) => {
+          const original = settings.find((s) => s.key === entry.key);
+          return {
+            key: entry.key,
+            label: original?.label ?? entry.key,
+            before: original?.value ?? '',
+            after: entry.value,
+          };
+        })}
+        saving={isSaving}
+        onConfirm={() => void handleSave()}
+      />
 
       {/* Settings groups */}
       {!isLoading && (
