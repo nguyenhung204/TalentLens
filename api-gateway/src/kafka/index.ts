@@ -8,4 +8,7 @@ export {
   DLQ_HEADER_SOURCE_TOPIC,
   type DeadLetterInput,
 } from './kafka-dead-letter.service';
-export { isTransientConsumerError } from './consumer-errors';
+export {
+  isTransientConsumerError,
+  PermanentConsumerError,
+} from './consumer-errors';

@@ -1,5 +1,8 @@
 import { KafkaDeadLetterService } from './kafka-dead-letter.service';
-import { isTransientConsumerError } from './consumer-errors';
+import {
+  isTransientConsumerError,
+  PermanentConsumerError,
+} from './consumer-errors';
 
 describe('KafkaDeadLetterService', () => {
   const message = {
@@ -89,6 +92,9 @@ describe('KafkaDeadLetterService', () => {
 });
 
 describe('isTransientConsumerError', () => {
+  const grpcError = (code: number) =>
+    Object.assign(new Error(`${code} grpc`), { code });
+
   it.each([
     [{ code: 'ECONNREFUSED' }, true],
     [{ code: '08006' }, true],
@@ -102,5 +108,43 @@ describe('isTransientConsumerError', () => {
     [null, false],
   ])('%p -> %p', (error, expected) => {
     expect(isTransientConsumerError(error)).toBe(expected);
+  });
+
+  it.each([
+    [
+      'pg-pool connect timeout',
+      new Error('timeout exceeded when trying to connect'),
+    ],
+    ['pg connection drop', new Error('Connection terminated unexpectedly')],
+    ['ioredis closed connection', new Error('Connection is closed.')],
+    ['gRPC DEADLINE_EXCEEDED', grpcError(4)],
+    ['gRPC RESOURCE_EXHAUSTED', grpcError(8)],
+    ['gRPC UNAVAILABLE', grpcError(14)],
+    [
+      'undici fetch failure',
+      new TypeError('fetch failed', { cause: new Error('ECONNRESET') }),
+    ],
+  ])('retries unknown infrastructure failure: %s', (_label, error) => {
+    expect(isTransientConsumerError(error)).toBe(true);
+  });
+
+  it.each([
+    ['JSON decode', new SyntaxError('Unexpected token } in JSON')],
+    [
+      'missing payload field',
+      new TypeError("Cannot read properties of undefined (reading 'id')"),
+    ],
+    [
+      'validation library',
+      Object.assign(new Error('invalid'), { name: 'ValidationError' }),
+    ],
+    [
+      'pg invalid input',
+      Object.assign(new Error('bad uuid'), { code: '22P02' }),
+    ],
+    ['pg unique violation', Object.assign(new Error('dup'), { code: '23505' })],
+    ['explicit business poison', new PermanentConsumerError('turn mismatch')],
+  ])('dead-letters known poison: %s', (_label, error) => {
+    expect(isTransientConsumerError(error)).toBe(false);
   });
 });
