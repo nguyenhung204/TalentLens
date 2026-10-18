@@ -25,6 +25,7 @@ from ..context_budget import (
 )
 from ..question_gen import LANGUAGE_SYSTEM_INSTRUCTIONS
 from .contracts import RouteNextTurnResult, TopicCandidateModel
+from .prompts import ROUTE_BRIDGE_POOL_NEXT
 from .response_policy import (
     apply_follow_up_validation,
     attach_follow_up,
@@ -36,6 +37,7 @@ from .response_policy import (
     parse_concepts_delta,
     parse_overlap_hits,
     parse_topic_candidate,
+    pick_bridge,
     route_next_turn_fallback,
     truncate_route_reason,
     validate_spoken_language,
@@ -315,7 +317,12 @@ def execute_route_next_turn(
         parsed["action"] = action
         parsed["follow_up"] = candidate
         if action == "next" and original_action in ("follow_up", "confirm"):
-            parsed["spoken_text"] = ROUTE_FALLBACK_SPOKEN[lang]
+            parsed["spoken_text"] = pick_bridge(
+                ROUTE_BRIDGE_POOL_NEXT,
+                lang,
+                request.session_id or "",
+                len(request.conversation_history),
+            ) or ROUTE_FALLBACK_SPOKEN[lang]
         if action == "meta":
             # Compose a safe interaction reply: short ack/decline + re-anchor to the
             # current question. Never let the model's text carry answer content.
@@ -389,10 +396,12 @@ def execute_route_next_turn(
             request.session_id,
             exc,
         )
-        return route_next_turn_fallback(lang, reason=f"fallback:{exc}")
+        return route_next_turn_fallback(lang, reason=f"fallback:{exc}", request=request)
     except Exception as exc:  # noqa: BLE001 — never crash the live session
         logger.exception(
             "RouteNextTurn unexpected error; fallback next: session_id=%s",
             request.session_id,
         )
-        return route_next_turn_fallback(lang, reason=f"unexpected:{exc}")
+        return route_next_turn_fallback(
+            lang, reason=f"unexpected:{exc}", request=request
+        )

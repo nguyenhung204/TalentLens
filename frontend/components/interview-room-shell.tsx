@@ -27,6 +27,7 @@ import { forfeitReasons } from '@/lib/interview/forfeit-reason';
 import { ConnectionStatus } from './connection-status';
 import { AudioInputSelect } from './audio-input-select';
 import { AudioResumePrompt } from './audio-resume-prompt';
+import { RoomSupportActions } from './room-support-actions';
 import { useMicHealthEvents, type MicHealthEvent } from '@/lib/audio/mic-health-events';
 import { micHealthToSignal } from '@/lib/proctoring/mic-health-bridge';
 import { showToast } from './toast-stack';
@@ -430,7 +431,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
               className={
                 isGreeting
                   ? 'text-base leading-relaxed text-foreground'
-                  : 'text-sm leading-relaxed text-muted'
+                  : 'text-base font-medium leading-relaxed text-foreground'
               }
             >
               {currentQuestion.questionText}
@@ -453,15 +454,11 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
           thinking={isProcessing && !isPlaying}
           listening={showListeningChrome}
         />
-        {showListeningChrome && (
-          <button
-            type="button"
-            onClick={() => void submitCurrentAnswer()}
-            className="rounded-md bg-accent px-5 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-accent-hover"
-          >
-            {locale === 'vi' ? 'Xong, gửi câu trả lời' : 'Finish answer'}
-          </button>
-        )}
+        <RoomSupportActions
+          turnId={currentQuestion?.turnId}
+          listening={showListeningChrome}
+          onFinishAnswer={() => void submitCurrentAnswer()}
+        />
       </div>
 
       {/* Camera PiP */}

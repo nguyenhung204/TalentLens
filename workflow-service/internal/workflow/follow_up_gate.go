@@ -296,24 +296,32 @@ func runFollowUpGate(in FollowUpGateInput, candidate TopicCandidate, skipEvidenc
 	return base
 }
 
+// confirmFallbackSpoken / followUpFallbackSpoken use a placeholder in the
+// SESSION language when the topic is unknown (never Vietnamese in EN).
 func confirmFallbackSpoken(lang, topic string) string {
 	t := strings.TrimSpace(topic)
-	if t == "" {
-		t = "điểm đó"
-	}
 	if lang == "vi" {
-		return "Anh nghe em nhắc đến " + t + ", đúng không?"
+		if t == "" {
+			return "Tôi nghe bạn nhắc đến một điểm, bạn có thể nói lại giúp tôi được không?"
+		}
+		return "Tôi nghe bạn nhắc đến " + t + ", đúng không?"
+	}
+	if t == "" {
+		return "I think I heard you mention something — could you say it again?"
 	}
 	return "I heard you mention " + t + " — is that right?"
 }
 
 func followUpFallbackSpoken(lang, topic string) string {
 	t := strings.TrimSpace(topic)
-	if t == "" {
-		t = "điểm đó"
-	}
 	if lang == "vi" {
-		return "Em có thể nói rõ hơn về " + t + " được không?"
+		if t == "" {
+			t = "điểm đó"
+		}
+		return "Bạn có thể nói rõ hơn về " + t + " được không?"
+	}
+	if t == "" {
+		t = "that"
 	}
 	return "Could you tell me a bit more about " + t + "?"
 }

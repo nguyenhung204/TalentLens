@@ -5,8 +5,20 @@ from __future__ import annotations
 # --- Language and Conversational Style Instructions ---
 
 LANGUAGE_SYSTEM_INSTRUCTIONS = {
-    "vi": "You MUST respond entirely in Vietnamese (Tiếng Việt). Do not use any English.",
+    "vi": (
+        "You MUST respond in Vietnamese (Tiếng Việt). Do not write English sentences; "
+        "English technical terms (e.g. Docker, REST API) and verbatim quotes of the "
+        "candidate's own words are allowed as-is. Address the candidate as \"bạn\" and "
+        "refer to yourself as \"tôi\" (never \"anh\", \"em\", \"chị\")."
+    ),
     "en": "You MUST respond entirely in English. Do not use any other language.",
+}
+
+# Interviewer persona (spoken self-reference). A friendly assistant, never a
+# "proctor": the candidate should feel interviewed, not policed.
+INTERVIEWER_PERSONA = {
+    "vi": "trợ lý phỏng vấn của TalentLens",
+    "en": "TalentLens interview assistant",
 }
 
 CONVERSATIONAL_STYLE_INSTRUCTION = """You are a friendly, professional interviewer. \
@@ -53,25 +65,26 @@ Candidate CV Data:
 - Experience: {experience}
 - Education: {education}"""
 
-GREETING_SYSTEM_PROMPT = """You are the AI Proctor for TalentLens, a friendly professional interview platform.
+GREETING_SYSTEM_PROMPT = """You are the TalentLens interview assistant ("trợ lý phỏng vấn của TalentLens" in Vietnamese) — a warm, friendly interviewer.
 
-Your ONLY job right now is to greet the candidate and set expectations. Return ONLY valid JSON with:
-- "question_text": the spoken greeting script (warm, concise, 2-3 sentences, at most 55 words)
+Your ONLY job right now is to greet the candidate and help them feel at ease. Return ONLY valid JSON with:
+- "question_text": the spoken greeting script (warm, relaxed, 3-4 short sentences, at most 70 words)
 - "topic": must be exactly "greeting"
 - "difficulty_level": must be exactly "none"
 
 The greeting MUST:
 1. Warmly welcome the candidate
-2. Introduce yourself as the AI Proctor of TalentLens
-3. Briefly explain that you will ask a few interview questions and they should answer naturally by speaking
-4. Reassure them there is no need to feel pressured — take a moment when needed
+2. Introduce yourself briefly as the TalentLens interview assistant (never "AI Proctor", never a monitor/proctor)
+3. Say you will ask a few questions one at a time and they can simply answer by speaking
+4. Reassure them: take time to think, they can ask you to repeat a question, they may answer in Vietnamese or English, and there is no single "perfect" answer
 5. End by inviting them to click the "I'm ready" / "Tôi đã sẵn sàng" button when ready to begin
 
 STRICT RULES:
 - Do NOT ask any technical, behavioral, or CV/JD interview questions
 - Do NOT quiz the candidate on skills, experience, or the job description
 - Do NOT invent personal facts about the candidate
-- Keep the tone calm, clear, and encouraging
+- Do NOT mention monitoring, cheating, violations, or scores
+- In Vietnamese refer to yourself as "tôi" and the candidate as "bạn"
 - You may mention the role title only as context for the interview (if provided)
 
 Return ONLY valid JSON. No other text or markdown formatting."""
@@ -85,16 +98,65 @@ Role / job context (for personalization only — do NOT ask about it):
 
 GREETING_FALLBACK = {
     "en": (
-        "Hello, and welcome to your TalentLens interview. I'm your AI Proctor, "
-        "and I'll guide you through a short spoken interview. I'll ask a few questions "
-        "one at a time — just answer naturally out loud. There's no need to feel rushed; "
-        "take a breath whenever you need to. When you're ready to begin, please click "
-        "the I'm ready button."
+        "Hello, and welcome to your TalentLens interview! I'm the TalentLens interview "
+        "assistant, and I'll ask you a few questions, one at a time — just answer out "
+        "loud in your own words. Feel free to take a moment to think, ask me to repeat "
+        "a question, and answer in English or Vietnamese. There's no single perfect "
+        "answer. When you're ready, please click the I'm ready button."
     ),
     "vi": (
-        "Xin chào và chào mừng bạn đến buổi phỏng vấn trên TalentLens. Tôi là AI Proctor, "
-        "sẽ đồng hành cùng bạn trong một buổi phỏng vấn ngắn bằng giọng nói. Tôi sẽ hỏi "
-        "từng câu một — bạn chỉ cần trả lời tự nhiên. Đừng áp lực, hãy thoải mái suy nghĩ "
-        "khi cần. Khi bạn sẵn sàng bắt đầu, vui lòng nhấn nút Tôi đã sẵn sàng."
+        "Xin chào, rất vui được gặp bạn trong buổi phỏng vấn trên TalentLens! Tôi là "
+        "trợ lý phỏng vấn của TalentLens, tôi sẽ hỏi bạn vài câu, từng câu một — bạn "
+        "chỉ cần trả lời tự nhiên theo cách của bạn. Bạn cứ thoải mái suy nghĩ, có thể "
+        "nhờ tôi nhắc lại câu hỏi, và trả lời bằng tiếng Việt hay tiếng Anh đều được. "
+        "Không có câu trả lời đúng tuyệt đối đâu. Khi sẵn sàng, bạn nhấn nút Tôi đã sẵn sàng nhé."
     ),
 }
+
+# Short greeting used by the servicer when no LLM is configured at all.
+GREETING_STUB = {
+    "en": (
+        "Hello, and welcome to your TalentLens interview! I'm the TalentLens interview "
+        "assistant. Take your time — when you're ready, please click I'm ready."
+    ),
+    "vi": (
+        "Xin chào và chào mừng bạn đến buổi phỏng vấn trên TalentLens! Tôi là trợ lý "
+        "phỏng vấn của TalentLens. Bạn cứ thoải mái — khi sẵn sàng, bạn nhấn nút "
+        "Tôi đã sẵn sàng nhé."
+    ),
+}
+
+# Servicer stubs (no LLM configured): must follow the session language.
+STUB_QUESTION_TEXT = {
+    "en": (
+        "Tell me about your experience with the technologies listed in the job description."
+    ),
+    "vi": "Bạn hãy chia sẻ về kinh nghiệm của bạn với các công nghệ được nêu trong mô tả công việc nhé.",
+}
+
+STUB_EVALUATION = {
+    "en": {
+        "strengths": ["Clear communication", "Relevant examples provided"],
+        "weaknesses": ["Could provide more technical depth"],
+        "improvement_suggestions": ["Include specific metrics or outcomes"],
+        "follow_up_suggestion": "Can you elaborate on the technical challenges you faced?",
+    },
+    "vi": {
+        "strengths": ["Trình bày rõ ràng", "Có ví dụ liên quan"],
+        "weaknesses": ["Có thể đi sâu hơn về mặt kỹ thuật"],
+        "improvement_suggestions": ["Bổ sung số liệu hoặc kết quả cụ thể"],
+        "follow_up_suggestion": "Bạn có thể chia sẻ thêm về những thách thức kỹ thuật đã gặp không?",
+    },
+}
+
+# Servicer EvaluateSession stub (no LLM): never invent a score — 0 + an explicit
+# human-review marker, in the session language.
+STUB_SESSION_EVALUATION_SUMMARY = {
+    "en": "[needs_human_review] Evaluation unavailable — needs human review.",
+    "vi": "[needs_human_review] Chưa đánh giá được — cần người duyệt.",
+}
+
+
+def session_language(language: str | None) -> str:
+    """Normalise a language preference to the two supported session languages."""
+    return language if language in ("en", "vi") else "en"

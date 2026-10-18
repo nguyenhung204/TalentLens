@@ -14,6 +14,7 @@ from interview.llm_service import (
     RouteNextTurnResult,
     truncate_route_reason,
 )
+from interview.turn_routing.prompts import ROUTE_BRIDGE_POOL_NEXT
 
 
 def _request(**overrides):
@@ -139,8 +140,10 @@ def test_route_next_turn_unknown_tool_falls_back() -> None:
 
     result = service.route_next_turn(_request())
 
-    assert result.action == "next"
-    assert result.spoken_text == ROUTE_FALLBACK_SPOKEN["en"]
+    # Router error + no substantive answer yet → repeat the question (R4-I),
+    # never silently skip it.
+    assert result.action == "meta"
+    assert result.spoken_text.endswith("Tell me about yourself.")
 
 
 def test_route_next_turn_empty_spoken_falls_back() -> None:
@@ -151,10 +154,13 @@ def test_route_next_turn_empty_spoken_falls_back() -> None:
     }
     service = LLMService(llm_client=client)
 
-    result = service.route_next_turn(_request())
+    result = service.route_next_turn(
+        _request(answer_text="I led the migration of our billing service to Kubernetes last year.")
+    )
 
+    # Substantive answer → move on with a neutral pooled bridge.
     assert result.action == "next"
-    assert result.spoken_text == ROUTE_FALLBACK_SPOKEN["en"]
+    assert result.spoken_text in ROUTE_BRIDGE_POOL_NEXT["en"]
 
 
 def test_route_next_turn_applies_language_validation_to_spoken_text() -> None:

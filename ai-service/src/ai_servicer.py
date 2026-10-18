@@ -174,14 +174,9 @@ class AIServiceServicer(MailRpcsMixin, pb2_grpc.AIServiceServicer):
                             request,
                             language_preference=language_preference,
                         )
-            fallback = (
-                "Xin chào và chào mừng bạn đến buổi phỏng vấn trên TalentLens. "
-                "Tôi là AI Proctor. Khi bạn sẵn sàng, hãy nhấn nút Tôi đã sẵn sàng."
-                if language_preference == "vi"
-                else
-                "Hello, and welcome to your TalentLens interview. "
-                "I'm your AI Proctor. When you're ready, please click I'm ready."
-            )
+            from interview.question_gen import GREETING_STUB, session_language
+
+            fallback = GREETING_STUB[session_language(language_preference)]
             return pb2.QuestionResponse(
                 question_id=str(uuid.uuid4()),
                 question_text=fallback,
@@ -237,10 +232,12 @@ class AIServiceServicer(MailRpcsMixin, pb2_grpc.AIServiceServicer):
                         conversation_history=conversation_history,
                     )
 
-        # Stub response
+        # Stub response — follows the session language (no English in a VI session).
+        from interview.question_gen import STUB_QUESTION_TEXT, session_language
+
         return pb2.QuestionResponse(
             question_id=str(uuid.uuid4()),
-            question_text="Tell me about your experience with the technologies listed in the job description.",
+            question_text=STUB_QUESTION_TEXT[session_language(language_preference)],
             topic="technical_experience",
             difficulty_level="medium",
         )
@@ -267,13 +264,11 @@ class AIServiceServicer(MailRpcsMixin, pb2_grpc.AIServiceServicer):
                         language_preference=language_preference,
                     )
 
-        # Stub response
+        # Stub response — feedback in the session language.
+        from interview.question_gen import STUB_EVALUATION, session_language
+
         return pb2.EvaluationResponse(
-            score=7.5,
-            strengths=["Clear communication", "Relevant examples provided"],
-            weaknesses=["Could provide more technical depth"],
-            improvement_suggestions=["Include specific metrics or outcomes"],
-            follow_up_suggestion="Can you elaborate on the technical challenges you faced?",
+            score=7.5, **STUB_EVALUATION[session_language(language_preference)]
         )
 
     def RouteNextTurn(
@@ -306,13 +301,9 @@ class AIServiceServicer(MailRpcsMixin, pb2_grpc.AIServiceServicer):
             if request.language_preference in ("en", "vi")
             else "en"
         )
-        from interview.turn_routing import ROUTE_FALLBACK_SPOKEN
+        from interview.turn_routing import route_next_turn_fallback
 
-        return pb2.RouteNextTurnResponse(
-            action="next",
-            spoken_text=ROUTE_FALLBACK_SPOKEN[lang],
-            reason="stub_no_llm",
-        )
+        return route_next_turn_fallback(lang, reason="stub_no_llm")
 
     def StreamAudio(
         self,
@@ -453,10 +444,13 @@ class AIServiceServicer(MailRpcsMixin, pb2_grpc.AIServiceServicer):
                         request,
                         language_preference=language_preference,
                     )
+        from interview.question_gen import STUB_SESSION_EVALUATION_SUMMARY, session_language
+
+        # No LLM: no invented score; band for 0 + explicit human-review marker.
         return pb2.SessionEvaluationResponse(
-            overall_score=5.0,
-            performance_rating="average",
-            summary_text="Evaluation pending.",
+            overall_score=0.0,
+            performance_rating="poor",
+            summary_text=STUB_SESSION_EVALUATION_SUMMARY[session_language(language_preference)],
         )
 
     def GenerateSessionSummary(

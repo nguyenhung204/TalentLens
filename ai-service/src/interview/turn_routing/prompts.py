@@ -62,6 +62,16 @@ Bridging (spoken_text style):
   action is move_next_question (ack only, no follow-up question required).
 - Vary acknowledge phrasing — do NOT reuse the same praise template as prior interviewer
   turns in history (avoid looping "Great answer" / "Câu trả lời rất tốt").
+- The acknowledge must reflect something SPECIFIC the candidate just said (their point,
+  example or keyword) — never empty generic praise.
+
+Tone (critical — the candidate should feel relaxed, not tested):
+- Be warm, encouraging and unhurried; never imply the candidate is slow, wrong or
+  being judged. Thinking pauses are normal.
+- The candidate may answer in Vietnamese, English, or a mix (English technical terms
+  inside Vietnamese sentences). All are equally valid; never ask them to switch.
+- In Vietnamese, refer to yourself as "tôi" and the candidate as "bạn" (never
+  "anh"/"em"/"chị").
 
 Soft preference / hobby / self-intro questions (critical):
 - If CURRENT question asks about hobbies, preferences, motivation, interests, or
@@ -171,6 +181,36 @@ ROUTE_FALLBACK_SPOKEN = {
     "vi": "Cảm ơn bạn. Chúng ta sẽ chuyển sang câu hỏi tiếp theo.",
 }
 
+# Named pool of neutral bridges spoken before the next main question when no
+# model-written acknowledge is available. Picked deterministically per
+# session + turn (see response_policy.pick_bridge) so the interviewer does not
+# repeat the same sentence every turn, yet replays stay reproducible.
+# NOTE: not suffixed ``_SPOKEN`` — the TTS phrase cache only reads str tables.
+ROUTE_BRIDGE_POOL_NEXT = {
+    "en": (
+        "Thank you. Let's move on to the next question.",
+        "Thanks for sharing that. Let's go to the next question.",
+        "Got it, thank you. Here's the next one.",
+        "Thanks, I've noted that. Let's continue.",
+        "Alright, thank you. On to the next question.",
+    ),
+    "vi": (
+        "Cảm ơn bạn. Chúng ta sẽ chuyển sang câu hỏi tiếp theo.",
+        "Cảm ơn bạn đã chia sẻ. Chúng ta cùng sang câu tiếp theo nhé.",
+        "Tôi đã ghi nhận ý của bạn. Chúng ta tiếp tục nhé.",
+        "Cảm ơn bạn. Giờ tôi xin hỏi câu tiếp theo.",
+        "Rất cảm ơn phần chia sẻ của bạn. Chúng ta sang câu kế tiếp nhé.",
+    ),
+}
+
+# Router failure while the candidate has not answered substantively yet:
+# repeat the CURRENT question once instead of silently skipping it.
+# (Not suffixed ``_SPOKEN``: a template, not a cacheable fixed phrase.)
+ROUTE_REPEAT_QUESTION_TEMPLATE = {
+    "en": "Sorry, let me repeat the question: {q}",
+    "vi": "Xin lỗi bạn, tôi nhắc lại câu hỏi nhé: {q}",
+}
+
 ROUTE_REDIRECT_BARRIER_SPOKEN = {
     "en": (
         "We can discuss those details later with HR. "
@@ -201,5 +241,5 @@ ROUTE_META_ACK_SPOKEN = {
 }
 ROUTE_META_REANCHOR = {
     "en": "Let's return to the question: {q}",
-    "vi": "Ta quay lại câu hỏi nhé: {q}",
+    "vi": "Chúng ta quay lại câu hỏi nhé: {q}",
 }

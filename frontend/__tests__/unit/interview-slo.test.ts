@@ -12,7 +12,9 @@ import {
 
 describe('interview SLO helpers', () => {
   it('keeps adaptive Dual-Timer ceilings consistent', () => {
-    expect(SERVER_TRAILING_SILENCE_MS + OPEN_ENDED_POST_FINAL_GRACE_MS).toBe(
+    // R4-I: the end-of-speech safety net is deliberately looser than the
+    // post-final path so thinking pauses are not cut off.
+    expect(SERVER_TRAILING_SILENCE_MS + OPEN_ENDED_POST_FINAL_GRACE_MS).toBeLessThanOrEqual(
       END_TURN_SILENCE_MS,
     );
     expect(SHORT_POST_FINAL_GRACE_MS).toBeLessThan(OPEN_ENDED_POST_FINAL_GRACE_MS);
