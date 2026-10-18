@@ -349,7 +349,7 @@ class TestLanguageLocking:
         # Mid-utterance partials use greedy decoding (beam=1) for low CPU latency.
         assert model.transcribe.call_args.kwargs["beam_size"] == 1
         assert model.transcribe.call_args.kwargs["vad_filter"] is True
-        assert model.transcribe.call_args.kwargs["compression_ratio_threshold"] == 1.9
+        assert model.transcribe.call_args.kwargs["compression_ratio_threshold"] == 2.4
         assert model.transcribe.call_args.kwargs["no_speech_threshold"] == 0.72
         assert model.transcribe.call_args.kwargs["entropy_threshold"] == 2.2
         assert model.transcribe.call_args.kwargs["condition_on_previous_text"] is False
@@ -499,7 +499,8 @@ class TestLanguageLocking:
             start=0.0,
             end=0.5,
         )
-        rejected_logprob = MagicMock(
+        # R4-T2: below the logprob floor on audible audio → kept (lowConfidence).
+        kept_low_logprob = MagicMock(
             text="unlikely",
             no_speech_prob=0.1,
             avg_logprob=-1.2,  # below STT_LOGPROB_THRESHOLD (-1.0)
@@ -516,7 +517,7 @@ class TestLanguageLocking:
         info = MagicMock(language="en", language_probability=0.9)
         model = MagicMock()
         model.transcribe.return_value = (
-            iter([rejected_silence, rejected_logprob, accepted]),
+            iter([rejected_silence, kept_low_logprob, accepted]),
             info,
         )
         engine._model = model
@@ -525,7 +526,7 @@ class TestLanguageLocking:
 
         segments = engine.feed_chunk(LOUD_PCM_3S)
 
-        assert [segment.text for segment in segments] == ["I built APIs"]
+        assert [segment.text for segment in segments] == ["unlikely I built APIs"]
 
     def test_silero_empty_trim_skips_whisper(self):
         """When Silero finds no speech, do not force whisper on the window —

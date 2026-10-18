@@ -97,12 +97,13 @@ def test_consecutive_unigram_and_bigram_repetition_is_degenerate() -> None:
     assert is_degenerate_repetition("Ngoại Ma Ngoại Ma Ngoại Ma Ngoại Ma")
     assert is_degenerate_hypothesis("Ngoại Ma Ngoại Ma Ngoại Ma Ngoại Ma")
     assert is_degenerate_repetition("raco raco raco raco")
-    # N=2 threshold — short-window VI stutter / trailing digram.
-    assert is_degenerate_repetition("IT IT")
-    assert is_degenerate_repetition("Đợi, đợi")
+    # N=3 (R4-T2): a doubled word is speech, a triple is a loop.
+    assert not is_degenerate_repetition("IT IT")
+    assert is_degenerate_repetition("IT IT IT")
+    # Whole utterance of one repeated non-reduplication token stays garbage.
     assert is_degenerate_hypothesis("Đợi, đợi")
-    assert is_degenerate_hypothesis("Tiền là quan trọng nhất nhất.")
-    assert is_degenerate_hypothesis("Thở sách cổ tích cổ tích vưu lằng.")
+    assert is_degenerate_hypothesis("Tiền là quan trọng nhất nhất nhất.")
+    assert is_degenerate_hypothesis("Thở sách cổ tích cổ tích cổ tích vưu lằng.")
     assert is_degenerate_hypothesis("hình hình hình hình hì")
     assert not is_degenerate_repetition("I used Docker and Kubernetes daily")
 
@@ -111,9 +112,8 @@ def test_role_hotword_echo_and_icelandic_under_vi() -> None:
     assert is_role_hotword_echo("kỹ sư phầng")
     assert is_role_hotword_echo("kỹ sư phần mềm, kỹ sư phần mềm")
     assert is_degenerate_hypothesis("kỹ sư phầng, kỹ sư phầng, kỹ sư phầng, k")
-    # Prod bug: long loop rejected (N≥3) but short final "Hvernig hann hann?"
-    # slipped when threshold was N=3. N=2 + foreign-Latin gate both catch it.
-    assert is_degenerate_repetition("Hvernig hann hann?")
+    # Prod bug: short final "Hvernig hann hann?" — with N=3 the foreign-Latin
+    # gate (not the repetition filter) is what catches it.
     assert is_degenerate_hypothesis("Hvernig hann hann?")
     assert is_degenerate_hypothesis("Hvernig hann hann hann hann hann hann ha")
     assert is_latin_dominant_under_vi_lock("Hvernig hann?")

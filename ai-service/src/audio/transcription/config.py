@@ -127,11 +127,13 @@ class StreamConfig:
     # Leave a natural pause before finalizing an answer; the client adds its grace.
     trailing_silence_seconds: float = 1.5
     speech_rms: float = 350.0
-    silence_rms: float = 500.0
+    # Must stay ≤ speech_rms (clamped in from_db): an inverted pair made soft
+    # speech count as "silence" and forced a final mid-answer.
+    silence_rms: float = 300.0
     # Hard floor before GPU infer — below this is ambient noise / near-silence.
-    # Raised from 400: real close-mic speech in prod logs is typically ≥3k–8k;
-    # 400 let room hiss / soft garbage reach whisper.cpp.
-    infer_min_rms: float = 1000.0
+    # 350 (≈ -39 dBFS) keeps quiet / far-mic speakers; hallucinations on room
+    # tone are handled by Silero + the phrase blocklist, not by energy alone.
+    infer_min_rms: float = 350.0
     # Silero max speech probability across the window must clear this gate.
     # Real close-mic speech is typically ≥0.8–0.95; room chatter / scrapes
     # often sit 0.45–0.70 and previously leaked into Whisper as hallucinations.
@@ -140,7 +142,7 @@ class StreamConfig:
     # GPU. Catches YouTube-CTA hallucinations at RMS~1300–1800 that cleared
     # the hard floor + infer_min_vad_prob=0.75 but were not real speech.
     weak_signal_rms_max: float = 1800.0
-    weak_signal_min_vad_prob: float = 0.90
+    weak_signal_min_vad_prob: float = 0.80
     # Drop short, very-loud bursts (chair scrape, bang) unless Silero is
     # extremely confident — energy alone must not open the Whisper path.
     noise_spike_rms: float = 2000.0
@@ -152,16 +154,21 @@ class StreamConfig:
     # whisper.cpp entropy gate — high entropy ≈ gibberish / hallucination tokens.
     # 2.2 is tighter than the upstream 2.4 default (cuts KENI/JEMI noise loops).
     entropy_threshold: float = 2.2
-    compression_ratio_threshold: float = 1.9
-    # Segment avg_logprob floor — noise hallucinations are usually << −1.0.
-    # Soft-keep exceptions were removed; low confidence never reaches RouteNextTurn.
+    # Text compression ratio (computed by the engine with zlib — whisper.cpp
+    # has no such field) above which a segment is flagged lowConfidence
+    # (repetition-loop suspicion). Not a drop gate.
+    compression_ratio_threshold: float = 2.4
+    # Segment avg_logprob below this is passed to whisper.cpp as logprob_thold
+    # and, in the engine, only drops the segment when its audio is silent;
+    # otherwise the text is kept and marked lowConfidence.
     logprob_threshold: float = -1.0
-    # Only drop segments that are almost certainly non-speech (was 0.7 — too eager).
-    segment_no_speech_reject: float = 0.85
-    # Beam search is the dominant CPU cost. Partials use greedy (beam=1) for
-    # snappy live captions; the committed final uses a small beam for accuracy.
+    # avg_logprob below this marks a kept segment lowConfidence (contract P5).
+    low_confidence_logprob: float = -0.8
+    # Consecutive unigram/bigram repeats that mark a decode loop.
+    repetition_max_repeat: int = 3
+    # Beam search is the dominant CPU cost. Partials always use greedy (beam=1)
+    # for snappy live captions; the committed final uses a small beam.
     beam_size: int = 2
-    partial_beam_size: int = 1
     # When True (default) the session language hard-locks Whisper decode for the
     # whole stream — no auto-detect drift to pt/is/zh. Set STT_FORCE_LANGUAGE=false
     # only for rare bilingual debug (hint becomes a prior; lock on first confident
@@ -189,7 +196,26 @@ class StreamConfig:
         """
         from infrastructure.settings import cfg  # avoid circular import at module load
 
-        vad_params = _clamp_vad_parameters(dict(_DEFAULT_VAD_PARAMETERS))
+        vad_params = _clamp_vad_parameters(
+            {
+                **_DEFAULT_VAD_PARAMETERS,
+                "threshold": cfg.getfloat(
+                    "stt.vad_threshold", _DEFAULT_VAD_PARAMETERS["threshold"]
+                ),
+                "min_speech_duration_ms": cfg.getint(
+                    "stt.vad_min_speech_duration_ms",
+                    _DEFAULT_VAD_PARAMETERS["min_speech_duration_ms"],
+                ),
+                "min_silence_duration_ms": cfg.getint(
+                    "stt.vad_min_silence_duration_ms",
+                    _DEFAULT_VAD_PARAMETERS["min_silence_duration_ms"],
+                ),
+                "speech_pad_ms": cfg.getint(
+                    "stt.vad_speech_pad_ms", _DEFAULT_VAD_PARAMETERS["speech_pad_ms"]
+                ),
+            }
+        )
+        speech_rms = cfg.getfloat("stt.speech_rms", 350.0)
         return cls(
             vad_filter=True,  # VAD is always on
             vad_parameters=vad_params,
@@ -199,13 +225,13 @@ class StreamConfig:
             max_utterance_seconds=cfg.getfloat("stt.max_utterance_seconds", 16.0),
             trailing_silence_seconds=cfg.getfloat("stt.trailing_silence_seconds", 1.5),
             min_transcribe_seconds=cfg.getfloat("stt.min_transcribe_seconds", 0.8),
-            speech_rms=cfg.getfloat("stt.speech_rms", 350.0),
-            silence_rms=cfg.getfloat("stt.silence_rms", 500.0),
-            infer_min_rms=cfg.getfloat("stt.infer_min_rms", 1000.0),
+            speech_rms=speech_rms,
+            silence_rms=min(cfg.getfloat("stt.silence_rms", 300.0), speech_rms),
+            infer_min_rms=cfg.getfloat("stt.infer_min_rms", 350.0),
             infer_min_vad_prob=cfg.getfloat("stt.infer_min_vad_prob", 0.75),
             weak_signal_rms_max=cfg.getfloat("stt.weak_signal_rms_max", 1800.0),
             weak_signal_min_vad_prob=cfg.getfloat(
-                "stt.weak_signal_min_vad_prob", 0.90
+                "stt.weak_signal_min_vad_prob", 0.80
             ),
             noise_spike_rms=cfg.getfloat("stt.noise_spike_rms", 2000.0),
             noise_spike_max_sec=cfg.getfloat("stt.noise_spike_max_seconds", 1.2),
@@ -215,11 +241,11 @@ class StreamConfig:
             no_speech_threshold=cfg.getfloat("stt.no_speech_threshold", 0.72),
             entropy_threshold=cfg.getfloat("stt.entropy_threshold", 2.2),
             compression_ratio_threshold=cfg.getfloat(
-                "stt.compression_ratio_threshold", 1.9
+                "stt.compression_ratio_threshold", 2.4
             ),
             logprob_threshold=cfg.getfloat("stt.logprob_threshold", -1.0),
-            segment_no_speech_reject=cfg.getfloat("stt.segment_no_speech_reject", 0.85),
+            low_confidence_logprob=cfg.getfloat("stt.low_confidence_logprob", -0.8),
+            repetition_max_repeat=max(2, cfg.getint("stt.repetition_max_repeat", 3)),
             beam_size=cfg.getint("stt.beam_size", 2),
-            partial_beam_size=cfg.getint("stt.partial_beam_size", 1),
             force_language=cfg.getbool("stt.force_language", True),
         )

@@ -10,11 +10,14 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from ..config import SUPPORTED_LANGUAGES
+from ..hallucination_phrases import _VI_DIACRITIC_RE
 from ..hypothesis import (
     is_degenerate_hypothesis,
+    is_hallucination_phrase,
     is_latin_dominant_under_vi_lock,
     normalize_hypothesis,
 )
+from .stt_confidence import is_low_confidence, text_compression_ratio
 from ..whisper_policy import (
     apply_silero_speech_gate,
     beam_size_for_turn,
@@ -33,6 +36,11 @@ if TYPE_CHECKING:
 
 # Same logger name as before the split so log routing/filters are unchanged.
 logger = logging.getLogger(f"{__package__}.whisper")
+
+# Backend-reported no-speech probability above which a segment is dropped.
+# whisper.cpp has no such field (the adapter only reports 1.0 for empty text),
+# so this is a fixed guard for CT2-shaped backends, not an admin setting.
+SEGMENT_NO_SPEECH_REJECT = 0.85
 
 
 class WhisperDecodeMixin:
@@ -236,55 +244,17 @@ class WhisperDecodeMixin:
                     )
                     segment_list = list(segments)
 
-            accepted: list[str] = []
-            accepted_timing: list[dict[str, Any]] = []
-            rejected_dbg: list[str] = []
             # Partial and final share this acceptance path — no is_final bypass.
             # Filter RAW segment.text before join/normalize so short finals like
             # "Hvernig hann hann?" cannot slip after a longer degenerate partial.
-            for segment in segment_list:
-                no_speech = getattr(segment, "no_speech_prob", None)
-                avg_logprob = getattr(segment, "avg_logprob", None)
-                text = str(getattr(segment, "text", "")).strip()
-                if (
-                    isinstance(no_speech, (int, float))
-                    and no_speech > cfg.segment_no_speech_reject
-                ):
-                    rejected_dbg.append(
-                        f"no_speech={no_speech:.2f} text={text[:40]!r}"
-                    )
-                    continue
-                # Hard logprob floor — noise hallucinations are low-confidence.
-                # No soft-keep: short filler guesses must not reach RouteNextTurn.
-                if (
-                    isinstance(avg_logprob, (int, float))
-                    and avg_logprob < cfg.logprob_threshold
-                ):
-                    rejected_dbg.append(
-                        f"logprob={avg_logprob:.2f} text={text[:40]!r}"
-                    )
-                    continue
-                if text and not is_degenerate_hypothesis(text):
-                    if (
-                        self._locked_language == "vi"
-                        and is_latin_dominant_under_vi_lock(text)
-                    ):
-                        rejected_dbg.append(
-                            f"vi_lock_latin text={text[:40]!r}"
-                        )
-                        continue
-                    accepted.append(text)
-                    if is_final:
-                        accepted_timing.append(
-                            {
-                                "text": text,
-                                "start": float(getattr(segment, "start", 0.0) or 0.0),
-                                "end": float(getattr(segment, "end", 0.0) or 0.0),
-                            }
-                        )
-                elif text:
-                    rejected_dbg.append(f"degenerate text={text[:40]!r}")
-
+            kept, rejected_dbg = self._accept_segments(
+                segment_list, audio_input, is_final=is_final
+            )
+            accepted = [item["text"] for item in kept]
+            accepted_timing = [
+                {"text": item["text"], "start": item["start"], "end": item["end"]}
+                for item in kept
+            ]
             result = normalize_hypothesis(" ".join(accepted))
             audio_s = usable / cfg.bytes_per_second
             if is_final:
@@ -293,7 +263,9 @@ class WhisperDecodeMixin:
                     audio_input.size / cfg.sample_rate
                 )
             if result and (
-                is_degenerate_hypothesis(result)
+                is_degenerate_hypothesis(
+                    result, max_consecutive_repeat=cfg.repetition_max_repeat
+                )
                 or (
                     self._locked_language == "vi"
                     and is_latin_dominant_under_vi_lock(result)
@@ -304,7 +276,11 @@ class WhisperDecodeMixin:
                     audio_s,
                     result[:120],
                 )
+                if is_final and is_hallucination_phrase(result):
+                    self._confidence_tracker().note_hallucination_dropped()
                 return ""
+            if is_final and result:
+                self._record_final_confidence(kept)
             if result:
                 logger.info(
                     "Whisper hypothesis (%.1fs audio): %s",
@@ -327,6 +303,99 @@ class WhisperDecodeMixin:
         except Exception as exc:
             logger.error("whisper.cpp transcription error: %s", exc)
             return ""
+
+    def _accept_segments(
+        self, segment_list: list[Any], audio_input: Any, *, is_final: bool
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        """Keep real speech; drop only hallucinations, loops and silent guesses.
+
+        A low ``avg_logprob`` alone no longer drops a segment (quiet/accented
+        speech scores low): it is kept and marked lowConfidence, and dropped
+        only when the segment's own audio is silent. Under a Vietnamese lock,
+        a Latin segment is kept when the utterance has Vietnamese elsewhere
+        (code-switching), unless it is a known hallucination.
+        """
+        cfg = self._config
+        candidates: list[dict[str, Any]] = []
+        rejected: list[str] = []
+        for segment in segment_list:
+            text = str(getattr(segment, "text", "")).strip()
+            if not text:
+                continue
+            no_speech = getattr(segment, "no_speech_prob", None)
+            if isinstance(no_speech, (int, float)) and no_speech > SEGMENT_NO_SPEECH_REJECT:
+                rejected.append(f"no_speech={no_speech:.2f} text={text[:40]!r}")
+                continue
+            avg_logprob = getattr(segment, "avg_logprob", None)
+            start = float(getattr(segment, "start", 0.0) or 0.0)
+            end = float(getattr(segment, "end", 0.0) or 0.0)
+            if is_degenerate_hypothesis(
+                text, max_consecutive_repeat=cfg.repetition_max_repeat
+            ):
+                if is_final and is_hallucination_phrase(text):
+                    self._confidence_tracker().note_hallucination_dropped()
+                rejected.append(f"degenerate text={text[:40]!r}")
+                continue
+            below_floor = (
+                isinstance(avg_logprob, (int, float))
+                and avg_logprob < cfg.logprob_threshold
+            )
+            if below_floor and self._segment_is_silent(audio_input, start, end):
+                rejected.append(f"logprob={avg_logprob:.2f}+silent text={text[:40]!r}")
+                continue
+            low = is_low_confidence(
+                avg_logprob,
+                text_compression_ratio(text),
+                low_confidence_logprob=cfg.low_confidence_logprob,
+                compression_ratio_threshold=cfg.compression_ratio_threshold,
+            )
+            candidates.append(
+                {
+                    "text": text,
+                    "start": start,
+                    "end": end,
+                    "avg_logprob": avg_logprob,
+                    "low_confidence": low,
+                }
+            )
+        if self._locked_language != "vi":
+            return candidates, rejected
+        has_vi = any(_VI_DIACRITIC_RE.search(c["text"]) for c in candidates)
+        kept: list[dict[str, Any]] = []
+        for item in candidates:
+            if is_latin_dominant_under_vi_lock(
+                item["text"], utterance_has_vietnamese=has_vi
+            ):
+                rejected.append(f"vi_lock_latin text={item['text'][:40]!r}")
+                continue
+            kept.append(item)
+        return kept, rejected
+
+    def _segment_is_silent(self, audio_input: Any, start: float, end: float) -> bool:
+        """True when the segment's audio slice carries no speech energy."""
+        try:
+            rate = self._config.sample_rate
+            lo = max(0, int(start * rate))
+            hi = min(int(audio_input.size), int(end * rate)) if end > start else lo
+            if hi - lo < int(0.05 * rate):
+                return True
+            chunk = audio_input[lo:hi]
+            rms = float((chunk.astype("float64") ** 2).mean() ** 0.5) * 32768.0
+            return rms < self._config.silence_rms
+        except Exception:  # noqa: BLE001 — never drop on a measurement error
+            return False
+
+    def _record_final_confidence(self, kept: list[dict[str, Any]]) -> None:
+        tracker = self._confidence_tracker()
+        offset_ms = self._window_offset_ms()
+        for item in kept:
+            tracker.record(
+                text=item["text"],
+                start_ms=offset_ms + int(item["start"] * 1000),
+                end_ms=offset_ms + int(item["end"] * 1000),
+                avg_logprob=item["avg_logprob"],
+                low_confidence=item["low_confidence"],
+            )
 
     @staticmethod
     def _resolve_supported_language(info: object) -> str | None:

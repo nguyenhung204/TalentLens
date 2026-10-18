@@ -5,217 +5,67 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-_KNOWN_HALLUCINATION_PHRASES = frozenset(
+from .hallucination_phrases import (  # noqa: F401 — re-exported (public API)
+    _CONVERSATIONAL_HALLUCINATION_RE,
+    _FOREIGN_LATIN_UNDER_VI,
+    _KNOWN_HALLUCINATION_PHRASES,
+    _MIC_CHECK_PHRASES,
+    _MIC_CHECK_RE,
+    _NORDIC_CHARS_RE,
+    _SHORT_NOISE_FILLERS,
+    _VI_DIACRITIC_RE,
+    HALLUCINATION_PHRASES_EN,
+    HALLUCINATION_PHRASES_VI,
+    is_hallucination_phrase,
+    is_youtube_cta_hallucination,
+    normalize_hypothesis,
+)
+from .language_filters import is_latin_dominant_under_vi_lock  # noqa: F401
+
+# Consecutive repeats of one unigram/bigram that mark a decode loop. N=3:
+# N=2 dropped legitimate emphasis/reduplication ("rất rất", "từ từ").
+DEFAULT_MAX_CONSECUTIVE_REPEAT = 3
+
+# Vietnamese reduplication / emphasis that is real speech when doubled; a
+# whitelisted unit is allowed one extra repeat before it counts as a loop.
+VI_REDUPLICATION_WHITELIST = frozenset(
     {
-        "thanks for watching",
-        "thank you for watching",
-        "thanks for watching!",
-        "thank you for watching!",
-        "thank you for your support",
-        "thanks for your support",
-        "please subscribe",
-        "subscribe",
-        "thank you",
-        "thanks for watching please subscribe",
-        "mbc news",
-        "字幕由 Amara.org 社群提供",
-        "bye bye",
-        "bye-bye",
-        "night night",
-        "go home, night night with richard sherman",
-        "the candidate is answering a question",
-        "the candidate is answering in english",
-        "the candidate is answering in english. the candidate is answering in english",
-        "this is a job interview",
-        "this is a job interview. the candidate is answering a question.",
-        "this is a professional job interview",
-        "professional it interview",
-        "buổi phỏng vấn it chuyên nghiệp",
-        "ứng viên đang trả lời bằng tiếng việt",
-        "it interview. technical terms",
-        "it interview. technical terms:",
-        "it interview technical terms",
-        "phỏng vấn it. thuật ngữ kỹ thuật",
-        "phỏng vấn it. thuật ngữ kỹ thuật:",
-        "it interview",
-        "it interview.",
-        "phỏng vấn it",
-        "phỏng vấn it.",
-        "technical terms",
-        "technical terms:",
-        "thuật ngữ kỹ thuật",
-        "thuật ngữ kỹ thuật:",
-        "keywords:",
-        "i'm gonna go to the bathroom",
-        "im gonna go to the bathroom",
-        "i'm gonna go",
-        "i'm gonna leave now",
-        "i'm out",
-        "alo",
-        "alo alo",
-        "hello alo",
-        # Non-speech / YouTube-style tags and short-window hallucinations.
-        "*sad music*",
-        "sad music",
-        "*music*",
-        "i'm not sure what i'm saying",
-        "im not sure what im saying",
-        "i'm not sure what i'm doing",
-        "im not sure what im doing",
-        "i'm going to go to the next slide",
-        "im going to go to the next slide",
-        "i'll go back to the next slide",
-        "ill go back to the next slide",
-        "and then i'll go back to the next slide",
-        "i'm going to ask you a question",
-        "information technology",
-        "information technology,",
-        "i'm a monster",
-        "im a monster",
-        "all the way to do this is the same thing",
-        "okay, here we go",
-        "ok, here we go",
-        "here we go",
-        "okay here we go",
-        "and i'll leave the computer",
-        "i'll leave the computer",
-        "i want to call",
-        "thanks",
-        "thanks.",
-        "i'm a good word of that",
-        # Conversational fillers Whisper invents on loud non-speech / room noise.
-        "all the way around",
-        "all the way around.",
-        "and then, we have to go ahead and see",
-        "and then we have to go ahead and see",
-        "and then, we have to go ahead and see.",
-        "so, i can't wait to see it",
-        "so i can't wait to see it",
-        "i can't wait to see it",
-        "can't wait to see it",
-        "i'm going to get that",
-        "im going to get that",
-        "so i'm not going to go",
-        "so i am not going to go",
-        "so, i'm going to go ahead and go ahead a",
-        "continue",
-        "continue.",
-        "all right",
-        "all right.",
-        "alright",
-        "alright.",
+        "rất", "từ", "dần", "nhiều", "lâu", "thường", "mãi", "đời", "ngày",
+        "người", "nhà", "đâu", "ai", "gì", "xa", "cao", "vừa", "hơi", "sơ",
+        "qua", "nhanh", "chậm", "đều", "khá", "thật", "cứ", "mỗi", "lần",
+        "chút", "luôn", "liền", "ngay", "đi", "nào", "vâng", "dạ", "có",
+        "không", "đúng", "very", "so", "really", "yes", "no",
     }
 )
 
-# Whole-utterance conversational hallucinations (noise → English filler).
-# Anchored fullmatch only — never substring-search, or valid answers like
-# "I'll go ahead and see how the API responds" get discarded.
-_CONVERSATIONAL_HALLUCINATION_RE = re.compile(
-    r"^(?:"
-    r"all the way around|"
-    r"and then,?\s*we have to go ahead and see|"
-    r"so,?\s*i can'?t wait to see it|"
-    r"i can'?t wait to see it|"
-    r"can'?t wait to see it|"
-    r"i'?m going to get that|"
-    r"so,?\s*i'?m not going to go|"
-    r"so,?\s*i'?m going to go ahead and go ahead\s*a?"
-    r")$",
-    re.IGNORECASE,
-)
 
-# Ultra-short fillers Whisper invents on noise — almost never interview answers.
-_SHORT_NOISE_FILLERS = frozenset(
-    {
-        "continue",
-        "all right",
-        "alright",
-        "okay then",
-        "ok then",
-    }
-)
-
-# Single-token / mic-check phrases that are never real interview answers.
-_MIC_CHECK_PHRASES = frozenset(
-    {
-        "hello",
-        "hello?",
-        "hi",
-        "hi?",
-        "hey",
-        "hey?",
-        "hey hey",
-        "ok",
-        "okay",
-        "test",
-        "are you there",
-        "are you there?",
-        "what",
-        "what?",
-        "alo",
-        "alo?",
-    }
-)
-
-_MIC_CHECK_RE = re.compile(
-    r"^(hello|hi|hey|test|ok|okay|can you hear( me)?|are you there|what|alo|"
-    r"hello\s*alo)[\s?.!,]*$",
-    re.IGNORECASE,
-)
-
-
-def normalize_hypothesis(text: str) -> str:
-    """Strip YouTube-style sound tags and collapse whitespace."""
-    # *sad music*, *applause*, [MUSIC], etc.
-    cleaned = re.sub(r"\*+[^*]*\*+", " ", text)
-    cleaned = re.sub(r"\[[^\]]*\]", " ", cleaned)
-    return re.sub(r"\s+", " ", cleaned).strip()
-
-
-def is_youtube_cta_hallucination(folded: str) -> bool:
-    """True for YouTube / short-form CTA hallucinations (VI + EN substrings)."""
-    if "la la school" in folded or "lalaschool" in folded:
-        return True
-    if "không bỏ lỡ những video" in folded or "không bỏ lỡ video" in folded:
-        return True
-    if "hãy subscribe" in folded:
-        return True
-    if "subscribe" in folded and (
-        "kênh" in folded
-        or "channel" in folded
-        or "la la school" in folded
-        or "lalaschool" in folded
-        or "không bỏ lỡ" in folded
-        or "video hấp dẫn" in folded
-        or "please subscribe" in folded
-    ):
-        return True
-    return False
+def _is_whitelisted_unit(unit: list[str]) -> bool:
+    return len(unit) == 1 and unit[0] in VI_REDUPLICATION_WHITELIST
 
 
 def is_degenerate_repetition(
-    text: str, max_consecutive_repeat: int = 2
+    text: str, max_consecutive_repeat: int = DEFAULT_MAX_CONSECUTIVE_REPEAT
 ) -> bool:
     """True when a unigram or bigram repeats consecutively ≥ N times.
 
-    Default N=2 catches VI short-window loops (``hình hình``, ``cổ tích cổ tích``,
-    trailing ``nhất nhất``) without waiting for a third echo.
-    Bigrams are checked as non-overlapping units so alternating pairs match.
+    Default N=3; whitelisted Vietnamese reduplication ("rất rất rất") needs
+    N+1. Bigrams are checked as non-overlapping units so alternating pairs
+    match ("cổ tích cổ tích cổ tích").
     """
     if not text:
         return False
     words = re.findall(r"\b\w+\b", text.lower(), flags=re.UNICODE)
-    if len(words) < max_consecutive_repeat:
-        return False
     for n in (1, 2):
-        need = n * max_consecutive_repeat
-        if len(words) < need:
-            continue
-        for i in range(len(words) - need + 1):
+        for i in range(len(words) - n + 1):
             unit = words[i : i + n]
+            need_repeats = max_consecutive_repeat + (
+                1 if _is_whitelisted_unit(unit) else 0
+            )
+            if len(words) - i < n * need_repeats:
+                continue
             if all(
                 words[i + k * n : i + (k + 1) * n] == unit
-                for k in range(max_consecutive_repeat)
+                for k in range(need_repeats)
             ):
                 return True
     return False
@@ -247,27 +97,17 @@ def is_role_hotword_echo(text: str) -> bool:
     return bool(_ROLE_HOTWORD_ECHO_RE.fullmatch(folded))
 
 
-# Non-Vietnamese Latin scripts Whisper invents under a forced VI lock.
-_FOREIGN_LATIN_UNDER_VI = frozenset(
-    {
-        "hvernig",
-        "hann",
-        "hala",
-        "hver",
-        "það",
-        "thad",
-        "ekki",
-    }
-)
-_NORDIC_CHARS_RE = re.compile(r"[ðþæøåÐÞÆØÅ]")
 
-
-def is_degenerate_hypothesis(text: str) -> bool:
+def is_degenerate_hypothesis(
+    text: str, *, max_consecutive_repeat: int = DEFAULT_MAX_CONSECUTIVE_REPEAT
+) -> bool:
     """True for repetitive / known-garbage Whisper outputs (not real speech)."""
     cleaned = normalize_hypothesis(text)
     if not cleaned:
         return True
-    if is_degenerate_repetition(cleaned):
+    if is_degenerate_repetition(cleaned, max_consecutive_repeat):
+        return True
+    if is_hallucination_phrase(cleaned):
         return True
     if is_role_hotword_echo(cleaned):
         return True
@@ -395,7 +235,11 @@ def is_degenerate_hypothesis(text: str) -> bool:
     words = [w for w in re.split(r"\s+", folded) if w]
     tokens = [re.sub(r"[^\w]+", "", w, flags=re.UNICODE) for w in words]
     tokens = [t for t in tokens if t]
-    if len(tokens) >= 2 and len(set(tokens)) == 1:
+    if (
+        len(tokens) >= 2
+        and len(set(tokens)) == 1
+        and not (len(tokens) == 2 and tokens[0] in VI_REDUPLICATION_WHITELIST)
+    ):
         return True
     if len(tokens) >= 4:
         unique = set(tokens)
@@ -425,143 +269,6 @@ def is_degenerate_hypothesis(text: str) -> bool:
         if max(counts_ch.values()) / len(compact) >= 0.45:
             return True
     return False
-
-
-_VI_DIACRITIC_RE = re.compile(
-    r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]",
-    re.IGNORECASE,
-)
-
-# Single-token EN fillers that appear under a VI language lock on noise.
-_EN_SINGLE_UNDER_VI = frozenset(
-    {
-        "baiting",
-        "okay",
-        "ok",
-        "alright",
-        "right",
-        "yes",
-        "no",
-        "hello",
-        "thanks",
-        "continue",
-        "sorry",
-        "what",
-        "huh",
-        "hmm",
-        "uh",
-        "um",
-    }
-)
-
-# Function / filler words that mark English prose (not tech token lists).
-_EN_FUNCTION_UNDER_VI = frozenset(
-    {
-        "a",
-        "an",
-        "the",
-        "and",
-        "or",
-        "but",
-        "to",
-        "of",
-        "in",
-        "on",
-        "for",
-        "is",
-        "are",
-        "was",
-        "were",
-        "be",
-        "i",
-        "im",
-        "i'm",
-        "you",
-        "we",
-        "my",
-        "me",
-        "not",
-        "no",
-        "yes",
-        "dont",
-        "don't",
-        "go",
-        "big",
-        "all",
-        "right",
-        "then",
-        "so",
-        "just",
-        "like",
-        "get",
-        "got",
-        "see",
-        "wait",
-        "here",
-        "there",
-        "this",
-        "that",
-        "what",
-        "when",
-        "how",
-        "can",
-        "will",
-        "okay",
-        "ok",
-        "alright",
-        "continue",
-        "thanks",
-        "hello",
-        "baiting",
-    }
-)
-
-
-def is_latin_dominant_under_vi_lock(text: str) -> bool:
-    """True when a VI-locked decode emits English/Latin noise with no VI script.
-
-    Language lock alone does not ban Latin orthography; Whisper still invents
-    English fillers on silence / room noise. Reject English prose / fillers;
-    keep tech token lists (React, Docker) and real Vietnamese.
-    """
-    cleaned = normalize_hypothesis(text)
-    if not cleaned:
-        return False
-    if _VI_DIACRITIC_RE.search(cleaned):
-        return False
-    folded = cleaned.casefold().strip(".,!?;:\"'")
-    if not folded:
-        return False
-    if folded in _KNOWN_HALLUCINATION_PHRASES:
-        return True
-    if is_youtube_cta_hallucination(folded):
-        return True
-    if _CONVERSATIONAL_HALLUCINATION_RE.fullmatch(folded):
-        return True
-    if _NORDIC_CHARS_RE.search(cleaned):
-        return True
-    latin_words = re.findall(r"[A-Za-zðþæøå']{2,}", cleaned, flags=re.IGNORECASE)
-    if not latin_words:
-        return False
-    letters = re.findall(r"[A-Za-zÀ-ỹðþæøå]", cleaned, flags=re.IGNORECASE)
-    if letters:
-        ascii_ratio = sum(1 for c in letters if ord(c) < 128) / len(letters)
-        if ascii_ratio < 0.9:
-            # Non-ASCII Latin (Nordic etc.) with no VI diacritics → reject.
-            return True
-    lowered = [re.sub(r"[^a-zðþæøå]", "", w.lower()) for w in latin_words]
-    lowered = [w for w in lowered if w]
-    if not lowered:
-        return False
-    if any(w in _FOREIGN_LATIN_UNDER_VI for w in lowered):
-        return True
-    if len(lowered) == 1:
-        return lowered[0] in _EN_SINGLE_UNDER_VI
-    # Multi-word: require ≥2 English function/filler words so undiacritized
-    # Vietnamese like "toi co the lam viec" (one accidental "the") is kept,
-    # while "Don't go big big" / "All right then" still reject.
-    en_hits = sum(1 for w in lowered if w in _EN_FUNCTION_UNDER_VI)
-    return en_hits >= 2
 
 
 _WORD_SPLIT = re.compile(r"[^\wÀ-ỹ]+", re.UNICODE)
