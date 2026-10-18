@@ -23,6 +23,16 @@ export const CAPACITY_FULL = 'CAPACITY_FULL';
 /** Session states that hold a live seat (see 06-interview-proctoring-evaluation.sql). */
 export const LIVE_SESSION_STATUSES = ['starting', 'interviewing', 'paused'];
 
+/**
+ * 'starting' always holds a seat: the row has no live timestamp yet
+ * (started_at is the invite/session anchor, set elsewhere and kept on
+ * retry), and stuck rows are reconciled by workflow-start recovery instead
+ * of aging out. Only these states are subject to the abandoned-seat age cap.
+ */
+const AGED_LIVE_SESSION_STATUSES = LIVE_SESSION_STATUSES.filter(
+  (status) => status !== 'starting',
+);
+
 /** Fixed pg_advisory_xact_lock key for the admission critical section. */
 export const LIVE_ADMISSION_LOCK_KEY = 724_301_030;
 
@@ -124,10 +134,15 @@ export class LiveSessionAdmission {
       const counted = await client.query<{ live: number }>(
         `SELECT COUNT(*)::int AS live
          FROM interview_sessions
-         WHERE status = ANY($1::text[])
-           AND id <> $2
-           AND COALESCE(started_at, created_at) > NOW() - make_interval(mins => $3)`,
-        [LIVE_SESSION_STATUSES, sessionId, this.maxAgeMinutes],
+         WHERE id <> $2
+           AND (
+             status = 'starting'
+             OR (
+               status = ANY($1::text[])
+               AND COALESCE(started_at, created_at) > NOW() - make_interval(mins => $3)
+             )
+           )`,
+        [AGED_LIVE_SESSION_STATUSES, sessionId, this.maxAgeMinutes],
       );
       const live = Number(counted.rows[0]?.live ?? 0);
       if (live >= capacity) {

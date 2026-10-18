@@ -103,10 +103,13 @@ describe('LiveSessionAdmission', () => {
     expect(queries[0].text).toContain('pg_advisory_xact_lock');
     expect(queries[0].params).toEqual([LIVE_ADMISSION_LOCK_KEY]);
     expect(queries[1].params).toEqual([
-      ['starting', 'interviewing', 'paused'],
+      ['interviewing', 'paused'],
       'session-31',
       180,
     ]);
+    // A 'starting' row has no live timestamp (started_at may be an old
+    // invite anchor), so it must hold a seat without the age filter.
+    expect(queries[1].text).toMatch(/status = 'starting'\s+OR/);
     expect(queries[2].text).toContain("status IN ('created', 'system_failed')");
   });
 
