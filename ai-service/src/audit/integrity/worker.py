@@ -45,6 +45,7 @@ from .vision import _aggregate_vision
 from .voice import VoiceprintAuditor
 from ..object_storage import download_minio_object, minio_client_from_env, parse_s3_path
 from ..worker_health import WorkerHealthServer
+from ..worker_heartbeat import WorkerHeartbeat
 
 logger = logging.getLogger("integrity.worker")
 
@@ -62,6 +63,10 @@ MAX_POLL_INTERVAL_MS = 10 * 60 * 1000
 RECONNECT_DELAY_SECONDS = 5
 
 MIN_BASELINE_BYTES = 30_720  # ~1s of 16kHz mono PCM16 WAV with header
+
+
+# Row name in worker_heartbeats (read by the gateway admin ops status).
+HEARTBEAT_WORKER_NAME = "integrity-worker"
 
 
 def _db_connect():
@@ -354,9 +359,12 @@ class IntegrityAuditWorker:
         logger.info("Integrity audit worker starting (topic=%s)", TOPIC)
         health = WorkerHealthServer(int(os.environ.get("WORKER_HEALTH_PORT", "8091")))
         health.start()
+        heartbeat = WorkerHeartbeat(HEARTBEAT_WORKER_NAME, _db_connect)
+        heartbeat.start()
         try:
             self._run_forever()
         finally:
+            heartbeat.stop()
             health.stop()
 
     def _run_forever(self) -> None:

@@ -1,0 +1,167 @@
+import { NotFoundException } from '@nestjs/common';
+import { MediaSessionAccess } from '../media/media-session-access.service';
+import {
+  ADMIN_REPORT_ACCESS_ACTION,
+  isPlatformAdmin,
+} from './admin-report-access';
+import { ReportAccessService } from './report-access.service';
+
+const SESSION = {
+  id: 's1',
+  organization_id: 'org-1',
+  status: 'completed',
+  pip_status: 'ready',
+};
+
+/** Routes SQL by shape: membership join, admin lookup, audit insert. */
+function makeDb(opts: { member: boolean; exists?: boolean }) {
+  const audits: unknown[][] = [];
+  const query = jest.fn(async (sql: string, params: unknown[] = []) => {
+    if (sql.includes('INSERT INTO audit_logs')) {
+      audits.push(params);
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes('organization_members')) {
+      return { rows: opts.member ? [SESSION] : [] };
+    }
+    if (sql.includes('FROM interview_sessions')) {
+      return { rows: opts.exists === false ? [] : [SESSION] };
+    }
+    return { rows: [] };
+  });
+  return { db: { query }, audits, query };
+}
+
+describe('isPlatformAdmin', () => {
+  it('is true only for the Admin role', () => {
+    expect(isPlatformAdmin({ roles: ['admin'] })).toBe(true);
+    expect(isPlatformAdmin({ roles: ['recruiter'] })).toBe(false);
+    expect(isPlatformAdmin({ roles: undefined as never })).toBe(false);
+  });
+});
+
+describe('ReportAccessService', () => {
+  it('lets an organization member in without an admin audit row', async () => {
+    const { db, audits } = makeDb({ member: true });
+    const access = new ReportAccessService(db as never);
+
+    await expect(access.load('u1', 's1')).resolves.toMatchObject({
+      organizationId: 'org-1',
+    });
+    expect(audits).toHaveLength(0);
+  });
+
+  it('keeps the 404 for a recruiter who is not a member', async () => {
+    const { db, audits } = makeDb({ member: false });
+    const access = new ReportAccessService(db as never);
+
+    await expect(access.load('u1', 's1')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    await expect(
+      access.load('u1', 's1', { platformAdmin: false }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(audits).toHaveLength(0);
+  });
+
+  it('lets a platform admin open any organization report and audits it', async () => {
+    const { db, audits } = makeDb({ member: false });
+    const access = new ReportAccessService(db as never);
+
+    const result = await access.assertReportReady('admin-1', 's1', {
+      platformAdmin: true,
+      operation: 're_evaluate',
+    });
+
+    expect(result).toMatchObject({ sessionId: 's1', organizationId: 'org-1' });
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toEqual([
+      'org-1',
+      'admin-1',
+      ADMIN_REPORT_ACCESS_ACTION,
+      's1',
+      're_evaluate',
+      '30',
+    ]);
+  });
+
+  it('still 404s for an admin when the session does not exist', async () => {
+    const { db, audits } = makeDb({ member: false, exists: false });
+    const access = new ReportAccessService(db as never);
+
+    await expect(
+      access.load('admin-1', 'missing', { platformAdmin: true }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(audits).toHaveLength(0);
+  });
+
+  it('never lets a failed audit write hide the report from the admin', async () => {
+    const { db, query } = makeDb({ member: false });
+    const base = query.getMockImplementation()!;
+    query.mockImplementation(async (sql: string, params?: unknown[]) => {
+      if (sql.includes('INSERT INTO audit_logs')) throw new Error('db hiccup');
+      return base(sql, params);
+    });
+    const access = new ReportAccessService(db as never);
+
+    await expect(
+      access.load('admin-1', 's1', { platformAdmin: true }),
+    ).resolves.toMatchObject({ sessionId: 's1' });
+  });
+});
+
+describe('MediaSessionAccess.assertReadAccess', () => {
+  function mediaDb(isMember: boolean) {
+    const audits: unknown[][] = [];
+    const query = jest.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('INSERT INTO audit_logs')) {
+        audits.push(params);
+        return { rows: [] };
+      }
+      if (sql.includes('FROM interview_sessions s WHERE s.id')) {
+        return {
+          rows: [
+            {
+              id: 's1',
+              user_id: 'cand-1',
+              campaign_id: 'camp-1',
+              status: 'completed',
+            },
+          ],
+        };
+      }
+      if (sql.includes('organization_members')) {
+        return { rows: isMember ? [{ '?column?': 1 }] : [] };
+      }
+      if (sql.includes('FROM campaigns WHERE id')) {
+        return { rows: [{ organization_id: 'org-1' }] };
+      }
+      return { rows: [] };
+    });
+    return { access: new MediaSessionAccess({ query } as never), audits };
+  }
+
+  it('forbids a non-member recruiter', async () => {
+    const { access, audits } = mediaDb(false);
+    await expect(access.assertReadAccess('rec-1', 's1')).rejects.toThrow(
+      'No access to this session media',
+    );
+    expect(audits).toHaveLength(0);
+  });
+
+  it('allows a platform admin across organizations and audits media_read', async () => {
+    const { access, audits } = mediaDb(false);
+    await expect(
+      access.assertReadAccess('admin-1', 's1', { platformAdmin: true }),
+    ).resolves.toMatchObject({ id: 's1' });
+    expect(audits[0]).toEqual(
+      expect.arrayContaining(['org-1', 'admin-1', 's1', 'media_read']),
+    );
+  });
+
+  it('does not audit an admin who is also a member', async () => {
+    const { access, audits } = mediaDb(true);
+    await access.assertReadAccess('admin-1', 's1', { platformAdmin: true });
+    expect(audits).toHaveLength(0);
+  });
+});

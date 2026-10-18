@@ -17,7 +17,8 @@ same contract:
 
 The dead-letter record is the original value and key, unchanged, with the
 original headers plus ``x-dlq-reason``, ``x-dlq-source-topic`` and
-``x-dlq-attempts`` (and the source partition/offset). Logs carry only
+``x-dlq-attempts``, ``x-dlq-source-service: ai-service`` (and the source
+partition/offset). Logs carry only
 topic/partition/offset/eventId and the reason — never the payload.
 
 Dependency-light on purpose (kafka-python + stdlib): the slim worker images
@@ -46,6 +47,9 @@ HEADER_DLQ_SOURCE_TOPIC = "x-dlq-source-topic"
 HEADER_DLQ_ATTEMPTS = "x-dlq-attempts"
 HEADER_DLQ_SOURCE_PARTITION = "x-dlq-source-partition"
 HEADER_DLQ_SOURCE_OFFSET = "x-dlq-source-offset"
+# Which service parked the record (read by the gateway admin DLQ page).
+HEADER_DLQ_SOURCE_SERVICE = "x-dlq-source-service"
+DLQ_SOURCE_SERVICE = "ai-service"
 _DLQ_HEADER_KEYS = frozenset(
     {
         HEADER_DLQ_REASON,
@@ -53,6 +57,7 @@ _DLQ_HEADER_KEYS = frozenset(
         HEADER_DLQ_ATTEMPTS,
         HEADER_DLQ_SOURCE_PARTITION,
         HEADER_DLQ_SOURCE_OFFSET,
+        HEADER_DLQ_SOURCE_SERVICE,
     }
 )
 # Exception text can be long (tracebacks in messages); headers stay small.
@@ -178,6 +183,7 @@ def _dead_letter_headers(
         (HEADER_DLQ_REASON, reason[:MAX_DLQ_REASON_CHARS].encode("utf-8")),
         (HEADER_DLQ_SOURCE_TOPIC, topic.encode("utf-8")),
         (HEADER_DLQ_ATTEMPTS, str(attempts).encode("utf-8")),
+        (HEADER_DLQ_SOURCE_SERVICE, DLQ_SOURCE_SERVICE.encode("utf-8")),
     ]
     if position is not None:
         extra.append((HEADER_DLQ_SOURCE_PARTITION, str(position[1]).encode("utf-8")))

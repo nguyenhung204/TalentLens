@@ -37,4 +37,28 @@ describe('SessionRepository workflow-start transitions', () => {
     expect(sql).toContain('LIMIT $1');
     expect(values).toEqual([25]);
   });
+
+  it('derives duration from started_at when the completion event sends 0', async () => {
+    const clientQuery = jest.fn().mockResolvedValue({ rows: [] });
+    await repository.completeWithEvaluation(
+      { query: clientQuery } as unknown as Parameters<
+        SessionRepository['completeWithEvaluation']
+      >[0],
+      {
+        sessionId: 'session-1',
+        overallScore: 7.5,
+        durationSeconds: 0,
+        summary: {},
+        coverageJson: null,
+      },
+    );
+
+    const [sql, values] = clientQuery.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain('WHEN $2::int > 0 THEN $2::int');
+    expect(sql).toContain(
+      'GREATEST(EXTRACT(EPOCH FROM (NOW() - started_at)), 0)::int',
+    );
+    expect(sql).toContain('completed_at = NOW()');
+    expect(values).toEqual([7.5, 0, '{}', 'session-1', null]);
+  });
 });

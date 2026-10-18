@@ -56,9 +56,22 @@ export interface SttFeedback {
     lowConfidence: boolean;
   }>;
   source: string;
+  /** Session STT hotwords; reused by the rich-media offline re-STT. */
+  hotwords?: string[];
 }
 
 const MAX_STT_SEGMENTS = 60;
+const MAX_STT_HOTWORDS = 12;
+const MAX_STT_HOTWORD_LEN = 40;
+
+function sanitizeHotwords(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((word): word is string => typeof word === 'string')
+    .map((word) => word.trim().slice(0, MAX_STT_HOTWORD_LEN))
+    .filter(Boolean)
+    .slice(0, MAX_STT_HOTWORDS);
+}
 
 export function finiteOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -85,7 +98,9 @@ export function buildSttFeedback(
       avgLogprob: finiteOrNull(seg.avgLogprob),
       lowConfidence: seg.lowConfidence === true,
     }));
+  const hotwords = sanitizeHotwords(stt?.hotwords);
   return {
+    ...(hotwords.length ? { hotwords } : {}),
     avgLogprob: finiteOrNull(stt?.avgLogprob),
     // Hard clipping also makes the transcript unreliable for the reviewer.
     lowConfidence: stt?.lowConfidence === true || clipped,

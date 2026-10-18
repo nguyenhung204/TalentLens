@@ -49,6 +49,24 @@ describe('ReportController', () => {
     );
   });
 
+  it('forwards platform-admin access for review and re-evaluation only for admins', () => {
+    const admin = { sub: 'admin-1', roles: [Role.Admin] } as never;
+    const recruiter = { sub: 'rec-1', roles: [Role.Recruiter] } as never;
+
+    controller.getTranscriptReview(admin, 's1');
+    expect(corrections.getReview).toHaveBeenLastCalledWith('admin-1', 's1', {
+      platformAdmin: true,
+    });
+    controller.reEvaluate(recruiter, 's1');
+    expect(reEvaluation.request).toHaveBeenLastCalledWith('rec-1', 's1', {
+      platformAdmin: false,
+    });
+    controller.reEvaluate(admin, 's1');
+    expect(reEvaluation.request).toHaveBeenLastCalledWith('admin-1', 's1', {
+      platformAdmin: true,
+    });
+  });
+
   it('rejects an unknown integrity tag', () => {
     expect(() =>
       controller.listReports(user, undefined, undefined, 'AMBER'),

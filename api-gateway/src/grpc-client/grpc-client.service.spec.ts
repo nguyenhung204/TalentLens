@@ -345,6 +345,67 @@ describe('GrpcClientService', () => {
     });
   });
 
+  describe('callEvaluateSession', () => {
+    const request = {
+      sessionId: 's1',
+      jobDescriptionText: 'JD',
+      competencies: [],
+      turns: [],
+      languagePreference: 'vi',
+    };
+
+    it('calls evaluateSession once with language metadata and a 120 s deadline', async () => {
+      const evaluateSession = jest.fn(
+        (_req, _md: Metadata, _opts, cb: (e: null, r: object) => void) =>
+          cb(null, { overallScore: 7 }),
+      );
+      (service as any).aiClient = { evaluateSession };
+      const before = Date.now();
+
+      await expect(service.callEvaluateSession(request)).resolves.toEqual({
+        overallScore: 7,
+      });
+
+      const [, metadata, opts] = evaluateSession.mock.calls[0] as unknown as [
+        unknown,
+        Metadata,
+        { deadline: Date },
+      ];
+      expect(metadata.get('x-language-preference')).toEqual(['vi']);
+      expect(metadata.get('x-has-cv')).toEqual(['false']);
+      expect(opts.deadline.getTime() - before).toBeGreaterThanOrEqual(119_000);
+    });
+
+    it('does not retry a transient failure but counts it on the AI breaker', async () => {
+      const error = Object.assign(new Error('unavailable'), {
+        code: GrpcStatus.UNAVAILABLE,
+      }) as ServiceError;
+      const evaluateSession = jest.fn(
+        (_req, _md, _opts, cb: (e: ServiceError) => void) => cb(error),
+      );
+      (service as any).aiClient = { evaluateSession };
+      const recordFailure = jest.spyOn(
+        (service as any).aiCircuitBreaker,
+        'recordFailure',
+      );
+
+      await expect(service.callEvaluateSession(request)).rejects.toBe(error);
+      expect(evaluateSession).toHaveBeenCalledTimes(1);
+      expect(recordFailure).toHaveBeenCalledTimes(1);
+    });
+
+    it('fails fast while the AI circuit is open', async () => {
+      const evaluateSession = jest.fn();
+      (service as any).aiClient = { evaluateSession };
+      for (let i = 0; i < 5; i++) service.recordFailure('ai');
+
+      await expect(service.callEvaluateSession(request)).rejects.toThrow(
+        GrpcCircuitOpenError,
+      );
+      expect(evaluateSession).not.toHaveBeenCalled();
+    });
+  });
+
   describe('module lifecycle', () => {
     it('closes clients on module destroy', () => {
       const aiClose = jest.fn();

@@ -208,6 +208,25 @@ describe('AudioAssembledConsumer', () => {
     });
   });
 
+  it('keeps sanitized session hotwords under feedback.stt.hotwords', async () => {
+    const { consumer, qa } = setup();
+    await (consumer as any).handleMessage(
+      payload({
+        event_id: 'evt-5b',
+        session_id: 'session-1',
+        question_id: QA_UUID,
+        minio_path: 'audio.wav',
+        stt: {
+          avgLogprob: -0.4,
+          hotwords: ['PostgreSQL', '', 42, '  Docker  ', 'x'.repeat(80)],
+        },
+      }),
+    );
+
+    const stored = qa.addSttFeedback.mock.calls[0][1];
+    expect(stored.hotwords).toEqual(['PostgreSQL', 'Docker', 'x'.repeat(40)]);
+  });
+
   it('does not write feedback.stt when the event carries no STT/clip data', async () => {
     const { consumer, qa } = setup();
     await (consumer as any).handleMessage(

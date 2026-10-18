@@ -16,6 +16,7 @@ from typing import Any
 
 from audit.object_storage import minio_client_from_env
 from audit.worker_health import WorkerHealthServer
+from audit.worker_heartbeat import WorkerHeartbeat
 from messaging.errors import PermanentMessageError
 from messaging.worker_consumer import SettledWorkerConsumer, unwrap_session_event
 
@@ -52,6 +53,8 @@ logger = logging.getLogger("rich_media_worker")
 TOPICS = ["session.completed", "session.media_ready"]
 # Dedicated group — does not compete with integrity or live ai-service consumers.
 GROUP_ID = "ai-service-rich-media-lowprio"
+# Row name in worker_heartbeats (read by the gateway admin ops status).
+HEARTBEAT_WORKER_NAME = "rich-media-worker"
 RECONCILE_INTERVAL_SECONDS = float(os.environ.get("RICH_MEDIA_RECONCILE_INTERVAL_SECONDS", "30"))
 RECONCILE_BATCH_SIZE = int(os.environ.get("RICH_MEDIA_RECONCILE_BATCH_SIZE", "20"))
 # Upper bound of jobs run per drain pass before the loop re-checks stop /
@@ -108,11 +111,14 @@ class RichMediaWorker:
         logger.info("Rich media worker starting (topics=%s group=%s)", TOPICS, GROUP_ID)
         health = WorkerHealthServer(int(os.environ.get("WORKER_HEALTH_PORT", "8092")))
         health.start()
+        heartbeat = WorkerHeartbeat(HEARTBEAT_WORKER_NAME, _db_connect)
+        heartbeat.start()
         self._start_job_thread()
         try:
             self._run_forever()
         finally:
             self._stop.set()
+            heartbeat.stop()
             if self._job_thread is not None:
                 # A running job keeps its DB lease; if we exit first the lease
                 # simply expires and another replica / restart reclaims it.

@@ -8,11 +8,11 @@ import {
 import type { PoolClient } from 'pg';
 import { DatabaseService, TransactionManager } from '../database';
 import { ReportAccessService } from './report-access.service';
-import {
-  SessionEvaluationClient,
-  type EvaluateSessionResponse,
-  type EvaluateSessionTurn,
-} from './session-evaluation.client';
+import { GrpcClientService } from '../grpc-client/grpc-client.service';
+import type {
+  EvaluateSessionResponse,
+  EvaluateSessionTurn,
+} from '../grpc-client/ai-call.types';
 
 /** A run still "running" after this long died with its gateway pod. */
 export const RE_EVALUATION_STALE_MINUTES = 10;
@@ -65,7 +65,7 @@ export class ReportReEvaluationService implements OnModuleDestroy {
     private readonly db: DatabaseService,
     private readonly tx: TransactionManager,
     private readonly access: ReportAccessService,
-    private readonly evaluator: SessionEvaluationClient,
+    private readonly grpc: GrpcClientService,
   ) {}
 
   async onModuleDestroy(): Promise<void> {
@@ -87,8 +87,12 @@ export class ReportReEvaluationService implements OnModuleDestroy {
   async request(
     userId: string,
     sessionId: string,
+    viewer: { platformAdmin?: boolean } = {},
   ): Promise<ReEvaluationStarted> {
-    const access = await this.access.load(userId, sessionId);
+    const access = await this.access.load(userId, sessionId, {
+      platformAdmin: viewer.platformAdmin,
+      operation: 're_evaluate',
+    });
     if (!RE_EVALUABLE_STATUSES.has(access.status)) {
       throw new BadRequestException(
         `Session ${sessionId} cannot be re-evaluated in status ${access.status}`,
@@ -168,7 +172,7 @@ export class ReportReEvaluationService implements OnModuleDestroy {
       if (turns.length === 0) {
         throw new Error('No answered questions to evaluate');
       }
-      const response = await this.evaluator.evaluateSession({
+      const response = await this.grpc.callEvaluateSession({
         sessionId: context.sessionId,
         jobDescriptionText: jdText,
         competencies: [],

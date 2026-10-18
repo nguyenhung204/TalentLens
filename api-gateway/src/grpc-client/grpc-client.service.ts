@@ -17,8 +17,6 @@ import {
   ClientReadableStream,
   ClientWritableStream,
   Metadata,
-  ServiceError,
-  status as GrpcStatus,
 } from '@grpc/grpc-js';
 import {
   type QuestionRequest,
@@ -50,62 +48,47 @@ import {
   createWorkflowServiceClient,
 } from './proto-client';
 import { injectTraceContextToGrpcMetadata } from '../tracing-utils';
+import type {
+  EvaluateSessionRequest,
+  EvaluateSessionResponse,
+  InvitationEmailDraftRequest,
+  InvitationEmailDraftResponse,
+  MailContentRequest,
+  MailContentResponse,
+  MailDesignRequest,
+  MailDesignResponse,
+} from './ai-call.types';
 import { CircuitBreaker, CircuitState } from './circuit-breaker';
-import {
-  RetryOptions,
-  createRetryOptions,
-  isTransientError,
-  calculateBackoffDelay,
-  sleep,
-} from './retry-policy';
+import { GrpcCircuitOpenError, unaryCallWithRetry } from './unary-call';
+import { RetryOptions, createRetryOptions } from './retry-policy';
+
+export { GrpcCircuitOpenError } from './unary-call';
 
 /** Default call deadline in milliseconds */
 const DEFAULT_DEADLINE_MS = 30_000;
 const DEFAULT_TTS_STREAM_DEADLINE_MS = 120_000;
+/** Same budget as workflow-service evalCallDeadline (110 s) plus slack. */
+const EVALUATE_SESSION_DEADLINE_MS = 120_000;
 
-export interface InvitationEmailDraftRequest {
-  inviteId: string;
-  candidateName: string;
-  candidateEmail: string;
-  jobTitle: string;
-  organizationName: string;
-  interviewUrl: string;
-  expiresAt: string;
-  recruiterName: string;
-  language: string;
-}
-
-export interface InvitationEmailDraftResponse {
-  drafts: Array<{ subject: string; body: string }>;
-}
-
-/** Runtime client loads proto directly; these local contracts avoid coupling application code to generated output. */
-export interface MailContentRequest {
-  action: string;
-  instruction: string;
-  subject: string;
-  body: string;
-  language: string;
-  campaignContext: string;
-}
-export interface MailContentResponse {
-  subject: string;
-  body: string;
-}
-export interface MailDesignRequest {
-  prompt: string;
-  language: string;
-}
-export interface MailDesignResponse {
-  html: string;
-  style: string;
-}
+export type {
+  EvaluateSessionRequest,
+  EvaluateSessionResponse,
+  EvaluateSessionTurn,
+  InvitationEmailDraftRequest,
+  InvitationEmailDraftResponse,
+  MailContentRequest,
+  MailContentResponse,
+  MailDesignRequest,
+  MailDesignResponse,
+} from './ai-call.types';
 
 export interface GrpcCallOptions {
   /** Call deadline in ms (default: 30000) */
   deadlineMs?: number;
   /** Additional gRPC metadata to include */
   metadata?: Metadata;
+  /** Override the transient-error retry count (0 = single attempt). */
+  maxRetries?: number;
 }
 
 @Injectable()
@@ -179,6 +162,27 @@ export class GrpcClientService implements OnModuleDestroy {
       request,
       options,
     );
+  }
+
+  /**
+   * Unary call to AI Service: EvaluateSession — the RPC the interview
+   * workflow runs at closeout. Used by HR re-evaluation, a user-triggered
+   * action whose "retry" is the button: one attempt (a retry would multiply
+   * the 120 s budget), still guarded by the AI circuit breaker.
+   */
+  async callEvaluateSession(
+    request: EvaluateSessionRequest,
+    options?: GrpcCallOptions,
+  ): Promise<EvaluateSessionResponse> {
+    const metadata = options?.metadata ?? new Metadata();
+    metadata.set('x-language-preference', request.languagePreference || 'en');
+    metadata.set('x-has-cv', 'false');
+    return this.unaryCallWithRetry('ai', 'evaluateSession', request, {
+      deadlineMs: EVALUATE_SESSION_DEADLINE_MS,
+      maxRetries: 0,
+      ...options,
+      metadata,
+    });
   }
 
   async callGenerateInvitationEmailDrafts(
@@ -437,9 +441,7 @@ export class GrpcClientService implements OnModuleDestroy {
     return new Date(Date.now() + (deadlineMs ?? DEFAULT_DEADLINE_MS));
   }
 
-  /**
-   * Executes a unary gRPC call with retry logic and circuit breaker.
-   */
+  /** Unary call with retry + circuit breaker (see ./unary-call). */
   private async unaryCallWithRetry<TReq, TRes>(
     service: 'ai' | 'workflow',
     method: string,
@@ -447,104 +449,20 @@ export class GrpcClientService implements OnModuleDestroy {
     options?: GrpcCallOptions,
   ): Promise<TRes> {
     this.assertCircuitAllows(service);
-
-    let lastError: Error | null = null;
-
-    for (let attempt = 0; attempt <= this.retryOptions.maxRetries; attempt++) {
-      if (attempt > 0) {
-        // Wait with exponential backoff before retrying
-        const delay = calculateBackoffDelay(attempt - 1, this.retryOptions);
-        this.logger.debug(
-          `Retry attempt ${attempt}/${this.retryOptions.maxRetries} for ${service}.${method} after ${delay}ms`,
-        );
-        await sleep(delay);
-
-        // Re-check circuit breaker before retry
-        if (!this.getCircuitBreaker(service).allowRequest()) {
-          throw new GrpcCircuitOpenError(
-            `Circuit breaker opened during retry for ${service}.${method}`,
-          );
-        }
-      }
-
-      try {
-        const result = await this.executeUnaryCall<TReq, TRes>(
-          service,
-          method,
-          request,
-          options,
-        );
-        this.getCircuitBreaker(service).recordSuccess();
-        return result;
-      } catch (error) {
-        lastError = error as Error;
-        const grpcError = error as ServiceError;
-
-        if (grpcError.code !== undefined && isTransientError(grpcError.code)) {
-          this.getCircuitBreaker(service).recordFailure();
-          this.logger.warn(
-            `Transient gRPC error on ${service}.${method} (code=${grpcError.code}): ${grpcError.message}`,
-          );
-          continue; // Retry on transient errors
-        }
-
-        // Non-transient error: don't retry, don't record as circuit failure
-        throw error;
-      }
-    }
-
-    // All retries exhausted
-    throw (
-      lastError ?? new Error(`All retries exhausted for ${service}.${method}`)
+    return unaryCallWithRetry<TReq, TRes>(
+      {
+        label: service,
+        client:
+          service === 'ai' ? this.getAIClient() : this.getWorkflowClient(),
+        breaker: this.getCircuitBreaker(service),
+        retryOptions: this.retryOptions,
+        logger: this.logger,
+        metadata: this.buildMetadata(options?.metadata),
+        deadlineMs: options?.deadlineMs ?? DEFAULT_DEADLINE_MS,
+      },
+      method,
+      request,
+      options?.maxRetries,
     );
-  }
-
-  /**
-   * Executes a single unary gRPC call with deadline.
-   */
-  private executeUnaryCall<TReq, TRes>(
-    service: 'ai' | 'workflow',
-    method: string,
-    request: TReq,
-    options?: GrpcCallOptions,
-  ): Promise<TRes> {
-    return new Promise<TRes>((resolve, reject) => {
-      const client =
-        service === 'ai' ? this.getAIClient() : this.getWorkflowClient();
-      const metadata = this.buildMetadata(options?.metadata);
-      const deadline = this.buildDeadline(options?.deadlineMs);
-
-      const callFn = (client as unknown as Record<string, unknown>)[method];
-      if (typeof callFn !== 'function') {
-        reject(new Error(`Unknown gRPC method: ${service}.${method}`));
-        return;
-      }
-
-      callFn.call(
-        client,
-        request,
-        metadata,
-        { deadline },
-        (error: ServiceError | null, response: TRes) => {
-          if (error) {
-            reject(error);
-          } else {
-            resolve(response);
-          }
-        },
-      );
-    });
-  }
-}
-
-/**
- * Error thrown when the circuit breaker is open and calls fail fast.
- */
-export class GrpcCircuitOpenError extends Error {
-  public readonly code = GrpcStatus.UNAVAILABLE;
-
-  constructor(message: string) {
-    super(message);
-    this.name = 'GrpcCircuitOpenError';
   }
 }

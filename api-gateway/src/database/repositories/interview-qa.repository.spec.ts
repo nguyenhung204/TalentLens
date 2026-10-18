@@ -46,4 +46,11 @@ describe('InterviewQARepository audio attach idempotency', () => {
     );
     expect(values).toEqual(['offline', 'live', 'qa-1']);
   });
+
+  it('never overwrites a transcript an HR reviewer already corrected', async () => {
+    await repository.replaceWithOfflineTranscript('qa-1', 'offline', 'live');
+
+    const [sql] = query.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain('AND answer_text_corrected_at IS NULL');
+  });
 });

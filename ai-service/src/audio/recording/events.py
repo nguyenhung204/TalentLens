@@ -47,8 +47,14 @@ def publish_assembled_event(
     if state.clip_ratio is not None:
         payload["clip_ratio"] = state.clip_ratio
         payload["clipped"] = state.clipped
-    if state.stt_confidence:
-        payload["stt"] = state.stt_confidence
+    stt = dict(state.stt_confidence or {})
+    hotwords = [str(word) for word in (getattr(state, "hotwords", None) or []) if word]
+    if hotwords:
+        # Persisted by the gateway under feedback.stt.hotwords so the
+        # rich-media worker re-transcribes with the same session hotwords.
+        stt["hotwords"] = hotwords
+    if stt:
+        payload["stt"] = stt
 
     try:
         kafka_producer.publish(

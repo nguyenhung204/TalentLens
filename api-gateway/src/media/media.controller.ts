@@ -1,3 +1,4 @@
+import { isPlatformAdmin } from '../reports/admin-report-access';
 import {
   Body,
   Controller,
@@ -102,6 +103,8 @@ export class MediaController {
   @UseGuards(RolesGuard)
   @Roles(Role.Recruiter, Role.Admin)
   list(@CurrentUser() user: JwtPayload, @Param('sessionId') sessionId: string) {
-    return this.media.listForSession(user.sub, sessionId);
+    return this.media.listForSession(user.sub, sessionId, {
+      platformAdmin: isPlatformAdmin(user),
+    });
   }
 }

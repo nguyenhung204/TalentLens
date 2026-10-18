@@ -11,7 +11,7 @@ export interface ConsumerGroupLag {
 export interface OpsStatus {
   collectedAt: string;
   dependencies: Record<string, { status: ProbeState; error?: string }>;
-  workers: Record<string, { status: ProbeState; detail?: string }>;
+  workers: Record<string, { status: ProbeState; detail?: string; lastSeenAt?: string }>;
   kafka: { available: boolean; error?: string; groups: ConsumerGroupLag[]; collectedAt: string };
   liveSessions: { active: number; capacity: number; mode: string };
   richMedia: Record<string, number>;

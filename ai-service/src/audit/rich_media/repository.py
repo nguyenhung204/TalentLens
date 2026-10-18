@@ -241,6 +241,39 @@ def _session_language(conn, session_id: str) -> str | None:
         return lang if lang in ("vi", "en") else None
 
 
+def _session_stt_hotwords(conn, session_id: str) -> list[str]:
+    """Session STT hotwords persisted from audio.assembled (feedback.stt.hotwords).
+
+    Hotwords are set once per session stream, so the first answer that has
+    them is representative. Empty when none were recorded.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT feedback->'stt'->'hotwords'
+            FROM interview_qa
+            WHERE session_id = %s
+              AND jsonb_typeof(feedback->'stt'->'hotwords') = 'array'
+              AND jsonb_array_length(feedback->'stt'->'hotwords') > 0
+            ORDER BY question_index ASC
+            LIMIT 1
+            """,
+            (session_id,),
+        )
+        row = cur.fetchone()
+    raw = row[0] if row else None
+    if isinstance(raw, str):
+        import json
+
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return []
+    if not isinstance(raw, list):
+        return []
+    return [str(word).strip() for word in raw if isinstance(word, str) and word.strip()]
+
+
 def _fetch_tts_windows(conn, session_id: str) -> list[tuple[int, int]]:
     """``[(start_ms, end_ms), ...]`` of persisted AI TTS clips (recording clock)."""
     with conn.cursor() as cur:

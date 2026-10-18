@@ -127,6 +127,16 @@ describe('archiver helpers', () => {
     expect(originServiceOf({ 'x-dlq-source-partition': '1' })).toBe(
       'ai-service',
     );
+    expect(
+      originServiceOf({ 'x-dlq-source-service': 'workflow-service' }),
+    ).toBe('workflow-service');
+    // The explicit header wins over the legacy partition-based guess.
+    expect(
+      originServiceOf({
+        'x-dlq-source-service': 'ai-service',
+        'x-dlq-source-partition': '0',
+      }),
+    ).toBe('ai-service');
     expect(originServiceOf({})).toBeNull();
   });
 

@@ -249,7 +249,10 @@ export class InterviewQARepository extends BaseRepository {
        WHERE id = $3
          -- Redelivery must not overwrite the preserved live transcript with
          -- the offline text that already replaced it.
-         AND COALESCE(feedback->>'transcript_source', '') <> 'offline'`,
+         AND COALESCE(feedback->>'transcript_source', '') <> 'offline'
+         -- A late offline STT write-back must never overwrite an HR
+         -- transcript correction (migration 44).
+         AND answer_text_corrected_at IS NULL`,
       [offline, live, qaId],
     );
   }

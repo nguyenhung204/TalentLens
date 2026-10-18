@@ -152,8 +152,12 @@ export class ReportService implements OnModuleDestroy {
     userId: string,
     sessionId: string,
     accessToken: string | undefined,
+    viewer: { platformAdmin?: boolean } = {},
   ): Promise<{ download_url: string; minio_path: string }> {
-    await this.access.assertReportReady(userId, sessionId);
+    await this.access.assertReportReady(userId, sessionId, {
+      platformAdmin: viewer.platformAdmin,
+      operation: 'report_read',
+    });
 
     const queueWaitMs = 120_000;
 
@@ -309,10 +313,12 @@ export class ReportService implements OnModuleDestroy {
   async getSessionAudit(
     userId: string,
     sessionId: string,
+    viewer: { platformAdmin?: boolean } = {},
   ): Promise<{ entries: AuditEntry[] }> {
     const { organizationId } = await this.access.assertReportReady(
       userId,
       sessionId,
+      { platformAdmin: viewer.platformAdmin, operation: 'report_read' },
     );
     await this.recordReportViewed(organizationId, userId, sessionId);
 
