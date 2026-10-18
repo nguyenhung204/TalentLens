@@ -117,7 +117,9 @@ export class ReportController {
   }
 }
 
-function parseIntegrityTag(raw: string | undefined): IntegrityTagFilter | undefined {
+function parseIntegrityTag(
+  raw: string | undefined,
+): IntegrityTagFilter | undefined {
   if (raw === undefined || raw === '' || raw.toLowerCase() === 'all') {
     return undefined;
   }

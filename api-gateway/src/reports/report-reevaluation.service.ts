@@ -84,7 +84,10 @@ export class ReportReEvaluationService implements OnModuleDestroy {
       .catch(() => undefined);
   }
 
-  async request(userId: string, sessionId: string): Promise<ReEvaluationStarted> {
+  async request(
+    userId: string,
+    sessionId: string,
+  ): Promise<ReEvaluationStarted> {
     const access = await this.access.load(userId, sessionId);
     if (!RE_EVALUABLE_STATUSES.has(access.status)) {
       throw new BadRequestException(
@@ -122,9 +125,16 @@ export class ReportReEvaluationService implements OnModuleDestroy {
         throw error;
       }
       const run = inserted.rows[0];
-      await writeAudit(client, access.organizationId, userId, sessionId, 're_evaluation_requested', {
-        run_id: run.id,
-      });
+      await writeAudit(
+        client,
+        access.organizationId,
+        userId,
+        sessionId,
+        're_evaluation_requested',
+        {
+          run_id: run.id,
+        },
+      );
       return run;
     });
 
@@ -138,7 +148,11 @@ export class ReportReEvaluationService implements OnModuleDestroy {
       this.inFlight.delete(context.runId);
     });
     this.inFlight.set(context.runId, job);
-    return { run_id: started.id, status: 'running', started_at: started.started_at };
+    return {
+      run_id: started.id,
+      status: 'running',
+      started_at: started.started_at,
+    };
   }
 
   /** Resolves when a run started by this process settles (tests, shutdown). */
@@ -148,7 +162,9 @@ export class ReportReEvaluationService implements OnModuleDestroy {
 
   private async execute(context: RunContext): Promise<void> {
     try {
-      const { turns, jdText, language } = await this.loadInputs(context.sessionId);
+      const { turns, jdText, language } = await this.loadInputs(
+        context.sessionId,
+      );
       if (turns.length === 0) {
         throw new Error('No answered questions to evaluate');
       }
@@ -185,7 +201,10 @@ export class ReportReEvaluationService implements OnModuleDestroy {
          ORDER BY question_index`,
         [sessionId],
       ),
-      this.db.query<{ language_preference: string | null; description_text: string | null }>(
+      this.db.query<{
+        language_preference: string | null;
+        description_text: string | null;
+      }>(
         `SELECT s.language_preference, jd.description_text
          FROM interview_sessions s
          LEFT JOIN job_descriptions jd ON jd.id = s.job_description_id
@@ -223,8 +242,12 @@ export class ReportReEvaluationService implements OnModuleDestroy {
         if (questionIndex == null) continue;
         const semantic = entry.semanticMatch
           ? {
-              matched_concepts: (entry.semanticMatch.matchedConcepts ?? []).map(String),
-              missing_concepts: (entry.semanticMatch.missingConcepts ?? []).map(String),
+              matched_concepts: (entry.semanticMatch.matchedConcepts ?? []).map(
+                String,
+              ),
+              missing_concepts: (entry.semanticMatch.missingConcepts ?? []).map(
+                String,
+              ),
               hr_notes: entry.semanticMatch.hrNotes ?? '',
             }
           : null;
@@ -264,7 +287,13 @@ export class ReportReEvaluationService implements OnModuleDestroy {
            VALUES ($1, $2, $3, $4, $5::jsonb)
            ON CONFLICT (run_id, question_index) DO UPDATE SET
              score = EXCLUDED.score, feedback = EXCLUDED.feedback`,
-          [context.runId, context.sessionId, questionIndex, entry.score, JSON.stringify(feedback)],
+          [
+            context.runId,
+            context.sessionId,
+            questionIndex,
+            entry.score,
+            JSON.stringify(feedback),
+          ],
         );
       }
 
@@ -290,7 +319,10 @@ export class ReportReEvaluationService implements OnModuleDestroy {
       };
       const coverageJson =
         coverage.length > 0
-          ? JSON.stringify({ overall_score: response.overallScore, items: coverage })
+          ? JSON.stringify({
+              overall_score: response.overallScore,
+              items: coverage,
+            })
           : null;
       await client.query(
         `UPDATE interview_sessions
@@ -300,7 +332,12 @@ export class ReportReEvaluationService implements OnModuleDestroy {
              status = CASE WHEN status = 'evaluation_failed' THEN 'completed' ELSE status END,
              completed_at = COALESCE(completed_at, NOW())
          WHERE id = $1`,
-        [context.sessionId, response.overallScore, JSON.stringify(summary), coverageJson],
+        [
+          context.sessionId,
+          response.overallScore,
+          JSON.stringify(summary),
+          coverageJson,
+        ],
       );
       await client.query(
         `UPDATE evaluation_runs
@@ -308,14 +345,24 @@ export class ReportReEvaluationService implements OnModuleDestroy {
          WHERE id = $1`,
         [context.runId],
       );
-      await writeAudit(client, context.organizationId, context.userId, context.sessionId, 're_evaluation_completed', {
-        run_id: context.runId,
-        overall_score: response.overallScore,
-      });
+      await writeAudit(
+        client,
+        context.organizationId,
+        context.userId,
+        context.sessionId,
+        're_evaluation_completed',
+        {
+          run_id: context.runId,
+          overall_score: response.overallScore,
+        },
+      );
     });
   }
 
-  private async markFailed(context: RunContext, message: string): Promise<void> {
+  private async markFailed(
+    context: RunContext,
+    message: string,
+  ): Promise<void> {
     try {
       await this.tx.execute(async (client) => {
         await client.query(
@@ -324,10 +371,17 @@ export class ReportReEvaluationService implements OnModuleDestroy {
            WHERE id = $1`,
           [context.runId, message],
         );
-        await writeAudit(client, context.organizationId, context.userId, context.sessionId, 're_evaluation_failed', {
-          run_id: context.runId,
-          error: message,
-        });
+        await writeAudit(
+          client,
+          context.organizationId,
+          context.userId,
+          context.sessionId,
+          're_evaluation_failed',
+          {
+            run_id: context.runId,
+            error: message,
+          },
+        );
       });
     } catch (error) {
       this.logger.error(
@@ -373,7 +427,10 @@ function resolveQuestionIndex(
 
 function normalizeFit(raw: string | undefined): string | null {
   if (!raw) return null;
-  const normalized = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  const normalized = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
   return EXPECTED_FIT_VALUES.has(normalized) ? normalized : null;
 }
 

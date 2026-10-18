@@ -50,8 +50,8 @@ describe('ReportController', () => {
   });
 
   it('rejects an unknown integrity tag', () => {
-    expect(() => controller.listReports(user, undefined, undefined, 'AMBER')).toThrow(
-      BadRequestException,
-    );
+    expect(() =>
+      controller.listReports(user, undefined, undefined, 'AMBER'),
+    ).toThrow(BadRequestException);
   });
 });

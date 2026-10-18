@@ -1,7 +1,4 @@
-import {
-  BadRequestException,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { CorrectTranscriptDto, TRANSCRIPT_TEXT_MAX } from './dto';
@@ -13,11 +10,13 @@ import {
 
 type QueryCall = { sql: string; params: unknown[] };
 
-function makeHarness(options: {
-  previousText?: string | null;
-  qaMissing?: boolean;
-  accessError?: Error;
-} = {}) {
+function makeHarness(
+  options: {
+    previousText?: string | null;
+    qaMissing?: boolean;
+    accessError?: Error;
+  } = {},
+) {
   const txCalls: QueryCall[] = [];
   const client = {
     query: jest.fn(async (sql: string, params: unknown[] = []) => {
@@ -25,7 +24,10 @@ function makeHarness(options: {
       if (sql.includes('FROM interview_qa') && sql.includes('FOR UPDATE')) {
         return options.qaMissing
           ? { rowCount: 0, rows: [] }
-          : { rowCount: 1, rows: [{ answer_text: options.previousText ?? 'old text' }] };
+          : {
+              rowCount: 1,
+              rows: [{ answer_text: options.previousText ?? 'old text' }],
+            };
       }
       if (sql.includes('INSERT INTO transcript_corrections')) {
         return {
@@ -46,21 +48,40 @@ function makeHarness(options: {
       return { rowCount: 1, rows: [] };
     }),
   };
-  const tx = { execute: jest.fn(async (work: (c: typeof client) => unknown) => work(client)) };
+  const tx = {
+    execute: jest.fn(async (work: (c: typeof client) => unknown) =>
+      work(client),
+    ),
+  };
   const db = {
     query: jest.fn(async (sql: string) => {
-      if (sql.includes('FROM users')) return { rows: [{ email: 'hr@example.com' }] };
+      if (sql.includes('FROM users'))
+        return { rows: [{ email: 'hr@example.com' }] };
       return { rows: [] };
     }),
   };
   const access = {
     assertReportReady: jest.fn(async () => {
       if (options.accessError) throw options.accessError;
-      return { sessionId: 's1', organizationId: 'org-1', status: 'completed', pipStatus: 'ready' };
+      return {
+        sessionId: 's1',
+        organizationId: 'org-1',
+        status: 'completed',
+        pipStatus: 'ready',
+      };
     }),
-    load: jest.fn(async () => ({ sessionId: 's1', organizationId: 'org-1', status: 'completed', pipStatus: 'ready' })),
+    load: jest.fn(async () => ({
+      sessionId: 's1',
+      organizationId: 'org-1',
+      status: 'completed',
+      pipStatus: 'ready',
+    })),
   };
-  const service = new TranscriptCorrectionService(db as never, tx as never, access as never);
+  const service = new TranscriptCorrectionService(
+    db as never,
+    tx as never,
+    access as never,
+  );
   return { service, txCalls, access, tx };
 }
 
@@ -80,13 +101,30 @@ describe('TranscriptCorrectionService.correctAnswer', () => {
     });
 
     const sqls = h.txCalls.map((c) => c.sql);
-    expect(sqls.some((s) => s.includes('UPDATE interview_qa') && s.includes('answer_text_corrected_at'))).toBe(true);
-    expect(sqls.some((s) => s.includes('transcript_corrected_at = NOW()'))).toBe(true);
-    const audit = h.txCalls.find((c) => c.sql.includes('INSERT INTO audit_logs'));
+    expect(
+      sqls.some(
+        (s) =>
+          s.includes('UPDATE interview_qa') &&
+          s.includes('answer_text_corrected_at'),
+      ),
+    ).toBe(true);
+    expect(
+      sqls.some((s) => s.includes('transcript_corrected_at = NOW()')),
+    ).toBe(true);
+    const audit = h.txCalls.find((c) =>
+      c.sql.includes('INSERT INTO audit_logs'),
+    );
     expect(audit).toBeDefined();
     expect(audit!.sql).toContain("'transcript_corrected'");
-    const payload = JSON.parse(String(audit!.params[3])) as Record<string, unknown>;
-    expect(payload).toMatchObject({ correction_id: 'corr-1', question_index: 2, reason: 'STT misheard' });
+    const payload = JSON.parse(String(audit!.params[3])) as Record<
+      string,
+      unknown
+    >;
+    expect(payload).toMatchObject({
+      correction_id: 'corr-1',
+      question_index: 2,
+      reason: 'STT misheard',
+    });
     // No candidate speech in the audit log.
     expect(JSON.stringify(payload)).not.toContain('React');
   });
@@ -109,22 +147,35 @@ describe('TranscriptCorrectionService.correctAnswer', () => {
   it('rejects an unchanged text', async () => {
     const h = makeHarness({ previousText: 'same text' });
     await expect(
-      h.service.correctAnswer('user-1', 's1', 1, { text: 'same text', reason: 'no-op edit' }),
+      h.service.correctAnswer('user-1', 's1', 1, {
+        text: 'same text',
+        reason: 'no-op edit',
+      }),
     ).rejects.toBeInstanceOf(BadRequestException);
-    expect(h.txCalls.some((c) => c.sql.includes('INSERT INTO transcript_corrections'))).toBe(false);
+    expect(
+      h.txCalls.some((c) =>
+        c.sql.includes('INSERT INTO transcript_corrections'),
+      ),
+    ).toBe(false);
   });
 
   it('404s for an unknown question', async () => {
     const h = makeHarness({ qaMissing: true });
     await expect(
-      h.service.correctAnswer('user-1', 's1', 9, { text: 'x', reason: 'wrong' }),
+      h.service.correctAnswer('user-1', 's1', 9, {
+        text: 'x',
+        reason: 'wrong',
+      }),
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('enforces HR access (non-member gets 404 from the access check)', async () => {
     const h = makeHarness({ accessError: new NotFoundException('forbidden') });
     await expect(
-      h.service.correctAnswer('outsider', 's1', 1, { text: 'x', reason: 'edit it' }),
+      h.service.correctAnswer('outsider', 's1', 1, {
+        text: 'x',
+        reason: 'edit it',
+      }),
     ).rejects.toBeInstanceOf(NotFoundException);
     expect(h.tx.execute).not.toHaveBeenCalled();
   });
@@ -132,10 +183,16 @@ describe('TranscriptCorrectionService.correctAnswer', () => {
 
 describe('CorrectTranscriptDto validation', () => {
   it('requires text and a reason of at least 3 characters', async () => {
-    const bad = plainToInstance(CorrectTranscriptDto, { text: '', reason: 'no' });
+    const bad = plainToInstance(CorrectTranscriptDto, {
+      text: '',
+      reason: 'no',
+    });
     const errors = await validate(bad);
     expect(errors.map((e) => e.property).sort()).toEqual(['reason', 'text']);
-    const good = plainToInstance(CorrectTranscriptDto, { text: 'ok', reason: 'misheard' });
+    const good = plainToInstance(CorrectTranscriptDto, {
+      text: 'ok',
+      reason: 'misheard',
+    });
     expect(await validate(good)).toHaveLength(0);
   });
 });
@@ -148,13 +205,22 @@ describe('needsReEvaluation', () => {
   it('is true until a completed run started after the correction', () => {
     expect(needsReEvaluation(at('2026-10-18T10:00:00Z'), null)).toBe(true);
     expect(
-      needsReEvaluation(at('2026-10-18T10:00:00Z'), { status: 'running', started_at: at('2026-10-18T10:01:00Z') }),
+      needsReEvaluation(at('2026-10-18T10:00:00Z'), {
+        status: 'running',
+        started_at: at('2026-10-18T10:01:00Z'),
+      }),
     ).toBe(true);
     expect(
-      needsReEvaluation(at('2026-10-18T10:00:00Z'), { status: 'completed', started_at: at('2026-10-18T09:59:00Z') }),
+      needsReEvaluation(at('2026-10-18T10:00:00Z'), {
+        status: 'completed',
+        started_at: at('2026-10-18T09:59:00Z'),
+      }),
     ).toBe(true);
     expect(
-      needsReEvaluation(at('2026-10-18T10:00:00Z'), { status: 'completed', started_at: at('2026-10-18T10:01:00Z') }),
+      needsReEvaluation(at('2026-10-18T10:00:00Z'), {
+        status: 'completed',
+        started_at: at('2026-10-18T10:01:00Z'),
+      }),
     ).toBe(false);
   });
 });

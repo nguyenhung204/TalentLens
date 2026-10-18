@@ -73,7 +73,9 @@ export class TranscriptCorrectionService {
     input: { text: string; reason: string },
   ): Promise<CorrectionResult> {
     if (!Number.isInteger(questionIndex) || questionIndex < 0) {
-      throw new BadRequestException('questionIndex must be a non-negative integer');
+      throw new BadRequestException(
+        'questionIndex must be a non-negative integer',
+      );
     }
     const text = normalizeTranscriptText(input.text ?? '');
     const reason = (input.reason ?? '').trim();
@@ -167,7 +169,10 @@ export class TranscriptCorrectionService {
     };
   }
 
-  async getReview(userId: string, sessionId: string): Promise<TranscriptReview> {
+  async getReview(
+    userId: string,
+    sessionId: string,
+  ): Promise<TranscriptReview> {
     await this.access.load(userId, sessionId);
     const [corrections, session, run] = await Promise.all([
       this.db.query<TranscriptCorrectionView>(
@@ -217,5 +222,7 @@ export function needsReEvaluation(
   if (!latest || latest.status !== 'completed' || !latest.started_at) {
     return true;
   }
-  return new Date(correctedAt).getTime() > new Date(latest.started_at).getTime();
+  return (
+    new Date(correctedAt).getTime() > new Date(latest.started_at).getTime()
+  );
 }

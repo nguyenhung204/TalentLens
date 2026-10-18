@@ -32,7 +32,11 @@ const RESPONSE: EvaluateSessionResponse = {
       score: 8,
       answerSummary: 'Knows hooks',
       expectedAnswerFit: 'Strong match',
-      semanticMatch: { matchedConcepts: ['hooks'], missingConcepts: [], hrNotes: '' },
+      semanticMatch: {
+        matchedConcepts: ['hooks'],
+        missingConcepts: [],
+        hrNotes: '',
+      },
       strengths: ['clear'],
       weaknesses: [],
       improvementSuggestions: [],
@@ -40,12 +44,14 @@ const RESPONSE: EvaluateSessionResponse = {
   ],
 };
 
-function makeHarness(options: {
-  status?: string;
-  running?: boolean;
-  uniqueViolation?: boolean;
-  evaluate?: () => Promise<EvaluateSessionResponse>;
-} = {}) {
+function makeHarness(
+  options: {
+    status?: string;
+    running?: boolean;
+    uniqueViolation?: boolean;
+    evaluate?: () => Promise<EvaluateSessionResponse>;
+  } = {},
+) {
   const txCalls: QueryCall[] = [];
   const client = {
     query: jest.fn(async (sql: string, params: unknown[] = []) => {
@@ -57,12 +63,19 @@ function makeHarness(options: {
         if (options.uniqueViolation) {
           throw Object.assign(new Error('duplicate key'), { code: '23505' });
         }
-        return { rowCount: 1, rows: [{ id: 'run-1', started_at: new Date('2026-10-18T10:00:00Z') }] };
+        return {
+          rowCount: 1,
+          rows: [{ id: 'run-1', started_at: new Date('2026-10-18T10:00:00Z') }],
+        };
       }
       return { rowCount: 1, rows: [] };
     }),
   };
-  const tx = { execute: jest.fn(async (work: (c: typeof client) => unknown) => work(client)) };
+  const tx = {
+    execute: jest.fn(async (work: (c: typeof client) => unknown) =>
+      work(client),
+    ),
+  };
   const db = {
     query: jest.fn(async (sql: string) => {
       if (sql.includes('FROM interview_qa')) {
@@ -78,7 +91,11 @@ function makeHarness(options: {
         };
       }
       if (sql.includes('FROM interview_sessions s')) {
-        return { rows: [{ language_preference: 'vi', description_text: 'Frontend JD' }] };
+        return {
+          rows: [
+            { language_preference: 'vi', description_text: 'Frontend JD' },
+          ],
+        };
       }
       return { rows: [] };
     }),
@@ -110,39 +127,59 @@ describe('ReportReEvaluationService', () => {
     expect(started).toMatchObject({ run_id: 'run-1', status: 'running' });
     await h.service.waitForRun('run-1');
 
-    const request = (h.evaluator.evaluateSession.mock.calls[0] as unknown[])[0] as EvaluateSessionRequest;
+    const request = (
+      h.evaluator.evaluateSession.mock.calls[0] as unknown[]
+    )[0] as EvaluateSessionRequest;
     expect(request.turns[0].answerText).toBe('Corrected: I use React hooks');
     expect(request.languagePreference).toBe('vi');
     expect(request.jobDescriptionText).toBe('Frontend JD');
 
-    const qaUpdate = h.txCalls.find((c) => c.sql.includes('UPDATE interview_qa'));
+    const qaUpdate = h.txCalls.find((c) =>
+      c.sql.includes('UPDATE interview_qa'),
+    );
     expect(qaUpdate?.params.slice(0, 3)).toEqual(['s1', 1, 8]);
     expect(qaUpdate?.params[5]).toBe('strong_match');
     // Feedback is merged, not replaced (keeps feedback.stt and friends).
-    expect(qaUpdate?.sql).toContain("COALESCE(feedback, '{}'::jsonb) || $4::jsonb");
+    expect(qaUpdate?.sql).toContain(
+      "COALESCE(feedback, '{}'::jsonb) || $4::jsonb",
+    );
 
-    const sessionUpdate = h.txCalls.find((c) => c.sql.includes('UPDATE interview_sessions'));
+    const sessionUpdate = h.txCalls.find((c) =>
+      c.sql.includes('UPDATE interview_sessions'),
+    );
     expect(sessionUpdate?.params[1]).toBe(7.5);
-    expect(JSON.parse(String(sessionUpdate?.params[3]))).toMatchObject({ items: [{ concept: 'hooks' }] });
+    expect(JSON.parse(String(sessionUpdate?.params[3]))).toMatchObject({
+      items: [{ concept: 'hooks' }],
+    });
 
     const actions = h.txCalls
       .filter((c) => c.sql.includes('INSERT INTO audit_logs'))
       .map((c) => c.params[2]);
-    expect(actions).toEqual(['re_evaluation_requested', 're_evaluation_completed']);
+    expect(actions).toEqual([
+      're_evaluation_requested',
+      're_evaluation_completed',
+    ]);
     expect(
-      h.txCalls.some((c) => c.sql.includes("SET status = 'completed'") && c.params[0] === 'run-1'),
+      h.txCalls.some(
+        (c) =>
+          c.sql.includes("SET status = 'completed'") && c.params[0] === 'run-1',
+      ),
     ).toBe(true);
   });
 
   it('returns 409 while a run is already in progress', async () => {
     const h = makeHarness({ running: true });
-    await expect(h.service.request('user-1', 's1')).rejects.toBeInstanceOf(ConflictException);
+    await expect(h.service.request('user-1', 's1')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
     expect(h.evaluator.evaluateSession).not.toHaveBeenCalled();
   });
 
   it('maps a concurrent insert (unique index) to 409', async () => {
     const h = makeHarness({ uniqueViolation: true });
-    await expect(h.service.request('user-1', 's1')).rejects.toBeInstanceOf(ConflictException);
+    await expect(h.service.request('user-1', 's1')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
   });
 
   it('fails stale runs before checking for a running one', async () => {
@@ -156,7 +193,9 @@ describe('ReportReEvaluationService', () => {
 
   it('rejects sessions that are not finished', async () => {
     const h = makeHarness({ status: 'in_progress' });
-    await expect(h.service.request('user-1', 's1')).rejects.toBeInstanceOf(BadRequestException);
+    await expect(h.service.request('user-1', 's1')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
   });
 
   it('marks the run failed (and audits) when the AI call fails', async () => {
@@ -167,14 +206,18 @@ describe('ReportReEvaluationService', () => {
     });
     await h.service.request('user-1', 's1');
     await h.service.waitForRun('run-1');
-    const failed = h.txCalls.find(
-      (c) => c.sql.includes("SET status = 'failed', completed_at = NOW(), error_message = $2"),
+    const failed = h.txCalls.find((c) =>
+      c.sql.includes(
+        "SET status = 'failed', completed_at = NOW(), error_message = $2",
+      ),
     );
     expect(failed?.params).toEqual(['run-1', 'DEADLINE_EXCEEDED']);
     const actions = h.txCalls
       .filter((c) => c.sql.includes('INSERT INTO audit_logs'))
       .map((c) => c.params[2]);
     expect(actions).toContain('re_evaluation_failed');
-    expect(h.txCalls.some((c) => c.sql.includes('UPDATE interview_qa'))).toBe(false);
+    expect(h.txCalls.some((c) => c.sql.includes('UPDATE interview_qa'))).toBe(
+      false,
+    );
   });
 });
