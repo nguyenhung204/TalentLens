@@ -74,6 +74,7 @@ _DEFAULTS: dict[str, str] = {
     "tts.vieneu.edge_fade_ms": "4",
     # STT endpointing
     "stt.trailing_silence_seconds": "1.5",
+    "stt.idle_finalize_ms": "1800",
     "stt.max_utterance_seconds": "16",
     "stt.min_transcribe_seconds": "0.8",
     "stt.partial_interval_seconds": "0.9",

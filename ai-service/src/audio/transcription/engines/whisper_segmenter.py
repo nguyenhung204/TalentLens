@@ -133,32 +133,7 @@ class UtteranceSegmenterMixin:
             self._bytes_since_transcribe += pending_bytes
             return []
         if utterance_ended:
-            if hypothesis and self._current_hypothesis:
-                hypothesis = prefer_stable_partial(
-                    self._current_hypothesis, hypothesis
-                )
-            if hypothesis:
-                self._append_deduplicated(hypothesis)
-            elif self._current_hypothesis:
-                # Last good partial if the final window was rejected.
-                self._append_deduplicated(self._current_hypothesis)
-            committed = " ".join(self._transcript_parts).strip()
-            self._transcript_parts.clear()
-            self._current_hypothesis = ""
-            self._audio_buffer.clear()
-            if not committed:
-                return []
-            cadence = self._finalize_cadence_metrics()
-            return [
-                TranscriptionSegment(
-                    text=committed,
-                    is_final=True,
-                    detected_language=self._locked_language
-                    or self._language_hint
-                    or "unknown",
-                    cadence=cadence,
-                )
-            ]
+            return self._commit_final(hypothesis)
 
         self._current_hypothesis = hypothesis
         if not hypothesis:
@@ -172,6 +147,68 @@ class UtteranceSegmenterMixin:
                 or "unknown",
             )
         ]
+
+    def _commit_final(self, hypothesis: str) -> list[TranscriptionSegment]:
+        """Commit the utterance as ``transcript:final`` and clear its buffer."""
+        if hypothesis and self._current_hypothesis:
+            hypothesis = prefer_stable_partial(self._current_hypothesis, hypothesis)
+        if hypothesis:
+            self._append_deduplicated(hypothesis)
+        elif self._current_hypothesis:
+            # Last good partial if the final window was rejected.
+            self._append_deduplicated(self._current_hypothesis)
+        committed = " ".join(self._transcript_parts).strip()
+        self._transcript_parts.clear()
+        self._current_hypothesis = ""
+        self._audio_buffer.clear()
+        if not committed:
+            return []
+        cadence = self._finalize_cadence_metrics()
+        return [
+            TranscriptionSegment(
+                text=committed,
+                is_final=True,
+                detected_language=self._locked_language
+                or self._language_hint
+                or "unknown",
+                cadence=cadence,
+            )
+        ]
+
+    @property
+    def idle_finalize_seconds(self) -> float:
+        """Wall-clock gap without chunks that ends a pending utterance (0 = off)."""
+        return max(0.0, float(getattr(self._config, "idle_finalize_seconds", 0.0)))
+
+    def finalize_idle_utterance(self) -> list[TranscriptionSegment]:
+        """Commit a pending utterance because the client stopped sending audio.
+
+        Endpointing otherwise only advances on received audio (trailing
+        silence), so a stalled uplink (network blip, throttled tab, a browser
+        that stops emitting frames while the mic is silent) left the sentence
+        open until the answer closed. Treat the gap like trailing silence: the
+        whole buffered utterance is decoded and committed. No pending speech
+        (empty buffer, silence/noise only) is a cheap no-op, and the stream
+        stays open for the next utterance.
+        """
+        if not getattr(self, "_loaded", False) or getattr(self, "_model", None) is None:
+            return []
+        if not self._audio_buffer:
+            return []
+        pcm = bytes(self._audio_buffer)
+        if not self._energy.buffer_has_speech(pcm):
+            return []
+        self._bytes_since_transcribe = 0
+        self._last_transcribe_time = time.monotonic()
+        hypothesis = self._run_whisper(pcm, is_final=True)
+        if hypothesis is None:
+            return []
+        logger.info(
+            "Idle finalize: no audio for >= %.2fs, committing %.2fs utterance",
+            self.idle_finalize_seconds,
+            len(pcm) / self._config.bytes_per_second,
+        )
+        return self._commit_final(hypothesis)
 
     def _finalize_cadence_metrics(self) -> dict[str, Any] | None:
         """Analyze cadence from the last final Whisper timing window."""

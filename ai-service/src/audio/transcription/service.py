@@ -13,6 +13,7 @@ import ai_service_pb2 as pb2
 
 from .config import normalize_hotwords
 from .engines import StubTranscriptionEngine, WhisperTranscriptionEngine
+from .idle_source import IDLE, IdleAwareChunks
 from .types import TranscriptionEngine, TranscriptionSegment
 
 logger = logging.getLogger(__name__)
@@ -75,11 +76,20 @@ class TranscriptionService:
                 cadence_out.clear()
                 cadence_out.update(segment.cadence)
 
+        chunks = self._with_idle_finalize(request_iterator, stream_engine)
         try:
-            for chunk in request_iterator:
+            for chunk in chunks:
                 if not context.is_active():
                     logger.info("TranscriptionService: context cancelled, stopping")
                     break
+
+                if chunk is IDLE:
+                    # Uplink stalled with an utterance pending: commit it as if
+                    # trailing silence had arrived (no-op when nothing pending).
+                    for segment in stream_engine.finalize_idle_utterance():
+                        _capture_cadence(segment)
+                        yield self._make_result(segment)
+                    continue
 
                 chunk_count += 1
 
@@ -147,6 +157,18 @@ class TranscriptionService:
             chunk_count,
             elapsed_ms,
         )
+
+    @staticmethod
+    def _with_idle_finalize(
+        request_iterator: Iterator[Any], stream_engine: Any
+    ) -> Iterator[Any]:
+        """Interleave IDLE markers on uplink gaps when the engine supports it."""
+        idle_seconds = float(getattr(stream_engine, "idle_finalize_seconds", 0.0) or 0.0)
+        if idle_seconds <= 0 or not callable(
+            getattr(stream_engine, "finalize_idle_utterance", None)
+        ):
+            return request_iterator
+        return iter(IdleAwareChunks(request_iterator, idle_seconds))
 
     @staticmethod
     def _capture_stt_confidence(
