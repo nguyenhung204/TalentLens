@@ -384,7 +384,7 @@ describe('InterviewRoomShell active controls', () => {
         topic: 'technical',
       }),
     );
-    const finish = await screen.findByRole('button', { name: 'Finish answer' });
+    const finish = await screen.findByRole('button', { name: 'room.support.finishAnswer' });
     fireEvent.click(finish);
     expect(h.session.submitCurrentAnswer).toHaveBeenCalled();
 

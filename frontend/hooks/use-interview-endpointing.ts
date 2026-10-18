@@ -4,7 +4,7 @@ import { useCallback, useRef, type MutableRefObject } from 'react';
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
 import {
   NO_SPEECH_SILENCE_MS,
-  END_TURN_SILENCE_MS,
+  resolveEndTurnSilenceMs,
   SHORT_POST_FINAL_GRACE_MS,
   OPEN_ENDED_POST_FINAL_GRACE_MS,
   MAX_TURN_LISTEN_MS,
@@ -13,6 +13,7 @@ import {
   isSubstantiveAnswer,
   buildCommitText,
 } from '@/lib/interview/transcript';
+import { thinkHoldRemainingMs } from '@/lib/interview/think-time';
 import type { EndpointingPath } from '@/features/interviews/types';
 
 const SUBMIT_ABORT_WINDOW_MS = 250;
@@ -130,18 +131,31 @@ export function useInterviewEndpointing({
     if (submittedTurnIdsRef.current.has(turnId)) return;
     listeningQuestionIdRef.current = turnId;
     // Before first substantive speech: long think timer.
-    // After speech but before a final: keep END_TURN as a safety net only;
-    // the post-final grace path is the primary Dual-Timer commit.
+    // After speech but before a final: adaptive END_TURN safety net (6 s, or
+    // 9 s when the words so far look unfinished / short); the post-final grace
+    // path is the primary Dual-Timer commit.
     const delay = hasSubstantiveSpeechRef.current
-      ? END_TURN_SILENCE_MS
+      ? resolveEndTurnSilenceMs(
+          buildCommitText(
+            answerBufferRef.current,
+            latestPartialRef.current || state.partialTranscript,
+          ),
+        )
       : NO_SPEECH_SILENCE_MS;
-    silenceTimerRef.current = setTimeout(() => {
+    const onSilence = () => {
+      // "More time to think" hold: defer the decision, never count it.
+      const held = thinkHoldRemainingMs(turnId);
+      if (held > 0) {
+        silenceTimerRef.current = setTimeout(onSilence, held + delay);
+        return;
+      }
       silenceTimerRef.current = null;
       endpointingPathRef.current = hasSubstantiveSpeechRef.current
         ? 'end_turn_safety'
         : 'no_answer';
       advanceOnListenTimeout();
-    }, delay);
+    };
+    silenceTimerRef.current = setTimeout(onSilence, delay);
   }, [
     clearSilenceTimer,
     advanceOnListenTimeout,
@@ -151,6 +165,8 @@ export function useInterviewEndpointing({
     submittedTurnIdsRef,
     hasSubstantiveSpeechRef,
     endpointingPathRef,
+    answerBufferRef,
+    latestPartialRef,
   ]);
 
   const getPostFinalGraceMs = useCallback((topic?: string): number => {
