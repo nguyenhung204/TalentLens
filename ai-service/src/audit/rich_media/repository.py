@@ -10,6 +10,7 @@ from typing import Any
 from infrastructure.connection_config import db_connect
 
 from .jobs import ensure_schema as ensure_job_schema
+from .timeline import label_chapter_speakers
 
 
 def _ensure_schema(conn) -> None:
@@ -45,6 +46,13 @@ def _ensure_schema(conn) -> None:
             """
             CREATE UNIQUE INDEX IF NOT EXISTS idx_interview_media_session_path
                 ON interview_media (session_id, minio_path)
+            """
+        )
+        # Migration 43 (speaker attribution) for volumes initialized earlier.
+        cur.execute(
+            """
+            ALTER TABLE interview_sentence_chapters
+                ADD COLUMN IF NOT EXISTS speaker VARCHAR(16)
             """
         )
     conn.commit()
@@ -233,23 +241,43 @@ def _session_language(conn, session_id: str) -> str | None:
         return lang if lang in ("vi", "en") else None
 
 
+def _fetch_tts_windows(conn, session_id: str) -> list[tuple[int, int]]:
+    """``[(start_ms, end_ms), ...]`` of persisted AI TTS clips (recording clock)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT start_ms, end_ms
+            FROM interview_media
+            WHERE session_id = %s
+              AND media_type = 'tts'
+            ORDER BY start_ms ASC
+            """,
+            (session_id,),
+        )
+        return [(int(r[0] or 0), int(r[1] or 0)) for r in cur.fetchall()]
+
+
 def _replace_chapters(conn, session_id: str, chapters: list[dict[str, Any]]) -> None:
+    """Persist chapters with speaker attribution (AI TTS window vs candidate)."""
+    labelled = label_chapter_speakers(chapters, _fetch_tts_windows(conn, session_id))
     with conn.cursor() as cur:
         cur.execute(
             "DELETE FROM interview_sentence_chapters WHERE session_id = %s",
             (session_id,),
         )
-        for ch in chapters:
+        for ch in labelled:
             cur.execute(
                 """
                 INSERT INTO interview_sentence_chapters
-                  (session_id, question_index, sentence_index, start_ms, end_ms, sentence_text)
-                VALUES (%s, %s, %s, %s, %s, %s)
+                  (session_id, question_index, sentence_index, start_ms, end_ms,
+                   sentence_text, speaker)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (session_id, question_index, sentence_index)
                 DO UPDATE SET
                   start_ms = EXCLUDED.start_ms,
                   end_ms = EXCLUDED.end_ms,
-                  sentence_text = EXCLUDED.sentence_text
+                  sentence_text = EXCLUDED.sentence_text,
+                  speaker = EXCLUDED.speaker
                 """,
                 (
                     session_id,
@@ -258,6 +286,7 @@ def _replace_chapters(conn, session_id: str, chapters: list[dict[str, Any]]) -> 
                     ch["start_ms"],
                     ch["end_ms"],
                     ch["sentence_text"],
+                    ch["speaker"],
                 ),
             )
     conn.commit()
