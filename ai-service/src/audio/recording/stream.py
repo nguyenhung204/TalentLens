@@ -13,7 +13,12 @@ import grpc
 import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
 
-from .models import MAX_ASSEMBLY_BYTES
+from .models import (
+    ASSEMBLY_BYTES_PER_SAMPLE,
+    ASSEMBLY_MAX_SECONDS,
+    ASSEMBLY_SAMPLE_RATE_HZ,
+    MAX_ASSEMBLY_BYTES,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +26,8 @@ ASSEMBLY_LOCK_TTL_SECONDS = 900.0
 ASSEMBLY_MIN_CONTAINER_BYTES = 10 * 1024
 ASSEMBLY_TOO_LONG_DETAILS = (
     f"StreamAudio answer recording too long (max {MAX_ASSEMBLY_BYTES} bytes, "
-    "35 minutes of 16 kHz mono PCM16)"
+    f"{ASSEMBLY_MAX_SECONDS // 60} minutes of {ASSEMBLY_SAMPLE_RATE_HZ // 1000} kHz mono "
+    f"PCM{ASSEMBLY_BYTES_PER_SAMPLE * 8})"
 )
 
 
