@@ -1,4 +1,7 @@
-import { AudioAssembledConsumer } from './audio-assembled.consumer';
+import {
+  AudioAssembledConsumer,
+  shouldPreferOffline,
+} from './audio-assembled.consumer';
 
 const QA_UUID = '326dff9b-1c2d-4e5f-8a9b-0c1d2e3f4a5b';
 
@@ -18,6 +21,7 @@ describe('AudioAssembledConsumer', () => {
       attachAudioByQuestionIndex: jest.fn().mockResolvedValue(QA_UUID),
       attachAudioToFirstUnassigned: jest.fn().mockResolvedValue(null),
       addCadenceSignal: jest.fn(),
+      addSttFeedback: jest.fn(),
       findById: jest.fn().mockResolvedValue({ answer_text: '' }),
       markOfflineTranscriptFailed: jest.fn(),
       recordOfflineTranscriptKept: jest.fn(),
@@ -140,5 +144,106 @@ describe('AudioAssembledConsumer', () => {
       'a substantially longer and clearer answer',
       'short answer',
     );
+  });
+
+  it('stores STT confidence and clip data under feedback.stt (P5)', async () => {
+    const { consumer, qa } = setup();
+    await (consumer as any).handleMessage(
+      payload({
+        event_id: 'evt-5',
+        session_id: 'session-1',
+        question_id: QA_UUID,
+        minio_path: 'audio.wav',
+        clip_ratio: 0.031,
+        clipped: true,
+        stt: {
+          avgLogprob: -0.62,
+          lowConfidence: false,
+          hallucinationDropped: 1,
+          source: 'live',
+          segments: [
+            {
+              startMs: 0,
+              endMs: 900,
+              text: 'Em làm backend',
+              avgLogprob: -0.3,
+              lowConfidence: false,
+            },
+            {
+              startMs: 900,
+              endMs: 1800,
+              text: 'hai năm',
+              avgLogprob: -1.2,
+              lowConfidence: true,
+            },
+          ],
+        },
+      }),
+    );
+
+    expect(qa.addSttFeedback).toHaveBeenCalledWith(QA_UUID, {
+      avgLogprob: -0.62,
+      // Hard clipping makes the transcript unreliable even if STT was sure.
+      lowConfidence: true,
+      clipRatio: 0.031,
+      clipped: true,
+      hallucinationDropped: 1,
+      source: 'live',
+      segments: [
+        {
+          startMs: 0,
+          endMs: 900,
+          text: 'Em làm backend',
+          avgLogprob: -0.3,
+          lowConfidence: false,
+        },
+        {
+          startMs: 900,
+          endMs: 1800,
+          text: 'hai năm',
+          avgLogprob: -1.2,
+          lowConfidence: true,
+        },
+      ],
+    });
+  });
+
+  it('does not write feedback.stt when the event carries no STT/clip data', async () => {
+    const { consumer, qa } = setup();
+    await (consumer as any).handleMessage(
+      payload({
+        event_id: 'evt-6',
+        sessionId: 'session-1',
+        questionId: QA_UUID,
+        minioPath: 'audio.wav',
+      }),
+    );
+    expect(qa.addSttFeedback).not.toHaveBeenCalled();
+  });
+});
+
+describe('shouldPreferOffline guards (ported from ai-service)', () => {
+  it('rejects CTA / video-outro hallucinations', () => {
+    expect(shouldPreferOffline('', 'Hãy subscribe cho kênh nhé')).toBe(false);
+    expect(shouldPreferOffline('', 'Cảm ơn các bạn đã xem video')).toBe(false);
+  });
+
+  it('rejects an offline text sharing no token with a 3+ token live answer', () => {
+    expect(
+      shouldPreferOffline(
+        'em làm backend với nodejs',
+        'the weather is nice today friends',
+      ),
+    ).toBe(false);
+  });
+
+  it('still prefers a richer offline text that agrees with live', () => {
+    expect(
+      shouldPreferOffline(
+        'em làm backend',
+        'em làm backend với Node.js khoảng hai năm',
+      ),
+    ).toBe(true);
+    expect(shouldPreferOffline('', 'em làm backend')).toBe(true);
   });
 });

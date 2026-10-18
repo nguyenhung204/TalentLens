@@ -7,6 +7,7 @@ describe('AudioIngressService', () => {
       sendAudioChunk: jest.fn(),
       rotateListeningStream: jest.fn(),
       endStream: jest.fn(),
+      setSessionAudioFormat: jest.fn(),
     };
     const events = {
       transcript: jest.fn(),
@@ -99,6 +100,11 @@ describe('AudioIngressService', () => {
     service.deferSessionCleanup('session-1');
     jest.advanceTimersByTime(20_000);
     expect(streams.endStream).toHaveBeenCalledWith('session-1');
+    // The declared uplink format is session state and is released too.
+    expect(streams.setSessionAudioFormat).toHaveBeenCalledWith(
+      'session-1',
+      undefined,
+    );
     jest.useRealTimers();
   });
   it('flushes a coalesced short final for its own turn (map is keyed per turn)', () => {

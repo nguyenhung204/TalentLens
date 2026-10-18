@@ -21,6 +21,15 @@ import {
   isNonAnswerListeningId,
   toMainListeningQuestionId,
 } from '../realtime/listening-question';
+import {
+  buildSttFeedback,
+  finiteOrNull,
+  shouldPreferOffline,
+} from './audio-assembled-transcript';
+
+// Re-exported: existing callers/specs import these from the consumer.
+export { buildSttFeedback, shouldPreferOffline };
+export type { SttFeedback } from './audio-assembled-transcript';
 
 const TOPIC = 'audio.assembled';
 const OFFLINE_READY_TOPIC = 'stt.offline.ready';
@@ -29,27 +38,6 @@ const GROUP_ID = 'api-gateway-audio-assembled';
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function tokenCount(text: string): number {
-  return text
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
-    .split(/\s+/)
-    .filter((t) => t.length > 1).length;
-}
-
-/** Prefer full-WAV offline when non-empty and at least as informative as live. */
-export function shouldPreferOffline(live: string, offline: string): boolean {
-  const o = (offline || '').trim();
-  if (!o) return false;
-  const l = (live || '').trim();
-  if (!l) return true;
-  const ot = tokenCount(o);
-  const lt = tokenCount(l);
-  if (ot >= lt) return true;
-  return ot >= Math.max(3, Math.floor(lt * 0.6));
-}
 
 /**
  * Payload shape for audio.assembled events from the AI Service.
@@ -65,6 +53,10 @@ export interface AudioAssembledEvent {
   durationMs?: number;
   cadence?: Record<string, unknown>;
   offlineTranscript?: string;
+  /** Live STT confidence summary (ai-service `stt`). */
+  stt?: Record<string, unknown>;
+  clipRatio: number | null;
+  clipped: boolean;
 }
 
 /** Normalize a raw Kafka payload (snake_case or camelCase) into AudioAssembledEvent. */
@@ -72,6 +64,8 @@ function normalizeAudioAssembledEvent(
   raw: Record<string, unknown>,
 ): AudioAssembledEvent {
   const cadenceRaw = raw.cadence;
+  const sttRaw = raw.stt;
+  const clipRaw = raw.clipRatio ?? raw.clip_ratio;
   return {
     event_id: (raw.event_id ?? raw.eventId) as string | undefined,
     sessionId: (raw.sessionId ?? raw.session_id) as string,
@@ -86,6 +80,12 @@ function normalizeAudioAssembledEvent(
     offlineTranscript: (raw.offlineTranscript ?? raw.offline_transcript) as
       | string
       | undefined,
+    stt:
+      sttRaw && typeof sttRaw === 'object' && !Array.isArray(sttRaw)
+        ? (sttRaw as Record<string, unknown>)
+        : undefined,
+    clipRatio: finiteOrNull(clipRaw),
+    clipped: raw.clipped === true,
   };
 }
 
@@ -295,6 +295,15 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
         // Store under proctor_signals (HR-only namespace). Candidate history
         // responses scrub this key — never expose anti-cheat metrics live.
         await this.qa.addCadenceSignal(matchedRowId, event.cadence);
+      }
+
+      const sttFeedback = buildSttFeedback(
+        event.stt,
+        event.clipRatio,
+        event.clipped,
+      );
+      if (matched && matchedRowId && sttFeedback) {
+        await this.qa.addSttFeedback(matchedRowId, sttFeedback);
       }
 
       if (matched && matchedRowId) {

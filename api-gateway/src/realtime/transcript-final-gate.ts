@@ -7,9 +7,30 @@
  */
 import { Logger } from '@nestjs/common';
 
-/** STT snippets that should never become candidate answers. */
+/**
+ * STT snippets that should never become candidate answers: punctuation,
+ * sound tags and Whisper's silence fillers. "yes"/"no" are NOT noise — they
+ * are valid answers to closed questions (see SHORT_VALID_ANSWER_RE).
+ */
 export const STT_NOISE_RE =
-  /^(\.|-|thank you\.?|thanks\.?|\*sad music\*|a|yes|no)$/i;
+  /^(?:[.\-…,!?\s]+|thank you\.?|thanks\.?|\*[^*]*\*|\[[^\]]*\]|a|uh|um|hmm|ờ|ừm|ừ m)$/iu;
+
+/**
+ * Complete short answers (closed questions, numbers). Submitted at once
+ * instead of being coalesced or dropped by the length floor.
+ */
+export const SHORT_VALID_ANSWER_RE =
+  /^(?:yes|yeah|yep|no|nope|ok|okay|sure|right|correct|có|không|dạ|vâng|dạ vâng|dạ có|dạ không|dạ rồi|rồi|chưa|đúng|đúng rồi|sai|được|ừ|ừ có|\d+(?:[.,]\d+)?|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)[.!?,]*$/iu;
+
+/** True for a whole final that is a valid one/two-word answer. */
+export function isShortValidAnswer(text: string): boolean {
+  return SHORT_VALID_ANSWER_RE.test(text.normalize('NFC').trim());
+}
+
+function isNoiseFinal(clean: string): boolean {
+  if (isShortValidAnswer(clean)) return false;
+  return STT_NOISE_RE.test(clean) || clean.length < 3;
+}
 
 export type TranscriptFinalEvaluation = {
   shouldSubmit: boolean;
@@ -97,7 +118,7 @@ export function rememberProvisionalTranscript(
   now = Date.now(),
 ): void {
   const clean = (transcript || '').trim();
-  if (!clean || STT_NOISE_RE.test(clean) || clean.length < 3) return;
+  if (!clean || isNoiseFinal(clean)) return;
   const previous = evidenceBySession.get(sessionId);
   const previousLatest = previous?.latestPartial ?? '';
   const merged = mergeTranscriptEvidence(previousLatest, clean).slice(
@@ -168,7 +189,7 @@ export function evaluateTranscriptFinal(
   if (!clean) {
     return { shouldSubmit: false, cleanText: '', reason: 'empty' };
   }
-  if (STT_NOISE_RE.test(clean) || clean.length < 3) {
+  if (isNoiseFinal(clean)) {
     logger?.warn(
       `[QualityGate] Suppressed STT noise: "${clean}" (session=${sessionId})`,
     );
@@ -179,9 +200,10 @@ export function evaluateTranscriptFinal(
   const merged = mergeTranscriptEvidence(currentBuffer, clean);
   const mergedWords = merged.split(/\s+/).filter(Boolean);
 
-  // Short tech acronyms / hotword-like tokens (EPR, ERP, SQL) should submit
-  // immediately — coalescing them swallows valid one-word answers.
-  if (isAcronymOnly(words)) {
+  // Short tech acronyms / hotword-like tokens (EPR, ERP, SQL) and complete
+  // short answers ("yes", "không", "5") submit immediately — coalescing or
+  // dropping them swallows valid answers to closed questions.
+  if (isAcronymOnly(words) || isShortValidAnswer(clean)) {
     coalesceBySession.delete(sessionId);
     return { shouldSubmit: true, cleanText: merged };
   }

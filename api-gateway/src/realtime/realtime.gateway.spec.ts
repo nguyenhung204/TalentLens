@@ -428,6 +428,47 @@ describe('RealtimeGateway', () => {
       extend.mockRestore();
     });
 
+    it('forwards a declared PCM uplink format to the audio streams (P1)', async () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123' };
+
+      await gateway.handleSessionJoin(client, {
+        sessionId: 'session-abc',
+        audioFormat: 'pcm_s16le_16k',
+      });
+
+      expect(client.data.audioFormat).toBe('pcm_s16le_16k');
+      expect(mocks.audioStreams.setSessionAudioFormat).toHaveBeenCalledWith(
+        'session-abc',
+        'pcm_s16le_16k',
+      );
+    });
+
+    it('rejects an audioFormat outside the enum before joining', async () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123' };
+
+      await expect(
+        gateway.handleSessionJoin(client, {
+          sessionId: 'session-abc',
+          audioFormat: 'mp3',
+        }),
+      ).rejects.toThrow('Invalid audioFormat');
+      expect(client.join).not.toHaveBeenCalled();
+    });
+
+    it('keeps legacy auto-detection when no audioFormat is declared', async () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123' };
+
+      await gateway.handleSessionJoin(client, { sessionId: 'session-abc' });
+
+      expect(mocks.audioStreams.setSessionAudioFormat).toHaveBeenCalledWith(
+        'session-abc',
+        undefined,
+      );
+    });
+
     it('should resolve and store the session language preference', async () => {
       const client = createMockSocket();
       client.data = { userId: 'user-123' };

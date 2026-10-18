@@ -1,9 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
-import {
-  ClientDuplexStream,
-  ClientReadableStream,
-  Metadata,
-} from '@grpc/grpc-js';
+import { ClientDuplexStream, ClientReadableStream } from '@grpc/grpc-js';
 import { GrpcClientService } from '../grpc-client/grpc-client.service';
 import {
   AudioChunk,
@@ -12,6 +8,20 @@ import {
   TTSRequest,
 } from '../../../generated/ts/ai_service';
 import { FlowState } from './audio-flow-controller';
+import {
+  dropOldest,
+  enterBackoff,
+  holdFrame,
+  MAX_QUEUED_CHUNKS,
+  PendingAudio,
+  StreamBackoff,
+} from './audio-stream-backoff';
+import {
+  AudioUplinkFormat,
+  buildAudioStreamMetadata,
+} from './audio-stream-metadata';
+import { cancelTtsStream, startTtsStream } from './tts-stream';
+import { dispatchAudioResult } from './audio-result-dispatch';
 
 /**
  * Callbacks for handling responses from the AI Service gRPC audio stream.
@@ -37,31 +47,7 @@ export interface AudioStreamCallbacks {
   onEnd: () => void;
 }
 
-/** One audio frame waiting to be written to a gRPC stream. */
-interface PendingAudio {
-  data: Buffer;
-  isFinal: boolean;
-}
-
-function envInt(name: string, fallback: number): number {
-  const parsed = Number(process.env[name]);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
-}
-
-/** Max frames held per session while backing off or waiting for 'drain'. */
-const MAX_QUEUED_CHUNKS = envInt('AUDIO_STREAM_MAX_QUEUED_CHUNKS', 64);
-const STREAM_BACKOFF_BASE_MS = 250;
-const STREAM_BACKOFF_MAX_MS = 5_000;
 const GRPC_STATUS_CANCELLED = 1;
-
-/** Per-session reconnect backoff after a stream error. */
-interface StreamBackoff {
-  failures: number;
-  until: number;
-  /** Frames received during the backoff window, replayed on reconnect. */
-  pending: PendingAudio[];
-  dropped: number;
-}
 
 /**
  * Tracks per-session gRPC stream state.
@@ -116,6 +102,21 @@ export class AudioStreamManager implements OnModuleDestroy {
   private generationSeq = 0;
   /** Reconnect backoff per session after a stream error. */
   private readonly backoffs = new Map<string, StreamBackoff>();
+  /** Uplink container declared on session:join (sent as x-audio-format). */
+  private readonly audioFormats = new Map<string, AudioUplinkFormat>();
+
+  /** Remember the session's declared mic container for future streams. */
+  setSessionAudioFormat(
+    sessionId: string,
+    format: AudioUplinkFormat | undefined,
+  ): void {
+    if (format) this.audioFormats.set(sessionId, format);
+    else this.audioFormats.delete(sessionId);
+  }
+
+  getSessionAudioFormat(sessionId: string): AudioUplinkFormat | undefined {
+    return this.audioFormats.get(sessionId);
+  }
 
   onModuleDestroy(): void {
     this.destroyAll();
@@ -158,30 +159,16 @@ export class AudioStreamManager implements OnModuleDestroy {
         (questionId ? ` (question: ${questionId})` : ''),
     );
 
-    // Forward the session language so the STT engine can force the
-    // transcription language instead of auto-detecting per partial.
-    // Hotwords are set once at stream open (stable Whisper initial_prompt).
-    // questionId labels answer-audio assembly for the listening window.
-    let metadata: Metadata | undefined;
-    if (
-      languagePreference ||
-      (sttHotwords && sttHotwords.length > 0) ||
-      questionId
-    ) {
-      metadata = new Metadata();
-      if (languagePreference) {
-        metadata.set('x-language-preference', languagePreference);
-      }
-      if (sttHotwords && sttHotwords.length > 0) {
-        metadata.set('x-stt-hotwords', sttHotwords.slice(0, 12).join(','));
-      }
-      if (questionId) {
-        metadata.set('x-question-id', questionId);
-      }
-      if (turnId) {
-        metadata.set('x-turn-id', turnId);
-      }
-    }
+    // Language forces the STT language; hotwords are set once at stream open
+    // (stable Whisper prompt); questionId/turnId label answer assembly; the
+    // declared uplink format means the AI Service never sniffs containers.
+    const metadata = buildAudioStreamMetadata({
+      languagePreference,
+      sttHotwords,
+      questionId,
+      turnId,
+      audioFormat: this.audioFormats.get(sessionId),
+    });
 
     const stream = this.grpcClient.createAudioStream({ metadata });
 
@@ -247,7 +234,12 @@ export class AudioStreamManager implements OnModuleDestroy {
       if ((error as { code?: number }).code !== GRPC_STATUS_CANCELLED) {
         this.grpcClient.recordFailure('ai');
         // Frames that never left the drain queue are replayed after backoff.
-        this.enterBackoff(sessionId, sessionStream.queue ?? []);
+        enterBackoff(
+          this.backoffs,
+          sessionId,
+          sessionStream.queue ?? [],
+          this.logger,
+        );
       }
       callbacks.onError(error);
     });
@@ -294,7 +286,7 @@ export class AudioStreamManager implements OnModuleDestroy {
     ) {
       // Do not hammer a failing AI Service with a new stream per chunk; hold
       // a bounded amount of audio and replay it once the window passes.
-      this.holdFrame(backoff, frame, sessionId);
+      holdFrame(backoff, frame, sessionId, this.logger);
       return;
     }
 
@@ -312,7 +304,12 @@ export class AudioStreamManager implements OnModuleDestroy {
       // Typically GrpcCircuitOpenError: buffer and back off instead of
       // throwing out of the socket handler on every chunk.
       const firstFailure = !backoff;
-      const entry = this.enterBackoff(sessionId, [frame]);
+      const entry = enterBackoff(
+        this.backoffs,
+        sessionId,
+        [frame],
+        this.logger,
+      );
       if (firstFailure) {
         this.logger.warn(
           `Cannot open audio stream for session ${sessionId} (backoff ${entry.until - Date.now()}ms): ${error instanceof Error ? error.message : String(error)}`,
@@ -342,7 +339,7 @@ export class AudioStreamManager implements OnModuleDestroy {
       const queue = (sessionStream.queue ??= []);
       queue.push(frame);
       if (queue.length > MAX_QUEUED_CHUNKS) {
-        this.dropOldest(queue);
+        dropOldest(queue);
         sessionStream.droppedWhileDraining =
           (sessionStream.droppedWhileDraining ?? 0) + 1;
         if (sessionStream.droppedWhileDraining % 50 === 1) {
@@ -363,51 +360,6 @@ export class AudioStreamManager implements OnModuleDestroy {
     if (sessionStream.stream.write(chunk) === false) {
       sessionStream.waitingForDrain = true;
     }
-  }
-
-  private enterBackoff(
-    sessionId: string,
-    frames: PendingAudio[],
-  ): StreamBackoff {
-    const entry = this.backoffs.get(sessionId) ?? {
-      failures: 0,
-      until: 0,
-      pending: [],
-      dropped: 0,
-    };
-    entry.failures += 1;
-    entry.until =
-      Date.now() +
-      Math.min(
-        STREAM_BACKOFF_MAX_MS,
-        STREAM_BACKOFF_BASE_MS * 2 ** (entry.failures - 1),
-      );
-    for (const frame of frames) this.holdFrame(entry, frame, sessionId);
-    this.backoffs.set(sessionId, entry);
-    return entry;
-  }
-
-  private holdFrame(
-    entry: StreamBackoff,
-    frame: PendingAudio,
-    sessionId: string,
-  ): void {
-    entry.pending.push(frame);
-    if (entry.pending.length > MAX_QUEUED_CHUNKS) {
-      this.dropOldest(entry.pending);
-      entry.dropped += 1;
-      if (entry.dropped % 50 === 1) {
-        this.logger.warn(
-          `Audio stream backoff for session ${sessionId}: dropped ${entry.dropped} oldest chunk(s)`,
-        );
-      }
-    }
-  }
-
-  /** Drop the oldest non-final frame (an isFinal marker must survive). */
-  private dropOldest(queue: PendingAudio[]): void {
-    const index = queue.findIndex((frame) => !frame.isFinal);
-    queue.splice(index === -1 ? 0 : index, 1);
   }
 
   /**
@@ -467,76 +419,23 @@ export class AudioStreamManager implements OnModuleDestroy {
     }
   }
 
-  /**
-   * Call GenerateTTS on the AI Service and stream audio chunks back via callback.
-   */
+  /** Call GenerateTTS on the AI Service and stream audio chunks back. */
   generateTTS(
     request: TTSRequest,
     callbacks: Pick<AudioStreamCallbacks, 'onTTSAudio' | 'onError' | 'onEnd'>,
   ): void {
-    this.logger.log(
-      `Starting TTS stream for session ${request.sessionId}: "${request.text.substring(0, 50)}..."`,
+    startTtsStream(
+      (req) => this.grpcClient.createTTSStream(req),
+      this.activeTtsStreams,
+      request,
+      callbacks,
+      this.logger,
     );
-
-    // Barge-in safety: never let two TTS streams for the same session talk over
-    // each other. Cancel any previous one before starting a new turn.
-    this.cancelTTS(request.sessionId);
-
-    const ttsStream = this.grpcClient.createTTSStream(request);
-    this.activeTtsStreams.set(request.sessionId, ttsStream);
-
-    ttsStream.on('data', (chunk: AudioChunk) => {
-      callbacks.onTTSAudio(Buffer.from(chunk.data));
-    });
-
-    ttsStream.on('error', (error: Error) => {
-      const msg = error.message || '';
-      // Client cancel on barge-in / next-turn supersede is expected — not a fault.
-      if (/CANCELLED/i.test(msg)) {
-        this.logger.debug(
-          `TTS stream cancelled for session ${request.sessionId}`,
-        );
-      } else {
-        this.logger.error(
-          `TTS stream error for session ${request.sessionId}: ${msg}`,
-        );
-      }
-      if (this.activeTtsStreams.get(request.sessionId) === ttsStream) {
-        this.activeTtsStreams.delete(request.sessionId);
-      }
-      callbacks.onError(error);
-    });
-
-    ttsStream.on('end', () => {
-      this.logger.debug(
-        `TTS stream completed for session ${request.sessionId}`,
-      );
-      if (this.activeTtsStreams.get(request.sessionId) === ttsStream) {
-        this.activeTtsStreams.delete(request.sessionId);
-      }
-      callbacks.onEnd();
-    });
   }
 
-  /**
-   * Cancel the in-flight TTS stream for a session (barge-in / interrupt).
-   * No-op if there is no active TTS stream. Returns true if one was cancelled.
-   */
+  /** Cancel the in-flight TTS stream (barge-in); true if one was cancelled. */
   cancelTTS(sessionId: string): boolean {
-    const ttsStream = this.activeTtsStreams.get(sessionId);
-    if (!ttsStream) return false;
-    this.logger.log(`Cancelling in-flight TTS stream for session ${sessionId}`);
-    this.activeTtsStreams.delete(sessionId);
-    try {
-      ttsStream.cancel();
-    } catch (error) {
-      this.logger.warn(
-        `Failed to cancel TTS stream for session ${sessionId}: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-    }
-    return true;
+    return cancelTtsStream(this.activeTtsStreams, sessionId, this.logger);
   }
 
   /**
@@ -586,39 +485,6 @@ export class AudioStreamManager implements OnModuleDestroy {
       return;
     }
 
-    // @grpc/proto-loader returns oneof fields directly on the object
-    // (not wrapped in result.$case like ts-proto)
-    if (result.transcription) {
-      const transcription = result.transcription;
-      // Defensive: proto-loader camelCases is_final → isFinal, but tolerate
-      // snake_case if a loader keepCase flip ever ships.
-      const isFinal = Boolean(transcription.isFinal ?? transcription.is_final);
-      if (isFinal) {
-        this.logger.debug(
-          `transcript:final session=${sessionId} len=${String(transcription.text ?? '').length}`,
-        );
-        callbacks.onTranscriptFinal(transcription.text);
-      } else {
-        callbacks.onTranscriptPartial(transcription.text);
-      }
-    } else if (result.flowControl) {
-      const flowControl = result.flowControl;
-      const signal =
-        flowControl.signal === 'READY' || flowControl.signal === 1
-          ? FlowState.READY
-          : FlowState.WAIT;
-      callbacks.onFlowControl(signal);
-    } else if (result.assembly) {
-      const assembly = result.assembly;
-      callbacks.onAudioAssembled(
-        assembly.sessionId,
-        assembly.questionId,
-        assembly.minioPath,
-      );
-    } else {
-      this.logger.warn(
-        `Unknown AudioResult type for session ${sessionId}: ${JSON.stringify(Object.keys(result))}`,
-      );
-    }
+    dispatchAudioResult(sessionId, result, callbacks, this.logger);
   }
 }

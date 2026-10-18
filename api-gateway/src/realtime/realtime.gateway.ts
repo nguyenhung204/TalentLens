@@ -1,3 +1,4 @@
+import { parseAudioUplinkFormat } from './audio-stream-metadata';
 import {
   ConnectedSocket,
   MessageBody,
@@ -257,11 +258,16 @@ export class RealtimeGateway
   @SubscribeMessage('session:join')
   async handleSessionJoin(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { sessionId: string; recoverTurnId?: string },
+    @MessageBody()
+    data: { sessionId: string; recoverTurnId?: string; audioFormat?: string },
   ): Promise<{ acknowledged: boolean }> {
     this.connections.assertTokenActive(client);
+    const audioFormat = parseAudioUplinkFormat(data?.audioFormat);
+    if (audioFormat === null) throw new WsException('Invalid audioFormat');
     const session = await this.rooms.join(client, data?.sessionId);
     this.connections.extendForLiveSession(client);
+    client.data.audioFormat = audioFormat;
+    this.audioIngress.setAudioFormat(data.sessionId, audioFormat);
     this.audioIngress.resumeSession(data.sessionId);
     this.tts.initializeSession(data.sessionId, session.started_at);
     const userId = client.data?.userId as string | undefined;
