@@ -9,7 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from config_loader import cfg
-from tts_service import DEFAULT_CHUNK_SIZE, DEFAULT_SAMPLE_RATE, TTSConfig, TTSDisabledError, TTSService
+from audio.synthesis.service import DEFAULT_CHUNK_SIZE, DEFAULT_SAMPLE_RATE, TTSConfig, TTSDisabledError, TTSService
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "generated" / "python"))
 import ai_service_pb2 as pb2
@@ -106,7 +106,7 @@ class TestTTSServiceGenerate:
     def test_vieneu_failure_mid_stream_does_not_replay_audio(self, monkeypatch):
         """After audio was streamed, a VieNeu failure must not trigger a full
         Piper re-synthesis (sequence reset => the candidate hears it twice)."""
-        from tts_service import TTSError
+        from audio.synthesis.service import TTSError
 
         settings(monkeypatch)
 

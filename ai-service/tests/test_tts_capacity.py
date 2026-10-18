@@ -16,7 +16,7 @@ from audio.synthesis.capacity import (
     SynthesisLimiter,
     default_fixed_phrases,
 )
-from tts_service import TTSService
+from audio.synthesis.service import TTSService
 
 CLOSING_EN = GATEWAY_CLOSING_PHRASES[1]
 

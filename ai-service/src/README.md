@@ -71,10 +71,9 @@ audit/rich_media/jobs.py
 
 ## Compatibility modules
 
-Several old paths remain temporarily as aliases, for example `tts_service.py`,
-`vieneu_tts.py`, `audio/assembler.py`, `stream_audio_handler.py`,
-`audit/rich_media_worker.py`, `audit/tts_persist.py`, `interview/routing.py`,
-and the former `interview/eval_*.py` modules.
+Several old paths remain temporarily as aliases, for example
+`audio/assembler.py`, `audit/rich_media_worker.py`, `audit/tts_persist.py`,
+`interview/routing.py`, and the former `interview/eval_*.py` modules.
 They preserve existing imports while callers migrate to canonical packages.
 Do not add logic to these aliases. They can be removed after all external
 consumers use the new paths.

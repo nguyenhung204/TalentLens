@@ -51,6 +51,11 @@ class WorkflowServiceStub:
                 request_serializer=workflow__service__pb2.CandidateEventRequest.SerializeToString,
                 response_deserializer=workflow__service__pb2.CandidateEventAck.FromString,
                 _registered_method=True)
+        self.NotifySessionForfeited = channel.unary_unary(
+                '/workflow_service.WorkflowService/NotifySessionForfeited',
+                request_serializer=workflow__service__pb2.SessionForfeitedRequest.SerializeToString,
+                response_deserializer=workflow__service__pb2.SessionForfeitedAck.FromString,
+                _registered_method=True)
         self.GetAnalytics = channel.unary_unary(
                 '/workflow_service.WorkflowService/GetAnalytics',
                 request_serializer=workflow__service__pb2.AnalyticsQuery.SerializeToString,
@@ -83,7 +88,14 @@ class WorkflowServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def NotifyCandidateEvent(self, request, context):
-        """Notifies the workflow of a candidate lifecycle event (joined room / ready to start).
+        """Notifies the workflow of a candidate lifecycle event (joined room / ready to start / forfeited).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def NotifySessionForfeited(self, request, context):
+        """Notifies the workflow that the session was forfeited due to proctoring violations.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -120,6 +132,11 @@ def add_WorkflowServiceServicer_to_server(servicer, server):
                     servicer.NotifyCandidateEvent,
                     request_deserializer=workflow__service__pb2.CandidateEventRequest.FromString,
                     response_serializer=workflow__service__pb2.CandidateEventAck.SerializeToString,
+            ),
+            'NotifySessionForfeited': grpc.unary_unary_rpc_method_handler(
+                    servicer.NotifySessionForfeited,
+                    request_deserializer=workflow__service__pb2.SessionForfeitedRequest.FromString,
+                    response_serializer=workflow__service__pb2.SessionForfeitedAck.SerializeToString,
             ),
             'GetAnalytics': grpc.unary_unary_rpc_method_handler(
                     servicer.GetAnalytics,
@@ -215,6 +232,33 @@ class WorkflowService:
             '/workflow_service.WorkflowService/NotifyCandidateEvent',
             workflow__service__pb2.CandidateEventRequest.SerializeToString,
             workflow__service__pb2.CandidateEventAck.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def NotifySessionForfeited(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/workflow_service.WorkflowService/NotifySessionForfeited',
+            workflow__service__pb2.SessionForfeitedRequest.SerializeToString,
+            workflow__service__pb2.SessionForfeitedAck.FromString,
             options,
             channel_credentials,
             insecure,

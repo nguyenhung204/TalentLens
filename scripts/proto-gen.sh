@@ -18,6 +18,9 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 PROTO_DIR="$ROOT_DIR/proto"
 GENERATED_DIR="$ROOT_DIR/generated"
 HASH_FILE="$GENERATED_DIR/.proto-hash"
+# npm installs a .cmd shim on Windows; protoc cannot run the bare script.
+TS_PROTO_PLUGIN="$ROOT_DIR/api-gateway/node_modules/.bin/protoc-gen-ts_proto"
+[ -f "$TS_PROTO_PLUGIN.cmd" ] && TS_PROTO_PLUGIN="$TS_PROTO_PLUGIN.cmd"
 
 # Colors for output
 RED='\033[0;31m'
@@ -68,7 +71,8 @@ fi
 compute_proto_hash() {
   # Hash the contents of all proto files plus the generation script itself
   # This ensures regeneration if either protos or generation logic changes
-  (cat $PROTO_FILES; cat "$SCRIPT_DIR/proto-gen.sh") | sha256sum | awk '{print $1}'
+  # CRs are stripped so the hash matches on autocrlf Windows checkouts.
+  (cat $PROTO_FILES; cat "$SCRIPT_DIR/proto-gen.sh") | tr -d '\r' | sha256sum | awk '{print $1}'
 }
 
 # Read stored hash
@@ -139,7 +143,7 @@ if [ "$CHECK" = true ]; then
       find "$TS_OUT" -name "*.ts" -type f -delete 2>/dev/null || true
       for proto_file in $PROTO_FILES; do
         protoc \
-          --plugin=protoc-gen-ts_proto="$ROOT_DIR/api-gateway/node_modules/.bin/protoc-gen-ts_proto" \
+          --plugin=protoc-gen-ts_proto="$TS_PROTO_PLUGIN" \
           --ts_proto_out="$TS_OUT" \
           --ts_proto_opt=nestJs=true \
           --ts_proto_opt=addGrpcMetadata=true \
@@ -188,9 +192,9 @@ if [ "$CHECK" = true ]; then
     generate_go_quiet
 
     # Compare regenerated output with what was committed
-    if ! diff -qr "$TEMP_DIR/generated_backup/ts" "$GENERATED_DIR/ts" &>/dev/null || \
-       ! diff -qr "$TEMP_DIR/generated_backup/python" "$GENERATED_DIR/python" &>/dev/null || \
-       ! diff -qr "$TEMP_DIR/generated_backup/go" "$GENERATED_DIR/go" &>/dev/null; then
+    if ! diff -qr --strip-trailing-cr "$TEMP_DIR/generated_backup/ts" "$GENERATED_DIR/ts" &>/dev/null || \
+       ! diff -qr --strip-trailing-cr "$TEMP_DIR/generated_backup/python" "$GENERATED_DIR/python" &>/dev/null || \
+       ! diff -qr --strip-trailing-cr "$TEMP_DIR/generated_backup/go" "$GENERATED_DIR/go" &>/dev/null; then
       # Restore backup
       rm -rf "$GENERATED_DIR/ts" "$GENERATED_DIR/python" "$GENERATED_DIR/go"
       cp -r "$TEMP_DIR/generated_backup/ts" "$GENERATED_DIR/ts"
@@ -237,7 +241,7 @@ generate_ts() {
 
   for proto_file in $PROTO_FILES; do
     protoc \
-      --plugin=protoc-gen-ts_proto="$ROOT_DIR/api-gateway/node_modules/.bin/protoc-gen-ts_proto" \
+      --plugin=protoc-gen-ts_proto="$TS_PROTO_PLUGIN" \
       --ts_proto_out="$TS_OUT" \
       --ts_proto_opt=nestJs=true \
       --ts_proto_opt=addGrpcMetadata=true \

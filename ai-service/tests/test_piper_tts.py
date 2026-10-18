@@ -12,14 +12,14 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from piper_tts import (  # noqa: E402
+from audio.synthesis.engines.piper import (  # noqa: E402
     PiperModelError,
     PiperTTSEngine,
     ensure_model_exists,
     resolve_hf_path,
     split_sentences,
 )
-from tts_service import TTSDisabledError, TTSError, TTSService  # noqa: E402
+from audio.synthesis.service import TTSDisabledError, TTSError, TTSService  # noqa: E402
 from config_loader import cfg  # noqa: E402
 
 sys.path.insert(

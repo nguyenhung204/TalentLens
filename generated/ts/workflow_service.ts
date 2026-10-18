@@ -985,7 +985,7 @@ export interface WorkflowServiceClient {
 
   submitAnswer(request: AnswerSubmission, metadata: Metadata, ...rest: any): Observable<AnswerAcknowledgement>;
 
-  /** Notifies the workflow of a candidate lifecycle event (joined room / ready to start). */
+  /** Notifies the workflow of a candidate lifecycle event (joined room / ready to start / forfeited). */
 
   notifyCandidateEvent(request: CandidateEventRequest, metadata: Metadata, ...rest: any): Observable<CandidateEventAck>;
 
@@ -1032,7 +1032,7 @@ export interface WorkflowServiceController {
     ...rest: any
   ): Promise<AnswerAcknowledgement> | Observable<AnswerAcknowledgement> | AnswerAcknowledgement;
 
-  /** Notifies the workflow of a candidate lifecycle event (joined room / ready to start). */
+  /** Notifies the workflow of a candidate lifecycle event (joined room / ready to start / forfeited). */
 
   notifyCandidateEvent(
     request: CandidateEventRequest,
@@ -1117,7 +1117,7 @@ export const WorkflowServiceService = {
       Buffer.from(AnswerAcknowledgement.encode(value).finish()),
     responseDeserialize: (value: Buffer): AnswerAcknowledgement => AnswerAcknowledgement.decode(value),
   },
-  /** Notifies the workflow of a candidate lifecycle event (joined room / ready to start). */
+  /** Notifies the workflow of a candidate lifecycle event (joined room / ready to start / forfeited). */
   notifyCandidateEvent: {
     path: "/workflow_service.WorkflowService/NotifyCandidateEvent" as const,
     requestStream: false as const,
@@ -1168,7 +1168,7 @@ export interface WorkflowServiceServer extends UntypedServiceImplementation {
   initiateWorkflow: handleUnaryCall<WorkflowInitRequest, WorkflowInitResponse>;
   /** Submits a candidate's answer for evaluation within the active workflow. */
   submitAnswer: handleUnaryCall<AnswerSubmission, AnswerAcknowledgement>;
-  /** Notifies the workflow of a candidate lifecycle event (joined room / ready to start). */
+  /** Notifies the workflow of a candidate lifecycle event (joined room / ready to start / forfeited). */
   notifyCandidateEvent: handleUnaryCall<CandidateEventRequest, CandidateEventAck>;
   /** Notifies the workflow that the session was forfeited due to proctoring violations. */
   notifySessionForfeited: handleUnaryCall<SessionForfeitedRequest, SessionForfeitedAck>;

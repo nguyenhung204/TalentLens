@@ -18,7 +18,7 @@ from audio.synthesis.audio_processing import (  # noqa: E402
     float32_to_wav_pcm16,
     soft_limit,
 )
-from vieneu_tts import VieNeuTTSEngine  # noqa: E402
+from audio.synthesis.engines.vieneu import VieNeuTTSEngine  # noqa: E402
 
 
 def np_approx(value: float, tol: float = 1e-3):

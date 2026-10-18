@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from tts_text_normalize import normalize_mixed_language_text  # noqa: E402
+from audio.synthesis.text_normalization import normalize_mixed_language_text  # noqa: E402
 
 
 def test_talentslens_splits_for_english_pronunciation():
@@ -35,7 +35,7 @@ def test_short_acronym_spells_out():
 
 def test_lexicon_override_from_settings(monkeypatch):
     monkeypatch.setattr(
-        "tts_text_normalize.cfg.get",
+        "audio.synthesis.text_normalization.cfg.get",
         lambda key, default="": "FooBar=Foo Bar"
         if key == "tts.pronunciation_lexicon"
         else default,
@@ -67,7 +67,7 @@ def test_k8s_expands_to_kubernetes():
 
 
 def test_phrase_pauses_use_em_dash_not_ellipsis():
-    from tts_text_normalize import insert_phrase_pauses
+    from audio.synthesis.text_normalization import insert_phrase_pauses
 
     out = insert_phrase_pauses("Cảm ơn bạn. Chúng ta sang câu tiếp theo.")
     assert "—" in out
@@ -76,7 +76,7 @@ def test_phrase_pauses_use_em_dash_not_ellipsis():
 
 
 def test_phrase_pauses_skip_already_dashed():
-    from tts_text_normalize import insert_phrase_pauses
+    from audio.synthesis.text_normalization import insert_phrase_pauses
 
     src = "Cảm ơn. — Câu tiếp."
     assert insert_phrase_pauses(src) == src

@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from vieneu_tts import (  # noqa: E402
+from audio.synthesis.engines.vieneu import (  # noqa: E402
     VieNeuTTSEngine,
     apply_edge_fade,
     find_zero_crossing_cut,
@@ -178,7 +178,7 @@ def test_synthesize_stream_normalizes_english_tokens():
 
 def test_try_create_vieneu_engine_failure_returns_none():
     with patch(
-        "vieneu_tts.VieNeuTTSEngine",
+        "audio.synthesis.engines.vieneu.VieNeuTTSEngine",
         side_effect=RuntimeError("no onnx"),
     ):
         assert try_create_vieneu_engine() is None

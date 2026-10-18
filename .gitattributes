@@ -2,3 +2,8 @@
 scripts/*.sh eol=lf
 *.sh eol=lf
 scripts/*.sh text eol=lf
+
+# Line endings: proto hash and prettier must not depend on core.autocrlf.
+*.proto text eol=lf
+*.pcm binary
+*.faiss binary

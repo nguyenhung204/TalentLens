@@ -491,7 +491,7 @@ Quyền quyết định gửi thuộc về API Gateway.
 |-------|----------|----------|
 | `cv.analyze.requested` | api-gateway (outbox, từ `POST /cv/:fileId/analyze`) | *Không tìm thấy consumer trong mã nguồn* |
 | `audio_assembly_failed` | ai-service (`AudioAssemblerService`) | *Không tìm thấy consumer trong mã nguồn* |
-| `stt.offline.ready` | api-gateway (`AudioAssembledConsumer`) và ai-service (`audit/offline_answer_text.py`, gọi bởi `rich-media-worker`) | `workflow-service-consumer` (signal `stt_offline_ready`) |
+| `stt.offline.ready` | api-gateway (`AudioAssembledConsumer`) và ai-service (`audit/rich_media/offline_transcription.py`, gọi bởi `rich-media-worker`) | `workflow-service-consumer` (signal `stt_offline_ready`) |
 
 Các topic "không có consumer" là điểm mở rộng cho quan sát/telemetry, hoặc để frontend
 theo dõi qua polling (`GET /cv/:fileId/analysis`).

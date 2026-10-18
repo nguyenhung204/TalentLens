@@ -1275,8 +1275,8 @@ classDiagram
 | `assembler.py` | `RETRY_BASE_DELAY_SECONDS` | 1.0 |
 | `assembler.py` | `AUDIO_PATH_TEMPLATE` | `users/{user_id}/audio/{session_id}/{question_id}.wav` |
 | `assembler.py` | `DEFAULT_BUCKET` | `interview-platform` |
-| `tts_service.py` | `DEFAULT_SAMPLE_RATE` | 24000 |
-| `tts_service.py` | `DEFAULT_CHUNK_SIZE` | 4096 |
+| `audio/synthesis/service.py` | `DEFAULT_SAMPLE_RATE` | 24000 |
+| `audio/synthesis/service.py` | `DEFAULT_CHUNK_SIZE` | 4096 |
 | `llm_service.py` | `QUESTION_GENERATION_TIMEOUT` | 120.0 giây |
 | `llm_service.py` | `ANSWER_EVALUATION_TIMEOUT` | 120.0 giây |
 | `llm_service.py` | `SESSION_SUMMARY_TIMEOUT` | 180.0 giây |

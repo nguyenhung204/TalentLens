@@ -305,7 +305,7 @@ flowchart TB
     end
 
     subgraph AUDIO["audio/"]
-        SAH["stream_audio_handler.py<br/>iter_stream_audio + AssemblerGuard"]
+        SAH["audio/recording/stream.py<br/>iter_stream_audio + AssemblerGuard"]
         TSVC["transcription/service.py"]
         WE["transcription/whisper_engine.py<br/>whisper_cpp_backend.py"]
         VAD["transcription/silero_vad_onnx.py"]
@@ -315,9 +315,9 @@ flowchart TB
     end
 
     subgraph TTSG["TTS"]
-        TS["tts_service.py<br/>định tuyến hybrid"]
-        VN["vieneu_tts.py"]
-        PP["piper_tts.py"]
+        TS["audio/synthesis/service.py<br/>định tuyến hybrid"]
+        VN["audio/synthesis/engines/vieneu.py"]
+        PP["audio/synthesis/engines/piper.py"]
     end
 
     subgraph INT["interview/"]
