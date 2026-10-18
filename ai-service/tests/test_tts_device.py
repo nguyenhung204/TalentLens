@@ -6,7 +6,6 @@ import logging
 import sys
 from unittest.mock import MagicMock, patch
 
-import pytest
 
 
 class TestVieNeuTTSEngine:
@@ -88,12 +87,9 @@ class TestONNXProviderLogging:
 
     def test_log_tts_provider_info_handles_import_error(self, caplog):
         """Missing ONNX Runtime is handled gracefully."""
-        from audio.synthesis.service import _log_tts_provider_info
 
         with patch.dict("sys.modules", onnxruntime=None):
             # Force reload the module to trigger ImportError
-            import importlib
-            import audio.synthesis.service as svc_module
             import sys
             if "audio.synthesis.service" in sys.modules:
                 del sys.modules["audio.synthesis.service"]

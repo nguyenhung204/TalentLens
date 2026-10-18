@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "generated", "python"))
 
 import ai_service_pb2 as pb2
-from interview.flow_controller import FlowController, FlowControlState, DEFAULT_MAX_BUFFER_BYTES
+from interview.flow_controller import FlowController
 
 
 class TestFlowControllerInitialization:

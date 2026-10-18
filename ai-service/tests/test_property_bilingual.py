@@ -6,10 +6,9 @@
 from __future__ import annotations
 
 import re
-import unicodedata
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
-from hypothesis import given, settings, assume
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from src.cv_analysis.config import CVAnalysisConfig

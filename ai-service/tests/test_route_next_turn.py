@@ -8,7 +8,6 @@ import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
 
 from interview.llm_service import (
-    ROUTE_FALLBACK_SPOKEN,
     ROUTE_REDIRECT_BARRIER_SPOKEN,
     LLMService,
     RouteNextTurnResult,

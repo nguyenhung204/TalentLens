@@ -5,9 +5,7 @@ Validates Requirements 3.4, 3.5:
 - Handle corrupted/unreadable PDFs with error events
 """
 
-import io
 import sys
-import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -38,8 +36,8 @@ def _create_simple_pdf(text_content: str = "Sample CV content") -> bytes:
         "%PDF-1.4",
         "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
         "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
-        f"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-        f"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj",
+        "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        "/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj",
         f"4 0 obj << /Length {stream_length} >> stream\n{content_stream}\nendstream endobj",
         "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj",
         "xref",
@@ -546,7 +544,6 @@ class TestCVExtractorServiceRegistration:
         """create_registry should register a CVExtractorService instance."""
         # Mock httpx and jd_analyzer_service so server.py can be imported
         # even when optional dependencies (from task 11.3) are missing
-        import importlib
 
         mock_jd_module = MagicMock()
         mock_jd_module.JDAnalyzerService = MagicMock

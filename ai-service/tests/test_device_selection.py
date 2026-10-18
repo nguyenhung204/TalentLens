@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 import logging
-import os
-import subprocess
 from unittest.mock import MagicMock, patch
 
-import pytest
 
 from audio.transcription.device import (
     cuda_is_available,
@@ -174,7 +171,6 @@ class TestOfflineTranscriptionDevice:
             monkeypatch.setenv("RICH_MEDIA_WHISPER_DEVICE", "cpu")
 
             # Import and check that device env is set
-            from audio.transcription import device as device_module
 
             device, _ = resolve_device_and_compute_type("cpu", "int8")
             assert device == "cpu"

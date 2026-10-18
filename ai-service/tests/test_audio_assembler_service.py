@@ -10,8 +10,7 @@ from __future__ import annotations
 
 import os
 import sys
-import tempfile
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -21,7 +20,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "generate
 
 from audio.assembler import (
     AudioAssemblerService,
-    AudioAssemblyState,
     AudioAssemblyResult,
     AudioAssemblyError,
     AUDIO_ASSEMBLED_TOPIC,

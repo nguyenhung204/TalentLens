@@ -19,7 +19,6 @@ import socketserver
 import threading
 import time
 from typing import Any
-import urllib.error
 
 import pytest
 

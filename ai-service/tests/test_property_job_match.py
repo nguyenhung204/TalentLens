@@ -11,12 +11,6 @@ from hypothesis import given, settings, assume
 from hypothesis import strategies as st
 
 from src.cv_analysis.config import CVAnalysisConfig
-from src.cv_analysis.models import (
-    JobMatchReport,
-    MissingSkillsAnalysis,
-    MissingSkillItem,
-    MissingRequirement,
-)
 from src.cv_analysis.service import CVAnalysisService
 from src.extraction.jd_analyzer import JDAnalysisResult
 
@@ -259,9 +253,6 @@ class TestPropertyMissingRequirementsSetComplement:
         assume(report is not None)
 
         # Determine which skills the service considers "matched"
-        cv_text = " ".join(
-            entry for entries in structured_data.values() for entry in entries
-        ).lower()
         cv_skills = [s.lower() for s in structured_data.get("skills", [])]
         cv_experience = [e.lower() for e in structured_data.get("experience", [])]
         cv_projects = [p.lower() for p in structured_data.get("projects", [])]

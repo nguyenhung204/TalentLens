@@ -12,8 +12,7 @@ import os
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from hypothesis import given, settings
-from hypothesis import strategies as st
+from hypothesis import settings
 
 # Add source path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))

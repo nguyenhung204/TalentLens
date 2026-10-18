@@ -1,6 +1,6 @@
 """Tests for RuleBasedAnalyzers.classify_skills_evidence."""
 
-from src.cv_analysis.models import EvidenceReference, SkillAssessment, SkillsAnalysisResult
+from src.cv_analysis.models import SkillsAnalysisResult
 from src.cv_analysis.rule_based import RuleBasedAnalyzers
 from src.cv_analysis.skill_graph import SkillNormalizer
 

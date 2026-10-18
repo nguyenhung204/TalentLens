@@ -8,7 +8,6 @@ from src.cv_analysis.analyzers.models import (
     SkillClassification,
     SkillsResult,
     SummaryResult,
-    SectionAnalysis,
 )
 from src.cv_analysis.preprocessing.models import PreprocessedCV
 from src.cv_analysis.validation_v2.conflict_resolver import cross_validate

@@ -6,7 +6,7 @@ Validates: Requirements 3.3, 9.1, 9.2, 9.3, 9.5
 from hypothesis import given, settings, assume
 from hypothesis import strategies as st
 
-from src.cv_analysis.models import EmploymentGap, SkillsAnalysisResult
+from src.cv_analysis.models import EmploymentGap
 from src.cv_analysis.rule_based import RuleBasedAnalyzers
 from src.cv_analysis.skill_graph import SkillNormalizer
 

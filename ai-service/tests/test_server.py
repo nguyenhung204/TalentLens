@@ -1,13 +1,11 @@
 """Tests for the AI Service gRPC server, servicer, and service registry."""
 
 import sys
-import uuid
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import grpc
 import pytest
-from grpc_health.v1 import health_pb2, health_pb2_grpc
 
 # Add src and generated paths
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
@@ -17,7 +15,6 @@ from infrastructure.service_registry import ServiceRegistry
 from ai_servicer import AIServiceServicer
 
 import ai_service_pb2 as pb2
-import ai_service_pb2_grpc as pb2_grpc
 
 
 class TestServiceRegistry:

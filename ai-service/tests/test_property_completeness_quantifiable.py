@@ -6,7 +6,6 @@ Validates: Requirements 7.1, 7.2, 7.4, 8.2, 8.5, 8.6
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from src.cv_analysis.models import CVCompletenessReport, QuantifiableAchievementResult
 from src.cv_analysis.rule_based import RuleBasedAnalyzers
 
 

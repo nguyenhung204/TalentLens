@@ -10,9 +10,8 @@ Validates:
 
 import sys
 import time
-import json
 from pathlib import Path
-from unittest.mock import MagicMock, patch, PropertyMock
+from unittest.mock import MagicMock, patch
 from dataclasses import dataclass, field
 
 import pytest

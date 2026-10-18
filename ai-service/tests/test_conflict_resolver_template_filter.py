@@ -1,6 +1,5 @@
 """Tests for Rule 8: LLM template leakage filter in conflict_resolver."""
 
-import pytest
 
 from src.cv_analysis.validation_v2.conflict_resolver import _TEMPLATE_PATTERNS
 

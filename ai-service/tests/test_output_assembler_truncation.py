@@ -1,6 +1,5 @@
 """Unit tests for word-boundary truncation logic in output_assembler."""
 
-import pytest
 
 from src.cv_analysis.validation_v2.output_assembler import _truncate_at_word_boundary
 

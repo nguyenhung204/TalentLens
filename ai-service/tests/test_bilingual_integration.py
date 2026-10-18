@@ -16,7 +16,6 @@ import json
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
-import pytest
 
 # Add src path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
@@ -25,11 +24,6 @@ from ai_servicer import AIServiceServicer
 from interview.llm_service import LLMService, LANGUAGE_SYSTEM_INSTRUCTIONS
 
 from tests.fakes import FakeLLMClient
-from interview.flow_manager import (
-    PHASE_CV_DISCOVERY,
-    PHASE_WARM_UP,
-    PHASE_STRUCTURED,
-)
 from infrastructure.service_registry import ServiceRegistry
 
 import generated_imports  # noqa: F401

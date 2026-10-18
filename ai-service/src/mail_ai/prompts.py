@@ -1,7 +1,6 @@
 """Prompt construction for Mail AI capabilities."""
 
 import json
-from typing import Any
 
 
 def content_system_prompt() -> str:

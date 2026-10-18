@@ -1,6 +1,6 @@
 """Tests for RuleBasedAnalyzers."""
 
-from src.cv_analysis.models import CVCompletenessReport
+from src.cv_analysis.models import CVCompletenessReport, QuantifiableAchievementResult
 from src.cv_analysis.rule_based import RuleBasedAnalyzers
 
 
@@ -362,8 +362,6 @@ class TestDetectEmploymentGaps:
         assert len(result) == 1
         assert isinstance(result[0], EmploymentGap)
 
-
-from src.cv_analysis.models import QuantifiableAchievementResult
 
 
 class TestComputeQuantifiableCoverage:

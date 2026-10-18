@@ -18,13 +18,11 @@ Idempotency is guaranteed by the IdempotentStore which tracks processed event_id
 from __future__ import annotations
 
 import sys
-import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
-import pytest
 from hypothesis import given, settings, assume
 from hypothesis import strategies as st
 

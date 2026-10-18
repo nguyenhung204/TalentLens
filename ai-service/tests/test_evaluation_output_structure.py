@@ -15,12 +15,11 @@ a structurally valid EvaluationResponse regardless of LLM output quality.
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
 import pytest
-from hypothesis import given, settings, assume
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 # Add src and generated paths
@@ -74,8 +73,8 @@ job_description_strategy = st.builds(
     lambda title, reqs, responsibilities, quals: (
         f"Job Title: {title}\n\n"
         f"Requirements:\n" + "\n".join(f"- {r}" for r in reqs) + "\n\n"
-        f"Responsibilities:\n" + "\n".join(f"- {r}" for r in responsibilities) + "\n\n"
-        f"Qualifications:\n" + "\n".join(f"- {q}" for q in quals)
+        "Responsibilities:\n" + "\n".join(f"- {r}" for r in responsibilities) + "\n\n"
+        "Qualifications:\n" + "\n".join(f"- {q}" for q in quals)
     ),
     title=job_title_strategy,
     reqs=st.lists(sentence_strategy, min_size=2, max_size=20),
