@@ -65,6 +65,7 @@ export class ProctorEventReporter implements ProctorEventSink {
   private failures = 0;
   private disposed = false;
 
+  private getElapsedMs: () => number | null;
   private readonly send: SendFn;
   private readonly now: () => number;
   private readonly newId: () => string;
@@ -73,12 +74,18 @@ export class ProctorEventReporter implements ProctorEventSink {
   private readonly cancel: (handle: unknown) => void;
 
   constructor(private readonly options: ProctorEventReporterOptions) {
+    this.getElapsedMs = options.getElapsedMs;
     this.send = options.send ?? postProctorEvents;
     this.now = options.now ?? Date.now;
     this.newId = options.newId ?? defaultId;
     this.flushDelayMs = options.flushDelayMs ?? DEFAULT_FLUSH_DELAY_MS;
     this.schedule = options.schedule ?? ((fn, ms) => setTimeout(fn, ms));
     this.cancel = options.cancel ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
+  }
+
+  /** Swap the recording clock source (React passes a fresh callback). */
+  setElapsedSource(getElapsedMs: () => number | null): void {
+    this.getElapsedMs = getElapsedMs;
   }
 
   get pendingCount(): number {
@@ -196,7 +203,7 @@ export class ProctorEventReporter implements ProctorEventSink {
 
   private toElapsed(atWallMs: number | undefined): number {
     const now = this.now();
-    const elapsed = this.options.getElapsedMs();
+    const elapsed = this.getElapsedMs();
     if (elapsed === null || !Number.isFinite(elapsed)) return 0;
     if (this.recordingStartedAt === undefined) {
       this.recordingStartedAt = new Date(now - elapsed).toISOString();

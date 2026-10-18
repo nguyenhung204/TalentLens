@@ -49,21 +49,18 @@ export default function InterviewLayout({ children }: { children: React.ReactNod
         router.replace('/login');
         return;
       }
+      // Feature detection runs on the client only (no hydration mismatch).
+      const caps = detectBrowserCapabilities();
+      setCompat({
+        caps,
+        gaps: findCapabilityGaps(caps, { screenRequired: isScreenRequiredFor(sessionId) }),
+      });
       setAuthChecked(true);
     });
     return () => {
       active = false;
     };
-  }, [restoreSession, router]);
-
-  useEffect(() => {
-    // Feature detection runs on the client only (no hydration mismatch).
-    const caps = detectBrowserCapabilities();
-    setCompat({
-      caps,
-      gaps: findCapabilityGaps(caps, { screenRequired: isScreenRequiredFor(sessionId) }),
-    });
-  }, [sessionId]);
+  }, [restoreSession, router, sessionId]);
 
   if (!authChecked || !compat) {
     return (

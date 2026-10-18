@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { CaptureFlag } from '@/lib/browser-capabilities';
 import { ProctorEventReporter } from './event-reporter';
 import type { MicSignal } from './types';
@@ -38,20 +38,14 @@ export function useProctorReporter({
   sessionId,
   getRecordingElapsedMs,
 }: UseProctorReporterOptions): ProctorReporterHandle {
-  const elapsedRef = useRef(getRecordingElapsedMs);
-  useEffect(() => {
-    elapsedRef.current = getRecordingElapsedMs;
-  }, [getRecordingElapsedMs]);
-
-  const [reporter, setReporter] = useState(
-    () => new ProctorEventReporter({ sessionId, getElapsedMs: () => elapsedRef.current() }),
+  // A new session in the same mount gets a fresh reporter.
+  const reporter = useMemo(
+    () => new ProctorEventReporter({ sessionId, getElapsedMs: () => null }),
+    [sessionId],
   );
-  const [reporterSession, setReporterSession] = useState(sessionId);
-  if (reporterSession !== sessionId) {
-    // New session in the same mount: start a fresh reporter (render-phase reset).
-    setReporterSession(sessionId);
-    setReporter(new ProctorEventReporter({ sessionId, getElapsedMs: () => elapsedRef.current() }));
-  }
+  useEffect(() => {
+    reporter.setElapsedSource(getRecordingElapsedMs);
+  }, [reporter, getRecordingElapsedMs]);
 
   const micEpisodesRef = useRef(new Map<MicSignal, string>());
 

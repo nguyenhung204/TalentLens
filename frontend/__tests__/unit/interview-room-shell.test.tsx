@@ -186,6 +186,41 @@ describe('InterviewRoomShell gates', () => {
     await waitFor(() => expect(lastAutoStartMic()).toBe(true));
   });
 
+  it('no element fullscreen (iPhone): skips the fullscreen gate and flags the session', async () => {
+    Object.defineProperty(document, 'fullscreenEnabled', {
+      configurable: true,
+      get: () => false,
+    });
+    await startFromIdleGate();
+    expect(h.enterFullscreen).not.toHaveBeenCalled();
+    expect(h.reporter.reportCaptureFlag).toHaveBeenCalledWith('fullscreen_unavailable');
+    expect(h.session.sendJoined).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(lastAutoStartMic()).toBe(true));
+  });
+
+  it('acquires media before POST /start and releases it when start is refused', async () => {
+    const acquired = { camera: {}, screen: null, flags: [] };
+    const order: string[] = [];
+    const acquireStreams = vi.fn(() => {
+      order.push('acquire');
+      return Promise.resolve(acquired);
+    });
+    const releaseStreams = vi.fn();
+    Object.assign(h.media, { acquireStreams, releaseStreams });
+    h.api.startInterviewSession.mockImplementation(async () => {
+      order.push('start');
+      return { ok: false, status: 409, message: 'Session paused', code: 'SESSION_PAUSED' };
+    });
+    try {
+      await startFromIdleGate();
+      expect(order[0]).toBe('acquire');
+      await waitFor(() => expect(releaseStreams).toHaveBeenCalledWith(acquired));
+      expect(h.media.startRecording).not.toHaveBeenCalled();
+    } finally {
+      Object.assign(h.media, { acquireStreams: undefined, releaseStreams: undefined });
+    }
+  });
+
   it('a rejected joined signal shows the system-failed overlay', async () => {
     h.session.sendJoined.mockRejectedValueOnce(new Error('nack'));
     await startFromIdleGate();
