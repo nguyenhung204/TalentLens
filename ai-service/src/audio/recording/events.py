@@ -47,6 +47,8 @@ def publish_assembled_event(
     if state.clip_ratio is not None:
         payload["clip_ratio"] = state.clip_ratio
         payload["clipped"] = state.clipped
+    if state.stt_confidence:
+        payload["stt"] = state.stt_confidence
 
     try:
         kafka_producer.publish(

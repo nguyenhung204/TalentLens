@@ -21,6 +21,7 @@ from ..types import TranscriptionEngine, TranscriptionSegment
 from ..vad.silero import SileroVadOnnx, vad_from_config
 from .model_loader import WhisperModelLoader
 from .partial_budget import get_partial_budget, next_stream_key
+from .stt_confidence import SttConfidenceMixin
 from .whisper_decode import WhisperDecodeMixin
 from .whisper_segmenter import UtteranceSegmenterMixin
 
@@ -28,7 +29,10 @@ logger = logging.getLogger(__name__)
 
 
 class WhisperTranscriptionEngine(
-    UtteranceSegmenterMixin, WhisperDecodeMixin, TranscriptionEngine
+    UtteranceSegmenterMixin,
+    WhisperDecodeMixin,
+    SttConfidenceMixin,
+    TranscriptionEngine,
 ):
     """Streaming transcription backed by whisper.cpp (pywhispercpp).
 
@@ -75,6 +79,9 @@ class WhisperTranscriptionEngine(
         self._sample_rate = self._config.sample_rate
         self._bytes_per_sample = self._config.bytes_per_sample
         self._format: str | None = None
+        # Declared uplink container (x-audio-format); None = legacy sniffing.
+        self._input_format: str | None = None
+        self._pcm_carry = b""
         self._decoder: IncrementalContainerDecoder | None = None
         self._bytes_since_transcribe = 0
         # Sentinel: fire first partial as soon as min_transcribe_seconds is met,
@@ -98,6 +105,7 @@ class WhisperTranscriptionEngine(
         )
         # Last final-turn cadence summary (session integrity; not on gRPC wire).
         self.last_cadence_metrics: dict[str, Any] | None = None
+        self._reset_confidence()
         self._last_timing_segments: list[dict[str, Any]] = []
         self._last_audio_duration_sec: float = 0.0
 
@@ -198,6 +206,8 @@ class WhisperTranscriptionEngine(
         engine._bytes_per_sample = engine._config.bytes_per_sample
         engine._audio_buffer = bytearray()
         engine._format = None
+        engine._input_format = None
+        engine._pcm_carry = b""
         engine._decoder = None
         engine._bytes_since_transcribe = 0
         engine._last_transcribe_time = -1e9
@@ -216,6 +226,7 @@ class WhisperTranscriptionEngine(
         else:
             engine._vad = None
         engine.last_cadence_metrics = None
+        engine._reset_confidence()
         engine._last_timing_segments = []
         engine._last_audio_duration_sec = 0.0
         return engine
@@ -241,7 +252,7 @@ class WhisperTranscriptionEngine(
     def _flush_before_container_restart(self) -> list[TranscriptionSegment]:
         if self._decoder is not None:
             try:
-                self._audio_buffer.extend(self._decoder.poll(force=True))
+                self._append_stream_pcm(self._decoder.poll(force=True))
             except Exception:  # noqa: BLE001
                 pass
         if (
@@ -285,8 +296,35 @@ class WhisperTranscriptionEngine(
             container_format,
         )
 
+    def set_input_format(self, input_format: str | None) -> None:
+        """Declare the uplink container: ``pcm`` skips all sniffing.
+
+        ``webm`` keeps header detection (MediaRecorder restarts) but never
+        falls back to treating container bytes as PCM.
+        """
+        fmt = (input_format or "").strip().lower() or None
+        self._input_format = fmt if fmt in ("pcm", "webm") else None
+        if self._input_format == "pcm":
+            self._format = "pcm"
+            self._pending_container_bytes.clear()
+
+    def _feed_declared_pcm(self, audio_data: bytes) -> list[TranscriptionSegment]:
+        """Explicit PCM16 LE mono uplink: buffer as-is (keep odd-byte carry)."""
+        data = self._pcm_carry + audio_data
+        usable = len(data) - (len(data) % self._bytes_per_sample)
+        self._pcm_carry = data[usable:]
+        if usable:
+            self._append_stream_pcm(data[:usable])
+            self._bytes_since_transcribe += usable
+        if not self._loaded or self._model is None:
+            return []
+        return self._maybe_transcribe()
+
     def feed_chunk(self, audio_data: bytes) -> list[TranscriptionSegment]:
         self.ensure_loaded(blocking=False)
+        if self._input_format == "pcm":
+            self._format = "pcm"
+            return self._feed_declared_pcm(audio_data or b"")
         flushed: list[TranscriptionSegment] = []
         if audio_data:
             detected = detect_audio_format(audio_data)
@@ -307,7 +345,10 @@ class WhisperTranscriptionEngine(
                     # Browser MediaRecorder: hold until EBML/Ogg header arrives.
                     # Never treat mid-stream fragments as int16 PCM.
                     self._pending_container_bytes.extend(audio_data)
-                    if len(self._pending_container_bytes) > 64_000:
+                    if self._input_format == "webm":
+                        # Declared container: never reinterpret it as PCM.
+                        self._cap_pending_container_bytes()
+                    elif len(self._pending_container_bytes) > 64_000:
                         logger.warning(
                             "No WebM/Ogg header after %d bytes; assuming raw pcm",
                             len(self._pending_container_bytes),
@@ -315,7 +356,7 @@ class WhisperTranscriptionEngine(
                         self._format = "pcm"
                         new_pcm = bytes(self._pending_container_bytes)
                         self._pending_container_bytes.clear()
-                        self._audio_buffer.extend(new_pcm)
+                        self._append_stream_pcm(new_pcm)
                         self._bytes_since_transcribe += len(new_pcm)
                     return flushed + (
                         self._maybe_transcribe()
@@ -349,11 +390,22 @@ class WhisperTranscriptionEngine(
             else:
                 new_pcm = b""
             if new_pcm:
-                self._audio_buffer.extend(new_pcm)
+                self._append_stream_pcm(new_pcm)
                 self._bytes_since_transcribe += len(new_pcm)
         if not self._loaded or self._model is None:
             return flushed
         return flushed + self._maybe_transcribe()
+
+    def _cap_pending_container_bytes(self, limit: int = 1_000_000) -> None:
+        overflow = len(self._pending_container_bytes) - limit
+        if overflow > 0:
+            logger.warning(
+                "Declared webm uplink: %d bytes without a container header; "
+                "dropping the oldest %d",
+                len(self._pending_container_bytes),
+                overflow,
+            )
+            del self._pending_container_bytes[:overflow]
 
     def finalize(self) -> list[TranscriptionSegment]:
         self.ensure_loaded()
@@ -363,7 +415,7 @@ class WhisperTranscriptionEngine(
             or bool(self._pending_container_bytes)
         )
         if self._decoder is not None:
-            self._audio_buffer.extend(self._decoder.poll(force=True))
+            self._append_stream_pcm(self._decoder.poll(force=True))
             self._decoder.close()
             self._decoder = None
 
@@ -419,7 +471,9 @@ class WhisperTranscriptionEngine(
             self._decoder.close()
             self._decoder = None
         self._audio_buffer.clear()
-        self._format = None
+        # A declared uplink format holds for the whole stream.
+        self._format = "pcm" if self._input_format == "pcm" else None
+        self._pcm_carry = b""
         self._bytes_since_transcribe = 0
         self._last_transcribe_time = -1e9
         self._current_hypothesis = ""
@@ -439,5 +493,7 @@ class WhisperTranscriptionEngine(
         self._last_audio_duration_sec = 0.0
 
     def reset(self) -> None:
+        self._input_format = None
         self._reset_stream_state()
         self.last_cadence_metrics = None
+        self._reset_confidence()

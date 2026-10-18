@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import Future
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 # Hard cap on one assembled answer: 35 minutes of PCM16 / 16 kHz / mono
@@ -48,6 +48,15 @@ class AudioAssemblyState:
     clip_ratio: float | None = None
     # True when clip_ratio crossed the flag threshold (STT is low-confidence).
     clipped: bool = False
+    # Declared uplink container (x-audio-format): "pcm" | "webm" | None (legacy).
+    input_format: str | None = None
+    # Byte offsets in the temp file where a chunk began with a container
+    # header (MediaRecorder restarts inside one answer → several segments).
+    container_offsets: list[int] = field(default_factory=list)
+    # Session STT hotwords (x-stt-hotwords) for the offline re-transcription.
+    hotwords: list[str] = field(default_factory=list)
+    # Live STT confidence summary (contract P5), published on audio.assembled.
+    stt_confidence: dict[str, Any] | None = None
 
 
 @dataclass
