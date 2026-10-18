@@ -150,6 +150,7 @@ def test_dead_letters_after_max_attempts_then_commits(monkeypatch):
     assert headers["x-dlq-attempts"] == b"3"
     assert b"bad payload" in headers["x-dlq-reason"]
     assert headers["x-dlq-source-offset"] == b"7"
+    assert headers["x-dlq-source-service"] == b"ai-service"
     assert _committed_offsets(kafka) == [8]
     # Dead-lettered events are settled: a redelivery is skipped.
     assert consumer._idempotent_store.contains("evt-poison") is True
@@ -295,3 +296,14 @@ def test_durable_idempotency_layer_survives_memory_loss_and_db_errors():
     store.mark_processed("evt-new", "cv.uploaded")  # must not raise
     assert store.contains("evt-new") is True  # memory fast path
     assert store.contains("evt-unknown") is False  # degrade, do not crash
+
+
+def test_dead_letter_headers_replace_a_stale_source_service():
+    from messaging.delivery import _dead_letter_headers
+
+    record = _record("evt-stale", offset=1)
+    record.headers = [("event_id", b"evt-stale"), ("x-dlq-source-service", b"api-gateway")]
+
+    headers = _dead_letter_headers(record, "boom", 1, None)
+
+    assert [v for k, v in headers if k == "x-dlq-source-service"] == [b"ai-service"]

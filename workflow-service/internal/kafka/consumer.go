@@ -35,6 +35,10 @@ const (
 	dlqHeaderReason      = "x-dlq-reason"
 	dlqHeaderSourceTopic = "x-dlq-source-topic"
 	dlqHeaderAttempts    = "x-dlq-attempts"
+	// dlqHeaderSourceService names the service that parked the record (read
+	// by the gateway admin DLQ page).
+	dlqHeaderSourceService = "x-dlq-source-service"
+	dlqSourceService       = "workflow-service"
 
 	// defaultHandlerMaxAttempts bounds in-place retries of one message before it
 	// is dead-lettered. Retrying in place (instead of skipping) matters because a
@@ -424,12 +428,19 @@ func (c *Consumer) writeDLQ(ctx context.Context, msg kafkago.Message, cause erro
 // dlqMessage builds the dead-letter copy of msg: original key, value and
 // headers plus the shared x-dlq-* headers.
 func dlqMessage(msg kafkago.Message, cause error, attempts int) kafkago.Message {
-	headers := make([]kafkago.Header, 0, len(msg.Headers)+3)
-	headers = append(headers, msg.Headers...)
+	headers := make([]kafkago.Header, 0, len(msg.Headers)+4)
+	for _, h := range msg.Headers {
+		// A stale origin from an earlier dead-letter must not mislabel this one.
+		if h.Key == dlqHeaderSourceService {
+			continue
+		}
+		headers = append(headers, h)
+	}
 	headers = append(headers,
 		kafkago.Header{Key: dlqHeaderReason, Value: []byte(cause.Error())},
 		kafkago.Header{Key: dlqHeaderSourceTopic, Value: []byte(msg.Topic)},
 		kafkago.Header{Key: dlqHeaderAttempts, Value: []byte(strconv.Itoa(attempts))},
+		kafkago.Header{Key: dlqHeaderSourceService, Value: []byte(dlqSourceService)},
 	)
 	return kafkago.Message{
 		Topic:   msg.Topic + dlqTopicSuffix,

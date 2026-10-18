@@ -153,6 +153,25 @@ func TestProcessMessage_DLQMessageCarriesContractHeaders(t *testing.T) {
 	assert.Equal(t, "boom", headerValue(dead, "x-dlq-reason"))
 	assert.Equal(t, TopicSTTOfflineReady, headerValue(dead, "x-dlq-source-topic"))
 	assert.Equal(t, "5", headerValue(dead, "x-dlq-attempts"))
+	assert.Equal(t, "workflow-service", headerValue(dead, "x-dlq-source-service"))
+}
+
+func TestDLQMessage_ReplacesStaleSourceService(t *testing.T) {
+	msg := kafkago.Message{
+		Topic:   TopicSTTOfflineReady,
+		Headers: []kafkago.Header{{Key: "x-dlq-source-service", Value: []byte("api-gateway")}},
+	}
+
+	dead := dlqMessage(msg, errors.New("boom"), 1)
+
+	count := 0
+	for _, h := range dead.Headers {
+		if h.Key == "x-dlq-source-service" {
+			count++
+			assert.Equal(t, "workflow-service", string(h.Value))
+		}
+	}
+	assert.Equal(t, 1, count)
 }
 
 // A failing DLQ publish must not commit: the offset would point past a

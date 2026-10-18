@@ -9,9 +9,12 @@ export const GATEWAY_CONSUMER_SOURCE = 'api-gateway.kafka-consumer';
 export const REPLAYED_BY_HEADER = 'x-replayed-by';
 export const REPLAYED_FROM_HEADER = 'x-replayed-from';
 export const REPLAY_COUNT_HEADER = 'x-replay-count';
-/** Optional origin hint set by DLQ publishers (gateway sets "api-gateway"). */
+/**
+ * Origin set by every DLQ publisher: "api-gateway", "ai-service",
+ * "workflow-service". Records parked before R4-F may lack it.
+ */
 export { DLQ_HEADER_SOURCE_SERVICE as DLQ_SOURCE_SERVICE_HEADER } from '../kafka/kafka-dead-letter.service';
-/** ai-service adds the source position; gateway and workflow-service do not. */
+/** Legacy fallback: only ai-service adds the source position. */
 export const DLQ_SOURCE_PARTITION_HEADER = 'x-dlq-source-partition';
 
 export const MAX_BATCH_REPLAY = 100;
