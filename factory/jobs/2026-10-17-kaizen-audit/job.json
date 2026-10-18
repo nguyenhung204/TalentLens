@@ -55,7 +55,7 @@
     "status": "merged",
     "task": "I"
   },
-  "status": "round3 Y + round4 discovery in progress",
+  "status": "round4 build in progress",
   "round2": {
     "user_requests": [
       "capacity: estimate not hard block",
@@ -114,8 +114,10 @@
       "X1",
       "X2",
       "X3",
-      "BROWSER-E2E"
-    ]
+      "BROWSER-E2E",
+      "Y"
+    ],
+    "status": "merged"
   },
   "round4": {
     "user_requests": [
@@ -125,6 +127,25 @@
       "report+transcript accuracy, quiet voice, transcript correction",
       "connected admin flow: data correction, DLQ, monitoring, logs; friendlier admin UI"
     ],
-    "status": "discovery"
+    "status": "building",
+    "contract": "round4-contract.md",
+    "prompts": "prompts/round4-tasks.md",
+    "tasks": [
+      "R4-T1a",
+      "R4-T1b",
+      "R4-T2",
+      "R4-T3",
+      "R4-T4",
+      "R4-T5"
+    ],
+    "merge_order": [
+      "R4-T2",
+      "R4-T3",
+      "R4-T1a",
+      "R4-T1b",
+      "R4-T4",
+      "R4-T5"
+    ],
+    "merged": []
   }
 }
