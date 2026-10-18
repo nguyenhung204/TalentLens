@@ -24,6 +24,51 @@ export enum FlowSignalType {
   UNRECOGNIZED = -1,
 }
 
+export interface InvitationEmailDraftRequest {
+  inviteId: string;
+  candidateName: string;
+  candidateEmail: string;
+  jobTitle: string;
+  organizationName: string;
+  interviewUrl: string;
+  expiresAt: string;
+  recruiterName: string;
+  language: string;
+}
+
+export interface InvitationEmailDraft {
+  subject: string;
+  body: string;
+}
+
+export interface InvitationEmailDraftResponse {
+  drafts: InvitationEmailDraft[];
+}
+
+export interface MailContentRequest {
+  action: string;
+  instruction: string;
+  subject: string;
+  body: string;
+  language: string;
+  campaignContext: string;
+}
+
+export interface MailContentResponse {
+  subject: string;
+  body: string;
+}
+
+export interface MailDesignRequest {
+  prompt: string;
+  language: string;
+}
+
+export interface MailDesignResponse {
+  html: string;
+  style: string;
+}
+
 /** Request to generate an interview question. */
 export interface QuestionRequest {
   sessionId: string;
@@ -285,6 +330,27 @@ export interface SessionEvaluationTurn {
   answerText: string;
   expectedConcepts: string[];
   expectedAnswer: string;
+  /**
+   * Conversation order inside this question: the main answer, then each
+   * clarify / follow-up / encourage prompt with the candidate's reply.
+   */
+  exchanges: SessionEvaluationExchange[];
+  /**
+   * STT spans flagged lowConfidence (feedback.stt.segments); empty when HR
+   * corrected the transcript.
+   */
+  lowConfidenceSegments: string[];
+  /** answer_text is an HR-corrected transcript */
+  answerCorrected: boolean;
+}
+
+export interface SessionEvaluationExchange {
+  /** main | clarify | follow_up | encourage | redirect | confirm | carried_over */
+  kind: string;
+  /** interviewer text for soft turns; empty for main */
+  prompt: string;
+  /** candidate reply as captured live */
+  answer: string;
 }
 
 export interface SessionEvaluationRequest {
@@ -329,6 +395,462 @@ export interface SessionEvaluationResponse {
   coverage: CoverageItem[];
   perQuestion: PerQuestionEval[];
 }
+
+function createBaseInvitationEmailDraftRequest(): InvitationEmailDraftRequest {
+  return {
+    inviteId: "",
+    candidateName: "",
+    candidateEmail: "",
+    jobTitle: "",
+    organizationName: "",
+    interviewUrl: "",
+    expiresAt: "",
+    recruiterName: "",
+    language: "",
+  };
+}
+
+export const InvitationEmailDraftRequest: MessageFns<InvitationEmailDraftRequest> = {
+  encode(message: InvitationEmailDraftRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.inviteId !== "") {
+      writer.uint32(10).string(message.inviteId);
+    }
+    if (message.candidateName !== "") {
+      writer.uint32(18).string(message.candidateName);
+    }
+    if (message.candidateEmail !== "") {
+      writer.uint32(26).string(message.candidateEmail);
+    }
+    if (message.jobTitle !== "") {
+      writer.uint32(34).string(message.jobTitle);
+    }
+    if (message.organizationName !== "") {
+      writer.uint32(42).string(message.organizationName);
+    }
+    if (message.interviewUrl !== "") {
+      writer.uint32(50).string(message.interviewUrl);
+    }
+    if (message.expiresAt !== "") {
+      writer.uint32(58).string(message.expiresAt);
+    }
+    if (message.recruiterName !== "") {
+      writer.uint32(66).string(message.recruiterName);
+    }
+    if (message.language !== "") {
+      writer.uint32(74).string(message.language);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): InvitationEmailDraftRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseInvitationEmailDraftRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.inviteId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.candidateName = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.candidateEmail = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.jobTitle = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.organizationName = reader.string();
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.interviewUrl = reader.string();
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.expiresAt = reader.string();
+          continue;
+        }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.recruiterName = reader.string();
+          continue;
+        }
+        case 9: {
+          if (tag !== 74) {
+            break;
+          }
+
+          message.language = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+};
+
+function createBaseInvitationEmailDraft(): InvitationEmailDraft {
+  return { subject: "", body: "" };
+}
+
+export const InvitationEmailDraft: MessageFns<InvitationEmailDraft> = {
+  encode(message: InvitationEmailDraft, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.subject !== "") {
+      writer.uint32(10).string(message.subject);
+    }
+    if (message.body !== "") {
+      writer.uint32(18).string(message.body);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): InvitationEmailDraft {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseInvitationEmailDraft();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.subject = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.body = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+};
+
+function createBaseInvitationEmailDraftResponse(): InvitationEmailDraftResponse {
+  return { drafts: [] };
+}
+
+export const InvitationEmailDraftResponse: MessageFns<InvitationEmailDraftResponse> = {
+  encode(message: InvitationEmailDraftResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.drafts) {
+      InvitationEmailDraft.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): InvitationEmailDraftResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseInvitationEmailDraftResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.drafts.push(InvitationEmailDraft.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+};
+
+function createBaseMailContentRequest(): MailContentRequest {
+  return { action: "", instruction: "", subject: "", body: "", language: "", campaignContext: "" };
+}
+
+export const MailContentRequest: MessageFns<MailContentRequest> = {
+  encode(message: MailContentRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.action !== "") {
+      writer.uint32(10).string(message.action);
+    }
+    if (message.instruction !== "") {
+      writer.uint32(18).string(message.instruction);
+    }
+    if (message.subject !== "") {
+      writer.uint32(26).string(message.subject);
+    }
+    if (message.body !== "") {
+      writer.uint32(34).string(message.body);
+    }
+    if (message.language !== "") {
+      writer.uint32(42).string(message.language);
+    }
+    if (message.campaignContext !== "") {
+      writer.uint32(50).string(message.campaignContext);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MailContentRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseMailContentRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.action = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.instruction = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.subject = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.body = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.language = reader.string();
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.campaignContext = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+};
+
+function createBaseMailContentResponse(): MailContentResponse {
+  return { subject: "", body: "" };
+}
+
+export const MailContentResponse: MessageFns<MailContentResponse> = {
+  encode(message: MailContentResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.subject !== "") {
+      writer.uint32(10).string(message.subject);
+    }
+    if (message.body !== "") {
+      writer.uint32(18).string(message.body);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MailContentResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseMailContentResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.subject = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.body = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+};
+
+function createBaseMailDesignRequest(): MailDesignRequest {
+  return { prompt: "", language: "" };
+}
+
+export const MailDesignRequest: MessageFns<MailDesignRequest> = {
+  encode(message: MailDesignRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.prompt !== "") {
+      writer.uint32(10).string(message.prompt);
+    }
+    if (message.language !== "") {
+      writer.uint32(18).string(message.language);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MailDesignRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseMailDesignRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.prompt = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.language = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+};
+
+function createBaseMailDesignResponse(): MailDesignResponse {
+  return { html: "", style: "" };
+}
+
+export const MailDesignResponse: MessageFns<MailDesignResponse> = {
+  encode(message: MailDesignResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.html !== "") {
+      writer.uint32(10).string(message.html);
+    }
+    if (message.style !== "") {
+      writer.uint32(18).string(message.style);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MailDesignResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseMailDesignResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.html = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.style = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+};
 
 function createBaseQuestionRequest(): QuestionRequest {
   return {
@@ -2214,6 +2736,9 @@ function createBaseSessionEvaluationTurn(): SessionEvaluationTurn {
     answerText: "",
     expectedConcepts: [],
     expectedAnswer: "",
+    exchanges: [],
+    lowConfidenceSegments: [],
+    answerCorrected: false,
   };
 }
 
@@ -2236,6 +2761,15 @@ export const SessionEvaluationTurn: MessageFns<SessionEvaluationTurn> = {
     }
     if (message.expectedAnswer !== "") {
       writer.uint32(50).string(message.expectedAnswer);
+    }
+    for (const v of message.exchanges) {
+      SessionEvaluationExchange.encode(v!, writer.uint32(58).fork()).join();
+    }
+    for (const v of message.lowConfidenceSegments) {
+      writer.uint32(66).string(v!);
+    }
+    if (message.answerCorrected !== false) {
+      writer.uint32(72).bool(message.answerCorrected);
     }
     return writer;
   },
@@ -2293,6 +2827,89 @@ export const SessionEvaluationTurn: MessageFns<SessionEvaluationTurn> = {
           }
 
           message.expectedAnswer = reader.string();
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.exchanges.push(SessionEvaluationExchange.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.lowConfidenceSegments.push(reader.string());
+          continue;
+        }
+        case 9: {
+          if (tag !== 72) {
+            break;
+          }
+
+          message.answerCorrected = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+};
+
+function createBaseSessionEvaluationExchange(): SessionEvaluationExchange {
+  return { kind: "", prompt: "", answer: "" };
+}
+
+export const SessionEvaluationExchange: MessageFns<SessionEvaluationExchange> = {
+  encode(message: SessionEvaluationExchange, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.kind !== "") {
+      writer.uint32(10).string(message.kind);
+    }
+    if (message.prompt !== "") {
+      writer.uint32(18).string(message.prompt);
+    }
+    if (message.answer !== "") {
+      writer.uint32(26).string(message.answer);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SessionEvaluationExchange {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSessionEvaluationExchange();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.kind = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.prompt = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.answer = reader.string();
           continue;
         }
       }
@@ -2796,6 +3413,26 @@ export interface AIServiceClient {
     metadata: Metadata,
     ...rest: any
   ): Observable<SessionEvaluationResponse>;
+
+  /**
+   * Produces editable recruiting-email drafts only. The AI service never sends
+   * mail, writes delivery records, or accesses the provider.
+   */
+
+  generateInvitationEmailDrafts(
+    request: InvitationEmailDraftRequest,
+    metadata: Metadata,
+    ...rest: any
+  ): Observable<InvitationEmailDraftResponse>;
+
+  /**
+   * Mail authoring capabilities. They return proposals only; the API gateway
+   * owns authorization, persistence, and campaign mutation.
+   */
+
+  generateMailContent(request: MailContentRequest, metadata: Metadata, ...rest: any): Observable<MailContentResponse>;
+
+  generateMailDesign(request: MailDesignRequest, metadata: Metadata, ...rest: any): Observable<MailDesignResponse>;
 }
 
 /**
@@ -2860,6 +3497,34 @@ export interface AIServiceController {
     metadata: Metadata,
     ...rest: any
   ): Promise<SessionEvaluationResponse> | Observable<SessionEvaluationResponse> | SessionEvaluationResponse;
+
+  /**
+   * Produces editable recruiting-email drafts only. The AI service never sends
+   * mail, writes delivery records, or accesses the provider.
+   */
+
+  generateInvitationEmailDrafts(
+    request: InvitationEmailDraftRequest,
+    metadata: Metadata,
+    ...rest: any
+  ): Promise<InvitationEmailDraftResponse> | Observable<InvitationEmailDraftResponse> | InvitationEmailDraftResponse;
+
+  /**
+   * Mail authoring capabilities. They return proposals only; the API gateway
+   * owns authorization, persistence, and campaign mutation.
+   */
+
+  generateMailContent(
+    request: MailContentRequest,
+    metadata: Metadata,
+    ...rest: any
+  ): Promise<MailContentResponse> | Observable<MailContentResponse> | MailContentResponse;
+
+  generateMailDesign(
+    request: MailDesignRequest,
+    metadata: Metadata,
+    ...rest: any
+  ): Promise<MailDesignResponse> | Observable<MailDesignResponse> | MailDesignResponse;
 }
 
 export function AIServiceControllerMethods() {
@@ -2871,6 +3536,9 @@ export function AIServiceControllerMethods() {
       "generateSessionSummary",
       "routeNextTurn",
       "evaluateSession",
+      "generateInvitationEmailDrafts",
+      "generateMailContent",
+      "generateMailDesign",
     ];
     for (const method of grpcMethods) {
       const descriptor: any = Reflect.getOwnPropertyDescriptor(constructor.prototype, method);
@@ -2976,6 +3644,43 @@ export const AIServiceService = {
       Buffer.from(SessionEvaluationResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): SessionEvaluationResponse => SessionEvaluationResponse.decode(value),
   },
+  /**
+   * Produces editable recruiting-email drafts only. The AI service never sends
+   * mail, writes delivery records, or accesses the provider.
+   */
+  generateInvitationEmailDrafts: {
+    path: "/ai_service.AIService/GenerateInvitationEmailDrafts" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: InvitationEmailDraftRequest): Buffer =>
+      Buffer.from(InvitationEmailDraftRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): InvitationEmailDraftRequest => InvitationEmailDraftRequest.decode(value),
+    responseSerialize: (value: InvitationEmailDraftResponse): Buffer =>
+      Buffer.from(InvitationEmailDraftResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): InvitationEmailDraftResponse => InvitationEmailDraftResponse.decode(value),
+  },
+  /**
+   * Mail authoring capabilities. They return proposals only; the API gateway
+   * owns authorization, persistence, and campaign mutation.
+   */
+  generateMailContent: {
+    path: "/ai_service.AIService/GenerateMailContent" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: MailContentRequest): Buffer => Buffer.from(MailContentRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): MailContentRequest => MailContentRequest.decode(value),
+    responseSerialize: (value: MailContentResponse): Buffer => Buffer.from(MailContentResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): MailContentResponse => MailContentResponse.decode(value),
+  },
+  generateMailDesign: {
+    path: "/ai_service.AIService/GenerateMailDesign" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: MailDesignRequest): Buffer => Buffer.from(MailDesignRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): MailDesignRequest => MailDesignRequest.decode(value),
+    responseSerialize: (value: MailDesignResponse): Buffer => Buffer.from(MailDesignResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): MailDesignResponse => MailDesignResponse.decode(value),
+  },
 } as const;
 
 export interface AIServiceServer extends UntypedServiceImplementation {
@@ -3002,6 +3707,17 @@ export interface AIServiceServer extends UntypedServiceImplementation {
    * transcript against the union of expected_concepts. Does not run live.
    */
   evaluateSession: handleUnaryCall<SessionEvaluationRequest, SessionEvaluationResponse>;
+  /**
+   * Produces editable recruiting-email drafts only. The AI service never sends
+   * mail, writes delivery records, or accesses the provider.
+   */
+  generateInvitationEmailDrafts: handleUnaryCall<InvitationEmailDraftRequest, InvitationEmailDraftResponse>;
+  /**
+   * Mail authoring capabilities. They return proposals only; the API gateway
+   * owns authorization, persistence, and campaign mutation.
+   */
+  generateMailContent: handleUnaryCall<MailContentRequest, MailContentResponse>;
+  generateMailDesign: handleUnaryCall<MailDesignRequest, MailDesignResponse>;
 }
 
 function longToNumber(int64: { toString(): string }): number {
