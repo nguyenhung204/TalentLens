@@ -6,6 +6,11 @@ import { useInterviewSessionStore } from '@/stores/interview-session-store';
 import { getApiBaseUrl } from '@/lib/api-url';
 import { refreshSession } from '@/lib/api-client';
 import type { StreamStatusPayload } from '@/types/ws-events';
+import {
+  getActiveUplinkFormat,
+  subscribeUplinkFormat,
+  type AudioUplinkFormat,
+} from '@/lib/audio/uplink-format';
 
 // Exponential backoff with jitter
 const INITIAL_DELAY = 1000; // 1 second
@@ -20,6 +25,22 @@ const ACK_TIMEOUT_MS = 10_000;
 export const MAX_AUTH_RECOVERY_ATTEMPTS = 3;
 /** socket.io reason when the server called `socket.disconnect(true)`. */
 const SERVER_DISCONNECT_REASON = 'io server disconnect';
+
+/**
+ * `session:join` payload (contract P1). `audioFormat` tells the gateway how to
+ * decode the mic uplink; omitted → server auto-detects (legacy clients).
+ */
+export function buildJoinPayload(
+  sessionId: string,
+  recoverTurnId: string | undefined,
+  audioFormat: AudioUplinkFormat | undefined,
+): { sessionId: string; recoverTurnId?: string; audioFormat?: AudioUplinkFormat } {
+  return {
+    sessionId,
+    recoverTurnId,
+    ...(audioFormat ? { audioFormat } : {}),
+  };
+}
 
 /**
  * Compute reconnection delay with exponential backoff and bounded jitter.
@@ -148,7 +169,7 @@ export function useSocket({
         : state.currentQuestion?.turnId;
       socket
         .timeout(ACK_TIMEOUT_MS)
-        .emitWithAck('session:join', { sessionId, recoverTurnId })
+        .emitWithAck('session:join', buildJoinPayload(sessionId, recoverTurnId, getActiveUplinkFormat()))
         .then((ack: unknown) => {
           if (disposed || seq !== connectionSeq || !socket.connected) return;
           if (
@@ -206,6 +227,15 @@ export function useSocket({
       setConnectionStatus('reconnecting');
     });
 
+    // The recorder fell back to another uplink format (worklet failed to
+    // load). The gateway stream was opened with the old format, so cycle the
+    // connection: the new one joins with the real format and a fresh stream.
+    const unsubscribeFormat = subscribeUplinkFormat(() => {
+      if (disposed || !socket.connected) return;
+      socket.disconnect();
+      socket.connect();
+    });
+
     // Handle stream:status events from the server
     socket.on('stream:status', (payload: StreamStatusPayload) => {
       setConnectionStatus(payload.status);
@@ -214,6 +244,7 @@ export function useSocket({
     // Cleanup on unmount
     return () => {
       disposed = true;
+      unsubscribeFormat();
       clearRejoinTimer();
       if (authRecoveryTimer) clearTimeout(authRecoveryTimer);
       joinedRef.current = false;

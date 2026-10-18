@@ -29,7 +29,9 @@ function makeGate() {
   return {
     processedStream: {} as MediaStream,
     audioContext: {} as AudioContext,
+    outputNode: {} as AudioNode,
     getLevel: () => 0,
+    getInputRms: () => 0,
     getClipping: () => false,
     dispose: vi.fn(),
   };

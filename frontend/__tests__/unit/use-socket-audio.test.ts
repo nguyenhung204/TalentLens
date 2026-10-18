@@ -60,6 +60,46 @@ vi.mock('@/lib/api-client', () => ({
 }));
 
 import { MAX_AUTH_RECOVERY_ATTEMPTS, useSocket } from '@/hooks/use-socket';
+import {
+  resetUplinkFormatForTests,
+  setActiveUplinkFormat,
+} from '@/lib/audio/uplink-format';
+
+describe('useSocket uplink audioFormat (R4 P1)', () => {
+  beforeEach(() => {
+    fakeSocket = new FakeSocket();
+  });
+  afterEach(() => {
+    resetUplinkFormatForTests();
+    vi.clearAllMocks();
+  });
+
+  it('declares the active uplink format in session:join', () => {
+    setActiveUplinkFormat('pcm_s16le_16k');
+    renderHook(() => useSocket({ sessionId: 's1' }));
+    act(() => {
+      fakeSocket.connected = true;
+      fakeSocket.fire('connect');
+    });
+    expect(fakeSocket.emitWithAck).toHaveBeenCalledWith(
+      'session:join',
+      expect.objectContaining({ sessionId: 's1', audioFormat: 'pcm_s16le_16k' }),
+    );
+  });
+
+  it('cycles the connection when the recorder falls back to another format', () => {
+    setActiveUplinkFormat('pcm_s16le_16k');
+    const disconnect = vi.spyOn(fakeSocket, 'disconnect');
+    renderHook(() => useSocket({ sessionId: 's1' }));
+    act(() => {
+      fakeSocket.connected = true;
+      fakeSocket.fire('connect');
+    });
+    act(() => setActiveUplinkFormat('webm_opus'));
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    expect(fakeSocket.connect).toHaveBeenCalledTimes(1);
+  });
+});
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
 
 const flush = () => act(async () => {

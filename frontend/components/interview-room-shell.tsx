@@ -23,6 +23,8 @@ import { LiveTranscriptSubtitle } from './transcript-subtitle';
 import { InterviewPausedOverlay } from './interview-paused-overlay';
 import { ConnectionStatus } from './connection-status';
 import { AudioInputSelect } from './audio-input-select';
+import { AudioResumePrompt } from './audio-resume-prompt';
+import { useMicHealthEvents, type MicHealthEvent } from '@/lib/audio/mic-health-events';
 import { showToast } from './toast-stack';
 import { confirmModal } from './confirm-dialog';
 import {
@@ -38,6 +40,9 @@ const DEVICE_SWITCHED_TOAST_MS = 2_500;
 const CLIP_WARN_THROTTLE_MS = 15_000;
 /** Clipping toast stays longer: the fix (lower mic gain) takes reading. */
 const CLIP_WARN_TOAST_MS = 6_000;
+/** Minimum gap between two "speak louder" reminders. */
+const LOW_INPUT_WARN_THROTTLE_MS = 30_000;
+const MIC_WARN_TOAST_MS = 6_000;
 
 interface InterviewRoomShellProps {
   sessionId: string;
@@ -163,6 +168,32 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     lastClipWarnRef.current = now;
     showToast(t('mic.clipping'), 'error', CLIP_WARN_TOAST_MS);
   }, [isClipping, roomGate, t]);
+
+  // Quiet voice / lost mic: tell the candidate what to do. Proctoring
+  // persistence of the same events is handled by the proctor reporter.
+  const lastLowInputWarnRef = useRef(0);
+  const handleMicHealth = useCallback(
+    (event: MicHealthEvent) => {
+      if (roomGate !== 'active') return;
+      if (event.type === 'low_input_level') {
+        if (event.phase !== 'start') return;
+        const now = Date.now();
+        if (now - lastLowInputWarnRef.current < LOW_INPUT_WARN_THROTTLE_MS) return;
+        lastLowInputWarnRef.current = now;
+        showToast(t('room.audio.lowInput'), 'warning', MIC_WARN_TOAST_MS);
+      } else if (event.type === 'mic_muted' && event.phase === 'start') {
+        showToast(t('room.audio.micMuted'), 'warning', MIC_WARN_TOAST_MS);
+      } else if (event.type === 'mic_ended') {
+        showToast(t('room.audio.micEnded'), 'warning', MIC_WARN_TOAST_MS);
+      } else if (event.type === 'mic_recovered') {
+        showToast(t('room.audio.micRecovered'), 'success', DEVICE_SWITCHED_TOAST_MS);
+      } else if (event.type === 'mic_recover_failed') {
+        showToast(t('room.audio.micRecoverFailed'), 'error', MIC_WARN_TOAST_MS);
+      }
+    },
+    [roomGate, t],
+  );
+  useMicHealthEvents(handleMicHealth);
 
   const isTTSPlaying = useInterviewSessionStore((s) => s.isTTSPlaying);
   const isProcessing = useInterviewSessionStore((s) => s.isProcessing);
@@ -437,6 +468,8 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
           busy={resumeBusy}
         />
       )}
+
+      {roomGate === 'active' && <AudioResumePrompt />}
 
       {roomGate === 'system_failed' && (
         <RoomSystemFailed onExit={() => router.push('/')} />

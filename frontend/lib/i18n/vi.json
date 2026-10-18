@@ -1090,5 +1090,17 @@
   "common.deletePrompt": "Bạn có chắc chắn muốn xóa không? Thao tác này không thể hoàn tác.",
   "common.leaveRoomPrompt": "Bạn có chắc chắn muốn rời buổi phỏng vấn sớm? Tiến trình chưa hoàn tất có thể không được tính điểm đầy đủ.",
   "campaigns.removeCandidateHint": "Ứng viên này sẽ bị xóa khỏi chiến dịch phỏng vấn.",
-  "mail.invitation.revokeHint": "Link mời đã gửi sẽ bị hủy hiệu lực ngay lập tức."
+  "mail.invitation.revokeHint": "Link mời đã gửi sẽ bị hủy hiệu lực ngay lập tức.",
+  "room.audio.micLevel": "Mức âm lượng micro",
+  "room.audio.checkPrompt": "Hãy nói thử một câu, ví dụ: \"Xin chào, tôi đã sẵn sàng phỏng vấn\". Thanh mức cần vượt qua vạch kẻ.",
+  "room.audio.checkTooQuiet": "Chúng tôi nghe được nhưng giọng hơi nhỏ. Hãy nói to hơn một chút hoặc ngồi gần micro hơn.",
+  "room.audio.checkPassed": "Micro nghe rõ giọng bạn rồi",
+  "room.audio.lowInput": "Giọng bạn hơi nhỏ, hãy nói gần micro hơn.",
+  "room.audio.micEnded": "Micro vừa bị ngắt (có thể do bạn chuyển sang ứng dụng khác). Đang kết nối lại…",
+  "room.audio.micRecovered": "Đã kết nối lại micro. Bạn có thể tiếp tục trả lời.",
+  "room.audio.micRecoverFailed": "Không bật lại được micro. Hãy kiểm tra quyền micro của trình duyệt rồi tải lại trang.",
+  "room.audio.micMuted": "Micro đang bị hệ thống tạm tắt (cuộc gọi hoặc trợ lý ảo). Giọng nói sẽ được ghi lại khi micro hoạt động trở lại.",
+  "room.audio.blockedHint": "Trình duyệt đang tạm dừng âm thanh của người phỏng vấn.",
+  "room.audio.tapToResume": "Chạm để tiếp tục nghe",
+  "room.audio.resumeFailed": "Chưa phát lại được âm thanh. Hãy tắt chế độ im lặng hoặc thử chạm lại."
 }

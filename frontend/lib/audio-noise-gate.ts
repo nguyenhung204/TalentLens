@@ -1,3 +1,5 @@
+import { configurePlayAndRecordSession } from '@/lib/audio/audio-session';
+
 /**
  * Gentle RMS noise gate for interview capture.
  * Suppresses fan/ambient noise while silent; must not clip consonants.
@@ -11,10 +13,20 @@
 export const NOISE_GATE_ATTACK_MS = 8;
 export const NOISE_GATE_HOLD_MS = 50;
 export const NOISE_GATE_RELEASE_MS = 200;
-/** RMS threshold after time-domain centering; tuned below speech, above fan hum. */
-export const NOISE_GATE_THRESHOLD = 0.02;
-/** Closed-gate residual gain (not hard mute — avoids zipper artifacts). */
-export const NOISE_GATE_CLOSED_GAIN = 0.02;
+/**
+ * RMS threshold after time-domain centering ≈ −42 dBFS. The previous 0.02
+ * (−34 dBFS) closed the gate on soft-spoken candidates, so their answers
+ * reached STT attenuated by 34 dB (audit fix #5). Browser noise suppression
+ * already removes most fan hum below this level.
+ */
+export const NOISE_GATE_THRESHOLD = 0.008;
+/**
+ * Closed-gate residual gain ≈ −26 dB (not hard mute — avoids zipper
+ * artifacts, and a word onset that slips under the threshold stays audible).
+ */
+export const NOISE_GATE_CLOSED_GAIN = 0.05;
+/** RMS → 0..1 meter scale shared by the gate meter and the device check. */
+export const LEVEL_METER_SCALE = 4;
 /** Analyser window (samples) for the gate RMS / clip detector. */
 export const NOISE_GATE_ANALYSER_FFT_SIZE = 1024;
 /** Scheduler period while the tab is hidden (rAF does not run there). */
@@ -104,8 +116,15 @@ export function computeRmsFromTimeDomain(data: Uint8Array): number {
 export interface NoiseGatedStream {
   processedStream: MediaStream;
   audioContext: AudioContext;
-  /** Normalized 0–1 level from the gated path (for UI meters). */
+  /** Last node of the processed chain (post gate + limiter) — PCM tap point. */
+  outputNode: AudioNode;
+  /**
+   * Normalized 0–1 level measured AFTER the gate + limiter, i.e. what is
+   * actually sent. A closed gate shows a near-empty meter.
+   */
   getLevel: () => number;
+  /** Raw (pre-gate) mic RMS of the last frame, for the low-level detector. */
+  getInputRms: () => number;
   /** True while the raw mic input is clipping (hot gain) — surface a warning. */
   getClipping: () => boolean;
   dispose: () => void;
@@ -138,9 +157,14 @@ export async function createNoiseGatedStream(
     throw new Error('AudioContext is not supported in this browser');
   }
 
+  configurePlayAndRecordSession();
   const audioContext = new Ctor();
   if (audioContext.state === 'suspended') {
-    await audioContext.resume().catch(() => undefined);
+    // A context that stays suspended still builds the graph; the gate fails
+    // open and the recorder keeps the mic. Log instead of hiding it.
+    await audioContext.resume().catch((error: unknown) => {
+      console.warn('[noise-gate] AudioContext resume failed', error);
+    });
   }
 
   const source = audioContext.createMediaStreamSource(rawStream);
@@ -161,16 +185,22 @@ export async function createNoiseGatedStream(
   // representative RMS for speech onsets and made the gate twitchy.
   analyser.fftSize = NOISE_GATE_ANALYSER_FFT_SIZE;
 
+  // Post-gate meter: the candidate sees what is sent, not the raw mic.
+  const outputAnalyser = audioContext.createAnalyser();
+  outputAnalyser.fftSize = NOISE_GATE_ANALYSER_FFT_SIZE;
+
   const destination = audioContext.createMediaStreamDestination();
 
   source.connect(gateGain);
   gateGain.connect(limiter);
   limiter.connect(destination);
-  // Meter + clip-detect pre-gate so UI reacts to quiet speech and we can see
-  // the raw mic level before any downstream taming.
+  limiter.connect(outputAnalyser);
+  // Gate decision + clip detection need the raw mic level.
   source.connect(analyser);
 
   const timeData = new Uint8Array(analyser.fftSize);
+  const outputData = new Uint8Array(outputAnalyser.fftSize);
+  let lastInputRms = 0;
   let open = true;
   let msBelow = 0;
   let lastLevel = 0;
@@ -228,7 +258,13 @@ export async function createNoiseGatedStream(
       return;
     }
     const rms = computeRmsFromTimeDomain(timeData);
-    lastLevel = Math.min(1, rms * 4);
+    lastInputRms = rms;
+    try {
+      outputAnalyser.getByteTimeDomainData(outputData);
+      lastLevel = Math.min(1, computeRmsFromTimeDomain(outputData) * LEVEL_METER_SCALE);
+    } catch {
+      lastLevel = 0;
+    }
 
     // Clip score: EMA of "did this frame have a burst of rail-pinned samples".
     // Only true hard-clipping warns the candidate — a merely loud/hot mic that
@@ -312,7 +348,9 @@ export async function createNoiseGatedStream(
   return {
     processedStream: destination.stream,
     audioContext,
+    outputNode: limiter,
     getLevel: () => lastLevel,
+    getInputRms: () => lastInputRms,
     getClipping: () => clipping,
     dispose: () => {
       disposed = true;
@@ -325,10 +363,13 @@ export async function createNoiseGatedStream(
         gateGain.disconnect();
         limiter.disconnect();
         analyser.disconnect();
+        outputAnalyser.disconnect();
       } catch {
         // already disconnected
       }
-      void audioContext.close().catch(() => undefined);
+      void audioContext.close().catch((error: unknown) => {
+        console.warn('[noise-gate] AudioContext close failed', error);
+      });
     },
   };
 }
