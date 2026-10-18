@@ -6,7 +6,11 @@ import {
   minioPresignClientProvider,
 } from '../files/minio.provider';
 import { ReportController } from './report.controller';
+import { ReportAccessService } from './report-access.service';
+import { ReportReEvaluationService } from './report-reevaluation.service';
 import { ReportService } from './report.service';
+import { SessionEvaluationClient } from './session-evaluation.client';
+import { TranscriptCorrectionService } from './transcript-correction.service';
 
 @Module({
   imports: [ConfigModule],
@@ -15,6 +19,10 @@ import { ReportService } from './report.service';
     minioClientProvider,
     minioPresignClientProvider,
     ReportService,
+    ReportAccessService,
+    TranscriptCorrectionService,
+    ReportReEvaluationService,
+    SessionEvaluationClient,
     RolesGuard,
   ],
 })
