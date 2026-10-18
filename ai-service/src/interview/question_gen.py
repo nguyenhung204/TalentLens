@@ -149,6 +149,13 @@ STUB_EVALUATION = {
     },
 }
 
+# Servicer EvaluateSession stub (no LLM): never invent a score — 0 + an explicit
+# human-review marker, in the session language.
+STUB_SESSION_EVALUATION_SUMMARY = {
+    "en": "[needs_human_review] Evaluation unavailable — needs human review.",
+    "vi": "[needs_human_review] Chưa đánh giá được — cần người duyệt.",
+}
+
 
 def session_language(language: str | None) -> str:
     """Normalise a language preference to the two supported session languages."""

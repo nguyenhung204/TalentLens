@@ -444,10 +444,13 @@ class AIServiceServicer(MailRpcsMixin, pb2_grpc.AIServiceServicer):
                         request,
                         language_preference=language_preference,
                     )
+        from interview.question_gen import STUB_SESSION_EVALUATION_SUMMARY, session_language
+
+        # No LLM: no invented score; band for 0 + explicit human-review marker.
         return pb2.SessionEvaluationResponse(
-            overall_score=5.0,
-            performance_rating="average",
-            summary_text="Evaluation pending.",
+            overall_score=0.0,
+            performance_rating="poor",
+            summary_text=STUB_SESSION_EVALUATION_SUMMARY[session_language(language_preference)],
         )
 
     def GenerateSessionSummary(

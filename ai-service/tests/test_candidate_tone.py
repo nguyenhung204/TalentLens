@@ -162,3 +162,49 @@ def test_servicer_stub_question_follows_session_language():
     assert not VI_DIACRITICS.search(question_gen.STUB_QUESTION_TEXT["en"])
     assert VI_DIACRITICS.search(question_gen.STUB_QUESTION_TEXT["vi"])
     assert question_gen.session_language("fr") == "en"
+
+
+def _servicer_ctx(lang: str):
+    from unittest.mock import MagicMock
+
+    import grpc
+
+    ctx = MagicMock(spec=grpc.ServicerContext)
+    ctx.is_active.return_value = True
+    ctx.invocation_metadata.return_value = [("x-language-preference", lang)]
+    return ctx
+
+
+def _stub_servicer():
+    from ai_servicer import AIServiceServicer
+    from infrastructure.service_registry import ServiceRegistry
+
+    return AIServiceServicer(ServiceRegistry())
+
+
+def test_servicer_stubs_speak_the_session_language():
+    servicer = _stub_servicer()
+    q = servicer.GenerateQuestion(pb2.QuestionRequest(session_id="s"), _servicer_ctx("vi"))
+    assert q.question_text == question_gen.STUB_QUESTION_TEXT["vi"]
+    greet = servicer.GenerateQuestion(
+        pb2.QuestionRequest(session_id="s", is_greeting=True), _servicer_ctx("vi")
+    )
+    assert greet.question_text == question_gen.GREETING_STUB["vi"]
+    ev = servicer.EvaluateAnswer(pb2.EvaluationRequest(session_id="s"), _servicer_ctx("vi"))
+    assert list(ev.strengths) == question_gen.STUB_EVALUATION["vi"]["strengths"]
+    route = servicer.RouteNextTurn(
+        pb2.RouteNextTurnRequest(session_id="s", language_preference="vi"), _servicer_ctx("vi")
+    )
+    assert route.action == "next"
+    assert route.spoken_text == route_prompts.ROUTE_FALLBACK_SPOKEN["vi"]
+
+
+def test_servicer_evaluate_session_stub_never_invents_a_score():
+    servicer = _stub_servicer()
+    for lang in ("vi", "en"):
+        out = servicer.EvaluateSession(
+            pb2.SessionEvaluationRequest(session_id="s"), _servicer_ctx(lang)
+        )
+        assert out.overall_score == 0.0
+        assert out.summary_text == question_gen.STUB_SESSION_EVALUATION_SUMMARY[lang]
+        assert "[needs_human_review]" in out.summary_text
