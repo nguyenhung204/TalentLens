@@ -67,11 +67,18 @@ export function e2eInit(arg) {
   const origGDM = md.getDisplayMedia ? md.getDisplayMedia.bind(md) : null;
   const origEnum = md.enumerateDevices ? md.enumerateDevices.bind(md) : null;
   E.native = { getUserMedia: !!origGUM, getDisplayMedia: !!origGDM, enumerateDevices: !!origEnum, MediaRecorder: typeof MediaRecorder !== 'undefined' };
+  E.liveAudio = [];
+  w.__e2eMute = () => { w.__e2eMuted = true; E.liveAudio.forEach((t) => { t.enabled = false; }); };
   md.getUserMedia = async (c) => {
     const cfg = w.__e2eCfg;
     const rec = { c: JSON.stringify(c), at: Math.round(performance.now()), path: 'native' };
     E.gum.push(rec);
-    if (!cfg.injectMic && !cfg.shimCamera && origGUM) return origGUM(c);
+    if (!cfg.injectMic && !cfg.shimCamera && origGUM) {
+      const s = await origGUM(c);
+      // Idle scenario: once muted, every later mic stream stays silent too.
+      for (const t of s.getAudioTracks()) { E.liveAudio.push(t); if (w.__e2eMuted) t.enabled = false; }
+      return s;
+    }
     const tracks = [];
     if (c && c.video) {
       if (cfg.shimCamera || !origGUM) { tracks.push(canvasTrack('camera', false)); rec.video = 'shim'; }

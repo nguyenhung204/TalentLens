@@ -7,7 +7,7 @@ import { ApiClient } from './load_bench_utils.mjs';
 import { GATEWAY, sleep, truncate } from './e2e_config.mjs';
 
 /** Same client, but paths are resolved against E2E_GATEWAY instead of BASE_URL. */
-class GatewayClient extends ApiClient {
+export class GatewayClient extends ApiClient {
   constructor(name = 'e2e') { super(name); }
   request(method, path, body) { return super.request(method, `${GATEWAY}${path}`, body); }
 }

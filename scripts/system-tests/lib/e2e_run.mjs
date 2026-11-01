@@ -5,7 +5,7 @@
 
 import { mkdirSync } from 'fs';
 import { join } from 'path';
-import { playwright, FRONTEND, GATEWAY, OUT, truncate } from './e2e_config.mjs';
+import { playwright, FRONTEND, GATEWAY, OUT, LANG, truncate } from './e2e_config.mjs';
 import { setupInvite } from './e2e_api.mjs';
 import { answerPcm, engineOptions } from './e2e_media.mjs';
 import { e2eInit } from './e2e_page_init.mjs';
@@ -13,7 +13,7 @@ import { attachCapture } from './e2e_capture.mjs';
 import { runInterviewFlow } from './e2e_flow.mjs';
 import { finalizeResult } from './e2e_report.mjs';
 
-export async function runBrowser(name) {
+export async function runBrowser(name, presetSetup = null) {
   const dir = join(OUT, name);
   mkdirSync(dir, { recursive: true });
   const t0 = Date.now();
@@ -31,7 +31,7 @@ export async function runBrowser(name) {
     try { await page.screenshot({ path: file }); R.screenshots.push(file); } catch (e) { R.notes.push(`screenshot ${label} failed: ${e.message}`); }
   };
 
-  const setup = await setupInvite(name);
+  const setup = presetSetup || await setupInvite(name);
   step('setup', { campaignId: setup.campaignId, email: setup.email });
 
   const { launchOpts, ctxOpts, cfg } = engineOptions(name, R);
@@ -42,6 +42,7 @@ export async function runBrowser(name) {
     try { await context.grantPermissions(perms, { origin: FRONTEND }); R.media.grantedPermissions = perms; break; }
     catch (e) { R.notes.push(`grantPermissions(${perms}) failed: ${e.message.split('\n')[0]}`); }
   }
+  await context.addInitScript((l) => { try { localStorage.setItem('locale', l); } catch { /* storage blocked */ } }, LANG);
   await context.addInitScript(e2eInit, { cfg, pcmB64: answerPcm.toString('base64') });
   const page = await context.newPage();
 

@@ -3,7 +3,7 @@
  * the invite link to /complete. Throws on failure; the caller records it.
  */
 
-import { sleep, truncate, ANSWERS_TARGET, FRONTEND } from './e2e_config.mjs';
+import { sleep, truncate, ANSWERS_TARGET, FRONTEND, GATEWAY, lbl, reEsc } from './e2e_config.mjs';
 
 /**
  * @param {object} c  { page, context, R, ev, step, shot, rel, setup, cfg, sessionStatus }
@@ -12,9 +12,9 @@ export async function runInterviewFlow({ page, context, R, ev, step, shot, rel, 
   const sections = page.locator('section');
   // ---- 1. invite landing -> login
   await page.goto(`${FRONTEND}/i/${setup.token}`, { waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: 'Sign In', exact: true }).waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: lbl('Sign In'), exact: true }).waitFor({ timeout: 30000 });
   await shot(page, 'invite_login_required');
-  await page.getByRole('button', { name: 'Sign In', exact: true }).click();
+  await page.getByRole('button', { name: lbl('Sign In'), exact: true }).click();
   await page.waitForURL('**/login', { timeout: 20000 });
   await page.locator('input[type=email]').fill(setup.email);
   await page.locator('input[type=password]').fill(setup.password);
@@ -25,19 +25,19 @@ export async function runInterviewFlow({ page, context, R, ev, step, shot, rel, 
 
   // ---- 2. claim
   const claimSection = sections.nth(0);
-  await claimSection.getByRole('button', { name: /^(Next|Resume interview)$/ }).waitFor({ timeout: 30000 });
+  await claimSection.getByRole('button', { name: new RegExp(`^(${reEsc(lbl('Next'))}|${reEsc(lbl('Resume interview'))})$`) }).waitFor({ timeout: 30000 });
   await shot(page, 'invite_claim');
-  await claimSection.getByRole('button', { name: /^(Next|Resume interview)$/ }).click();
+  await claimSection.getByRole('button', { name: new RegExp(`^(${reEsc(lbl('Next'))}|${reEsc(lbl('Resume interview'))})$`) }).click();
 
   // ---- 3. consent
   const consentSection = sections.nth(1);
-  await consentSection.getByRole('button', { name: 'I agree, continue' }).waitFor({ timeout: 20000 });
+  await consentSection.getByRole('button', { name: lbl('I agree, continue') }).waitFor({ timeout: 20000 });
   await sleep(600); // carousel slide
   const boxes = consentSection.locator('input[type=checkbox]');
   const nBoxes = await boxes.count();
   for (let i = 0; i < nBoxes; i++) await boxes.nth(i).check({ force: true });
   await shot(page, 'consent');
-  await consentSection.getByRole('button', { name: 'I agree, continue' }).click();
+  await consentSection.getByRole('button', { name: lbl('I agree, continue') }).click();
   step('consent submitted', { checkboxes: nBoxes });
 
   // ---- 4. device check
@@ -45,18 +45,18 @@ export async function runInterviewFlow({ page, context, R, ev, step, shot, rel, 
   await sleep(800);
   const deviceRow = (re) => dev.locator('div.rounded-lg.border').filter({ hasText: re }).first();
   // mic
-  await dev.getByRole('button', { name: 'Test', exact: true }).first().click();
+  await dev.getByRole('button', { name: lbl('Test'), exact: true }).first().click();
   // The mic check requires one spoken sentence above the level line. Chromium's
   // native fake capture loops the WAV; the Web Audio injected mic is silent
   // until we play the answer into it.
   await sleep(500);
   await page.evaluate(() => (window.__e2eSpeak ? window.__e2eSpeak() : null)).catch(() => {});
-  await dev.getByText('Working').first().waitFor({ timeout: 15000 }).catch(() => {});
+  await dev.getByText(lbl('Working')).first().waitFor({ timeout: 15000 }).catch(() => {});
   // camera
-  const camBtn = dev.getByRole('button', { name: /^(Test|Retest|Test again)$/ }).nth(1);
+  const camBtn = dev.getByRole('button', { name: new RegExp(`^(${reEsc(lbl('Test'))}|Retest|Test again)$`) }).nth(1);
   const tryCamera = async () => {
-    await dev.getByRole('button', { name: 'Test', exact: true }).last().click();
-    const looksGood = page.getByRole('button', { name: 'Looks good' });
+    await dev.getByRole('button', { name: lbl('Test'), exact: true }).last().click();
+    const looksGood = page.getByRole('button', { name: lbl('Looks good') });
     await looksGood.waitFor({ timeout: 10000 });
     await sleep(1500);
     await shot(page, 'camera_modal');
@@ -65,10 +65,10 @@ export async function runInterviewFlow({ page, context, R, ev, step, shot, rel, 
   void camBtn; void deviceRow;
   await tryCamera();
   // screen
-  const screenBtn = dev.getByRole('button', { name: /^(Test share screen|Retest.*|Test again)$/ });
+  const screenBtn = dev.getByRole('button', { name: new RegExp(`^(${reEsc(lbl('Test share screen'))}|Retest.*|Test again)$`) });
   await screenBtn.first().click();
   await sleep(2500);
-  let workingCount = await dev.getByText('✓ Working').count();
+  let workingCount = await dev.getByText(`✓ ${lbl('Working')}`).count();
   const devicesState = async () => page.evaluate(() => ({ gum: window.__e2e?.gum, gdm: window.__e2e?.gdm, native: window.__e2e?.native, errors: window.__e2e?.errors }));
   if (workingCount < 3) {
     const st = await devicesState();
@@ -89,12 +89,12 @@ export async function runInterviewFlow({ page, context, R, ev, step, shot, rel, 
     if (add.shimCamera) await tryCamera().catch((e) => R.notes.push(`camera retry: ${e.message}`));
     await dev.getByRole('button', { name: /share screen|Retest|again/i }).last().click().catch(() => {});
     await sleep(2500);
-    workingCount = await dev.getByText('✓ Working').count();
+    workingCount = await dev.getByText(`✓ ${lbl('Working')}`).count();
   }
   R.media.deviceCheck = { workingCount, ...(await devicesState()) };
   await shot(page, 'device_check');
   step('device check', { workingCount });
-  const devNext = dev.getByRole('button', { name: 'Next', exact: true });
+  const devNext = dev.getByRole('button', { name: lbl('Next'), exact: true });
   if (!(await devNext.isEnabled())) throw new Error(`device check not passed (working=${workingCount})`);
   await devNext.click();
 
@@ -102,19 +102,19 @@ export async function runInterviewFlow({ page, context, R, ev, step, shot, rel, 
   const ready = sections.nth(3);
   await sleep(800);
   await shot(page, 'ready');
-  await ready.getByRole('button', { name: /^(Start interview|Resume interview)$/ }).click();
+  await ready.getByRole('button', { name: new RegExp(`^(${reEsc(lbl('Start interview'))}|${reEsc(lbl('Resume interview'))})$`) }).click();
   await page.waitForURL('**/interview/**', { timeout: 30000 });
   R.sessionId = page.url().split('/interview/')[1].split(/[/?#]/)[0];
   step('navigated to room', { sessionId: R.sessionId, fullscreen: await page.evaluate(() => !!document.fullscreenElement) });
 
   // ---- 6. room start gate
-  const roomStart = page.getByRole('button', { name: 'Start interview', exact: true });
+  const roomStart = page.getByRole('button', { name: lbl('Start interview'), exact: true });
   await roomStart.waitFor({ timeout: 30000 });
-  await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Start interview' && !b.disabled), null, { timeout: 30000 });
+  await page.waitForFunction((t) => [...document.querySelectorAll('button')].some((b) => b.textContent?.trim() === t && !b.disabled), lbl('Start interview'), { timeout: 30000 });
   await shot(page, 'room_start_gate');
   await roomStart.click();
   step('clicked room Start');
-  const fsBtn = page.getByRole('button', { name: 'Enter fullscreen' });
+  const fsBtn = page.getByRole('button', { name: lbl('Enter fullscreen') });
   const greetingDeadline = Date.now() + 60000;
   while (Date.now() < greetingDeadline && !ev.questions.length) {
     if (await fsBtn.isVisible().catch(() => false)) {
@@ -134,17 +134,22 @@ export async function runInterviewFlow({ page, context, R, ev, step, shot, rel, 
   await shot(page, 'greeting');
 
   // ---- 7. greeting TTS -> I'm ready
-  const readyBtn = page.getByRole('button', { name: "I'm ready" });
+  const readyBtn = page.getByRole('button', { name: lbl("I'm ready") });
   const gq = ev.questions[0];
   await readyBtn.waitFor({ timeout: 30000 });
-  await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent?.trim() === "I'm ready" && !b.disabled), null, { timeout: 90000 });
+  await page.waitForFunction((t) => [...document.querySelectorAll('button')].some((b) => b.textContent?.trim() === t && !b.disabled), lbl("I'm ready"), { timeout: 90000 });
   R.greetingTts = R.ttsStreams.length > 0;
   R.timings.push({ turn: 'greeting', questionAt: gq.t, firstAudioAt: ev.firstAudioAfterQ.get(gq.turnId) ?? null, firstAudioMs: ev.firstAudioAfterQ.has(gq.turnId) ? ev.firstAudioAfterQ.get(gq.turnId) - gq.t : null, readyEnabledAt: rel() });
   await readyBtn.click();
   step("clicked I'm ready");
 
+  if (process.env.E2E_IDLE_TEST === '1') {
+    await runIdleScenario({ page, R, step, shot, sessionStatus, context });
+    return;
+  }
+
   // ---- 8. answer questions
-  const finishBtn = page.getByRole('button', { name: 'Finish answer' });
+  const finishBtn = page.getByRole('button', { name: lbl('Finish answer') });
   while (R.answers < ANSWERS_TARGET) {
     const qCountBefore = ev.questions.length;
     // wait for a non-greeting question
@@ -160,6 +165,7 @@ export async function runInterviewFlow({ page, context, R, ev, step, shot, rel, 
     const listenAt = rel();
     const timing = { turn: `q${R.answers + 1}`, topic: q.topic, questionAt: q.t, firstAudioMs: ev.firstAudioAfterQ.has(q.turnId) ? ev.firstAudioAfterQ.get(q.turnId) - q.t : null, listeningAt: listenAt, ttsDoneMsAfterQuestion: listenAt - q.t };
     await shot(page, `q${R.answers + 1}_listening`);
+    if (setup.onListening) await setup.onListening(page, R.answers + 1, step);
     const finalsBefore = ev.transcriptsFinal.length;
     const partialsBefore = ev.partials;
     let speakInfo = null;
@@ -199,13 +205,13 @@ export async function runInterviewFlow({ page, context, R, ev, step, shot, rel, 
 
   // ---- 9. end via UI
   await sleep(1000);
-  const leave = page.getByRole('button', { name: 'Leave early' });
+  const leave = page.getByRole('button', { name: lbl('Leave early') });
   if (!page.url().includes('/complete') && await leave.isVisible().catch(() => false)) {
     // wait for TTS of the next question to finish so we leave in a quiet state
     await finishBtn.waitFor({ timeout: 90000 }).catch(() => {});
     await shot(page, 'before_leave');
     await leave.click();
-    const confirm = page.getByRole('button', { name: 'Confirm', exact: true });
+    const confirm = page.getByRole('button', { name: lbl('Confirm'), exact: true });
     await confirm.waitFor({ timeout: 10000 });
     await shot(page, 'leave_confirm');
     await confirm.click();
@@ -220,4 +226,51 @@ export async function runInterviewFlow({ page, context, R, ev, step, shot, rel, 
   for (let i = 0; i < 30; i++) { R.finalStatus = await sessionStatus(); if (want.includes(R.finalStatus)) break; await sleep(2000); }
   R.ended = want.includes(R.finalStatus);
   step('session status', { status: R.finalStatus });
+}
+
+/**
+ * Idle rule, end to end against the live stack (E2E_IDLE_TEST=1, silent mic):
+ * no input for 3 minutes -> the room disconnects, the server records `paused`
+ * with reason idle_timeout and spends no violation attempt -> "Continue" resumes
+ * and the session is not paused again right away.
+ */
+async function runIdleScenario({ page, R, step, shot, sessionStatus, context }) {
+  const api = context.request;
+  const checkpoint = async () => {
+    const r = await api.get(`${GATEWAY}/interviews/sessions/${R.sessionId}/checkpoint`);
+    return r.json();
+  };
+  // Silence the (looping) fake mic: speech would count as input.
+  await page.evaluate(() => window.__e2eMute && window.__e2eMute());
+  const before = await checkpoint();
+  R.idle = { attemptsBefore: before.attempts_remaining, statusBefore: before.session.status, totalQuestions: before.total_questions };
+  step('idle: waiting, no input (silent mic)', R.idle);
+  const overlayTitle = page.getByRole('heading', { name: lbl('Disconnected') });
+  const t0 = Date.now();
+  await overlayTitle.waitFor({ timeout: 6 * 60_000 });
+  R.idle.pausedAfterSec = Math.round((Date.now() - t0) / 1000);
+  await shot(page, 'idle_disconnected');
+  const paused = await checkpoint();
+  R.idle.statusAfter = paused.session.status;
+  R.idle.reason = paused.session.last_interrupt_reason;
+  R.idle.attemptsAfter = paused.attempts_remaining;
+  step('idle: disconnected', R.idle);
+  if (paused.session.status !== 'paused') throw new Error(`expected paused, got ${paused.session.status}`);
+  if (paused.session.last_interrupt_reason !== 'idle_timeout') throw new Error(`reason ${paused.session.last_interrupt_reason}`);
+  if (paused.attempts_remaining !== before.attempts_remaining) throw new Error('idle pause spent a violation attempt');
+  if (R.idle.pausedAfterSec < 150 || R.idle.pausedAfterSec > 260) throw new Error(`paused after ${R.idle.pausedAfterSec}s, expected about 180s`);
+
+  await page.getByRole('button', { name: lbl('Continue interview') }).click();
+  await overlayTitle.waitFor({ state: 'hidden', timeout: 30_000 });
+  R.idle.statusResumed = await sessionStatus();
+  step('idle: resumed', { status: R.idle.statusResumed });
+  if (R.idle.statusResumed !== 'interviewing') throw new Error(`expected interviewing after Continue, got ${R.idle.statusResumed}`);
+  // Not paused again right away (resume resets the idle clock on both sides).
+  await sleep(45_000);
+  R.idle.statusAfterResume45s = await sessionStatus();
+  await shot(page, 'idle_resumed_45s');
+  if (R.idle.statusAfterResume45s !== 'interviewing') throw new Error(`re-paused after resume: ${R.idle.statusAfterResume45s}`);
+  R.ended = true;
+  R.finalStatus = R.idle.statusAfterResume45s;
+  step('idle: PASS', R.idle);
 }
