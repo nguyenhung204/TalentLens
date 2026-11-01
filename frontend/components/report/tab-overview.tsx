@@ -2,6 +2,9 @@
 
 import type { TFunction } from '@/lib/i18n';
 import {
+  FIT_LEVELS,
+  fitLevel,
+  fitBandTone,
   questionScoreSeries,
   readCoverageItems,
   readExecutiveSummary,
@@ -16,6 +19,7 @@ import {
   Pill,
   ScoreBarChart,
   SectionTitle,
+  TONE_DOT,
 } from './primitives';
 
 interface Props {
@@ -27,6 +31,7 @@ interface Props {
 
 export function TabOverview({ t, session, reviewCount, questionCount }: Props) {
   const summary = readExecutiveSummary(session);
+  const fit = fitLevel(session?.overall_score);
   const scores = questionScoreSeries(session);
   const coverage = readCoverageItems(session);
 
@@ -50,9 +55,9 @@ export function TabOverview({ t, session, reviewCount, questionCount }: Props) {
         <div className="flex flex-wrap items-baseline justify-between gap-3">
           <SectionTitle>{t('review.executiveSummary')}</SectionTitle>
           <div className="flex flex-wrap items-center gap-2">
-            {summary.rating && (
-              <Pill tone={summary.tone}>
-                {t('review.performanceRating')}: {summary.rating}
+            {fit && (
+              <Pill tone={fitBandTone(fit)}>
+                {t('fit.title')}: {t(`fit.level.${fit}`)}
               </Pill>
             )}
             {summary.needsReview && (
@@ -100,15 +105,17 @@ export function TabOverview({ t, session, reviewCount, questionCount }: Props) {
       <section className="border-t border-border pt-8">
         <div className="flex flex-wrap items-baseline justify-between gap-3">
           <SectionTitle>{t('review.scoreByQuestion')}</SectionTitle>
-          {session?.overall_score != null && (
-            <span className="font-report-mono text-[12px] tabular-nums text-muted">
-              {t('review.overallScore')} {Number(session.overall_score).toFixed(1)}/10
-            </span>
-          )}
         </div>
         <p className="mt-1.5 text-[12px] text-muted">{t('review.scoreByQuestionHint')}</p>
         <div className="mt-5">
-          <ScoreBarChart data={scores} emptyLabel={t('review.scoresPending')} />
+          <ScoreBarChart
+            data={scores}
+            valueLabel={(d) => {
+              const level = fitLevel(d.score);
+              return level ? t(`fit.level.${level}`) : '-';
+            }}
+            emptyLabel={t('review.scoresPending')}
+          />
         </div>
         {scores.some((s) => s.needsReview) && (
           <p className="mt-3 text-[12px] text-muted">{t('review.scoreReviewHint')}</p>
@@ -117,15 +124,13 @@ export function TabOverview({ t, session, reviewCount, questionCount }: Props) {
         {/* Score legend — inline below chart */}
         <div className="mt-4 flex flex-wrap items-center gap-4">
           <Eyebrow>{t('review.scoreLegend')}</Eyebrow>
-          {(['poor', 'fair', 'good'] as const).map((tone) => (
-            <span key={tone} className="flex items-center gap-1.5 text-[12px] text-muted">
+          {FIT_LEVELS.map((level) => (
+            <span key={level} className="flex items-center gap-1.5 text-[12px] text-muted">
               <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  tone === 'poor' ? 'bg-destructive' : tone === 'fair' ? 'bg-warning' : 'bg-success'
-                }`}
+                className={`h-1.5 w-1.5 rounded-full ${TONE_DOT[fitBandTone(level)]}`}
                 aria-hidden
               />
-              {t(`review.scoreLegend.${tone}` as 'review.scoreLegend.poor')}
+              {t(`fit.level.${level}`)}
             </span>
           ))}
         </div>
@@ -133,9 +138,9 @@ export function TabOverview({ t, session, reviewCount, questionCount }: Props) {
 
       {!session && <EmptyNote>{t('review.noSession')}</EmptyNote>}
 
-      {session?.overall_score == null && session != null && (
+      {fit == null && session != null && (
         <p className="text-[12px] italic text-muted">
-          {t('review.overallScorePending', { status: session.status })}
+          {t('fit.pending', { status: session.status })}
         </p>
       )}
     </div>

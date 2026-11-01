@@ -20,6 +20,7 @@ import {
   toMainListeningQuestionId,
 } from './listening-question';
 import { RealtimeEventEmitter } from './realtime-event-emitter.service';
+import { SessionActivityTracker } from './session-activity-tracker';
 import type { AudioUplinkFormat } from './audio-stream-metadata';
 
 const configuredDisconnectGraceMs = Number(
@@ -56,6 +57,8 @@ export class AudioIngressService {
   constructor(
     private readonly streams: AudioStreamManager,
     private readonly events: RealtimeEventEmitter,
+    // Optional so specs can build the service without the tracker.
+    private readonly activity?: SessionActivityTracker,
   ) {}
 
   handleChunk(
@@ -312,6 +315,8 @@ export class AudioIngressService {
         this.logger.debug(
           `[turn] stt_partial session=${sessionId} question=${this.listeningQuestionBySession.get(sessionId) ?? ''} turn=${turnId} count=${partialCount} chars=${text.trim().length}`,
         );
+        // Speech is input: it restarts the 3-minute idle rule.
+        this.activity?.touchInput(sessionId);
         this.events.transcript(
           userId,
           text,
@@ -334,6 +339,7 @@ export class AudioIngressService {
           `[turn] stt_final session=${sessionId} question=${this.listeningQuestionBySession.get(sessionId) ?? ''} turn=${turnId} accepted=${evaluated.shouldSubmit} reason=${evaluated.reason ?? 'accepted'} chars=${text.trim().length}`,
         );
         if (evaluated.shouldSubmit) {
+          this.activity?.touchInput(sessionId);
           this.events.transcript(
             userId,
             evaluated.cleanText,

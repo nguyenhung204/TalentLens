@@ -8,6 +8,7 @@ import { useI18n } from '@/lib/i18n';
 import { CvProfilePreview } from '@/components/cv-profile-preview';
 import { RowActionsMenu } from '@/components/row-actions-menu';
 import { ImportStatusBadge } from '@/components/import-status-badge';
+import { showToast } from '@/components/toast-stack';
 import { MAX_BULK_CV_FILES } from '@/lib/cv-import';
 import {
   CAMPAIGN_WIZARD_STEPS,
@@ -541,12 +542,17 @@ export default function NewCampaignPage() {
               <table className="w-full min-w-[640px] table-fixed text-[13px]">
                 <thead className="border-b border-border">
                   <tr>
-                    {['File', 'Profile', 'Status', 'Actions'].map((h) => (
+                    {([
+                      ['file', 'campaigns.importColFile', 'w-[22%]'],
+                      ['profile', 'campaigns.importColProfile', 'w-[40%]'],
+                      ['status', 'campaigns.importStatus', 'w-[18%]'],
+                      ['actions', 'common.actions', 'w-[20%]'],
+                    ] as const).map(([key, labelKey, width]) => (
                       <th
-                        key={h}
-                        className={`px-4 py-2.5 text-left text-[11px] font-medium uppercase tracking-widest text-muted ${h === 'File' ? 'w-[22%]' : h === 'Profile' ? 'w-[40%]' : h === 'Status' ? 'w-[18%]' : 'w-[20%]'}`}
+                        key={key}
+                        className={`px-4 py-2.5 text-left text-[11px] font-medium uppercase tracking-widest text-muted ${width}`}
                       >
-                        {h}
+                        {t(labelKey)}
                       </th>
                     ))}
                   </tr>
@@ -560,9 +566,9 @@ export default function NewCampaignPage() {
                       <td className="min-w-0 px-4 py-3">
                         {cvImport.editItem?.id === item.id ? (
                           <div className="space-y-1.5">
-                            <input className="field-control h-8 px-2 text-[12px]" value={cvImport.editEmail} onChange={(e) => cvImport.setEditEmail(e.target.value)} placeholder="Email" />
-                            <input className="field-control h-8 px-2 text-[12px]" value={cvImport.editName} onChange={(e) => cvImport.setEditName(e.target.value)} placeholder="Full name" />
-                            <input className="field-control h-8 px-2 text-[12px]" value={cvImport.editPhone} onChange={(e) => cvImport.setEditPhone(e.target.value)} placeholder="Phone" />
+                            <input className="field-control h-8 px-2 text-[12px]" value={cvImport.editEmail} onChange={(e) => cvImport.setEditEmail(e.target.value)} placeholder={t('campaigns.importEmail')} />
+                            <input className="field-control h-8 px-2 text-[12px]" value={cvImport.editName} onChange={(e) => cvImport.setEditName(e.target.value)} placeholder={t('campaigns.importFullName')} />
+                            <input className="field-control h-8 px-2 text-[12px]" value={cvImport.editPhone} onChange={(e) => cvImport.setEditPhone(e.target.value)} placeholder={t('campaigns.importPhone')} />
                             <div className="flex gap-1.5 pt-0.5">
                               <Button
                                 size="sm"
@@ -631,7 +637,12 @@ export default function NewCampaignPage() {
           <StickyFooterBar
             status={t('campaigns.wizardCvsSoFar', { count: cvImport.importItems.length })}
           >
-            <Button onClick={() => router.push(`/jobs/${wizard.campaignId}`)}>
+            <Button
+              onClick={() => {
+                showToast(t('campaigns.draftSavedToast'), 'info');
+                router.push(`/jobs/${wizard.campaignId}`);
+              }}
+            >
               {t('campaigns.wizardFinish')}
             </Button>
           </StickyFooterBar>

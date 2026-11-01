@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import React from 'react';
+import { I18nProvider } from '@/lib/i18n';
 import { ConfirmModalContainer, confirmModal, ConfirmDialog } from '@/components/confirm-dialog';
 
 describe('ConfirmDialog & confirmModal', () => {
@@ -13,6 +14,7 @@ describe('ConfirmDialog & confirmModal', () => {
     const handleOpenChange = vi.fn();
 
     render(
+      <I18nProvider forcedLocale="vi">
       <ConfirmDialog
         open={true}
         onOpenChange={handleOpenChange}
@@ -23,6 +25,7 @@ describe('ConfirmDialog & confirmModal', () => {
         variant="destructive"
         onConfirm={handleConfirm}
       />
+      </I18nProvider>
     );
 
     expect(screen.getByText('Xác nhận xóa')).toBeInTheDocument();
@@ -37,7 +40,11 @@ describe('ConfirmDialog & confirmModal', () => {
   });
 
   it('resolves true when confirmed via imperative confirmModal', async () => {
-    render(<ConfirmModalContainer />);
+    render(
+      <I18nProvider forcedLocale="vi">
+        <ConfirmModalContainer />
+      </I18nProvider>,
+    );
 
     const confirmPromise = confirmModal({
       title: 'Xóa ứng viên',
@@ -58,7 +65,11 @@ describe('ConfirmDialog & confirmModal', () => {
   });
 
   it('resolves false when cancelled via imperative confirmModal', async () => {
-    render(<ConfirmModalContainer />);
+    render(
+      <I18nProvider forcedLocale="vi">
+        <ConfirmModalContainer />
+      </I18nProvider>,
+    );
 
     const confirmPromise = confirmModal({
       title: 'Thu hồi link',

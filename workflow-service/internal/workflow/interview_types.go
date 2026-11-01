@@ -19,6 +19,10 @@ const (
 	mediaReadyTimeout      = 15 * time.Minute
 )
 
+// MaxInterviewQuestions caps the prescribed questions of one session; with
+// DefaultSessionTimeout it keeps an interview within 30 minutes.
+const MaxInterviewQuestions = 15
+
 // InterviewPhase represents the current phase of an interview workflow.
 type InterviewPhase string
 

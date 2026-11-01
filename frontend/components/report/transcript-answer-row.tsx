@@ -5,6 +5,7 @@ import { CaretDown, PencilSimple, VideoCamera } from '@phosphor-icons/react';
 import type { TFunction } from '@/lib/i18n';
 import {
   clipRange,
+  fitLevel,
   fitTone,
   formatMs,
   qaNeedsReview,
@@ -64,6 +65,7 @@ export function AnswerRow({
   const needsReview = qaNeedsReview(qa);
   const score = toNumber(qa.score);
   const tone = scoreTone(score);
+  const answerFit = fitLevel(score);
   const fit = qa.expected_answer_fit ?? null;
   const range = clipRange(chapters.map((c) => c.chapter));
   const answerText = qa.answer_text ? stripReviewFlag(qa.answer_text) : '';
@@ -125,9 +127,9 @@ export function AnswerRow({
               tone={fitTone(fit)}
             />
           )}
-          {score != null && (
-            <span className={`font-report-mono text-[12px] tabular-nums ${TONE_TEXT[tone]}`}>
-              {score.toFixed(1)}
+          {answerFit && (
+            <span className={`text-[12px] font-medium ${TONE_TEXT[tone]}`}>
+              {t(`fit.level.${answerFit}`)}
             </span>
           )}
           <CaretDown

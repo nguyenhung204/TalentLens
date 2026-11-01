@@ -179,6 +179,7 @@ export class SessionRepository extends BaseRepository {
       `UPDATE interview_sessions
        SET status = 'interviewing',
            started_at = COALESCE(started_at, NOW()),
+           last_input_at = NOW(),
            completed_at = NULL,
            last_interrupt_reason = NULL
        WHERE id = $1
@@ -214,6 +215,87 @@ export class SessionRepository extends BaseRepository {
          AND status IN ('starting', 'interviewing', 'paused')`,
       [sessionId],
     );
+  }
+
+  /**
+   * Prescribed question count of a session (invite snapshot first, else the
+   * live campaign questions), capped at the per-interview limit. Mirrors the
+   * workflow's CountPrescribedQuestions; null when nothing is prescribed.
+   */
+  async countPrescribedQuestions(
+    sessionId: string,
+    cap: number,
+  ): Promise<number | null> {
+    const result = await this.query<{ total: number | null }>(
+      `SELECT COALESCE(
+                NULLIF(jsonb_array_length(COALESCE(i.questions_snapshot, '[]'::jsonb)), 0),
+                NULLIF((SELECT COUNT(*) FROM campaign_questions cq
+                        WHERE cq.campaign_id = s.campaign_id), 0)
+              )::int AS total
+       FROM interview_sessions s
+       LEFT JOIN invites i ON i.id = s.invite_id
+       WHERE s.id = $1`,
+      [sessionId],
+    );
+    const total = result.rows[0]?.total;
+    return total ? Math.min(Number(total), cap) : null;
+  }
+
+  /** Candidate input (speech / answer / new question) on a live interview. */
+  async touchLastInput(sessionId: string): Promise<void> {
+    await this.query(
+      `UPDATE interview_sessions
+       SET last_input_at = NOW()
+       WHERE id = $1 AND status = 'interviewing'`,
+      [sessionId],
+    );
+  }
+
+  /**
+   * Sessions with no input for `idleSeconds`: the idle watchdog pauses them.
+   * Falls back through older stamps for rows written before migration 51.
+   */
+  async findIdleInterviewing(
+    idleSeconds: number,
+    limit: number,
+  ): Promise<
+    { id: string; user_id: string; current_question_index: number }[]
+  > {
+    const result = await this.query<{
+      id: string;
+      user_id: string;
+      current_question_index: number | null;
+    }>(
+      `SELECT id, user_id, current_question_index
+       FROM interview_sessions
+       WHERE status = 'interviewing'
+         AND COALESCE(last_input_at, last_activity_at, started_at, created_at)
+             < NOW() - make_interval(secs => $1)
+       ORDER BY COALESCE(last_input_at, last_activity_at, started_at, created_at) ASC
+       LIMIT $2`,
+      [idleSeconds, limit],
+    );
+    return result.rows.map((row) => ({
+      id: row.id,
+      user_id: row.user_id,
+      current_question_index: row.current_question_index ?? 0,
+    }));
+  }
+
+  /** Re-check one session right before pausing it (the batch may be stale). */
+  async isIdleInterviewing(
+    sessionId: string,
+    idleSeconds: number,
+  ): Promise<boolean> {
+    const result = await this.query<{ idle: boolean }>(
+      `SELECT (status = 'interviewing'
+               AND COALESCE(last_input_at, last_activity_at, started_at, created_at)
+                   < NOW() - make_interval(secs => $2)) AS idle
+       FROM interview_sessions
+       WHERE id = $1`,
+      [sessionId, idleSeconds],
+    );
+    return result.rows[0]?.idle === true;
   }
 
   async markAwaitingMedia(sessionId: string): Promise<void> {

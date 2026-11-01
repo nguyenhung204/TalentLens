@@ -356,6 +356,7 @@ export function CandidateReviewContent({
 
           <ReportSidebar
             t={t}
+            locale={locale}
             session={session}
             integrityReport={state.integrityReport}
             briefing={state.briefing}

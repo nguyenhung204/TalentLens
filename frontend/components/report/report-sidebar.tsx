@@ -4,18 +4,21 @@ import { Warning } from '@phosphor-icons/react';
 import { sessionDurationSeconds } from './report-insights';
 import type { TFunction } from '@/lib/i18n';
 import {
+  fitLevel,
+  fitBandTone,
   formatDuration,
   readExecutiveSummary,
-  scoreTone,
   toNumber,
   trustTone,
 } from '@/lib/report-model';
 import type { HrBriefing } from '@/types/cv-analysis';
 import type { IntegrityReport, SessionDetail, SystemStatusKind } from '@/types/report';
-import { Eyebrow, MetricRow, Pill, ScoreBar, TONE_DOT } from './primitives';
+import { DecisionPanel } from './decision-panel';
+import { Eyebrow, FitMeter, MetricRow, Pill, ScoreBar, TONE_DOT } from './primitives';
 
 interface Props {
   t: TFunction;
+  locale: string;
   session: SessionDetail | null;
   integrityReport: IntegrityReport | null;
   briefing: HrBriefing | null;
@@ -30,6 +33,7 @@ interface Props {
  */
 export function ReportSidebar({
   t,
+  locale,
   session,
   integrityReport,
   briefing,
@@ -38,7 +42,7 @@ export function ReportSidebar({
   candidateStatus,
 }: Props) {
   const summary = readExecutiveSummary(session);
-  const overall = toNumber(session?.overall_score);
+  const fit = fitLevel(session?.overall_score);
   const trust = toNumber(integrityReport?.final_trust_score);
   const tag = integrityReport?.integrity_tag ?? null;
   const recommendation = String(briefing?.hire_recommendation ?? '');
@@ -49,39 +53,37 @@ export function ReportSidebar({
   return (
     <aside className="lg:sticky lg:top-6 lg:self-start">
       <div className="rounded-lg border border-border bg-surface p-5">
-        {/* Rating */}
-        <Eyebrow>{t('review.performanceRating')}</Eyebrow>
+        {/* Fit with this campaign's JD: a band, never a number */}
+        <Eyebrow>{t('fit.title')}</Eyebrow>
         <div className="mt-2.5 flex items-center gap-2.5">
           <span
-            className={`h-2.5 w-2.5 shrink-0 rounded-full ${TONE_DOT[summary.tone]}`}
+            className={`h-2.5 w-2.5 shrink-0 rounded-full ${TONE_DOT[fitBandTone(fit)]}`}
             aria-hidden
           />
-          <span className="font-report-serif text-[22px] font-semibold capitalize leading-tight text-foreground">
-            {summary.rating || t('review.ratingPending')}
+          <span className="font-report-serif text-[22px] font-semibold leading-tight text-foreground">
+            {fit ? t(`fit.level.${fit}`) : t('review.ratingPending')}
           </span>
         </div>
+        <div className="mt-3">
+          <FitMeter level={fit} />
+        </div>
+        <p className="mt-2 text-[12px] leading-relaxed text-muted">{t('fit.hint')}</p>
         {recommendation && (
           <p className="mt-1.5 text-[11px] text-muted">
             {t('review.cvDecisionShort')}:{' '}
             {t(`cvAnalysis.rec.${recommendation}` as 'cvAnalysis.rec.interview')}
           </p>
         )}
+      </div>
 
-        {/* Score bars */}
-        <div className="mt-5 space-y-4 border-t border-border pt-4">
+      {/* The decision sits right under the fit, before the technical details. */}
+      {session?.id && <DecisionPanel t={t} locale={locale} sessionId={session.id} />}
+
+      <div className="mt-3 rounded-lg border border-border bg-surface p-5">
+
+        {/* Integrity trust */}
+        <div className="space-y-4">
           <div>
-            <div className="flex items-baseline justify-between">
-              <span className="text-[11px] text-muted">{t('review.overallScore')}</span>
-              <span className="font-report-mono text-[13px] font-medium tabular-nums text-foreground">
-                {overall != null ? `${overall.toFixed(1)}/10` : '-'}
-              </span>
-            </div>
-            <div className="mt-2">
-              <ScoreBar value={overall ?? 0} tone={scoreTone(overall)} />
-            </div>
-          </div>
-
-          <div className="border-t border-border-subtle pt-3">
             <div className="flex items-baseline justify-between">
               <span className="text-[11px] text-muted">{t('review.trustScore')}</span>
               <span className="font-report-mono text-[13px] font-medium tabular-nums text-foreground">
@@ -150,7 +152,7 @@ export function ReportSidebar({
         )}
       </div>
 
-      <p className="mt-3 px-1 text-[10px] italic leading-relaxed text-muted/60">
+      <p className="mt-3 px-1 text-[12px] leading-relaxed text-muted">
         {t('review.decisionDisclaimer')}
       </p>
     </aside>

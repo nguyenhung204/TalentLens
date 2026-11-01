@@ -1,5 +1,6 @@
 import {
   SESSION_ACTIVITY_THROTTLE_MS,
+  SESSION_INPUT_THROTTLE_MS,
   SessionActivityTracker,
 } from './session-activity-tracker';
 
@@ -7,6 +8,7 @@ describe('SessionActivityTracker', () => {
   function build() {
     const sessions = {
       touchLastActivity: jest.fn().mockResolvedValue(undefined),
+      touchLastInput: jest.fn().mockResolvedValue(undefined),
     };
     const tracker = new SessionActivityTracker(sessions as never);
     let clock = 1_000_000;
@@ -67,5 +69,47 @@ describe('SessionActivityTracker', () => {
     tracker.touch(undefined);
     tracker.release(undefined);
     expect(sessions.touchLastActivity).not.toHaveBeenCalled();
+  });
+});
+
+describe('SessionActivityTracker.touchInput', () => {
+  function build() {
+    const sessions = {
+      touchLastActivity: jest.fn().mockResolvedValue(undefined),
+      touchLastInput: jest.fn().mockResolvedValue(undefined),
+    };
+    const tracker = new SessionActivityTracker(sessions as never);
+    let clock = 1_000_000;
+    tracker.now = () => clock;
+    return {
+      tracker,
+      sessions,
+      advance: (ms: number) => {
+        clock += ms;
+      },
+    };
+  }
+
+  it('audio chunks (touch) never count as input', () => {
+    const { tracker, sessions } = build();
+    for (let i = 0; i < 50; i++) tracker.touch('s1');
+    expect(sessions.touchLastInput).not.toHaveBeenCalled();
+  });
+
+  it('writes input at most once per window and per session', () => {
+    const { tracker, sessions, advance } = build();
+    tracker.touchInput('s1');
+    tracker.touchInput('s1');
+    tracker.touchInput('s2');
+    expect(sessions.touchLastInput).toHaveBeenCalledTimes(2);
+    advance(SESSION_INPUT_THROTTLE_MS);
+    tracker.touchInput('s1');
+    expect(sessions.touchLastInput).toHaveBeenCalledTimes(3);
+  });
+
+  it('ignores a missing session id', () => {
+    const { tracker, sessions } = build();
+    tracker.touchInput(undefined);
+    expect(sessions.touchLastInput).not.toHaveBeenCalled();
   });
 });

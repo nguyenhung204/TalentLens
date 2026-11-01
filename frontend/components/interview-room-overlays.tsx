@@ -88,6 +88,9 @@ export function RoomSystemFailed({ onExit }: { onExit: () => void }) {
         <p className="mt-3 text-xs text-muted">
           {t('interview.systemFailedHint')}
         </p>
+        <p className="mt-2 text-xs text-muted">
+          {t('interview.systemFailedContact')}
+        </p>
         <button
           type="button"
           onClick={onExit}

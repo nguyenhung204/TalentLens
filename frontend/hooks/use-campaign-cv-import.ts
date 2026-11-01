@@ -84,11 +84,11 @@ export function useCampaignCvImport({
 
   async function uploadFiles(files: FileList | File[]) {
     if (!campaignId) {
-      showToast('Campaign not created yet', 'error');
+      showToast(t('cvImport.noCampaign'), 'error');
       return;
     }
     if (!batchId) {
-      showToast('Import batch missing — go back and save questions again', 'error');
+      showToast(t('cvImport.noBatch'), 'error');
       return;
     }
     setUploading(true);

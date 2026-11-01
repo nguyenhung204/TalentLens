@@ -22,6 +22,11 @@ import {
   type PlatformSetting,
 } from '@/features/settings/types';
 import {
+  settingDescription,
+  settingLabel,
+  settingOptionLabel,
+} from '@/features/settings/localize';
+import {
   validateSettingValue,
   type SettingValidationError,
 } from '@/features/settings/validation';
@@ -40,6 +45,7 @@ function SettingControl({
   onChange: (key: string, value: string) => void;
 }) {
   const { t } = useI18n();
+  const label = settingLabel(t, setting);
   const isDirty = draft !== setting.value;
   const ring = invalid ? 'ring-1 ring-destructive' : isDirty ? 'ring-1 ring-primary' : '';
 
@@ -51,7 +57,7 @@ function SettingControl({
             type="checkbox"
             className="sr-only"
             checked={draft === 'true'}
-            aria-label={setting.label}
+            aria-label={label}
             onChange={(e) => onChange(setting.key, e.target.checked ? 'true' : 'false')}
           />
           <div
@@ -76,13 +82,13 @@ function SettingControl({
     return (
       <select
         value={draft}
-        aria-label={setting.label}
+        aria-label={label}
         onChange={(e) => onChange(setting.key, e.target.value)}
         className={`field-control w-full sm:max-w-xs ${ring}`}
       >
         {setting.options.map((o) => (
           <option key={o.value} value={o.value}>
-            {o.label}
+            {settingOptionLabel(t, setting.key, o)}
           </option>
         ))}
       </select>
@@ -103,7 +109,7 @@ function SettingControl({
           max={max}
           step={step}
           value={Number.isFinite(numDraft) ? numDraft : (min ?? 0)}
-          aria-label={setting.label}
+          aria-label={label}
           onChange={(e) => onChange(setting.key, e.target.value)}
           className="h-1.5 min-w-0 flex-1 cursor-pointer accent-primary sm:w-48 sm:flex-none"
         />
@@ -114,7 +120,7 @@ function SettingControl({
           max={max}
           step={step}
           value={draft}
-          aria-label={setting.label}
+          aria-label={label}
           aria-invalid={invalid || undefined}
           aria-describedby={invalid ? errorId : undefined}
           onChange={(e) => onChange(setting.key, e.target.value)}
@@ -133,7 +139,7 @@ function SettingControl({
     <input
       type="text"
       value={draft}
-      aria-label={setting.label}
+      aria-label={label}
       onChange={(e) => onChange(setting.key, e.target.value)}
       className={`field-control w-full sm:max-w-xs ${ring}`}
     />
@@ -171,7 +177,7 @@ function SettingRow({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="text-sm font-medium text-foreground">{setting.label}</p>
+            <p className="text-sm font-medium text-foreground">{settingLabel(t, setting)}</p>
             {isDirty && (
               <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary">
                 {t('admin.settings.changed')}
@@ -179,7 +185,7 @@ function SettingRow({
             )}
           </div>
           <p className="mt-0.5 text-[12px] leading-relaxed text-muted">
-            {setting.description}
+            {settingDescription(t, setting)}
           </p>
           <p className="mt-1 break-all text-[11px] text-muted/60">
             <code className="font-mono">{setting.key}</code>
@@ -340,10 +346,10 @@ export default function AdminSettingsPage() {
     () =>
       needle
         ? settings.filter((s) =>
-            [s.key, s.label, s.description].some((v) => (v ?? '').toLowerCase().includes(needle)),
+            [s.key, settingLabel(t, s), settingDescription(t, s), s.label, s.description].some((v) => (v ?? '').toLowerCase().includes(needle)),
           )
         : settings,
-    [settings, needle],
+    [settings, needle, t],
   );
   const byGroup: Record<string, PlatformSetting[]> = {};
   for (const s of visible) {
@@ -462,7 +468,7 @@ export default function AdminSettingsPage() {
           const original = settings.find((s) => s.key === entry.key);
           return {
             key: entry.key,
-            label: original?.label ?? entry.key,
+            label: original ? settingLabel(t, original) : entry.key,
             before: original?.value ?? '',
             after: entry.value,
           };

@@ -176,11 +176,11 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
       setStep('result');
       if (res.succeeded > 0) {
         showToast(
-          `Đã gửi thành công ${res.succeeded}/${res.total} thư mời phỏng vấn`,
+          t('mailBulk.toastSent', { succeeded: res.succeeded, total: res.total }),
           res.failed > 0 ? 'warning' : 'success',
         );
       } else {
-        showToast(`Gửi thất bại tất cả ${res.total} thư mời`, 'error');
+        showToast(t('mailBulk.toastAllFailed', { total: res.total }), 'error');
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Bulk send failed', 'error');
@@ -194,8 +194,8 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
   return (
     <RightDrawer open={open} onOpenChange={(v) => !v && onClose()}>
       <RightDrawerContent
-        title="Gửi thư mời phỏng vấn hàng loạt"
-        description="Gửi email lời mời phỏng vấn cá nhân hóa đến nhiều ứng viên cùng lúc"
+        title={t('mailBulk.title')}
+        description={t('mailBulk.description')}
         className="max-w-2xl"
       >
         <div className="space-y-6">
@@ -207,7 +207,7 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
               <div className="flex items-center justify-between gap-3">
                 <input
                   type="text"
-                  placeholder="Tìm theo tên, email hoặc chiến dịch..."
+                  placeholder={t('mailBulk.searchPlaceholder')}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   className="field-control flex-1 text-[13px]"
@@ -219,16 +219,16 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
                   disabled={eligibleCandidates.length === 0}
                 >
                   {selectedInviteIds.size === eligibleCandidates.length && eligibleCandidates.length > 0
-                    ? 'Bỏ chọn tất cả'
-                    : 'Chọn tất cả sẵn sàng'}
+                    ? t('mailBulk.deselectAll')
+                    : t('mailBulk.selectAllReady')}
                 </Button>
               </div>
 
               {loadingCandidates ? (
-                <p className="py-8 text-center text-[13px] text-muted">Đang tải danh sách ứng viên...</p>
+                <p className="py-8 text-center text-[13px] text-muted">{t('mailBulk.loading')}</p>
               ) : filteredCandidates.length === 0 ? (
                 <div className="rounded-lg border border-border bg-surface p-8 text-center text-[13px] text-muted">
-                  Không tìm thấy ứng viên nào phù hợp.
+                  {t('mailBulk.noMatch')}
                 </div>
               ) : (
                 <div className="max-h-[26rem] overflow-y-auto rounded-lg border border-border bg-surface divide-y divide-border">
@@ -262,9 +262,9 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
                             <p className="text-[12px] text-muted truncate max-w-[10rem]">{c.campaign_title}</p>
                           </div>
                           {hasInvite ? (
-                            <Badge variant="success">Sẵn sàng gửi</Badge>
+                            <Badge variant="success">{t('mailBulk.ready')}</Badge>
                           ) : (
-                            <Badge variant="neutral" title="Ứng viên chưa được tạo invitation link">Chưa có link</Badge>
+                            <Badge variant="neutral" title={t('mailBulk.noLinkTitle')}>{t('mailBulk.noLink')}</Badge>
                           )}
                         </div>
                       </div>
@@ -275,13 +275,13 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
 
               <div className="flex items-center justify-between pt-2">
                 <span className="text-[13px] font-medium text-muted">
-                  Đã chọn: <strong className="text-foreground">{selectedInviteIds.size}</strong> ứng viên
+                  {t('mailBulk.selected', { count: selectedInviteIds.size })}
                 </span>
                 <Button
                   disabled={selectedInviteIds.size === 0}
                   onClick={() => setStep('template')}
                 >
-                  Tiếp tục: Chọn nội dung <ArrowRight size={14} className="ml-1.5" />
+                  {t('mailBulk.nextContent')} <ArrowRight size={14} className="ml-1.5" />
                 </Button>
               </div>
             </div>
@@ -292,29 +292,29 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
             <div className="space-y-4">
               <div>
                 <label className="block text-[13px] font-medium text-foreground mb-1">
-                  Chọn mẫu template (tùy chọn)
+                  {t('mailBulk.templateLabel')}
                 </label>
                 <select
                   className="field-control w-full text-[13px]"
                   value={selectedTemplateId}
                   onChange={(e) => handleTemplateSelect(e.target.value)}
                 >
-                  <option value="default">Mẫu mặc định hệ thống</option>
+                  <option value="default">{t('mailBulk.templateDefault')}</option>
                   {libraryQuery.data?.custom_templates.map((tpl) => (
                     <option key={tpl.id} value={tpl.id}>
-                      [Tùy chỉnh] {tpl.name} ({tpl.language.toUpperCase()})
+                      {t('mailBulk.templateCustom', { name: tpl.name, lang: tpl.language.toUpperCase() })}
                     </option>
                   ))}
                   {libraryQuery.data?.system_templates.map((tpl) => (
                     <option key={tpl.id} value={tpl.id}>
-                      [Hệ thống] {tpl.name} ({tpl.language.toUpperCase()})
+                      {t('mailBulk.templateSystem', { name: tpl.name, lang: tpl.language.toUpperCase() })}
                     </option>
                   ))}
                 </select>
               </div>
 
               <div className="flex items-center gap-4">
-                <label className="text-[13px] font-medium text-foreground">Ngôn ngữ:</label>
+                <label className="text-[13px] font-medium text-foreground">{t('mailBulk.languageLabel')}</label>
                 <div className="flex gap-2">
                   <button
                     type="button"
@@ -339,20 +339,20 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
 
               <div>
                 <label className="block text-[13px] font-medium text-foreground mb-1">
-                  Tiêu đề email
+                  {t('mailBulk.subjectLabel')}
                 </label>
                 <input
                   type="text"
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   className="field-control w-full text-[13px]"
-                  placeholder="Thư mời phỏng vấn..."
+                  placeholder={t('mailBulk.subjectPlaceholder')}
                 />
               </div>
 
               <div>
                 <label className="block text-[13px] font-medium text-foreground mb-1.5">
-                  Nội dung email
+                  {t('mailBulk.bodyLabel')}
                 </label>
                 <MailBodyEditor
                   value={body}
@@ -364,13 +364,13 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
 
               <div className="flex items-center justify-between pt-4 border-t border-border">
                 <Button variant="secondary" onClick={() => setStep('candidates')}>
-                  <ArrowLeft size={14} className="mr-1.5" /> Quay lại
+                  <ArrowLeft size={14} className="mr-1.5" /> {t('mailBulk.back')}
                 </Button>
                 <Button
                   disabled={!subject.trim() || !body.trim()}
                   onClick={() => setStep('preview')}
                 >
-                  Xem trước lời mời <ArrowRight size={14} className="ml-1.5" />
+                  {t('mailBulk.previewInvite')} <ArrowRight size={14} className="ml-1.5" />
                 </Button>
               </div>
             </div>
@@ -382,7 +382,7 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
               {selectedCandidates.length > 1 && (
                 <div className="flex items-center justify-between rounded-lg border border-border bg-surface p-3 text-[13px]">
                   <span className="text-muted">
-                    Xem trước cá nhân hóa cho ứng viên:
+                    {t('mailBulk.previewFor')}
                   </span>
                   <select
                     className="field-control text-[12px] py-1"
@@ -400,7 +400,7 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
 
               <div className="rounded-lg border border-border bg-surface p-4">
                 <p className="text-[12px] font-semibold uppercase tracking-wider text-muted mb-2">
-                  Xem trước Email mẫu:
+                  {t('mailBulk.previewSample')}
                 </p>
                 {/* Rendered by the gateway with this candidate's real invite. */}
                 <MailPreview
@@ -415,23 +415,23 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
 
               <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-4 text-[13px] text-amber-900">
                 <p className="font-semibold flex items-center gap-1.5">
-                  <PaperPlaneTilt size={16} /> Sẵn sàng gửi {selectedInviteIds.size} email lời mời
+                  <PaperPlaneTilt size={16} /> {t('mailBulk.readyToSend', { count: selectedInviteIds.size })}
                 </p>
                 <p className="mt-1 text-[12px] text-amber-800">
-                  Mỗi email sẽ được gán link phỏng vấn riêng biệt và mã định danh duy nhất (idempotency key) nhằm tránh gửi trùng lặp.
+                  {t('mailBulk.idempotencyNote')}
                 </p>
               </div>
 
               <div className="flex items-center justify-between pt-4 border-t border-border">
                 <Button variant="secondary" onClick={() => setStep('template')}>
-                  <ArrowLeft size={14} className="mr-1.5" /> Quay lại
+                  <ArrowLeft size={14} className="mr-1.5" /> {t('mailBulk.back')}
                 </Button>
                 <Button
                   loading={sending}
                   onClick={handleSend}
                   className="bg-teal-600 hover:bg-teal-700 text-white font-medium"
                 >
-                  <PaperPlaneTilt size={15} className="mr-1.5" /> Gửi hàng loạt ({selectedInviteIds.size} ứng viên)
+                  <PaperPlaneTilt size={15} className="mr-1.5" /> {t('mailBulk.sendBulk', { count: selectedInviteIds.size })}
                 </Button>
               </div>
             </div>

@@ -27,15 +27,18 @@ import {
 import type { MailDesignVersion } from '@/features/mail/types';
 import { useI18n } from '@/lib/i18n';
 
-const STARTER_HTML = `<!doctype html>
-<html lang="vi">
+/** Starter markup follows the admin's UI language (the CTA label is visible text). */
+function starterHtml(lang: string, ctaLabel: string): string {
+  return `<!doctype html>
+<html lang="${lang}">
   <body style="font-family:Arial,sans-serif">
     <main style="max-width:640px;margin:auto;padding:32px">
       <div>{{content_body}}</div>
-      <p><a href="{{interview_url}}">Bắt đầu phỏng vấn</a></p>
+      <p><a href="{{interview_url}}">${ctaLabel}</a></p>
     </main>
   </body>
 </html>`;
+}
 
 interface DraftForm {
   name: string;
@@ -43,11 +46,15 @@ interface DraftForm {
   html: string;
 }
 
-const EMPTY_FORM: DraftForm = { name: '', style: 'clean', html: STARTER_HTML };
 
 /** Access is enforced by the admin layout (AdminGuard). */
 export default function AdminMailDesignsPage() {
   const { t, locale } = useI18n();
+  const EMPTY_FORM: DraftForm = {
+    name: '',
+    style: 'clean',
+    html: starterHtml(locale, t('adminMailDesigns.starterCta')),
+  };
   const [items, setItems] = useState<MailDesignVersion[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   /** null = list view; 'new' = new design; otherwise the draft being edited. */

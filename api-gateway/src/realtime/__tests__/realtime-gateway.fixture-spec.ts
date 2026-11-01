@@ -54,7 +54,7 @@ export function createRealtimeGatewayMocks() {
       del: jest.fn().mockResolvedValue(1),
       eval: jest.fn().mockResolvedValue('created'),
     },
-    activity: { touch: jest.fn(), release: jest.fn() },
+    activity: { touch: jest.fn(), touchInput: jest.fn(), release: jest.fn() },
     grpc: {
       callNotifyCandidateEvent: jest
         .fn()

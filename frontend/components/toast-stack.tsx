@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle, Info, Warning, XCircle, X } from "@phosphor-icons/react";
+import { useI18n } from "@/lib/i18n";
 
 export type ToastType = "info" | "warning" | "success" | "error";
 
@@ -42,6 +43,7 @@ const TOAST_ICONS: Record<ToastType, typeof Info> = {
 };
 
 export function ToastStack() {
+  const { t: tr } = useI18n();
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
@@ -77,7 +79,7 @@ export function ToastStack() {
   if (toasts.length === 0) return null;
 
   return (
-    <div aria-live="polite" aria-label="Notifications" className="fixed top-4 right-4 z-50 flex flex-col gap-2">
+    <div aria-live="polite" aria-label={tr('a11y.notifications')} className="fixed top-4 right-4 z-50 flex flex-col gap-2">
       {toasts.map((toast) => {
         const styles = TOAST_STYLES[toast.type];
         const Icon = TOAST_ICONS[toast.type];
@@ -85,7 +87,7 @@ export function ToastStack() {
           <div key={toast.id} role="alert" className={`flex items-start gap-2.5 rounded-md border px-3.5 py-3 shadow-sm ${styles.bg} ${styles.border} max-w-sm`}>
             <Icon size={18} weight="fill" className={`mt-0.5 shrink-0 ${styles.icon}`} />
             <div className="flex-1 text-sm text-foreground">{toast.message}</div>
-            <button onClick={() => removeToast(toast.id)} className="shrink-0 rounded p-0.5 text-muted transition-colors hover:text-foreground" aria-label="Dismiss">
+            <button onClick={() => removeToast(toast.id)} className="shrink-0 rounded p-0.5 text-muted transition-colors hover:text-foreground" aria-label={tr('a11y.dismiss')}>
               <X size={14} weight="bold" />
             </button>
           </div>

@@ -6,6 +6,7 @@ import { Printer } from '@phosphor-icons/react';
 import { Button } from '@/components/ui/button';
 import { loadReportPrintBundle } from '@/features/reports/api';
 import { useI18n } from '@/lib/i18n';
+import { fitBandTone, fitLevel } from '@/lib/report-model';
 import {
   reportPrintBriefing,
   reportPrintCoverageItems,
@@ -105,7 +106,10 @@ export default function ReportPrintPage() {
       summaryObj.performanceRatingText ??
       '',
   );
-  const tone = ratingTone(rating);
+  // Fit with the campaign's JD, shown as a level: the stored value is not a
+  // measure of the candidate's ability.
+  const fit = fitLevel(session?.overall_score);
+  const tone = fit ? fitBandTone(fit) : ratingTone(rating);
   const strengths = Array.isArray(summaryObj.strengths)
     ? (summaryObj.strengths as unknown[]).slice(0, 5)
     : [];
@@ -221,31 +225,27 @@ export default function ReportPrintPage() {
                         {t('review.needsHumanReview')}
                       </span>
                     )}
-                    {rating ? (
+                    {fit ? (
                       <span
-                        className="inline-block rounded border px-2 py-0.5 text-xs font-medium capitalize"
+                        className="inline-block rounded border px-2 py-0.5 text-xs font-medium"
                         style={{
                           borderColor: scoreColor,
                           color: scoreColor,
                           backgroundColor: `${scoreColor}14`,
                         }}
                       >
-                        {t('reportPrint.rating', { rating })}
+                        {t('fit.title')}: {t(`fit.level.${fit}`)}
                       </span>
                     ) : null}
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className="text-xs text-gray-500">
-                    {t('review.overallScore')}
-                  </div>
+                  <div className="text-xs text-gray-500">{t('fit.title')}</div>
                   <div
-                    className="text-2xl font-bold tabular-nums"
+                    className="text-xl font-bold"
                     style={{ color: scoreColor }}
                   >
-                    {session.overall_score != null
-                      ? Number(session.overall_score).toFixed(1)
-                      : '-'}
+                    {fit ? t(`fit.level.${fit}`) : '-'}
                   </div>
                 </div>
               </div>
@@ -370,9 +370,9 @@ export default function ReportPrintPage() {
                           {questionLabel(t, qa.question_index)}. {qa.question_text}
                         </p>
                         <div className="flex shrink-0 flex-col items-end gap-1">
-                          {qa.score != null && (
-                            <span className="text-sm font-bold tabular-nums">
-                              {Number(qa.score).toFixed(1)}
+                          {fitLevel(qa.score) && (
+                            <span className="text-sm font-bold">
+                              {t(`fit.level.${fitLevel(qa.score)!}`)}
                             </span>
                           )}
                           {needsReview && (

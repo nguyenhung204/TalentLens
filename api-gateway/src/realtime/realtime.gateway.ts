@@ -271,6 +271,7 @@ export class RealtimeGateway
     const session = await this.rooms.join(client, data?.sessionId);
     this.connections.extendForLiveSession(client);
     this.activity.touch(data.sessionId, true);
+    this.activity.touchInput(data.sessionId);
     client.data.audioFormat = audioFormat;
     this.audioIngress.setAudioFormat(data.sessionId, audioFormat);
     this.audioIngress.resumeSession(data.sessionId);
@@ -308,11 +309,23 @@ export class RealtimeGateway
     return this.lifecycle.cacheQuestion(sessionId, entry);
   }
 
+  /**
+   * Heartbeat from the room when the candidate uses mouse / keyboard. Speech is
+   * heard by the server on its own; this makes both sides agree on what counts
+   * as "input" for the 3-minute idle rule.
+   */
+  @SubscribeMessage('session:input')
+  handleSessionInput(@ConnectedSocket() client: Socket): void {
+    if (!client.data?.userId) throw new WsException('Not authenticated');
+    this.activity.touchInput(client.data?.sessionId as string | undefined);
+  }
+
   @SubscribeMessage('session:question_ack')
   handleQuestionAcknowledged(
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { turnId?: string },
   ): Promise<{ acknowledged: boolean }> {
+    // Automatic client acks are not input.
     return this.lifecycle.acknowledgeQuestion(client, data?.turnId);
   }
 
@@ -321,6 +334,7 @@ export class RealtimeGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { sessionId?: string },
   ): Promise<{ acknowledged: boolean; error?: string }> {
+    this.activity.touchInput(client.data?.sessionId as string | undefined);
     return this.lifecycle.handleReady(client, data);
   }
 
@@ -330,6 +344,7 @@ export class RealtimeGateway
     @MessageBody()
     data: { questionId?: string; turnId?: string; questionIndex?: number },
   ): Promise<void> {
+    // The client raises no_answer itself after silence: not input.
     return this.lifecycle.handleNoAnswer(client, data);
   }
 

@@ -46,7 +46,7 @@ export function MobileDrawer({ isOpen, onClose }: MobileDrawerProps) {
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Navigation menu"
+        aria-label={t('a11y.navMenu')}
         className={`fixed inset-y-0 left-0 z-50 w-64 border-r border-border bg-surface shadow-lg transition-transform duration-[var(--duration-base)] ${isOpen ? 'translate-x-0' : '-translate-x-full'}`}
       >
         <div className="flex h-14 items-center justify-between border-b border-border px-4">
@@ -54,13 +54,13 @@ export function MobileDrawer({ isOpen, onClose }: MobileDrawerProps) {
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
+            aria-label={t('common.close')}
             className="rounded-md p-1.5 text-muted transition-colors hover:bg-surface-raised hover:text-foreground"
           >
             <X size={18} weight="bold" aria-hidden="true" />
           </button>
         </div>
-        <nav className="flex flex-col gap-0.5 px-3 py-4" aria-label="Main navigation">
+        <nav className="flex flex-col gap-0.5 px-3 py-4" aria-label={t('a11y.mainNav')}>
           {visibleItems.map((item) => {
             const isActive = isNavItemActive(pathname, item.href);
             const Icon = item.icon;

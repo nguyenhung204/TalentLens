@@ -88,7 +88,8 @@ export type InterruptReason =
   | 'fullscreen_exit'
   | 'screen_share_stopped'
   | 'camera_stopped'
-  | 'page_hide';
+  | 'page_hide'
+  | 'idle_timeout';
 
 export interface InterruptInterviewInput {
   sessionId: string;
@@ -118,6 +119,8 @@ export interface InterviewSessionCheckpoint {
   };
   completed_qa: unknown[];
   current_question_index: number;
+  /** Prescribed questions for this interview (at most 15); null when unknown. */
+  total_questions?: number | null;
   attempts_remaining: number;
   interrupt_events: Array<{
     id: string;

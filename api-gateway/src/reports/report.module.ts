@@ -4,6 +4,7 @@ import { GrpcClientModule } from '../grpc-client/grpc-client.module';
 import { RolesGuard } from '../auth/roles/roles.guard';
 import { ReportController } from './report.controller';
 import { ReportAccessService } from './report-access.service';
+import { ReportDecisionService } from './report-decision.service';
 import { ReportReEvaluationService } from './report-reevaluation.service';
 import { ReportService } from './report.service';
 import { TranscriptCorrectionService } from './transcript-correction.service';
@@ -15,6 +16,7 @@ import { TranscriptCorrectionService } from './transcript-correction.service';
     ReportService,
     ReportAccessService,
     TranscriptCorrectionService,
+    ReportDecisionService,
     ReportReEvaluationService,
     RolesGuard,
   ],

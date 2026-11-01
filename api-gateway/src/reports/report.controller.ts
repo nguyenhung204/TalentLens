@@ -8,6 +8,7 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -17,7 +18,8 @@ import { Role } from '../auth/roles/role.enum';
 import { Roles } from '../auth/roles/roles.decorator';
 import { RolesGuard } from '../auth/roles/roles.guard';
 import { isPlatformAdmin } from './admin-report-access';
-import { CorrectTranscriptDto } from './dto';
+import { CorrectTranscriptDto, SetDecisionDto } from './dto';
+import { ReportDecisionService } from './report-decision.service';
 import { ReportReEvaluationService } from './report-reevaluation.service';
 import {
   INTEGRITY_TAGS,
@@ -33,6 +35,7 @@ export class ReportController {
     private readonly reports: ReportService,
     private readonly corrections: TranscriptCorrectionService,
     private readonly reEvaluation: ReportReEvaluationService,
+    private readonly decisions: ReportDecisionService,
   ) {}
 
   @Get()
@@ -87,6 +90,33 @@ export class ReportController {
       questionIndex,
       body,
     );
+  }
+
+  /** Current HR decision plus its history (admins may read, not decide). */
+  @Get(':sessionId/decision')
+  @Roles(Role.Recruiter, Role.Admin)
+  getDecision(
+    @CurrentUser() user: JwtPayload,
+    @Param('sessionId') sessionId: string,
+  ) {
+    return this.decisions.get(user.sub, sessionId, {
+      platformAdmin: isPlatformAdmin(user),
+    });
+  }
+
+  /**
+   * The hiring decision is a person's, never the platform's. Organization
+   * membership is required (no platform-admin bypass), so an admin outside the
+   * organization can read a decision but cannot make one.
+   */
+  @Put(':sessionId/decision')
+  @Roles(Role.Recruiter)
+  setDecision(
+    @CurrentUser() user: JwtPayload,
+    @Param('sessionId') sessionId: string,
+    @Body() body: SetDecisionDto,
+  ) {
+    return this.decisions.set(user.sub, sessionId, body);
   }
 
   /** 202: the LLM pass runs in the background; poll transcript-review. */

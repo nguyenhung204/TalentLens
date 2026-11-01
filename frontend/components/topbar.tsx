@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { List } from '@phosphor-icons/react';
+import { useI18n } from '@/lib/i18n';
 import { LanguageSwitcher } from './language-switcher';
 import { UserMenu } from './user-menu';
 import { BrandMark } from './brand-mark';
@@ -26,6 +27,7 @@ interface TopbarProps {
  *   band across the full top of the viewport.
  */
 export function Topbar({ onMenuToggle, hideMenuToggle = false }: TopbarProps) {
+  const { t } = useI18n();
   return (
     <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-surface px-4 lg:px-5">
 
@@ -35,7 +37,7 @@ export function Topbar({ onMenuToggle, hideMenuToggle = false }: TopbarProps) {
           <button
             type="button"
             onClick={onMenuToggle}
-            aria-label="Open navigation menu"
+            aria-label={t('a11y.openMenu')}
             className="flex items-center justify-center rounded-md p-1.5 text-muted transition-colors duration-[var(--duration-fast)] hover:bg-surface-raised hover:text-foreground lg:hidden"
           >
             <List size={18} weight="regular" aria-hidden="true" />
@@ -45,7 +47,7 @@ export function Topbar({ onMenuToggle, hideMenuToggle = false }: TopbarProps) {
         {/* BrandMark: links back to landing page */}
         <Link
           href="/"
-          aria-label="TalentLens home"
+          aria-label={t('a11y.home')}
           className="transition-opacity duration-[var(--duration-fast)] hover:opacity-75"
         >
           <BrandMark size="sm" />

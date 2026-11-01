@@ -25,6 +25,8 @@ export interface SessionCheckpoint {
   session: InterviewSession;
   completed_qa: InterviewQA[];
   current_question_index: number;
+  /** Prescribed questions for this interview (<= 15); null when unknown. */
+  total_questions: number | null;
   attempts_remaining: number;
   interrupt_events: Array<{
     id: string;

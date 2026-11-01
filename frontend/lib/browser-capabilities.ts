@@ -74,6 +74,21 @@ export function isIOSPlatform(nav: Navigator | undefined): boolean {
   return nav.platform === 'MacIntel' && (nav.maxTouchPoints ?? 0) > 1;
 }
 
+/**
+ * Phones and tablets. The product is desktop-only (screen recording, fullscreen
+ * proctoring and a long voice interview do not work on touch devices), so this
+ * drives the "use a computer" screen. Viewport width is deliberately ignored:
+ * a narrow desktop window must not be locked out.
+ */
+export function isMobileDevice(nav: Navigator | undefined): boolean {
+  if (!nav) return false;
+  if (isIOSPlatform(nav)) return true;
+  // Android phones say "Mobile"; Android tablets only say "Android".
+  return /Android|Mobile|Silk|Kindle|Windows Phone|IEMobile|Opera Mini/i.test(
+    nav.userAgent ?? '',
+  );
+}
+
 export function isElementFullscreenSupported(
   doc: Document | undefined = typeof document === 'undefined' ? undefined : document,
 ): boolean {

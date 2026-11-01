@@ -10,6 +10,7 @@ import { WorkflowEventsConsumer } from './workflow-events.consumer';
 import { WorkflowStartReconciliationService } from './workflow-start-reconciliation.service';
 import { AnswerSubmissionRelayWorker } from './answer-submission-relay.worker';
 import { AbandonedSessionReaperService } from './abandoned-session-reaper.service';
+import { IdleSessionWatchdogService } from './idle-session-watchdog.service';
 import { OutboxModule } from '../outbox';
 import { GrpcClientModule } from '../grpc-client';
 import { RealtimeGatewayModule } from '../realtime';
@@ -34,6 +35,7 @@ import { InterviewReadModule } from './interview-read.module';
     WorkflowStartReconciliationService,
     AnswerSubmissionRelayWorker,
     AbandonedSessionReaperService,
+    IdleSessionWatchdogService,
   ],
   exports: [
     InterviewService,

@@ -13,7 +13,9 @@ import { QuestionBankBrowser } from '@/components/question-bank-browser';
 import { ExpectedAnswerField } from '@/components/expected-answer-field';
 import { AiProposedQuestionsPanel } from '@/components/ai-proposed-questions-panel';
 import { MarkdownPreview } from '@/components/markdown-preview';
-import { Code, Eye, PencilSimple } from '@phosphor-icons/react';
+import { ArrowRight, Code, Eye, PencilSimple } from '@phosphor-icons/react';
+import { useUnsavedChangesGuard } from '@/components/admin/admin-ui';
+import { statusBadgeVariant, statusLabel } from '@/features/campaigns/status';
 import type { QuestionBankItem } from '@/features/question-bank/types';
 import { answerForLanguage } from '@/lib/expected-answer';
 import {
@@ -24,7 +26,7 @@ import {
 } from '@/lib/cv-import';
 import { useBackoffPoll } from '@/lib/visibility-poll';
 import { Button } from '@/components/ui/button';
-import { Badge, type BadgeVariant } from '@/components/ui/badge';
+import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { MarkdownEditor } from '@/components/markdown-editor';
 import { useOrgStore } from '@/stores/org-store';
@@ -69,20 +71,6 @@ function questionsFingerprint(rows: CampaignQuestionDraft[]): string {
       sort_order: index,
     })),
   );
-}
-
-function statusBadgeVariant(status: string): BadgeVariant {
-  switch (status) {
-    case 'completed':
-      return 'success';
-    case 'in_progress':
-    case 'invited':
-      return 'warning';
-    case 'expired':
-      return 'destructive';
-    default:
-      return 'neutral';
-  }
 }
 
 export default function CampaignDetailPage() {
@@ -141,6 +129,7 @@ export default function CampaignDetailPage() {
   useEffect(() => {
     questionsDirtyRef.current = questionsDirty;
   }, [questionsDirty]);
+  useUnsavedChangesGuard(questionsDirty, t('common.unsavedLeave'));
 
   const loadAll = useCallback(async (opts?: { forceQuestions?: boolean }) => {
     try {
@@ -189,11 +178,11 @@ export default function CampaignDetailPage() {
         .catch(() => null);
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load');
+      setError(e instanceof Error ? e.message : t('common.error'));
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, t]);
 
   useEffect(() => {
     void loadAll();
@@ -241,7 +230,7 @@ export default function CampaignDetailPage() {
     try {
       const list = Array.from(files);
       let pdfs = list.filter((f) => f.name.toLowerCase().endsWith('.pdf'));
-      if (pdfs.length === 0) throw new Error('Only PDF files are supported');
+      if (pdfs.length === 0) throw new Error(t('campaigns.onlyPdf'));
       if (pdfs.length > MAX_BULK_CV_FILES) {
         showToast(
           t('campaigns.bulkImportMaxFiles', { max: MAX_BULK_CV_FILES }),
@@ -259,14 +248,14 @@ export default function CampaignDetailPage() {
             file,
           });
         } catch (error) {
-          const message = error instanceof Error ? error.message : 'Upload failed';
+          const message = error instanceof Error ? error.message : t('campaigns.uploadFailed');
           failures.push(`${file.name}: ${message}`);
         }
       }
       await loadAll();
       if (failures.length > 0) failures.forEach((f) => showToast(f, 'error'));
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Bulk upload failed', 'error');
+      showToast(err instanceof Error ? err.message : t('campaigns.uploadFailed'), 'error');
     } finally {
       setBulkUploading(false);
     }
@@ -291,7 +280,7 @@ export default function CampaignDetailPage() {
       showToast(t('common.saved'), 'success');
       await loadAll();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to save changes', 'error');
+      showToast(err instanceof Error ? err.message : t('common.saveFailed'), 'error');
     } finally {
       setSavingImportId(null);
     }
@@ -306,7 +295,7 @@ export default function CampaignDetailPage() {
     try {
       await confirmCampaignImportItem(id, item);
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Failed to confirm import', 'error');
+      showToast(error instanceof Error ? error.message : t('common.actionFailed'), 'error');
       return;
     }
     showToast(t('campaigns.importConfirmed'), 'success');
@@ -329,7 +318,7 @@ export default function CampaignDetailPage() {
       showToast(t('common.saved'), 'success');
       await loadAll();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to delete CV', 'error');
+      showToast(err instanceof Error ? err.message : t('common.actionFailed'), 'error');
     } finally {
       setDeletingImportId(null);
     }
@@ -350,10 +339,13 @@ export default function CampaignDetailPage() {
     try {
       await publishMutation.mutateAsync(id);
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Failed to publish', 'error');
+      showToast(error instanceof Error ? error.message : t('campaigns.publishFailed'), 'error');
       return;
     }
-    showToast('Campaign published. You can now generate invite links.', 'success');
+    showToast(t('campaigns.publishedToast'), 'success');
+    // The detail page keeps the campaign in local state, so reload it or the
+    // status badge and Publish button stay stale until a manual refresh.
+    await loadAll();
     // invalidateQueries is called in mutation's onSuccess
     void queryClient.invalidateQueries({
       queryKey: candidateKeys.list(organizationId || ''),
@@ -379,18 +371,30 @@ export default function CampaignDetailPage() {
       showToast(t('campaigns.questionsSaved'), 'success');
       await loadAll({ forceQuestions: true });
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to save questions', 'error');
+      showToast(err instanceof Error ? err.message : t('common.saveFailed'), 'error');
     } finally {
       setSavingQuestions(false);
     }
   }
 
-  function closeQuestionEditor() {
+  async function closeQuestionEditor() {
     if (questionsDirty) {
+      const ok = await confirmModal({
+        title: t('common.discardTitle'),
+        description: t('common.discardHint'),
+        confirmText: t('common.discard'),
+        cancelText: t('common.keepEditing'),
+        variant: 'destructive',
+      });
+      if (!ok) return;
       void loadAll({ forceQuestions: true }).finally(() => setShowQuestionEditor(false));
       return;
     }
     setShowQuestionEditor(false);
+  }
+
+  function scrollToSection(sectionId: string) {
+    document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   function addCustomQuestion() {
@@ -506,7 +510,7 @@ export default function CampaignDetailPage() {
       showToast(t('common.saved'), 'success');
       router.push('/jobs');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to delete campaign', 'error');
+      showToast(err instanceof Error ? err.message : t('common.actionFailed'), 'error');
       setDeletingCampaign(false);
     }
   }
@@ -521,7 +525,7 @@ export default function CampaignDetailPage() {
       await loadAll();
       setShowJdEditor(false);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to update JD', 'error');
+      showToast(err instanceof Error ? err.message : t('common.saveFailed'), 'error');
     } finally {
       setSavingJd(false);
     }
@@ -557,6 +561,62 @@ export default function CampaignDetailPage() {
       campaign.status as 'draft' | 'published',
     );
 
+  const unconfirmedImports = importItems.filter((i) => i.status !== 'confirmed').length;
+  type NextStepAction = 'edit-questions' | 'publish' | 'cv-import';
+  type NextStep = {
+    textKey: string;
+    btnKey: string;
+    action?: NextStepAction;
+    href?: string;
+  };
+  function runNextStep(action: NextStepAction) {
+    if (action === 'edit-questions') {
+      setShowQuestionEditor(true);
+      scrollToSection('questions');
+    } else if (action === 'publish') {
+      void handlePublish();
+    } else {
+      scrollToSection('cv-import');
+    }
+  }
+  let nextStep: NextStep | null = null;
+  if (isEditable) {
+    if (campaign.status === 'draft') {
+      if (questions.length === 0) {
+        nextStep = {
+          textKey: 'campaigns.nextQuestionsText',
+          btnKey: 'campaigns.nextQuestionsBtn',
+          action: 'edit-questions',
+        };
+      } else if (!questionsDirty) {
+        nextStep = {
+          textKey: 'campaigns.nextPublishText',
+          btnKey: 'campaigns.publish',
+          action: 'publish',
+        };
+      }
+    } else if (candidateCount === 0) {
+      nextStep =
+        unconfirmedImports > 0
+          ? {
+              textKey: 'campaigns.nextReviewCvText',
+              btnKey: 'campaigns.nextReviewCvBtn',
+              action: 'cv-import',
+            }
+          : {
+              textKey: 'campaigns.nextCvText',
+              btnKey: 'campaigns.nextCvBtn',
+              action: 'cv-import',
+            };
+    } else if (sentInviteCount < candidateCount) {
+      nextStep = {
+        textKey: 'campaigns.nextInviteText',
+        btnKey: 'campaigns.generateInvite',
+        href: `/candidates?campaign=${id}`,
+      };
+    }
+  }
+
   return (
     <div className="space-y-0">
       {/* Page header */}
@@ -572,8 +632,8 @@ export default function CampaignDetailPage() {
             {campaign.title}
           </h1>
           <div className="mt-2 flex items-center gap-2.5">
-            <Badge variant={statusBadgeVariant(campaign.status)} className="capitalize">
-              {campaign.status}
+            <Badge variant={statusBadgeVariant(campaignExpired ? 'expired' : campaign.status)}>
+              {statusLabel(t, campaignExpired ? 'expired' : campaign.status)}
             </Badge>
             <span className="font-mono text-[11px] uppercase text-muted">
               {campaign.language_preference}
@@ -604,6 +664,28 @@ export default function CampaignDetailPage() {
         </div>
       </div>
 
+      {nextStep && (
+        <div
+          role="status"
+          className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/5 px-4 py-3"
+        >
+          <p className="flex items-center gap-2 text-[13px] text-foreground">
+            <ArrowRight size={14} weight="bold" className="text-accent" aria-hidden="true" />
+            <span className="font-medium">{t('campaigns.nextStepLabel')}:</span>
+            <span>{t(nextStep.textKey)}</span>
+          </p>
+          {nextStep.href ? (
+            <Button asChild size="sm">
+              <Link href={nextStep.href}>{t(nextStep.btnKey)}</Link>
+            </Button>
+          ) : (
+            <Button size="sm" onClick={() => nextStep.action && runNextStep(nextStep.action)}>
+              {t(nextStep.btnKey)}
+            </Button>
+          )}
+        </div>
+      )}
+
       {error && (
         <p className="mb-6 text-[13px] text-destructive">{error}</p>
       )}
@@ -631,7 +713,7 @@ export default function CampaignDetailPage() {
                     }`}
                   >
                     <Eye className="h-3.5 w-3.5 text-accent" />
-                    Preview MD
+                    {t('campaigns.jdPreview')}
                   </button>
                   <button
                     type="button"
@@ -705,7 +787,7 @@ export default function CampaignDetailPage() {
       )}
 
       {isEditable && (
-        <section className="border-t border-border py-6">
+        <section id="questions" className="border-t border-border py-6">
           <div className="mb-5 flex items-baseline justify-between gap-4">
             <div>
               <h2 className="text-[11px] font-medium uppercase tracking-widest text-muted">
@@ -757,7 +839,7 @@ export default function CampaignDetailPage() {
                 <p className={`text-[12px] font-medium ${questionsDirty ? 'text-warning' : 'text-muted'}`}>
                   {questionsDirty ? t('campaigns.questionsUnsaved') : t('campaigns.questionsSavedStatus')}
                 </p>
-                <Button variant="secondary" size="sm" onClick={closeQuestionEditor}>
+                <Button variant="secondary" size="sm" onClick={() => void closeQuestionEditor()}>
                   {t('common.close')}
                 </Button>
               </div>
@@ -900,7 +982,7 @@ export default function CampaignDetailPage() {
 
       {/* Bulk CV import */}
       {isEditable && (
-        <section className="border-t border-border py-6">
+        <section id="cv-import" className="border-t border-border py-6">
           <div className="mb-5">
             <h2 className="text-[11px] font-medium uppercase tracking-widest text-muted">
               {t('campaigns.bulkImport')}
@@ -910,16 +992,17 @@ export default function CampaignDetailPage() {
             </p>
           </div>
 
-          <div
-            className={`flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-border px-4 py-6 text-center text-[13px] text-muted transition-colors hover:border-accent/50 hover:text-foreground ${bulkUploading ? 'pointer-events-none opacity-50' : ''}`}
+          <label
+            className={`flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-border px-4 py-6 text-center text-[13px] text-muted transition-colors hover:border-accent/50 hover:text-foreground focus-within:ring-2 focus-within:ring-accent/40 ${bulkUploading ? 'pointer-events-none opacity-50' : ''}`}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
               if (e.dataTransfer.files.length) void handleBulkUpload(e.dataTransfer.files);
             }}
-            onClick={() => fileInputRef.current?.click()}
           >
-            {bulkUploading ? t('campaigns.cvUploading') : t('campaigns.bulkDrop')}
+            <span aria-live="polite">
+              {bulkUploading ? t('campaigns.cvUploading') : t('campaigns.bulkDrop')}
+            </span>
             <input
               ref={fileInputRef}
               type="file"
@@ -927,25 +1010,29 @@ export default function CampaignDetailPage() {
               multiple
               className="sr-only"
               disabled={bulkUploading}
-              tabIndex={-1}
               onChange={(e) => {
                 if (e.target.files?.length) void handleBulkUpload(e.target.files);
                 e.target.value = '';
               }}
             />
-          </div>
+          </label>
 
           {importItems.filter((i) => i.status !== 'confirmed').length > 0 && (
             <div className="mt-4 overflow-x-auto rounded-lg border border-border">
               <table className="w-full min-w-[640px] table-fixed text-[13px]">
                 <thead className="border-b border-border">
                   <tr>
-                    {['File', 'Profile', 'Status', 'Actions'].map((h) => (
+                    {([
+                      ['file', 'campaigns.importColFile', 'w-[22%]'],
+                      ['profile', 'campaigns.importColProfile', 'w-[40%]'],
+                      ['status', 'campaigns.importStatus', 'w-[18%]'],
+                      ['actions', 'common.actions', 'w-[20%]'],
+                    ] as const).map(([key, labelKey, width]) => (
                       <th
-                        key={h}
-                        className={`px-4 py-2.5 text-left text-[11px] font-medium uppercase tracking-widest text-muted ${h === 'File' ? 'w-[22%]' : h === 'Profile' ? 'w-[40%]' : h === 'Status' ? 'w-[18%]' : 'w-[20%]'}`}
+                        key={key}
+                        className={`px-4 py-2.5 text-left text-[11px] font-medium uppercase tracking-widest text-muted ${width}`}
                       >
-                        {h}
+                        {t(labelKey)}
                       </th>
                     ))}
                   </tr>
@@ -961,9 +1048,9 @@ export default function CampaignDetailPage() {
                         <td className="min-w-0 px-4 py-3">
                           {editImportId === item.id ? (
                             <div className="space-y-1.5">
-                              <input className="field-control h-8 px-2 text-[12px]" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} placeholder="Email" />
-                              <input className="field-control h-8 px-2 text-[12px]" value={editName} onChange={(e) => setEditName(e.target.value)} placeholder="Full name" />
-                              <input className="field-control h-8 px-2 text-[12px]" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} placeholder="Phone" />
+                              <input className="field-control h-8 px-2 text-[12px]" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} placeholder={t('campaigns.importEmail')} />
+                              <input className="field-control h-8 px-2 text-[12px]" value={editName} onChange={(e) => setEditName(e.target.value)} placeholder={t('campaigns.importFullName')} />
+                              <input className="field-control h-8 px-2 text-[12px]" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} placeholder={t('campaigns.importPhone')} />
                               <div className="flex gap-1.5 pt-0.5">
                                 <Button
                                   size="sm"

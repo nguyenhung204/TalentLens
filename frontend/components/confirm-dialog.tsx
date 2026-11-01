@@ -5,6 +5,7 @@ import * as RadixDialog from '@radix-ui/react-dialog';
 import { WarningOctagon, Question, X } from '@phosphor-icons/react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
+import { useI18n } from '@/lib/i18n';
 
 export interface ConfirmModalOptions {
   title: React.ReactNode;
@@ -59,6 +60,7 @@ export function confirmModal(options: ConfirmModalOptions): Promise<boolean> {
  * Mount this once in `Providers` alongside `ToastStack`.
  */
 export function ConfirmModalContainer() {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState<ConfirmModalEventDetail | null>(null);
 
@@ -89,8 +91,8 @@ export function ConfirmModalContainer() {
   if (!current) return null;
 
   const isDestructive = current.variant !== 'primary';
-  const confirmLabel = current.confirmText ?? (isDestructive ? 'Xác nhận xóa' : 'Xác nhận');
-  const cancelLabel = current.cancelText ?? 'Hủy';
+  const confirmLabel = current.confirmText ?? (isDestructive ? t('common.confirmDeleteAction') : t('common.confirm'));
+  const cancelLabel = current.cancelText ?? t('common.cancel');
 
   return (
     <RadixDialog.Root open={open} onOpenChange={(isOpen) => !isOpen && handleClose(false)}>
@@ -156,7 +158,7 @@ export function ConfirmModalContainer() {
 
           {/* Close X Button */}
           <RadixDialog.Close
-            aria-label="Close"
+            aria-label={t('common.close')}
             onClick={() => handleClose(false)}
             className="absolute right-4 top-4 rounded-md p-1 text-muted transition-colors hover:bg-surface-raised hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
           >
@@ -192,6 +194,7 @@ export function ConfirmDialog({
   onConfirm: () => void | Promise<void>;
   loading?: boolean;
 }) {
+  const { t } = useI18n();
   const isDestructive = variant === 'destructive';
 
   return (
@@ -241,7 +244,7 @@ export function ConfirmDialog({
               disabled={loading}
               onClick={() => onOpenChange(false)}
             >
-              {cancelText ?? 'Hủy'}
+              {cancelText ?? t('common.cancel')}
             </Button>
             <Button
               type="button"
@@ -254,12 +257,12 @@ export function ConfirmDialog({
                 onOpenChange(false);
               }}
             >
-              {confirmText ?? (isDestructive ? 'Xác nhận xóa' : 'Xác nhận')}
+              {confirmText ?? (isDestructive ? t('common.confirmDeleteAction') : t('common.confirm'))}
             </Button>
           </div>
 
           <RadixDialog.Close
-            aria-label="Close"
+            aria-label={t('common.close')}
             className="absolute right-4 top-4 rounded-md p-1 text-muted transition-colors hover:bg-surface-raised hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
           >
             <X size={16} weight="bold" aria-hidden="true" />

@@ -17,6 +17,9 @@ import type {
 } from '@/types/report-proctoring';
 import type {
   CandidateReviewResources,
+  HrDecisionState,
+  HrDecisionValue,
+  HrDecisionView,
   OptionalReportResource,
   ReportListItem,
   ReportMediaBundle,
@@ -231,6 +234,29 @@ export function correctTranscript(
       body: JSON.stringify(body),
     },
     'Failed to save transcript correction',
+  );
+}
+
+export function getReportDecision(sessionId: string): Promise<HrDecisionState> {
+  return apiJson(
+    `/reports/${sessionPath(sessionId)}/decision`,
+    undefined,
+    'Failed to load the decision',
+  );
+}
+
+export function setReportDecision(
+  sessionId: string,
+  body: { decision: HrDecisionValue; note?: string },
+): Promise<HrDecisionView> {
+  return apiJson(
+    `/reports/${sessionPath(sessionId)}/decision`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+    'Failed to save the decision',
   );
 }
 

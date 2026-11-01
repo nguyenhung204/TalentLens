@@ -405,5 +405,38 @@ describe('InterviewProctoringService', () => {
       );
       expect(grpcClient.callNotifySessionForfeited).not.toHaveBeenCalled();
     });
+
+    it('idle_timeout pauses without spending an attempt, even on the last one', async () => {
+      lifecycle.lockSessionForUser.mockResolvedValue({
+        id: 's1',
+        status: 'interviewing',
+        attempt_count: 2,
+        max_attempts: 3,
+      });
+      lifecycle.pauseForInterrupt.mockResolvedValue({
+        id: 's1',
+        status: 'paused',
+        attempt_count: 2,
+        max_attempts: 3,
+        current_question_index: 4,
+      });
+
+      const res = await service.interruptSession('user-1', 's1', {
+        reasons: ['idle_timeout'],
+        question_index: 4,
+      });
+
+      expect(res.forfeited).toBe(false);
+      expect(res.status).toBe('paused');
+      expect(lifecycle.pauseForInterrupt).toHaveBeenCalledWith(
+        txClient,
+        expect.objectContaining({
+          status: 'paused',
+          attemptCount: 2,
+          reasonText: 'idle_timeout',
+        }),
+      );
+      expect(grpcClient.callNotifySessionForfeited).not.toHaveBeenCalled();
+    });
   });
 });

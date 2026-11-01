@@ -1,5 +1,6 @@
 'use client';
 
+import { useI18n } from '@/lib/i18n';
 import { Check, CheckCircle, WarningCircle } from '@phosphor-icons/react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -7,11 +8,11 @@ import type { BulkSendResult } from '@/features/mail/types';
 
 export type BulkSendStep = 'candidates' | 'template' | 'preview' | 'result';
 
-const STEP_LABELS: ReadonlyArray<{ step: BulkSendStep; label: string }> = [
-  { step: 'candidates', label: 'Chọn ứng viên' },
-  { step: 'template', label: 'Nội dung' },
-  { step: 'preview', label: 'Xem trước' },
-  { step: 'result', label: 'Kết quả' },
+const STEP_LABELS: ReadonlyArray<{ step: BulkSendStep; labelKey: string }> = [
+  { step: 'candidates', labelKey: 'mailBulk.step.candidates' },
+  { step: 'template', labelKey: 'mailBulk.step.content' },
+  { step: 'preview', labelKey: 'mailBulk.step.preview' },
+  { step: 'result', labelKey: 'mailBulk.step.result' },
 ];
 
 /** Four-step progress header of the bulk invitation drawer. */
@@ -22,6 +23,7 @@ export function BulkSendStepper({
   step: BulkSendStep;
   selectedCount: number;
 }) {
+  const { t } = useI18n();
   return (
     <div className="flex items-center justify-between border-b border-border pb-4 text-[13px]">
       {STEP_LABELS.map((item, index) => (
@@ -30,7 +32,7 @@ export function BulkSendStepper({
           className={`flex items-center gap-1.5 font-medium ${step === item.step ? 'text-accent' : 'text-muted'}`}
         >
           <span className="flex h-5 w-5 items-center justify-center rounded-full bg-surface-raised text-[11px]">{index + 1}</span>
-          {item.label}
+          {t(item.labelKey)}
           {item.step === 'candidates' ? ` (${selectedCount})` : null}
         </div>
       ))}
@@ -46,6 +48,7 @@ export function BulkSendResultStep({
   result: BulkSendResult;
   onDone: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <div className="space-y-4">
       <div className="rounded-lg border border-border bg-surface p-5 text-center">
@@ -56,11 +59,11 @@ export function BulkSendResultStep({
         )}
         <h3 className="mt-2 text-[16px] font-semibold text-foreground">
           {sendResult.failed === 0
-            ? 'Đã gửi thành công toàn bộ batch!'
-            : `Hoàn tất batch: ${sendResult.succeeded} thành công, ${sendResult.failed} thất bại`}
+            ? t('mailBulk.result.success')
+            : t('mailBulk.result.partial', { succeeded: sendResult.succeeded, failed: sendResult.failed })}
         </h3>
         <p className="mt-1 text-[13px] text-muted">
-          Tổng cộng {sendResult.total} email được xử lý qua hệ thống hàng đợi gửi thư.
+          {t('mailBulk.result.total', { total: sendResult.total })}
         </p>
       </div>
 
@@ -74,9 +77,9 @@ export function BulkSendResultStep({
             </div>
             <div>
               {item.status === 'QUEUED' ? (
-                <Badge variant="success">Đã đưa vào hàng đợi</Badge>
+                <Badge variant="success">{t('mailBulk.result.queued')}</Badge>
               ) : (
-                <Badge variant="destructive">Thất bại</Badge>
+                <Badge variant="destructive">{t('mailBulk.result.failed')}</Badge>
               )}
             </div>
           </div>
@@ -85,7 +88,7 @@ export function BulkSendResultStep({
 
       <div className="flex justify-end pt-4 border-t border-border">
         <Button onClick={onDone}>
-          <Check size={14} className="mr-1.5" /> Hoàn tất
+          <Check size={14} className="mr-1.5" /> {t('mailBulk.result.done')}
         </Button>
       </div>
     </div>

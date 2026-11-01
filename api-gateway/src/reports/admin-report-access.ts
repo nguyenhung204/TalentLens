@@ -12,6 +12,7 @@ export type AdminReportOperation =
   | 'report_read'
   | 'media_read'
   | 'transcript_review'
+  | 'decision_review'
   | 're_evaluate';
 
 export const ADMIN_REPORT_ACCESS_ACTION = 'admin_report_access';

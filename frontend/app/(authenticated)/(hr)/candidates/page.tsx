@@ -12,7 +12,8 @@ import { showToast } from '@/components/toast-stack';
 import { confirmModal } from '@/components/confirm-dialog';
 import { DataTable } from '@/components/data-table';
 import { Button } from '@/components/ui/button';
-import { Badge, type BadgeVariant } from '@/components/ui/badge';
+import { Badge } from '@/components/ui/badge';
+import { statusBadgeVariant, statusLabel } from '@/features/campaigns/status';
 import { Skeleton } from '@/components/ui/skeleton';
 import { EmptyState } from '@/components/ui/empty-state';
 import { useCampaignsQuery } from '@/hooks/queries/use-campaigns';
@@ -23,20 +24,6 @@ import {
   useRemoveCandidateMutation,
 } from '@/hooks/queries/use-candidates';
 import type { AggregatedCandidate } from '@/features/candidates/types';
-
-function statusBadgeVariant(status: string): BadgeVariant {
-  switch (status) {
-    case 'completed':
-      return 'success';
-    case 'in_progress':
-    case 'invited':
-      return 'warning';
-    case 'expired':
-      return 'destructive';
-    default:
-      return 'neutral';
-  }
-}
 
 function inviteUrlFor(origin: string, token: string | null | undefined): string | null {
   if (!token || !origin) return null;
@@ -111,7 +98,7 @@ function CandidatesPageInner() {
       await removeCandidate.mutateAsync(row);
       showToast(t('common.saved'), 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to remove candidate', 'error');
+      showToast(err instanceof Error ? err.message : t('common.actionFailed'), 'error');
     }
   }
 
@@ -129,7 +116,7 @@ function CandidatesPageInner() {
       setPhone('');
       showToast(t('candidates.added'), 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to add candidate', 'error');
+      showToast(err instanceof Error ? err.message : t('common.actionFailed'), 'error');
     }
   }
 
@@ -165,8 +152,8 @@ function CandidatesPageInner() {
         accessorKey: 'status',
         header: t('candidates.colStatus'),
         cell: ({ row }) => (
-          <Badge variant={statusBadgeVariant(row.original.status)} className="capitalize">
-            {row.original.status.replace('_', ' ')}
+          <Badge variant={statusBadgeVariant(row.original.status)}>
+            {statusLabel(t, row.original.status)}
           </Badge>
         ),
       },
@@ -265,8 +252,8 @@ function CandidatesPageInner() {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     required
-                    placeholder="Email"
-                    aria-label="Candidate email"
+                    placeholder={t('campaigns.importEmail')}
+                    aria-label={t('campaigns.importEmail')}
                     className="field-control"
                   />
                   <input
@@ -274,16 +261,16 @@ function CandidatesPageInner() {
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     required
-                    placeholder="Full name"
-                    aria-label="Candidate full name"
+                    placeholder={t('campaigns.importFullName')}
+                    aria-label={t('campaigns.importFullName')}
                     className="field-control"
                   />
                   <input
                     type="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    placeholder="Phone (optional)"
-                    aria-label="Candidate phone"
+                    placeholder={t('candidates.phoneOptional')}
+                    aria-label={t('campaigns.importPhone')}
                     className="field-control"
                   />
                 </div>

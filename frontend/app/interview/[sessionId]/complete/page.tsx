@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { CheckCircle } from '@phosphor-icons/react';
 import { useI18n } from '@/lib/i18n';
 
@@ -25,6 +26,23 @@ export default function InterviewCompletePage() {
         <p className="mt-2 text-sm text-muted">
           {t('interviewComplete.body')}
         </p>
+        <div className="mt-6 rounded-md border border-border bg-foreground/[0.03] p-4 text-left">
+          <h2 className="text-sm font-medium text-foreground">
+            {t('interviewComplete.nextTitle')}
+          </h2>
+          <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm text-muted">
+            <li>{t('interviewComplete.next1')}</li>
+            <li>{t('interviewComplete.next2')}</li>
+            <li>{t('interviewComplete.next3')}</li>
+          </ul>
+          <p className="mt-3 text-xs text-muted">{t('interviewComplete.uploadHint')}</p>
+        </div>
+        <Link
+          href="/candidate"
+          className="mt-6 inline-block rounded-md bg-accent px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover"
+        >
+          {t('interviewComplete.viewHistory')}
+        </Link>
         <p className="mt-4 text-xs text-muted">
           {t('interviewComplete.closeHint')}
         </p>

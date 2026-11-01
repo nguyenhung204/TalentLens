@@ -36,7 +36,7 @@ export function Sidebar() {
 
   return (
     <motion.aside
-      aria-label="Main navigation"
+      aria-label={t('a11y.mainNav')}
       className="hidden h-full shrink-0 flex-col overflow-hidden border-r border-border bg-surface lg:flex"
       animate={{ width: sidebarExpanded ? SIDEBAR_WIDTH_EXPANDED : SIDEBAR_WIDTH_COLLAPSED }}
       transition={{ duration: 0.22, ease: [0.4, 0, 0.2, 1] }}
@@ -45,7 +45,7 @@ export function Sidebar() {
 
       {/* ── Brand lockup ─────────────────────────────────────────────── */}
       {/* ── Nav items ────────────────────────────────────────────────── */}
-      <nav className="flex flex-1 flex-col gap-0.5 px-2 py-3" aria-label="App navigation">
+      <nav className="flex flex-1 flex-col gap-0.5 px-2 py-3" aria-label={t('a11y.appNav')}>
         {visibleItems.map((item) => {
           const isActive = isNavItemActive(pathname, item.href);
           const Icon     = item.icon;
@@ -108,8 +108,8 @@ export function Sidebar() {
         <button
           type="button"
           onClick={toggleSidebar}
-          title={sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'}
-          aria-label={sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'}
+          title={sidebarExpanded ? t('a11y.collapseSidebar') : t('a11y.expandSidebar')}
+          aria-label={sidebarExpanded ? t('a11y.collapseSidebar') : t('a11y.expandSidebar')}
           className="flex w-full items-center gap-3 rounded-md px-2.5 py-2 text-muted transition-colors duration-[var(--duration-fast)] hover:bg-surface-raised hover:text-foreground"
         >
           <motion.span
@@ -129,7 +129,7 @@ export function Sidebar() {
                 exit={{ opacity: 0, x: -4 }}
                 transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
               >
-                Collapse
+                {t('a11y.collapse')}
               </motion.span>
             )}
           </AnimatePresence>

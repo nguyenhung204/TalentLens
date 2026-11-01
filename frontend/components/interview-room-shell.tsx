@@ -10,6 +10,9 @@ import { useRecordingTimeline } from '@/hooks/interview-room/use-recording-timel
 import { useGreetingReady } from '@/hooks/interview-room/use-greeting-ready';
 import { useRoomGateActions } from '@/hooks/interview-room/use-room-gate-actions';
 import { useRoomMediaFinalize } from '@/hooks/interview-room/use-room-media-finalize';
+import { useIdleDisconnect } from '@/hooks/interview-room/use-idle-disconnect';
+import type { ServerInterruptPayload } from '@/hooks/interview-session/use-session-socket-events';
+import { interruptInterview } from '@/features/interviews/api';
 import type { RoomGate } from '@/hooks/interview-room/types';
 import { useProctorReporter } from '@/lib/proctoring/use-proctor-reporter';
 import { isScreenRequiredFor } from '@/lib/browser-capabilities';
@@ -23,9 +26,10 @@ import { deriveTurnPhase, orbStateForPhase } from '@/lib/interview/turn-state-ma
 import { AiOrb } from './ai-orb';
 import { LiveTranscriptSubtitle } from './transcript-subtitle';
 import { InterviewPausedOverlay } from './interview-paused-overlay';
-import { forfeitReasons } from '@/lib/interview/forfeit-reason';
+import { forfeitReasons, IDLE_REASON } from '@/lib/interview/forfeit-reason';
 import { ConnectionStatus } from './connection-status';
 import { AudioInputSelect } from './audio-input-select';
+import { RoomProgress } from './room-progress';
 import { AudioResumePrompt } from './audio-resume-prompt';
 import { RoomSupportActions } from './room-support-actions';
 import { useMicHealthEvents, type MicHealthEvent } from '@/lib/audio/mic-health-events';
@@ -65,12 +69,21 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const phase = useInterviewSessionStore((s) => s.phase);
 
   const [roomGate, setRoomGate] = useState<RoomGate>('idle');
+  // The server can pause on its own (idle watchdog); filled in below once the
+  // handlers it needs exist.
+  const serverInterruptRef = useRef<(payload: ServerInterruptPayload) => void>(() => {});
+  const roomGateRef = useRef<RoomGate>('idle');
   const [attemptsRemaining, setAttemptsRemaining] = useState(3);
   const [interruptReasons, setInterruptReasons] = useState<string[]>([]);
   const [resumeBusy, setResumeBusy] = useState(false);
   const [needsFullscreen, setNeedsFullscreen] = useState(false);
   const [endingBusy, setEndingBusy] = useState(false);
   const [sessionLoaded, setSessionLoaded] = useState(false);
+  const [totalQuestions, setTotalQuestions] = useState<number | null>(null);
+  // Clock origin = when the live room first opened in this browser. The
+  // session row's started_at is the invite claim time (before consent and
+  // device check), so it would show less time than is really left.
+  const [startedAtMs, setStartedAtMs] = useState<number | null>(null);
   const sessionStatusRef = useRef<string | null>(null);
   const gateStartedRef = useRef(false);
   const joinedSentRef = useRef(false);
@@ -99,10 +112,12 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
     submitCurrentAnswer,
     unlockAudio,
     syncRecordingClock,
+    sendInput,
   } = useInterviewSession({
     sessionId,
     autoStartMic: roomGate === 'active',
     getRecordingElapsedMs,
+    onServerInterrupt: (payload) => serverInterruptRef.current(payload),
   });
 
   useEffect(() => {
@@ -112,10 +127,14 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
       .then((checkpoint) => {
         if (!mounted) return;
         setSessionLoaded(true);
+        setTotalQuestions(checkpoint.total_questions ?? null);
         const status = checkpoint.session.status;
         sessionStatusRef.current = status;
         if (status === 'paused' || status === 'interviewing') {
           setAttemptsRemaining(checkpoint.attempts_remaining);
+          if (status === 'paused' && checkpoint.session.last_interrupt_reason === IDLE_REASON) {
+            setInterruptReasons([IDLE_REASON]);
+          }
           setRoomGate('paused');
         } else if (status === 'forfeited') {
           setInterruptReasons(forfeitReasons(checkpoint.session));
@@ -304,6 +323,63 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const showListeningChrome =
     roomGate === 'active' && !isGreeting && !isPlaying && !isProcessing;
 
+  useEffect(() => {
+    const key = `interview_clock_start:${sessionId}`;
+    try {
+      const saved = Number(sessionStorage.getItem(key));
+      if (Number.isFinite(saved) && saved > 0) {
+        setStartedAtMs(saved);
+      } else if (roomGate === 'active') {
+        const now = Date.now();
+        sessionStorage.setItem(key, String(now));
+        setStartedAtMs(now);
+      }
+    } catch {
+      // Storage blocked: the countdown simply stays hidden.
+    }
+  }, [sessionId, roomGate]);
+
+  // 3 minutes without any input: disconnect. The server pauses the session
+  // without spending a violation attempt; the candidate resumes with
+  // "Continue" or by reopening the invite link.
+  const handleIdle = useCallback(() => {
+    markRecordingPaused();
+    void stopMedia();
+    stopAllAudio();
+    setInterruptReasons([IDLE_REASON]);
+    setRoomGate((g) => (g === 'active' ? 'paused' : g));
+    void interruptInterview({
+      sessionId,
+      reasons: [IDLE_REASON],
+      questionIndex: currentQuestionIndex,
+      clientTimestamp: Date.now(),
+    }).catch(() => undefined);
+  }, [markRecordingPaused, stopMedia, stopAllAudio, sessionId, currentQuestionIndex]);
+
+  useIdleDisconnect({
+    enabled: roomGate === 'active',
+    onIdle: handleIdle,
+    onInput: sendInput,
+  });
+
+  // Follow a pause the server decided on its own. Without this the room would
+  // keep looking live while the session is paused and answers are dropped.
+  useEffect(() => {
+    roomGateRef.current = roomGate;
+  }, [roomGate]);
+  useEffect(() => {
+    serverInterruptRef.current = (payload) => {
+      if (roomGateRef.current !== 'active') return;
+      markRecordingPaused();
+      void stopMedia();
+      handleInterrupt({
+        forfeited: payload.forfeited ?? false,
+        attemptsRemaining: payload.attemptsRemaining ?? -1,
+        reasons: payload.reasons ?? [],
+      });
+    };
+  }, [markRecordingPaused, stopMedia, handleInterrupt]);
+
   const { handleResume, startRoom, handleEnterFullscreen } = useRoomGateActions({
     sessionId,
     router,
@@ -383,11 +459,16 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
           <span className="text-xs font-medium text-foreground">
             TalentLens
           </span>
-          <span className="text-xs text-muted">
-            {isGreeting
-              ? `· ${t('room.welcome')}`
-              : `· ${t('room.question', { index: currentQuestionIndex })}`}
-          </span>
+          {isGreeting ? (
+            <span className="text-xs text-muted">{`· ${t('room.welcome')}`}</span>
+          ) : (
+            <RoomProgress
+              t={t}
+              questionIndex={currentQuestionIndex}
+              totalQuestions={totalQuestions}
+              startedAtMs={startedAtMs}
+            />
+          )}
         </div>
         <div className="flex items-center gap-3">
           {roomGate === 'active' && audioInputs.length > 0 && (
@@ -484,7 +565,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
           attemptsRemaining={attemptsRemaining}
           reasons={interruptReasons}
           onResume={() => void handleResume()}
-          onExit={() => router.push('/')}
+          onExit={() => router.push('/candidate')}
           busy={resumeBusy}
         />
       )}
@@ -492,7 +573,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
       {roomGate === 'active' && <AudioResumePrompt />}
 
       {roomGate === 'system_failed' && (
-        <RoomSystemFailed onExit={() => router.push('/')} />
+        <RoomSystemFailed onExit={() => router.push('/candidate')} />
       )}
     </div>
   );

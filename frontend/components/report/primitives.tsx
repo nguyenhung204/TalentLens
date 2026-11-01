@@ -11,6 +11,7 @@
 import type { ReactNode } from 'react';
 import { Circle, Warning } from '@phosphor-icons/react';
 import type { ReportTone } from '@/types/report';
+import { FIT_LEVELS, type FitLevel, fitBandTone } from '@/lib/report-model';
 
 export const TONE_TEXT: Record<ReportTone, string> = {
   poor: 'text-destructive',
@@ -106,12 +107,13 @@ export function ScoreBar({
 export function ScoreBarChart({
   data,
   max = 10,
-  unit = '',
+  valueLabel,
   emptyLabel,
 }: {
   data: { key: string; label: string; score: number; tone: ReportTone }[];
   max?: number;
-  unit?: string;
+  /** Text shown at the end of each bar; default is the number. */
+  valueLabel?: (datum: { score: number }) => string;
   emptyLabel: string;
 }) {
   if (data.length === 0) {
@@ -122,16 +124,16 @@ export function ScoreBarChart({
       {data.map((datum) => (
         <li
           key={datum.key}
-          className="grid grid-cols-[minmax(5rem,9rem)_1fr_auto] items-center gap-3"
+          className="grid grid-cols-[minmax(5rem,9rem)_1fr_7.5rem] items-center gap-3"
         >
           <span className="truncate text-[12.5px] text-foreground" title={datum.label}>
             {datum.label}
           </span>
           <ScoreBar value={datum.score} max={max} tone={datum.tone} />
           <span
-            className={`font-report-mono w-12 text-right text-[12px] font-medium tabular-nums ${TONE_TEXT[datum.tone]}`}
+            className={`text-right text-[12px] font-medium ${TONE_TEXT[datum.tone]}`}
           >
-            {unit ? `${Math.round(datum.score)}${unit}` : datum.score.toFixed(1)}
+            {valueLabel ? valueLabel(datum) : datum.score.toFixed(1)}
           </span>
         </li>
       ))}
@@ -183,6 +185,25 @@ export function FitBadge({ label, tone }: { label: string; tone: ReportTone }) {
       <span className={`h-1.5 w-1.5 rounded-full ${TONE_DOT[tone]}`} aria-hidden />
       <span className={TONE_TEXT[tone]}>{label}</span>
     </span>
+  );
+}
+
+/**
+ * Four-step fit meter (no number). The text label carries the meaning; the
+ * filled segments are a quick visual read for the queue.
+ */
+export function FitMeter({ level }: { level: FitLevel | null }) {
+  const filled = level ? FIT_LEVELS.indexOf(level) + 1 : 0;
+  const tone = fitBandTone(level);
+  return (
+    <div className="flex gap-1" aria-hidden>
+      {FIT_LEVELS.map((step, i) => (
+        <span
+          key={step}
+          className={`h-1.5 flex-1 rounded-full ${i < filled ? TONE_BAR[tone] : 'bg-surface-inset'}`}
+        />
+      ))}
+    </div>
   );
 }
 

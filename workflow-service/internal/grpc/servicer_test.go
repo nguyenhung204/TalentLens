@@ -191,3 +191,12 @@ func TestTemporalToStatus(t *testing.T) {
 	}
 	assert.NoError(t, temporalToStatus("op", nil))
 }
+
+func TestCapPrescribedQuestions(t *testing.T) {
+	cases := map[int]int{0: 0, 1: 1, 15: 15, 16: 15, 40: 15}
+	for in, want := range cases {
+		if got := capPrescribedQuestions(in); got != want {
+			t.Errorf("capPrescribedQuestions(%d) = %d, want %d", in, got, want)
+		}
+	}
+}

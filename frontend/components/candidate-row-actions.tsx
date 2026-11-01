@@ -54,7 +54,7 @@ export function CandidateRowActions({ candidate, origin }: CandidateRowActionsPr
       });
       showToast(
         <div className="flex flex-col gap-2">
-          <span>{t('campaigns.generateInviteSuccess')}</span>
+          <span>{t('candidates.inviteCreatedNotSent')}</span>
           <Link
             href={`/invitations?highlight=${candidate.candidate_id}`}
             className="inline-flex w-fit items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-[12px] font-medium text-background transition-colors hover:bg-foreground/90"
@@ -78,7 +78,7 @@ export function CandidateRowActions({ candidate, origin }: CandidateRowActionsPr
         file,
       });
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'CV upload failed', 'error');
+      showToast(err instanceof Error ? err.message : t('common.actionFailed'), 'error');
     }
   }
 
@@ -95,7 +95,7 @@ export function CandidateRowActions({ candidate, origin }: CandidateRowActionsPr
       await deleteCv.mutateAsync(candidate);
       showToast(t('common.saved'), 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to delete CV', 'error');
+      showToast(err instanceof Error ? err.message : t('common.actionFailed'), 'error');
     }
   }
 
@@ -112,7 +112,7 @@ export function CandidateRowActions({ candidate, origin }: CandidateRowActionsPr
       await removeCandidate.mutateAsync(candidate);
       showToast(t('common.saved'), 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to remove candidate', 'error');
+      showToast(err instanceof Error ? err.message : t('common.actionFailed'), 'error');
     }
   }
 
@@ -127,6 +127,12 @@ export function CandidateRowActions({ candidate, origin }: CandidateRowActionsPr
   const canGenerateInvite =
     !url &&
     candidate.campaign_status === 'published' &&
+    !campaignHasExpired(candidate.campaign_expires_at);
+
+  // Campaign chưa xuất bản: hiện nút tắt + lý do thay vì ẩn hành động.
+  const needsPublish =
+    !url &&
+    candidate.campaign_status === 'draft' &&
     !campaignHasExpired(candidate.campaign_expires_at);
 
   const actions: Parameters<typeof RowActionsMenu>[0]['actions'] = [];
@@ -173,6 +179,14 @@ export function CandidateRowActions({ candidate, origin }: CandidateRowActionsPr
     });
   }
 
+  if (needsPublish) {
+    actions.push({
+      label: `${t('campaigns.generateInvite')} · ${t('campaigns.publishFirst')}`,
+      disabled: true,
+      onSelect: () => undefined,
+    });
+  }
+
   actions.push({
     label: t('campaigns.removeCandidate'),
     destructive: true,
@@ -204,6 +218,12 @@ export function CandidateRowActions({ candidate, origin }: CandidateRowActionsPr
         >
           {t('campaigns.generateInvite')}
         </Button>
+      ) : needsPublish ? (
+        <span title={t('campaigns.publishFirst')} className="inline-flex">
+          <Button size="sm" variant="secondary" disabled aria-label={`${t('campaigns.generateInvite')}. ${t('campaigns.publishFirst')}`}>
+            {t('campaigns.generateInvite')}
+          </Button>
+        </span>
       ) : null}
       <RowActionsMenu actions={actions} ariaLabel={t('common.moreActions')} />
     </div>

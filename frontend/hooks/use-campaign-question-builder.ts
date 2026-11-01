@@ -24,6 +24,9 @@ import type {
   RecommendedQuestion,
 } from '@/features/campaigns/recommendation-types';
 
+/** One interview runs at most 15 questions (30 min cap); the API enforces it too. */
+export const MAX_INTERVIEW_QUESTIONS = 15;
+
 export type { RecommendedQuestion } from '@/features/campaigns/recommendation-types';
 export type { AiProposedQuestion } from '@/features/campaigns/api';
 
@@ -155,7 +158,15 @@ export function useCampaignQuestionBuilder({
     showToast(t('campaigns.aiProposeApplied'), 'info');
   }
 
+  /** True (with a short toast) when no more questions fit. */
+  function atQuestionLimit(): boolean {
+    if (selected.length < MAX_INTERVIEW_QUESTIONS) return false;
+    showToast(t('campaigns.maxQuestions', { max: MAX_INTERVIEW_QUESTIONS }), 'warning');
+    return true;
+  }
+
   function addAiProposedQuestionDirectly(q: AiProposedQuestion) {
+    if (atQuestionLimit()) return;
     setSelected((prev) => [
       ...prev,
       {
@@ -178,6 +189,7 @@ export function useCampaignQuestionBuilder({
   }) {
     setSelected((prev) => {
       if (prev.some((s) => s.question_bank_item_id === q.id)) return prev;
+      if (prev.length >= MAX_INTERVIEW_QUESTIONS) return prev;
       return [
         ...prev,
         {
@@ -213,13 +225,17 @@ export function useCampaignQuestionBuilder({
       removeBankItem(q.id);
       return;
     }
+    if (atQuestionLimit()) return;
     addBankItem(q);
   }
 
   function toggleRecommendedMany(items: RecommendedQuestion[], select: boolean) {
     if (select) {
-      for (const q of items) {
-        if (!selectedBankIds.has(q.id)) addBankItem(q);
+      const fresh = items.filter((q) => !selectedBankIds.has(q.id));
+      const room = Math.max(0, MAX_INTERVIEW_QUESTIONS - selected.length);
+      for (const q of fresh.slice(0, room)) addBankItem(q);
+      if (fresh.length > room) {
+        showToast(t('campaigns.maxQuestions', { max: MAX_INTERVIEW_QUESTIONS }), 'warning');
       }
       return;
     }
@@ -236,6 +252,7 @@ export function useCampaignQuestionBuilder({
       removeBankItem(q.id);
       return;
     }
+    if (atQuestionLimit()) return;
     addBankItem(q);
   }
 
@@ -261,7 +278,7 @@ export function useCampaignQuestionBuilder({
 
   function addCustomQuestion() {
     const text = language === 'vi' ? customVi || customEn : customEn || customVi;
-    if (!text.trim()) return;
+    if (!text.trim() || atQuestionLimit()) return;
     const answer =
       language === 'vi'
         ? customAnswerVi || customAnswerEn

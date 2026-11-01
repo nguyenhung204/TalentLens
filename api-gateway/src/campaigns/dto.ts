@@ -1,4 +1,5 @@
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsEmail,
@@ -141,8 +142,12 @@ export class CampaignQuestionInputDto {
   sort_order!: number;
 }
 
+/** One interview runs at most this many prescribed questions (30 min cap). */
+export const MAX_INTERVIEW_QUESTIONS = 15;
+
 export class ReplaceCampaignQuestionsDto {
   @IsArray()
+  @ArrayMaxSize(MAX_INTERVIEW_QUESTIONS)
   questions!: CampaignQuestionInputDto[];
 }
 

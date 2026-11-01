@@ -1,11 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useI18n } from '@/lib/i18n';
 import { useAuthStore } from '@/stores/auth-store';
-import { validateEmail, validatePassword, validatePasswordsMatch } from '@/lib/validators';
+import { localizeValidation, validateEmail, validatePassword, validatePasswordsMatch } from '@/lib/validators';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/input';
 import { BrandMark } from '@/components/brand-mark';
@@ -50,14 +50,24 @@ export default function RegisterPage() {
   const [passwordError, setPasswordError]             = useState<string | null>(null);
   const [confirmPasswordError, setConfirmPasswordError] = useState<string | null>(null);
   const [serverError, setServerError]                 = useState<string | null>(null);
+  // Arrived from an interview invite (/i/<token> stores the return path): the
+  // account can only be a candidate, so do not offer the recruiter option.
+  const [fromInvite, setFromInvite]                   = useState(false);
+
+  useEffect(() => {
+    if (sessionStorage.getItem('redirect_after_login')?.startsWith('/i/')) {
+      setFromInvite(true);
+      setAccountType('candidate');
+    }
+  }, []);
 
   function validateForm(): boolean {
-    const nameErr    = fullName.trim() ? null : 'Full name is required';
-    const companyErr = accountType === 'hr' && !companyName.trim() ? 'Company name is required' : null;
-    const emailErr   = validateEmail(email);
+    const nameErr    = fullName.trim() ? null : t('register.error.nameRequired');
+    const companyErr = accountType === 'hr' && !companyName.trim() ? t('register.error.companyRequired') : null;
+    const emailErr   = localizeValidation(t, validateEmail(email));
     const corpErr    = accountType === 'hr' && !emailErr && isPublicEmail(email) ? t('register.error.corporateEmail') : null;
-    const passErr    = validatePassword(password);
-    const confErr    = validatePasswordsMatch(password, confirmPassword);
+    const passErr    = localizeValidation(t, validatePassword(password));
+    const confErr    = localizeValidation(t, validatePasswordsMatch(password, confirmPassword));
 
     setFullNameError(nameErr);
     setCompanyError(companyErr);
@@ -163,8 +173,8 @@ export default function RegisterPage() {
               <legend className="mb-3 text-[13px] font-medium text-foreground">
                 {t('register.accountType')}
               </legend>
-              <div className="grid grid-cols-2 gap-2.5">
-                {(['candidate', 'hr'] as const).map((type) => (
+              <div className={fromInvite ? 'grid grid-cols-1 gap-2.5' : 'grid grid-cols-2 gap-2.5'}>
+                {(fromInvite ? (['candidate'] as const) : (['candidate', 'hr'] as const)).map((type) => (
                   <label
                     key={type}
                     className={`cursor-pointer rounded-[var(--radius-md)] border p-3.5 transition-colors duration-[var(--duration-fast)] ${

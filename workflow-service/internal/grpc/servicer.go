@@ -69,8 +69,8 @@ func (s *WorkflowServicer) InitiateWorkflow(ctx context.Context, req *pb.Workflo
 	// workflow defaults to DefaultMaxQuestions (5) and LLM-fills past the bank.
 	maxQuestions := 0
 	if n, err := s.countQuestions(ctx, req.GetSessionId()); err == nil && n > 0 {
-		maxQuestions = n
-		log.Printf("Prescribed question count for session %s: %d", req.GetSessionId(), n)
+		maxQuestions = capPrescribedQuestions(n)
+		log.Printf("Prescribed question count for session %s: %d (using %d)", req.GetSessionId(), n, maxQuestions)
 	} else if err != nil {
 		log.Printf("CountPrescribedQuestions failed for session %s: %v (using default max)", req.GetSessionId(), err)
 	}
@@ -367,4 +367,10 @@ var candidateEventTypes = map[string]struct{}{"joined": {}, "ready": {}, "end": 
 func isCandidateEventType(eventType string) bool {
 	_, ok := candidateEventTypes[eventType]
 	return ok
+}
+
+// capPrescribedQuestions keeps one interview within MaxInterviewQuestions even
+// if a question set was saved before the limit existed.
+func capPrescribedQuestions(n int) int {
+	return min(n, bgworkflow.MaxInterviewQuestions)
 }

@@ -14,10 +14,10 @@ import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 
 const metricCards = [
-  { key: 'candidates', label: 'Candidates', icon: UserCircle },
-  { key: 'campaigns', label: 'Active campaigns', icon: Briefcase },
-  { key: 'pending', label: 'Invitations waiting', icon: EnvelopeSimple },
-  { key: 'attention', label: 'Needs attention', icon: WarningCircle },
+  { key: 'candidates', label: 'dashboard.metricCandidates', icon: UserCircle },
+  { key: 'campaigns', label: 'dashboard.metricCampaigns', icon: Briefcase },
+  { key: 'pending', label: 'dashboard.metricInvites', icon: EnvelopeSimple },
+  { key: 'attention', label: 'dashboard.metricAttention', icon: WarningCircle },
 ] as const;
 
 export default function DashboardPage() {
@@ -62,32 +62,30 @@ export default function DashboardPage() {
     <div className="space-y-8">
       <header>
         <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-accent">{t('nav.dashboard')}</p>
-        <h1 className="mt-2 text-[28px] font-semibold tracking-tight text-foreground">Your hiring desk</h1>
-        <p className="mt-1 max-w-2xl text-[13px] text-muted">
-          A concise view of candidates, open roles, interview readiness, and delivery work waiting for your team.
-        </p>
+        <h1 className="mt-2 text-[28px] font-semibold tracking-tight text-foreground">{t('dashboard.title')}</h1>
+        <p className="mt-1 max-w-2xl text-[13px] text-muted">{t('dashboard.subtitle')}</p>
       </header>
 
-      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Hiring overview">
+      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label={t('dashboard.overview')}>
         {metricCards.map(({ key, label, icon: Icon }) => (
           <Card key={key} className="relative overflow-hidden">
             <Icon size={22} weight="duotone" className="absolute right-5 top-5 text-accent/70" aria-hidden="true" />
-            <p className="text-[12px] font-medium text-muted">{label}</p>
+            <p className="text-[12px] font-medium text-muted">{t(label)}</p>
             {loading ? <Skeleton className="mt-3 h-8 w-14" /> : <p className="mt-3 text-3xl font-semibold tabular-nums text-foreground">{values[key]}</p>}
           </Card>
         ))}
       </section>
 
-      <section className="grid gap-3 sm:grid-cols-2" aria-label="Mail delivery overview">
+      <section className="grid gap-3 sm:grid-cols-2" aria-label={t('dashboard.mailOverview')}>
         <Card>
-          <p className="text-[12px] font-medium text-muted">Mail sent successfully</p>
+          <p className="text-[12px] font-medium text-muted">{t('dashboard.mailSent')}</p>
           <p className="mt-3 text-3xl font-semibold tabular-nums text-foreground">{sentMail}</p>
-          <Link href="/mail" className="mt-3 inline-flex text-[12px] font-medium text-accent hover:underline">Open Mail</Link>
+          <Link href="/mail" className="mt-3 inline-flex text-[12px] font-medium text-accent hover:underline">{t('dashboard.openMail')}</Link>
         </Card>
         <Card>
-          <p className="text-[12px] font-medium text-muted">Mail errors</p>
+          <p className="text-[12px] font-medium text-muted">{t('dashboard.mailErrors')}</p>
           <p className="mt-3 text-3xl font-semibold tabular-nums text-foreground">{failedMail}</p>
-          <Link href="/mail?status=FAILED" className="mt-3 inline-flex text-[12px] font-medium text-accent hover:underline">Review delivery errors</Link>
+          <Link href="/mail?status=FAILED" className="mt-3 inline-flex text-[12px] font-medium text-accent hover:underline">{t('dashboard.reviewErrors')}</Link>
         </Card>
       </section>
 
@@ -95,31 +93,31 @@ export default function DashboardPage() {
         <Card>
           <div className="flex items-start justify-between gap-4">
             <div>
-              <h2 className="text-[15px] font-semibold text-foreground">Interview progress</h2>
-              <p className="mt-1 text-[13px] text-muted">Candidates with an interview session created.</p>
+              <h2 className="text-[15px] font-semibold text-foreground">{t('dashboard.progressTitle')}</h2>
+              <p className="mt-1 text-[13px] text-muted">{t('dashboard.progressHint')}</p>
             </div>
-            <Badge variant={completionRate >= 70 ? 'success' : 'warning'}>{completionRate}% complete</Badge>
+            <Badge variant={completionRate >= 70 ? 'success' : 'warning'}>{t('dashboard.percentComplete', { percent: completionRate })}</Badge>
           </div>
           <div className="mt-6 h-2 overflow-hidden rounded-full bg-surface-raised">
             <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${completionRate}%` }} />
           </div>
           <div className="mt-3 flex justify-between text-[12px] text-muted">
-            <span>{candidates.filter((candidate) => candidate.session_id).length} started</span>
-            <span>{candidates.length} total candidates</span>
+            <span>{t('dashboard.started', { count: candidates.filter((candidate) => candidate.session_id).length })}</span>
+            <span>{t('dashboard.totalCandidates', { count: candidates.length })}</span>
           </div>
         </Card>
 
         <Card>
-          <h2 className="text-[15px] font-semibold text-foreground">Quick actions</h2>
+          <h2 className="text-[15px] font-semibold text-foreground">{t('dashboard.quickActions')}</h2>
           <div className="mt-4 divide-y divide-border-subtle">
             <Link href="/jobs/new" className="flex items-center justify-between py-3 text-[13px] font-medium text-foreground hover:text-accent">
-              Create a campaign <ArrowRight size={16} aria-hidden="true" />
+              {t('campaigns.create')} <ArrowRight size={16} aria-hidden="true" />
             </Link>
             <Link href="/candidates" className="flex items-center justify-between py-3 text-[13px] font-medium text-foreground hover:text-accent">
-              Review candidates <ArrowRight size={16} aria-hidden="true" />
+              {t('dashboard.reviewCandidates')} <ArrowRight size={16} aria-hidden="true" />
             </Link>
             <Link href="/invitations" className="flex items-center justify-between py-3 text-[13px] font-medium text-foreground hover:text-accent">
-              Manage invitations <ArrowRight size={16} aria-hidden="true" />
+              {t('dashboard.manageInvites')} <ArrowRight size={16} aria-hidden="true" />
             </Link>
           </div>
         </Card>
@@ -128,20 +126,20 @@ export default function DashboardPage() {
       <section>
         <div className="mb-3 flex items-center justify-between">
           <div>
-            <h2 className="text-[15px] font-semibold text-foreground">Active campaigns</h2>
-            <p className="mt-1 text-[13px] text-muted">Campaigns currently receiving candidates.</p>
+            <h2 className="text-[15px] font-semibold text-foreground">{t('dashboard.metricCampaigns')}</h2>
+            <p className="mt-1 text-[13px] text-muted">{t('dashboard.activeHint')}</p>
           </div>
-          <Link href="/jobs" className="text-[12px] font-medium text-accent hover:underline">View all campaigns</Link>
+          <Link href="/jobs" className="text-[12px] font-medium text-accent hover:underline">{t('dashboard.viewAll')}</Link>
         </div>
         <div className="divide-y divide-border rounded-lg border border-border bg-surface">
           {campaigns.filter((campaign) => ['published', 'active'].includes(campaign.status)).slice(0, 5).map((campaign) => (
             <Link key={campaign.id} href={`/jobs/${campaign.id}`} className="flex items-center justify-between gap-4 px-5 py-4 hover:bg-surface-raised">
               <span className="min-w-0 truncate text-[13px] font-medium text-foreground">{campaign.title}</span>
-              <span className="shrink-0 text-[12px] text-muted">{campaign.expires_at ? `Closes ${new Date(campaign.expires_at).toLocaleDateString()}` : 'Open-ended'}</span>
+              <span className="shrink-0 text-[12px] text-muted">{campaign.expires_at ? t('dashboard.closes', { date: new Date(campaign.expires_at).toLocaleDateString() }) : t('dashboard.openEnded')}</span>
             </Link>
           ))}
           {!loading && campaigns.filter((campaign) => ['published', 'active'].includes(campaign.status)).length === 0 && (
-            <p className="px-5 py-8 text-center text-[13px] text-muted">No active campaigns yet. Create one to start building your pipeline.</p>
+            <p className="px-5 py-8 text-center text-[13px] text-muted">{t('dashboard.noActive')}</p>
           )}
         </div>
       </section>

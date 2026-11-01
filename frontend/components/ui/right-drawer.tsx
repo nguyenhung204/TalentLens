@@ -3,6 +3,7 @@
 import * as RadixDialog from '@radix-ui/react-dialog';
 import { X } from '@phosphor-icons/react';
 import { cn } from '@/lib/cn';
+import { useI18n } from '@/lib/i18n';
 
 export const RightDrawer = RadixDialog.Root;
 export const RightDrawerTrigger = RadixDialog.Trigger;
@@ -32,6 +33,7 @@ export function RightDrawerContent({
   children,
   className,
 }: RightDrawerContentProps) {
+  const { t } = useI18n();
   return (
     <RadixDialog.Portal>
       <RadixDialog.Overlay className="fixed inset-0 z-50 bg-black/40 transition-opacity duration-[var(--duration-base)]" />
@@ -55,7 +57,7 @@ export function RightDrawerContent({
             )}
           </div>
           <RadixDialog.Close
-            aria-label="Close"
+            aria-label={t('common.close')}
             className="rounded-md p-1.5 text-muted transition-colors hover:bg-surface-raised hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
           >
             <X size={18} weight="bold" aria-hidden="true" />

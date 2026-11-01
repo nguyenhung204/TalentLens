@@ -5,6 +5,7 @@ import {
   findCapabilityGaps,
   getFullscreenElement,
   isIOSPlatform,
+  isMobileDevice,
   isScreenRequiredFor,
   rememberScreenRequirement,
   requestElementFullscreen,
@@ -133,6 +134,26 @@ describe('detectBrowserCapabilities', () => {
     expect(
       isIOSPlatform({ userAgent: 'Macintosh', platform: 'MacIntel', maxTouchPoints: 0 } as Navigator),
     ).toBe(false);
+  });
+});
+
+describe('isMobileDevice', () => {
+  const nav = (userAgent: string, platform = '', maxTouchPoints = 0) =>
+    ({ userAgent, platform, maxTouchPoints }) as Navigator;
+
+  it('blocks phones and tablets', () => {
+    expect(isMobileDevice(nav('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)'))).toBe(true);
+    expect(isMobileDevice(nav('Mozilla/5.0 (Linux; Android 14; Pixel 8) Mobile Safari'))).toBe(true);
+    // Android tablet: "Android" without "Mobile".
+    expect(isMobileDevice(nav('Mozilla/5.0 (Linux; Android 13; SM-X700) Chrome/120'))).toBe(true);
+    // iPadOS asks for the desktop site but has multi-touch.
+    expect(isMobileDevice(nav('Macintosh', 'MacIntel', 5))).toBe(true);
+  });
+
+  it('lets desktops through, including narrow windows and touch laptops', () => {
+    expect(isMobileDevice(nav('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120', 'Win32', 10))).toBe(false);
+    expect(isMobileDevice(nav('Macintosh', 'MacIntel', 0))).toBe(false);
+    expect(isMobileDevice(undefined)).toBe(false);
   });
 });
 

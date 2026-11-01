@@ -45,6 +45,26 @@ export function validatePhoneNumber(phone: string): string | null {
   return null;
 }
 
+const MESSAGE_KEYS: Record<string, string> = {
+  'Email is required': 'validation.emailRequired',
+  'Please enter a valid email address': 'validation.emailInvalid',
+  'Password must be at least 8 characters': 'validation.passwordMin',
+  'Passwords do not match': 'validation.passwordMismatch',
+};
+
+/**
+ * The validators above return fixed English text (and their tests pin it).
+ * Forms show it through this so the user sees their own language.
+ */
+export function localizeValidation(
+  t: (key: string) => string,
+  message: string | null,
+): string | null {
+  if (!message) return null;
+  const key = MESSAGE_KEYS[message];
+  return key ? t(key) : message;
+}
+
 export function validateNonEmpty(value: string, fieldName: string): string | null {
   if (!value.trim()) {
     return `${fieldName} is required`;

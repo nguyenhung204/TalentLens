@@ -37,6 +37,7 @@ import {
 import { AnswerSubmissionRelayWorker } from './answer-submission-relay.worker';
 import { LiveSessionAdmission } from './live-session-admission';
 import { SESSION_CLOSING_TEXT } from './closing-phrase';
+import { MAX_INTERVIEW_QUESTIONS } from '../campaigns/dto';
 
 @Injectable()
 export class InterviewService {
@@ -435,6 +436,10 @@ export class InterviewService {
       session,
       completed_qa: completedQa,
       current_question_index: session.current_question_index ?? 0,
+      total_questions: await this.sessions.countPrescribedQuestions(
+        sessionId,
+        MAX_INTERVIEW_QUESTIONS,
+      ),
       attempts_remaining: Math.max(0, maxAttempts - attemptCount),
       interrupt_events: interruptEvents as {
         id: string;

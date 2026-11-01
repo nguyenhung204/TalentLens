@@ -5,6 +5,7 @@ import { AuthGuard } from '@/components/auth-guard';
 import { Sidebar } from '@/components/sidebar';
 import { Topbar } from '@/components/topbar';
 import { MobileDrawer } from '@/components/mobile-drawer';
+import { DesktopOnlyGate } from '@/components/desktop-only-gate';
 import { useOrgStore } from '@/stores/org-store';
 import { useAuthStore } from '@/stores/auth-store';
 
@@ -41,6 +42,7 @@ export default function AuthenticatedLayout({
   }, [fetchOrgs]);
 
   return (
+    <DesktopOnlyGate>
     <AuthGuard>
       <div className="flex h-dvh flex-col overflow-hidden bg-background">
 
@@ -73,5 +75,6 @@ export default function AuthenticatedLayout({
 
       </div>
     </AuthGuard>
+    </DesktopOnlyGate>
   );
 }

@@ -1,16 +1,29 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { createQuestionHandler } from './question-events';
 import { createLifecycleHandlers } from './lifecycle-events';
 import { createTranscriptHandlers } from './transcript-events';
 import { createPlaybackHandlers } from './playback-events';
 import type { SessionEventContext, SocketListen } from './types';
 
+/** What the room needs to know when the server pauses the session itself. */
+export interface ServerInterruptPayload {
+  forfeited?: boolean;
+  attemptsRemaining?: number;
+  reasons?: string[];
+}
+
 interface UseSessionSocketEventsOptions extends SessionEventContext {
   socketOn: SocketListen;
   socketOff: SocketListen;
   clearProcessingSafetyTimer: () => void;
+  /**
+   * Called after the interrupt is applied to audio/turn state. The server can
+   * pause on its own (idle watchdog), so the room must follow, not only react
+   * to its own proctor guard.
+   */
+  onServerInterrupt?: (payload: ServerInterruptPayload) => void;
 }
 
 /**
@@ -49,7 +62,13 @@ export function useSessionSocketEvents({
   armPostFinalGrace,
   clearListenTimers,
   clearPendingCommit,
+  onServerInterrupt,
 }: UseSessionSocketEventsOptions): void {
+  const onServerInterruptRef = useRef(onServerInterrupt);
+  useEffect(() => {
+    onServerInterruptRef.current = onServerInterrupt;
+  }, [onServerInterrupt]);
+
   useEffect(() => {
     const ctx: SessionEventContext = {
       sessionId,
@@ -98,7 +117,11 @@ export function useSessionSocketEvents({
     } = createPlaybackHandlers(ctx);
 
     socketOn('session:question', handleQuestion);
-    socketOn('session:interrupted', handleSessionInterrupted);
+    const handleInterruptedAndNotify = (payload: unknown) => {
+      handleSessionInterrupted(payload);
+      onServerInterruptRef.current?.((payload ?? {}) as ServerInterruptPayload);
+    };
+    socketOn('session:interrupted', handleInterruptedAndNotify);
     socketOn('session:resumed', handleSessionResumed);
     socketOn('session:concluding', handleSessionConcluding);
     socketOn('session:terminated', handleSessionTerminated);
@@ -113,7 +136,7 @@ export function useSessionSocketEvents({
 
     return () => {
       socketOff('session:question', handleQuestion);
-      socketOff('session:interrupted', handleSessionInterrupted);
+      socketOff('session:interrupted', handleInterruptedAndNotify);
       socketOff('session:resumed', handleSessionResumed);
       socketOff('session:concluding', handleSessionConcluding);
       socketOff('session:terminated', handleSessionTerminated);

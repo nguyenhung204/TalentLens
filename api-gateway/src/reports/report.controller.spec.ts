@@ -16,10 +16,12 @@ describe('ReportController', () => {
   const reports = { listReports: jest.fn(async () => []) };
   const corrections = { correctAnswer: jest.fn(), getReview: jest.fn() };
   const reEvaluation = { request: jest.fn() };
+  const decisions = { get: jest.fn(), set: jest.fn() };
   const controller = new ReportController(
     reports as never,
     corrections as never,
     reEvaluation as never,
+    decisions as never,
   );
   const user = { sub: 'user-1' } as never;
 
@@ -34,6 +36,16 @@ describe('ReportController', () => {
       expect(roles).not.toContain(Role.Candidate);
     },
   );
+
+  it('lets admins read a decision but only recruiters set one', () => {
+    const rolesOf = (handler: 'getDecision' | 'setDecision') =>
+      Reflect.getMetadata(
+        ROLES_KEY,
+        ReportController.prototype[handler],
+      ) as Role[];
+    expect(rolesOf('getDecision')).toEqual([Role.Recruiter, Role.Admin]);
+    expect(rolesOf('setDecision')).toEqual([Role.Recruiter]);
+  });
 
   it('passes a normalised integrity tag filter to the list', async () => {
     await controller.listReports(user, undefined, undefined, 'yellow');

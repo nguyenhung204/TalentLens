@@ -14,7 +14,8 @@ import { showToast } from '@/components/toast-stack';
 import { confirmModal } from '@/components/confirm-dialog';
 import { DataTable } from '@/components/data-table';
 import { Button } from '@/components/ui/button';
-import { Badge, type BadgeVariant } from '@/components/ui/badge';
+import { Badge } from '@/components/ui/badge';
+import { statusBadgeVariant, statusLabel } from '@/features/campaigns/status';
 import { Skeleton } from '@/components/ui/skeleton';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Card } from '@/components/ui/card';
@@ -23,21 +24,6 @@ import {
   useDeleteCampaignMutation,
   type Campaign,
 } from '@/hooks/queries/use-campaigns';
-
-function statusBadgeVariant(status: string): BadgeVariant {
-  switch (status) {
-    case 'published':
-    case 'active':
-      return 'success';
-    case 'draft':
-      return 'neutral';
-    case 'expired':
-    case 'closed':
-      return 'destructive';
-    default:
-      return 'neutral';
-  }
-}
 
 export default function CampaignsPage() {
   const { t } = useI18n();
@@ -76,7 +62,7 @@ export default function CampaignsPage() {
       showToast(t('common.saved'), 'success');
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : 'Failed to delete campaign',
+        err instanceof Error ? err.message : t('common.actionFailed'),
         'error',
       );
     }
@@ -93,7 +79,7 @@ export default function CampaignsPage() {
       setOrgName('');
       setOrgSlug('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed');
+      setError(err instanceof Error ? err.message : t('common.error'));
     }
   }
 
@@ -101,7 +87,7 @@ export default function CampaignsPage() {
     () => [
       {
         accessorKey: 'title',
-        header: 'Title',
+        header: t('campaigns.fieldTitle'),
         cell: ({ row }) => (
           <Link
             href={`/jobs/${row.original.id}`}
@@ -115,8 +101,8 @@ export default function CampaignsPage() {
         accessorKey: 'status',
         header: t('campaigns.status'),
         cell: ({ row }) => (
-          <Badge variant={statusBadgeVariant(row.original.status)} className="capitalize">
-            {row.original.status}
+          <Badge variant={statusBadgeVariant(row.original.status)}>
+            {statusLabel(t, row.original.status)}
           </Badge>
         ),
       },
@@ -133,7 +119,7 @@ export default function CampaignsPage() {
       },
       {
         accessorKey: 'language_preference',
-        header: 'Lang',
+        header: t('campaigns.colLang'),
         cell: ({ row }) => (
           <span className="font-mono text-[11px] uppercase text-muted">
             {row.original.language_preference}
@@ -142,7 +128,7 @@ export default function CampaignsPage() {
       },
       {
         id: 'actions',
-        header: () => <span className="sr-only">Actions</span>,
+        header: () => <span className="sr-only">{t('common.actions')}</span>,
         enableSorting: false,
         cell: ({ row }) => {
           const busy =
@@ -178,9 +164,7 @@ export default function CampaignsPage() {
           <h1 className="text-[20px] font-semibold tracking-tight text-foreground">
             {t('campaigns.title')}
           </h1>
-          <p className="mt-1 text-[13px] text-muted">
-            Import CVs, set questions, export invite links for candidates.
-          </p>
+          <p className="mt-1 text-[13px] text-muted">{t('campaigns.listSubtitle')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {orgs.length > 0 && (
@@ -229,7 +213,7 @@ export default function CampaignsPage() {
                   )}
                   <input
                     className="field-control"
-                    placeholder="Company name"
+                    placeholder={t('campaigns.orgNamePlaceholder')}
                     value={orgName}
                     onChange={(e) => {
                       setOrgName(e.target.value);
@@ -250,9 +234,9 @@ export default function CampaignsPage() {
                     required
                   />
                   <div className="flex flex-wrap gap-2 pt-1">
-                    <Button type="submit">Create</Button>
+                    <Button type="submit">{t('common.create')}</Button>
                     <Button type="button" variant="secondary" onClick={() => setShowCreateOrg(false)}>
-                      Cancel
+                      {t('common.cancel')}
                     </Button>
                   </div>
                 </div>
@@ -291,8 +275,8 @@ export default function CampaignsPage() {
         <DataTable
           columns={columns}
           data={campaigns}
-          searchPlaceholder="Search campaigns…"
-          emptyMessage="No campaigns match your search."
+          searchPlaceholder={t('campaigns.searchPlaceholder')}
+          emptyMessage={t('campaigns.noMatch')}
         />
       )}
     </div>

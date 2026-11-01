@@ -80,6 +80,8 @@ export class InterviewProctoringService {
           'camera_stopped',
           'looking_away',
           'face_not_detected',
+          // No input for 3 minutes: the room disconnects, nobody misbehaved.
+          'idle_timeout',
         ].includes(r),
       );
 

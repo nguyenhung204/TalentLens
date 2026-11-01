@@ -27,6 +27,7 @@ import {
   LinkSimple,
 } from '@phosphor-icons/react';
 import { escapeHtml, normalizeBreaks } from '@/lib/mail-render';
+import { useI18n } from '@/lib/i18n';
 
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
@@ -93,7 +94,10 @@ const InterviewUrlChip = Node.create({
           'background-color: #0d9488; font-family: inherit; vertical-align: middle; cursor: default; user-select: none;',
         contenteditable: 'false',
       }),
-      '🔗 Nút: Tham gia phỏng vấn',
+      // Tiptap renders this outside React, so read the active UI language.
+      typeof document !== 'undefined' && document.documentElement.lang === 'en'
+        ? '🔗 Button: Join interview'
+        : '🔗 Nút: Tham gia phỏng vấn',
     ];
   },
 
@@ -182,6 +186,7 @@ export function MailBodyEditor({
   minHeight = '18rem',
   designHasCtaButton = false,
 }: Props) {
+  const { t } = useI18n();
   function appendChip(ed: ReturnType<typeof useEditor>) {
     if (!ed) return;
     if (htmlHasChip(ed.getHTML())) return; // Avoid duplicate chip in editor
@@ -261,7 +266,7 @@ export function MailBodyEditor({
             e.preventDefault();
             editor.chain().focus().setTextAlign('center').run();
           }}
-          title="Căn giữa"
+          title={t('mailEditor.alignCenter')}
           aria-label="Align center"
         >
           <TextAlignCenter size={15} />
@@ -273,7 +278,7 @@ export function MailBodyEditor({
             e.preventDefault();
             editor.chain().focus().setTextAlign('left').run();
           }}
-          title="Căn trái (mặc định)"
+          title={t('mailEditor.alignLeft')}
           aria-label="Align left"
         >
           <TextAlignLeft size={15} />
@@ -285,7 +290,7 @@ export function MailBodyEditor({
             e.preventDefault();
             editor.chain().focus().setTextAlign('right').run();
           }}
-          title="Căn phải"
+          title={t('mailEditor.alignRight')}
           aria-label="Align right"
         >
           <TextAlignRight size={15} />
@@ -301,7 +306,7 @@ export function MailBodyEditor({
             e.preventDefault();
             editor.chain().focus().toggleBold().run();
           }}
-          title="In đậm (Ctrl+B)"
+          title={t('mailEditor.bold')}
           aria-label="Bold"
         >
           <TextB size={15} weight="bold" />
@@ -313,7 +318,7 @@ export function MailBodyEditor({
             e.preventDefault();
             editor.chain().focus().toggleItalic().run();
           }}
-          title="In nghiêng (Ctrl+I)"
+          title={t('mailEditor.italic')}
           aria-label="Italic"
         >
           <TextItalic size={15} />
@@ -325,7 +330,7 @@ export function MailBodyEditor({
             e.preventDefault();
             editor.chain().focus().toggleUnderline().run();
           }}
-          title="Gạch chân (Ctrl+U)"
+          title={t('mailEditor.underline')}
           aria-label="Underline"
         >
           <TextUnderline size={15} />
@@ -337,7 +342,7 @@ export function MailBodyEditor({
             e.preventDefault();
             editor.chain().focus().toggleStrike().run();
           }}
-          title="Gạch ngang"
+          title={t('mailEditor.strike')}
           aria-label="Strikethrough"
         >
           <TextStrikethrough size={15} />
@@ -353,7 +358,7 @@ export function MailBodyEditor({
             e.preventDefault();
             editor.chain().focus().toggleBulletList().run();
           }}
-          title="Danh sách gạch đầu dòng"
+          title={t('mailEditor.bulletList')}
           aria-label="Bullet list"
         >
           <ListBullets size={15} />
@@ -365,7 +370,7 @@ export function MailBodyEditor({
             e.preventDefault();
             editor.chain().focus().toggleOrderedList().run();
           }}
-          title="Danh sách đánh số"
+          title={t('mailEditor.orderedList')}
           aria-label="Numbered list"
         >
           <ListNumbers size={15} />
@@ -380,10 +385,10 @@ export function MailBodyEditor({
               e.preventDefault();
               appendChip(editor);
             }}
-            title="Chèn nút Tham gia phỏng vấn"
+            title={t('mailEditor.insertCta')}
           >
             <LinkSimple size={13} weight="bold" />
-            <span>Nút phỏng vấn</span>
+            <span>{t('mailEditor.ctaButton')}</span>
           </button>
         </div>
       </div>

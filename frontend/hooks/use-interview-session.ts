@@ -22,7 +22,10 @@ import {
   useTtsTurnBoundary,
 } from './interview-session/use-tts-turn-boundary';
 import { useSessionSignals } from './interview-session/use-session-signals';
-import { useSessionSocketEvents } from './interview-session/use-session-socket-events';
+import {
+  useSessionSocketEvents,
+  type ServerInterruptPayload,
+} from './interview-session/use-session-socket-events';
 import {
   NO_SPEECH_SILENCE_MS,
   END_TURN_SILENCE_MS,
@@ -71,6 +74,8 @@ interface UseInterviewSessionOptions {
   autoStartMic?: boolean;
   /** Recording timeline SoT from the room (excludes proctor pauses). */
   getRecordingElapsedMs?: () => number | null;
+  /** The server paused the session (e.g. idle watchdog); the room must follow. */
+  onServerInterrupt?: (payload: ServerInterruptPayload) => void;
 }
 
 interface UseInterviewSessionReturn {
@@ -90,6 +95,8 @@ interface UseInterviewSessionReturn {
   isPlaying: boolean;
   sendReady: () => Promise<void>;
   sendJoined: () => Promise<void>;
+  /** Tell the server a person is here (mouse/keyboard), throttled by the caller. */
+  sendInput: () => void;
   submitCurrentAnswer: () => Promise<boolean>;
   unlockAudio: () => void;
   syncRecordingClock: (elapsedMs: number) => void;
@@ -103,6 +110,7 @@ export function useInterviewSession({
   sessionId,
   autoStartMic = false,
   getRecordingElapsedMs,
+  onServerInterrupt,
 }: UseInterviewSessionOptions): UseInterviewSessionReturn {
   // V2 is the only implementation; flag documents the modular path and preserves API.
   void INTERVIEW_HOOK_V2;
@@ -370,6 +378,10 @@ export function useInterviewSession({
     socketOff,
   });
 
+  const sendInput = useCallback(() => {
+    socketEmit('session:input', { sessionId });
+  }, [socketEmit, sessionId]);
+
   const onDataLossNotification = useCallback((message: string) => {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(
@@ -435,6 +447,7 @@ export function useInterviewSession({
     armPostFinalGrace,
     clearListenTimers,
     clearPendingCommit,
+    onServerInterrupt,
   });
 
   // Session teardown only — never clear Dual-Timer on socket rebind.
@@ -508,6 +521,7 @@ export function useInterviewSession({
     isPlaying,
     sendReady,
     sendJoined,
+    sendInput,
     submitCurrentAnswer,
     unlockAudio,
   };

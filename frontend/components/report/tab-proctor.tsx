@@ -3,6 +3,7 @@
 import type { RefObject } from 'react';
 import { Warning } from '@phosphor-icons/react';
 import type { TFunction } from '@/lib/i18n';
+import { localizeIntegrityNotice } from '@/lib/integrity-notices';
 import {
   formatDateTime,
   formatMs,
@@ -72,6 +73,10 @@ export function TabProctor({
   playback,
 }: Props) {
   const alerts = securityAlerts(integrityReport);
+  const reviewNotice = localizeIntegrityNotice(
+    t,
+    (integrityReport?.scorecard as { review_notice?: unknown } | null)?.review_notice,
+  );
   const needsReview = alerts.length > 0 || interruptEvents.length > 0 ||
     (integrityReport?.integrity_tag != null && integrityReport.integrity_tag.toUpperCase() !== 'GREEN');
   // Sub-scores live in scorecard.weights_applied (the scorecard is the full
@@ -198,6 +203,9 @@ export function TabProctor({
       )}
 
       <p className="text-[12px] italic leading-relaxed text-muted">{t('review.conditionsDisclaimer')}</p>
+      {reviewNotice && (
+        <p className="text-[12px] italic leading-relaxed text-muted">{reviewNotice}</p>
+      )}
     </div>
   );
 }

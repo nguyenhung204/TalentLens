@@ -2,7 +2,8 @@
 
 import { showToast } from '@/components/toast-stack';
 import { confirmModal } from '@/components/confirm-dialog';
-import { Badge, type BadgeVariant } from '@/components/ui/badge';
+import { Badge } from '@/components/ui/badge';
+import { statusBadgeVariant, statusLabel } from '@/features/campaigns/status';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -20,17 +21,6 @@ import { ArrowSquareOut, EnvelopeSimple, PaperPlaneTilt, Prohibit } from '@phosp
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useState, useRef } from 'react';
-
-function inviteVariant(status: string): BadgeVariant {
-  if (['used', 'completed'].includes(status)) return 'success';
-  if (['expired', 'revoked'].includes(status)) return 'destructive';
-  if (['pending', 'in_progress'].includes(status)) return 'warning';
-  return 'neutral';
-}
-
-function formatStatus(status: string): string {
-  return status.replaceAll('_', ' ').toLowerCase();
-}
 
 export default function InvitationsPage() {
   const { t } = useI18n();
@@ -66,7 +56,7 @@ export default function InvitationsPage() {
         candidateId: candidate.candidate_id,
         expiresAt: candidate.campaign_expires_at,
       });
-      await handleSendFlow(invite.inviteId, candidate.campaign_id);
+      await handleSendFlow(invite.inviteId, candidate.campaign_id, true);
     } catch (error) {
       showToast(error instanceof Error ? error.message : t('mail.invitation.failedCreate'), 'error');
     }
@@ -77,12 +67,13 @@ export default function InvitationsPage() {
    *  - Campaign has mail template → send immediately, no modal
    *  - No template yet → redirect to /mail/new to set one up first
    */
-  async function handleSendFlow(inviteId: string, campaignId: string) {
+  async function handleSendFlow(inviteId: string, campaignId: string, justCreated = false) {
     setLoadingId(inviteId);
     try {
       const campaignMail = await getCampaignMailSnapshot(campaignId);
 
       if (!campaignMail) {
+        if (justCreated) showToast(t('mail.invitation.linkCreatedPickTemplate'), 'info');
         router.push(`/mail/new?campaignId=${encodeURIComponent(campaignId)}`);
         return;
       }
@@ -91,7 +82,7 @@ export default function InvitationsPage() {
         subject: campaignMail.content_snapshot.subject,
         body: campaignMail.content_snapshot.body,
       });
-      showToast(t('mail.invitation.queued'), 'success');
+      showToast(t('mail.invitation.mailSent'), 'success');
     } catch (error) {
       showToast(error instanceof Error ? error.message : t('mail.invitation.failedQueue'), 'error');
     } finally {
@@ -191,7 +182,7 @@ export default function InvitationsPage() {
                       <div className="text-[12px] text-muted">{candidate.email}</div>
                     </td>
                     <td className="px-5 py-4 text-muted">{candidate.campaign_title || campaignById.get(candidate.campaign_id) || '-'}</td>
-                    <td className="px-5 py-4"><Badge variant={inviteVariant(status)} className="capitalize">{formatStatus(status)}</Badge></td>
+                    <td className="px-5 py-4"><Badge variant={statusBadgeVariant(status)}>{statusLabel(t, status)}</Badge></td>
                     <td className="px-5 py-4 text-muted">{candidate.invite_expires_at ? new Date(candidate.invite_expires_at).toLocaleString() : '-'}</td>
                     <td className="px-5 py-4 text-muted">
                       {candidate.session_id ? (
@@ -220,7 +211,7 @@ export default function InvitationsPage() {
                         )}
                         {candidate.invite_token && (
                           <Link className="inline-flex items-center gap-1 text-muted hover:text-accent" href={`/mail?candidate=${encodeURIComponent(candidate.email)}`}>
-                            Mail <EnvelopeSimple size={15} />
+                            {t('nav.mail')} <EnvelopeSimple size={15} />
                           </Link>
                         )}
                         {canRevoke && (
@@ -230,7 +221,8 @@ export default function InvitationsPage() {
                         )}
                         {needsNewLink && (
                           <Button size="sm" variant="secondary" loading={busy} disabled={busy} onClick={() => void handleGenerate(candidate)}>
-                            {candidate.invite_token ? t('mail.invitation.createNewLink') : t('mail.invitation.createLink')}
+                            <EnvelopeSimple size={14} aria-hidden="true" className="mr-1.5" />
+                            {candidate.invite_token ? t('mail.invitation.createNewAndSend') : t('mail.invitation.createAndSend')}
                           </Button>
                         )}
                       </div>

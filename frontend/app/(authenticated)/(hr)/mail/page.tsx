@@ -178,7 +178,7 @@ export default function MailPage() {
         </div>
         <div className="flex items-center gap-2">
           <Button size="sm" variant="secondary" onClick={() => setBulkSendOpen(true)}>
-            <PaperPlaneTilt size={14} className="mr-1.5" /> Gửi thư mời hàng loạt
+            <PaperPlaneTilt size={14} className="mr-1.5" /> {t('mailBulk.open')}
           </Button>
           <Button asChild size="sm"><Link href="/mail/new">{t('mail.createCampaignMail')}</Link></Button>
         </div>

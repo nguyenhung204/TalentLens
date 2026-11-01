@@ -51,8 +51,8 @@ export default function InviteLandingPage() {
       try {
         const res = await apiFetch(`/invites/verify/${token}`);
         if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          throw new Error(body.message || translate(uiLocale, 'invite.notFound'));
+          // Server messages are English developer text; show our own copy.
+          throw new Error(translate(uiLocale, 'invite.notFound'));
         }
         const info: InviteInfo = await res.json();
         if (cancelled) return;
@@ -62,7 +62,10 @@ export default function InviteLandingPage() {
         let nextStep: InviteStep = signedIn ? 'claim' : 'login';
         let nextError: string | null = null;
         if (info.status === 'EXPIRED' || info.status === 'REVOKED') {
-          nextError = translate(interviewLocale, 'invite.expired');
+          nextError = translate(
+            interviewLocale,
+            info.status === 'REVOKED' ? 'invite.revoked' : 'invite.expired',
+          );
           nextStep = 'verify';
         } else if (info.status === 'COMPLETED') {
           nextError = translate(interviewLocale, 'invite.completed');
@@ -95,6 +98,9 @@ export default function InviteLandingPage() {
         <div className="w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface p-8 text-center">
           <p role="alert" className="text-sm text-destructive">
             {fatal}
+          </p>
+          <p className="mx-auto mt-2 max-w-md text-xs text-muted">
+            {t('invite.notFoundHelp')}
           </p>
           <Link
             href="/"
@@ -189,9 +195,12 @@ function InvitePrepFlow({
         setStep('login');
         return;
       }
+      if (res.status === 410) {
+        // Gone: the invite lapsed or was revoked after this page loaded.
+        throw new Error(t('invite.expired'));
+      }
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || t('invite.claimFailed'));
+        throw new Error(t('invite.claimFailed'));
       }
       const result: ClaimResult = await res.json();
       // The scoped session JWT (2h) arrived as an httpOnly cookie set by the
@@ -237,8 +246,7 @@ function InvitePrepFlow({
         }),
       });
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || t('invite.consentFailed'));
+        throw new Error(t('invite.consentFailed'));
       }
       setStep('device');
     } catch (err) {
@@ -303,6 +311,9 @@ function InvitePrepFlow({
         : 'border-border bg-surface hover:border-accent/40'
     } ${disabled ? 'cursor-default opacity-80' : ''}`;
 
+  /** Terminal invite states: retrying cannot help, the recruiter has to act. */
+  const inviteClosed = ['EXPIRED', 'REVOKED', 'COMPLETED'].includes(invite.status);
+
   const deviceReady =
     micStatus === 'ok' && camStatus === 'ok' && screenStatus === 'ok';
 
@@ -365,16 +376,35 @@ function InvitePrepFlow({
         {/* Sliding panels */}
         <div className="overflow-hidden rounded-lg border border-border bg-surface">
           {error ? (
-            <div className="p-8 text-center">
+            <div className="space-y-3 p-8 text-center">
               <p role="alert" className="text-sm text-destructive">
                 {error}
               </p>
-              <Link
-                href="/"
-                className="mt-3 inline-block text-sm text-accent hover:underline"
-              >
-                {t('common.back')}
-              </Link>
+              {inviteClosed ? (
+                <p className="mx-auto max-w-md text-xs text-muted">
+                  {t(`invite.${invite.status.toLowerCase()}Help`, {
+                    org: invite.organization_name ?? t('invite.theRecruiter'),
+                  })}
+                </p>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setError(null)}
+                  className="rounded-md bg-accent px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover"
+                >
+                  {t('common.retry')}
+                </button>
+              )}
+              <div className="flex items-center justify-center gap-4">
+                {invite.status === 'COMPLETED' && (
+                  <Link href="/candidate" className="text-sm text-accent hover:underline">
+                    {t('invite.viewHistory')}
+                  </Link>
+                )}
+                <Link href="/" className="text-sm text-muted hover:underline">
+                  {t('common.back')}
+                </Link>
+              </div>
             </div>
           ) : step === 'verify' ? (
             <div className="m-6 h-24 animate-pulse rounded-md bg-foreground/5" />

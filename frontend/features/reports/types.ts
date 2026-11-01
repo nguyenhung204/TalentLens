@@ -52,7 +52,29 @@ export interface ReportListItem {
   /** GREEN | YELLOW | RED; null until the integrity worker has run. */
   integrity_tag?: string | null;
   final_trust_score?: number | string | null;
+  /**
+   * How well the interview fits this role (0-10). Shown to HR as a fit band,
+   * never as a number: it is not a measure of the candidate's ability.
+   */
+  overall_score?: number | string | null;
+  hr_decision?: HrDecisionValue | null;
   needs_re_evaluation?: boolean;
+}
+
+export type HrDecisionValue = 'shortlist' | 'hold' | 'reject';
+
+export interface HrDecisionView {
+  id: string;
+  decision: HrDecisionValue;
+  note: string | null;
+  decided_by: string | null;
+  decided_at: string;
+}
+
+export interface HrDecisionState {
+  current: HrDecisionView | null;
+  /** Newest first, including the current one. */
+  history: HrDecisionView[];
 }
 
 /** A non-critical report resource: unavailable data should not hide the report. */

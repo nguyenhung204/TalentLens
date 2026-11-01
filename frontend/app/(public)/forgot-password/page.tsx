@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { ArrowLeft, CheckCircle } from '@phosphor-icons/react';
 import { useI18n } from '@/lib/i18n';
 import { useAuthStore } from '@/stores/auth-store';
-import { validateEmail } from '@/lib/validators';
+import { localizeValidation, validateEmail } from '@/lib/validators';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/input';
 import { BrandMark } from '@/components/brand-mark';
@@ -29,7 +29,7 @@ export default function ForgotPasswordPage() {
     setFormError(null);
 
     // Client-side validation
-    const emailValidation = validateEmail(email);
+    const emailValidation = localizeValidation(t, validateEmail(email));
     if (emailValidation) {
       setEmailError(emailValidation);
       return;

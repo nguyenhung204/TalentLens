@@ -12,6 +12,7 @@ import {
   type BrowserCapabilities,
   type CapabilityGap,
 } from '@/lib/browser-capabilities';
+import { DesktopOnlyGate } from '@/components/desktop-only-gate';
 
 /** Guidance key per missing capability (namespace room.compat.*). */
 const GAP_COPY: Record<CapabilityGap, { title: string; hint: string }> = {
@@ -28,6 +29,14 @@ interface CompatState {
 }
 
 export default function InterviewLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <DesktopOnlyGate>
+      <InterviewShell>{children}</InterviewShell>
+    </DesktopOnlyGate>
+  );
+}
+
+function InterviewShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const params = useParams<{ sessionId?: string }>();

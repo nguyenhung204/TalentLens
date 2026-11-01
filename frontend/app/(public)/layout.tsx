@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { DesktopOnlyGate } from '@/components/desktop-only-gate';
 
 /**
  * Public route group layout — minimal layout with no App Shell.
@@ -19,8 +20,10 @@ export default function PublicLayout({
   children: React.ReactNode;
 }) {
   return (
-    <main className="flex h-full flex-col items-center justify-center overflow-y-auto p-4">
-      {children}
-    </main>
+    <DesktopOnlyGate>
+      <main className="flex h-full flex-col items-center justify-center overflow-y-auto p-4">
+        {children}
+      </main>
+    </DesktopOnlyGate>
   );
 }

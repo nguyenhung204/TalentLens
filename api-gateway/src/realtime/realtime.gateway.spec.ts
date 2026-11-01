@@ -232,6 +232,24 @@ describe('RealtimeGateway', () => {
       expect(mocks.activity.touch).toHaveBeenCalledWith('session-1');
     });
 
+    it('counts the room heartbeat as candidate input (audio chunks do not)', () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123', sessionId: 'session-1' };
+
+      gateway.handleAudioChunk(client, Buffer.from([0x01, 0x02]));
+      expect(mocks.activity.touchInput).not.toHaveBeenCalled();
+
+      gateway.handleSessionInput(client);
+      expect(mocks.activity.touchInput).toHaveBeenCalledWith('session-1');
+    });
+
+    it('rejects the input heartbeat from an unauthenticated socket', () => {
+      const client = createMockSocket();
+      client.data = {};
+      expect(() => gateway.handleSessionInput(client)).toThrow();
+      expect(mocks.activity.touchInput).not.toHaveBeenCalled();
+    });
+
     it('releases activity tracking when the last socket of a session leaves', () => {
       const client = createMockSocket();
       client.data = { userId: 'user-123', sessionId: 'session-1' };

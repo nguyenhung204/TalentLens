@@ -27,6 +27,13 @@ export interface ReportListItem {
   /** GREEN | YELLOW | RED, or null while the integrity worker has not run. */
   integrity_tag: string | null;
   final_trust_score: number | null;
+  /**
+   * How well the interview fits the role (0-10), not a measure of the
+   * candidate's ability; null until evaluation finished.
+   */
+  overall_score: number | null;
+  /** Newest HR decision (shortlist | hold | reject), null while undecided. */
+  hr_decision: string | null;
   /** Transcript edited after the last re-evaluation started. */
   needs_re_evaluation: boolean;
 }
@@ -94,6 +101,8 @@ export class ReportService {
               'ready' AS report_status,
               UPPER(integrity.integrity_tag) AS integrity_tag,
               integrity.final_trust_score::float8 AS final_trust_score,
+              s.overall_score::float8 AS overall_score,
+              decision.decision AS hr_decision,
               (s.transcript_corrected_at IS NOT NULL AND NOT EXISTS (
                  SELECT 1 FROM evaluation_runs AS run
                  WHERE run.session_id = s.id
@@ -109,6 +118,12 @@ export class ReportService {
        LEFT JOIN interview_pip_media AS pip ON pip.session_id = s.id
        LEFT JOIN rich_media_jobs AS job ON job.session_id = s.id
        LEFT JOIN integrity_reports AS integrity ON integrity.session_id = s.id
+       LEFT JOIN LATERAL (
+         SELECT d.decision FROM hr_decisions AS d
+         WHERE d.session_id = s.id
+         ORDER BY d.decided_at DESC, d.id
+         LIMIT 1
+       ) AS decision ON TRUE
        WHERE membership.user_id = $1
          AND s.status = 'completed'
          AND (pip.status IN ('ready', 'failed') OR job.status = 'failed')

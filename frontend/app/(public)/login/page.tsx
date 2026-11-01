@@ -1,11 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useI18n } from '@/lib/i18n';
 import { useAuthStore } from '@/stores/auth-store';
-import { validateEmail, validateNonEmpty } from '@/lib/validators';
+import { localizeValidation, validateEmail } from '@/lib/validators';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/input';
 import { BrandMark } from '@/components/brand-mark';
@@ -38,6 +38,13 @@ export default function LoginPage() {
   const [emailError, setEmailError]     = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [formError, setFormError]       = useState<string | null>(null);
+  const [justRegistered, setJustRegistered] = useState(false);
+
+  // /register sends people here with ?registered=true; confirm it, otherwise
+  // they land on an empty login form with no sign the account was created.
+  useEffect(() => {
+    setJustRegistered(new URLSearchParams(window.location.search).get('registered') === 'true');
+  }, []);
 
   function clearFieldErrors() {
     setEmailError(null);
@@ -49,8 +56,8 @@ export default function LoginPage() {
     clearFieldErrors();
     setFormError(null);
 
-    const emailErr    = validateEmail(email);
-    const passwordErr = validateNonEmpty(password, 'Password');
+    const emailErr    = localizeValidation(t, validateEmail(email));
+    const passwordErr = password.trim() ? null : t('validation.passwordRequired');
 
     if (emailErr || passwordErr) {
       setEmailError(emailErr);
@@ -137,6 +144,15 @@ export default function LoginPage() {
               {t('login.subtitle')}
             </p>
           </div>
+
+          {justRegistered && (
+            <p
+              role="status"
+              className="mb-5 rounded-[var(--radius-md)] border border-success/30 bg-success/10 px-3 py-2 text-[13px] text-foreground"
+            >
+              {t('register.success')}
+            </p>
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-5" noValidate>
 

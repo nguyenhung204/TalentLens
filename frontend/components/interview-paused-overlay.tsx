@@ -1,7 +1,7 @@
 'use client';
 
 import { useI18n } from '@/lib/i18n';
-import { ABANDONED_TIMEOUT_REASON } from '@/lib/interview/forfeit-reason';
+import { ABANDONED_TIMEOUT_REASON, IDLE_REASON } from '@/lib/interview/forfeit-reason';
 
 interface InterviewPausedOverlayProps {
   forfeited: boolean;
@@ -22,21 +22,29 @@ export function InterviewPausedOverlay({
 }: InterviewPausedOverlayProps) {
   const { t } = useI18n();
   const abandoned = forfeited && reasons.includes(ABANDONED_TIMEOUT_REASON);
+  // Idle disconnect is not a violation: no attempt is spent, one tap resumes.
+  const idle = !forfeited && reasons.includes(IDLE_REASON);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/95 backdrop-blur-sm">
       <div className="mx-4 max-w-md rounded-lg border border-border bg-surface p-8 text-center shadow-lg">
         <h2 className="text-lg font-semibold text-foreground">
-          {forfeited ? t('interview.forfeitedTitle') : t('interview.pausedTitle')}
+          {forfeited
+            ? t('interview.forfeitedTitle')
+            : idle
+              ? t('interview.idleTitle')
+              : t('interview.pausedTitle')}
         </h2>
         <p className="mt-2 text-sm text-muted">
           {abandoned
             ? t('interview.abandonedDetail')
+            : idle
+            ? t('interview.idleDetail')
             : forfeited
             ? t('interview.forfeitedDetail')
             : t('interview.pausedDetail').replace('{count}', String(attemptsRemaining))}
         </p>
-        {reasons.length > 0 && !abandoned && (
+        {reasons.length > 0 && !abandoned && !idle && (
           <ul className="mt-4 space-y-1 text-left text-xs text-muted">
             {reasons.map((r) => (
               <li key={r} className="rounded-md bg-foreground/5 px-2 py-1">
@@ -45,7 +53,7 @@ export function InterviewPausedOverlay({
             ))}
           </ul>
         )}
-        {!forfeited && attemptsRemaining > 0 && (
+        {!forfeited && (idle || attemptsRemaining > 0) && (
           <button
             type="button"
             onClick={onResume}

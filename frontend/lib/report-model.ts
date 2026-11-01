@@ -146,6 +146,32 @@ export function scoreTone(score: number | null | undefined): ReportTone {
   return 'poor';
 }
 
+/**
+ * How well an interview fits the campaign's role, as a band instead of a
+ * number. The stored 0-10 value measures fit to the JD, not the candidate's
+ * ability, so HR is shown a level. Cut-offs reuse scoreTone's bands (below 5
+ * weak, 7 and above good) with a top band from 8.
+ */
+export type FitLevel = 'low' | 'partial' | 'good' | 'strong';
+
+export const FIT_LEVELS: readonly FitLevel[] = ['low', 'partial', 'good', 'strong'];
+
+export function fitLevel(score: unknown): FitLevel | null {
+  const num = toNumber(score);
+  if (num == null) return null;
+  if (num >= 8) return 'strong';
+  if (num >= 7) return 'good';
+  if (num >= 5) return 'partial';
+  return 'low';
+}
+
+export function fitBandTone(level: FitLevel | null): ReportTone {
+  if (level === 'strong' || level === 'good') return 'good';
+  if (level === 'partial') return 'fair';
+  if (level === 'low') return 'poor';
+  return 'neutral';
+}
+
 export function ratingTone(rating: string): ReportTone {
   const value = rating.toLowerCase();
   if (/(poor|weak|fail|low)/.test(value)) return 'poor';

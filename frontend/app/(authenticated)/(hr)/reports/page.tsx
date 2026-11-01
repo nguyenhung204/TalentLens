@@ -19,6 +19,8 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/data-table';
+import { FitMeter } from '@/components/report/primitives';
+import { fitLevel } from '@/lib/report-model';
 
 function integrityBadgeVariant(tag: Exclude<TagFilter, 'all'>): BadgeVariant {
   return tag === 'GREEN' ? 'success' : tag === 'YELLOW' ? 'warning' : tag === 'RED' ? 'destructive' : 'neutral';
@@ -27,6 +29,10 @@ function integrityBadgeVariant(tag: Exclude<TagFilter, 'all'>): BadgeVariant {
 function formatTrust(value: ReportListItem['final_trust_score']): string {
   const num = value == null || value === '' ? NaN : Number(value);
   return Number.isFinite(num) ? `${Math.round((num <= 1 ? num * 100 : num))}%` : '-';
+}
+
+function decisionBadgeVariant(decision: NonNullable<ReportListItem['hr_decision']>): BadgeVariant {
+  return decision === 'shortlist' ? 'success' : decision === 'reject' ? 'destructive' : 'warning';
 }
 
 function reportBadgeVariant(status: ReportListItem['report_status']): BadgeVariant {
@@ -71,13 +77,30 @@ export default function ReportsPage() {
       },
     },
     {
+      id: 'fit', header: t('fit.colHeader'),
+      accessorFn: (row) => Number(row.overall_score ?? -1),
+      cell: ({ row }) => {
+        const level = fitLevel(row.original.overall_score);
+        if (!level) return <span className="text-[12px] text-muted">-</span>;
+        return (
+          <div className="w-28">
+            <p className="text-[12px] font-medium text-foreground">{t(`fit.level.${level}`)}</p>
+            <div className="mt-1"><FitMeter level={level} /></div>
+          </div>
+        );
+      },
+    },
+    {
+      id: 'decision', header: t('decision.colHeader'),
+      accessorFn: (row) => row.hr_decision ?? '',
+      cell: ({ row }) => row.original.hr_decision
+        ? <Badge variant={decisionBadgeVariant(row.original.hr_decision)}>{t(`decision.label.${row.original.hr_decision}`)}</Badge>
+        : <span className="text-[12px] text-muted">{t('decision.none')}</span>,
+    },
+    {
       id: 'trust', header: t('report.list.colTrust'),
       accessorFn: (row) => Number(row.final_trust_score ?? -1),
       cell: ({ row }) => <span className="font-report-mono text-[12px] tabular-nums text-foreground">{formatTrust(row.original.final_trust_score)}</span>,
-    },
-    {
-      accessorKey: 'session_id', header: t('reports.colSessionId'),
-      cell: ({ row }) => <span className="font-report-mono text-[12px] text-muted">{row.original.session_id.slice(0, 8)}</span>,
     },
     {
       id: 'actions', header: () => <span className="sr-only">{t('reports.colActions')}</span>, enableSorting: false,

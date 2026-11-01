@@ -121,7 +121,7 @@ export class InterviewLifecycleRepository extends BaseRepository {
     const result = await this.queryWith<SessionRow>(
       client,
       `UPDATE interview_sessions
-       SET status = 'interviewing', paused_at = NULL
+       SET status = 'interviewing', paused_at = NULL, last_input_at = NOW()
        WHERE id = $1 AND status = 'paused'
        RETURNING *`,
       [sessionId],
