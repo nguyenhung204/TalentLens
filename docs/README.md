@@ -8,7 +8,7 @@
 
 ## Phạm vi và nguyên tắc biên soạn
 
-Bộ tài liệu gồm mười lăm chương, bao phủ bốn tầng câu hỏi mà một kỹ sư mới tham gia
+Bộ tài liệu gồm mười sáu chương, bao phủ bốn tầng câu hỏi mà một kỹ sư mới tham gia
 dự án thường đặt ra theo thứ tự: *hệ thống làm gì* (chương 01), *dùng công nghệ nào*
 (chương 02), *kiến trúc ra sao* (chương 03), và *vận hành thế nào* (các chương còn
 lại). Mỗi chương có thể đọc độc lập, nhưng khi đọc tuần tự sẽ tạo thành một bức tranh
@@ -37,16 +37,18 @@ Các quy ước chung:
 | 03 | [Kiến trúc hệ thống](./03-kien-truc-he-thong.md) | Sơ đồ ngữ cảnh, container, thành phần, triển khai, luồng dữ liệu (gồm luồng mail mới) |
 | 04 | [Sơ đồ Use Case](./04-so-do-usecase.md) | Use case tổng quát + phân rã theo nhóm chức năng (gồm mail authoring và dashboard HR) |
 | 05 | [Đặc tả chức năng](./05-dac-ta-chuc-nang.md) | Đặc tả chi tiết từng chức năng: input, xử lý, output, quy tắc (gồm mail delivery, authoring, AI) |
-| 06 | [Cơ sở dữ liệu và ERD](./06-co-so-du-lieu-erd.md) | Toàn bộ bảng, cột, khoá, ràng buộc, index, sơ đồ ERD (gồm `email_deliveries`, `mail_outbox`, `mail_designs`, `mail_custom_templates`, …) |
+| 06 | [Cơ sở dữ liệu và ERD](./06-co-so-du-lieu-erd.md) | Toàn bộ bảng, cột, khoá, ràng buộc, index, sơ đồ ERD (gồm `email_deliveries`, `mail_outbox`, `mail_designs`, `mail_custom_templates`, `hr_decisions`, cột `last_input_at`, …) |
 | 07 | [API REST](./07-api-rest.md) | Danh mục endpoint, quyền truy cập, tham số, phản hồi (gồm nhóm `/mail/*` và `/mail/admin/*`) |
 | 08 | [API Realtime, gRPC, Kafka](./08-api-realtime-grpc-kafka.md) | WebSocket events (namespace `/interview` và `/events`), hợp đồng gRPC (gồm `GenerateMailContent`, `GenerateMailDesign`, `GenerateInvitationEmailDrafts`), hợp đồng sự kiện Kafka |
-| 09 | [Sơ đồ Activity](./09-so-do-activity.md) | Sơ đồ hoạt động cho các luồng nghiệp vụ chính (gồm luồng gửi mail qua outbox) |
-| 10 | [Sơ đồ Sequence](./10-so-do-sequence.md) | Sơ đồ tuần tự chi tiết xuyên service (gồm §10.16 cho luồng mail end-to-end) |
+| 09 | [Sơ đồ Activity](./09-so-do-activity.md) | Sơ đồ hoạt động cho các luồng nghiệp vụ chính (gồm luồng gửi mail qua outbox, §9.17 luật 3 phút không có đầu vào, §9.18 quyết định của HR) |
+| 10 | [Sơ đồ Sequence](./10-so-do-sequence.md) | Sơ đồ tuần tự chi tiết xuyên service (gồm §10.16 cho luồng mail end-to-end, §10.17 quyết định của HR, §10.18 tạm dừng khi không có đầu vào) |
 | 11 | [Sơ đồ Class](./11-so-do-class.md) | Sơ đồ lớp / cấu trúc dữ liệu theo từng service (gồm §11.13 miền Mail ở API Gateway và §11.14 pipeline Mail AI ở AI Service) |
 | 12 | [Workflow Temporal](./12-workflow-temporal.md) | Máy trạng thái phỏng vấn, signal, activity, quy tắc nghiệp vụ |
 | 13 | [Pipeline AI](./13-pipeline-ai.md) | STT, TTS, LLM, RAG, phân tích CV, kiểm tra liêm chính, **Mail AI capabilities** |
 | 14 | [Bảo mật và phân quyền](./14-bao-mat-phan-quyen.md) | Xác thực, RBAC, quyền dữ liệu, quyền riêng tư, lưu trữ, webhook HMAC, xác thực namespace `/events` |
-| 15 | [Cấu hình và vận hành](./15-cau-hinh-van-hanh.md) | Biến môi trường (gồm nhóm `MAIL_*`, `RESEND_*`, `PUBLIC_APP_URL`, `WHISPER_MODEL_DEVICE`, `RICH_MEDIA_WHISPER_DEVICE`), khởi tạo, health check, CI, retention |
+| 15 | [Cấu hình và vận hành](./15-cau-hinh-van-hanh.md) | Biến môi trường (gồm nhóm `MAIL_*`, `RESEND_*`, `PUBLIC_APP_URL`, `RICH_MEDIA_WHISPER_DEVICE`), danh mục Admin Settings (`platform_settings`, 50 khoá), khởi tạo, `db-migrations`, health check, CI, retention |
+| 16 | [Profile student-30](./16-profile-student30.md) | Profile dung lượng cho 30 phỏng vấn đồng thời (`docker-compose.student30.yml`) |
+| App | [Kế hoạch kiểm thử](./ke-hoach-kiem-thu-he-thong.md) | Kịch bản kiểm thử hệ thống thực thi được, lập từ route, trạng thái phiên và worker hiện có |
 | App | [Cấu hình Stream](./stream-settings.md) | Hướng dẫn điều chỉnh các tham số âm thanh thời gian thực (TTS, STT, endpointing, watermarks) |
 | Reports | [Thư mục Báo cáo & RCA](./reports/) | Tập hợp các báo cáo nghiệm thu thiết bị, SLO, và phân tích nguyên nhân gốc rễ (RCA) |
 
@@ -97,7 +99,8 @@ Phiên bản này của bộ tài liệu phản ánh các đợt hoàn thiện v
 
 5. **Phân bổ thiết bị STT/TTS và dự phòng có kiểm soát.** Bổ sung bộ phân giải thiết bị
    `resolve_device_and_compute_type()` trong `ai-service/src/audio/transcription/device.py`
-   hỗ trợ tự động nhận diện CUDA hoặc cưỡng chế qua biến `WHISPER_MODEL_DEVICE` (`auto`/`cuda`/`cpu`).
+   hỗ trợ tự động nhận diện CUDA (chép lời offline của `rich-media-worker` chọn thiết bị qua biến
+   `RICH_MEDIA_WHISPER_DEVICE`; STT trực tuyến luôn nạp với `device="cuda"` trong `src/server.py`).
    Nếu CUDA được yêu cầu nhưng không phát hiện GPU, hệ thống ghi log lỗi tường minh và
    hướng dẫn fallback CPU thay vì crash ngầm. Công cụ TTS cũng hỗ trợ cơ chế nạp provider
    linh hoạt giữa VieNeu ONNX và Piper ONNX (có tuỳ chọn `onnxruntime-gpu`).
@@ -106,11 +109,29 @@ Phiên bản này của bộ tài liệu phản ánh các đợt hoàn thiện v
    - Trong `SessionConcludingCoordinator`, phương thức `begin()` được trang bị cơ chế
      idempotency với early-return, ngăn chặn hoàn toàn việc phát trùng lặp sự kiện kết thúc
      và nói lời cảm ơn TTS nhiều lần khi Kafka/Temporal re-deliver sự kiện.
-   - Trong `AudioStreamManager`, bổ sung bộ đếm thế hệ luồng đơn điệu `streamGenerations`
-     và khoá callback theo cặp `${sessionId}:${streamGeneration}`, giúp loại bỏ triệt để
+   - Trong `AudioStreamManager`, bổ sung bộ đếm thế hệ luồng đơn điệu `generationSeq`
+     (gán vào trường `streamGeneration` của từng luồng) và khoá callback theo cặp
+     `${sessionId}:${streamGeneration}`, giúp loại bỏ triệt để
      các kết quả phiên dịch hoặc tín hiệu stream end đến từ các gRPC stream cũ bị ngắt kết nối.
 
 7. **Hàng đợi báo cáo ứng viên cho HR (`/reports`).** Bổ sung endpoint `GET /reports` tại
    `ReportController` và trang giao diện `/reports` / `/reports/[sessionId]` tại Frontend,
    cho phép HR duyệt danh sách báo cáo theo trạng thái xử lý (`ready`, `processing`, `attention`)
    kèm tiến độ tạo video PiP và báo cáo kỹ thuật.
+
+8. **Bộ chạy migration một chiều (`db-migrations`).** `docker/init-db` chỉ được PostgreSQL
+   chạy ở lần khởi tạo volume đầu tiên; service `db-migrations` (`docker/run-migrations.sh`)
+   áp dụng các migration từ phiên bản 22 trở đi cho volume đã tồn tại, ghi tên tệp và checksum
+   vào bảng `schema_migrations`, và từ chối chạy nếu một tệp đã áp dụng bị sửa. Dữ liệu demo
+   (tài khoản công khai) nằm ở `docker/seed/` và chỉ được áp dụng khi `SEED_DEMO_DATA=true`.
+
+9. **Cài đặt admin và thông báo liêm chính theo ngôn ngữ UI.** API vẫn lưu nhãn/mô tả
+   của `platform_settings` bằng tiếng Việt (migration `49-platform-settings-vi-labels.sql`), nhưng
+   frontend chọn văn bản theo ngôn ngữ UI qua catalogue i18n (`adminSettings.item.<key>.*`,
+   `frontend/features/settings/localize.ts`). Các thông báo cố định của integrity worker
+   (`review_notice`, `second_voice.disclaimer`) được nhận diện và dịch bằng
+   `frontend/lib/integrity-notices.ts`; văn bản lạ được hiển thị nguyên trạng.
+
+10. **Phân tích nhịp nói theo ngôn ngữ.** `analyze_speech_cadence` nhận tham số `language`; với
+    tiếng Việt, ngưỡng WPM "đọc kịch bản" được nhân hệ số 1.4 (`CADENCE_VI_WPM_FACTOR`) vì một
+    âm tiết tiếng Việt là một "từ", tránh gắn cờ nhầm người nói tự nhiên.

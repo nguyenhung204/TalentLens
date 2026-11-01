@@ -70,16 +70,19 @@ flowchart TB
 | Engine | whisper.cpp qua `pywhispercpp` (`audio/transcription/whisper_cpp_backend.py`) |
 | VAD | Silero VAD dạng ONNX có trạng thái (`silero_vad_onnx.py`), không dùng PyTorch |
 | Giải mã container | PyAV (`av`) — giải mã WebM/Ogg từ trình duyệt theo từng phần |
-| Model mặc định | `WHISPER_MODEL=large-v3-turbo-q5_0` (GGML) |
-| Thiết bị trực tuyến | `WHISPER_MODEL_DEVICE` (hoặc cấu hình `stt.device`): `auto` \| `cuda` \| `cpu`. Bộ phân giải `resolve_device_and_compute_type` kiểm tra GPU qua `nvidia-smi` và `CUDA_VISIBLE_DEVICES` / `NVIDIA_VISIBLE_DEVICES` |
-| Thiết bị ngoại tuyến | `RICH_MEDIA_WHISPER_DEVICE`: Thiết bị cho luồng chép lời video/chương offline (`auto` \| `cuda` \| `cpu`) |
-| Chế độ giả lập | `TRANSCRIPTION_STUB=true` → dùng `StubTranscriptionEngine` |
+| Model | Cài đặt Admin `stt.model` (mặc định và lựa chọn duy nhất: `large-v3-turbo-q5_0`, GGML `ggml-large-v3-turbo-q5_0.bin`, ≥ 500 MB). Thư mục trọng số `WHISPER_MODEL_DIR` (mặc định `/opt/app-home/whisper-ggml`); `audio/transcription/assets.py` (`REQUIRED_MODELS`) tải trước bằng `hf_hub_download` từ `ggerganov/whisper.cpp` và thêm model offline nếu `ASSEMBLE_OFFLINE_STT` bật và model khác |
+| Thiết bị trực tuyến | Khoá Admin `stt.device`: `server.py` truyền `device=cfg.get("stt.device", "auto")` cho `WhisperTranscriptionEngine`, engine phân giải qua `resolve_device_and_compute_type` (`device.py`): `auto` = `cuda` nếu dò thấy GPU (`nvidia-smi`, `CUDA_VISIBLE_DEVICES` / `NVIDIA_VISIBLE_DEVICES`), ngược lại `cpu`; `cuda` / `cpu` dùng đúng giá trị. Giá trị seed trong DB là `cuda` và Admin chỉ hiện lựa chọn `cuda`, nên mặc định chạy GPU. Khi giá trị là `cuda` mà không thấy GPU, loader ném lỗi chứ không tự chuyển sang CPU |
+| Thiết bị ngoại tuyến | `RICH_MEDIA_WHISPER_DEVICE` (compose: `auto`): thiết bị cho luồng chép lời video/chương offline (`auto` \| `cuda` \| `cpu`) |
+| Số ngữ cảnh model | `WHISPER_STREAM_CONTEXTS` (mặc định 1, tối đa 8) — mỗi ngữ cảnh là một bản sao trọng số trong VRAM; >1 cho phép các bản chốt của nhiều session giải mã song song |
+| Giới hạn stream | `STT_MAX_STREAMS` (mặc định 0 = không giới hạn): đầy → gRPC `RESOURCE_EXHAUSTED` |
+| Ngân sách partial | `STT_PARTIAL_RATE` (mặc định 0 = tắt): số partial/giây dùng chung, chia đều cho các stream đang nói; `STT_PARTIAL_AUDIO_CTX` (mặc định 0 = tắt) thu hẹp ngữ cảnh encoder cho partial (tối đa 1500 khung) |
+| Chế độ giả lập | Cài đặt Admin `stt.stub=true` → dùng `StubTranscriptionEngine` (không còn biến `TRANSCRIPTION_STUB`) |
 
-#### Cơ chế phân bổ thiết bị và xử lý ngoại lệ
+#### Cơ chế phân bổ thiết bị và xử lý ngoại lệ#### Cơ chế phân bổ thiết bị và xử lý ngoại lệ
 Hệ thống sử dụng module tập trung `ai-service/src/audio/transcription/device.py`:
-1. **Tự động nhận diện (Auto-detection)**: Khi tham số là `auto`, hệ thống kiểm tra sự hiện diện của GPU. Nếu khả dụng, kích hoạt CUDA và chọn nhãn compute type `float16`; nếu không, tự động chuyển về CPU với nhãn `int8`.
-2. **Cưỡng chế có kiểm soát (Controlled Device Resolution)**: Khi người dùng hoặc cấu hình yêu cầu `cuda` nhưng máy chủ không có GPU NVIDIA, `WhisperModelLoader` chặn khởi động ngầm và ném lỗi có thông điệp hướng dẫn rõ ràng: `Set WHISPER_MODEL_DEVICE=cpu for CPU fallback mode`.
-3. **TTS Device (ONNX Runtime)**: VieNeu và Piper chạy trên ONNX Runtime engine. Mặc định engine sử dụng CPU Execution Provider. Khi triển khai container GPU (`Dockerfile` build kèm `onnxruntime-gpu`), ONNX Runtime tự động kích hoạt `CUDAExecutionProvider`.
+1. **Tự động nhận diện (Auto-detection)**: `resolve_device_and_compute_type` hỗ trợ `auto` (kiểm tra GPU; có thì `cuda` + nhãn `float16`, không thì `cpu` + `int8`), và đây là cách `stt.device = auto` được phân giải cho STT trực tuyến (seed DB hiện là `cuda`, nên mặc định không dùng `auto`).
+2. **Cưỡng chế có kiểm soát (Controlled Device Resolution)**: khi yêu cầu `cuda` mà máy chủ không có GPU NVIDIA, `WhisperModelLoader` chặn khởi động ngầm và ném lỗi `CUDA is required for live STT but no GPU is visible`. Lỗi CUDA khi nạp cũng được nâng lên thay vì lặng lẽ chuyển CPU. Lần nạp thất bại được thử lại với backoff luỹ thừa (`WHISPER_LOAD_RETRY_BASE_SECONDS` 15 s, tối đa `WHISPER_LOAD_RETRY_MAX_SECONDS` 60 s). Thông điệp lỗi gợi ý đặt Admin setting `stt.device=cpu` (hoặc `auto`) để chạy CPU; biến `WHISPER_MODEL_DEVICE` không còn tồn tại.
+3. **TTS Device (ONNX Runtime)**: VieNeu và Piper chạy trên ONNX Runtime engine. Mặc định engine sử dụng CPU Execution Provider. Khi triển khai container GPU (`Dockerfile` build kèm `onnxruntime-gpu`, `INCLUDE_CUDA`), ONNX Runtime tự động kích hoạt `CUDAExecutionProvider`.
 
 Model được nạp **bất đồng bộ** (`engine.preload_async()`) sau khi đăng ký vào registry,
 với chú thích: để gRPC health check có thể pass trong khi GGML còn đang nạp.
@@ -88,7 +91,7 @@ với chú thích: để gRPC health check có thể pass trong khi GGML còn đ
 
 ```mermaid
 flowchart TD
-    OPEN["Stream mở<br/>Đọc metadata x-language-preference,<br/>x-stt-hotwords, x-question-id"] --> STUB{"transcription_service<br/>= None?"}
+    OPEN["Stream mở<br/>Giữ chỗ stream (STT_MAX_STREAMS; đầy → RESOURCE_EXHAUSTED)<br/>Đọc metadata x-language-preference, x-stt-hotwords<br/>(+ x-stt-hotwords-encoding), x-question-id,<br/>x-turn-id, x-audio-format (pcm / webm)"] --> STUB{"transcription_service<br/>= None?"}
     STUB -->|Có| STUBSTREAM["Chạy _stream_audio_stub<br/>(trả text giả lập)"]
     STUB -->|Không| READY["Phát NGAY AudioResult { flow_control: READY }<br/>(giảm độ trễ cảm nhận)"]
     READY --> WRAP["_wrapped_chunks: bọc request_iterator"]
@@ -97,29 +100,30 @@ flowchart TD
     LOOP -->|Có| ACTIVE{"context.is_active()?"}
     ACTIVE -->|Không| BREAK["break"]
     ACTIVE -->|Có| ASMSTART{"assembly_state<br/>= None?"}
-    ASMSTART -->|Có| BEGIN["question_id = metadata_question_id<br/>HOẶC next_turn_id(session_id)<br/>begin_assembly(session_id, question_id, user_id='stream')"]
-    ASMSTART -->|Không| APPEND
-    BEGIN --> APPEND["append_chunk(state, chunk.data)"]
-    APPEND --> FLOWCHK["Kiểm tra flow_controller.should_wait()"]
-    FLOWCHK --> YIELD["yield chunk cho transcription_service"]
+    ASMSTART -->|Có| BEGIN["question_id = metadata_question_id<br/>HOẶC next_turn_id(session_id)<br/>begin_assembly(session_id, question_id, turn_id,<br/>user_id='stream', language)"]
+    ASMSTART -->|Không| CAP
+    BEGIN --> CAP{"đã ghi + chunk ><br/>MAX_ASSEMBLY_BYTES<br/>(35 phút PCM16 16 kHz)?"}
+    CAP -->|Có| TOOLONG["too_long = true, ngừng đọc<br/>→ abort RESOURCE_EXHAUSTED"]
+    CAP -->|Không| APPEND["append_chunk(state, chunk.data)"]
+    APPEND --> YIELD["yield chunk cho transcription_service<br/>(không điều tiết ở đây: HTTP/2 flow control của gRPC<br/>đã tạo back-pressure)"]
     YIELD --> LOOP
 
-    LOOP -->|Không| PROCESS["transcription_service.process_stream(<br/>wrapped_chunks, context,<br/>language_hint, hotwords, cadence_out)"]
+    LOOP -->|Không| PROCESS["transcription_service.process_stream(<br/>wrapped_chunks, context,<br/>language_hint, hotwords, cadence_out,<br/>stt_out, input_format)"]
     PROCESS --> RESULTS["Phát AudioResult:<br/>transcription (partial / final)<br/>flow_control (READY / WAIT)"]
-    RESULTS --> CADENCE{"cadence_out có dữ liệu<br/>VÀ assembly_state khác None?"}
-    CADENCE -->|Có| SETCAD["assembly_state.cadence = dict(cadence_out)"]
+    RESULTS --> CADENCE{"cadence_out / stt_out có dữ liệu<br/>VÀ assembly_state khác None?"}
+    CADENCE -->|Có| SETCAD["assembly_state.cadence = dict(cadence_out)<br/>assembly_state.stt_confidence = dict(stt_out)"]
     CADENCE -->|Không| FINAL
     SETCAD --> FINAL["assembly_guard.safe_finalize_assembly"]
 
     FINAL --> GHOST{"total_bytes_written <<br/>ASSEMBLY_MIN_CONTAINER_BYTES (10 KB)?"}
-    GHOST -->|Có| DROP["Ghi warn '[Assembler Guard] Dropped ghost audio'<br/>return None → KHÔNG upload, KHÔNG nudge"]
-    GHOST -->|Không| LOCK{"lock_key {sid}:{qid}<br/>đã tồn tại?"}
-    LOCK -->|Có| DUP["Ghi warn '[Assembler Guard] Blocked duplicate assembly'<br/>return None"]
+    GHOST -->|Có| DROP["Ghi warn '[Assembler Guard] Dropped ghost audio'<br/>discard_assembly (xoá file tạm)<br/>return None → KHÔNG upload, KHÔNG nudge"]
+    GHOST -->|Không| LOCK{"lock_key {sid}:{turn_id}:{qid}<br/>đã tồn tại?"}
+    LOCK -->|Có| DUP["Ghi warn '[Assembler Guard] Blocked duplicate assembly'<br/>discard_assembly, return None"]
     LOCK -->|Không| SETLOCK["Đặt lock TTL 900 giây<br/>gọi audio_assembler.finish_assembly"]
     SETLOCK --> UPOK{"Upload thành công?"}
     UPOK -->|Không| RELEASE["Bỏ lock, ném lại lỗi"]
-    UPOK -->|Có| KPUB{"result.kafka_published?"}
-    KPUB -->|Có| NUDGE["is_scripted = cadence_out['is_scripted_flag']<br/>set_last_turn_scripted(session_id, is_scripted)<br/>Log '[Cadence Gate] Set last_turn_scripted'"]
+    UPOK -->|Có| KPUB{"result.publish_future<br/>(offline STT nền) hoặc<br/>kafka_published?"}
+    KPUB -->|"Có (future hoặc đã publish)"| NUDGE["is_scripted = cadence_out['is_scripted_flag']<br/>set_last_turn_scripted(session_id, is_scripted)<br/>Log '[Cadence Gate] Set last_turn_scripted'<br/>(với future: arm ngay, gỡ nếu publish sau đó thất bại)"]
     KPUB -->|Không| SKIPNUDGE["Ghi error '[Assembly Publish] Kafka publish failed...<br/>Skipping verbal nudge to keep UX sync with DB'"]
     NUDGE --> EMITASM
     SKIPNUDGE --> EMITASM["Phát AudioResult { assembly: AudioAssemblyResult }"]
@@ -131,47 +135,63 @@ flowchart TD
 | Bảo vệ | Ngưỡng / cơ chế | Mục đích |
 |--------|-----------------|----------|
 | Chặn audio "ma" | `< 10 KB` (`ASSEMBLY_MIN_CONTAINER_BYTES`) | Không upload và không nhắc bằng lời khi bản ghi rỗng/hỏng |
-| Chống trùng | Lock key `{session_id}:{question_id}`, TTL **900 giây** (`ASSEMBLY_LOCK_TTL_SECONDS`) | Một lượt chỉ ghép và upload một lần |
-| Cổng nhịp nói | Chỉ đặt `last_turn_scripted` khi `kafka_published == True` | Đồng bộ UX với DB — nếu Kafka lỗi thì không nhắc, tránh nhắc mà HR không thấy dữ liệu |
+| Chống trùng | Lock key `{session_id}:{turn_id}:{question_id}`, TTL **900 giây** (`ASSEMBLY_LOCK_TTL_SECONDS`) | Một lượt chỉ ghép và upload một lần |
+| Cổng nhịp nói | Chỉ đặt `last_turn_scripted` khi đã publish `audio.assembled` (hoặc đã xếp job offline STT nền và gỡ lại nếu publish lỗi) | Đồng bộ UX với DB — nếu Kafka lỗi thì không nhắc, tránh nhắc mà HR không thấy dữ liệu |
+| Trần độ dài | `MAX_ASSEMBLY_BYTES` = 35 phút × 16 000 Hz × 2 byte | Bản ghi dài hơn → dừng đọc và trả `RESOURCE_EXHAUSTED` |
 
-Guard tự dọn lock hết hạn (`_compact_expired`) mỗi lần được gọi, và **bỏ lock nếu
-`finish_assembly` ném lỗi** để lần sau còn thử lại được.
+Guard tự dọn lock hết hạn (`_compact_expired`) mỗi lần được gọi, **bỏ lock nếu
+`finish_assembly` ném lỗi** để lần sau còn thử lại được, và xoá file tạm (`discard_assembly`)
+khi bỏ bản ghi "ma", bản trùng, hoặc stream thoát trước khi finalize.
+
+**Offline STT lúc ghép** — Khi `ASSEMBLE_OFFLINE_STT` bật (mã mặc định `true`, **compose đặt `false`** vì rich-media-worker
+chạy re-STT ngoài luồng trên GPU), `finish_assembly` xếp một job nền (hàng đợi `ASSEMBLE_OFFLINE_STT_QUEUE_MAX` = 16, một luồng) chép lời
+lại bằng model offline rồi mới publish `audio.assembled` kèm transcript; hàng đợi đầy thì bỏ qua và để rich-media-worker chép lại.
 
 **Đặt tên `question_id` cho MinIO** — `AIServiceServicer._next_turn_id(session_id)`:
 lượt đầu tiên của một session luôn trả `"greeting"`, các lượt sau trả `"1"`, `"2"`, …
-Nếu client gửi metadata `x-question-id` thì giá trị đó được ưu tiên.
+Nếu client gửi metadata `x-question-id` thì giá trị đó được ưu tiên; `x-turn-id` (nếu có) được ghi vào
+`AudioAssemblyState.turn_id` và nằm trong khoá chống trùng.
 
 ### Tham số điều chỉnh STT
 
-Toàn bộ nằm trong `StreamConfig` (`audio/transcription/config.py`), đọc từ biến môi trường
-qua `StreamConfig.from_env()`.
+Toàn bộ nằm trong `StreamConfig` (`audio/transcription/config.py`), được dựng bằng
+`StreamConfig.from_db()` từ bảng `platform_settings` qua `infrastructure.settings.cfg` — **không còn
+đọc biến môi trường `STT_*`** (`from_env()` đã bị bỏ). `cfg` khởi động bằng bộ mặc định cài sẵn
+(`_DEFAULTS`, trùng DB sau các migration 16/18/21/32/42) và làm mới từ `GET /internal/settings`
+(header `x-internal-token` = `INTERNAL_API_TOKEN`) mỗi `SETTINGS_REFRESH_INTERVAL` giây
+(mặc định **60**); mỗi stream mới dựng lại `StreamConfig` từ bản chụp hiện hành, không hot-reload giữa stream.
+Chi tiết ý nghĩa từng khoá: [stream-settings.md](./stream-settings.md).
 
 **Nhóm nhịp phát ngôn**
 
-| Biến môi trường | Mặc định trong mã | Ý nghĩa |
-|-----------------|-------------------|---------|
-| `STT_MIN_TRANSCRIBE_SECONDS` | `0.8` | Cửa sổ tối thiểu trước khi cho Whisper chạy |
-| `STT_PARTIAL_INTERVAL` | `0.9` | Khoảng giữa hai bản chép lời tạm (GPU) |
-| `STT_CPU_PARTIAL_INTERVAL` | `1.0` | Khoảng giữa hai bản tạm khi chạy CPU |
-| `STT_PARTIAL_WINDOW_SECONDS` | `6.0` | Bản tạm chỉ giải mã đoạn cuối này |
-| `STT_MAX_UTTERANCE_SECONDS` | `16` | Độ dài tối đa một phát ngôn |
-| `STT_TRAILING_SILENCE_SECONDS` | `0.9` | Khoảng lặng để chốt phát ngôn |
+| Khoá `platform_settings` | Mặc định | Ý nghĩa |
+|--------------------------|----------|---------|
+| `stt.min_transcribe_seconds` | `0.8` | Cửa sổ tối thiểu trước khi cho Whisper chạy |
+| `stt.partial_interval_seconds` | `0.9` | Khoảng giữa hai bản chép lời tạm (GPU) |
+| `stt.cpu_partial_interval_seconds` | `1.0` | Khoảng giữa hai bản tạm khi chạy CPU |
+| `stt.partial_window_seconds` | `6.0` | Bản tạm chỉ giải mã đoạn cuối này |
+| `stt.max_utterance_seconds` | `16` | Độ dài tối đa một phát ngôn |
+| `stt.trailing_silence_seconds` | `1.5` | Khoảng lặng để chốt phát ngôn (migration 32 nâng từ 0.9) |
+| `stt.idle_finalize_ms` | `1800` | Chốt phát ngôn đang chờ khi không có chunk nào đến trong khoảng này (tường đồng hồ); `0` tắt. **Chỉ có mặc định trong mã, chưa có dòng trong `platform_settings`** |
 
-Chú thích trong mã ghi công thức "Dual-Timer": server 0.9s + client post-final grace 0.2s
-= 1.1s.
+Chú thích trong mã nêu công thức "Dual-Timer": ngưỡng im lặng phía server (`stt.trailing_silence_seconds`)
+cộng thời gian ân hạn phía client sau bản chốt (`POST_FINAL_GRACE_MS`, xem `frontend/lib/interview/timing.ts`)
+bằng tổng độ trễ chốt lượt. Ngoài ra, `StreamConfig` còn có hằng cố định `min_speech_seconds` = 0.7 và
+`context_keep_seconds` = 10.0.
 
 **Nhóm cổng năng lượng và VAD**
 
-| Biến môi trường | Mặc định | Ý nghĩa |
-|-----------------|----------|---------|
-| `STT_VAD_FILTER` | `true` | Bật lọc VAD |
-| `STT_SPEECH_RMS` | `350` | Ngưỡng RMS coi là có tiếng nói |
-| `STT_SILENCE_RMS` | `500` | Ngưỡng RMS coi là im lặng |
-| `STT_INFER_MIN_RMS` | `400` | **Sàn cứng** — dưới mức này là tiếng ồn nền, không suy luận |
-| `STT_INFER_MIN_VAD_PROB` | `0.75` | Xác suất Silero tối đa trong cửa sổ phải vượt mức này |
-| `STT_NOISE_SPIKE_RMS` | `2000` | Ngưỡng nhận diện tiếng nổ ngắn (kéo ghế, va đập) |
-| `STT_NOISE_SPIKE_MAX_SEC` | `1.2` | Độ dài tối đa coi là tiếng nổ |
-| `STT_NOISE_SPIKE_MIN_VAD_PROB` | `0.85` | Tiếng nổ chỉ được qua nếu Silero rất tự tin |
+| Khoá | Mặc định | Ý nghĩa |
+|------|----------|---------|
+| (luôn bật) | — | VAD luôn bật: `vad_filter=True` cố định trong `from_db()` |
+| `stt.speech_rms` | `350` | Ngưỡng RMS coi là có tiếng nói |
+| `stt.silence_rms` | `300` | Ngưỡng RMS coi là im lặng; bị kẹp ≤ `speech_rms` (migration 42 hạ từ 500) |
+| `stt.infer_min_rms` | `350` | **Sàn cứng** — dưới mức này là tiếng ồn nền, không suy luận (migration 42 hạ từ 1000 để không bỏ rơi người nói nhỏ) |
+| `stt.infer_min_vad_prob` | `0.75` | Xác suất Silero tối đa trong cửa sổ phải vượt mức này |
+| `stt.weak_signal_rms_max` / `stt.weak_signal_min_vad_prob` | `1800` / `0.80` | Tín hiệu yếu dưới RMS này cần VAD mạnh hơn (migration 42 hạ từ 0.90) |
+| `stt.noise_spike_rms` | `2000` | Ngưỡng nhận diện tiếng nổ ngắn (kéo ghế, va đập) |
+| `stt.noise_spike_max_seconds` | `1.2` | Độ dài tối đa coi là tiếng nổ |
+| `stt.noise_spike_min_vad_prob` | `0.85` | Tiếng nổ chỉ được qua nếu Silero rất tự tin |
 
 Chú thích giải thích lý do đặt `infer_min_vad_prob = 0.75`: tiếng nói gần micro thường
 0.8–0.95, còn tiếng nói vọng trong phòng / tiếng cào thường 0.45–0.70 và trước đây từng
@@ -179,32 +199,33 @@ lọt vào Whisper gây ảo giác (hallucination).
 
 **Nhóm cổng giải mã Whisper**
 
-| Biến môi trường | Mặc định | Ý nghĩa |
-|-----------------|----------|---------|
-| `STT_NO_SPEECH_THRESHOLD` | `0.72` | Cổng no-speech; chú thích ghi đã nâng từ 0.6 để whisper.cpp bỏ ảo giác im lặng sớm hơn |
-| `STT_ENTROPY_THRESHOLD` | `2.2` | Cổng entropy; chặt hơn mức mặc định 2.4 của upstream, để cắt vòng lặp nhiễu |
-| `STT_COMPRESSION_RATIO_THRESHOLD` | `1.9` | Cổng tỷ lệ nén (phát hiện lặp) |
-| `STT_LOGPROB_THRESHOLD` | `-1.0` | Sàn `avg_logprob` của segment |
-| `STT_SEGMENT_NO_SPEECH_REJECT` | `0.85` | Chỉ loại segment gần như chắc chắn không phải tiếng nói (chú thích ghi trước đây là 0.7 — quá gắt) |
-| `STT_BEAM_SIZE` | `2` | Beam cho bản chép lời chốt |
-| `STT_PARTIAL_BEAM_SIZE` | `1` | Bản tạm dùng greedy để nhanh |
-| `STT_FORCE_LANGUAGE` | `true` | Khoá cứng ngôn ngữ theo session, chống trôi sang `pt`/`is`/`zh` |
+| Khoá | Mặc định | Ý nghĩa |
+|------|----------|---------|
+| `stt.no_speech_threshold` | `0.72` | Cổng no-speech; chú thích ghi đã nâng từ 0.6 để whisper.cpp bỏ ảo giác im lặng sớm hơn |
+| `stt.entropy_threshold` | `2.2` | Cổng entropy; chặt hơn mức mặc định 2.4 của upstream, để cắt vòng lặp nhiễu |
+| `stt.compression_ratio_threshold` | `2.4` | Tỷ lệ nén văn bản (engine tính bằng zlib); vượt ngưỡng thì **chỉ gắn `lowConfidence`** (nghi vòng lặp), không phải cổng loại bỏ (migration 42 nâng từ 1.9) |
+| `stt.logprob_threshold` | `-1.0` | Truyền cho whisper.cpp làm `logprob_thold`; trong engine chỉ loại segment khi âm thanh im lặng, ngược lại giữ văn bản và gắn `lowConfidence` |
+| `stt.low_confidence_logprob` | `-0.8` | `avg_logprob` dưới mức này đánh dấu segment được giữ là `lowConfidence` (báo cáo gạch chân "có thể nghe nhầm") |
+| `stt.repetition_max_repeat` | `3` | Số lần lặp liên tiếp của một từ/cặp từ bị coi là vòng giải mã (kẹp ≥ 2); từ láy tiếng Việt ("rất rất") được cho phép |
+| `stt.beam_size` | `2` | Beam cho bản chép lời chốt (bản tạm luôn greedy, beam 1 cố định trong mã) |
+| `stt.force_language` | `true` | Khoá cứng ngôn ngữ theo session, chống trôi sang `pt`/`is`/`zh` |
+
+Các khoá `stt.segment_no_speech_reject` và `stt.partial_beam_size` **đã bị xoá** ở migration 42 (whisper.cpp
+không có no_speech_prob theo segment; partial luôn greedy).
 
 Chú thích ghi rõ: beam search là chi phí CPU chủ đạo, nên bản tạm dùng greedy còn bản chốt
-dùng beam nhỏ để cân bằng độ chính xác.
+dùng beam nhỏ để cân bằng độ chính xác. Bản chép lời có độ tin cậy thấp **không** còn bị bỏ tuyệt đối: mã giữ văn bản
+và gắn cờ `lowConfidence` (trừ khi âm thanh im lặng).
 
-Về `logprob_threshold`, chú thích nêu đã **bỏ ngoại lệ "soft-keep"**: bản chép lời có độ
-tin cậy thấp không bao giờ được đưa tới `RouteNextTurn`.
+**Tham số VAD của Silero** (`_DEFAULT_VAD_PARAMETERS`, admin chỉnh được từ migration 42)
 
-**Tham số VAD của Silero** (`_DEFAULT_VAD_PARAMETERS`)
-
-| Tham số | Giá trị |
-|---------|---------|
-| `threshold` | `0.55` |
-| `min_speech_duration_ms` | `250` |
-| `max_speech_duration_s` | `inf` |
-| `min_silence_duration_ms` | `400` |
-| `speech_pad_ms` | `600` (bị chặn trên bởi `MAX_SPEECH_PAD_MS = 600`) |
+| Tham số | Khoá | Giá trị |
+|---------|------|---------|
+| `threshold` | `stt.vad_threshold` | `0.55` |
+| `min_speech_duration_ms` | `stt.vad_min_speech_duration_ms` | `250` |
+| `max_speech_duration_s` | — | `inf` |
+| `min_silence_duration_ms` | `stt.vad_min_silence_duration_ms` | `400` |
+| `speech_pad_ms` | `stt.vad_speech_pad_ms` | `600` (bị chặn trên bởi `MAX_SPEECH_PAD_MS = 600`) |
 
 Chú thích: ngưỡng phát hiện vùng (0.55) cố ý **thấp hơn** cổng cứng
 `infer_min_vad_prob` (0.75) để tìm được biên phát ngôn, còn cổng cứng mới quyết định có
@@ -217,8 +238,8 @@ suy luận hay không.
 | `CPU_HEAVY_MODELS` | `large`, `large-v1`, `large-v2`, `large-v3`, `distil-large-v2`, `distil-large-v3` |
 | `CPU_FALLBACK_MODEL` | `base` |
 
-Chú thích: các model `large*` tự động hạ cấp khi buộc chạy CPU; `medium` được cho phép
-(chậm hơn realtime nhưng là chọn lựa của người dùng).
+Chú thích: các model `large*` tự động hạ cấp khi buộc chạy CPU (đường offline/công cụ; STT trực tuyến luôn dùng CUDA);
+`medium` được cho phép (chậm hơn realtime nhưng là chọn lựa của người dùng).
 
 ### Hotwords cho Whisper
 
@@ -228,23 +249,23 @@ Chú thích: các model `large*` tự động hạ cấp khi buộc chạy CPU; 
 | Hằng số | Nội dung |
 |---------|----------|
 | `MAX_STT_HOTWORDS` | 18 |
-| `ROLE_ARCHITECTURE_HOTWORDS` | `backend developer`, `frontend developer`, `fullstack`, `software engineer`, `microservices`, `systems architecture` |
+| `ROLE_ARCHITECTURE_HOTWORDS` / `ROLE_ARCHITECTURE_HOTWORDS_VI` | Rỗng (không còn mồi chức danh/cụm HR cố định) |
 | `INITIAL_PROMPT_STEMS` | Rỗng cho cả `en` và `vi` |
 
 **Điểm thiết kế quan trọng** — Chú thích ghi rõ: **không** dùng câu dẫn dạng câu hoàn chỉnh
 như "Professional IT interview." vì Whisper từng **lặp lại nguyên câu dẫn đó thành bản chép
-lời**, đặc biệt trên cửa sổ ngắn hoặc nhiễu. Các cụm vai trò được đưa vào dưới dạng mục
-`Keywords` để self-attention có thể chỉnh `"back and"` → `"backend"` mà không bị lặp.
+lời**, đặc biệt trên cửa sổ ngắn hoặc nhiễu; cũng **không** mồi chức danh/cụm HR đoán trước vì Whisper phát lại từ trong prompt lên
+im lặng/nhiễu. Chỉ từ khoá riêng của session (thuật ngữ JD, tên trường/công ty trong CV) được đưa vào dưới dạng mục
+`Keywords`; chất lượng bản chép lời chủ yếu được sửa bằng chép lại toàn bộ WAV offline.
 
-Ngân sách hotword: `jd_slots = MAX_STT_HOTWORDS - len(ROLE_ARCHITECTURE_HOTWORDS)` =
-18 − 6 = **12 chỗ** cho từ khoá lấy từ JD.
-
-`extract_jd_hotwords` quét JD và danh sách competency, so khớp với danh mục
-`_TECH_HOTWORD_CANDIDATES` (33 mục: `Docker`, `Kubernetes`, `K8s`, `React`, `ReactJS`,
-`Nodejs`, `Node.js`, `TypeScript`, `JavaScript`, `Python`, `Java`, `Go`, `Golang`, `CQRS`,
-`GraphQL`, `PostgreSQL`, `MongoDB`, `Redis`, `AWS`, `Azure`, `GCP`, `Kafka`, `gRPC`,
-`Spring`, `Django`, `FastAPI`, `Next.js`, `Vue`, `Angular`, `CI/CD`, `Terraform`, `Linux`,
-`Microservices`). Kết quả được chuẩn hoá: `Node.js` → `Nodejs`, `ReactJS` → `React`.
+Ngân sách hotword: phía ai-service `MAX_STT_HOTWORDS` = 18, nhưng **Gateway** mới là nơi chọn từ khoá và chỉ gửi tối đa **12**
+(`STT_HOTWORD_CAP` / `MAX_STREAM_HOTWORDS` = 12, mỗi từ ≤ `STT_HOTWORD_MAX_LEN` = 40 ký tự; `STT_ENTITY_RESERVED` = 4 chỗ dành riêng
+cho tên trường/công ty để kỹ năng không chiếm hết). `ai-service` **không** còn hàm `extract_jd_hotwords` hay danh mục
+`_TECH_HOTWORD_CANDIDATES`: `SttHotwordsService` (`api-gateway/src/interviews/stt-hotwords.service.ts`) lấy kỹ năng/thực thể từ CV
+có cấu trúc và JD; với vai trò IT (`isItRoleText`) bổ sung từ điển `IT_COMMON_TECH_LEXICON` (`backend`, `frontend`, `fullstack`, `Node.js`,
+`PostgreSQL`, `Docker`, `Kubernetes`, `Redis`, `microservices`, `Python`, `Golang`, `Java`, `AWS`, `React`, `TypeScript`, `database`, `API`),
+các thuật ngữ trùng từ tiếng Anh thông dụng (`React`, `Java`, `API`) chỉ khớp đúng kiểu chữ. Danh sách đi qua gRPC metadata
+`x-stt-hotwords` (mã hoá URI từng từ, kèm `x-stt-hotwords-encoding: uri`).
 
 `normalize_hotwords` loại trùng (không phân biệt hoa thường), bỏ token dài hơn 40 ký tự,
 và cắt theo `limit`.
@@ -258,7 +279,7 @@ Prompt phải **giữ nguyên trong suốt vòng đời stream** để không l�
 
 ```mermaid
 flowchart TD
-    REQ["GenerateTTS(text, voice_id, session_id)"] --> DIS{"TTS_DISABLED<br/>= true?"}
+    REQ["GenerateTTS(text, voice_id, session_id)"] --> DIS{"tts.disabled<br/>(platform_settings) = true?"}
     DIS -->|Có| ERR1["Ném TTSDisabledError<br/>→ gRPC FAILED_PRECONDITION<br/>Client dùng UI text-first"]
     DIS -->|Không| EMPTY{"text rỗng?"}
     EMPTY -->|Có| RET["Ghi warn, return (không phát chunk)"]
@@ -288,14 +309,14 @@ Getter `TTSService.provider` trả một trong năm giá trị:
 
 | Giá trị | Điều kiện |
 |---------|-----------|
-| `disabled` | `TTS_DISABLED=true` |
+| `disabled` | `tts.disabled=true` |
 | `hybrid` | Cả VieNeu và Piper khả dụng |
 | `vieneu` | Chỉ VieNeu |
 | `piper` | Chỉ Piper |
 | `unavailable` | Không engine nào khả dụng |
 
-`TTS_PROVIDER` nhận `vieneu` (mặc định) hoặc `piper`. Các giá trị cũ `edge`, `edge-tts`,
-`kokoro`, `hybrid` được **ánh xạ về `vieneu`** kèm cảnh báo "is retired".
+Khoá Admin `tts.provider` (không còn biến `TTS_PROVIDER`) nhận `vieneu` (mặc định) hoặc `piper`. Các giá trị cũ `edge`, `edge-tts`,
+`kokoro`, `hybrid` được **ánh xạ về `vieneu`** (`hybrid` lặng lẽ, ba giá trị còn lại kèm cảnh báo "is retired"); giá trị lạ → fail-closed.
 
 Hàm `_flip_to_piper(reason)` hạ cấp toàn bộ: bỏ VieNeu, bảo đảm Piper có mặt, và ghi log
 `"TTS fallback active: PiperTTSEngine (all languages)"`.
@@ -306,7 +327,13 @@ Hàm `_flip_to_piper(reason)` hạ cấp toàn bộ: bỏ VieNeu, bảo đảm P
 `try/except`. Nếu warm-up ném lỗi, log ở mức `critical` nhưng **service vẫn tiếp tục** với
 provider còn khả dụng. Sau đó log `"TTS provider ready: %s"`.
 
-`bootstrap_warmup` cũng gọi `piper.preload(("en", "vi"))`; lỗi ở bước này chỉ ghi cảnh báo.
+`bootstrap_warmup` cũng gọi `piper.preload(("en", "vi"))`; lỗi ở bước này chỉ ghi cảnh báo. Ngoài ra entrypoint chạy
+`audio.synthesis.assets` (`preload_required_piper_voices`) để tải sẵn cả hai giọng Piper (`vi_VN-vais1000-medium`, `en_US-lessac-medium`)
+vào `PIPER_VOICE_DIR` **trước** khi mở cổng gRPC.
+
+**Kiểm soát công suất (mặc định tắt)** — `TTS_MAX_CONCURRENCY` (mặc định 0 = không giới hạn) chặn số câu đang tổng hợp đồng thời
+(chỉ giữ slot khi engine đang sinh chunk, không giữ khi client đang kéo dữ liệu); `TTS_PHRASE_CACHE_MB` (mặc định 0 = tắt) cache audio của
+**câu cố định** của người phỏng vấn (lời kết, câu cầu nối/redirect) — câu cá nhân hoá không bao giờ khớp nên không bị lưu.
 
 ### Tham số VieNeu
 
@@ -314,24 +341,25 @@ VieNeu chỉ tổng hợp cho **phiên tiếng Việt** (voice_id = `vi`); nó t
 ngữ kỹ thuật tiếng Anh (React, Node.js…) trong cùng một lượt nhờ backbone Qwen3/sea-g2p, nên
 **không có giọng tiếng Anh riêng** cho VieNeu. Phiên tiếng Anh dùng Piper.
 
-Phần lớn tham số VieNeu do admin chỉnh khi đang chạy qua bảng `platform_settings`
-(`config_loader.cfg`, làm mới mỗi 60s); giá trị dưới đây là mặc định. Một vài tham số hạ tầng
-(first/stream chunk, zero-cross, edge fade) là hằng số module trong `vieneu_tts.py`.
+Toàn bộ tham số VieNeu do admin chỉnh khi đang chạy qua bảng `platform_settings`
+(`config_loader.cfg` / `infrastructure.settings.cfg`, làm mới mỗi `SETTINGS_REFRESH_INTERVAL` = 60s); giá trị dưới đây là mặc định (`_DEFAULTS` = DB sau migration 16/18/23/31/32).
+Backend VieNeu cố định `onnx` (`VieNeuTTSEngine(backend="onnx")`, không có biến `VIENEU_BACKEND`); tần số lấy mẫu đầu ra `48 kHz`.
+Các hằng `FIRST_CHUNK_SECONDS` / `STREAM_CHUNK_SECONDS` trong `engines/vieneu.py` chỉ là mặc định dự phòng của cùng khoá cấu hình.
 
-| Khoá cfg / Biến | Mặc định | Ghi chú |
-|-----------------|----------|---------|
-| `VIENEU_BACKEND` | `onnx` | |
-| `VIENEU_PRECISION` (`tts.vieneu.precision`) | `fp32` (compose) / `int8` (mặc định admin) | int8 nhanh & nhẹ hơn trên CPU; fp32 chất lượng vocoder tối đa |
-| `tts.vieneu.first_chunk_seconds` (`FIRST_CHUNK_SECONDS`) | `0.80` | Gói đầu đủ vượt đệm khởi động 0,60 giây của trình duyệt |
-| `tts.vieneu.stream_chunk_seconds` (`STREAM_CHUNK_SECONDS`) | `1.50` | Chunk kế tiếp (ít mối nối WAV hơn) |
+| Khoá cfg | Mặc định | Ghi chú |
+|----------|----------|---------|
+| `tts.vieneu.precision` | `int8` | int8 nhanh & nhẹ hơn trên CPU; fp32 chất lượng vocoder tối đa. **Khởi động lại** |
+| `tts.vieneu.first_chunk_seconds` | `0.80` | Gói đầu đủ vượt đệm khởi động 0,60 giây của trình duyệt |
+| `tts.vieneu.stream_chunk_seconds` | `1.50` | Chunk kế tiếp (ít mối nối WAV hơn) |
 | `tts.vieneu.zero_cross_window_seconds` | `0.050` | Cửa sổ tìm điểm cắt zero-crossing |
 | `tts.vieneu.edge_fade_ms` | `4` | Fade rất ngắn ở biên gói để chống click/pop |
 | `tts.vieneu.short_utterance_chars` | `800` | Text ≤ mức này tổng hợp một lần (tránh mối nối câu) |
 | `tts.vieneu.target_peak` | `0.88` | Mức đỉnh chuẩn hoá đầu ra |
-| `tts.vieneu.voice_vi` (`VIENEU_VOICE_VI`) | `Đoan Trang` | Giọng tiếng Việt |
-| `tts.vieneu.style_vi` (`VIENEU_STYLE_VI`) | `tu_nhien` | `tu_nhien` / `tin_tuc` / `ke_chuyen` |
-| `tts.vieneu.silence_p` | `0.35` | Nhịp nói (xác suất khoảng nghỉ) — chỉ chỉnh qua Admin Settings |
-| `tts.vieneu.temperature` | `0.75` | Mức biểu cảm giọng — chỉ chỉnh qua Admin Settings |
+| `tts.vieneu.voice_vi` | `Đoan Trang` | Giọng tiếng Việt (10 preset cho phép) |
+| `tts.vieneu.style_vi` | `tu_nhien` | `tu_nhien` / `tin_tuc` / `ke_chuyen` |
+| `tts.vieneu.silence_p` | `0.20` | Nhịp nói (xác suất khoảng nghỉ; migration 32 hạ từ 0.35) |
+| `tts.vieneu.temperature` | `0.82` | Mức biểu cảm giọng (migration 23 nâng từ 0.75) |
+| `tts.pronunciation_lexicon` | rỗng | JSON `{"K8s":"Kubernetes"}` hoặc `K8s=Kubernetes` — chuẩn hoá cách đọc thuật ngữ |
 
 ### Tham số Piper
 
@@ -341,8 +369,8 @@ Phần lớn tham số VieNeu do admin chỉnh khi đang chạy qua bảng `plat
 | `PIPER_VOICE_VI` | `vi_VN-vais1000-medium` |
 | `PIPER_VOICE_EN` | `en_US-lessac-medium` |
 
-Giọng Piper **không nướng vào image**; chúng được tải chậm từ Hugging Face vào volume
-bind-mount ở lần dùng đầu tiên.
+Giọng Piper **không nướng vào image**; chúng được tải từ Hugging Face vào volume bind-mount
+(`./data/piper_voices`) bởi bước preflight khi khởi động (xem trên); mã mặc định `PIPER_VOICE_DIR` là `data/piper_voices`, compose đặt `/app/data/piper_voices`.
 
 ### Tham số ONNX Runtime / OpenMP
 
@@ -366,7 +394,7 @@ Chú thích trong `docker-compose.yml`: `intra_op` không nên vượt số CPU 
 | `DEFAULT_CHUNK_SIZE` | 4096 |
 | `TTSConfig.default_voice_id` | `en` |
 
-Cả hai engine phát **WAV theo câu** (`sequence_number` tăng dần, `is_final=False`), không
+`TTSConfig` ở trên là cấu hình khung của `TTSService`; VieNeu thực tế xuất `48 kHz` (`DEFAULT_SAMPLE_RATE = 48_000` trong `engines/vieneu.py`). Cả hai engine phát **WAV theo câu** (`sequence_number` tăng dần, `is_final=False`), không
 phải PCM thô — nhờ đó client có thể phát ngay câu đầu trong khi các câu sau còn đang tổng hợp.
 
 ## 13.4. Pipeline LLM — lựa chọn nhà cung cấp
@@ -378,12 +406,13 @@ flowchart TD
     START["LLMService.__init__"] --> KEY["openai_key = OPENAI_API_KEY<br/>hoặc INTERVIEW_LLM_API_KEY (đã trim)"]
     KEY --> SK{"openai_key bắt đầu<br/>bằng 'sk-'?"}
 
-    SK -->|Có| OAI["provider = 'openai'<br/>base_url = INTERVIEW_LLM_BASE_URL<br/>(mặc định https://api.openai.com/v1)<br/>model = INTERVIEW_LLM_MODEL (mặc định gpt-4o-mini)<br/>fallback_models = [] (danh sách rỗng)<br/>timeout = INTERVIEW_LLM_TIMEOUT (mặc định 45s)<br/>use_json = True"]
+    SK -->|Có| OAI["provider = 'openai'<br/>base_url = INTERVIEW_LLM_BASE_URL<br/>(mặc định https://api.openai.com/v1)<br/>model = INTERVIEW_LLM_MODEL (mặc định gpt-4o-mini)<br/>fallback_models = [] (danh sách rỗng)<br/>use_json = True"]
 
-    SK -->|Không| GRQ["provider = 'groq'<br/>api_key = GROQ_API_KEY<br/>base_url = GROQ_BASE_URL<br/>(mặc định https://api.groq.com/openai/v1)<br/>model = INTERVIEW_GROQ_MODEL<br/>→ GROQ_MODEL → openai/gpt-oss-120b<br/>fallback_models = INTERVIEW_GROQ_FALLBACK_MODELS<br/>(nếu rỗng thì dùng chuỗi mặc định của GroqLLMClient)<br/>timeout = SESSION_SUMMARY_TIMEOUT (180s)<br/>use_json = True"]
+    SK -->|Không| GRQ["provider = 'groq'<br/>api_key = GROQ_API_KEY<br/>base_url = GROQ_BASE_URL<br/>(mặc định https://api.groq.com/openai/v1)<br/>model = INTERVIEW_GROQ_MODEL<br/>→ GROQ_MODEL → openai/gpt-oss-120b<br/>fallback_models = INTERVIEW_GROQ_FALLBACK_MODELS<br/>(nếu rỗng thì dùng chuỗi mặc định của GroqLLMClient)<br/>use_json = True"]
 
-    OAI --> CLIENT["GroqLLMClient(api_key, model, base_url,<br/>timeout, fallback_models, use_json_response_format)"]
-    GRQ --> CLIENT
+    OAI --> TMO["live_timeout = INTERVIEW_LLM_TIMEOUT (mặc định 12s)<br/>timeout client = max(live_timeout,<br/>INTERVIEW_LLM_LONG_TIMEOUT, mặc định 180s)"]
+    GRQ --> TMO
+    TMO --> CLIENT["GroqLLMClient(api_key, model, base_url,<br/>timeout, fallback_models, use_json_response_format)"]
     CLIENT --> LOG["Log: provider, model, base_url, timeout,<br/>fallback_count, has_key (bool — KHÔNG log khoá)"]
 ```
 
@@ -396,10 +425,15 @@ OpenAI chat completions.
 |---------|---------|
 | `QUESTION_GENERATION_TIMEOUT` | 120.0 giây |
 | `ANSWER_EVALUATION_TIMEOUT` | 120.0 giây |
-| `SESSION_SUMMARY_TIMEOUT` | 180.0 giây |
+| `SESSION_SUMMARY_TIMEOUT` | 180.0 giây (mặc định của `INTERVIEW_LLM_LONG_TIMEOUT`) |
+| `DEFAULT_INTERVIEW_LLM_TIMEOUT` | 12.0 giây — ngân sách tổng cho lượt sống (lời chào / câu hỏi / `RouteNextTurn`), gồm cả chuỗi model dự phòng, OpenAI fallback và sinh lại câu trùng; hết hạn thì nhánh dự phòng tất định của người gọi tiếp quản |
+| `DUPLICATE_REGEN_MIN_SECONDS` | 3.0 giây — chỉ sinh lại câu trùng khi ngân sách còn ≥ mức này |
 
-Chú thích ghi rõ các giá trị này đã được nâng lên so với yêu cầu gốc (10s / 15s / 20s)
-để phù hợp suy luận trên CPU.
+Chú thích ghi rõ ba hằng đầu đã được nâng lên so với yêu cầu gốc (10s / 15s / 20s)
+để phù hợp suy luận trên CPU; lượt sống bị chặn bởi ngân sách 12 giây qua `llm_call_budget` (làn `LANE_LIVE`).
+
+**Giới hạn đồng thời theo làn** (`cv_analysis/llm_client/lanes.py`): `GROQ_LIVE_MAX_CONCURRENT_CALLS` = 8 (lượt sống),
+`LLM_EVAL_MAX_CONCURRENT_CALLS` = 4 (chấm điểm), `GROQ_MAX_CONCURRENT_CALLS` = 2 (batch/CV).
 
 **Danh sách model dự phòng Groq mặc định** (mặc định trong `docker-compose.yml`):
 `openai/gpt-oss-20b`, `qwen/qwen3.6-27b`. Khi `INTERVIEW_GROQ_FALLBACK_MODELS` rỗng,
@@ -407,8 +441,8 @@ Chú thích ghi rõ các giá trị này đã được nâng lên so với yêu 
 
 **Phân tích CV dùng client riêng** — `create_llm_client` với `CVAnalysisConfig`:
 `LLM_PROVIDER` (mặc định `groq`), `GROQ_MODEL` (mặc định `openai/gpt-oss-120b`), hoặc
-máy chủ fine-tune cục bộ qua `LOCAL_FT_BASE_URL` (mặc định
-`http://host.docker.internal:8000/v1`) và `LOCAL_FT_MODEL` (mặc định `cv-evaluator-lora`).
+máy chủ fine-tune cục bộ qua `LOCAL_FT_BASE_URL` (mã mặc định `http://127.0.0.1:8000/v1`; `docker-compose` có thể đặt
+`host.docker.internal`), `LOCAL_FT_MODEL` (mặc định `cv-evaluator-lora`) và `LOCAL_FT_API_KEY` (mặc định `EMPTY`). `CV_ANALYSIS_OPENAI_MODEL` cho phép chọn model OpenAI riêng cho phân tích CV.
 
 ## 13.5. Sinh câu hỏi
 
@@ -425,6 +459,12 @@ máy chủ fine-tune cục bộ qua `LOCAL_FT_BASE_URL` (mặc định
 
 `ai_servicer.py` còn có lớp dự phòng thứ hai khi `llm_service is None`: chuỗi cứng song ngữ
 giới thiệu "TalentLens" và "AI Proctor".
+
+### Câu hỏi HR prescribed (không dùng LLM sinh câu)
+
+Khi Workflow Service gửi `prescribed_question_text` trong `QuestionRequest` (câu từ bộ câu hỏi của HR), `GenerateQuestion` **bỏ qua LLM**:
+`enforce_single_question` cắt về một câu hỏi, `extract_expected_concepts(expected_answer)` trích rubric, và trả `QuestionResponse` với
+`topic` = `question_source` (mặc định `campaign`), `difficulty_level` = `medium`, `question_id` UUID (Workflow đổi thành `hr-q-{index}`).
 
 ### Câu hỏi kỹ thuật (`generate_question`)
 
@@ -486,9 +526,10 @@ current_phase, skip_requested)` trả một trong ba giá trị: `cv_discovery`,
 | `confirm` | Ứng viên có vẻ nêu một chủ đề nhưng ASR không chắc (méo âm, confidence 0.60–0.85). Chỉ **xác nhận** đã nghe đúng, **không** hỏi kiến thức |
 | `meta` | Ứng viên **tương tác** với người phỏng vấn thay vì trả lời: kiểm tra âm thanh, nhờ nhắc/diễn giải lại/nói chậm, hỏi câu hiện tại nghĩa là gì, cần một chút thời gian. `meta_subtype` ∈ `logistics` / `clarify_question` / `decline_help`; hệ thống re-anchor về câu hỏi hiện tại và **không** để lộ `EXPECTED_CONCEPTS` |
 
-Tham số chung: `spoken_text` (bắt buộc) và `reason` (tuỳ chọn, tối đa 10 từ). `follow_up`
+Tham số chung: `spoken_text` (bắt buộc, dưới 30 từ theo mô tả tool) và `reason` (tuỳ chọn, tối đa 10 từ). `follow_up`
 và `confirm` có thêm `topic`, `confidence`, `evidence`, `is_explicit`, `value`; `meta` có
-`meta_subtype`. `additionalProperties: false`.
+`meta_subtype`; mọi tool có thể kèm `overlap_hits`, `concepts_covered_delta`, `relevance`, `missing_concepts`. `additionalProperties: false`.
+Mã nguồn tool nằm ở `interview/turn_routing/tool_schema.py` (service ở `turn_routing/service.py`, chính sách phản hồi ở `response_policy.py`).
 
 Ánh xạ `ROUTE_TOOL_TO_ACTION`: `encourage`→`encourage`, `clarify`→`clarify`,
 `redirect`→`redirect`, `move_next_question`→**`next`**, `follow_up`→`follow_up`,
@@ -525,8 +566,9 @@ chính.
 `clarify_count >= 1` → ưu tiên next; `consecutive_redirects >= 1` → ưu tiên next kèm câu
 rào HR ngắn, **không** redirect lần nữa.
 
-**Giới hạn đầu ra** — `spoken_text` khác rỗng, đúng ngôn ngữ yêu cầu, **dưới 30 từ**
-(1–2 câu ngắn cho TTS nhanh). `reason` tối đa 10 từ, chỉ dùng nội bộ.
+**Giới hạn đầu ra** — `spoken_text` khác rỗng, đúng ngôn ngữ yêu cầu, **dưới 30 từ** theo prompt/mô tả tool
+(1–2 câu ngắn cho TTS nhanh); sau khi nhận, mã còn cắt cứng ở **48 từ** (`prepare_spoken_turn`), gỡ danh từ riêng không có căn cứ và
+chỉ giữ một câu hỏi. `reason` tối đa 10 từ, chỉ dùng nội bộ.
 
 ### Chỉ thị liêm chính ẩn
 
@@ -537,10 +579,10 @@ Chỉ thị yêu cầu: **không** đề cập gian lận, giám sát hay điể
 `spoken_text` bằng lời khen ấm áp về sự lưu loát, rồi nhẹ nhàng khuyến khích ứng viên nói
 tự nhiên hơn theo góc nhìn của chính họ.
 
-Khi chỉ thị này bật, giới hạn độ dài `spoken_text` được nới từ 30 lên **48 từ**.
+Mã hiện cắt `spoken_text` ở **48 từ** cho mọi lượt (không còn phân biệt 30/48 theo chỉ thị này).
 
-Cờ `_last_turn_scripted` được đặt bởi `iter_stream_audio` **chỉ khi** `kafka_published`
-thành công, và được **tiêu thụ một lần** (`_consume_last_turn_scripted` dùng `pop`).
+Cờ `_last_turn_scripted` được đặt bởi `iter_stream_audio` khi `audio.assembled` đã publish (hoặc đã xếp job offline STT nền và sẽ được gỡ nếu
+publish thất bại — xem 13.2), và được **tiêu thụ một lần** (`_consume_last_turn_scripted` dùng `pop`).
 
 ### Luồng thực thi
 
@@ -565,28 +607,35 @@ flowchart TD
     ADD --> USER["user_prompt = ROUTE_NEXT_TURN_USER_TEMPLATE.format(<br/>language, current_question, answer_text,<br/>encourage_count, clarify_count, consecutive_redirects,<br/>history, job_description, cv_summary)"]
 
     USER --> TOOLCAP{"llm_client có<br/>generate_tool_call?"}
-    TOOLCAP -->|Có| TOOLCALL["generate_tool_call(tools=ROUTE_NEXT_TURN_TOOLS,<br/>temperature=0.2, max_tokens=80,<br/>tool_choice='required')"]
+    TOOLCAP -->|Có| TOOLCALL["generate_tool_call(tools=ROUTE_NEXT_TURN_TOOLS,<br/>temperature=0.2, max_tokens=320,<br/>tool_choice='required')"]
     TOOLCALL --> MAP{"tool_name có trong<br/>ROUTE_TOOL_TO_ACTION?"}
     MAP -->|Không| RAISE["Ném ValueError 'unknown tool: ...'"]
-    MAP -->|Có| PARSED["parsed = { action, spoken_text,<br/>reason: truncate_route_reason(reason hoặc 'tool:{name}') }"]
-    TOOLCAP -->|Không| JSONMODE["generate_json(temperature=0.2, max_tokens=80)<br/>+ truncate_route_reason nếu có khoá reason"]
+    MAP -->|Có| PARSED["parsed = { action, spoken_text, meta_subtype,<br/>reason: truncate_route_reason(reason hoặc 'tool:{name}'),<br/>overlap_hits, follow_up, concepts_covered_delta,<br/>relevance, missing_concepts }"]
+    PARSED --> FUV["apply_follow_up_validation (bằng chứng verbatim + confidence):<br/>follow_up/confirm không đạt → 'next' + câu cầu nối từ ROUTE_BRIDGE_POOL_NEXT<br/>action = meta → compose_meta_spoken (ack + nhắc lại câu hiện tại,<br/>không lộ expected_concepts)"]
+    TOOLCAP -->|Không| JSONMODE["generate_json(temperature=0.2, max_tokens=220)<br/>+ truncate_route_reason nếu có khoá reason"]
 
-    PARSED --> VALIDATE["RouteNextTurnResult.model_validate(parsed)<br/>pydantic: action ∈ Literal, spoken_text min_length=1<br/>normalize_action: 'move_next_question' → 'next'"]
-    JSONMODE --> VALIDATE
-    VALIDATE --> CLAMP["clamp_spoken_text(spoken_text,<br/>max_words = 48 nếu nudge, ngược lại 30)"]
+    FUV --> VALIDATE["RouteNextTurnResult.model_validate(parsed)<br/>pydantic: action ∈ Literal, spoken_text min_length=1<br/>normalize_action: 'move_next_question' → 'next'"]
+    JSONMODE --> FUV
+    VALIDATE --> CLAMP["prepare_spoken_turn(spoken_text, max_words = 48):<br/>clamp → scrub danh từ riêng không có căn cứ → một câu hỏi"]
     CLAMP --> LCHECK{"validate_spoken_language(spoken, lang)?"}
     LCHECK -->|Không khớp| WARN["Ghi warn 'language mismatch; keeping text'<br/>VẪN GIỮ văn bản"]
     LCHECK -->|Khớp| OK
     WARN --> OK["Log 'RouteNextTurn ok' kèm action, lang, time_ms, reason<br/>return RouteNextTurnResponse"]
 
     RAISE --> CATCH1
-    VALIDATE -.->|ValidationError| CATCH1["Ghi warn 'RouteNextTurn fallback to next'<br/>return route_next_turn_fallback(lang, 'fallback:{exc}')"]
+    VALIDATE -.->|ValidationError| CATCH1["Ghi warn 'RouteNextTurn fallback to next'<br/>return route_next_turn_fallback(lang, 'fallback:{exc}', request)"]
     TOOLCALL -.->|GroqLLMClientError / TypeError / ValueError / KeyError| CATCH1
     TOOLCALL -.->|"Exception khác"| CATCH2["logger.exception<br/>return route_next_turn_fallback(lang, 'unexpected:{exc}')"]
 ```
 
 Chú thích của `except Exception` cuối cùng ghi rõ mục tiêu: **không bao giờ làm sập buổi
 phỏng vấn trực tiếp**.
+
+**Dự phòng khi router lỗi** (`route_next_turn_fallback(lang, reason, request)`): không có `request` (đường stub) → `next` với
+`ROUTE_FALLBACK_SPOKEN`. Có `request`: nếu câu trả lời **không đủ thực chất** (dưới `ROUTER_ERROR_SUBSTANTIVE_MIN_WORDS`: 8 từ cho `en`, 12 từ cho `vi`) và câu hỏi hiện tại chưa
+được nhắc lại → `meta` với `ROUTE_REPEAT_QUESTION_TEMPLATE` (nhắc lại câu hỏi, Workflow giữ nguyên câu hỏi và có trần `maxMetaPerQuestion`);
+ngược lại → `next` với câu cầu nối chọn từ `ROUTE_BRIDGE_POOL_NEXT` bằng băm tất định theo session. Vì vậy `RouteNextTurn` ở AI Service hầu như không
+trả lỗi gRPC; Workflow Service chỉ thấy lỗi khi chính cuộc gọi gRPC thất bại.
 
 **Kiểm tra ngôn ngữ heuristic** (`validate_spoken_language`)
 
@@ -609,13 +658,25 @@ Kết quả kiểm tra **không** chặn phản hồi — chỉ ghi cảnh báo.
 `recommendations`, **`coverage[]`** (ma trận phủ `covered`/`vague`/`missing` + trích dẫn)
 và **`per_question[]`**. `evaluate_answer` (từng câu, mô tả dưới đây) và
 `generate_session_summary` (mục 13.8) chỉ chạy ở **đường dự phòng** khi `EvaluateSession`
-lỗi. `EvaluateSession` được `llm_service.evaluate_session` xử lý.
+lỗi. `EvaluateSession` được `llm_service.evaluate_session` → `interview/evaluation/session.py` xử lý:
+
+- **Dữ liệu vào**: Workflow gửi **mọi câu chính đã hỏi** (đã trả lời hay chưa), mỗi câu kèm mọi lượt trao đổi của ứng viên
+  (`exchanges`: câu trả lời chính, clarify, follow_up, confirm) và `expected_concepts`; AI Service nạp thêm các chương mức câu
+  (`load_sentence_chapters`) để căn trích dẫn.
+- **Một lượt gọi model** với `temperature = 0.0` (kết quả tất định), `max_tokens` = `900 + 500 × số câu`, kẹp trong [1500, 8000]; JSON hỏng/cụt được thử lại **một lần** với ngân sách ×1.5
+  (`RETRY_TOKEN_FACTOR`); hỏng lần hai → `LLMServiceError` và Workflow chuyển sang đường dự phòng.
+- **Bằng chứng ở bất kỳ đâu trong phiên**: câu trả lời của ứng viên ở lượt nào (kể cả lượt làm rõ/follow-up hoặc ở câu khác) đều là bằng chứng chấm điểm;
+  `session_verify.py` xác minh từng trích dẫn có thật trong lời ứng viên (`quote_found_in`), tự định vị lại nguồn, bỏ trích dẫn không có thật, đánh cờ
+  `[needs_human_review]` (không có bằng chứng, trích dẫn nằm trên đoạn nghe không rõ, thiếu mục, model tự đề nghị). Câu chưa có lời trả lời và không có bằng chứng ở nơi khác → **0 điểm**, `expected_answer_fit = no_match`.
+- **Điểm tổng tính bằng công thức, không phải số của model**: trung bình điểm từng câu (mỗi câu trọng số 1.0, làm tròn 1 chữ số) → `performance_rating` theo dải (xem 13.8).
+  Bản tóm tắt của model chỉ được giữ nếu không mâu thuẫn với điểm (`summary_contradicts`: nhắc điểm "x/10" khác điểm tính, hoặc từ khen/chê trái dải);
+  nếu mâu thuẫn thì gọi lại một lượt viết tóm tắt (`SUMMARY_WRITER_MAX_TOKENS` = 900), và cuối cùng là câu mẫu `FALLBACK_SUMMARY`.
 
 ```mermaid
 flowchart TD
     START["evaluate_answer(request, language_preference)"] --> PROMPT["user_prompt = ANSWER_EVALUATION_USER_TEMPLATE.format(<br/>question_text,<br/>answer_text[:5000],<br/>job_description_text[:3000],<br/>competencies hoặc 'general')"]
     PROMPT --> SYS["system_prompt = build_evaluation_system_prompt(language)"]
-    SYS --> DRAFT["generate_json(temperature=0.2, max_tokens=4096)"]
+    SYS --> DRAFT["generate_json(temperature=0.0, max_tokens=4096)"]
     DRAFT --> LOOP["run_evaluation_loop(draft, generate_json,<br/>critic_user_prompt, revise_user_prompt, answer_text)"]
     LOOP --> MODEL["Model đã xác thực (pydantic, eval_models.py)"]
     MODEL --> LOG["Log: session_id, question_id, score,<br/>language, time_ms, needs_human_review"]
@@ -629,11 +690,10 @@ flowchart TD
     LOOP -.->|"Exception khác (pydantic, ...)"| E2["Ném LLMServiceError operation='evaluate_answer'"]
 ```
 
-**Vòng phê bình** (`eval_loop.run_evaluation_loop`) — sinh bản nháp, phê bình, chỉnh sửa,
-trả model có cờ `needs_human_review`.
+**Vòng phê bình** (`interview/evaluation/critic.py`, re-export qua `eval_loop.py`; `run_evaluation_loop`) — sinh bản nháp, phê bình, chỉnh sửa,
+trả model có cờ `needs_human_review`. Bật bởi `EVAL_CRITIC_ENABLED` (mặc định `true`). Prompt phê bình/chỉnh sửa mang cùng quy tắc "dữ liệu không đáng tin" (`UNTRUSTED_DATA_NOTICE`).
 
-**Chuẩn hoá `expected_answer_fit`** — `normalize_expected_answer_fit` trong
-`evaluation_ops.py`; chỉ bốn giá trị hợp lệ: `strong_match`, `partial_match`, `weak_match`,
+**Chuẩn hoá `expected_answer_fit`** — `normalize_expected_answer_fit` (`AnswerEvaluationMixin` / `evaluation_ops.py`); chỉ bốn giá trị hợp lệ: `strong_match`, `partial_match`, `weak_match`,
 `no_match`. Phía Gateway (`session-completion.service.ts`) chuẩn hoá lại lần nữa: hạ chữ
 thường, thay khoảng trắng và gạch nối bằng `_`, và loại giá trị ngoài tập.
 
@@ -646,12 +706,10 @@ Trường `hr_notes` được proto mô tả là ghi chú bằng ngôn ngữ th�
 flowchart TD
     START["generate_session_summary(request, language)"] --> FORMAT["Định dạng từng cặp Q&A:<br/>'Q{i}: ...\\nA{i}: ...\\nScore: {score}/10'<br/>Nối bằng dòng trống<br/>Rỗng → 'No questions answered.'"]
     FORMAT --> PROMPT["user_prompt = SESSION_SUMMARY_USER_TEMPLATE.format(qa_pairs)<br/>system_prompt = build_summary_system_prompt(language)"]
-    PROMPT --> DRAFT["generate_json(temperature=0.2, max_tokens=4096)"]
+    PROMPT --> DRAFT["generate_json(temperature=0.0, max_tokens=4096)"]
     DRAFT --> LOOP["run_summary_loop(draft, generate_json,<br/>critic_user_prompt, revise_user_prompt)"]
-    LOOP --> RATING{"performance_rating ∈<br/>{excellent, good, average,<br/>needs improvement, poor}?"}
-    RATING -->|Không| DERIVE["Suy ra từ overall_score:<br/>≥ 8.5 → excellent<br/>≥ 7.0 → good<br/>≥ 5.0 → average<br/>≥ 3.0 → needs improvement<br/>còn lại → poor"]
-    RATING -->|Có| TEXT
-    DERIVE --> TEXT["summary_text = model.summary_text<br/>hoặc 'Session completed. Please review<br/>individual question scores for details.'"]
+    LOOP --> RATING["overall_score, performance_rating = formula_overall(questions_and_answers):<br/>trung bình điểm từng câu (kẹp 0–10, làm tròn 1 chữ số),<br/>không bao giờ lấy số của model (rỗng → 0 / poor)<br/>≥ 8.5 → excellent · ≥ 7.0 → good · ≥ 5.0 → average<br/>≥ 3.0 → needs improvement · còn lại → poor"]
+    RATING --> TEXT["summary_text = model.summary_text<br/>hoặc 'Session completed. Please review<br/>individual question scores for details.'"]
     TEXT --> HR{"needs_human_review?"}
     HR -->|Có| FLAG["summary_text += '\\n[needs_human_review]'"]
     HR -->|Không| LISTS
@@ -764,31 +822,48 @@ flowchart LR
         OS[("observable_signals<br/>từ frontend")]
         QA[("interview_qa.feedback<br/>.proctor_signals.cadence")]
         WAV[("WAV câu trả lời<br/>trên MinIO")]
+        PE[("proctoring_events (client),<br/>session_interrupt_events,<br/>interview_sessions.capture_flags,<br/>interview_media (tts)")]
     end
 
-    subgraph AGG["Tổng hợp"]
-        VIS["vision_aggregate.py<br/>_aggregate_vision<br/>dùng MAX cho bộ đếm luỹ tích"]
-        CAD["artifact_latch.py<br/>_aggregate_cadence"]
-        VOI["voice_integrity.py<br/>VoiceprintAuditor + ECAPA ONNX"]
+    subgraph AGG["Tổng hợp (audit/integrity/)"]
+        VIS["vision.py<br/>_aggregate_vision<br/>dùng MAX cho bộ đếm luỹ tích"]
+        CAD["artifacts.py<br/>_aggregate_cadence"]
+        VOI["voice.py<br/>VoiceprintAuditor + ECAPA ONNX"]
+        SV["second_voice.py<br/>quét giọng thứ hai trong từng câu"]
+        PC["proctoring_context.py<br/>fetch_proctoring_context"]
     end
 
     subgraph OUT["Kết quả"]
-        TS["trust_score.py<br/>build_integrity_report"]
+        TS["scoring.py<br/>build_integrity_report"]
         DB[("integrity_reports")]
     end
 
     OS --> VIS
     QA --> CAD
     WAV --> VOI
+    WAV --> SV
+    PE --> PC
+    PC --> SV
+    VOI --> SV
     VIS --> TS
     CAD --> TS
     VOI --> TS
+    SV --> TS
+    PC --> TS
     TS --> DB
 ```
 
-**Vì sao dùng MAX cho tín hiệu thị giác** — Chú thích đầu `integrity_worker.py` ghi rõ:
-"MAX aggregation for cumulative frontend telemetry counters". Frontend gửi bộ đếm **luỹ
-tích**, nên lấy giá trị lớn nhất là đúng, còn lấy tổng sẽ đếm trùng.
+Các tệp `audit/integrity_worker.py`, `trust_score.py`, `vision_aggregate.py`, `voice_integrity.py`, `artifact_latch.py`… chỉ còn là alias tương thích tới `audit/integrity/*`.
+
+**Worker** — `IntegrityAuditWorker` (`audit/integrity/worker.py`) là consumer Kafka nhóm `ai-service-integrity-audit` trên topic `session.completed` và
+`session.media_ready` (cái sau chỉ kích hoạt cho phiên bị forfeit chưa có báo cáo); nó chờ "latch" artefact (`INTEGRITY_LATCH_MAX_RETRIES` = 5,
+`INTEGRITY_LATCH_WAIT_SEC` = 1.0) để audio/cadence đến muộn kịp vào DB, rồi ghi `integrity_reports` (nếu vẫn thiếu WAV thì ghi báo cáo `SKIPPED`).
+Heartbeat vào `worker_heartbeats` (`integrity-worker`), cổng sức khoẻ `WORKER_HEALTH_PORT` mặc định 8091.
+
+**Vì sao dùng MAX cho tín hiệu thị giác** — Chú thích đầu `vision.py` ghi rõ:
+"MAX (not SUM) for counters". Frontend gửi bộ đếm **luỹ
+tích**, nên lấy giá trị lớn nhất là đúng, còn lấy tổng sẽ đếm trùng; `face_in_frame_ratio` lấy **bản chụp mới nhất** theo `created_at`.
+Không có telemetry (vision tắt/WASM lỗi) thì tỷ lệ là `None` (chưa kiểm chứng), **không** phải 1.0.
 
 ### Phân tích nhịp nói (cadence)
 
@@ -797,8 +872,22 @@ tích**, nên lấy giá trị lớn nhất là đúng, còn lấy tổng sẽ �
 `audio.assembled` (khoá `cadence`), và Gateway ghi vào
 `interview_qa.feedback.proctor_signals.cadence`.
 
-Hai trường được dùng tường minh trong mã: `is_scripted_flag` (bool) và `wpm` (số từ mỗi
-phút, dùng khi ghi log).
+Kết quả `analyze_speech_cadence(segments_or_words, total_duration_sec, language=…)`: `wpm`, `thinking_pauses`, `pause_rate`, `is_scripted_flag`
+(bool) và `cadence_score` (0.3 nếu bị gắn cờ, ngược lại 1.0); với timing mức segment còn có `confidence = "ESTIMATED_FROM_SEGMENTS"`.
+Cờ `is_scripted_flag` = `wpm > ngưỡng` **và** `pause_rate < ngưỡng` (`pause_rate` = số lần ngắt > `CADENCE_PAUSE_GAP_SEC` trên tổng số từ):
+
+| Tham số (env) | Mức từ (word-level) | Mức segment |
+|---------------|---------------------|-------------|
+| WPM đọc thuộc (`CADENCE_WPM_SCRIPTED` / `CADENCE_SEGMENT_WPM_SCRIPTED`) | 150 | 165 |
+| Tỷ lệ ngắt tối đa (`CADENCE_PAUSE_RATE_SCRIPTED` / `CADENCE_SEGMENT_PAUSE_RATE_SCRIPTED`) | 0.02 | 0.01 |
+| Khoảng ngắt tính là "suy nghĩ" (`CADENCE_PAUSE_GAP_SEC`) | 0.50 s | 0.50 s |
+
+**Hệ số tiếng Việt** — WPM đếm số từ tách bằng khoảng trắng; tiếng Việt viết mỗi âm tiết một từ (~1.4 âm tiết/từ tiếng Anh) nên cùng tốc độ nói tự nhiên cho
+nhiều "từ" hơn. Khi tham số `language` bắt đầu bằng `vi` (và không truyền ngưỡng tường minh), **ngưỡng WPM được nhân `CADENCE_VI_WPM_FACTOR` (mặc định 1.4)**:
+word-level 150 → 210, segment 165 → 231 — để tốc độ nói tự nhiên bằng tiếng Việt không bị gắn nhầm là "đọc bài".
+Hệ số này **không** áp dụng cho ngưỡng tỷ lệ ngắt.
+
+Hai trường được dùng tường minh ở tầng stream: `is_scripted_flag` (bool) và `wpm` (số từ mỗi phút, dùng khi ghi log).
 
 **Namespace `proctor_signals`** — Chú thích trong `AudioAssembledConsumer` ghi rõ đây là
 namespace **chỉ dành cho HR**, và phản hồi lịch sử cho ứng viên phải lọc bỏ khoá này —
@@ -813,17 +902,48 @@ namespace **chỉ dành cho HR**, và phản hồi lịch sử cho ứng viên p
 | 3 | Nếu không tìm được: sắp theo `mtime`, lấy tệp đủ lớn sớm nhất; nếu không có tệp đủ lớn thì lấy tệp sớm nhất |
 | 4 | Các tệp còn lại trong `pool` (khác baseline) trở thành `turns` để so khớp |
 
-Ngưỡng tương đồng giọng: `VOICE_SIMILARITY_THRESHOLD`, mặc định **0.72**.
-Model: `ECAPA_MODEL_DIR=/opt/app-home/ecapa-onnx`.
+Ngưỡng tương đồng giọng (cosine giữa embedding baseline và từng lượt): `VOICE_SIMILARITY_THRESHOLD`, mặc định **0.40**
+(`DEFAULT_SIM_THRESHOLD`, hiệu chỉnh trên mẫu: cùng giọng 0.65–0.88, khác giọng 0.02–0.12). Lượt có điểm tương đồng dưới ngưỡng là **mismatch**:
+`overall_consistency_score` = 1 − mismatch/số lượt so sánh được; thẻ giọng `GREEN` (0 mismatch), `YELLOW` (1), `RED` (≥ 2).
+Model: `ECAPA_ONNX_PATH` (đường dẫn tệp) hoặc `ECAPA_MODEL_DIR` (+ `ecapa-tdnn.onnx`; mặc định `data/ecapa-onnx/ecapa-tdnn.onnx`; compose mount `./data/ecapa-onnx` → `/opt/app-home/ecapa-onnx` và đặt `ECAPA_ONNX_PATH`).
+Hỗ trợ WeSpeaker ECAPA (đầu vào fbank 80 chiều) và model PCM thô; không có model → embedder `spectral_fallback` (không phải mô hình người nói, nên quét giọng thứ hai ở dưới chuyển `UNVERIFIED`).
+Lượt ngắn hơn 0.5 s hoặc không giải mã được bị bỏ qua (`skipped`); baseline phải ≥ 1 s âm thanh dùng được, nếu không thì dùng lượt hợp lệ đầu tiên và đặt `baseline_substituted`.
 
 ### Trạng thái bỏ qua
 
 | `voice.status` | Điều kiện |
 |----------------|-----------|
 | `SKIPPED_INSUFFICIENT_AUDIO` | Ít hơn 2 tệp audio; hoặc có baseline nhưng không còn lượt nào để so |
-| `SKIPPED_NO_VALID_BASELINE` | Không chọn được baseline hợp lệ |
+| `SKIPPED_NO_VALID_BASELINE` | Không chọn được baseline hợp lệ (worker), hoặc không có tệp nào ≥ 1 s dùng được làm tham chiếu (`VoiceprintAuditor`) |
+| `SKIPPED_UNUSABLE_AUDIO` | Có baseline nhưng không lượt nào so sánh được (tất cả bị bỏ qua / quá ngắn) |
+| `COMPLETED` | Đã so sánh ít nhất một lượt (`verification: VERIFIED`) |
 
-Trong nhánh bỏ qua thứ hai, mã còn đặt `overall_consistency_score = 1.0` (mặc định tin cậy).
+Các nhánh bỏ qua đều mang `verification: UNVERIFIED` và **không** có `overall_consistency_score`; thành phần giọng khi đó bị loại khỏi điểm tin cậy (xem bên dưới).
+
+### Quét giọng thứ hai (`second_voice.py`)
+
+Điểm giọng cả câu chỉ phát hiện người khác khi họ chiếm cả lượt. Bước này cắt mỗi câu trả lời thành cửa sổ **1.5 s** (bước nhảy 0.5 s),
+nhúng từng cửa sổ có tiếng (RMS ≥ 0.01) và so với tâm embedding của câu tham chiếu (cần ≥ 3 cửa sổ tham chiếu). Chuỗi cửa sổ lệch kéo dài **≥ 2 s**
+(`MIN_EPISODE_MS`) thành một **episode** `second_voice` (mức `critical`, ghi vào `proctoring_events` với `source = 'server'`, khoá `srv:second_voice:{q}:{start}`,
+chạy lại thì xoá và chèn lại). Ngưỡng thích nghi theo từng ứng viên: `percentile 10 của độ tự tương đồng − 0.10`, kẹp trong [**0.25**, **0.40**]
+(trần chỉnh được bằng `SECOND_VOICE_SIM_THRESHOLD`). Cửa sổ trùng với TTS phát (tiếng vọng; dựa `interview_media` loại `tts` và `answer_start_ms`) bị loại.
+Thiếu model ECAPA / không có tham chiếu / tham chiếu quá ngắn → `status: UNVERIFIED` với `reason` tương ứng.
+
+### Điểm tin cậy (`scoring.py`)
+
+Ba thành phần có trọng số, **chuẩn hoá lại trên các thành phần đã kiểm chứng**: giọng **50%** (`VOICE_WEIGHT`, chỉ khi `voice.status = COMPLETED`),
+nhịp nói **25%** (`CADENCE_WEIGHT`, = 1 − số lượt bị gắn cờ / tổng lượt có cadence) và thị giác **25%** (`VISION_WEIGHT`, = tỷ lệ khuôn mặt trong khung, chỉ khi
+có telemetry và không có cờ `vision_unavailable`). Tỷ lệ thị giác bị chặn trên **0.5** nếu có nhiều khuôn mặt (`MULTIPLE_FACES_VISION_CAP`), **0.7** nếu nhìn đi chỗ khác
+> 30 000 ms (`LOOKING_AWAY_*`), và trừ **0.02/lần mất mặt, tối đa 0.30** (`FACE_MISSING_PENALTY_*`; đếm theo **episode** từ `proctoring_events`, chỉ dùng bộ đếm cũ khi phiên không có episode).
+
+Sau đó trừ các khoản hành vi (mỗi sự kiện, trần): ngắt phiên `INTERRUPT_PENALTY` 0.05/0.20; thoát toàn màn hình `FULLSCREEN_EXIT_PENALTY` 0.02/0.10; mất tiêu điểm cửa sổ `WINDOW_BLUR_PENALTY` 0.02/0.10;
+giọng thứ hai `SECOND_VOICE_PENALTY` 0.15/0.30. Điểm cuối kẹp [0, 1], làm tròn 2 chữ số. Thành phần không kiểm chứng được (giọng/nhịp/thị giác) được ghi trong `weights_applied.unverified_components`.
+
+Thẻ: `RED` nếu có cảnh báo bảo mật hoặc điểm < **0.45** (`RED_BELOW`); `GREEN` nếu điểm > **0.75** (`GREEN_ABOVE`); còn lại `YELLOW`. Ghi đè: tỷ lệ khuôn mặt < 0.2 → `RED`, < 0.5 → tối thiểu `YELLOW`;
+có episode giọng thứ hai → tối thiểu `YELLOW`; không kiểm chứng được cả giọng lẫn thị giác → tối thiểu `YELLOW` (không bao giờ hiện là "sạch"). **Phát hiện giả mạo telemetry**: vision "hoàn hảo"
+(`face_ratio ≥ 0.99`, không nhiều mặt, không nhìn đi) mà phía server có mismatch giọng hoặc cadence bị gắn cờ → thêm `security_alerts` ("ATTESTATION ANOMALY"), điểm bị chặn ở **0.35** và thẻ `RED`.
+
+`action_taken` = `FLAGGED_FOR_HR_REVIEW` nếu thẻ ≠ `GREEN`, ngược lại `NONE`; báo cáo luôn có `automated_verdict: false` — đây là tín hiệu tham khảo cho người duyệt, không phải kết luận tự động.
 
 ### Kết quả
 
@@ -837,7 +957,9 @@ Bảng `integrity_reports` với `UNIQUE (session_id)`:
 | `voice_biometrics` | JSONB | `{}` |
 | `behavioral_cadence` | JSONB | `{}` |
 | `action_taken` | `VARCHAR(64)` | `NONE` |
-| `scorecard` | JSONB | `{}` — chứa toàn bộ báo cáo |
+| `scorecard` | JSONB | `{}` — chứa toàn bộ báo cáo (`weights_applied`, `automated_verdict`, `review_notice`, `capture_flags`, `interrupt_reasons`, `session_status`, `second_voice`, `security_alerts`) |
+
+Lưu ý: `review_notice` (`REVIEW_NOTICE` trong `scoring.py`) và `disclaimer` của giọng thứ hai/voiceprint là chuỗi **tiếng Việt cố định** do AI Service ghi vào báo cáo; phía frontend hiển thị bản địa hoá theo ngôn ngữ giao diện qua `frontend/lib/integrity-notices.ts`.
 
 ## 13.11. Pipeline rich media
 
@@ -851,8 +973,18 @@ Bảng `integrity_reports` với `UNIQUE (session_id)`:
 | `build_chapters_for_qa(wav, question_index, timeline_offset_ms, language)` | Chép lời mức từ, nhóm thành câu, trả danh sách chương |
 
 Model dùng cho worker này: chính model Admin `stt.model` (mặc định `large-v3-turbo-q5_0`,
-cùng model với STT trực tuyến), thiết bị `RICH_MEDIA_WHISPER_DEVICE=auto` (GPU nếu có),
-trọng số đọc từ `./data/whisper-ggml` (mount chỉ đọc). `RICH_MEDIA_WHISPER_MODEL` chỉ dùng để ghi đè.
+cùng model với STT trực tuyến), thiết bị `RICH_MEDIA_WHISPER_DEVICE` (compose: `auto`, GPU nếu có),
+trọng số đọc từ `./data/whisper-ggml` (mount chỉ đọc). `RICH_MEDIA_WHISPER_MODEL` chỉ dùng để ghi đè. Backend whisper.cpp offline là một bản dùng chung toàn tiến trình (`offline_backend.py`)
+với khoá suy luận riêng (`_OFFLINE_INFER_LOCK`) để một lượt chép lại dài không bao giờ chen vào partial trực tuyến của câu sau; khi admin đổi `stt.model` thì backend cũ bị bỏ để giải phóng VRAM.
+
+**Hàng đợi công việc bền (`rich_media_jobs`)** — Kafka (`session.completed`, `session.media_ready`) chỉ là tín hiệu đánh thức; nguồn sự thật là bảng `rich_media_jobs` (`jobs.py`): job có **lease** (`RICH_MEDIA_JOB_LEASE_SECONDS` = 2700),
+thử lại luỹ thừa từ `RICH_MEDIA_RETRY_INITIAL_SECONDS` = 15 đến `RICH_MEDIA_RETRY_MAX_SECONDS` = 1800, tối đa `RICH_MEDIA_MAX_ATTEMPTS` = 8 lần rồi vào trạng thái `failed`.
+Vòng điều hoà `RICH_MEDIA_RECONCILE_INTERVAL_SECONDS` = 30 (lô `RICH_MEDIA_RECONCILE_BATCH_SIZE` = 20) tự xếp lại các phiên "không khoẻ"; mỗi lượt xử lý tối đa `RICH_MEDIA_JOBS_PER_PASS` = 5 job.
+Heartbeat vào `worker_heartbeats` (`rich-media-worker`), cổng sức khoẻ `WORKER_HEALTH_PORT` mặc định 8092.
+
+**Chép lại câu trả lời lúc ghép (offline re-STT)** — `offline_answer_stt.py` chép lại WAV từng câu bằng cùng hotwords phiên (prompt `Keywords:` ổn định), Silero VAD riêng cho offline
+(ngưỡng 0.35, ngắt 600 ms — thiên về recall), không điều kiện hoá văn bản trước. Khi bản trực tuyến và offline mâu thuẫn, `transcript_adjudication.py` chọn bảo thủ bằng LLM
+(`RICH_MEDIA_LLM_ADJUDICATION` = true trong compose, `RICH_MEDIA_ADJUDICATION_MODEL`, `RICH_MEDIA_ADJUDICATION_TIMEOUT` = 12 s).
 
 Ghi vào DB theo kiểu **xoá hết rồi chèn lại** (`_replace_chapters`) với
 `ON CONFLICT (session_id, question_index, sentence_index) DO UPDATE` — an toàn khi chạy lại.
@@ -861,7 +993,7 @@ Ghi vào DB theo kiểu **xoá hết rồi chèn lại** (`_replace_chapters`) v
 
 | Hàm | Vai trò |
 |-----|---------|
-| `stitch_pip_from_chunks(screen_chunks, camera_chunks, output_path, work_dir)` | Ghép bằng FFmpeg, trả `bool` |
+| `stitch_pip_from_chunks(screen_chunks, camera_chunks, output_path, work_dir)` | Ghép bằng FFmpeg (remux chunk → concat → overlay màn hình + camera; trộn thêm clip TTS đã lưu bằng `adelay`+`amix`+`alimiter` trong cùng một lượt `filter_complex`), trả `bool` |
 | `probe_duration_ms(path)` | Đo thời lượng tệp đầu ra |
 
 Đầu ra: `sessions/{sessionId}/pip/interview-pip.mp4`, `content_type=video/mp4`.
@@ -869,7 +1001,8 @@ Ghi vào DB theo kiểu **xoá hết rồi chèn lại** (`_replace_chapters`) v
 ### Chương dự phòng từ audio PiP
 
 Nếu không tạo được chương nào từ WAV câu trả lời nhưng tệp PiP tồn tại, worker trích audio
-từ PiP (`ensure_pcm_wav_16k(out_mp4, ...)`) rồi tạo chương với `question_index = 0`.
+từ PiP (`ensure_pcm_wav_16k(out_mp4, ...)`) rồi tạo chương gắn với câu có mốc media sớm nhất
+(`fallback_qi = min(media_start_by_q)`, hoặc 0 nếu không có mốc nào).
 
 Chú thích ghi lý do: tính năng tìm kiếm/nhảy nhanh ("Netflix seek") cần có chương, kể cả
 khi WAV bị thiếu hoặc gắn sai — ví dụ khi lượt chào chiếm mất đường dẫn audio của câu 1.
@@ -881,8 +1014,8 @@ khi WAV bị thiếu hoặc gắn sai — ví dụ khi lượt chào chiếm m�
 | Biến môi trường | `os.environ.setdefault("OMP_NUM_THREADS", "1")`, `setdefault("WHISPER_N_THREADS", "1")` |
 | Model | Admin `stt.model` — không hạ cấp |
 | Thiết bị | GPU (`auto`), một job mỗi lần → thêm VRAM của đúng một model |
-| Kafka | `max_poll_records=1`, `consumer_timeout_ms=1000` |
-| Consumer group | Riêng biệt (`ai-service-rich-media-lowprio`) để không tranh với integrity worker |
+| Kafka | `KAFKA_MAX_POLL_RECORDS` (mặc định 1), `MAX_POLL_INTERVAL_MS` = 1 200 000 |
+| Consumer group | Riêng biệt (`ai-service-rich-media-lowprio`, topic `session.completed` + `session.media_ready`) để không tranh với integrity worker |
 | Image | Dùng chung image `ai-service` (FFmpeg + whisper.cpp CUDA); model = Admin `stt.model`, chạy GPU |
 
 Chú thích đầu tệp ghi rõ: "Never runs on the live STT/TTS path — separate consumer group
@@ -890,7 +1023,8 @@ Chú thích đầu tệp ghi rõ: "Never runs on the live STT/TTS path — separ
 
 ## 13.12. Canary và ngân sách ngữ cảnh (phía AI Service)
 
-`interview/canary.py` và `interview/context_budget.py`.
+`interview/canary.py` và `interview/context_budget.py`. Biến: `CONTEXT_BUDGET_ENABLED` (mặc định `true`), `CONTEXT_BUDGET_CANARY_PERCENT` (mặc định 100; còn đọc `CANARY_PERCENT`),
+`CANARY_SESSION_SALT` (mặc định `talentlens-canary-v1`), `DUPLICATE_QUESTION_GUARD_ENABLED` (mặc định `true`), `DUPLICATE_QUESTION_OVERLAP_THRESHOLD`, `DUPLICATE_GUARD_AUTO_ROLLBACK` (mặc định `false`).
 
 | Hàm | Vai trò |
 |-----|---------|
@@ -907,6 +1041,8 @@ Chú thích đầu tệp ghi rõ: "Never runs on the live STT/TTS path — separ
 | `estimate_prompt_tokens(*parts)` | Ước lượng số token |
 | `turn_count_bucket(n)` | Phân nhóm số lượt cho log |
 | `clamp_spoken_text(text, max_words)` | Cắt `spoken_text` theo số từ |
+| `prepare_spoken_turn(text, allowlist_sources, language, max_words, answer_text)` | clamp → gỡ danh từ riêng không có căn cứ → chỉ giữ một câu hỏi (`enforce_single_question`) |
+| `extract_expected_concepts(expected_answer)` | Trích rubric từ đáp án mẫu của HR (câu prescribed) |
 
 **Điểm phối hợp ba service** — Thuật toán canary bucket giống nhau ở cả ba nơi:
 `int(sha256(session_id + ":" + salt).hexdigest(), 16) % 100`. Chú thích trong
@@ -997,7 +1133,7 @@ ngoài ra còn:
 
 - Loại bỏ mọi biến `{{...}}` không nằm trong danh sách `KNOWN_TEMPLATE_VARS`
   (`{{content_body}}`, `{{interview_url}}`, `{{candidate_name}}`, `{{campaign_title}}`,
-  `{{organization_name}}`, `{{recruiter_name}}`, `{{expires_at}}`).
+  `{{organization_name}}`, `{{recruiter_name}}`, `{{expires_at}}`, cùng hai ô bố cục của khung email dùng chung `{{heading}}` và `{{footer}}`).
 - Bắt buộc `{{content_body}}` tồn tại sau khi vệ sinh.
 
 Thiết kế hai lớp này đảm bảo ngay cả khi AI Service bị xâm phạm hoặc trả về payload
@@ -1025,71 +1161,114 @@ nguyên tắc không tự ý thay đổi nội dung người dùng.
 
 ## 13.14. Bảng tổng hợp biến môi trường AI Service
 
+Các tham số TTS/STT/điều tiết luồng **không** còn là biến môi trường: chúng nằm trong bảng `platform_settings` (xem [stream-settings.md](./stream-settings.md) và 13.2/13.3);
+bảng dưới chỉ gồm biến môi trường mà mã `ai-service/src` còn đọc (kèm giá trị compose khi khác mã).
+
 | Nhóm | Biến | Mặc định |
 |------|------|----------|
 | gRPC | `GRPC_PORT` | `50051` |
-| gRPC | `GRPC_MAX_WORKERS` | `10` |
+| gRPC | `GRPC_MAX_WORKERS` | `64` (mã và compose) |
+| gRPC | `GRPC_MAX_CONCURRENT_RPCS` | bằng `GRPC_MAX_WORKERS` |
+| gRPC | `GRPC_MAX_MESSAGE_BYTES` / `GRPC_MAX_METADATA_BYTES` | 16 MiB / 64 KiB |
 | gRPC | `GRPC_GRACE_PERIOD` | `5.0` giây |
+| Nội bộ | `INTERNAL_API_TOKEN` | — (bắt buộc ở compose; gửi trong header `x-internal-token` khi lấy settings) |
+| Cấu hình động | `SETTINGS_API_URL` | `http://api-gateway:3001/internal/settings` |
+| Cấu hình động | `SETTINGS_REFRESH_INTERVAL` / `SETTINGS_REQUEST_TIMEOUT` / `SETTINGS_RETRY_MAX_INTERVAL` | `60` / `3` / `60` giây |
+| Cấu hình động | `SETTINGS_AUTO_REFRESH` | `true` |
 | Kafka | `KAFKA_BROKERS` | `kafka:9092` |
+| Kafka | `KAFKA_MAX_HANDLER_ATTEMPTS` | `5` |
+| Kafka | `KAFKA_RETRY_BACKOFF_SECONDS` / `KAFKA_RETRY_BACKOFF_MAX_SECONDS` | `2` / `60` |
+| Kafka | `KAFKA_MAX_POLL_RECORDS` / `KAFKA_MAX_POLL_INTERVAL_MS` | `1` / `900000` |
 | MinIO | `MINIO_ENDPOINT` | `minio:9000` |
-| MinIO | `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` | `minioadmin` |
+| MinIO | `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` | **bắt buộc** (`required_env`, không có mặc định) |
 | MinIO | `MINIO_BUCKET` | `interview-platform` |
 | MinIO | `MINIO_SECURE` | `false` |
+| DB | `DATABASE_URL` | — (ưu tiên nếu có) |
 | DB | `DB_HOST` | `localhost` (trong compose: `postgres`) |
-| DB | `DB_PORT` | `5432` |
-| DB | `DB_NAME` | `interview_platform` |
-| DB | `DB_USER` | `interview` |
-| DB | `DB_PASSWORD` | `interview_secret` |
-| Flow control | `FLOW_CONTROL_MAX_BUFFER_BYTES` | `10485760` |
-| Flow control | `FLOW_CONTROL_HIGH_WATERMARK` | `0.80` |
-| Flow control | `FLOW_CONTROL_LOW_WATERMARK` | `0.50` |
-| LLM (phỏng vấn) | `OPENAI_API_KEY` / `INTERVIEW_LLM_API_KEY` | — |
+| DB | `DB_PORT` / `DB_NAME` / `DB_USER` | `5432` / `interview_platform` / `interview` |
+| DB | `DB_PASSWORD` | rỗng (không có mặc định; compose lấy từ `POSTGRES_PASSWORD`) |
+| DB | `DB_CONNECT_TIMEOUT` / `DB_POOL_MAX_CONNECTIONS` | `5` giây / `8` |
+| Trạng thái | `IDEMPOTENT_STORE_BACKEND` | `postgres` |
+| Trạng thái | `AI_SESSION_STATE_MAX_ENTRIES` / `AI_SESSION_STATE_TTL_SECONDS` | `5000` / `43200` (12 giờ) |
+| LLM (phỏng vấn) | `OPENAI_API_KEY` / `INTERVIEW_LLM_API_KEY` | — (khoá bắt đầu `sk-` chọn OpenAI) |
 | LLM (phỏng vấn) | `INTERVIEW_LLM_BASE_URL` | `https://api.openai.com/v1` |
 | LLM (phỏng vấn) | `INTERVIEW_LLM_MODEL` | `gpt-4o-mini` |
-| LLM (phỏng vấn) | `INTERVIEW_LLM_TIMEOUT` | `45` |
+| LLM (phỏng vấn) | `INTERVIEW_LLM_TIMEOUT` | `12` giây (ngân sách lượt sống) |
+| LLM (phỏng vấn) | `INTERVIEW_LLM_LONG_TIMEOUT` | `180` giây (client dùng cho chấm điểm/tóm tắt) |
 | LLM (Groq) | `GROQ_API_KEY` | — |
 | LLM (Groq) | `GROQ_BASE_URL` | `https://api.groq.com/openai/v1` |
 | LLM (Groq) | `GROQ_MODEL` | `openai/gpt-oss-120b` |
 | LLM (Groq) | `INTERVIEW_GROQ_MODEL` | `openai/gpt-oss-120b` |
-| LLM (Groq) | `INTERVIEW_GROQ_FALLBACK_MODELS` | `openai/gpt-oss-20b,qwen/qwen3.6-27b` (compose) |
+| LLM (Groq) | `INTERVIEW_GROQ_FALLBACK_MODELS` | rỗng trong mã (dùng chuỗi mặc định của client); `openai/gpt-oss-20b,qwen/qwen3.6-27b` (compose) |
+| LLM (làn đồng thời) | `GROQ_LIVE_MAX_CONCURRENT_CALLS` / `LLM_EVAL_MAX_CONCURRENT_CALLS` / `GROQ_MAX_CONCURRENT_CALLS` | `8` / `4` / `2` |
 | LLM (CV) | `LLM_PROVIDER` | `groq` |
-| LLM (CV) | `LOCAL_FT_BASE_URL` | `http://host.docker.internal:8000/v1` |
-| LLM (CV) | `LOCAL_FT_MODEL` | `cv-evaluator-lora` |
-| STT | `TRANSCRIPTION_STUB` | `true` trong mã, `false` trong compose |
-| STT | `WHISPER_MODEL` | `base` trong mã, `large-v3-turbo-q5_0` trong compose |
-| STT | `WHISPER_DEVICE` | `cuda` (compose) |
-| STT | `WHISPER_COMPUTE_TYPE` | rỗng |
+| LLM (CV) | `LOCAL_FT_BASE_URL` | `http://127.0.0.1:8000/v1` (mã) |
+| LLM (CV) | `LOCAL_FT_MODEL` / `LOCAL_FT_API_KEY` | `cv-evaluator-lora` / `EMPTY` |
+| LLM (CV) | `CV_ANALYSIS_MAX_PARALLEL` / `CV_ANALYSIS_OPENAI_MODEL` | `4` / rỗng |
+| LLM (CV) | `ANALYSIS_REPOSITORY_PERSIST` / `ANALYSIS_REPOSITORY_CACHE_MAX` | `true` / `512` |
+| Chấm điểm | `EVAL_CRITIC_ENABLED` | `true` |
 | STT | `WHISPER_MODEL_DIR` | `/opt/app-home/whisper-ggml` |
-| STT | 20 biến `STT_*` | Xem mục 13.2 |
-| TTS | `TTS_DISABLED` | `false` |
-| TTS | `TTS_PROVIDER` | `vieneu` |
-| TTS | Tham số VieNeu (`tts.vieneu.*` qua `platform_settings`) | Xem mục 13.3 |
-| TTS | 3 biến `PIPER_*` | Xem mục 13.3 |
+| STT | `WHISPER_STREAM_CONTEXTS` | `1` (1–8) |
+| STT | `WHISPER_LOAD_RETRY_BASE_SECONDS` / `WHISPER_LOAD_RETRY_MAX_SECONDS` | `15` / `60` |
+| STT | `STT_MAX_STREAMS` | `0` (không giới hạn) |
+| STT | `STT_PARTIAL_RATE` / `STT_PARTIAL_AUDIO_CTX` | `0` / `0` (tắt) |
+| STT | `SILERO_VAD_ONNX` | rỗng (đường tệp Silero tuỳ chọn) |
+| STT | `ASSEMBLE_OFFLINE_STT` / `ASSEMBLE_OFFLINE_STT_QUEUE_MAX` | `true` trong mã, `false` trong compose / `16` |
+| STT | Tham số STT khác (`stt.*`, `stream.flow.*`) | **Không phải biến môi trường** — xem `platform_settings` ở mục 13.2 |
+| TTS | `PIPER_VOICE_DIR` | `data/piper_voices` (mã), `/app/data/piper_voices` (compose) |
+| TTS | `PIPER_VOICE_VI` / `PIPER_VOICE_EN` | `vi_VN-vais1000-medium` / `en_US-lessac-medium` |
+| TTS | `TTS_MAX_CONCURRENCY` / `TTS_PHRASE_CACHE_MB` | `0` / `0` (tắt) |
+| TTS | Tham số VieNeu, `tts.provider`, `tts.disabled`, `tts.pronunciation_lexicon` | **Không phải biến môi trường** — `platform_settings` (13.3) |
 | Embedding | `EMBEDDING_MODEL_DIR` | `/opt/app-home/minilm-onnx` |
 | Embedding | `BAKED_EMBEDDING_HOME` | `/opt/baked-minilm-onnx` |
+| Embedding | `EMBEDDING_BATCH_SIZE` / `EMBEDDING_ORT_THREADS` | `32` / `2` |
 | Hugging Face | `HF_HOME` | `/opt/app-home/.cache/huggingface` |
 | Hugging Face | `HF_HUB_OFFLINE` | `0` |
 | Hugging Face | `HF_TOKEN` / `HUGGING_FACE_HUB_TOKEN` | rỗng |
-| ONNX / OMP | `ORT_INTRA_OP_NUM_THREADS` | `2` |
+| ONNX / OMP | `ORT_INTRA_OP_NUM_THREADS` | `2` (compose ai-service), `1` (worker) |
 | ONNX / OMP | `ORT_INTER_OP_NUM_THREADS` | `1` |
-| ONNX / OMP | `OMP_NUM_THREADS` | `2` |
+| ONNX / OMP | `OMP_NUM_THREADS` | `2` (ai-service), `1` (worker) |
 | ONNX / OMP | `OMP_WAIT_POLICY` | `PASSIVE` |
-| Integrity worker | `ECAPA_MODEL_DIR` | `/opt/app-home/ecapa-onnx` |
-| Integrity worker | `VOICE_SIMILARITY_THRESHOLD` | `0.72` |
-| Rich media worker | `RICH_MEDIA_WHISPER_MODEL` | `base` |
-| Rich media worker | `RICH_MEDIA_LATCH_SEC` | `8` |
-| Rich media worker | `RICH_MEDIA_LATCH_MAX_RETRIES` | `8` |
-| Rich media worker | `WHISPER_N_THREADS` | `1` |
+| Integrity worker | `ECAPA_MODEL_DIR` / `ECAPA_ONNX_PATH` | `/opt/app-home/ecapa-onnx` / `…/ecapa-tdnn.onnx` (compose) |
+| Integrity worker | `VOICE_SIMILARITY_THRESHOLD` | `0.40` |
+| Integrity worker | `SECOND_VOICE_SIM_THRESHOLD` | `0.40` |
+| Integrity worker | `INTEGRITY_LATCH_MAX_RETRIES` / `INTEGRITY_LATCH_WAIT_SEC` | `5` / `1.0` |
+| Integrity / Rich media | `WORKER_HEALTH_PORT` | `8091` (integrity) / `8092` (rich media) |
+| Integrity / Rich media | `WORKER_HEARTBEAT_INTERVAL_SECONDS` | `15` |
+| Cadence | `CADENCE_WPM_SCRIPTED` / `CADENCE_SEGMENT_WPM_SCRIPTED` | `150` / `165` |
+| Cadence | `CADENCE_PAUSE_RATE_SCRIPTED` / `CADENCE_SEGMENT_PAUSE_RATE_SCRIPTED` | `0.02` / `0.01` |
+| Cadence | `CADENCE_PAUSE_GAP_SEC` | `0.50` |
+| Cadence | `CADENCE_VI_WPM_FACTOR` | `1.4` (nhân ngưỡng WPM cho tiếng Việt) |
+| Rich media worker | `RICH_MEDIA_WHISPER_MODEL` | rỗng (dùng `stt.model`) |
+| Rich media worker | `RICH_MEDIA_WHISPER_DEVICE` | rỗng trong mã, `auto` trong compose |
+| Rich media worker | `RICH_MEDIA_LATCH_SEC` / `RICH_MEDIA_LATCH_MAX_RETRIES` | `8` / `8` |
+| Rich media worker | `RICH_MEDIA_JOB_LEASE_SECONDS` / `RICH_MEDIA_MAX_ATTEMPTS` | `2700` / `8` |
+| Rich media worker | `RICH_MEDIA_RETRY_INITIAL_SECONDS` / `RICH_MEDIA_RETRY_MAX_SECONDS` | `15` / `1800` |
+| Rich media worker | `RICH_MEDIA_RECONCILE_INTERVAL_SECONDS` / `RICH_MEDIA_RECONCILE_BATCH_SIZE` | `30` / `20` |
+| Rich media worker | `RICH_MEDIA_JOBS_PER_PASS` / `RICH_MEDIA_JOB_IDLE_SECONDS` / `RICH_MEDIA_JOB_JOIN_SECONDS` | `5` / `1.0` / `20` |
+| Rich media worker | `RICH_MEDIA_MIN_PIP_DURATION_RATIO` | `0.80` |
+| Rich media worker | `RICH_MEDIA_LLM_ADJUDICATION` / `RICH_MEDIA_ADJUDICATION_MODEL` / `RICH_MEDIA_ADJUDICATION_TIMEOUT` | `true` / — / `12` giây |
+| Rich media worker | `WHISPER_N_THREADS` | `1` (đặt bởi `setdefault` và compose) |
 | Rich media worker | `BAKED_WHISPER_HOME` | `/opt/baked-whisper-ggml` |
 | Canary | `CANARY_SESSION_SALT` | `talentlens-canary-v1` |
 | Canary | `CONTEXT_BUDGET_ENABLED` | bật (tắt khi `0`/`false`/`off`/`no`) |
-| Canary | `CONTEXT_BUDGET_CANARY_PERCENT` | `100` |
+| Canary | `CONTEXT_BUDGET_CANARY_PERCENT` (và `CANARY_PERCENT`) | `100` |
+| Canary | `DUPLICATE_QUESTION_GUARD_ENABLED` / `DUPLICATE_GUARD_AUTO_ROLLBACK` | `true` / `false` |
 | Tracing | `OTEL_EXPORTER_OTLP_ENDPOINT` | rỗng trong compose (tắt xuất trace) |
-
+| Môi trường | `APP_ENV` | rỗng (`development` trong compose) |
 
 ---
 
 ## 13.15. Thay đổi kiến trúc — Sửa lỗi khựng TTS / trễ STT (2026-Q3)
+
+> *Mục này là **ghi chép lịch sử** của một đợt sửa lỗi. Mã nguồn sau đó đã được tái cấu trúc, nên một số tên tệp/hằng số bên dưới không còn khớp
+> vị trí hiện tại: `ai-service/src/vieneu_tts.py` → `audio/synthesis/engines/vieneu.py` (gain đóng băng ở `audio/synthesis/audio_processing.py`);
+> `whisper_engine.py` → `audio/transcription/engines/whisper.py`; `StreamConfig.from_env()` và các biến `STT_*` trong `docker-compose.yml` đã bị bỏ
+> (cấu hình STT chỉ còn từ `platform_settings`, mặc định `partial_interval` 0.9 / `cpu_partial_interval` 1.0 / `min_transcribe` 0.8 vẫn giữ nguyên giá trị đã sửa);
+> bộ đệm jitter phía trình duyệt nay nằm ở `frontend/hooks/tts/use-web-audio-tts.ts` + `frontend/lib/tts-gapless-schedule.ts` với hằng
+> `TTS_PREBUFFER_BASE_SEC` = 0.6, `TTS_PREBUFFER_MAX_SEC` = 1.5, `TTS_PREBUFFER_UNDERRUN_STEP_SEC` = 0.3, `TTS_PREBUFFER_DECAY_STEP_SEC` = 0.1,
+> `PRIME_WAIT_FACTOR` = 1.4, `MIN_PRIME_WAIT_MS` = 400, `END_GRACE_MS` = 350. Hằng số `session-concluding.coordinator.ts` hiện là
+> `POST_STREAM_PLAYBACK_PAD_MS` = 4 500, `MIN_FALLBACK_TTL_MS` = 4 000, `ERROR_TTL_MS` = 8 000.*
 
 ### Bối cảnh vấn đề
 
@@ -1113,7 +1292,7 @@ Người dùng phản ánh ba triệu chứng rõ ràng:
 
 ---
 
-### Bản sửa: `ai-service/src/vieneu_tts.py`
+### Bản sửa: `ai-service/src/vieneu_tts.py` (nay: `audio/synthesis/engines/vieneu.py`)
 
 **`_UtteranceGain` — gain đóng băng theo phát ngôn**
 
@@ -1153,7 +1332,7 @@ yield pack ← queue.get()       |  _infer_lock
 
 ---
 
-### Bản sửa: `frontend/hooks/use-tts-player.ts`
+### Bản sửa: `frontend/hooks/use-tts-player.ts` (nay: `hooks/tts/use-web-audio-tts.ts`)
 
 **Adaptive jitter buffer thay thế prefetch cứng**
 
@@ -1210,7 +1389,7 @@ word-count `words × 420ms`.
 
 ---
 
-### Bản sửa: `ai-service/src/audio/transcription/config.py`
+### Bản sửa: `ai-service/src/audio/transcription/config.py` (`from_env()` đã bị bỏ)
 
 **`from_env()` — loại bỏ `cfg.getfloat()` trôi lẫn**
 
@@ -1230,7 +1409,7 @@ Sau khi sửa: `from_env()` dùng thuần `_env_float()` cho mọi trường, nh
 
 ---
 
-### Bản sửa: `docker-compose.yml`
+### Bản sửa: `docker-compose.yml` (các biến `STT_*` này sau đó đã bị gỡ)
 
 Ba default sai được sửa trong khối `environment` của service `ai-service`:
 
@@ -1242,7 +1421,7 @@ Ba default sai được sửa trong khối `environment` của service `ai-servi
 
 ---
 
-### Bản sửa: `ai-service/src/audio/transcription/whisper_engine.py`
+### Bản sửa: `ai-service/src/audio/transcription/whisper_engine.py` (nay: `engines/whisper.py`)
 
 **Partial đầu tiên xuất hiện sớm hơn**
 

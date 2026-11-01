@@ -30,6 +30,18 @@ nếu có.
 
 Refresh cookie được giới hạn path `/auth` để nó không đi kèm mọi request API.
 
+**Kiểm tra Origin cho POST dùng cookie** — `POST /auth/refresh` và `POST /auth/logout` gọi
+`assertTrustedCookieOrigin` (`common/cookie-csrf.ts`). Khi `COOKIE_SAMESITE=none`, request phải có
+`Origin` (hoặc `Referer`) nằm trong danh sách `CORS_ORIGINS`, nếu không trả `403`
+("Untrusted Origin for cookie auth" / "Missing Origin for cross-site cookie auth"). Với `lax`/`strict`
+bước kiểm tra này được bỏ qua.
+
+### Correlation ID
+
+`main.ts` đặt middleware đầu tiên: đọc header `x-request-id` (chỉ nhận khớp `^[A-Za-z0-9._:-]{1,128}$`),
+nếu không hợp lệ thì sinh UUID, rồi trả lại trong header phản hồi `x-request-id`. Giá trị này chạy
+trong `runWithCorrelationId` để log và trace dùng chung.
+
 ### CORS
 
 Cấu hình tại `api-gateway/src/common/cors-origins.ts`, dùng chung cho **cả REST và
@@ -61,6 +73,8 @@ cookie khỏi request.
 | `404 Not Found` | Không tìm thấy, **hoặc** cố ý dùng để che sự tồn tại của tài nguyên không có quyền |
 | `409 Conflict` | Xung đột dữ liệu (email đã đăng ký, slug trùng, hoặc `submission_id` đã dùng với payload câu trả lời khác) |
 | `410 Gone` | Thư mời đã hết hạn / thu hồi / hoàn thành |
+| `429 Too Many Requests` | Vượt `@RouteThrottle` (kèm header `Retry-After`), hết lượt AI đề xuất câu hỏi, hoặc vượt giới hạn telemetry proctor |
+| `503 Service Unavailable` | `CAPACITY_FULL` khi bắt đầu phỏng vấn (kèm `Retry-After`); workflow engine tạm thời không sẵn sàng khi nhận thư mời; `GET /health/ready` khi một phụ thuộc `down` |
 
 ## 7.2. Bảng tổng hợp toàn bộ endpoint
 
@@ -68,116 +82,150 @@ cookie khỏi request.
 |---|--------|-----------|-------|---------------|
 | 1 | GET | `/` | Đã đăng nhập | 200 |
 | 2 | GET | `/health` | `@Public` | 200 |
-| 3 | POST | `/auth/register` | `@Public` | 201 |
-| 4 | POST | `/auth/login` | `@Public` | 200 |
-| 5 | POST | `/auth/refresh` | `@Public` | 200 |
-| 6 | POST | `/auth/logout` | `@Public` | 204 |
-| 7 | GET | `/auth/me` | Đã đăng nhập | 200 |
-| 8 | POST | `/users/profile` | Đã đăng nhập | 201 |
-| 9 | GET | `/users/profile` | Đã đăng nhập | 200 |
-| 10 | PATCH | `/users/profile` | Đã đăng nhập | 200 |
-| 11 | POST | `/files/upload-url` | Đã đăng nhập | 201 |
-| 12 | POST | `/files/confirm-upload` | Đã đăng nhập | 201 |
-| 13 | GET | `/files/:fileId/download-url` | Đã đăng nhập | 200 |
-| 14 | GET | `/files/:fileId` | Đã đăng nhập | 200 |
-| 15 | POST | `/cv/upload-url` | Đã đăng nhập | 201 |
-| 16 | POST | `/cv/confirm-upload` | Đã đăng nhập | 201 |
-| 17 | GET | `/cv` | Đã đăng nhập | 200 |
-| 18 | GET | `/cv/:fileId` | Đã đăng nhập | 200 |
-| 19 | GET | `/cv/:fileId/analysis` | Đã đăng nhập | 200 |
-| 20 | POST | `/cv/:fileId/analyze` | Đã đăng nhập | 202/201 |
-| 21 | GET | `/cv/:fileId/analysis/stream` | Đã đăng nhập | 200 (SSE) |
-| 22 | POST | `/cv/:fileId/match/by-jd` | Đã đăng nhập | 201 |
-| 23 | GET | `/cv/:fileId/match` | Đã đăng nhập | 200 |
-| 24 | POST | `/job-descriptions` | Đã đăng nhập | 201 |
-| 25 | GET | `/job-descriptions` | Đã đăng nhập | 200 |
-| 26 | GET | `/job-descriptions/:id` | Đã đăng nhập | 200 |
-| 27 | POST | `/organizations` | `recruiter`, `admin` | 201 |
-| 28 | GET | `/organizations` | `candidate`, `recruiter`, `admin` | 200 |
-| 29 | GET | `/organizations/:orgId` | `recruiter`, `admin` | 200 |
-| 30 | POST | `/organizations/:orgId/members` | `recruiter`, `admin` | 201 |
-| 31 | POST | `/campaigns` | `recruiter` | 201 |
-| 32 | POST | `/campaigns/with-jd` | `recruiter` | 201 |
-| 33 | GET | `/campaigns` | `recruiter` | 200 |
-| 34 | GET | `/campaigns/:campaignId` | `recruiter` | 200 |
-| 35 | PATCH | `/campaigns/:campaignId` | `recruiter` | 200 |
-| 36 | DELETE | `/campaigns/:campaignId` | `recruiter` | 200 |
-| 37 | POST | `/campaigns/:campaignId/publish` | `recruiter` | 201 |
-| 38 | GET | `/campaigns/:campaignId/questions` | `recruiter` | 200 |
-| 39 | PUT | `/campaigns/:campaignId/questions` | `recruiter` | 200 |
-| 40 | GET | `/campaigns/:campaignId/questions/recommendations` | `recruiter` | 200 |
-| 41 | POST | `/campaigns/:campaignId/candidates` | `recruiter` | 201 |
-| 42 | GET | `/campaigns/:campaignId/candidates` | `recruiter` | 200 |
-| 43 | DELETE | `/campaigns/:campaignId/candidates/:candidateId` | `recruiter` | 200 |
-| 44 | POST | `/campaigns/:campaignId/candidates/:candidateId/cv` | `recruiter` | 201 |
-| 45 | DELETE | `/campaigns/:campaignId/candidates/:candidateId/cv` | `recruiter` | 200 |
-| 46 | POST | `/campaigns/:campaignId/candidates/:candidateId/cv/upload-url` | `recruiter` | 201 |
-| 47 | POST | `/campaigns/:campaignId/candidates/:candidateId/cv/confirm` | `recruiter` | 201 |
-| 48 | POST | `/campaigns/:campaignId/cv-import/batches` | `recruiter` | 201 |
-| 49 | GET | `/campaigns/:campaignId/cv-import/batches/:batchId` | `recruiter` | 200 |
-| 50 | POST | `/campaigns/:campaignId/cv-import/batches/:batchId/upload-url` | `recruiter` | 201 |
-| 51 | POST | `/campaigns/:campaignId/cv-import/batches/:batchId/confirm` | `recruiter` | 201 |
-| 52 | GET | `/campaigns/:campaignId/cv-import/items` | `recruiter` | 200 |
-| 53 | PATCH | `/campaigns/:campaignId/cv-import/items/:itemId` | `recruiter` | 200 |
-| 54 | DELETE | `/campaigns/:campaignId/cv-import/items/:itemId` | `recruiter` | 200 |
-| 55 | POST | `/campaigns/:campaignId/cv-import/items/:itemId/confirm` | `recruiter` | 201 |
-| 56 | POST | `/question-bank` | `admin` | 201 |
-| 57 | GET | `/question-bank` | `admin` | 200 |
-| 58 | GET | `/question-bank/:itemId` | `admin` | 200 |
-| 59 | PATCH | `/question-bank/:itemId` | `admin` | 200 |
-| 60 | DELETE | `/question-bank/:itemId` | `admin` | 200 |
-| 61 | POST | `/invites` | `recruiter` | 201 |
-| 62 | GET | `/invites/verify/:token` | `@Public` | 200 |
-| 63 | POST | `/invites/:token/claim` | Đã đăng nhập | 201 |
-| 64 | POST | `/invites/:token/revoke` | `recruiter` | 201 |
-| 65 | POST | `/consents` | Đã đăng nhập | 201 |
-| 66 | GET | `/consents/sessions/:sessionId` | Đã đăng nhập | 200 |
-| 67 | POST | `/interviews/sessions` | Đã đăng nhập | 201 |
-| 68 | POST | `/interviews/answers` | Đã đăng nhập | 201 |
-| 69 | GET | `/interviews/sessions/:sessionId/checkpoint` | Đã đăng nhập | 200 |
-| 70 | POST | `/interviews/sessions/:sessionId/start` | Đã đăng nhập | 200 |
-| 71 | POST | `/interviews/sessions/:sessionId/interrupt` | Đã đăng nhập | 200 |
-| 72 | POST | `/interviews/sessions/:sessionId/resume` | Đã đăng nhập | 200 |
-| 73 | POST | `/interviews/sessions/:sessionId/end` | Đã đăng nhập | 204 |
-| 74 | POST | `/interviews/sessions/:sessionId/awaiting-media` | Đã đăng nhập | 204 |
-| 75 | POST | `/media/sessions/:sessionId/upload-url` | Đã đăng nhập (chủ session) | 201 |
-| 76 | POST | `/media/sessions/:sessionId/reserve-chunk` | Đã đăng nhập (chủ session) | 201 |
-| 77 | POST | `/media/sessions/:sessionId/verify-chunk` | Đã đăng nhập (chủ session) | 201 |
-| 78 | POST | `/media/sessions/:sessionId/finalize-manifest` | Đã đăng nhập (chủ session) | 201 |
-| 79 | POST | `/media/sessions/:sessionId/segments` | Đã đăng nhập (chủ session) | 201 |
-| 80 | POST | `/media/sessions/:sessionId/signals` | Đã đăng nhập (chủ session) | 201 |
-| 81 | GET | `/media/sessions/:sessionId` | `recruiter`, `admin` | 200 |
-| 82 | GET | `/history` | Đã đăng nhập | 200 |
-| 83 | GET | `/history/:sessionId` | Chủ session **hoặc** HR của tổ chức | 200 |
-| 84 | GET | `/analytics` | `admin` | 200 |
-| 85 | GET | `/reports` | `recruiter`, `admin` | 200 |
-| 87 | GET | `/reports/:sessionId/audit` | `recruiter`, `admin` | 200 |
-| 88 | GET | `/interviews/sessions/:sessionId/submissions/:submissionId` | Đã đăng nhập (chủ session) | 200 |
-| 89 | GET | `/settings` | `admin` | 200 |
-| 90 | PATCH | `/settings/:key` | `admin` | 200 |
-| 91 | POST | `/settings/bulk` | `admin` | 204 |
-| 92 | GET | `/internal/settings` | `@Public` (nội bộ, không thuộc CORS công khai) | 200 |
-| 93 | GET | `/mail` | `recruiter` | 200 |
-| 94 | GET | `/mail/library` | `recruiter` | 200 |
-| 95 | GET | `/mail/custom-templates` | `recruiter` | 200 |
-| 96 | POST | `/mail/custom-templates` | `recruiter` | 201 |
-| 97 | PATCH | `/mail/custom-templates/:id` | `recruiter` | 200 |
-| 98 | GET | `/mail/admin/designs` | `admin` | 200 |
-| 99 | POST | `/mail/admin/designs` | `admin` | 201 |
-| 100 | POST | `/mail/admin/designs/:id/versions` | `admin` | 201 |
-| 101 | PATCH | `/mail/admin/design-versions/:id` | `admin` | 200 |
-| 102 | POST | `/mail/admin/design-versions/:id/release` | `admin` | 201 |
-| 103 | GET | `/mail/campaigns/:campaignId/mail` | `recruiter` | 200/204 |
-| 104 | POST | `/mail/campaigns/:campaignId/mail` | `recruiter` | 201 |
-| 105 | POST | `/mail/ai/content-v2` | `recruiter` | 201 |
-| 106 | POST | `/mail/ai/design` | `recruiter` | 201 |
-| 107 | GET | `/mail/monitor` | `admin` | 200 |
-| 108 | POST | `/mail/monitor/:action` | `admin` | 201 |
-| 109 | GET | `/mail/:id` | `recruiter` | 200 |
-| 110 | POST | `/mail/:id/resend` | `recruiter` | 201 |
-| 111 | POST | `/mail/webhooks/resend` | `@Public` (HMAC) | 200 |
+| 3 | GET | `/health/ready` | `@Public` | 200 / 503 |
+| 4 | POST | `/auth/register` | `@Public` | 201 |
+| 5 | POST | `/auth/login` | `@Public` | 200 |
+| 6 | POST | `/auth/refresh` | `@Public` | 200 |
+| 7 | POST | `/auth/logout` | `@Public` | 204 |
+| 8 | POST | `/auth/forgot-password` | `@Public` | 204 |
+| 9 | POST | `/auth/reset-password` | `@Public` | 204 |
+| 10 | GET | `/auth/me` | Đã đăng nhập | 200 |
+| 11 | POST | `/users/profile` | Đã đăng nhập | 201 |
+| 12 | GET | `/users/profile` | Đã đăng nhập | 200 |
+| 13 | PATCH | `/users/profile` | Đã đăng nhập | 200 |
+| 14 | POST | `/files/upload-url` | Đã đăng nhập | 201 |
+| 15 | POST | `/files/confirm-upload` | Đã đăng nhập | 201 |
+| 16 | GET | `/files/:fileId/download-url` | Đã đăng nhập | 200 |
+| 17 | GET | `/files/:fileId` | Đã đăng nhập | 200 |
+| 18 | POST | `/cv/upload-url` | Đã đăng nhập | 201 |
+| 19 | POST | `/cv/confirm-upload` | Đã đăng nhập | 201 |
+| 20 | GET | `/cv` | Đã đăng nhập | 200 |
+| 21 | GET | `/cv/:fileId` | Đã đăng nhập | 200 |
+| 22 | GET | `/cv/:fileId/analysis` | Đã đăng nhập | 200 |
+| 23 | POST | `/cv/:fileId/analyze` | Đã đăng nhập | 202 |
+| 24 | GET | `/cv/:fileId/analysis/stream` | Đã đăng nhập | 200 (SSE) |
+| 25 | POST | `/cv/:fileId/match/by-jd` | Đã đăng nhập | 200 |
+| 26 | POST | `/cv/:fileId/match/campaign` | Đã đăng nhập | 200 |
+| 27 | GET | `/cv/:fileId/campaign-context` | Đã đăng nhập | 200 |
+| 28 | GET | `/cv/:fileId/match` | Đã đăng nhập | 200 |
+| 29 | POST | `/job-descriptions` | Đã đăng nhập | 201 |
+| 30 | GET | `/job-descriptions` | Đã đăng nhập | 200 |
+| 31 | GET | `/job-descriptions/:id` | Đã đăng nhập (admin, chủ JD, thành viên tổ chức có chiến dịch dùng JD, hoặc ứng viên có phiên trên JD; còn lại `404`) | 200 |
+| 32 | PATCH | `/job-descriptions/:id` | Đã đăng nhập | 200 |
+| 33 | POST | `/organizations` | `recruiter`, `admin` | 201 |
+| 34 | GET | `/organizations` | `candidate`, `recruiter`, `admin` | 200 |
+| 35 | GET | `/organizations/:orgId` | `recruiter`, `admin` | 200 |
+| 36 | POST | `/organizations/:orgId/members` | `recruiter`, `admin` | 201 |
+| 37 | POST | `/campaigns` | `recruiter` | 201 |
+| 38 | POST | `/campaigns/with-jd` | `recruiter` | 201 |
+| 39 | GET | `/campaigns` | `recruiter` | 200 |
+| 40 | GET | `/campaigns/:campaignId` | `recruiter` | 200 |
+| 41 | PATCH | `/campaigns/:campaignId` | `recruiter` | 200 |
+| 42 | DELETE | `/campaigns/:campaignId` | `recruiter` | 200 |
+| 43 | POST | `/campaigns/:campaignId/publish` | `recruiter` | 201 |
+| 44 | GET | `/campaigns/:campaignId/jd` | `recruiter` | 200 |
+| 45 | PATCH | `/campaigns/:campaignId/jd` | `recruiter` | 200 |
+| 46 | GET | `/campaigns/:campaignId/questions` | `recruiter` | 200 |
+| 47 | PUT | `/campaigns/:campaignId/questions` | `recruiter` | 200 |
+| 48 | GET | `/campaigns/:campaignId/questions/recommendations` | `recruiter` | 200 |
+| 49 | POST | `/campaigns/:campaignId/questions/ai-propose` | `recruiter` | 201 |
+| 50 | GET | `/campaigns/:campaignId/questions/ai-propose-status` | `recruiter` | 200 |
+| 51 | POST | `/campaigns/:campaignId/candidates` | `recruiter` | 201 |
+| 52 | GET | `/campaigns/:campaignId/candidates` | `recruiter` | 200 |
+| 53 | DELETE | `/campaigns/:campaignId/candidates/:candidateId` | `recruiter` | 200 |
+| 54 | POST | `/campaigns/:campaignId/candidates/:candidateId/cv` | `recruiter` | 201 |
+| 55 | DELETE | `/campaigns/:campaignId/candidates/:candidateId/cv` | `recruiter` | 200 |
+| 56 | POST | `/campaigns/:campaignId/candidates/:candidateId/cv/upload-url` | `recruiter` | 201 |
+| 57 | POST | `/campaigns/:campaignId/candidates/:candidateId/cv/confirm` | `recruiter` | 201 |
+| 58 | POST | `/campaigns/:campaignId/cv-import/batches` | `recruiter` | 201 |
+| 59 | GET | `/campaigns/:campaignId/cv-import/batches/:batchId` | `recruiter` | 200 |
+| 60 | POST | `/campaigns/:campaignId/cv-import/batches/:batchId/upload-url` | `recruiter` | 201 |
+| 61 | POST | `/campaigns/:campaignId/cv-import/batches/:batchId/confirm` | `recruiter` | 201 |
+| 62 | GET | `/campaigns/:campaignId/cv-import/items` | `recruiter` | 200 |
+| 63 | PATCH | `/campaigns/:campaignId/cv-import/items/:itemId` | `recruiter` | 200 |
+| 64 | DELETE | `/campaigns/:campaignId/cv-import/items/:itemId` | `recruiter` | 200 |
+| 65 | POST | `/campaigns/:campaignId/cv-import/items/:itemId/confirm` | `recruiter` | 201 |
+| 66 | POST | `/question-bank` | `admin` | 201 |
+| 67 | GET | `/question-bank` | `recruiter`, `admin` | 200 |
+| 68 | GET | `/question-bank/facets` | `recruiter`, `admin` | 200 |
+| 69 | GET | `/question-bank/:itemId` | `recruiter`, `admin` | 200 |
+| 70 | PATCH | `/question-bank/:itemId` | `admin` | 200 |
+| 71 | DELETE | `/question-bank/:itemId` | `admin` | 200 |
+| 72 | POST | `/invites` | `recruiter` | 201 |
+| 73 | POST | `/invites/prepare` | `recruiter` | 201 |
+| 74 | POST | `/invites/:id/email-drafts` | `recruiter` | 201 |
+| 75 | POST | `/invites/:id/send` | `recruiter` | 201 |
+| 76 | GET | `/invites/verify/:token` | `@Public` | 200 |
+| 77 | POST | `/invites/:token/claim` | Đã đăng nhập | 201 |
+| 78 | POST | `/invites/:token/revoke` | `recruiter` | 201 |
+| 79 | POST | `/consents` | Đã đăng nhập | 201 |
+| 80 | GET | `/consents/sessions/:sessionId` | Đã đăng nhập | 200 |
+| 81 | POST | `/interviews/sessions` | Đã đăng nhập | 201 |
+| 82 | POST | `/interviews/answers` | Đã đăng nhập | 201 |
+| 83 | GET | `/interviews/sessions/:sessionId/submissions/:submissionId` | Đã đăng nhập (chủ session) | 200 |
+| 84 | GET | `/interviews/sessions/:sessionId/checkpoint` | Đã đăng nhập | 200 |
+| 85 | POST | `/interviews/sessions/:sessionId/start` | Đã đăng nhập | 200 |
+| 86 | POST | `/interviews/sessions/:sessionId/interrupt` | Đã đăng nhập | 200 |
+| 87 | POST | `/interviews/sessions/:sessionId/resume` | Đã đăng nhập | 200 |
+| 88 | POST | `/interviews/sessions/:sessionId/end` | Đã đăng nhập | 204 |
+| 89 | POST | `/interviews/sessions/:sessionId/awaiting-media` | Đã đăng nhập | 204 |
+| 90 | POST | `/media/sessions/:sessionId/upload-url` | Đã đăng nhập (chủ session) | 201 |
+| 91 | POST | `/media/sessions/:sessionId/reserve-chunk` | Đã đăng nhập (chủ session) | 201 |
+| 92 | POST | `/media/sessions/:sessionId/verify-chunk` | Đã đăng nhập (chủ session) | 201 |
+| 93 | POST | `/media/sessions/:sessionId/finalize-manifest` | Đã đăng nhập (chủ session) | 201 |
+| 94 | POST | `/media/sessions/:sessionId/segments` | Đã đăng nhập (chủ session) | 201 |
+| 95 | POST | `/media/sessions/:sessionId/signals` | Đã đăng nhập (chủ session) | 201 |
+| 96 | POST | `/media/sessions/:sessionId/proctor-events` | Đã đăng nhập (chủ session) | 200 |
+| 97 | GET | `/media/sessions/:sessionId` | `recruiter`, `admin` | 200 |
+| 98 | GET | `/history` | Đã đăng nhập | 200 |
+| 99 | GET | `/history/:sessionId` | Chủ session **hoặc** HR của tổ chức | 200 |
+| 100 | GET | `/analytics` | `admin` | 200 |
+| 101 | GET | `/reports` | `recruiter`, `admin` | 200 |
+| 102 | GET | `/reports/:sessionId/audit` | `recruiter`, `admin` | 200 |
+| 103 | GET | `/reports/:sessionId/transcript-review` | `recruiter`, `admin` | 200 |
+| 104 | PATCH | `/reports/:sessionId/transcript/:questionIndex` | `recruiter`, `admin` | 200 |
+| 105 | POST | `/reports/:sessionId/re-evaluate` | `recruiter`, `admin` | 202 |
+| 106 | GET | `/reports/:sessionId/decision` | `recruiter`, `admin` | 200 |
+| 107 | PUT | `/reports/:sessionId/decision` | `recruiter` | 200 |
+| 108 | GET | `/settings` | `admin` | 200 |
+| 109 | PATCH | `/settings/:key` | `admin` | 200 |
+| 110 | POST | `/settings/bulk` | `admin` | 204 |
+| 111 | GET | `/internal/settings` | `@Public` + header `X-Internal-Token` (nội bộ) | 200 |
+| 112 | GET | `/admin/ops/status` | `admin` | 200 |
+| 113 | GET | `/admin/ops/dead-letters` | `admin` | 200 |
+| 114 | GET | `/admin/ops/dead-letters/:id` | `admin` | 200 |
+| 115 | POST | `/admin/ops/dead-letters/replay-batch` | `admin` | 200 |
+| 116 | POST | `/admin/ops/dead-letters/:id/replay` | `admin` | 200 |
+| 117 | POST | `/admin/ops/dead-letters/:id/discard` | `admin` | 200 |
+| 118 | GET | `/admin/ops/audit-logs` | `admin` | 200 |
+| 119 | GET | `/admin/ops/sessions` | `admin` | 200 |
+| 120 | POST | `/admin/ops/sessions/:id/retry` | `admin` | 200 |
+| 121 | GET | `/mail` | `recruiter` | 200 |
+| 122 | GET | `/mail/library` | `recruiter` | 200 |
+| 123 | GET | `/mail/custom-templates` | `recruiter` | 200 |
+| 124 | POST | `/mail/custom-templates` | `recruiter` | 201 |
+| 125 | PATCH | `/mail/custom-templates/:id` | `recruiter` | 200 |
+| 126 | GET | `/mail/admin/designs` | `admin` | 200 |
+| 127 | POST | `/mail/admin/designs` | `admin` | 201 |
+| 128 | POST | `/mail/admin/designs/:id/versions` | `admin` | 201 |
+| 129 | PATCH | `/mail/admin/design-versions/:id` | `admin` | 200 |
+| 130 | POST | `/mail/admin/design-versions/:id/release` | `admin` | 201 |
+| 131 | GET | `/mail/campaigns/:campaignId/mail` | `recruiter` | 200 / 204 |
+| 132 | POST | `/mail/campaigns/:campaignId/mail` | `recruiter` | 201 |
+| 133 | GET | `/mail/ai/quota` | `recruiter` | 200 |
+| 134 | POST | `/mail/ai/content-v2` | `recruiter` | 201 |
+| 135 | POST | `/mail/ai/design` | `recruiter` | 201 |
+| 136 | GET | `/mail/monitor` | `admin` | 200 |
+| 137 | POST | `/mail/monitor/:action` | `admin` | 201 |
+| 138 | POST | `/mail/bulk-send` | `recruiter` | 201 |
+| 139 | POST | `/mail/preview` | `recruiter` | 200 |
+| 140 | GET | `/mail/:id` | `recruiter` | 200 |
+| 141 | POST | `/mail/:id/resend` | `recruiter` | 201 |
+| 142 | POST | `/mail/webhooks/resend` | `@Public` (HMAC) | 201 |
 
-**Tổng: 111 endpoint REST.**
+**Tổng: 142 endpoint REST.**
+
+Lưu ý về quyền: `RolesGuard` mở rộng vai trò theo `ROLE_HIERARCHY` nên người dùng `admin` cũng qua được các route yêu cầu `recruiter` hoặc `candidate`; cột "Quyền" ghi vai trò khai báo trên route. Các POST không có `@HttpCode` trả mặc định `201`.
 
 ## 7.3. Nhóm Xác thực (`/auth`)
 
@@ -195,7 +243,10 @@ cookie khỏi request.
 `access_token` và `refresh_token` được đặt trong header `Set-Cookie`.
 
 **Lỗi** — `409` email đã tồn tại; `409` xung đột slug/email (`23505`);
-`400` thiếu `company_name`; `400` email không phải email doanh nghiệp.
+`400` thiếu `company_name`; `400` email không phải email doanh nghiệp (chỉ với `account_type='hr'`:
+chặn các miền công cộng như gmail.com, outlook.com, yahoo.com, icloud.com… trong `corporate-email.ts`).
+
+**Giới hạn tần suất** — `@RouteThrottle` `auth-register`: 10 request / 60 giây theo IP.
 
 ### POST /auth/login
 
@@ -206,6 +257,7 @@ cookie khỏi request.
 
 **Phản hồi 200** — `{ user: { id, email, roles } }` + 2 cookie.
 **Lỗi** — `401` "Invalid credentials" (dùng chung cho sai email và sai mật khẩu).
+**Giới hạn tần suất** — `auth-login`: 20 request / 60 giây, khoá theo IP **và** theo email (chữ thường).
 
 ### POST /auth/refresh
 
@@ -219,13 +271,28 @@ phát lại token đã chết.
 
 **Cơ chế luân chuyển** — `RefreshTokenStore.consume` dùng lệnh Redis `GETDEL`, tức là
 **đọc và xoá nguyên tử**. Một refresh token dùng được đúng một lần; token bị phát lại
-hoặc dùng đồng thời sẽ không đổi được lần thứ hai. Phát lại token đã xoay sau cửa sổ ân hạn 10 giây sẽ thu hồi toàn bộ phiên refresh của user đó.
+hoặc dùng đồng thời sẽ không đổi được lần thứ hai. Mỗi token đã dùng để lại một "tombstone" (`refresh_token_consumed:{sha256}`, TTL bằng hạn refresh); nếu token đã xoay bị trình lại — **không có cửa sổ ân hạn** — hệ thống coi là rò rỉ và gọi `revokeAll`, thu hồi toàn bộ phiên refresh của user đó. Frontend tuần tự hoá refresh giữa các tab bằng Web Lock để client hợp lệ không bao giờ trình lại token cũ.
 
 ### POST /auth/logout
 
 **Không có request body.** Đọc cookie `refresh_token`, gọi `RefreshTokenStore.revoke`
 (lệnh Redis `DEL`), rồi xoá cả hai cookie. **Idempotent** — gọi khi không có token vẫn
 trả `204`.
+
+### POST /auth/forgot-password
+
+Body `ForgotPasswordDto`: `email` (`@IsEmail()`). **Luôn trả `204`** dù email có tồn tại hay không để không lộ tài khoản.
+Nếu tìm thấy user, `PasswordResetTokenStore` phát hành token dùng một lần (Redis `password_reset:{sha256}`,
+TTL `PASSWORD_RESET_TTL_SECONDS`, mặc định 3600 giây) và gửi thư chứa liên kết
+`{PUBLIC_APP_URL}/reset-password?token=…` qua Resend; gửi thất bại thì token bị thu hồi và chỉ ghi log lỗi.
+**Giới hạn tần suất** — `auth-forgot-password`: 5 request / 900 giây theo IP và email.
+
+### POST /auth/reset-password
+
+Body `ResetPasswordDto`: `token` (`@IsNotEmpty()`), `password` (`@MinLength(8)`). Trả `204`. Token sai/hết hạn/đã dùng →
+`400` "Invalid or expired reset link". Thành công thì cập nhật `password_hash` (bcrypt, 10 vòng) và
+`RefreshTokenStore.revokeAll` — mọi phiên refresh cũ bị thu hồi. **Giới hạn tần suất** — `auth-reset-password`:
+10 request / 900 giây theo IP.
 
 ### GET /auth/me
 
@@ -237,8 +304,8 @@ Chú thích mã nguồn nêu mục đích: cho trình duyệt phục hồi phiê
 | Hạng mục | Chi tiết |
 |----------|----------|
 | Nơi lưu | **Redis**, không phải PostgreSQL |
-| Key | `refresh_token:{sha256(token)}` |
-| Value | `userId` |
+| Key | `refresh_token:{sha256(token)}`; tập chỉ mục theo user `refresh_token_user:{userId}`; tombstone `refresh_token_consumed:{sha256(token)}` |
+| Value | `userId` (tombstone: `userId\|timestamp`) |
 | TTL | `JWT_REFRESH_EXPIRY_DAYS` × 86400 giây (mặc định 7 ngày) |
 | Độ dài token | 64 byte ngẫu nhiên, biểu diễn hex |
 
@@ -290,6 +357,9 @@ sequenceDiagram
 
 ### DTO
 
+`POST /files/upload-url` **không có body**: server tự sinh `file_id` và presigned URL cho người gọi.
+`GET /cv` nhận query `limit` (mặc định 100, tối đa 500) và `offset`.
+
 **`RequestUploadDto`** (`POST /cv/upload-url`)
 
 | Trường | Validation |
@@ -310,13 +380,18 @@ sequenceDiagram
 
 ### Nhóm phân tích CV (`/cv/:fileId/...`)
 
+Ngôn ngữ được chọn bởi `resolveLanguage`: query `lang` (`en`/`vi`) ưu tiên, sau đó header
+`Accept-Language` chứa `vi`, mặc định `en`.
+
 | Endpoint | Body / Query | Ghi chú |
 |----------|--------------|---------|
-| `GET /cv/:fileId/analysis` | query `language` | Trả `{ data, actualLanguage, isFallback }`. Không có kết quả ở cả hai ngôn ngữ → `404` "Analysis has not been performed for this CV document." |
-| `POST /cv/:fileId/analyze` | `TriggerAnalysisDto` (`jdId?`) | Bất đồng bộ — ghi outbox `cv.analyze.requested` |
-| `GET /cv/:fileId/analysis/stream` | — | `@Sse()` — Server-Sent Events, phát dần từng section |
-| `POST /cv/:fileId/match/by-jd` | `TriggerJdTextMatchDto` (`jdText`) | Bất đồng bộ — ghi outbox `cv.jd_match.requested` với `mode='by_jd_text'`. Trả ngay `{ message, mode, jdTextLength }` |
-| `GET /cv/:fileId/match` | — | Trả `match_result` mới nhất, hoặc `null` |
+| `GET /cv/:fileId/analysis` | query `lang` | Trả trực tiếp kết quả phân tích dạng HR-facing (`toHrFacingAnalysis`). Nếu chỉ có bản ở ngôn ngữ kia thì trả bản đó kèm header `X-Analysis-Language`. Không có ở cả hai ngôn ngữ → `404` "Analysis has not been performed for this CV document." |
+| `POST /cv/:fileId/analyze` | `TriggerAnalysisDto` (`jdId?`) | `202`, bất đồng bộ — ghi outbox `cv.analyze.requested`; trả `{ message: 'Analysis triggered successfully.' }` |
+| `GET /cv/:fileId/analysis/stream` | query `lang` | `@Sse()` — poll kết quả mỗi 2 giây (tối đa 60 lần ≈ 120 giây) rồi phát dần các section `hr_briefing`, `skills_analysis`, `competency_profile`, `job_match_report`, `missing_skills_analysis`; sự kiện `progress`, `section`, `complete`, `error` |
+| `POST /cv/:fileId/match/by-jd` | `TriggerJdTextMatchDto` (`jdText`), query `lang` | `200`. Ghi outbox `cv.jd_match.requested` với `mode='by_jd_text'` (kèm `language`); trả ngay `{ message, mode, jdTextLength }`, kết quả lấy qua `GET .../match` |
+| `POST /cv/:fileId/match/campaign` | query `lang` | `200`. Khớp CV với JD đã lưu của campaign liên kết (gọi lại `matchByJdText`); `404` "No job description is linked to this CV via a campaign." |
+| `GET /cv/:fileId/campaign-context` | — | `{ campaign_id, campaign_title, jd_id, jd_text, has_jd }` (tìm qua `campaign_candidates` hoặc `cv_import_items`; không có thì các trường `null`, `has_jd=false`) |
+| `GET /cv/:fileId/match` | — | Trả `match_result` mới nhất, hoặc `{ message: 'No JD match result available yet.' }` khi chưa có |
 
 **Kiểm tra sở hữu (mọi endpoint trong nhóm)** — `verifyCvOwnership`: không tìm thấy CV →
 `404` "CV document not found."; `cv_documents.user_id` khác người gọi → `403` "You do not
@@ -335,7 +410,8 @@ have permission to access this CV document."
 |----------|---------|
 | `POST /job-descriptions` | 201. Ghi `job_descriptions` + outbox `job_description.created` |
 | `GET /job-descriptions` | Danh sách JD của người gọi |
-| `GET /job-descriptions/:id` | **Không lọc theo `user_id`** — bất kỳ người dùng đã đăng nhập đều đọc được JD theo id |
+| `GET /job-descriptions/:id` | Phân quyền qua `JDService.getJobDescriptionForUser(id, user.sub, user.roles)`: `admin` đọc được mọi JD; người khác chỉ đọc được JD mình sở hữu (`user_id`), JD đang dùng bởi một chiến dịch của tổ chức mà họ là thành viên (`organization_members`), hoặc JD của một phiên phỏng vấn mà họ có (`interview_sessions.user_id`). Các trường hợp còn lại nhận `404` (không lộ việc JD tồn tại) |
+| `PATCH /job-descriptions/:id` | `UpdateJobDescriptionDto` (`title?`, `description_text?`, cùng giới hạn 255 / 35000 ký tự). Chỉ chủ JD; người khác nhận `404`. Ghi outbox `job_description.updated` |
 
 ## 7.7. Nhóm Tổ chức (`/organizations`)
 
@@ -371,7 +447,14 @@ Toàn bộ controller: `@UseGuards(RolesGuard)` + `@Roles(Role.Recruiter)` cấp
 **`UpdateCampaignDto`** — mọi trường `@IsOptional()`: `title`, `job_description_id`,
 `language_preference`, `expires_at`, `screen_record_optional`.
 
-`GET /campaigns` nhận một query param `organization_id`.
+`GET /campaigns` nhận query `organization_id` (người gọi phải là thành viên tổ chức), `page` (mặc định 1) và `pageSize` (mặc định 10); trả `{ items, total, page, pageSize, totalPages }`.
+
+`POST /campaigns/:campaignId/publish` chỉ chấp nhận campaign `draft`: `400` "Campaign is not a draft";
+`400` "Add at least one interview question before publishing"; `400` "Confirm or remove pending CV imports before publishing".
+
+**JD của campaign** — `GET /campaigns/:campaignId/jd` trả JD liên kết; `PATCH /campaigns/:campaignId/jd`
+nhận `UpdateJobDescriptionDto` và cập nhật JD đó. Cả hai trả `404` "No job description linked to this campaign" khi
+campaign không có JD.
 
 ### Câu hỏi chiến dịch
 
@@ -388,12 +471,22 @@ Toàn bộ controller: `@UseGuards(RolesGuard)` + `@Roles(Role.Recruiter)` cấp
 | `source` | string | Có | `@IsIn(['hr','system','cv_verify'])` |
 | `sort_order` | int | Có | `@Min(0)` |
 
+`PUT /campaigns/:campaignId/questions` nhận `ReplaceCampaignQuestionsDto` với `questions` là mảng **tối đa `MAX_INTERVIEW_QUESTIONS` = 15 phần tử** (`@ArrayMaxSize(15)`; vượt → `400`). Giới hạn này cùng với `DefaultSessionTimeout` giữ một buổi phỏng vấn trong 30 phút; workflow-service cũng chặn ở phía nó (`MaxInterviewQuestions = 15`, `capPrescribedQuestions`) cho các bộ câu hỏi lưu từ trước khi có giới hạn.
+
 `GET /campaigns/:campaignId/questions/recommendations` nhận query `limit` (mặc định 20).
+
+**Đề xuất câu hỏi bằng AI** — `POST /campaigns/:campaignId/questions/ai-propose` trả
+`{ questions[3], remaining_changes, max_changes }` (3 câu hỏi theo JD từ AI Service qua gRPC, deadline 4 giây mỗi cuộc gọi; không đủ 3 câu hợp lệ thì dùng mẫu xác định từ tiêu đề JD và năng lực).
+Mỗi cặp (user, campaign) chỉ được `MAX_AI_QUESTION_PROPOSALS = 3` lần trong 24 giờ (Redis, `AI_PROPOSAL_TTL_SECONDS = 86400`);
+quá hạn mức → `429`. `GET .../ai-propose-status` trả `{ remaining_changes, max_changes, used }`.
 
 ### Ứng viên chiến dịch
 
 **`AddCampaignCandidateDto`** — `email` (`@IsEmail`), `full_name` (`@IsNotEmpty`),
 `phone` (tuỳ chọn).
+
+`GET /campaigns/:campaignId/candidates` nhận query `limit` (mặc định 500, tối đa 1000) và `offset`; trả mảng ứng viên kèm
+`cv_filename` và thông tin thư mời mới nhất (`invite_id`, `invite_token`, `invite_status`, `session_id`, `invite_expires_at`).
 
 **`AttachCampaignCvDto`** — `cv_document_id` (`@IsUUID`).
 
@@ -423,7 +516,9 @@ Toàn bộ controller: `@UseGuards(RolesGuard)` + `@Roles(Role.Recruiter)` cấp
 
 ## 7.9. Nhóm Kho câu hỏi (`/question-bank`)
 
-Toàn bộ controller: `@Roles(Role.Admin)` cấp class.
+Controller gắn `RolesGuard`; quyền khai báo theo từng route: `POST`, `PATCH`, `DELETE` chỉ `admin`;
+`GET /question-bank`, `GET /question-bank/facets`, `GET /question-bank/:itemId` cho cả `admin` và `recruiter`
+(service lọc phạm vi: câu hỏi hệ thống và của tổ chức người gọi).
 
 **`CreateQuestionBankItemDto`**
 
@@ -451,26 +546,37 @@ trường `@IsOptional()`. Tức là **không thể đổi `scope` hoặc chuy�
 | `difficulty` | string | `difficulty` |
 | `search` | string | `search` |
 | `organization_id` | string | `organizationId` |
+| `tag` | string | `tag` |
+| `hr_group` | string | `hrGroup` (khớp thẻ `hr-group:{giá trị}`) |
+| `page` | int | `page` (mặc định 1) |
+| `page_size` | int | `pageSize` (mặc định 50, tối đa 100) |
 
-Tất cả đều tuỳ chọn.
+Tất cả đều tuỳ chọn. Phản hồi `{ items, total, page, pageSize, totalPages }`.
+
+`GET /question-bank/facets` (query `scope`, `hr_group`, `organization_id`) trả
+`{ categories[], difficulties[], hr_groups[] }` — các giá trị phân biệt trong phạm vi người gọi nhìn thấy.
 
 ## 7.10. Nhóm Thư mời (`/invites`)
 
 | Endpoint | Quyền | Ghi chú |
 |----------|-------|---------|
-| `POST /invites` | `recruiter` | Body `GenerateInviteDto` |
+| `POST /invites` | `recruiter` | Body `GenerateInviteDto`; `@RouteThrottle` `invite-generate` 60 / 60 giây theo user |
+| `POST /invites/prepare` | `recruiter` | Cùng body và cùng xử lý như `POST /invites` (dùng chung bucket `invite-generate`) |
+| `POST /invites/:id/email-drafts` | `recruiter` | Gọi AI Service (gRPC `GenerateInvitationEmailDrafts`) sinh các bản nháp email mời cho invite `:id`; `404` "Invite not found or access denied" |
+| `POST /invites/:id/send` | `recruiter` | Body `SendInvitationEmailDto` (`subject` ≤ 998, `body` ≤ 100000 ký tự); xếp hàng gửi email; `invite-send` 30 / 60 giây |
 | `GET /invites/verify/:token` | `@Public` | Trả dữ liệu đã che email |
-| `POST /invites/:token/claim` | Đã đăng nhập | **Đặt cookie** `access_token` mới, phạm vi session |
+| `POST /invites/:token/claim` | Đã đăng nhập | **Đặt cookie** `access_token` mới, phạm vi session; `invite-claim` 20 / 60 giây theo user |
 | `POST /invites/:token/revoke` | `recruiter` | — |
 
 **`GenerateInviteDto`** — `campaign_id` (UUID), `candidate_id` (UUID),
 `expires_at` (tuỳ chọn, `@IsISO8601()`).
 
-**Phản hồi `POST /invites`** — Bản ghi `invites` kèm `invite_url` dạng `/i/{token}`.
+**Phản hồi `POST /invites`** — Bản ghi `invites` kèm `invite_url` dạng `/i/{token}`. Campaign phải `published` và chưa hết hạn.
 
 **Phản hồi `POST /invites/:token/claim`** — Controller **bóc `access_token` ra khỏi body**
 và ghi nó vào cookie `access_token` với TTL `SCOPED_SESSION_TTL_SECONDS` = **7200 giây**.
-Body còn lại gồm `session_id`, `resume`, `language`.
+Body còn lại gồm `session_id`, `resume`, `language`, `has_consent`, `consent_accepted_at`.
+Nếu workflow engine không sẵn sàng → `503` ("Interview engine is temporarily unavailable"); thư mời `EXPIRED`/`REVOKED`/`COMPLETED` → `410`.
 
 Chú thích mã nguồn nêu rõ: nhận thư mời tức là **đổi cookie access hiện tại lấy một JWT
 phạm vi buổi phỏng vấn**; token vẫn nằm trong cookie httpOnly và không bao giờ vào body.
@@ -524,12 +630,17 @@ phạm vi buổi phỏng vấn**; token vẫn nằm trong cookie httpOnly và kh
 | `submission_id` | string | Có | `@IsNotEmpty()` "submission_id is required" — ID client sinh, giữ nguyên khi HTTP retry |
 | `question_text` | string | Có | `@IsNotEmpty()` "question_text is required" |
 | `answer_text` | string | Có | `@IsNotEmpty()` "answer_text is required" |
+| `turn_id` | string | Có | `@IsNotEmpty()` "turn_id is required" — ID lượt hội thoại do Temporal cấp cho phản hồi hiện tại |
 | `answer_audio_path` | string | Không | `@IsOptional()` |
 | `answer_duration_ms` | int | Không | `@Min(0) @Max(120000)` — thời lượng nghe theo speech-clock |
+| `answer_start_ms` | int | Không | `@Min(0) @Max(86400000)` — mốc recording-clock (đã trừ thời gian proctor tạm dừng) khi mic mở cho lượt này; neo WAV câu trả lời lên timeline PiP |
 
-**Phản hồi 201** — Bản ghi `interview_qa`. Câu trả lời được ghi bền vững vào
-`interview_answer_submissions` cùng transaction, rồi relay signal `submit_answer` sang
-Temporal theo `submission_id` (đúng-một-lần) — xem [tài liệu 05, F-F4](./05-dac-ta-chuc-nang.md).
+**Phản hồi 201** — `{ submission_id, status }` với `status` là `pending` (lần nộp mới) hoặc `accepted` (gửi lại cùng
+`submission_id` và cùng payload). Endpoint **không** ghi `interview_qa`: câu trả lời được ghi bền vững vào
+`interview_answer_submissions` cùng transaction (khoá hàng session), rồi relay signal `submit_answer` sang
+Temporal theo `submission_id` (đúng-một-lần). Chỉ khi Temporal trả biên nhận `accepted` qua Kafka thì consumer mới
+nâng hàng đó thành `interview_qa`; lượt đã cũ chỉ để lại hàng relay bị `rejected` — xem
+[tài liệu 05, F-F4](./05-dac-ta-chuc-nang.md).
 
 **Lỗi** — `404` session không tồn tại/không sở hữu; `400` trạng thái bị chặn
 (`completed`, `forfeited`, `paused`, `awaiting_media`, `evaluating`, `system_failed`);
@@ -542,8 +653,10 @@ này mà dùng sự kiện WebSocket `session:no_answer`.
 
 Cho client tra lại kết quả một lần nộp (phục hồi sau lỗi mạng) mà không gửi trùng.
 
-**Phản hồi 200 (`AnswerSubmissionRecovery`)** — trạng thái relay/workflow của lần nộp
-tương ứng `submission_id` và `qa_id` (nếu đã ghi). Chỉ chủ session truy cập được.
+**Phản hồi 200 (`AnswerSubmissionRecovery`)** — `submission_id`, `question_id`, `turn_id`, `question_index`,
+`qa_id` (null nếu chưa ghi), `status` (`pending` | `delivering` | `retry_wait` | `signaled` | `processed` | `rejected`),
+`workflow_status` (`accepted` | `duplicate` | `STALE_TURN` | `failed` | null), `applied_action`, `error_message`,
+`updated_at`. Chỉ chủ session truy cập được; không tìm thấy → `404` "Answer submission not found".
 
 ### POST /interviews/sessions/:sessionId/interrupt
 
@@ -555,19 +668,22 @@ tương ứng `submission_id` và `qa_id` (nếu đã ghi). Chỉ chủ session 
 | `question_index` | int | Có | `@Min(0)` |
 | `client_metadata` | object | Không | `@IsObject()` |
 
+Lý do `idle_timeout` (không có đầu vào nào trong 3 phút) thuộc nhóm cảnh báo (`isWarningOnly`): phiên chuyển `paused` nhưng **không tiêu hao lượt vi phạm**. Trình duyệt tự gọi endpoint này khi hết 3 phút; `IdleSessionWatchdogService` của gateway gọi cùng đường `interruptSession` cho client không tự làm được (đóng tab, mất mạng). Xem F-F10 (docs/05).
+
 **Phản hồi 200 (`InterruptResult`)** — `session_id`, `status`, `attempt_count`,
 `max_attempts`, `attempts_remaining`, `current_question_index`, `forfeited`.
 
 ### GET /interviews/sessions/:sessionId/checkpoint
 
 **Phản hồi 200 (`SessionCheckpoint`)** — `session`, `completed_qa[]`,
-`current_question_index`, `attempts_remaining`, `interrupt_events[]` (tối đa 20).
+`current_question_index`, `total_questions` (số câu hỏi đã định sẵn của buổi phỏng vấn, tối đa 15, lấy từ `questions_snapshot` của thư mời trước rồi đến `campaign_questions`; `null` khi không xác định — phòng phỏng vấn dùng để hiển thị "câu 3/8"), `attempts_remaining`, `interrupt_events[]` (tối đa 20),
+`consent` (`{ has_consent, accepted_at }`).
 
 ### Các endpoint còn lại
 
 | Endpoint | Mã | Phản hồi |
 |----------|-----|----------|
-| `POST /interviews/sessions/:sessionId/start` | 200 | Bản ghi session đã cập nhật |
+| `POST /interviews/sessions/:sessionId/start` | 200 | Bản ghi session đã cập nhật. `403` "Consent required before starting interview"; `400` "Cannot start session in {status}" (chỉ `created`/`system_failed` được bắt đầu; `interviewing` trả lại session — idempotent); `503` `CAPACITY_FULL` (body `{ code, retryAfterSec }` + header `Retry-After`) khi `LIVE_SESSION_CAPACITY_MODE=enforce` và hết phòng |
 | `POST /interviews/sessions/:sessionId/resume` | 200 | `SessionCheckpoint` |
 | `POST /interviews/sessions/:sessionId/end` | 204 | Không có body |
 | `POST /interviews/sessions/:sessionId/awaiting-media` | 204 | Không có body |
@@ -583,8 +699,11 @@ with status {status}".
 **`RequestMediaUploadDto`** — `media_type` (`@IsIn(['video','screen','audio'])`),
 `question_index` (`@Min(0)`).
 
-**`ReserveChunkDto`** — `media_type`, `question_index` (`@Min(0)`),
-`chunk_index` (`@Min(0)`), `content_type` (string).
+**`ReserveMediaChunkDto`** (`media/dto.ts`) — `media_type` (`video` | `screen` | `audio` | `proctor_snapshot`),
+`question_index` (`@Min(0)`), `chunk_index` (`@Min(0)`), `content_type` (string, `@MaxLength(100)`).
+`content_type` hợp lệ: `video/webm`, `audio/webm`, `video/mp4`, `audio/mp4` (tối đa 64 MB mỗi chunk);
+`proctor_snapshot` chỉ nhận `image/jpeg` (tối đa 200 KB, tối đa 20 ảnh mỗi session). Server tự đặt tên object và đuôi tệp
+(`.webm`/`.mp4`/`.jpg`) theo `content_type` đã khai báo.
 
 **`VerifyChunkDto`** — `reservation_id` (string), `byte_size` (`@Min(0)`).
 
@@ -603,9 +722,10 @@ Chú thích trong DTO nêu ví dụ hợp lệ: `face_in_frame_ratio`, `silence_
 | Endpoint | Phản hồi |
 |----------|----------|
 | `POST .../upload-url` | `{ upload_url, minio_path, expires_in_seconds: 900 }` |
-| `POST .../reserve-chunk` | `{ reservation_id, upload_url, minio_path, expires_in_seconds: 900 }` |
+| `POST .../reserve-chunk` | `{ reservation_id, upload_url, minio_path, object_key, content_type, max_bytes, expires_in_seconds: 900 }` |
 | `POST .../verify-chunk` | `{ verified: true, byte_size }` |
 | `POST .../finalize-manifest` | `{ revision, chunk_count, is_complete: true }` |
+| `POST .../proctor-events` | `200` `{ accepted, dropped, captureFlags[] }` — lô `ProctorEventsBatchDto` (`events` tối đa 50, `recordingStartedAt?`); mỗi sự kiện có `clientEventId` (idempotent), `type` (`face_missing`, `multiple_faces`, `looking_away`, `low_light`, `tab_hidden`, `window_blur`, `fullscreen_exit`, `mic_muted`, `mic_ended`, `camera_ended`, `screen_ended`, `copy_paste`, `low_input_level`, `capture_flag`), `severity`, `startedAtMs`, `occurredAt`…; trần `150` dòng / 10 giây / session (vượt → `429`) và `2000` sự kiện / session |
 | `GET .../sessions/:sessionId` | Gói review đầy đủ (xem bên dưới) |
 
 **Cấu trúc phản hồi `GET /media/sessions/:sessionId`**
@@ -617,25 +737,32 @@ Chú thích trong DTO nêu ví dụ hợp lệ: `face_in_frame_ratio`, `silence_
 | `interrupt_events` | `session_interrupt_events` |
 | `technical_events` | `technical_media_events` |
 | `technical_report` | `technical_reports` (hoặc `null`) |
-| `integrity_report` | `integrity_reports` (hoặc `null`) |
+| `integrity_report` | `integrity_reports`; nếu chưa có mà session có sự kiện gián đoạn thì server tổng hợp bản tạm (`RED`/0.0 khi `forfeited`, ngược lại `YELLOW`/0.75); không thì `null` |
+| `proctoringEvents` | Sự kiện proctor trên timeline ghi hình (kèm URL bằng chứng ký sẵn, hạn `300` giây) |
+| `captureFlags`, `recordingStartedAt` | Cờ bắt hình của session và mốc bắt đầu ghi |
 | `manifest` | `session_media_manifests` bản `revision` cao nhất |
 | `pip_media` | `interview_pip_media` kèm `playback_url` |
 | `pip_playback_url` | Presigned GET của video PiP (chỉ khi `status = 'ready'`) |
+| `rich_media_status`, `pip_error` | Trạng thái job `rich_media_jobs` và lý do khi chưa có video PiP |
 | `chapters` | `interview_sentence_chapters` |
-| `sentence_transcript` | Cùng dữ liệu, đổi tên `sentence_text` → `text` |
+| `sentence_transcript` | Cùng dữ liệu, đổi tên `sentence_text` → `text` (kèm `speaker`) |
 | `disclaimer` | "Observable signals only — not a judgment of personality or confidence." |
 
 **Lỗi** — `403` "Only the candidate can upload session media" (nhóm ghi);
 `403` "No access to this session media" (nhóm đọc);
 `400` "Chunk not found in storage"; `400` "Invalid minio path";
 `403` "Personality/confidence signals are not allowed — observable signals only";
-`400` "Telemetry rate limit exceeded".
+`400` "Telemetry rate limit exceeded" (`signals`); `429` "Proctoring telemetry rate limit exceeded" (`proctor-events`);
+`400` "minio_path is outside this session"; `400` "No verified camera or screen media" và
+`400` "Media uploads are still pending; retry finalization shortly" (`finalize-manifest`).
+
+**Quyền đọc** — `GET /media/sessions/:sessionId` cho ứng viên chủ session, HR thuộc tổ chức của campaign, hoặc `admin` nền tảng (truy cập chéo tổ chức, được ghi audit).
 
 ## 7.14. Nhóm Lịch sử (`/history`)
 
 | Endpoint | Query | Phản hồi |
 |----------|-------|----------|
-| `GET /history` | `page`, `pageSize` | `{ items, total, page, pageSize, totalPages }` |
+| `GET /history` | `page` (≥ 1, mặc định 1), `pageSize` (1–100, mặc định 10) | `{ items, total, page, pageSize, totalPages }` |
 | `GET /history/:sessionId` | — | Bản ghi session + `questions[]` |
 
 **Quy tắc lọc dữ liệu** — Khi người gọi là chủ session, trường `feedback` của mỗi câu bị
@@ -658,7 +785,7 @@ quyền); `404` "Interview session not found".
 | `granularity` | `@IsEnum(GranularityParam)` — "granularity must be one of: daily, weekly, monthly" |
 
 **Phản hồi 200** — `{ totalSessions, completedSessions, averageDuration, averageScore }`
-(chuyển tiếp trực tiếp từ gRPC `AnalyticsResponse` của Workflow Service).
+(`toAnalyticsView` chuyển từ gRPC `AnalyticsResponse` của Workflow Service; `averageDuration` và `averageScore` là `null` khi chưa có phiên hoàn tất nào).
 
 ## 7.16. Nhóm Báo cáo (`/reports`)
 
@@ -668,51 +795,85 @@ Bảo vệ: `RolesGuard` với vai trò `Recruiter` và `Admin`.
 
 | Endpoint | Quyền | Tham số | Phản hồi | Mục đích |
 |----------|-------|---------|----------|----------|
-| `GET /reports` | `recruiter`, `admin` | — | `ReportListItem[]` | Liệt kê hàng đợi báo cáo của các phiên đã hoàn tất thuộc tổ chức |
-| `GET /reports/:sessionId/audit` | `recruiter`, `admin` | `sessionId` (path) | `AuditEntry[]` | Truy xuất toàn bộ audit log của phiên phỏng vấn |
+| `GET /reports` | `recruiter`, `admin` | query `limit`, `offset`, `integrityTag` | `ReportListItem[]` | Liệt kê hàng đợi báo cáo đã sẵn sàng của các phiên thuộc tổ chức |
+| `GET /reports/:sessionId/audit` | `recruiter`, `admin` | `sessionId` (path) | `{ entries: AuditEntry[] }` | Audit log của phiên (tối đa 50 mục, mới nhất trước); việc đọc báo cáo tự nó được ghi audit (chống trùng theo người xem) |
+| `GET /reports/:sessionId/transcript-review` | `recruiter`, `admin` | `sessionId` | `{ corrections[], transcript_corrected_at, needs_re_evaluation, re_evaluation }` | Lịch sử sửa transcript và trạng thái đánh giá lại |
+| `PATCH /reports/:sessionId/transcript/:questionIndex` | `recruiter`, `admin` | body `CorrectTranscriptDto` (`text` 1–10000 ký tự, `reason` 3–500 ký tự) | `{ correction, needs_re_evaluation: true }` | HR sửa lời ghi của một câu trả lời; ghi `transcript_corrections`, cập nhật `interview_qa.answer_text` |
+| `POST /reports/:sessionId/re-evaluate` | `recruiter`, `admin` | `sessionId` | `202` `{ run_id, status: 'running', started_at }` | Chấm lại bằng LLM ở nền; theo dõi qua `transcript-review` |
+| `GET /reports/:sessionId/decision` | `recruiter`, `admin` | `sessionId` | `{ current: DecisionView \| null, history: DecisionView[] }` | Quyết định tuyển dụng hiện tại của HR và lịch sử (tối đa 20, mới nhất trước); admin nền tảng đọc được (ghi audit `decision_review`) |
+| `PUT /reports/:sessionId/decision` | `recruiter` (không có đường vòng admin) | body `SetDecisionDto` (`decision` ∈ `shortlist`/`hold`/`reject`, `note?` ≤ 1000 ký tự) | `DecisionView` `{ id, decision, note, decided_by (email), decided_at }` | Ghi một quyết định mới (chèn thêm hàng `hr_decisions`, không ghi đè) |
 
 ### Chi tiết `GET /reports`
-Truy vấn các phiên có `status = 'completed'` thuộc các chiến dịch mà người dùng là thành viên (`organization_members`). Trường `report_status` được tính toán tự động:
-- `ready`: Video PiP đã hoàn thành (`pip.status = 'ready'`).
-- `attention`: Quá trình ghép PiP hoặc Rich Media job gặp lỗi (`pip.status = 'failed'` hoặc `job.status = 'failed'`).
-- `processing`: Các trạng thái xử lý trung gian còn lại.
+Truy vấn các phiên `status = 'completed'` thuộc các chiến dịch mà người dùng là thành viên (`organization_members`) **và** đã xử lý xong rich media: `pip.status IN ('ready','failed')` hoặc `rich_media_jobs.status = 'failed'`. Mỗi mục có `session_id`, `candidate_id`, `full_name`, `email`, `campaign_id`, `campaign_title`, `completed_at`, `pip_status`, `pip_error`, `report_status` (hiện luôn là `'ready'` vì danh sách chỉ chứa phiên đã xong), `integrity_tag` (`GREEN`/`YELLOW`/`RED`), `final_trust_score`, `needs_re_evaluation`, `overall_score` (0–10, độ phù hợp của buổi phỏng vấn với vị trí, không phải thước đo năng lực ứng viên; `null` khi chưa chấm xong) và `hr_decision` (`shortlist`/`hold`/`reject`, `null` khi chưa quyết định; lấy hàng mới nhất của `hr_decisions`).
+Tham số: `limit` (mặc định 500, tối đa 1000), `offset`, `integrityTag` (`GREEN`/`YELLOW`/`RED`/`NONE` = chưa có báo cáo toàn vẹn / `all`; giá trị khác → `400`). Sắp xếp `completed_at` giảm dần.
+
+### Sửa transcript và đánh giá lại
+- `correctAnswer` yêu cầu báo cáo đã sẵn sàng (`assertReportReady`; chưa xong → `400` "Report {id} is still processing rich media and offline STT"); câu không tồn tại → `404`; nội dung không đổi → `400` "Corrected text is unchanged".
+- `re-evaluate` chỉ cho phiên `completed` hoặc `evaluation_failed` (`400` nếu khác); đã có lượt đang chạy → `409`; lượt `running` quá `10` phút (`RE_EVALUATION_STALE_MINUTES`) bị coi là hết hạn và đánh `failed`. Mỗi lần chạy ghi `evaluation_runs` với `run_trigger = 're_evaluation'`.
+
+### Quyết định của HR
+- `PUT /reports/:sessionId/decision` kiểm tra `decision` thuộc `HR_DECISIONS` (`shortlist`, `hold`, `reject`; sai → `400`), `note` đã `trim()` ≤ `DECISION_NOTE_MAX` = 1000 ký tự, và **`reject` bắt buộc có `note` ≥ `DECISION_NOTE_MIN` = 3 ký tự** (`400` "a rejection needs a reason of at least 3 characters").
+- Chỉ vai trò `Recruiter` được ghi, và phải là thành viên tổ chức sở hữu chiến dịch (`assertReportReady`, **không** có đường vòng admin nền tảng): admin ngoài tổ chức chỉ đọc được qua `GET`. Báo cáo chưa sẵn sàng → `400` như `correctAnswer`.
+- `INSERT hr_decisions` và `INSERT audit_logs` (`action = 'hr_decision_set'`, `entity_type = 'interview_session'`, payload `{ decision_id, decision, has_note }`, không chứa nội dung `note`) nằm trong cùng một transaction.
+- `GET` trả `current` (hàng mới nhất hoặc `null`) và `history` (tối đa `HISTORY_LIMIT` = 20, mới nhất trước, `decided_by` là email người quyết định). Admin nền tảng đọc chéo tổ chức được, việc đọc ghi audit với `operation = 'decision_review'`.
 
 ### Xuất báo cáo
 Không có endpoint riêng: trang `/reports/:sessionId/print` của frontend tải dữ liệu qua các
 endpoint đọc báo cáo thông thường rồi gọi `window.print()`; HR lưu PDF từ hộp thoại in của
 trình duyệt.
 
-**Quy tắc phân quyền dữ liệu** — `assertHrAccess` yêu cầu tồn tại chuỗi
-`interview_sessions → campaigns → organization_members` khớp người gọi. Ứng viên chủ
-session **không** đọc được báo cáo HR; lỗi trả `404` "Session {id} not found or forbidden".
+**Quy tắc phân quyền dữ liệu** — `ReportAccessService.load` yêu cầu tồn tại chuỗi
+`interview_sessions → campaigns → organization_members` khớp người gọi; riêng `admin` nền tảng được truy cập chéo tổ chức
+(`loadAsPlatformAdmin`, có ghi audit). Ứng viên chủ session **không** đọc được báo cáo HR; lỗi trả `404` "Session {id} not found or forbidden".
 
 ## 7.17. Nhóm Hệ thống
 
 | Endpoint | Quyền | Ghi chú |
 |----------|-------|---------|
-| `GET /health` | `@Public` | Dùng cho healthcheck của Docker |
+| `GET /health` | `@Public` | Liveness, trả `{ status: 'ok', service: 'api-gateway', timestamp }`; dùng cho healthcheck của Docker |
+| `GET /health/ready` | `@Public` | Readiness: kiểm tra song song `postgres` (`SELECT 1`), `redis` (`PING`), `kafka` (`listTopics`), `temporal` và `ai` (gRPC `checkReady`); trả `200` `{ status: 'ready', dependencies }` hoặc `503` `{ status: 'not_ready', dependencies }` khi có phụ thuộc `down` |
 | `GET /` | Đã đăng nhập | Trả chuỗi từ `AppService.getHello()` |
 
 ## 7.18. Nhóm Cấu hình vận hành (`/settings`, `/internal/settings`)
 
 `SettingsController` (`@UseGuards(RolesGuard)`, các route gắn `@Roles(Role.Admin)`) và
-`InternalSettingsController` quản lý bảng `platform_settings` (tham số TTS/STT). Chi tiết
+`InternalSettingsController` quản lý bảng `platform_settings` (tham số TTS/STT và các tham số vận hành khác). Chi tiết
 nghiệp vụ ở [tài liệu 05, F-H5](./05-dac-ta-chuc-nang.md) và [tài liệu 15](./15-cau-hinh-van-hanh.md).
 
 | Endpoint | Quyền | Ghi chú |
 |----------|-------|---------|
-| `GET /settings` | `admin` | Liệt kê toàn bộ setting kèm metadata (label, type, min/max/step, options) để dựng UI |
-| `PATCH /settings/:key` | `admin` | Cập nhật một setting; body `UpdateSettingDto` (`value`), có `ValidationPipe` |
-| `POST /settings/bulk` | `admin` | Lưu nhiều setting trong một transaction; `204 No Content` |
-| `GET /internal/settings` | `@Public` | Trả map phẳng `key → value`; dùng cho AI Service (`ConfigLoader`) làm mới mỗi 60s; **không** nằm trong danh sách CORS công khai (chỉ gọi trong mạng Docker nội bộ) |
+| `GET /settings` | `admin` | Liệt kê toàn bộ setting kèm metadata (`group_name`, `label`, `description`, `type`, `options`, `min_value`, `max_value`, `step`, `updated_at`, `updated_by`) để dựng UI; `label`/`description` lưu tiếng Việt trong DB, frontend dịch lại theo ngôn ngữ giao diện (`frontend/features/settings/localize.ts`) |
+| `PATCH /settings/:key` | `admin` | Cập nhật một setting; body `UpdateSettingDto` (`value`, ≤ 2000 ký tự), kiểm tra theo ràng buộc đã khai báo; key lạ → `404` |
+| `POST /settings/bulk` | `admin` | Body `{ settings: [{ key, value }] }` (1–500 mục, `key` ≤ 200, `value` ≤ 2000 ký tự); lưu trong một transaction; `204 No Content` |
+| `GET /internal/settings` | `@Public` + `InternalTokenGuard` | Trả map phẳng `key → value`; gọi kèm header `X-Internal-Token` bằng `INTERNAL_API_TOKEN` (so sánh hằng thời gian; chưa cấu hình token thì **từ chối mọi request** — fail-closed). Dùng cho AI Service (`ConfigLoader`) làm mới mỗi 60s (`SETTINGS_REFRESH_INTERVAL`) |
 
-## 7.19. Nhóm Email (`/mail`)
+## 7.19. Nhóm Vận hành quản trị (`/admin/ops`)
+
+`AdminOpsController` (`@UseGuards(RolesGuard)` + `@Roles(Role.Admin)` cấp class) phục vụ trang quản trị vận hành.
+
+| Endpoint | Body / Query | Ghi chú |
+|----------|--------------|---------|
+| `GET /admin/ops/status` | — | Ảnh chụp "Tổng quan hệ thống": phụ thuộc, lag Kafka, phòng live (`active`/`capacity`/`mode`), rich media, outbox, dead letter, mail, `pipeline24h` (`evaluating`, `evaluationFailed`, `integrityMissing`), heartbeat worker. Mỗi phần thu thập độc lập; phần lỗi được liệt kê trong `errors[]` thay vì làm hỏng cả trang |
+| `GET /admin/ops/dead-letters` | `DeadLetterListQueryDto`: `topic`, `source`, `status` (`open`/`replayed`/`discarded`/`all`), `q`, `limit` (1–100), `offset` | Danh sách sự kiện dead-letter (đã che PII) |
+| `GET /admin/ops/dead-letters/:id` | `:id` UUID | Chi tiết một dead letter |
+| `POST /admin/ops/dead-letters/replay-batch` | `{ ids[] }` (1–100 UUID) | `200` `{ results[] }` |
+| `POST /admin/ops/dead-letters/:id/replay` | — | Phát lại một dead letter |
+| `POST /admin/ops/dead-letters/:id/discard` | `{ note }` (3–1000 ký tự) | Bỏ qua kèm ghi chú |
+| `GET /admin/ops/audit-logs` | `AuditLogQueryDto`: `actor`, `action`, `entityType`, `entityId`, `from`, `to`, `cursor`, `limit` (1–200) | Audit log toàn hệ thống, phân trang theo cursor |
+| `GET /admin/ops/sessions` | query `status` ∈ `awaiting_media`, `completed`, `evaluating`, `evaluation_failed`, `media_failed`, `system_failed` (không truyền = tất cả; giá trị khác → `400`) | Phiên có vấn đề sau phỏng vấn |
+| `POST /admin/ops/sessions/:id/retry` | `{ step }` với `step` ∈ `rich_media`, `integrity` | Chạy lại một bước hậu xử lý |
+
+## 7.20. Nhóm Email (`/mail`)
 
 Module `mail` (migration 26–28) cung cấp đầy đủ chức năng soạn, gửi, và giám sát email
 thông qua provider Resend. Toàn bộ controller được bảo vệ bởi `RolesGuard` với mặc định
 `@Roles(Role.Recruiter)`; các endpoint admin ghi đè bằng `@Roles(Role.Admin)`.
 
 ### Luồng dữ liệu chính
+
+`MailOutboxRelay` chạy trong tiến trình api-gateway (bật bằng `MAIL_OUTBOX_RELAY_ENABLED`, mặc định `true`) và thăm dò `mail_outbox` mỗi 1 giây.
+Worker gửi thư chạy ở container riêng `mail-worker` (`MAIL_WORKER_PROCESS=true`, `MAIL_OUTBOX_RELAY_ENABLED=false`), tiêu thụ queue BullMQ `mail`
+(`MAIL_QUEUE_NAME`, `MAIL_WORKER_CONCURRENCY` mặc định 2).
 
 ```mermaid
 sequenceDiagram
@@ -727,13 +888,13 @@ sequenceDiagram
     GW->>DB: INSERT campaign_mails (snapshot)
     GW-->>HR: 201
 
-    HR->>GW: POST /invites → claim → send
-    GW->>DB: INSERT email_deliveries (QUEUED) + mail_outbox (PENDING)
-    GW-->>HR: 201 (delivery_id)
+    HR->>GW: POST /invites/:id/send (hoặc POST /mail/bulk-send)
+    GW->>DB: UPSERT email_deliveries (QUEUED) + mail_outbox (PENDING)
+    GW-->>HR: 201 (bản ghi delivery)
 
-    loop Mỗi 2 giây
-        W->>DB: SELECT mail_outbox WHERE status='PENDING'
-        W->>MQ: enqueue job
+    loop Mỗi 1 giây (MailOutboxRelay trong api-gateway)
+        GW->>DB: claim mail_outbox WHERE status='PENDING'
+        GW->>MQ: enqueue job
     end
 
     MQ->>W: job { delivery_id }
@@ -750,17 +911,20 @@ sequenceDiagram
 
 | Endpoint | Body / Query | Ghi chú |
 |----------|--------------|---------|
-| `GET /mail` | query: `status`, `page`, `limit` | Danh sách email đã gửi của tổ chức |
+| `GET /mail` | query `MailListQueryDto`: `status`, `campaign_id`, `candidate` | Danh sách email đã gửi của tổ chức (tối đa 200 bản ghi, mới nhất trước) |
 | `GET /mail/library` | — | Kho thiết kế: `system_templates` + `organization_designs` + `custom_templates` |
 | `GET /mail/custom-templates` | — | Mẫu riêng của tổ chức |
 | `POST /mail/custom-templates` | `CreateCustomMailTemplateDto` | Tạo mẫu mới từ design hoặc HTML tự soạn |
 | `PATCH /mail/custom-templates/:id` | `UpdateCustomMailTemplateDto` | Cập nhật tên, nội dung, design |
 | `GET /mail/campaigns/:campaignId/mail` | — | Lấy cấu hình mail của campaign; `204` nếu chưa gắn |
 | `POST /mail/campaigns/:campaignId/mail` | `AttachCampaignMailDto` | Gắn design/template vào campaign, đóng băng snapshot |
-| `POST /mail/ai/content-v2` | `GenerateMailContentDto` | Sinh/cải tiến nội dung bằng AI (8 action) |
-| `POST /mail/ai/design` | `GenerateMailDesignDto` | Sinh HTML email bằng AI từ prompt |
+| `GET /mail/ai/quota` | — | Hạn mức AI còn lại của người gọi: `{ content: { limit, used, remaining, windowSeconds }, design: {…} }` |
+| `POST /mail/ai/content-v2` | `GenerateMailContentDto` | Sinh/cải tiến nội dung bằng AI; `action` ∈ `generate`, `rewrite`, `shorten`, `expand`, `professional`, `friendly`, `improve_cta`, `custom` (8 action). Hạn mức `10` lần / 600 giây |
+| `POST /mail/ai/design` | `GenerateMailDesignDto` (`organization_id`, `prompt`, `name`, `language`) | Sinh HTML email bằng AI từ prompt. Hạn mức `5` lần / 600 giây |
+| `POST /mail/bulk-send` | `BulkSendInvitationEmailDto`: `invite_ids[]` (UUID v4), `subject?`, `body?`, `design_html?`, `language?` | Xếp hàng gửi nhiều thư mời; `mail-bulk-send` 10 / 60 giây theo user |
+| `POST /mail/preview` | `PreviewMailDto`: `invite_id?`, `subject?`, `body?`, `design_html?`, `language?` | `200`. Trả HTML + text do cùng bộ render dùng khi gửi thật (dùng dữ liệu mẫu khi không có `invite_id`); `mail-preview` 120 / 60 giây |
 | `GET /mail/:id` | — | Chi tiết một bản ghi gửi |
-| `POST /mail/:id/resend` | — | Gửi lại email đã thất bại (tạo delivery mới, cùng idempotency key mới) |
+| `POST /mail/:id/resend` | — | Gửi lại email `BOUNCED`/`FAILED` (trạng thái khác → `400` "Only bounced or failed mail can be resent"); tạo delivery mới với idempotency key `{key cũ}:resend:{timestamp}`; `mail-resend` 20 / 60 giây |
 
 ### Endpoint cho Admin
 
@@ -777,32 +941,51 @@ sequenceDiagram
 ### Webhook Resend
 
 `POST /mail/webhooks/resend` là endpoint `@Public` duy nhất trong nhóm, nhưng được bảo vệ
-bằng HMAC-SHA256 qua header `svix-signature`. Gateway dùng `rawBody` để xác thực trước
-khi parse JSON. Mỗi sự kiện được ghi vào `email_webhook_events` và cập nhật trạng thái
+bằng HMAC-SHA256 qua các header `svix-id`, `svix-timestamp`, `svix-signature` (so sánh `timingSafeEqual`). Gateway dùng `rawBody`
+(`NestFactory.create(..., { rawBody: true })`) để xác thực trước khi parse JSON; phản hồi `201` `{ received: true }`. Mỗi sự kiện được ghi vào `email_webhook_events` và cập nhật trạng thái
 `email_deliveries` tương ứng.
 
-**Idempotency** — Khoá `idempotency_key` được băm từ `(recipient, subject, body, html,
-invite_id)` bất biến. Nếu HR bấm gửi hai lần liên tiếp với cùng nội dung, lần thứ hai
-trùng khoá và bị từ chối (409). Nếu HR sửa nội dung rồi gửi lại, khoá mới được tạo và
-email được chấp nhận.
+**Idempotency** — Khoá `idempotency_key` có dạng `invitation:{invite_id}:{sha256(subject \0 body \0 html)}`.
+Nếu HR bấm gửi hai lần liên tiếp với cùng nội dung, lần thứ hai trùng khoá nên `upsertDelivery` (`ON CONFLICT (idempotency_key) DO UPDATE`)
+**trả lại cùng bản ghi delivery**, không tạo thêm thư (không có lỗi 409): hàng đang `QUEUED`/`PROCESSING`/`RETRY_WAIT` giữ nguyên trạng thái,
+hàng đã kết thúc được đưa về `QUEUED`. Nếu HR sửa nội dung rồi gửi lại, khoá mới được tạo và email được xếp hàng như một lần gửi mới.
 
-## 7.20. Ghi chú về giới hạn tần suất
+## 7.21. Ghi chú về giới hạn tần suất
 
-Module `api-gateway/src/rate-limit/` chứa `RateLimitGuard` và `RateLimitService`
-(thuật toán cửa sổ trượt trên Redis, có bộ property-based test tại
-`rate-limit/__tests__/sliding-window.property.spec.ts` và `isolation.property.spec.ts`).
+Module `api-gateway/src/rate-limit/` có hai cơ chế độc lập.
 
-Tuy nhiên `RateLimitModule` **không xuất hiện trong danh sách `imports` của
-`app.module.ts`**, và không có `APP_GUARD` hay `@UseGuards(RateLimitGuard)` nào trong
-mã nguồn ngoài chính module đó. Do vậy giới hạn tần suất **chưa được kích hoạt** trên
-bất kỳ endpoint REST nào tại thời điểm biên soạn.
+**1. `RouteThrottleGuard` / `@RouteThrottle({ name, limit, windowSeconds, by })`** — cửa sổ cố định trên Redis
+(`route_throttle:{name}:…`), gắn theo từng route nên chạy sau `JwtAuthGuard` toàn cục. `by` có thể là `ip`, `user` (rơi về IP khi chưa đăng nhập)
+hoặc `ip+email` (thêm bucket theo email trong body). Vượt giới hạn → `429` `{ statusCode, message: 'Too Many Requests', retryAfter }` + header `Retry-After`.
+Redis lỗi thì **fail open** (cho qua); `ROUTE_THROTTLE_DISABLED=true` tắt hẳn. IP lấy từ hop đầu của `X-Forwarded-For`.
 
-Cơ chế chống lạm dụng đang hoạt động thực tế là kiểm tra theo miền nghiệp vụ:
+| Bucket | Route | Giới hạn | Khoá |
+|--------|-------|----------|------|
+| `auth-register` | `POST /auth/register` | 10 / 60 giây | ip |
+| `auth-login` | `POST /auth/login` | 20 / 60 giây | ip + email |
+| `auth-forgot-password` | `POST /auth/forgot-password` | 5 / 900 giây | ip + email |
+| `auth-reset-password` | `POST /auth/reset-password` | 10 / 900 giây | ip |
+| `invite-generate` | `POST /invites`, `POST /invites/prepare` | 60 / 60 giây | user |
+| `invite-send` | `POST /invites/:id/send` | 30 / 60 giây | user |
+| `invite-claim` | `POST /invites/:token/claim` | 20 / 60 giây | user |
+| `mail-bulk-send` | `POST /mail/bulk-send` | 10 / 60 giây | user |
+| `mail-preview` | `POST /mail/preview` | 120 / 60 giây | user |
+| `mail-resend` | `POST /mail/:id/resend` | 20 / 60 giây | user |
+
+**2. `RateLimitGuard` + `RateLimitService`** (cửa sổ trượt trên Redis, có property-based test tại
+`rate-limit/__tests__/`). `RateLimitModule` được `CoreModule` import và đăng ký làm `APP_GUARD` toàn cục, nhưng guard chỉ giới hạn khi
+đường dẫn route khớp một dòng trong bảng `rate_limit_config` (`endpoint_pattern`, `max_requests`, `window_seconds`, nạp lúc khởi động).
+Các script khởi tạo DB **không seed dòng nào**, nên mặc định cơ chế này không giới hạn endpoint nào; khi có cấu hình, nó trả các header
+`X-RateLimit-Limit`, `X-RateLimit-Remaining` và `Retry-After` (khi vượt).
+
+Ngoài ra còn các kiểm tra theo miền nghiệp vụ:
 
 | Nơi | Cơ chế |
 |-----|--------|
 | `MediaService.createSignal` | Chặn > 12 tín hiệu / 10 giây cho mỗi session |
-| `RealtimeGateway.handleSessionNoAnswer` | Bỏ qua tín hiệu trùng cùng `questionIndex` |
-| `ReportService` | `pLimit(2)` — tối đa 2 job PDF đồng thời, chờ tối đa 120 giây |
+| `InterviewRealtimeLifecycleService.handleNoAnswer` | Bỏ qua tín hiệu `session:no_answer` trùng cùng `sessionId:turnId` và chỉ chấp nhận lượt do workflow thực sự đã phát |
+| `ProctoringEventsService.ingest` | Tối đa 150 dòng / 10 giây và 2000 sự kiện / session |
+| `CampaignQuestionsService.proposeCustomQuestions` | Tối đa 3 lần đề xuất AI / 24 giờ cho mỗi (user, campaign) |
+| `MailAiService` | 10 lần sinh nội dung và 5 lần sinh thiết kế / 600 giây mỗi user |
 | `AudioFlowController` | Backpressure `READY`/`WAIT` cho luồng audio |
-| `MailDeliveryWorker` | BullMQ rate limiter — `MAIL_RATE_LIMIT_MAX` (mặc định 2 email/giây) cho queue `mail` |
+| `MailDeliveryWorker` | BullMQ rate limiter — `MAIL_RATE_LIMIT_MAX` (mặc định 2) mỗi `MAIL_RATE_LIMIT_DURATION_MS` (mặc định 1000 ms) cho queue `mail` |

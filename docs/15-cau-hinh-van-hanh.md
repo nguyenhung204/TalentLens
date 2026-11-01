@@ -6,7 +6,8 @@
 > cần X, làm gì và kiểm tra ở đâu".*
 
 Nguồn: `.env.example`, `docker-compose.yml`, `docker-compose.gpu.yml`, `Makefile`,
-`.github/workflows/`.
+`.github/workflows/`, `docker/run-migrations.sh`, `docker/init-db/` và bảng `platform_settings`
+(giá trị đối chiếu trực tiếp từ cơ sở dữ liệu đang chạy).
 
 ## 15.1. Khởi động hệ thống
 
@@ -16,16 +17,20 @@ Nguồn: `.env.example`, `docker-compose.yml`, `docker-compose.gpu.yml`, `Makefi
 |----------|---------|
 | Docker | Docker Compose v2 (dùng cú pháp `docker compose`) |
 | Khoá LLM | `GROQ_API_KEY` (phân tích CV) và/hoặc `OPENAI_API_KEY` (phỏng vấn trực tiếp) |
-| GPU (tuỳ chọn) | NVIDIA + `nvidia-container-toolkit` trên Linux, hoặc Docker Desktop + WSL2 trên Windows |
+| Bí mật hạ tầng (bắt buộc) | `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `INTERNAL_API_TOKEN` — compose dùng `${VAR:?}` nên dừng ngay và nêu tên biến nếu thiếu |
+| GPU NVIDIA | **Cần cho STT trực tuyến**: `ai-service` luôn nạp whisper.cpp với `device="cuda"` (`src/server.py`) và không tự lùi về CPU; `docker-compose.yml` đã khai báo `gpus: all`. Cần NVIDIA + `nvidia-container-toolkit` trên Linux, hoặc Docker Desktop + WSL2 trên Windows. Chỉ khi bật cài đặt `stt.stub` (chế độ phát triển, transcript giả) mới chạy được không có GPU |
 | Ổ đĩa | Trọng số model (Whisper GGML, VieNeu, Piper, MiniLM, ECAPA) tải vào `./data/` |
 
 ### Trình tự
 
-1. Sao chép `.env.example` thành `.env` và điền khoá API (`GROQ_API_KEY`, `OPENAI_API_KEY`).
+1. Sao chép `.env.example` thành `.env`, điền năm bí mật hạ tầng bắt buộc (xem bảng trên) và
+   khoá API (`GROQ_API_KEY`, `OPENAI_API_KEY`).
    Nếu cần gửi email thật, điền thêm `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, và đổi
    `PUBLIC_APP_URL` thành URL công khai của frontend.
-2. Chạy `docker compose up -d`.
-3. Với GPU: `docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --force-recreate ai-service`.
+2. Chạy `docker compose up -d`. Job `db-migrations` chạy trước các service ứng dụng
+   (xem mục 15.7); Temporal UI không khởi động mặc định, bật bằng
+   `docker compose --profile ops up -d temporal-ui`.
+3. Để ép đặt chỗ GPU qua `deploy.resources.reservations` (Docker Desktop/WSL2 hoặc Linux): `docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --force-recreate ai-service`.
 
 Thứ tự khởi động do `depends_on` quyết định (xem [tài liệu 02, mục 2.9](./02-cong-nghe-su-dung.md)).
 Service `mail-worker` khởi động sau `postgres`, `db-migrations`, và `redis` — nó không
@@ -50,38 +55,44 @@ mkdir -p ./data/whisper-ggml    && sudo chown -R 10001:10001 ./data/whisper-ggml
 
 | Thư mục host | Nội dung | Cách nạp |
 |--------------|----------|----------|
-| `./data/whisper-ggml` | `ggml-*.bin` + `silero_vad.onnx` | Seed từ bake trong image nếu rỗng |
+| `./data/whisper-ggml` | `ggml-*.bin` + `silero_vad.onnx` | Entrypoint seed từ bake trong image nếu thiếu, rồi preflight tải `ggml-large-v3-turbo-q5_0.bin` (python -m audio.transcription.assets); thiếu hoặc lỗi thì ai-service không mở cổng gRPC |
 | `./data/minilm-onnx` | MiniLM ONNX | Seed từ `BAKED_EMBEDDING_HOME` nếu rỗng |
-| `./data/piper_voices` | Giọng Piper ONNX | **Tải chậm từ Hugging Face** ở lần dùng đầu — không nướng vào image |
+| `./data/piper_voices` | Giọng Piper ONNX | Không nướng vào image; entrypoint tải trước cả `vi_VN-vais1000-medium` và `en_US-lessac-medium` từ Hugging Face (python -m audio.synthesis.assets), lỗi thì ai-service không khởi động |
 | `./data/huggingface` | Cache HF (VieNeu, v.v.) | Tải khi cần |
 | `./data/ecapa-onnx` | ECAPA ONNX (integrity worker) | Tải khi cần |
 
-Ghi chú trong `docker-compose.gpu.yml`: đặt `ggml-large-v3-turbo-q5_0.bin` vào
-`./data/whisper-ggml`, hoặc để entrypoint giữ `ggml-base` từ bake cho tới khi thêm tệp turbo.
+Ghi chú trong `docker-compose.gpu.yml`: entrypoint của ai-service kiểm tra và tải model vào
+`./data/whisper-ggml` trước khi service khởi động; không cần chép tay.
 
 ## 15.2. Health check
 
 | Service | Lệnh kiểm tra | interval / timeout / retries / start_period |
 |---------|---------------|---------------------------------------------|
-| `postgres` | `pg_isready -U interview -d interview_platform` | 5s / 5s / 5 / — |
-| `redis` | `redis-cli ping` | 5s / 5s / 5 / — |
+| `postgres` | `pg_isready -h 127.0.0.1 -U interview -d interview_platform` (qua TCP, không qua unix socket để không báo healthy sớm trong lúc initdb) | 5s / 5s / 5 / — |
+| `redis` | `redis-cli ping` với `REDISCLI_AUTH`, yêu cầu trả về `PONG` | 5s / 5s / 5 / — |
 | `kafka` | `kafka-topics.sh --bootstrap-server localhost:9092 --list` | 10s / 10s / 10 / 20s |
 | `minio` | `curl -fsS http://localhost:9000/minio/health/live` | 10s / 5s / 5 / — |
-| `temporal` | `nc -z 0.0.0.0 7233` hoặc `nc -z $(hostname -I) 7233` | 10s / 5s / 20 / 60s |
+| `temporal` | ``nc -z `hostname -i` 7233`` (BusyBox không hỗ trợ `hostname -I`) | 10s / 5s / 20 / 60s |
 | `ai-service` | Python kiểm tra `grpc.channel_ready_future(...)` với timeout 2s | 10s / 5s / **12** / **180s** |
 | `workflow-service` | `/bin/grpc_health_probe -addr=localhost:50052` | 10s / 5s / 5 / 15s |
 | `api-gateway` | `curl -f http://localhost:3001/health` | 10s / 5s / **8** / **30s** |
+| `integrity-worker` | `python -c "urllib.request.urlopen('http://127.0.0.1:8091/health')"` (`WORKER_HEALTH_PORT=8091`) | 15s / 5s / 3 / — |
+| `rich-media-worker` | tương tự, cổng `8092` (`WORKER_HEALTH_PORT=8092`) | 15s / 5s / 3 / — |
 | `mail-worker` | *(không có health check HTTP — tiến trình chỉ chạy BullMQ)* | — |
+| `db-migrations` | *(job một lần, `restart: "no"`; các service khác chờ `service_completed_successfully`)* | — |
 
 Chú thích cho `ai-service`: cửa sổ được để rộng (12 lần thử, chờ 180 giây) vì Whisper có
 thể còn đang tải trọng số ở nền, và không nên để các service phụ thuộc bị kill trong lúc
 đó.
 
-Hai worker Python (`integrity-worker`, `rich-media-worker`) và `mail-worker` **không có**
-health check HTTP. `mail-worker` được giám sát gián tiếp qua bảng `mail_worker_heartbeats`
-(mỗi 5 giây) và endpoint `/mail/monitor` của API Gateway.
+`mail-worker` **không có** health check HTTP; nó được giám sát gián tiếp qua bảng
+`mail_worker_heartbeats` (mỗi 10 giây) và endpoint `/mail/monitor` của API Gateway. Các
+worker Python có endpoint `/health` riêng (bảng trên); ngoài ra mỗi worker ghi nhịp tim vào
+bảng `worker_heartbeats` (migration `46-worker-heartbeats.sql`, chu kỳ
+`WORKER_HEARTBEAT_INTERVAL_SECONDS`, mặc định 15 giây).
 
-`frontend`, `api-gateway` và `mail-worker` có `restart: on-failure`.
+`frontend`, `api-gateway` và `mail-worker` có `restart: on-failure`; `db-migrations` có
+`restart: "no"`; các service còn lại dùng `unless-stopped`.
 
 ## 15.3. Kiểm tra GPU
 
@@ -93,17 +104,22 @@ docker exec interview-ai-service nvidia-smi -L
 
 Kỳ vọng ít nhất một dòng `GPU 0:`.
 
-Lớp phủ GPU ghi đè các biến sau:
+Lớp phủ GPU chỉ bổ sung cho `ai-service`:
 
-| Biến | Giá trị khi bật GPU |
-|------|---------------------|
-| `WHISPER_DEVICE` | `cuda` |
-| `WHISPER_MODEL` | `large-v3-turbo-q5_0` (ghi đè được) |
-| `STT_BEAM_SIZE` | `5` (GPU giải mã rẻ nên dùng beam rộng hơn cho bản chốt) |
+| Mục | Giá trị khi bật GPU |
+|-----|---------------------|
+| `build.args.INCLUDE_CUDA` | `"1"` (mặc định của compose cũng là `${INCLUDE_CUDA:-1}`) |
 | `NVIDIA_VISIBLE_DEVICES` | `all` |
 | `NVIDIA_DRIVER_CAPABILITIES` | `compute,utility` |
+| `deploy.resources.reservations.devices` | `driver: nvidia`, `count: all`, `capabilities: [gpu]` |
 
-Chú thích khuyến nghị đặt `WHISPER_MODEL=base` nếu GPU có dưới 4 GB VRAM trống.
+`gpus: all` đã nằm sẵn trong `docker-compose.yml` (khai báo lại ở lớp phủ sẽ làm Compose lỗi). Thiết
+bị và model STT không còn chọn bằng biến môi trường. Model là cài đặt admin `stt.model` (chỉ có
+`large-v3-turbo-q5_0`), đổi xong phải khởi động lại `ai-service` (xem mục "Cấu hình runtime
+qua Admin Settings"). Thiết bị của STT trực tuyến do khoá `stt.device` quyết định: `server.py` đọc `cfg.get("stt.device", "auto")`
+và engine phân giải qua `resolve_device_and_compute_type` (`auto` = `cuda` nếu có GPU, ngược lại `cpu`; `cuda` / `cpu` dùng đúng giá trị đó).
+Giá trị seed trong DB là `cuda` (`docker/init-db/21-stream-settings.sql`) và Admin chỉ hiện lựa chọn `cuda`, nên cấu hình mặc định luôn chạy GPU;
+muốn `cpu`/`auto` phải sửa trực tiếp giá trị trong DB (hoặc thêm lựa chọn vào cột `options`).
 
 ## 15.4. Bảng biến môi trường theo nhóm
 
@@ -115,11 +131,16 @@ Chú thích khuyến nghị đặt `WHISPER_MODEL=base` nếu GPU có dưới 4 
 | `OPENAI_API_KEY` | rỗng | Phỏng vấn trực tiếp (`RouteNextTurn`, sinh câu hỏi, chấm điểm, tóm tắt) |
 | `INTERVIEW_LLM_BASE_URL` | `https://api.openai.com/v1` | ai-service |
 | `INTERVIEW_LLM_MODEL` | `gpt-4o-mini` | ai-service |
-| `INTERVIEW_LLM_TIMEOUT` | `45` | ai-service |
+| `INTERVIEW_LLM_TIMEOUT` | `12` (giây; tổng ngân sách cho công việc LLM của một lượt trực tiếp: chuỗi model + retry + fallback) | ai-service |
+| `INTERVIEW_LLM_LONG_TIMEOUT` | `180` (trong mã; cho tóm tắt/đánh giá) | ai-service |
 | `LLM_PROVIDER` | `groq` | Phân tích CV |
-| `GROQ_MODEL` | `openai/gpt-oss-120b` (bị comment) | ai-service |
-| `INTERVIEW_GROQ_MODEL` | `openai/gpt-oss-120b` (bị comment) | ai-service |
+| `GROQ_MODEL` | `openai/gpt-oss-120b` (mặc định trong compose; bị comment trong `.env.example`) | ai-service, rich-media-worker |
+| `INTERVIEW_GROQ_MODEL` | `openai/gpt-oss-120b` (mặc định trong compose) | ai-service |
 | `INTERVIEW_GROQ_FALLBACK_MODELS` | `openai/gpt-oss-20b,qwen/qwen3.6-27b` (compose) | ai-service |
+| `CV_ANALYSIS_OPENAI_MODEL` | bị comment; mặc định `INTERVIEW_LLM_MODEL` | Dự phòng OpenAI khi Groq chạm 413/429 |
+| `LLM_EVAL_MAX_CONCURRENT_CALLS` | `4` (trong mã; bị comment) | Làn chấm điểm phỏng vấn |
+| `GROQ_MAX_CONCURRENT_CALLS` | `2` (trong mã; bị comment) | Làn phân tích CV/JD theo lô |
+| `GROQ_LIVE_MAX_CONCURRENT_CALLS` | `8` (trong mã; bị comment) | Làn sinh câu hỏi trực tiếp |
 
 Cơ chế chọn nhà cung cấp: nếu `OPENAI_API_KEY` bắt đầu bằng `sk-` thì dùng OpenAI, ngược
 lại dùng Groq. Chi tiết ở [tài liệu 13, mục 13.4](./13-pipeline-ai.md).
@@ -130,10 +151,14 @@ lại dùng Groq. Chi tiết ở [tài liệu 13, mục 13.4](./13-pipeline-ai.m
 |------|----------|---------|
 | `CONTEXT_BUDGET_ENABLED` | `true` | Tắt khi giá trị là `0`/`false`/`off`/`no` |
 | `CONTEXT_BUDGET_CANARY_PERCENT` | `100` | Phần trăm session áp dụng |
-| `CANARY_SESSION_SALT` | `talentlens-canary-v1` | **Phải giống nhau ở cả 3 service** |
+| `CANARY_SESSION_SALT` | `talentlens-canary-v1` | **Phải giống nhau ở cả 3 service** (api-gateway, ai-service, workflow-service) |
 | `DUPLICATE_QUESTION_GUARD_ENABLED` | `true` | Bộ chống câu hỏi trùng |
 | `DUPLICATE_QUESTION_OVERLAP_THRESHOLD` | `0.42` | Ngưỡng trùng lặp |
 | `EVAL_CRITIC_ENABLED` | `true` | Bật vòng phê bình khi chấm điểm |
+
+`docker-compose.yml` **không** chuyển tiếp các biến trong bảng này vào container; chúng chỉ
+có tác dụng nếu bổ sung vào khối `environment` của service tương ứng. Giá trị mặc định trong
+mã trùng với cột "Mặc định".
 
 ### Xác thực
 
@@ -141,6 +166,7 @@ lại dùng Groq. Chi tiết ở [tài liệu 13, mục 13.4](./13-pipeline-ai.m
 |------|----------|---------|
 | `JWT_ACCESS_EXPIRY_SECONDS` | `900` (trong mã) | TTL access token và `maxAge` cookie |
 | `JWT_REFRESH_EXPIRY_DAYS` | `7` | TTL Redis và `maxAge` cookie refresh |
+| `PASSWORD_RESET_TTL_SECONDS` | `3600` (trong mã) | TTL token đặt lại mật khẩu (dùng một lần, lưu Redis) |
 | `JWT_PRIVATE_KEY_PATH` / `JWT_PUBLIC_KEY_PATH` | rỗng | Đường dẫn tệp khoá PEM (RS256; bắt buộc ở production, `JWT_SECRET` đã bị xoá) |
 | `JWT_PRIVATE_KEY` / `JWT_PUBLIC_KEY` | rỗng | Khoá PEM trực tiếp |
 | `COOKIE_SAMESITE` | `lax` | `lax` / `strict` / `none` |
@@ -159,8 +185,10 @@ và nó **buộc `Secure`** nên cần HTTPS. Cũng ghi rõ không dùng đượ
 | `POSTGRES_PASSWORD` | Bắt buộc, không có mặc định |
 | `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | Bắt buộc, không có mặc định |
 | `REDIS_PASSWORD` | Bắt buộc (Redis `--requirepass`) |
-| `INTERNAL_API_TOKEN` | Bắt buộc; secret dùng chung api-gateway ↔ ai-service (`/internal/settings`, header `x-internal-token`) |
+| `INTERNAL_API_TOKEN` | Bắt buộc; secret dùng chung api-gateway ↔ ai-service / rich-media-worker / mail-worker (`/internal/settings`, header `x-internal-token`) |
 | `INFRA_BIND_ADDR` | `127.0.0.1` — địa chỉ bind của mọi cổng publish |
+| `INFRA_BIND_ADDR_V6` | `[::1]` — địa chỉ IPv6 loopback cho frontend (3000), gateway (3001), MinIO API (9000); đổi (ví dụ `127.0.0.2`) nếu host tắt IPv6 |
+| `APP_ENV` | `development` (ai-service, workflow-service) |
 | `SEED_DEMO_DATA` | `false` — `true` mới áp dụng `docker/seed/*.sql` (tài khoản demo mật khẩu công khai) |
 | `DATABASE_URL` | Dựng trong compose từ `POSTGRES_PASSWORD` |
 | `REDIS_URL` | `redis://:${REDIS_PASSWORD}@redis:6379` (compose); chạy ngoài Docker cần `redis://:<REDIS_PASSWORD>@localhost:6379` |
@@ -170,37 +198,50 @@ và nó **buộc `Secure`** nên cần HTTPS. Cũng ghi rõ không dùng đượ
 | `AI_SERVICE_URL` | `ai-service:50051` |
 | `WORKFLOW_SERVICE_URL` | `workflow-service:50052` |
 | `PORT` | `3001` (compose), `3000` (mặc định mã) |
-| `NODE_ENV` | `development` |
+| `NODE_ENV` | `development` (đặt `production` để gateway bắt buộc khoá JWT/cookie an toàn lúc khởi động) |
+| `REALTIME_REQUIRE_REDIS_ADAPTER` | `true` trong compose — Socket.IO bắt buộc dùng adapter Redis |
+| `MINIO_PUBLIC_HOST` / `MINIO_PUBLIC_PORT` / `MINIO_PUBLIC_USE_SSL` | `localhost` / `9000` / `false` — origin dùng ký presigned URL cho trình duyệt |
+| `SETTINGS_API_URL` | `http://api-gateway:3001/internal/settings` (ai-service, rich-media-worker) |
+| `SETTINGS_REFRESH_INTERVAL` | `60` (giây; ai-service) |
+| `GRPC_MAX_WORKERS` | `64` (ai-service) |
+| `ASSEMBLE_OFFLINE_STT` | `false` — giữ `false`: chép lời offline do `rich-media-worker` làm ngoài luồng trên GPU |
+| `DLQ_ARCHIVER_ENABLED` | `true` — gateway lưu mọi bản ghi `<topic>.dlq` vào `event_dead_letters` |
+| `JD_PREFILTER_LIMIT` | `300` — trần số dòng kho câu hỏi hệ thống nạp trước khi chấm điểm gợi ý |
 | `KAFKAJS_NO_PARTITIONER_WARNING` | `1` |
 | `PUBLIC_APP_URL` | `http://localhost:3000` — origin công khai dùng trong link email; **phải đổi sang HTTPS production URL khi triển khai** |
 
 ### Gửi email (Resend)
 
 Module mail dùng Resend làm provider, với BullMQ làm hàng đợi trung gian và PostgreSQL
-làm nguồn sự thật. Tám biến sau điều khiển toàn bộ chuỗi:
+làm nguồn sự thật. Chín biến sau điều khiển toàn bộ chuỗi:
 
 | Biến | Mặc định | Vai trò |
 |------|----------|---------|
-| `RESEND_API_KEY` | rỗng | Khoá API Resend. **Bắt buộc** khi bật gửi thật; để trống sẽ fallback sang `sendInviteEmailStub` (chỉ ghi log) |
-| `RESEND_WEBHOOK_SECRET` | rỗng | Khoá HMAC-SHA256 để xác thực webhook từ Resend (bắt đầu bằng `whsec_`). Bắt buộc khi bật endpoint `/mail/webhooks/resend` |
+| `RESEND_API_KEY` | rỗng | Khoá API Resend. **Bắt buộc** để gửi thật; không có fallback giả lập (`sendInviteEmailStub` đã bị xoá) — để trống thì Resend từ chối (worker gửi `Bearer ` rỗng) và luồng quên mật khẩu ghi lỗi "RESEND_API_KEY is not configured" |
+| `RESEND_WEBHOOK_SECRET` | rỗng | Khoá xác thực chữ ký Svix/HMAC-SHA256 của webhook Resend (bắt đầu bằng `whsec_`). Thiếu thì `/mail/webhooks/resend` trả 400 "Invalid Resend webhook signature" |
 | `MAIL_FROM_ADDRESS` | `interviews@bcn.id.vn` | Địa chỉ người gửi hiển thị trong email. Phải thuộc domain đã xác minh trong Resend |
 | `MAIL_QUEUE_NAME` | `mail` | Tên hàng đợi BullMQ |
-| `MAIL_WORKER_PROCESS` | `false` | Khi `true`, tiến trình khởi động ở chế độ `NestFactory.createApplicationContext` (không mở cổng HTTP, không mount controller) — dùng cho container `mail-worker` riêng |
+| `MAIL_WORKER_PROCESS` | `false` | Khi `true`, tiến trình khởi động ở chế độ `NestFactory.createApplicationContext(MailWorkerModule)` (không mở cổng HTTP, không mount controller, không nạp `AppModule`) — dùng cho container `mail-worker` riêng |
 | `MAIL_OUTBOX_RELAY_ENABLED` | `true` | Bật vòng lặp relay từ bảng `mail_outbox` sang BullMQ. Tắt trong `mail-worker` để tránh relay trùng |
 | `MAIL_WORKER_CONCURRENCY` | `2` | Số job xử lý đồng thời trong `mail-worker` |
 | `MAIL_RATE_LIMIT_MAX` | `2` | Số email tối đa gửi trong mỗi cửa sổ `MAIL_RATE_LIMIT_DURATION_MS` |
 | `MAIL_RATE_LIMIT_DURATION_MS` | `1000` | Kích thước cửa sổ rate limit (mili giây) |
 
 **Nguyên tắc phân tách tiến trình.** `api-gateway` và `mail-worker` dùng chung một image
-Docker nhưng khác biệt duy nhất ở biến `MAIL_WORKER_PROCESS`. Trong `main.ts`:
+Docker; `mail-worker` chạy `node dist/app/src/main.js` với `MAIL_WORKER_PROCESS=true`. Trong `main.ts`:
 
 ```typescript
 if (process.env.MAIL_WORKER_PROCESS === 'true') {
-  await NestFactory.createApplicationContext(AppModule);
+  const context = await NestFactory.createApplicationContext(MailWorkerModule);
+  context.enableShutdownHooks();
   return;
 }
 const app = await NestFactory.create(AppModule, { rawBody: true });
 ```
+
+`MailWorkerModule` chỉ nạp `ConfigModule`, `DatabaseModule`, `BullMQModule` và
+`MailDeliveryWorker` — cố ý không nạp `AppModule` để worker không tham gia các consumer group
+Kafka của gateway. Relay `mail_outbox` → BullMQ chạy ở tiến trình API.
 
 Điều này giữ cho tiến trình API không bị nghẽn vì giới hạn tần suất gửi mail, đồng
 thời đảm bảo hai tiến trình luôn cùng phiên bản mã nguồn.
@@ -211,67 +252,164 @@ thời đảm bảo hai tiến trình luôn cùng phiên bản mã nguồn.
 |------|----------|
 | `OUTBOX_POLL_INTERVAL_MS` | `2000` |
 | `OUTBOX_BATCH_SIZE` | `20` |
-| `RETENTION_JOB_ENABLED` | `true` |
-| `MEDIA_RETENTION_DAYS` | `90` |
+| `OUTBOX_PUBLISH_TIMEOUT_MS` | `10000` |
+| `OUTBOX_LEASE_SECONDS` | `120` (luôn ≥ 3 × timeout xuất bản) |
+| `PROCESSED_EVENTS_TTL_HOURS` | `72` — job dọn `processed_events` chạy mỗi giờ |
+| `RETENTION_JOB_ENABLED` | `true` — job chạy mỗi 24 giờ |
+| `MEDIA_RETENTION_DAYS` | `90` — mặc định khi phiên không có `consents.retention_days` |
+| `RETENTION_BATCH_SIZE` | `100` (tối đa 500) |
 
+
+### Phiên phỏng vấn trực tiếp: giới hạn và luật không hoạt động
+
+Biến môi trường (đều tuỳ chọn, không có trong `.env.example`; giá trị mặc định nằm trong mã):
+
+| Biến | Mặc định | Tác dụng |
+|------|----------|----------|
+| `IDLE_WATCHDOG_INTERVAL_MS` | `30000` (tối thiểu `5000`) | Chu kỳ `IdleSessionWatchdogService` quét phiên `interviewing` không có đầu vào (F-F10) |
+| `ABANDONED_SESSION_REAP_INTERVAL_MS` | `300000` (5 phút, tối thiểu 1 phút) | Chu kỳ `AbandonedSessionReaperService` đóng phiên bị bỏ dở (F-F9) |
+| `ABANDONED_SESSION_REAP_BATCH_SIZE` | `50` | Số phiên tối đa mỗi lượt dọn |
+| `ANSWER_SUBMISSION_RELAY_LEASE_SECONDS` | tính từ batch, deadline và retry | Sàn thời hạn lease của `AnswerSubmissionRelayWorker`; giá trị thực là `max(biến, mức tối thiểu tính được)` |
+| `FRONTEND_PUBLIC_URL` | `http://localhost:3000` | Cơ sở URL của liên kết mời `/i/{token}` trong email khi `PUBLIC_APP_URL` không đặt |
+| `GRPC_KEEPALIVE_PERMIT_WITHOUT_CALLS` | `false` | Bật `grpc.keepalive_permit_without_calls` của client gRPC; chỉ bật sau khi server nới chính sách keepalive (nếu không bị `GOAWAY too_many_pings`) |
+| `OTEL_LOG_LEVEL` | không đặt | `debug` bật log chẩn đoán OpenTelemetry của api-gateway |
+
+Hằng số cố định trong mã (không cấu hình được qua env):
+
+| Giới hạn | Giá trị | Nơi định nghĩa |
+|----------|---------|----------------|
+| Thời lượng tối đa vòng hỏi | 30 phút | `DefaultSessionTimeout` (workflow-service); đồng hồ phòng `INTERVIEW_LIMIT_MS` ở frontend |
+| Số câu hỏi định sẵn tối đa mỗi buổi | 15 | `MAX_INTERVIEW_QUESTIONS` (`campaigns/dto.ts`, `@ArrayMaxSize`) và `MaxInterviewQuestions` (workflow-service, `capPrescribedQuestions`) |
+| Tuổi thọ socket phiên trực tiếp | 35 phút | `LIVE_SESSION_SOCKET_MAX_MS` |
+| Luật không có đầu vào | 180 giây ở trình duyệt, 180 + 45 = 225 giây ở server | `IDLE_DISCONNECT_MS` / `IDLE_DISCONNECT_SECONDS` / `IDLE_SERVER_GRACE_SECONDS` |
+| Tần suất ghi `last_input_at` | 15 giây mỗi phiên | `SESSION_INPUT_THROTTLE_MS`; trình duyệt gửi `session:input` tối đa 15 giây một lần |
+| Quyết định HR | `note` ≤ 1000 ký tự, `reject` cần ≥ 3 ký tự, lịch sử trả về ≤ 20 | `ReportDecisionService` |
+
+Phiên bị `IdleSessionWatchdogService` tạm dừng giữ nguyên `attempt_count` (lý do `idle_timeout` là cảnh báo); ứng viên tiếp tục bằng nút Tiếp tục hoặc link mời.
 ### STT
 
-Xem bảng đầy đủ ở [tài liệu 13, mục 13.2](./13-pipeline-ai.md). Các biến bổ sung chỉ xuất
-hiện trong `.env.example`:
+Thiết bị, model, beam, giả lập và mọi ngưỡng endpointing của STT trực tuyến **không còn là
+biến môi trường** (`WHISPER_MODEL`, `WHISPER_DEVICE`, `STT_BEAM_SIZE`, `TRANSCRIPTION_STUB` đã bị
+gỡ khỏi mã): chúng là các khoá `stt.*` trong `platform_settings` (xem mục "Cấu hình runtime qua
+Admin Settings"). Biến môi trường STT còn hiệu lực:
 
 | Biến | Ghi chú |
 |------|---------|
-| `WHISPER_MODEL_DEVICE` | `auto` (mặc định) \| `cuda` \| `cpu` — cơ chế phân giải thiết bị STT với logging chi tiết và fallback an toàn |
-| `RICH_MEDIA_WHISPER_DEVICE` | `auto` (mặc định) \| `cuda` \| `cpu` — thiết bị cho tác vụ chép lời offline các chương phỏng vấn |
+| `WHISPER_MODEL_DIR` | Thư mục `ggml-*.bin` + `silero_vad.onnx`; compose đặt `/opt/app-home/whisper-ggml`, `.env.example` gợi ý `./data/whisper-ggml` khi chạy ngoài Docker |
+| `RICH_MEDIA_WHISPER_DEVICE` | `auto` (mặc định) \| `cuda` \| `cpu` — thiết bị cho chép lời offline của `rich-media-worker` (model lấy từ `stt.model`; `RICH_MEDIA_WHISPER_MODEL` chỉ để ghi đè) |
 | `MINIO_PUBLIC_PORT` | Cổng công khai của MinIO cho presigned URL (hữu ích khi qua reverse proxy) |
 | `MINIO_PUBLIC_USE_SSL` | `true` \| `false` — bật SSL cho presigned URL client tải lên/xuống media |
-| `WHISPER_N_THREADS` | Bị comment — giới hạn thread cho giải mã CPU |
+| `WHISPER_N_THREADS` | `rich-media-worker` đặt `1`; ở ai-service dùng `stt.cpu_threads` |
 | `SILERO_VAD_ONNX` | Bị comment — mặc định là `$WHISPER_MODEL_DIR/silero_vad.onnx` |
 | `HF_HUB_OFFLINE` | `0` |
+| `HF_TOKEN` | Rỗng — token Hugging Face cho tải model cần xác thực |
 
-**Khác biệt giá trị mặc định cần lưu ý**
-
-| Biến | Mặc định trong mã (`config.py`) | Mặc định trong compose / `.env.example` |
-|------|--------------------------------|----------------------------------------|
-| `STT_BEAM_SIZE` | `2` | **`5`** |
-| `WHISPER_MODEL` | `base` | `large-v3-turbo-q5_0` |
-| `WHISPER_MODEL_DEVICE` | `auto` | `auto` (chuyển `cuda` trong compose.gpu.yml) |
-| `TRANSCRIPTION_STUB` | `true` | `false` |
-
-Nghĩa là chạy trực tiếp mã nguồn (không qua compose) sẽ cho hành vi khác: model nhỏ hơn,
-beam hẹp hơn, và **chế độ giả lập STT bật**.
+`.env.example` không còn khai báo `WHISPER_MODEL_DEVICE`: thiết bị STT trực tuyến là khoá Admin `stt.device`
+(`auto` | `cuda` | `cpu`, seed `cuda`), còn thiết bị chép lời offline do `RICH_MEDIA_WHISPER_DEVICE` quyết định.
 
 ### Nhịp nói và liêm chính
 
-Các biến này chỉ xuất hiện dưới dạng bị comment trong `.env.example`:
+Các biến `CADENCE_*` chỉ xuất hiện dưới dạng bị comment trong `.env.example` (compose không
+chuyển tiếp chúng); giá trị trong cột "Mặc định" là mặc định trong mã (`cadence.py`,
+`voice.py`):
 
-| Biến | Giá trị gợi ý |
-|------|---------------|
-| `CADENCE_WPM_SCRIPTED` | `150` |
-| `CADENCE_PAUSE_GAP_SEC` | `0.5` |
-| `CADENCE_PAUSE_RATE_SCRIPTED` | `0.02` |
-| `VOICE_SIMILARITY_THRESHOLD` | `0.72` |
-| `ECAPA_MODEL_DIR` | `./data/ecapa-onnx` |
-| `ECAPA_ONNX_PATH` | `./data/ecapa-onnx/ecapa-tdnn.onnx` |
+| Biến | Mặc định | Ghi chú |
+|------|----------|---------|
+| `CADENCE_WPM_SCRIPTED` | `150` | Ngưỡng WPM "đọc kịch bản" khi có mốc thời gian theo từ |
+| `CADENCE_PAUSE_GAP_SEC` | `0.5` | Khoảng lặng tối thiểu được tính là một lần ngập ngừng |
+| `CADENCE_PAUSE_RATE_SCRIPTED` | `0.02` | Ngưỡng mật độ ngập ngừng (theo từ) |
+| `CADENCE_SEGMENT_WPM_SCRIPTED` | `165` | Như trên khi chỉ có mốc thời gian theo segment |
+| `CADENCE_SEGMENT_PAUSE_RATE_SCRIPTED` | `0.01` | Như trên khi chỉ có mốc theo segment |
+| `CADENCE_VI_WPM_FACTOR` | `1.4` | Hệ số nhân lên ngưỡng WPM khi `language` bắt đầu bằng `vi` (một âm tiết tiếng Việt là một "từ"); không áp dụng nếu truyền ngưỡng tường minh |
+| `VOICE_SIMILARITY_THRESHOLD` | `0.40` | Ngưỡng độ giống giọng ECAPA (cũng là giá trị compose truyền cho `integrity-worker`) |
+| `ECAPA_MODEL_DIR` | `/opt/app-home/ecapa-onnx` (compose); `./data/ecapa-onnx` (`.env.example`, chạy ngoài Docker) | |
+| `ECAPA_ONNX_PATH` | `/opt/app-home/ecapa-onnx/ecapa-tdnn.onnx` (compose) | |
 
 ### TTS
 
-Xem bảng đầy đủ ở [tài liệu 13, mục 13.3](./13-pipeline-ai.md).
+Giọng đọc, phong cách, độ biểu cảm và nhà cung cấp TTS là các khoá `tts.*` trong
+`platform_settings`. Biến môi trường TTS còn lại: `PIPER_VOICE_DIR` (`/app/data/piper_voices`),
+`PIPER_VOICE_VI` (`vi_VN-vais1000-medium`), `PIPER_VOICE_EN` (`en_US-lessac-medium`),
+(`TTS_PRONUNCIATION_LEXICON` không còn trong `.env.example` và mã không đọc từ env; dùng khoá `tts.pronunciation_lexicon`),
+`ORT_INTRA_OP_NUM_THREADS` (`2`), `ORT_INTER_OP_NUM_THREADS` (`1`), `OMP_NUM_THREADS` (`2`),
+`OMP_WAIT_POLICY` (`PASSIVE`). Chi tiết ở [tài liệu 13, mục 13.3](./13-pipeline-ai.md).
 
 ### Cấu hình runtime qua Admin Settings (`platform_settings`)
 
-Phần lớn tham số **TTS và STT** không còn cấu hình bằng biến môi trường mà lưu ở bảng
-`platform_settings` (seed ở migration `16-admin-settings.sql` và `18-admin-runtime-settings.sql`).
+Toàn bộ tham số **TTS, STT và điều tiết luồng audio** không còn cấu hình bằng biến môi trường
+mà lưu ở bảng `platform_settings` — hiện **50 khoá**, seed bởi các migration `16-admin-settings.sql`,
+`18-admin-runtime-settings.sql`, `21-stream-settings.sql`, `42-stt-quiet-speaker-tuning.sql`,
+`47-session-last-activity.sql` và tinh chỉnh bởi `23`, `31`, `32`, `49` (nhãn tiếng Việt).
 
 | Hạng mục | Chi tiết |
 |----------|----------|
-| Người chỉnh | Admin, qua UI `/admin/settings` → API `GET/PATCH /settings`, `POST /settings/bulk` |
-| AI Service nạp | Lúc khởi động đọc trực tiếp Postgres (`ConfigLoader.refresh_from_db_once`); sau đó làm mới mỗi **60 giây** qua `GET /internal/settings` |
-| Hiệu lực | Tham số TTS (VieNeu) có hiệu lực gần như tức thì (đọc live từ cache `cfg`); tham số STT nạp một lần lúc khởi động (`StreamConfig.from_db`), **không** đổi giữa luồng audio |
-| Vẫn ở env | Topology, credential, đường dẫn model, chọn GPU (`WHISPER_DEVICE`, `WHISPER_MODEL`, `TTS_PROVIDER`, `TTS_DISABLED`, thread ORT/OMP) |
+| Cấu trúc bảng | `key` (PK, varchar 120), `value` (text), `group_name`, `label`, `description`, `type` (`string` \| `number` \| `boolean` \| `select`), `options` (jsonb), `min_value`, `max_value`, `step`, `updated_at`, `updated_by` (FK `users`, `ON DELETE SET NULL`) |
+| Người chỉnh | Admin, qua UI `/admin/settings` → API `GET /settings`, `PATCH /settings/:key`, `POST /settings/bulk` (204, một transaction); gateway kiểm tra theo `type`/`min_value`/`max_value`/`options` và ghi `audit_logs` cho mỗi thay đổi |
+| Bộ nhớ đệm | Gateway đọc qua Redis key `platform-settings:v1` (TTL 300 giây); DB là nguồn bền vững |
+| AI Service nạp | `ConfigLoader` (`ai-service/src/infrastructure/settings.py`) khởi động bằng mặc định dựng sẵn, rồi gọi `GET /internal/settings` (`SETTINGS_API_URL`, header `x-internal-token`) và làm mới mỗi **60 giây** (`SETTINGS_REFRESH_INTERVAL`); khi gateway lỗi, dùng giá trị tốt gần nhất với backoff luỹ thừa có jitter |
+| Hiệu lực | Nhóm `stt_engine` (`stt.model`, `stt.compute_type`, `stt.cpu_threads`, `stt.stub`) cùng `stt.device` (đọc ở `server.py` lúc khởi động), `stream.flow.*`, `tts.provider` và `tts.vieneu.precision` chỉ có hiệu lực **sau khi khởi động lại ai-service**. Các khoá `stt.*` còn lại được đọc cho **mỗi luồng phỏng vấn mới** (`StreamConfig.from_db` trong `create_stream_engine`), luồng đang chạy giữ nguyên cấu hình; các khoá `tts.*` còn lại đọc live từ cache `cfg` |
+| Hiển thị | API lưu nhãn/mô tả bằng tiếng Việt; frontend chọn văn bản theo ngôn ngữ UI qua catalogue i18n `adminSettings.item.<key>.*` (`frontend/features/settings/localize.ts`), khoá lạ dùng văn bản lưu trong DB |
+| Vẫn ở env | Topology, credential, đường dẫn model, thread ORT/OMP, `PIPER_VOICE_*`, và nhóm tuỳ chọn dung lượng (`STT_PARTIAL_RATE`, `STT_MAX_STREAMS`, `TTS_MAX_CONCURRENCY`, … — xem chương 16) |
 
-Biến môi trường `STT_*` / `VIENEU_*` vẫn tồn tại trong `docker-compose.yml` như override
-khẩn cấp; khi `platform_settings` có giá trị, giá trị DB được ưu tiên cho các tham số tương ứng.
+Danh mục khoá và giá trị mặc định (đối chiếu từ `platform_settings` đang chạy; cột "Phạm vi" lấy từ
+`min_value`–`max_value`):
+
+| Nhóm (`group_name`) | Khoá | Mặc định | Phạm vi / lựa chọn |
+|---------------------|------|----------|--------------------|
+| `stream_flow` | `stream.flow.max_buffer_bytes` | `10485760` | 1048576 – 67108864 |
+| | `stream.flow.high_watermark` | `0.80` | 0.50 – 0.95 |
+| | `stream.flow.low_watermark` | `0.50` | 0.10 – 0.80 |
+| `stt_endpointing` | `stt.cpu_partial_interval_seconds` | `1.0` | 0 – 10 |
+| | `stt.idle_finalize_ms` | `1800` | 0 – 5000 |
+| | `stt.max_utterance_seconds` | `16` | 8 – 60 |
+| | `stt.min_transcribe_seconds` | `0.8` | 0.3 – 5.0 |
+| | `stt.partial_interval_seconds` | `0.9` | 0 – 10 |
+| | `stt.partial_window_seconds` | `6.0` | 1.0 – 20 |
+| | `stt.trailing_silence_seconds` | `1.5` | 0.40 – 2.00 |
+| `stt_engine` | `stt.compute_type` | rỗng | chuỗi (nhãn tương thích) |
+| | `stt.cpu_threads` | `0` | 0 – 64 |
+| | `stt.device` | `cuda` | Mã chấp nhận `auto` \| `cuda` \| `cpu` (`auto` = cuda nếu có GPU, ngược lại cpu); Admin chỉ hiện lựa chọn `cuda` |
+| | `stt.model` | `large-v3-turbo-q5_0` | chỉ `large-v3-turbo-q5_0` |
+| | `stt.stub` | `false` | boolean |
+| `stt_quality` | `stt.beam_size` | `2` | 1 – 8 |
+| | `stt.compression_ratio_threshold` | `2.4` | 1.0 – 4.0 |
+| | `stt.entropy_threshold` | `2.2` | 1.50 – 3.00 |
+| | `stt.force_language` | `true` | boolean |
+| | `stt.logprob_threshold` | `-1.0` | -3.00 – -0.20 |
+| | `stt.low_confidence_logprob` | `-0.8` | -3.00 – -0.10 |
+| | `stt.no_speech_threshold` | `0.72` | 0.40 – 0.99 |
+| | `stt.repetition_max_repeat` | `3` | 2 – 6 |
+| `stt_sensitivity` | `stt.infer_min_rms` | `350` | 100 – 3000 |
+| | `stt.infer_min_vad_prob` | `0.75` | 0.40 – 0.99 |
+| | `stt.noise_spike_max_seconds` | `1.2` | 0.1 – 5.0 |
+| | `stt.noise_spike_min_vad_prob` | `0.85` | 0.50 – 0.99 |
+| | `stt.noise_spike_rms` | `2000` | 500 – 10000 |
+| | `stt.silence_rms` | `300` | 50 – 3000 |
+| | `stt.speech_rms` | `350` | 100 – 2000 |
+| | `stt.vad_min_silence_duration_ms` | `400` | 100 – 2000 |
+| | `stt.vad_min_speech_duration_ms` | `250` | 50 – 1000 |
+| | `stt.vad_speech_pad_ms` | `600` | 0 – 600 |
+| | `stt.vad_threshold` | `0.55` | 0.20 – 0.90 |
+| | `stt.weak_signal_min_vad_prob` | `0.80` | 0.50 – 0.99 |
+| | `stt.weak_signal_rms_max` | `1800` | 300 – 5000 |
+| `tts_general` | `tts.disabled` | `false` | boolean |
+| | `tts.pronunciation_lexicon` | rỗng | chuỗi (JSON hoặc `K8s=Kubernetes`) |
+| | `tts.provider` | `vieneu` | `vieneu` \| `piper` |
+| `tts_vieneu` | `tts.vieneu.edge_fade_ms` | `4` | 0 – 20 |
+| | `tts.vieneu.first_chunk_seconds` | `0.80` | 0.20 – 1.00 |
+| | `tts.vieneu.precision` | `int8` | `int8` \| `fp32` |
+| | `tts.vieneu.short_utterance_chars` | `800` | 100 – 3000 |
+| | `tts.vieneu.silence_p` | `0.20` | 0.10 – 0.60 |
+| | `tts.vieneu.stream_chunk_seconds` | `1.50` | 0.50 – 3.00 |
+| | `tts.vieneu.style_vi` | `tu_nhien` | `tu_nhien` \| `tin_tuc` \| `ke_chuyen` |
+| | `tts.vieneu.target_peak` | `0.88` | 0.50 – 0.98 |
+| | `tts.vieneu.temperature` | `0.82` | 0.50 – 0.95 |
+| | `tts.vieneu.voice_vi` | `Đoan Trang` | 10 giọng: Đoan Trang, Trúc Ly, Ngọc Linh, Ngọc Trân, Ngọc Huyền, Mai Anh, Phạm Tuyên, Quang Sơn, Thanh Bình, Minh Đức |
+| | `tts.vieneu.zero_cross_window_seconds` | `0.050` | 0.010 – 0.150 |
+
+Mô tả ý nghĩa từng tham số ở [stream-settings.md](./stream-settings.md). Khi gateway chưa trả
+được snapshot, `ConfigLoader` dùng bản mặc định dựng sẵn trong mã; bản này trùng với bảng
+trên (kể cả `stt.device` = `cuda`, trùng với seed DB).
 
 ### Rich media
 
@@ -285,7 +423,9 @@ khẩn cấp; khi `platform_settings` có giá trị, giá trị DB được ưu
 | Biến | Mặc định |
 |------|----------|
 | `NEXT_PUBLIC_API_URL` | `http://localhost:3001` |
+| `API_PUBLIC_URL` | `http://localhost:3001` (compose, đọc phía server) |
 | `NEXT_PUBLIC_INTERVIEW_HOOK_V2` | `true` |
+| `NEXT_PUBLIC_AUDIO_UPLINK` | `pcm` (PCM16 16 kHz, mọi trình duyệt gồm Safari) \| `webm` (MediaRecorder, phương án lùi); được nhúng lúc build nên phải build lại image frontend sau khi đổi |
 
 `.env.example` ghi chú về `NEXT_PUBLIC_INTERVIEW_HOOK_V2`: đặt `false` là **no-op** — V2 là
 đường duy nhất và giữ nguyên API công khai.
@@ -362,16 +502,18 @@ Kích hoạt: `pull_request` và `push` vào `main` / `master`.
 
 | Job | Runtime | Bước chính |
 |-----|---------|-----------|
-| `api-gateway` | Node 20, cache npm theo `api-gateway/package-lock.json` | `npm ci \|\| npm install`, rồi `npm test -- --passWithNoTests` |
-| `ai-service` | Python 3.11 | `pip install -e ".[dev]"` (dự phòng: cài lẻ pytest, pytest-asyncio, hypothesis, pydantic); chạy **5 tệp test cụ thể**; kiểm tra chỉ mục RAG đồng bộ với markdown (`scripts/check_rag_index.py`); rồi cổng đánh giá `scripts/eval/eval_interview_scorer.py` |
+| `api-gateway` | Node theo `.nvmrc` (22), cache npm theo `api-gateway/package-lock.json` | `npm ci`, `npm run lint`, `npx tsc --noEmit -p tsconfig.json`, `npm test -- --runInBand` |
+| `ai-service` | Python 3.11 | `pip install -e ".[dev]"`; `pytest -q --tb=short` (**toàn bộ** bộ test); kiểm tra chỉ mục RAG đồng bộ với markdown (`scripts/check_rag_index.py`); rồi cổng đánh giá `scripts/eval/eval_interview_scorer.py` |
 | `ai-eval-gate` | Python 3.11 | Chỉ cài `pydantic`; chạy cổng đánh giá; chạy `--self-check-fail` để **chứng minh cổng có thể fail**; cảnh báo nếu output chứa "insufficient power" |
-| `workflow-service` | Go 1.22 | `go test ./internal/workflow/ -count=1` |
+| `worker-images` | Docker | Build target `integrity-worker` của `ai-service/Dockerfile.workers` và smoke-test import `audit.worker_health`, `audit.integrity.worker`; build image `workflow-service` và khẳng định chạy bằng uid `10001` (non-root) |
+| `workflow-service` | Go 1.22 | `go test ./... -count=1` |
+| `frontend` | Node theo `.nvmrc`, cache npm theo `frontend/package-lock.json` | `npm ci`, `npm run lint`, `npx tsc --noEmit`, `npm test -- --run`, `npm run build` (`NEXT_TELEMETRY_DISABLED=1`) |
+| `infra` | — | Kiểm tra cú pháp shell (`sh -n docker/run-migrations.sh`, `bash -n docker/tests/*.sh`); chạy `docker/tests/run-migrations.test.sh` (runner với psql giả); xác nhận mọi biến `${VAR:?}` của compose đều có giá trị trong env CI rồi `docker compose config -q` cho cả `docker-compose.yml` và lớp phủ GPU; khẳng định compose **từ chối** khi thiếu `POSTGRES_PASSWORD` |
+| `migrations` | Service container `postgres:16-alpine` | `bash docker/tests/migrations-integration.sh`: init-db + migration runner + guard dữ liệu demo trên PostgreSQL thật |
+| `gitleaks` | — | `gitleaks/gitleaks-action` (v2.3.9), `fetch-depth: 0` để quét toàn bộ lịch sử |
 
-**Năm tệp test của ai-service trong CI**: `tests/test_tts_service.py`,
-`tests/test_vieneu_tts.py`, `tests/test_flow_controller.py`,
-`tests/test_context_budget.py`, `tests/test_eval_loop.py`.
-
-Nghĩa là CI **không** chạy toàn bộ bộ test của ai-service — chỉ 5 tệp không cần model nặng.
+Nghĩa là CI chạy **toàn bộ** test của cả bốn thành phần (kể cả frontend), cộng thêm kiểm tra
+lint/type-check, build image, hạ tầng compose/migration và quét bí mật.
 
 **Cổng đánh giá golden** — Job `ai-eval-gate` có ba lớp:
 
@@ -383,21 +525,20 @@ Nghĩa là CI **không** chạy toàn bộ bộ test của ai-service — chỉ 
 Lớp thứ ba là một cơ chế quản trị đáng chú ý: nó tự động báo khi bộ dữ liệu đánh giá không
 đủ **năng lực thống kê** để kết luận.
 
-**Phạm vi test của workflow-service** — Chỉ `./internal/workflow/`, không bao gồm
-`./internal/analytics/` (dù thư mục này có `aggregator_test.go` và
-`aggregator_property_test.go`) hay `./internal/kafka/`.
+**Phạm vi test của workflow-service** — `go test ./...` bao gồm mọi package (`internal/workflow`,
+`internal/analytics`, `internal/kafka`, `internal/grpc`, `internal/worker`, `internal/dbconfig`).
 
 ### Workflow `proto-check.yml`
 
-Kích hoạt có lọc theo đường dẫn: `proto/**/*.proto`, `scripts/proto-gen.sh`,
-`scripts/proto-gen.ps1`, `Makefile`, `generated/**`.
+Kích hoạt (`pull_request`, và `push` vào `main`) có lọc theo đường dẫn: `proto/**/*.proto`,
+`scripts/proto-gen.sh`, `scripts/proto-gen.ps1`, `Makefile`, `generated/**`.
 
 | Bước | Nội dung |
 |------|----------|
-| 1 | Cài `protoc` 25.x (`arduino/setup-protoc@v3`) |
-| 2 | Node 20 + `npm ci` trong `api-gateway` (để có plugin ts-proto) |
-| 3 | Python 3.11 + `pip install grpcio-tools` |
-| 4 | Go 1.22 + `go install protoc-gen-go@latest` và `protoc-gen-go-grpc@latest` |
+| 1 | Cài `protoc` 25.1 (`arduino/setup-protoc@v3`) |
+| 2 | Node theo `.nvmrc` + `npm ci` trong `api-gateway` (để có plugin ts-proto) |
+| 3 | Python 3.11 + `pip install grpcio-tools==1.81.1` |
+| 4 | Go 1.22 + `go install` ghim phiên bản: `protoc-gen-go@v1.33.0`, `protoc-gen-go-grpc@v1.3.0` (khớp tiêu đề tệp sinh ra; dùng `@latest` sẽ làm bước diff thất bại mỗi khi upstream ra bản mới) |
 | 5 | `bash scripts/proto-gen.sh --check` (fail nhanh theo hash) |
 | 6 | Sao lưu `generated` → sinh lại `--force` → `diff -r` ba thư mục; khác nhau thì in `::error::` kèm diff và exit 1 |
 | 7 | Xác minh cơ chế import: `@generated` trong `api-gateway/tsconfig.json`, chuỗi `generated` trong `workflow-service/go.mod`, chuỗi `generated` trong `ai-service/src/generated_imports.py` |
@@ -411,14 +552,13 @@ Cả bốn thành phần đều có bộ test dựa trên tính chất:
 
 | Thành phần | Thư viện | Vị trí |
 |------------|----------|--------|
-| api-gateway | `fast-check` | `auth/__tests__/` (4 tệp: auth-rejection, jwt-issuance, rbac, token-refresh), `outbox/__tests__/domain-event-structure`, `realtime/__tests__/` (3 tệp: buffer-overflow, flow-control, interruption-detection), `rate-limit/__tests__/` (sliding-window, isolation), `files/__tests__/file-path`, `users/__tests__/input-validation`, `bullmq/__tests__/retry-policy` |
-| frontend | `fast-check` | Có trong `devDependencies` |
-| workflow-service | `pgregory.net/rapid` | `analytics/aggregator_property_test.go`, `kafka/read_model_property_test.go` |
-| ai-service | `hypothesis` | Thư mục `.hypothesis/` là cache của hypothesis |
+| api-gateway | `fast-check` | `auth/__tests__/` (4 tệp: auth-rejection, jwt-issuance, rbac, token-refresh), `outbox/__tests__/domain-event-structure`, `realtime/__tests__/` (3 tệp: buffer-overflow, flow-control, interruption-detection), `rate-limit/__tests__/` (sliding-window, isolation), `files/__tests__/file-path`, `users/__tests__/input-validation`, `bullmq/__tests__/retry-policy`, `history/__tests__/pagination` |
+| frontend | `fast-check` | `frontend/__tests__/properties/*.property.test.ts` (ví dụ `analytics-rendering`, `auth-validators`, `cookie-credentials`) |
+| workflow-service | `pgregory.net/rapid` | `internal/workflow/state_machine_test.go`, `retry_test.go`, `bilingual_workflow_test.go` |
+| ai-service | `hypothesis` | Một số tệp trong `ai-service/tests/` (ví dụ `test_domain_event_structure.py`, `test_bilingual_llm_service.py`) |
 
-Thư mục `.hypothesis/` (ở gốc và trong `ai-service/`) chứa cache constants, examples và
-dữ liệu Unicode của hypothesis — đây là **artifact sinh ra khi chạy test**, không phải mã
-nguồn.
+Thư mục `ai-service/.hypothesis/` chứa cache constants và examples của hypothesis — đây là
+**artifact sinh ra khi chạy test**, không phải mã nguồn.
 
 ## 15.7. Vận hành thường ngày
 
@@ -432,32 +572,41 @@ flowchart LR
     A["ai-service"] --> B["workflow-service"] --> C["api-gateway"] --> D["frontend"]
     A --> E["integrity-worker"]
     A --> F["rich-media-worker"]
+    M["db-migrations"] --> A
     G["postgres + redis"] --> H["mail-worker"]
 ```
 
 ### Áp dụng migration mới
 
-**Đây là điểm vận hành quan trọng nhất.** `docker/init-db` được mount vào
-`/docker-entrypoint-initdb.d`, nên PostgreSQL **chỉ chạy các tệp SQL một lần, khi volume
-`postgres_data` còn rỗng**.
+`docker/init-db` được mount vào `/docker-entrypoint-initdb.d`, nên PostgreSQL chỉ chạy các tệp
+SQL một lần, khi volume `postgres_data` còn rỗng. Với volume đã tồn tại, service **`db-migrations`**
+(`postgres:16-alpine`, chạy `docker/run-migrations.sh`, `restart: "no"`) áp dụng các migration
+mới trong mỗi lần `docker compose up`; `ai-service`, `workflow-service`, `api-gateway`,
+`mail-worker`, `integrity-worker` và `rich-media-worker` đều chờ job này kết thúc thành công
+(`service_completed_successfully`). Chi tiết quy ước ở `docker/MIGRATIONS.md`.
 
 | Tình huống | Hệ quả |
 |------------|--------|
-| Môi trường mới (volume rỗng) | Toàn bộ 33 tệp SQL (`00`–`31`, bao gồm cả hai tệp số `22`: `22-answer-submission-turn-id.sql` và `22-rich-media-recovery.sql`) chạy tuần tự → schema đầy đủ |
-| Môi trường đã có volume, thêm migration mới | **Migration mới KHÔNG chạy** |
+| Môi trường mới (volume rỗng) | initdb chạy toàn bộ 50 tệp SQL trong `docker/init-db` (`00`–`51`; không có `29`, `35`, `38`; hai tệp mang số `22`: `22-answer-submission-turn-id.sql` và `22-rich-media-recovery.sql`) → schema đầy đủ; sau đó `db-migrations` ghi sổ cái cho các tệp từ phiên bản 22 |
+| Môi trường đã có volume, thêm migration mới | `db-migrations` áp dụng tệp mới theo thứ tự tên tệp |
 
-Hệ thống có hai cơ chế bù trong mã nguồn:
+Quy tắc của `run-migrations.sh`:
+
+| Quy tắc | Chi tiết |
+|---------|----------|
+| Đường cơ sở | `MIGRATION_MIN_VERSION=22`: tệp `00`–`21` là baseline initdb cũ, **không** phát lại trên DB đã có; thiếu `interview_sessions` / `interview_media` / `platform_settings` thì dừng với lỗi "below migration baseline 21" |
+| Sổ cái | Bảng `schema_migrations(name PK, checksum CHAR(64), applied_at)`; checksum là SHA-256 của nội dung đã bỏ `\r` (chấp nhận cả checksum thô để tương thích hàng cũ) |
+| Bất biến | Tệp đã áp dụng mà checksum đổi thì dừng ("migration checksum changed after application") |
+| Giao dịch | Mỗi tệp và hàng sổ cái được áp dụng trong một `psql --single-transaction` với `ON_ERROR_STOP=1`; tệp lỗi không để lại thay đổi nào. Vì vậy migration mới không nên tự chứa `BEGIN`/`COMMIT` hay lệnh không chạy được trong transaction. Ngoại lệ đã biết: `49-platform-settings-vi-labels.sql` có `BEGIN;`/`COMMIT;` — `COMMIT` kết thúc transaction của runner sớm nên hàng sổ cái được ghi autocommit; các `UPDATE` idempotent nên chạy lại vô hại |
+| Số phiên bản trùng | Chỉ phiên bản `22` được phép trùng (`LEGACY_DUPLICATE_VERSIONS`); sổ cái khoá theo tên tệp đầy đủ |
+| Dữ liệu demo | `docker/seed/*.sql` chỉ áp dụng khi `SEED_DEMO_DATA=true` (giá trị khác `true`/`false` bị từ chối); khi `false`, runner cảnh báo nếu volume cũ còn tài khoản demo với mật khẩu công khai |
+
+Hai worker Python vẫn giữ lớp bảo vệ bổ sung tạo bảng khi khởi động:
 
 | Worker | Hàm | Bảng được bảo đảm |
 |--------|-----|-------------------|
 | `integrity-worker` | `_ensure_integrity_schema` | `integrity_reports` + index `idx_integrity_reports_tag` |
 | `rich-media-worker` | `_ensure_schema` | `interview_sentence_chapters`, `interview_pip_media` |
-
-Ngoài hai worker này, **không có công cụ migration runtime nào khác** trong repository.
-Các migration khác phải được áp dụng thủ công hoặc bằng cách tạo lại volume.
-
-Vì mọi tệp từ `02` trở đi đều dùng `IF NOT EXISTS` / `IF EXISTS`, việc chạy lại chúng thủ
-công là **an toàn** (idempotent).
 
 ### Giám sát hàng đợi outbox
 
@@ -469,13 +618,15 @@ công là **an toàn** (idempotent).
 | `mail_outbox` có `status = 'PENDING'` hoặc `FAILED` | Mail chưa được đẩy sang BullMQ |
 | `email_deliveries` có `status = 'RETRY_WAIT'` kéo dài | Rate limit Resend đang chặn; xem `last_error` để biết lý do |
 
-Bảng `processed_events` tăng không giới hạn — có index `idx_processed_events_processed_at`
-để dọn theo TTL, nhưng **không tìm thấy job dọn dẹp** trong mã nguồn. Đây là điểm cần theo
-dõi về dung lượng.
+Bảng `processed_events` được `IdempotentConsumerService` (api-gateway) dọn mỗi giờ theo TTL
+`PROCESSED_EVENTS_TTL_HOURS` (mặc định 72 giờ; các bản ghi do ai-service ghi giữ tối thiểu
+7 ngày), dựa trên index `idx_processed_events_processed_at`.
 
 ### Giám sát Temporal
 
-Temporal UI ở `http://localhost:8080`, cấu hình `TEMPORAL_CORS_ORIGINS=http://localhost:3000`.
+Temporal UI ở `http://localhost:8181` (cổng host ánh xạ tới 8080 trong container), chỉ chạy khi bật
+profile `ops` (`docker compose --profile ops up -d temporal-ui`); cấu hình
+`TEMPORAL_CORS_ORIGINS=http://localhost:3000`.
 
 Tra workflow theo ID `interview-{sessionId}`.
 
@@ -493,6 +644,10 @@ Tra workflow theo ID `interview-{sessionId}`.
 | `[slo] redirect_soft_turn` | workflow-service | Lượt kéo về chủ đề lần 1 |
 | `[slo] redirect_cap_forced_next` | workflow-service | Lần 2 bị buộc chuyển câu |
 | `[slo] consecutive_redirect_cap` | workflow-service (activity) | Short-circuit không gọi LLM |
+| `[slo] meta_cap_forced_next` | workflow-service | Lượt `meta` vượt trần bị buộc chuyển câu |
+| `[slo] silence_escalation` | workflow-service (activity) | Leo thang xử lý khi ứng viên im lặng |
+| `[slo] voice_intent` | workflow-service | Fast path ý định giọng nói (lặp lại / giữ chỗ), không gọi LLM |
+| `[slo] tts_stream_completed` | api-gateway | Tổng thời gian và số chunk của một luồng TTS |
 | `RouteNextTurn ok:` | ai-service | Thời gian xử lý điều hướng lượt |
 | `context_budget.route_next_turn` | ai-service | Nhóm số lượt và token ước lượng |
 | `context_budget.generate_question` | ai-service | Tương tự cho sinh câu hỏi |
@@ -502,12 +657,12 @@ Tra workflow theo ID `interview-{sessionId}`.
 | `[Assembly Publish]` | ai-service | Kafka publish thất bại → bỏ nhắc nhở |
 | `[Audit Latch]` | integrity-worker | Không tìm thấy WAV sau khi chờ |
 | `[Audit Worker]` | integrity-worker | Đã audit và commit offset |
-| `[Kafka Commit]` | cả hai worker | Commit offset thất bại |
+| `Kafka commit failed` | ai-service (`messaging/delivery.py`) | Commit offset thất bại |
 | `[Hybrid-TTS]` | ai-service | Định tuyến TTS và fallback |
 | `[VieNeu-TTS]` | ai-service | Trạng thái warm-up |
-| `[Mail Worker]` | mail-worker | Nhịp tim, gửi thành công/thất bại, retry |
-| `[Mail Outbox Relay]` | api-gateway | Số bản ghi đã relay từ `mail_outbox` sang BullMQ |
-| `Resend webhook received` | api-gateway | Sự kiện webhook đã qua HMAC và ghi vào `email_webhook_events` |
+| `Mail delivery <id> will retry:` / `failed:` | mail-worker (`MailDeliveryWorker`) | Gửi thất bại, sẽ retry hoặc thất bại hẳn |
+| `Mail worker heartbeat failed` | mail-worker | Không ghi được `mail_worker_heartbeats` |
+| `Mail outbox poll failed` / `Failed to enqueue mail delivery` | api-gateway (`MailOutboxRelay`) | Relay từ `mail_outbox` sang BullMQ gặp lỗi |
 
 ### Giám sát hàng đợi mail
 
@@ -518,7 +673,7 @@ Admin có hai công cụ:
 | `GET /mail/monitor` | Trả về `queue` (số job BullMQ theo trạng thái), `workerOnline` (heartbeat trong 30 giây gần nhất), `sent`, `delivered`, `failed`, `bounced`, `bounceRate`, `deliveryRate`, `oldestQueued` |
 | `POST /mail/monitor/:action` | `pause`, `resume`, hoặc `retry-failed` — ghi vào `audit_logs` với `action = 'mail.queue.{action}'` |
 
-Heartbeat được `MailDeliveryWorker` ghi vào `mail_worker_heartbeats` mỗi 5 giây. Nếu
+Heartbeat được `MailDeliveryWorker` ghi vào `mail_worker_heartbeats` mỗi 10 giây. Nếu
 `workerOnline` về `false` trong khi `queue.waiting > 0`, kiểm tra container `mail-worker`
 có đang chạy (`docker compose ps mail-worker`) và log (`docker compose logs mail-worker`).
 
@@ -534,10 +689,10 @@ Từ chú thích trong mã và tài liệu SLO có sẵn:
 |-----|----------|
 | Esc thoát fullscreen | Kích hoạt tạm dừng proctoring. Cần undock DevTools **trước** khi bấm Start |
 | Tab phỏng vấn mất focus | Focus vào cửa sổ DevTools đã tách có thể làm im TTS và tắt micro cho tới khi bấm Esc |
-| Giới hạn phát TTS | Dùng HTMLAudio với trần thời gian rảnh cứng 45 giây |
+| Giới hạn phát TTS | `MAX_TTS_MS = 90_000` (90 giây) ở `use-web-audio-tts` và `use-html-audio-fallback`; quá hạn thì ép về trạng thái rảnh |
 | Cắt chữ đầu câu (IT term) | Bộ tách câu che dấu chấm trong token (`Node.js`, `HTTP/1.1`) và các viết tắt (`e.g.`, `vs.`, `Dr.`) trước khi tách; cần kiểm tra chunk đầu không phải mảnh `"Node"` / `"HTTP/1"` |
-| Ngắt quãng giữa hai câu TTS | Frontend lập lịch bằng `source.start(max(currentTime, scheduledEndTime))` (`use-tts-player` + `tts-gapless-schedule`); nếu có tiếng click cần kiểm tra chunk là MP3/WAV hoàn chỉnh và AudioContext không bị suspend |
-| Cổng host bị Hyper-V chiếm | Trên Windows, dải ~5429–5528 thường bị loại trừ; đó là lý do Temporal ánh xạ sang **18080** (đã đổi từ 17233) |
+| Ngắt quãng giữa hai câu TTS | Frontend lập lịch nguồn âm liên tục trong `hooks/tts/use-web-audio-tts.ts` (`source.start(startAt)`, tính từ thời điểm kết thúc đã lên lịch trước đó; `web-audio-seams.ts`); nếu có tiếng click cần kiểm tra chunk là WAV hoàn chỉnh và AudioContext không bị suspend |
+| Cổng host bị Hyper-V chiếm | Trên Windows, dải ~5429–5528 thường bị loại trừ; đó là lý do Temporal ánh xạ sang **18080** (đã đổi từ 17233) và PostgreSQL có ghi chú tương tự trong compose |
 | Resend rate limit mặc định | Khi gửi vượt `MAIL_RATE_LIMIT_MAX=2`/giây, mail chuyển `RETRY_WAIT`. Không nên tăng vô tội vạ; Resend có quota riêng theo domain |
 
 ### Tài liệu SLO có sẵn
@@ -553,7 +708,7 @@ Hai tệp trong `docs/` mô tả tiêu chí nghiệm thu hiệu năng:
 
 | Chỉ số | Mục tiêu |
 |--------|----------|
-| Kết thúc nói → POST câu trả lời | ~1.8 giây p50 (1.2s server + 0.6s client grace) |
+| Kết thúc nói → POST câu trả lời | ~3.0 giây p50 (1.5s `stt.trailing_silence_seconds` phía server + 1.5s `SHORT_POST_FINAL_GRACE_MS` phía client; ~4.0s với câu trả lời mở, `OPEN_ENDED_POST_FINAL_GRACE_MS` = 2.5s) |
 | POST → chunk TTS đầu tiên | ≤ 2.5–3.5 giây p50 |
 | Off-topic lần 2 | Buộc câu rào HR + chuyển câu |
 | Cắt đuôi câu (tiếng Anh giọng Việt) | Từ cuối phải nghe được trong bản chép lời |
@@ -568,26 +723,28 @@ mã nguồn và chú thích của chính repository.
 
 | # | Hạng mục | Việc cần làm | Vì sao |
 |---|----------|--------------|--------|
-| 1 | Khoá JWT | Cấp `JWT_PRIVATE_KEY` và `JWT_PUBLIC_KEY` (hoặc đường dẫn tệp) | Nếu không, mỗi instance sinh khoá riêng → token không dùng chéo được |
+| 1 | Khoá JWT | Cấp `JWT_PRIVATE_KEY` và `JWT_PUBLIC_KEY` (hoặc `JWT_PRIVATE_KEY_PATH` / `JWT_PUBLIC_KEY_PATH`, đặt cả hai hoặc không đặt) | Với `NODE_ENV=production` gateway từ chối khởi động nếu thiếu; ở dev mỗi lần khởi động sinh cặp khoá tạm → phiên đăng nhập mất khi restart và không dùng chéo giữa instance |
 | 2 | Mật khẩu hạ tầng | Đặt `POSTGRES_PASSWORD`, `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `REDIS_PASSWORD`, `INTERNAL_API_TOKEN` bằng giá trị mạnh | Compose dùng `${VAR:?}`, thiếu thì không khởi động |
-| 3 | Mật khẩu user `temporal` | Đổi sau khi khởi tạo nếu dùng user này | `01-schema.sql` hard-code; `TEMPORAL_DB_PASSWORD` đã bị xoá |
+| 3 | Mật khẩu user `temporal` | Đổi hoặc xoá user này vì không dùng | `01-schema.sql` vẫn tạo user `temporal` với mật khẩu hard-code; Temporal server thực tế kết nối bằng role `interview` (`POSTGRES_PASSWORD`); `TEMPORAL_DB_PASSWORD` đã bị xoá |
 | 4 | Tài khoản seed | Giữ `SEED_DEMO_DATA=false` | `docker/seed/10-seed-accounts.sql` chỉ chạy khi `SEED_DEMO_DATA=true` |
 | 5 | Cookie | Đặt `NODE_ENV=production` (tự bật `Secure`), cân nhắc `COOKIE_SAMESITE` và `COOKIE_DOMAIN` | Cookie phải đi qua HTTPS |
 | 6 | CORS | Đặt `CORS_ORIGINS` theo domain thật | Mặc định là localhost và tên service Docker |
 | 7 | CORS MinIO | Thu hẹp `MINIO_API_CORS_ALLOW_ORIGIN` | Mặc định là `*` |
-| 8 | Giới hạn tần suất | Kích hoạt `RateLimitModule` nếu cần | Hiện chưa được import vào `app.module.ts` |
-| 9 | Gửi email | Đã tích hợp Resend qua module `mail` (migrations 26–30) | `sendInviteEmailStub` vẫn tồn tại trong mã nguồn nhưng không còn được gọi; giữ lại như tham chiếu lịch sử |
-| 10 | Migration | Xây quy trình áp dụng migration cho volume đã tồn tại | `init-db` chỉ chạy một lần |
-| 11 | Dọn `processed_events` | Thêm job xoá theo TTL | Bảng tăng không giới hạn |
-| 12 | Retention đầy đủ | Mở rộng để xoá audio, PiP, PDF, CV; và tôn trọng `consents.retention_days` | Hiện chỉ xoá `interview_media` theo biến toàn cục |
-| 13 | Idempotency của Workflow Service | Thay `IdempotentStore` in-memory bằng lưu trữ bền vững | Mất khi restart |
+| 8 | Giới hạn tần suất | (Đã xử lý) `RateLimitModule` được import ở `CoreModule` và đăng ký `RateLimitGuard` làm `APP_GUARD`; bảng `rate_limit_config` **không có dòng seed**, nên guard toàn cục mặc định không giới hạn gì và route không gắn `@RouteThrottle` không bị giới hạn — chỉ các route gắn `@RouteThrottle` (auth, invite, mail) bị giới hạn; thêm dòng `rate_limit_config` hoặc `@RouteThrottle` nếu cần | Redis giữ bộ đếm cửa sổ |
+| 9 | Gửi email | Đã tích hợp Resend qua module `mail` (migrations 26–30) | Hàm giả lập `sendInviteEmailStub` (`invites/email-invite.stub.ts`) đã bị xoá khỏi mã nguồn |
+| 10 | Migration | (Đã xử lý) service `db-migrations` áp dụng migration một chiều có sổ cái `schema_migrations` | Xem mục 15.7; vẫn cần chạy `docker compose up db-migrations` trước khi triển khai |
+| 11 | Dọn `processed_events` | (Đã xử lý) job dọn mỗi giờ theo `PROCESSED_EVENTS_TTL_HOURS` | Điều chỉnh TTL nếu cần giữ lâu hơn |
+| 12 | Retention đầy đủ | Mở rộng để xoá audio PiP, PDF, CV | Hiện chỉ xoá `interview_media` (đã tôn trọng `MIN(consents.retention_days)` của phiên, mặc định `MEDIA_RETENTION_DAYS`) |
+| 13 | Idempotency của Workflow Service | Thay `IdempotentStore` in-memory bằng lưu trữ bền vững | Mất khi restart (TTL 1 giờ); ai-service đã có backend PostgreSQL mặc định (`IDEMPOTENT_STORE_BACKEND=postgres`) |
 | 14 | Tracing | Đặt `OTEL_EXPORTER_OTLP_ENDPOINT` | Hiện rỗng trong compose |
 | 15 | Kafka partition và replication | Tăng từ 1 partition / RF 1 | Cấu hình `kafka-init` chỉ phù hợp dev |
-| 16 | Số instance Temporal worker | Triển khai nhiều pod | Chú thích nêu 5+ pod đạt 5000+ workflow đồng thời |
+| 16 | Số instance Temporal worker | Triển khai nhiều pod | Chú thích trong `worker.go` nêu 5+ pod đạt 5000+ workflow đồng thời |
 | 17 | (Đã xử lý) Chrome cho PDF | Đã gỡ Puppeteer/Chromium; báo cáo in từ trình duyệt | Image api-gateway nhẹ hơn |
 | 18 | (Đã xử lý) Sandbox Puppeteer | Không còn Puppeteer | — |
 | 19 | Nghiệm thu SLO | Hoàn thành danh sách trong `voice-interview-phase1-slo.md` | Tài liệu ghi rõ nghiệm thu cần đo trên audio thật ở staging, không chỉ pytest/vitest |
-| 20 | Đặt lại mật khẩu | Bổ sung luồng backend | Trang `/forgot-password` chưa có endpoint tương ứng |
+| 20 | Đặt lại mật khẩu | (Đã xử lý) `POST /auth/forgot-password` và `POST /auth/reset-password` | Email chứa link đặt lại đi qua hạ tầng gửi mail, nên môi trường thật cần `RESEND_API_KEY` |
+| 21 | Cài đặt `stt.device` | Khoá có hiệu lực (sau khi khởi động lại ai-service) nhưng seed là `cuda` và Admin chỉ có lựa chọn `cuda` | Máy chủ cần GPU NVIDIA; chạy CPU phải đặt `stt.device` = `cpu` hoặc `auto` trực tiếp trong DB (hoặc bật `stt.stub` khi phát triển) |
+| 22 | Migration `49-platform-settings-vi-labels.sql` (ngoại lệ đã biết) | Bỏ `BEGIN;`/`COMMIT;` ở tệp này nếu sửa lại quy trình migration | Tệp tự chứa `BEGIN;`…`COMMIT;` trong khi runner dùng `psql --single-transaction`: `COMMIT` kết thúc transaction của runner sớm, nên lệnh `INSERT INTO schema_migrations` chạy sau đó ở chế độ autocommit (không còn nguyên tử cùng tệp). Vì tệp chỉ gồm `UPDATE` idempotent theo khoá nên chạy lại vô hại; migration mới vẫn không được tự chứa `BEGIN`/`COMMIT` (xem `docker/MIGRATIONS.md`) |
 
 ## 15.9. Bảng tra nhanh cổng và URL
 
@@ -599,7 +756,7 @@ mã nguồn và chú thích của chính repository.
 | WebSocket phỏng vấn | `ws://localhost:3001/interview` |
 | WebSocket HR (dashboard) | `ws://localhost:3001/events` |
 | Webhook Resend (nội bộ) | `POST http://localhost:3001/mail/webhooks/resend` |
-| Temporal UI | `http://localhost:8080` |
+| Temporal UI (profile `ops`) | `http://localhost:8181` |
 | Temporal gRPC (từ host) | `localhost:18080` |
 | Temporal gRPC (trong mạng Docker) | `temporal:7233` |
 | MinIO API | `http://localhost:9000` |

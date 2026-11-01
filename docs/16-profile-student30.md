@@ -14,8 +14,8 @@ docker compose -f docker-compose.yml -f docker-compose.gpu.yml \
   -f docker-compose.student30.yml up -d --build
 ```
 
-Overlay luôn đặt **sau** `docker-compose.gpu.yml`. `--build` cần ở lần đầu vì
-`rich-media-worker` được build lại với model `small` (thay cho `medium`).
+Overlay luôn đặt **sau** `docker-compose.gpu.yml`. `--build` chỉ để dựng lại image khi mã nguồn thay đổi; overlay không đổi image
+nào (chỉ đặt giới hạn bộ nhớ và biến môi trường).
 
 Kiểm tra cấu hình hợp lệ (không khởi động container):
 
@@ -26,7 +26,7 @@ docker compose -f docker-compose.yml -f docker-compose.gpu.yml \
 
 ### Windows / WSL2: `.wslconfig`
 
-Tổng `mem_limit` của overlay là **12,375 GiB**. Docker Desktop chạy trong VM WSL2,
+Tổng `mem_limit` của overlay là **12,875 GiB**. Docker Desktop chạy trong VM WSL2,
 nên phải cấp cho VM đủ bộ nhớ nhưng vẫn chừa lại cho Windows. Tạo
 `%UserProfile%\.wslconfig`:
 
@@ -60,8 +60,10 @@ docker compose --profile ops up -d temporal-ui   # http://localhost:8181
 | `TTS_MAX_CONCURRENCY` | ai-service | 0 (không giới hạn) | 3 | Số câu được tổng hợp giọng cùng lúc |
 | `TTS_PHRASE_CACHE_MB` | ai-service | 0 (tắt) | 200 | Cache audio các câu cố định (câu kết thúc, câu chuyển ý) — không bao giờ cache câu có tên/nội dung riêng |
 | `ASSEMBLE_OFFLINE_STT` | ai-service | true | false | Không chép lại mọi câu trả lời lần hai trong ai-service |
-| `RICH_MEDIA_WHISPER_DEVICE` | ai-service, rich-media | **cpu** | cpu | STT offline không chiếm VRAM |
-| `RICH_MEDIA_WHISPER_MODEL` | rich-media | medium | small | Worker hậu kiểm nhẹ hơn (~1,5 GB) |
+| `RICH_MEDIA_WHISPER_DEVICE` | rich-media | `auto` (GPU nếu thấy, không thì CPU) | không đặt | STT offline giữ trên GPU, mỗi lúc chỉ một job nên chỉ thêm VRAM của một model |
+| `RICH_MEDIA_WHISPER_MODEL` | rich-media | trống = lấy Admin `stt.model` | không đặt | Không hạ model: hậu kiểm dùng đúng `stt.model` đã chọn cho STT trực tiếp |
+| `WHISPER_N_THREADS` | rich-media | – | 2 | Số thread whisper của worker hậu kiểm |
+| `ORT_INTRA_OP_NUM_THREADS` / `OMP_NUM_THREADS` | ai-service (và `OMP_NUM_THREADS` ở rich-media) | `ORT_INTRA_OP_NUM_THREADS` 2 (compose gốc) | 2 / 2 | Giới hạn thread ONNX/OpenMP để không tranh CPU giữa 30 phiên |
 | `LIVE_SESSION_CAPACITY` | api-gateway | 0 (tắt) | 30 | Số phiên ước tính chạy mượt |
 | `LIVE_SESSION_CAPACITY_MODE` | api-gateway | `warn` | `warn` | `warn`: vượt ước tính vẫn nhận, ghi log cảnh báo; `enforce`: phiên N+1 nhận 503 `CAPACITY_FULL` |
 | `LIVE_SESSION_RETRY_AFTER_SEC` | api-gateway | 30 | – | Giá trị `retryAfterSec` trả cho client |

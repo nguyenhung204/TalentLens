@@ -18,7 +18,7 @@ flowchart TB
     SYS[["AI Interview Platform<br/>(TalentLens)"]]
 
     OPENAI[/"OpenAI API<br/>gpt-4o-mini"/]
-    GROQ[/"Groq Cloud API<br/>openai-gpt-oss-120b"/]
+    GROQ[/"Groq Cloud API<br/>openai/gpt-oss-120b"/]
     HFHUB[/"Hugging Face Hub<br/>tải trọng số model"/]
     RESEND[/"Resend<br/>SMTP API + webhook"/]
 
@@ -61,8 +61,8 @@ flowchart TB
     BROWSER -->|REST + WebSocket| GW
     BROWSER -->|"PUT/GET presigned"| MN
 
-    GW -->|"gRPC: StreamAudio, GenerateTTS"| AI
-    GW -->|"gRPC: InitiateWorkflow, SubmitAnswer,<br/>NotifyCandidateEvent, GetAnalytics,<br/>GetWorkflowStatus"| WF
+    GW -->|"gRPC: StreamAudio, GenerateTTS,<br/>GenerateInvitationEmailDrafts,<br/>GenerateMailContent, GenerateMailDesign"| AI
+    GW -->|"gRPC: InitiateWorkflow, SubmitAnswer,<br/>NotifyCandidateEvent, NotifySessionForfeited,<br/>GetAnalytics, GetWorkflowStatus"| WF
     WF -->|"gRPC: GenerateQuestion, RouteNextTurn,<br/>EvaluateAnswer, GenerateSessionSummary,<br/>EvaluateSession"| AI
     WF <-->|"workflow · signal · describe"| TM
     TM --- TUI
@@ -125,11 +125,13 @@ flowchart TB
         C17["SettingsController<br/>(admin, /settings)"]
         C18["InternalSettingsController<br/>(nội bộ, /internal/settings)"]
         C19["MailController<br/>(/mail, /mail/webhooks/resend,<br/>/mail/admin/*, /mail/campaigns/:id/mail)"]
+        C20["AdminOpsController<br/>(admin, /admin/ops: status, dead-letters,<br/>audit-logs, sessions)"]
     end
 
     subgraph GUARD["Tầng bảo vệ"]
         JG["JwtAuthGuard<br/>(APP_GUARD toàn cục)"]
         RG["RolesGuard<br/>(gắn theo controller/route)"]
+        RLG["RateLimitGuard (APP_GUARD)<br/>RouteThrottleGuard (@RouteThrottle)"]
     end
 
     subgraph WS["Tầng realtime"]
@@ -158,6 +160,7 @@ flowchart TB
         S13["MailService<br/>(gửi, resend, danh sách, monitor)"]
         S14["MailAuthoringService<br/>(library, design, custom template,<br/>gắn vào campaign)"]
         S15["MailAiService<br/>(proxy sang AI Service mail_ai)"]
+        S16["OpsStatusService · DeadLettersService<br/>SessionOpsService · AdminAuditService"]
     end
 
     subgraph ASYNC["Tầng bất đồng bộ"]
@@ -167,6 +170,10 @@ flowchart TB
         K3["SessionCompletedConsumer"]
         K4["CvConsumer"]
         K5["IdempotentConsumerService"]
+        K6["JDAnalyzedConsumer"]
+        K7["DlqArchiverConsumer<br/>(lưu mọi topic *.dlq)"]
+        ARW["AnswerSubmissionRelayWorker"]
+        REC["AbandonedSessionReaperService<br/>IdleSessionWatchdogService<br/>WorkflowStartReconciliationService"]
         BQ["BullMQ Producer/Worker"]
         MOR["MailOutboxRelay<br/>(poll mail_outbox → BullMQ)"]
         MDW["MailDeliveryWorker<br/>(tiêu thụ queue mail, gọi Resend)"]
@@ -231,7 +238,7 @@ flowchart TB
     end
 
     subgraph GRPCL["internal/grpc"]
-        SRV["WorkflowServicer<br/>5 RPC"]
+        SRV["WorkflowServicer<br/>6 RPC"]
     end
 
     subgraph WORKER["internal/worker"]
@@ -240,7 +247,7 @@ flowchart TB
     end
 
     subgraph WFL["internal/workflow"]
-        IWF["interview_workflow.go<br/>InterviewWorkflow + máy trạng thái"]
+        IWF["interview_workflow.go · interview_run.go<br/>InterviewWorkflow + vòng hỏi"]
         SM["state_machine.go"]
         ACT["activities.go<br/>tên + kiểu I/O activity"]
         IACT["interview_activities.go<br/>gọi gRPC AI Service"]
@@ -248,15 +255,15 @@ flowchart TB
         BACT["background_activities.go"]
         HYD["hydrate.go<br/>nạp JD/CV/câu hỏi từ Postgres"]
         RP["route_policy.go<br/>applyRouteCaps + câu thoại dự phòng"]
+        VI["voice_intent.go · interview_voice_intent.go<br/>nhánh nhanh repeat/hold"]
         CB["context_budget.go<br/>canary + keyword hoá ngữ cảnh"]
-        RT["retry.go"]
+        MS["message_size.go<br/>isMessageSizeLimitError"]
     end
 
     subgraph KFK["internal/kafka"]
         PRD["Producer<br/>5 topic phát"]
-        CNS["Consumer<br/>6 topic nhận"]
+        CNS["Consumer<br/>2 topic nhận + DLQ"]
         IST["IdempotentStore (in-memory, TTL)"]
-        RMD["ReadModel"]
     end
 
     subgraph ANA["internal/analytics"]
@@ -276,13 +283,13 @@ flowchart TB
     POOL --> BACT
     IWF --> SM
     IWF --> RP
+    IWF --> VI
     IACT --> HYD
     IACT --> CB
-    IACT --> RT
+    IACT --> MS
     KACT --> PRD
     SRV --> AGG
     CNS --> IST
-    CNS --> RMD
     IACT --> TR
 ```
 
@@ -299,18 +306,18 @@ Hai task queue được khai báo trong `internal/worker/worker.go`:
 flowchart TB
     subgraph ENTRY["Điểm vào"]
         SRV["server.py<br/>gRPC server + health + reflection"]
-        SVC["ai_servicer.py<br/>AIServiceServicer (7 RPC)"]
+        SVC["ai_servicer.py<br/>AIServiceServicer (10 RPC)"]
         REG["infrastructure/service_registry.py<br/>Dependency injection"]
     end
 
     subgraph AUDIO["audio/"]
         SAH["audio/recording/stream.py<br/>iter_stream_audio + AssemblerGuard"]
         TSVC["transcription/service.py"]
-        WE["transcription/whisper_engine.py<br/>whisper_cpp_backend.py"]
-        VAD["transcription/silero_vad_onnx.py"]
-        ENER["transcription/energy.py · decoder.py<br/>format.py · hypothesis.py · policy"]
-        CAD["transcription/cadence.py"]
-        ASM["assembler.py<br/>AudioAssemblerService → MinIO + Kafka"]
+        WE["transcription/engines/whisper.py<br/>engines/whisper_cpp.py · whisper_segmenter.py"]
+        VAD["transcription/vad/silero.py"]
+        ENER["transcription/energy.py · decoder.py<br/>format.py · hypothesis.py · whisper_policy.py"]
+        CAD["transcription/cadence.py<br/>(nhận language; ngưỡng WPM ×1.4 cho tiếng Việt)"]
+        ASM["recording/assembler.py<br/>AudioAssemblerService → MinIO + Kafka"]
     end
 
     subgraph TTSG["TTS"]
@@ -320,23 +327,23 @@ flowchart TB
     end
 
     subgraph INT["interview/"]
-        LLMS["llm_service.py"]
+        LLMS["application/service.py<br/>LLMService facade"]
         QG["question_gen.py<br/>prompt sinh câu hỏi"]
-        RTG["routing.py<br/>7 tool + prompt điều hướng"]
-        EVO["evaluation_ops.py · eval_loop.py<br/>eval_models.py"]
+        RTG["turn_routing/service.py<br/>7 tool (tool_schema.py) + prompt điều hướng"]
+        EVO["evaluation/ (critic · session · models)<br/>application/answer_evaluation.py"]
         FM["flow_manager.py · flow_controller.py"]
         CBP["context_budget.py · canary.py"]
-        TVA["technical_video_analyzer.py"]
     end
 
     subgraph CVA["cv_analysis/"]
-        CS["service.py · service_v2.py"]
+        CS["application/analysis_service.py<br/>section_analysis_service.py"]
         AGN["agents/<br/>context_matcher · technical_reviewer<br/>validator · result_builder"]
         ANL["analyzers/<br/>skills_evaluator<br/>jd_match_analyzer · summary_analyzer<br/>experience_batch · projects_batch"]
         PRE["preprocessing/<br/>section_splitter · skill_cleaner<br/>date_normalizer · quantifiable_detector"]
         RAG["rag/<br/>knowledge_store · onnx_embeddings · build_index"]
         SG["skill_graph/"]
         HB["hr_briefing.py · job_match.py"]
+        LLC["llm_client/<br/>chuỗi dự phòng Groq → OpenAI"]
         REPO["repository.py"]
     end
 
@@ -345,7 +352,7 @@ flowchart TB
         JDA["jd_analyzer.py"]
     end
 
-    subgraph MAILAI["mail_ai/ (mới)"]
+    subgraph MAILAI["mail_ai/"]
         CAPA["capabilities.py<br/>MailAICapabilities"]
         PRM["prompts.py<br/>content/design/invitation prompts"]
         PRV["provider.py<br/>JsonProvider protocol"]
@@ -359,14 +366,14 @@ flowchart TB
     end
 
     subgraph AUD["audit/ (chạy trong worker riêng)"]
-        IWK["integrity_worker.py"]
-        RWK["rich_media_worker.py"]
-        TSC["trust_score.py"]
-        VI["voice_integrity.py"]
-        VAG["vision_aggregate.py"]
-        AL["artifact_latch.py"]
-        WC["word_chapters.py"]
-        PS["pip_stitch.py"]
+        IWK["integrity/worker.py"]
+        RWK["rich_media/worker.py"]
+        TSC["integrity/scoring.py"]
+        VIN["integrity/voice.py"]
+        VAG["integrity/vision.py"]
+        AL["integrity/artifacts.py"]
+        WC["rich_media/chapters.py"]
+        PS["rich_media/stitching.py"]
     end
 
     SRV --> REG
@@ -378,7 +385,7 @@ flowchart TB
     TSVC --> WE
     TSVC --> VAD
     TSVC --> ENER
-    SAH --> CAD
+    WE --> CAD
     SAH --> ASM
     TS --> VN
     TS --> PP
@@ -393,6 +400,7 @@ flowchart TB
     CS --> PRE
     CS --> RAG
     CS --> HB
+    CS --> LLC
     CS --> REPO
     REG --> CVE
     REG --> JDA
@@ -403,7 +411,7 @@ flowchart TB
     HND --> JDA
     HND --> PROD
     IWK --> TSC
-    IWK --> VI
+    IWK --> VIN
     IWK --> VAG
     IWK --> AL
     RWK --> WC
@@ -483,6 +491,8 @@ flowchart TB
         T16["session.completed"]
         T17["user.profile.changed"]
         T18["workflow.answer_processed"]
+        T19["stt.offline.ready"]
+        T20["job_description.updated"]
     end
 
     subgraph C["Nơi nhận"]
@@ -494,6 +504,8 @@ flowchart TB
         C6["workflow-service-consumer"]
         C7["ai-service-integrity-audit"]
         C8["ai-service-rich-media-lowprio"]
+        C9["api-gateway-jd-analyzed"]
+        C10["api-gateway-dlq-archiver<br/>(mọi topic *.dlq)"]
     end
 
     GWOUT --> T1
@@ -503,12 +515,15 @@ flowchart TB
     GWOUT --> T5
     GWOUT --> T6
     GWOUT --> T17
+    GWOUT --> T19
+    GWOUT --> T20
     AIP --> T7
     AIP --> T8
     AIP --> T9
     AIP --> T10
     AIP --> T11
     AIP --> T12
+    AIP --> T19
     WFP --> T13
     WFP --> T14
     WFP --> T15
@@ -526,14 +541,17 @@ flowchart TB
     T5 --> C5
     T7 --> C5
     T4 --> C5
-    T7 --> C6
-    T10 --> C6
-    T17 --> C6
+    T19 --> C6
     T6 --> C6
+    T10 --> C9
+    T20 --> C5
     T16 --> C7
+    T6 --> C7
     T16 --> C8
     T6 --> C8
 ```
+
+Các topic `cv.analyze.requested`, `cv.analysis.completed / .failed`, `cv.jd_match.completed / .failed` và `user.profile.changed` hiện chưa có consumer trong mã nguồn (chỉ phát). Consumer của ba service dùng cơ chế thử lại tại chỗ rồi đẩy bản ghi lỗi sang `<topic>.dlq`; `DlqArchiverConsumer` ở Gateway lưu các bản ghi này để Admin xem và phát lại.
 
 Chi tiết payload từng topic nằm ở [tài liệu 08](./08-api-realtime-grpc-kafka.md).
 
@@ -541,7 +559,7 @@ Chi tiết payload từng topic nằm ở [tài liệu 08](./08-api-realtime-grp
 
 ```mermaid
 flowchart LR
-    HR["HR bấm gửi"] -->|"POST /mail/send-invitation"| GW["api-gateway<br/>MailService"]
+    HR["HR bấm gửi"] -->|"POST /invites/:id/send<br/>hoặc POST /mail/bulk-send"| GW["api-gateway<br/>MailService"]
     GW -->|"INSERT + idempotency_key"| EDL[("email_deliveries")]
     GW -->|"INSERT"| OB[("mail_outbox")]
     GW -->|"202 Accepted"| HR
@@ -553,7 +571,6 @@ flowchart LR
     MDW -->|"UPDATE status<br/>SENT/FAILED"| EDL
     RES -->|"webhook delivered/bounced/<br/>complained"| WH["/mail/webhooks/resend<br/>(api-gateway)"]
     WH -->|"HMAC verify +<br/>UPDATE status"| EDL
-    EDL -->|"socket.io<br/>campaign.updated"| HRUI["Trình duyệt HR<br/>(/events namespace)"]
 ```
 
 Đặc điểm quan trọng của đường này: bảng `email_deliveries` là **nguồn sự thật duy
@@ -577,8 +594,10 @@ Song song với namespace `/interview` dành cho ứng viên, `HrEventsGateway` 
 | `invite.created` | `InvitesService` sau khi tạo invite | `{inviteToken, candidateId, campaignId, createdAt}` |
 
 Gateway này xác thực bằng cookie `access_token` (đọc qua `parseCookieHeader`) hoặc
-Bearer token, sau đó kiểm tra tư cách thành viên trong `organization_members` trước
-khi cho `socket.join('campaign:{id}')`. Đây là một sự thay đổi đáng kể so với thiết kế
+`auth.token`, chỉ nhận vai trò `admin` / `recruiter` (vai trò khác bị từ chối), rồi cho
+client vào phòng `user:{id}` và phát `hr:connected`. Client gửi `subscribe.campaign` /
+`subscribe.candidate`; gateway kiểm tra tư cách thành viên trong `organization_members`
+trước khi `join` phòng `campaign:{id}` / `candidate:{id}` (từ chối trả `Forbidden`). Đây là một sự thay đổi đáng kể so với thiết kế
 trước đây vốn chỉ có kênh ứng viên; nó cho phép HR theo dõi tiến trình xử lý hàng
 loạt CV mà không cần refresh trang.
 
@@ -591,7 +610,7 @@ loạt CV mà không cần refresh trang.
 | **Idempotent Consumer** | `processed_events` (Gateway/AI), `IdempotentStore` in-memory (Workflow) | Chống xử lý trùng do Kafka at-least-once |
 | **Saga / Orchestration** | Temporal `InterviewWorkflow` | Điều phối dài hạn có bù trừ và phục hồi |
 | **Event Sourcing (một phần)** | Event history của Temporal | Checkpoint ngầm sau mỗi activity, replay khi worker restart |
-| **CQRS (một phần)** | `internal/kafka/read_model.go` | Read model trong bộ nhớ cho CV/JD/profile |
+| **Dead-letter queue** | `<topic>.dlq`, `event_dead_letters`, `DlqArchiverConsumer` | Cô lập message lỗi vĩnh viễn, cho Admin phát lại ở `/admin/ops/dead-letters` |
 | **Backpressure / Flow control** | `AudioFlowController` (Gateway) ↔ `FlowController` (AI) | Tín hiệu `READY`/`WAIT`, đệm và báo mất dữ liệu |
 | **Circuit-breaker mềm / Fallback** | `RouteNextTurn` fallback về `next`, TTS VieNeu → Piper, LLM OpenAI → Groq | Buổi phỏng vấn không bị treo khi thành phần AI lỗi |
 | **Presigned URL / Direct-to-storage** | `files`, `cv`, `media` | Tải tệp lớn không đi qua API Gateway |
@@ -623,11 +642,13 @@ loạt CV mà không cần refresh trang.
 | Ứng viên không bấm "ready" | Timeout `CandidateReadyTimeout` = 5 phút, workflow tiếp tục |
 | Client không chốt manifest media | Timeout 15 phút, workflow chuyển sang chấm điểm |
 | Buổi phỏng vấn quá dài | `DefaultSessionTimeout` = 30 phút, kết thúc vòng hỏi |
-| Socket ngắt rồi kết nối lại | `lastQuestionBySession` phát lại câu hỏi/greeting đang treo khi client gửi `session:joined` |
+| Ứng viên ngồi im / bỏ máy giữa buổi | Luật 3 phút không có đầu vào: trình duyệt (`useIdleDisconnect`) và `IdleSessionWatchdogService` (ngưỡng 225 giây, đọc `interview_sessions.last_input_at`) tạm dừng phiên với lý do `idle_timeout`, không tiêu hao lượt vi phạm; phiên `paused` bỏ dở bị `AbandonedSessionReaperService` đóng sau 30 phút |
+| Bộ câu hỏi quá dài | `MAX_INTERVIEW_QUESTIONS` = 15: `PUT /campaigns/:id/questions` từ chối mảng dài hơn, workflow-service cắt (`capPrescribedQuestions`) bộ câu hỏi lưu từ trước |
+| Socket ngắt rồi kết nối lại | `PendingQuestionStore` phát lại câu hỏi/greeting đang treo khi client gửi `session:joined` |
 | Nộp câu trả lời khi mạng chập chờn / gửi trùng | Câu trả lời ghi bền vững vào `interview_answer_submissions`, worker relay đẩy signal `submit_answer` sang Temporal theo `submission_id`; workflow xử lý đúng-một-lần và phát `workflow.answer_processed` để Gateway đóng bản ghi relay |
 | Workflow bị kẹt ở trạng thái `starting` | Gateway đối soát (`workflow-start-reconciliation.service.ts`) tìm session `starting` và bảo đảm workflow `interview-{sessionId}` chạy |
 | Outbox publish Kafka lỗi | Tăng `retry_count`, backoff luỹ thừa trong câu truy vấn poll; sau `MAX_RETRY_COUNT` = 5 đánh dấu `failed` |
-| Message Kafka lỗi dữ liệu (không thể retry) | `AudioAssembledConsumer` phân loại lỗi tạm thời theo mã lỗi; lỗi dữ liệu bị bỏ để không làm nghẽn consumer group |
+| Message Kafka lỗi dữ liệu (không thể retry) | Consumer phân loại lỗi tạm thời (thử lại) và lỗi vĩnh viễn; lỗi vĩnh viễn được chuyển vào dead-letter (`<topic>.dlq` / `event_dead_letters`) để không làm nghẽn consumer group |
 | VieNeu TTS lỗi | Chuyển sang Piper cho cả tiếng Việt (`_flip_to_piper`) |
 | TTS hoàn toàn không khả dụng | gRPC trả `FAILED_PRECONDITION`, client dùng UI "text-first" |
 | MinIO upload audio lỗi | Retry 3 lần backoff luỹ thừa; thất bại vĩnh viễn phát `audio_assembly_failed` |
@@ -644,10 +665,10 @@ flowchart TB
             subgraph APP["Tầng ứng dụng"]
                 FE["frontend<br/>restart: on-failure"]
                 GW["api-gateway<br/>restart: on-failure<br/>healthcheck: GET /health"]
-                WF["workflow-service<br/>healthcheck: grpc_health_probe :50052"]
+                WF["workflow-service<br/>restart: unless-stopped<br/>healthcheck: grpc_health_probe :50052"]
                 AI["ai-service<br/>healthcheck: grpc channel_ready :50051<br/>start_period 180s"]
-                IW["integrity-worker"]
-                RM["rich-media-worker"]
+                IW["integrity-worker<br/>healthcheck: HTTP :8091/health"]
+                RM["rich-media-worker<br/>healthcheck: HTTP :8092/health"]
                 MW["mail-worker<br/>restart: on-failure<br/>MAIL_WORKER_PROCESS=true"]
             end
             subgraph DATA["Tầng dữ liệu"]
@@ -661,6 +682,7 @@ flowchart TB
                 TUI["temporal-ui"]
             end
             subgraph INIT["Job khởi tạo (một lần)"]
+                DBM["db-migrations<br/>(forward-only, run-migrations.sh)"]
                 MI["minio-init"]
                 KI["kafka-init"]
             end
@@ -679,22 +701,31 @@ flowchart TB
     AI --- V2
     AI --- V3
     AI --- V4
+    RM --- V1
     IW --- V5
 ```
 
 Ghi chú:
 
 - `docker/init-db` được mount vào `/docker-entrypoint-initdb.d` của PostgreSQL, nên
-  33 tệp SQL chỉ chạy **một lần khi volume còn rỗng**. Vì vậy `integrity-worker` và
+  các tệp SQL ở đó (50 tệp, `00-…` đến `51-…`) chỉ chạy **một lần khi volume còn rỗng**.
+  Với volume đã tồn tại, job `db-migrations` (`docker/run-migrations.sh`,
+  `MIGRATION_MIN_VERSION=22`) áp dụng tiếp các migration từ phiên bản 22 trở đi theo kiểu
+  forward-only, mỗi migration và dòng sổ cái `schema_migrations` nằm trong cùng một
+  transaction. Vì vậy `integrity-worker` và
   `rich-media-worker` có hàm `_ensure_integrity_schema` / `_ensure_schema` tạo bảng
   theo kiểu idempotent cho các môi trường đã khởi tạo volume trước khi có migration mới.
-  Các migration `26-…` đến `31-…` bổ sung schema cho module mail (bảng
+  Các migration `26-…` đến `28-…` bổ sung schema cho module mail (bảng
   `email_deliveries`, `mail_outbox`, `email_webhook_events`, `mail_worker_heartbeats`,
   `mail_designs`, `mail_design_versions`, `system_mail_templates`,
   `organization_mail_designs`, `mail_custom_templates`, `campaign_mails`) và
-  seed idempotent cho dữ liệu phát triển (`docker/seed/20-development-demo-data.sql` —
-  chỉ áp dụng khi `SEED_DEMO_DATA=true`, an toàn khi chạy lại).
-- Temporal dùng chung PostgreSQL với ứng dụng nhưng bằng user riêng `temporal`
-  (tạo tại `01-schema.sql` với quyền `CREATEDB`).
-- `docker-compose.gpu.yml` là lớp phủ để bật GPU cho STT (ghim `WHISPER_DEVICE=cuda`
-  và mở rộng beam search).
+  seed idempotent cho tài khoản và dữ liệu demo (`docker/seed/10-seed-accounts.sql`,
+  `docker/seed/20-development-demo-data.sql` — chỉ áp dụng khi `SEED_DEMO_DATA=true`, an
+  toàn khi chạy lại).
+- Temporal dùng chung máy chủ PostgreSQL với ứng dụng nhưng trên database riêng
+  `temporal` (tạo tại `00-temporal-db.sql`, owner `interview`); compose cấu hình
+  `auto-setup` kết nối bằng user `interview`. User `temporal` (quyền `CREATEDB`) vẫn được
+  tạo ở `01-schema.sql` nhưng compose không dùng.
+- `docker-compose.gpu.yml` là lớp phủ để bật GPU cho `ai-service` (build với
+  `INCLUDE_CUDA=1`, đặt `NVIDIA_VISIBLE_DEVICES=all` và đặt chỗ thiết bị NVIDIA). Thiết bị
+  và model STT (`stt.device`, `stt.model`) chọn ở Admin Settings, không còn ghim bằng env.

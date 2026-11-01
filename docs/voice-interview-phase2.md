@@ -1,7 +1,7 @@
 # Voice Interview Phase 2 — Full-duplex / Barge-in (deferred)
 
 Phase 1 (this epic) keeps **half-duplex**: mic paused while TTS plays; Dual-Timer
-endpointing (`trailing_silence=1.2s` + `POST_FINAL_GRACE_MS=600` → 1.8s total).
+endpointing (`stt.trailing_silence_seconds=1.5s` + `SHORT_POST_FINAL_GRACE_MS=1500` → ~3.0s total; `OPEN_ENDED_POST_FINAL_GRACE_MS=2500` for open-ended answers).
 
 Do **not** implement barge-in until Phase 1 meets **staging SLOs** —
 see [voice-interview-phase1-slo.md](./voice-interview-phase1-slo.md).
@@ -20,7 +20,7 @@ see [voice-interview-phase1-slo.md](./voice-interview-phase1-slo.md).
 
 ## Exit criteria from Phase 1 (must be measured on staging)
 
-- End-of-speech → POST ≈ 1.8s p50
+- End-of-speech → POST ≈ 3.0s p50 (1.5s server + 1.5s client grace)
 - POST → first TTS chunk within target
 - Soft-turn redirect cap (1 free, 2nd → HR barrier + next) verified in staging
 - STT junk / hallucination rates acceptable on VI/EN technical interviews

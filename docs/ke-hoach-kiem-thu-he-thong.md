@@ -170,7 +170,7 @@ Mỗi ca phải có ảnh giao diện, response HTTP đã che token/PII, log ser
 | 4 | ACC-HR-B thao tác với session ORG-A. | Không truy cập report, media, audit hoặc bản in. |
 | 5 | API dữ liệu báo cáo lỗi. | Bản in hiện lỗi, không mở hộp thoại in với dữ liệu thiếu. |
 
-**Endpoint đối chiếu:** GET /reports; GET audit; GET export PDF.
+**Endpoint đối chiếu:** GET /reports; GET /reports/:sessionId/audit; trang in /reports/{sessionId}/print (frontend). Báo cáo xuất bằng hộp thoại in của trình duyệt — không còn endpoint xuất PDF phía server.
 
 ### TC-10 — Vận hành Admin và hàng đợi email
 
@@ -212,7 +212,7 @@ Chạy mỗi phép đo ít nhất ba lần trên cùng môi trường và báo c
 ### PT-04 — Hoàn tất media và report
 
 1. Hoàn thành TC-08 với manifest hợp lệ.
-2. Ghi m0 lúc end; m1 lúc media-ready; m2 lúc report xuất hiện; m3 lúc PDF/media truy cập được.
+2. Ghi m0 lúc end; m1 lúc media-ready; m2 lúc report xuất hiện; m3 lúc media (PiP/chương) truy cập được và trang in báo cáo mở được.
 3. Lặp ba lần, ghi cả timeout/job error và điều kiện CPU/GPU, mode AI, kích thước media.
 
 ## 5. Regression tự động trước test thủ công
@@ -225,6 +225,20 @@ cd frontend && npx tsc --noEmit && npm run test
 cd workflow-service && go test ./...
 cd ai-service && pytest -q
 ~~~
+
+Các kịch bản hệ thống (TC-01…TC-10, PT-01…PT-04, EC-01…EC-04) có bản chạy tự động, điều khiển stack Docker đang chạy qua gateway
+`http://localhost:3001`; chạy từ thư mục gốc repo (đường dẫn tương đối) — chi tiết trong `scripts/system-tests/README.md`:
+
+~~~bash
+node scripts/system-tests/system_test_runner.mjs      # TC-01..TC-10
+node scripts/system-tests/test_audio_stream.mjs       # PT-01/PT-02 (độ trễ + WER)
+node scripts/system-tests/test_pt03.mjs               # PT-03 (phục hồi workflow)
+node scripts/system-tests/verify_edge_cases.mjs       # EC-01..EC-04
+node scripts/system-tests/run_real_edge_benchmarks.mjs
+node scripts/system-tests/e2e_browser_interview.mjs [chromium,firefox,webkit]   # e2e trình duyệt qua giao diện
+~~~
+
+Audio mẫu (PCM 16 kHz mono) nằm ở `fixtures/audio/*.pcm`; kết quả script ghi vào `test-results/*.json` (**không commit**, git bỏ qua) — dữ liệu chạy thử nên xoá sau khi tổng hợp xong.
 
 Ghi exit code, tổng số test nếu framework hiển thị và commit đang chạy. Nếu suite lỗi, các ca tay vẫn có thể dùng để chẩn đoán nhưng phải gắn nhãn môi trường “có regression failure”.
 
@@ -242,8 +256,8 @@ Ghi exit code, tổng số test nếu framework hiển thị và commit đang ch
 | TC-06 | 2026-09-25 17:57 | Local Docker Compose / `bfd3113` | Automated Agent | PASS | `POST /interviews/answers` 201; `GET checkpoint` 200; Submission recovery 200; Retry cùng ID trả 201 idempotent; Nộp khi paused 400 Bad Request | Đảm bảo tính idempotent và trạng thái phiên |
 | TC-07 | 2026-09-25 17:57 | Local Docker Compose / `bfd3113` | Automated Agent | PASS | `POST .../interrupt` 200 (`status: paused`); Checkpoint paused 200; `POST .../resume` 200 (`status: interviewing`); Resume lần 2 200 idempotent; CAN-B resume 404 | Khôi phục trạng thái sau gián đoạn thành công |
 | TC-08 | 2026-09-25 17:57 | Local Docker Compose / `bfd3113` | Automated Agent | PASS | `POST .../end` 204; `POST .../awaiting-media` 204; Checkpoint 200 (`status: awaiting_media`); Manifest rỗng bị từ chối 400/404 | Điều hướng kết thúc phiên và pha chờ media |
-| TC-09 | 2026-09-25 17:57 | Local Docker Compose / `bfd3113` | Automated Agent | PASS | `GET /reports` 200; Chặn session chưa ready 400 ("still processing"); Session ready `cad66268` trả audit 200; Export PDF trả URL 200; HR-B truy cập bị chặn 404 | Kiểm soát quyền truy cập báo cáo và PDF xuất sắc |
-| TC-10 | 2026-09-25 17:57 | Local Docker Compose / `bfd3113` | Automated Agent | PASS | `GET /analytics` (daily) 200; `GET /mail/monitor` 200; Monitor pause/resume 201, invalid action 500; `GET /mail/admin/designs` 200; Candidate & HR-A bị chặn 403 | Phạm vi quản trị Admin vận hành ổn định |
+| TC-09 | 2026-09-25 17:57 | Local Docker Compose / `bfd3113` | Automated Agent | PASS | `GET /reports` 200; Chặn session chưa ready 400 ("still processing"); Session ready `cad66268` trả audit 200; Export PDF trả URL 200; HR-B truy cập bị chặn 404 | Kiểm soát quyền truy cập báo cáo và PDF xuất sắc. *(Lần chạy ở `bfd3113`, khi còn endpoint PDF; từ commit `8deffd9` báo cáo xuất bằng trang in của trình duyệt nên bước này nay kiểm bằng `/reports/{sessionId}/print`.)* |
+| TC-10 | 2026-09-25 17:57 | Local Docker Compose / `bfd3113` | Automated Agent | PASS | `GET /analytics` (daily) 200; `GET /mail/monitor` 200; Monitor pause/resume 201, invalid action 500 *(mã hiện tại trả 400 BadRequest "action must be one of: pause, resume, retry-failed")*; `GET /mail/admin/designs` 200; Candidate & HR-A bị chặn 403 | Phạm vi quản trị Admin vận hành ổn định |
 
 ### 6.2 Bảng phép đo
 
@@ -258,7 +272,7 @@ Ghi exit code, tổng số test nếu framework hiển thị và commit đang ch
 | PT-02 | 1-3 | en | WER: 0.00% | 0 lỗi / 22 từ | PASS | 3/3 lần chạy tiếng Anh khớp 100% văn bản mẫu ("Node.js", "microservices", "PostgreSQL"). |
 | PT-02 | 1-3 | vi | WER: 15.15% | 5 lỗi / 33 từ | PASS | 3/3 lần chạy tiếng Việt nhận đúng 28/33 từ; sai lệch ở số ("5" vs "năm") và từ mượn ("MacCAN", "Pusker SQL"). |
 | PT-03 | 1 | n/a | câu trả lời trước/sau: 0/0 | Restart worker: 1345ms, healthy sau 5s | PASS | Session `pt03_sub_...`: khôi phục checkpoint sau khi restart worker thành công, số lượng câu trả lời không đổi, trạng thái interviewing được bảo toàn. |
-| PT-04 | 1 | n/a | m1-m0: ~34m20s | m3-m0: ~34m25s | PASS | Session `cad66268-d827-42c8-acd8-18a402b86d63`: m0 (completed) 13:06:18, m1 (pip_ready) 13:40:38; báo cáo audit trail & PDF export URL sẵn sàng. |
+| PT-04 | 1 | n/a | m1-m0: ~34m20s | m3-m0: ~34m25s | PASS | Session `cad66268-d827-42c8-acd8-18a402b86d63`: m0 (completed) 13:06:18, m1 (pip_ready) 13:40:38; báo cáo audit trail & PDF export URL sẵn sàng *(PDF phía server nay đã thay bằng bản in của trình duyệt)*. |
 
 ### 6.3 Kế hoạch và kết quả kiểm thử hệ thống
 
@@ -266,11 +280,11 @@ Mục này trình bày báo cáo tổng kết toàn diện quá trình kiểm th
 
 #### 6.3.1 Tổng quan môi trường và phương pháp kiểm định
 
-Quá trình kiểm thử được triển khai trên môi trường Docker Compose cục bộ mô phỏng đầy đủ hạ tầng microservices phân tán của hệ thống tại commit `bfd3113`. Hệ thống gồm 12 container dịch vụ liên kết chặt chẽ:
+Quá trình kiểm thử được triển khai trên môi trường Docker Compose cục bộ mô phỏng đầy đủ hạ tầng microservices phân tán của hệ thống tại commit `bfd3113`. Cụm Docker Compose hiện gồm 16 container (kèm 3 container khởi tạo chạy một lần: `db-migrations`, `minio-init`, `kafka-init`):
 - **API Gateway (NestJS):** Cổng kết nối REST API & WebSocket `/interview` xử lý xác thực JWT, RBAC và điều phối phiên.
 - **Workflow Service (Golang / Temporal Engine):** Máy trạng thái hữu hạn (FSM) quản lý tiến trình phỏng vấn theo turn, đảm bảo tính bền vững (durable execution) và idempotency.
-- **AI Service (Python 3.11 / FastAPI / gRPC):** Cung cấp mô hình nhận diện giọng nói streaming (`whisper.cpp`), tổng hợp âm thanh giọng nói (`VieNeu-TTS` cho tiếng Việt, `Piper-TTS` cho tiếng Anh) và chấm điểm tự động.
-- **Workers xử lý nền:** `mail-worker` (gửi email giao dịch qua BullMQ), `rich-media-worker` (trích xuất audio/video hậu kỳ), `integrity-worker` (giám sát gian lận proctoring).
+- **AI Service (Python ≥ 3.11 / gRPC):** Cung cấp mô hình nhận diện giọng nói streaming (`whisper.cpp`), tổng hợp âm thanh giọng nói (`VieNeu-TTS` cho tiếng Việt, `Piper-TTS` cho tiếng Anh), điều hướng lượt và chấm điểm bằng LLM (tín hiệu tham khảo cho HR).
+- **Workers xử lý nền:** `mail-worker` (gửi email giao dịch qua BullMQ), `rich-media-worker` (trích xuất audio/video hậu kỳ), `integrity-worker` (kiểm tra liêm chính: giọng nói, nhịp nói, thị giác, giọng thứ hai).
 - **Hạ tầng lưu trữ:** PostgreSQL 16 (dữ liệu nghiệp vụ), Redis 7 (cache & session state), Apache Kafka (event streaming), MinIO S3 (lưu trữ object CV và media recording).
 
 Phương pháp kiểm thử được thiết kế theo mô hình 4 tầng phân lập:
@@ -283,7 +297,7 @@ Phương pháp kiểm thử được thiết kế theo mô hình 4 tầng phân 
 
 #### 6.3.2 Kết quả kiểm thử hồi quy tự động (Regression Testing)
 
-Bảng tổng hợp kết quả chạy test tự động trên từng service trước khi bước vào kiểm thử hệ thống:
+Bảng tổng hợp kết quả chạy test tự động trên từng service trước khi bước vào kiểm thử hệ thống (số liệu ghi nhận tại commit `bfd3113`; số lượng test thay đổi theo từng commit nên cần chạy lại bằng các lệnh ở Mục 5 để có số liệu hiện hành):
 
 | Dịch vụ / Module | Framework | Số lượng Test | Kết quả | Ghi chú kỹ thuật |
 |---|---|---|:---:|---|
@@ -297,7 +311,7 @@ Bảng tổng hợp kết quả chạy test tự động trên từng service tr
 
 #### 6.3.3 Phân tích kết quả kiểm thử chức năng (TC-01 đến TC-10)
 
-Kịch bản kiểm thử chức năng hệ thống ([`scripts/system_test_runner.mjs`](file:///d:/ai-interview/scripts/system_test_runner.mjs)) đã thực thi **52/52 bước kiểm tra và đạt tỷ lệ thành công tuyệt đối 100% (PASS)**.
+Kịch bản kiểm thử chức năng hệ thống (`scripts/system-tests/system_test_runner.mjs`) đã thực thi **52/52 bước kiểm tra và đạt tỷ lệ thành công tuyệt đối 100% (PASS)**.
 
 ```
 ========================================================================================
@@ -313,7 +327,7 @@ TC-05   Claim lời mời, Consent & Khởi tạo phiên       5/5      PASS    
 TC-06   Vòng hỏi đáp, Nộp câu trả lời & Idempotency   6/6      PASS      100%
 TC-07   Gián đoạn kết nối & Khôi phục phiên           5/5      PASS      100%
 TC-08   Kết thúc phỏng vấn & Chuyển pha media         4/4      PASS      100%
-TC-09   Báo cáo đánh giá, Audit trail & Xuất PDF      5/5      PASS      100%
+TC-09   Báo cáo đánh giá, Audit trail & Xuất báo cáo     5/5      PASS      100%
 TC-10   Quản trị hệ thống & Giám sát hàng đợi mail    5/5      PASS      100%
 ----------------------------------------------------------------------------------------
 TỔNG CỘNG KIỂM THỬ CHỨC NĂNG HỆ THỐNG:               52/52     PASS      100%
@@ -333,13 +347,13 @@ TỔNG CỘNG KIỂM THỬ CHỨC NĂNG HỆ THỐNG:               52/52     PA
    - Khi phiên phỏng vấn bị gián đoạn hoặc tạm dừng (`paused`), hệ thống từ chối nhận câu trả lời mới cho đến khi phiên được khôi phục hợp lệ.
 4. **Bảo vệ báo cáo và kiểm soát truy xuất kết quả:**
    - Hệ thống ngăn chặn việc xem trước báo cáo đánh giá khi phiên phỏng vấn chưa kết thúc hoặc AI chưa hoàn tất chấm điểm (`400 Bad Request` - "still processing").
-   - Khi phiên đã hoàn thành, báo cáo audit trail và URL tải file PDF tổng hợp được phát hành an toàn qua S3 presigned URL có giới hạn thời gian hiệu lực.
+   - Khi phiên đã hoàn thành, báo cáo audit trail được phát hành cho đúng HR có quyền; media (PiP/chương) truy cập qua S3 presigned URL có giới hạn thời gian hiệu lực, còn báo cáo xuất bằng trang in của trình duyệt (bản chạy `bfd3113` còn endpoint PDF phía server).
 
 ---
 
 #### 6.3.4 Phân tích hiệu năng thời gian thực và chất lượng nhận diện (PT-01 đến PT-04)
 
-Quá trình kiểm thử hiệu năng được thực hiện bằng bộ kịch bản đo đạc âm thanh tự động ([`scripts/test_audio_stream.mjs`](file:///d:/ai-interview/scripts/test_audio_stream.mjs)), truyền các chunk PCM chuẩn 16kHz mono tương đương độ dài nói chuyện thực tế (~9.8 giây) kết hợp 2.0 giây khoảng lặng đuôi (`trailing_silence`).
+Quá trình kiểm thử hiệu năng được thực hiện bằng bộ kịch bản đo đạc âm thanh tự động (`scripts/system-tests/test_audio_stream.mjs`), truyền các chunk PCM chuẩn 16kHz mono tương đương độ dài nói chuyện thực tế (~9.8 giây) kết hợp 2.0 giây khoảng lặng đuôi do script phát (lớn hơn `stt.trailing_silence_seconds` = 1.5 s của server để buộc chốt câu).
 
 ##### 1. Phân tích độ trễ luồng âm thanh thời gian thực (PT-01)
 
@@ -399,7 +413,7 @@ Trong đó $S$ là số từ thay thế, $D$ là số từ bị xóa, $I$ là s�
   - Kết quả: Worker khởi động lại trong 1,345 ms và đạt trạng thái Healthy sau 5.0 giây. Nhờ cơ chế Event Sourcing và History Replay của Temporal Engine, phiên phỏng vấn phục hồi hoàn hảo về đúng checkpoint đang phỏng vấn mà không bị mất dữ liệu hay lặp câu hỏi.
 - **PT-04 (Media Post-Processing Pipeline):**
   - Phiên phỏng vấn hoàn tất được đưa vào hàng đợi xử lý truyền thông đa phương tiện ngầm (`rich-media-worker`).
-  - Worker tự động đồng bộ video, gắn phụ đề, trích xuất điểm năng lực và biên soạn file báo cáo PDF lưu trữ an toàn trên MinIO S3 bucket, sẵn sàng cho nhà tuyển dụng tải về.
+  - Worker tự động đồng bộ video, gắn phụ đề, trích xuất điểm năng lực và lưu video PiP và chương lên MinIO S3 bucket (`sessions/{sessionId}/pip/interview-pip.mp4`), sẵn sàng cho nhà tuyển dụng xem; báo cáo được xuất bằng trang in của trình duyệt (không còn tệp PDF sinh phía server).
 
 ---
 
@@ -407,9 +421,9 @@ Trong đó $S$ là số từ thay thế, $D$ là số từ bị xóa, $I$ là s�
 
 ### 6.4 Báo cáo Kiểm thử Thực tế Các Trường Hợp Biên (Real-World Edge Cases Verification)
 
-Để trả lời và kiểm chứng trắc nghiệm tuyệt đối các thắc mắc về môi trường phỏng vấn thực tế (tiếng nói vùng miền, chêm từ tiếng Anh, tiếng ồn, thử mic, nói ngập ngừng ngắt quãng, và sự cố sập server giữa chừng), toàn bộ 4 kịch bản biên thực tế đã được lập trình kịch bản tự động (`scripts/run_real_edge_benchmarks.mjs`) và kích hoạt trực tiếp trên cụm 12 container Docker.
+Để trả lời và kiểm chứng trắc nghiệm tuyệt đối các thắc mắc về môi trường phỏng vấn thực tế (tiếng nói vùng miền, chêm từ tiếng Anh, tiếng ồn, thử mic, nói ngập ngừng ngắt quãng, và sự cố sập server giữa chừng), toàn bộ 4 kịch bản biên thực tế đã được lập trình kịch bản tự động (`scripts/system-tests/run_real_edge_benchmarks.mjs`) và kích hoạt trực tiếp trên cụm Docker Compose.
 
-Toàn bộ kết quả thực nghiệm chi tiết được lưu trữ tại file [`edge_case_verification_results.json`](file:///d:/ai-interview/edge_case_verification_results.json):
+Kết quả thực nghiệm chi tiết do script ghi vào `test-results/edge_case_verification_results.json` (git bỏ qua, không commit; dưới đây là bản trích từ lần chạy `bfd3113`):
 
 ```json
 [
@@ -466,7 +480,7 @@ Toàn bộ kết quả thực nghiệm chi tiết được lưu trữ tại file
 #### Phân tích chi tiết từng tình huống biên thực tế:
 
 ##### 1. EC-01: Phỏng vấn ngập ngừng, nói đứt quãng (Hesitation with 2.5s Gap)
-- **Tình huống:** Ứng viên nói đoạn 1 (3.9s), sau đó im lặng ngập ngừng suy nghĩ trong **2.5 giây**, rồi mới nói tiếp đoạn 2 (5.8s). Tổng thời lượng âm thanh 12.18s (`scripts/audio_hesitation_16k.pcm`).
+- **Tình huống:** Ứng viên nói đoạn 1 (3.9s), sau đó im lặng ngập ngừng suy nghĩ trong **2.5 giây**, rồi mới nói tiếp đoạn 2 (5.8s). Tổng thời lượng âm thanh 12.18s (`fixtures/audio/audio_hesitation_16k.pcm`, ghép từ `hesitation_part1_16k.pcm` + `hesitation_part2_16k.pcm` bằng `scripts/system-tests/create_hesitation_pcm.mjs`).
 - **Thách thức:** Các hệ thống VAD/STT thông thường sẽ ngắt câu ngay khi thấy im lặng $> 1.5\text{s}$, dẫn tới câu trả lời bị cắt cụt và nộp bài dang dở.
 - **Cơ chế xử lý của TalentLens:** Client tích hợp cơ chế **Dual-Timer Accumulator** và bộ đệm phân đoạn (`transcript:final` segmentation). Đoạn 1 được commit (`"Tôi có kinh nghiệm lập trình backend với Node, JS và Docker."`), khi nhận diện tiếp đoạn 2 (`"Ngoài ra, tôi đã từng thiết kế hệ thống cơ sở dữ liệu Postgre SQL triệu tài cao."`), client tự động ghép nối và chỉ hoàn tất nộp bài khi hết thời gian chờ tổng.
 - **Kết quả:** **PASS**. Câu trả lời được nộp trọn vẹn gồm cả 2 vế vào Workflow (HTTP 201 Created), không bị cắt cụt.
@@ -480,7 +494,7 @@ Toàn bộ kết quả thực nghiệm chi tiết được lưu trữ tại file
 - **Kết quả:** **PASS (6/6 mẫu thử mic và tạp âm bị chặn đứng)**. Trạng thái phỏng vấn được giữ nguyên, bảo vệ ứng viên khỏi việc mất lượt trả lời oan.
 
 ##### 3. EC-03: Tiếng Việt vùng miền & Chêm xen tiếng Anh kỹ thuật (Southern Dialect & Code-Switching)
-- **Tình huống:** Ứng viên sử dụng phương ngữ Nam bộ kết hợp từ vựng công nghệ: *"Dạ thưa anh, em chuyên mần backend với Go và Redis, hồi trước em có dựng cụm Kubernetes chạy trên AWS nữa nè."* (`scripts/regional_tech_16k.pcm`).
+- **Tình huống:** Ứng viên sử dụng phương ngữ Nam bộ kết hợp từ vựng công nghệ: *"Dạ thưa anh, em chuyên mần backend với Go và Redis, hồi trước em có dựng cụm Kubernetes chạy trên AWS nữa nè."* (`fixtures/audio/regional_tech_16k.pcm`).
 - **Thực nghiệm trên Whisper STT:**
   - Độ trễ partial ban đầu: **2,671 ms** (`"Dạ thưa anh em chuyên mần bát can với Go"`).
   - Transcript cam kết hoàn chỉnh: *"Dạ thưa anh em chuyên mần backend với Go và Redis hồi trước. Em có dựng cụm Kubernetes chạy trên AWS nữa này."*
@@ -515,6 +529,6 @@ Căn cứ vào kết quả kiểm thử toàn diện trên tất cả các tiêu
 
 ## 7. Dữ liệu cần gửi để cập nhật báo cáo
 
-Sau khi chạy, gửi bảng Markdown/CSV đã điền, ảnh/video theo mã ca, log lọc theo session ID và thông tin môi trường. Toàn bộ số liệu trong báo cáo trên đã được cập nhật từ dữ liệu thực tế tại file [`system_test_execution_results.json`](file:///d:/ai-interview/system_test_execution_results.json), [`audio_benchmark_results.json`](file:///d:/ai-interview/audio_benchmark_results.json), và [`edge_case_verification_results.json`](file:///d:/ai-interview/edge_case_verification_results.json).
+Sau khi chạy, gửi bảng Markdown/CSV đã điền, ảnh/video theo mã ca, log lọc theo session ID và thông tin môi trường. Số liệu trong báo cáo trên được tổng hợp từ các tệp kết quả do script sinh ra trong `test-results/` (`system_test_execution_results.json`, `audio_benchmark_results.json`, `edge_case_verification_results.json`). Các tệp này là dữ liệu chạy thử, **không commit** và được xoá sau khi số liệu đã được tổng hợp vào tài liệu; chạy lại script ở Mục 5 để sinh lại.
 
 

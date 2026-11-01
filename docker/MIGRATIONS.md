@@ -19,6 +19,14 @@ Consequently a migration must not contain its own `BEGIN`/`COMMIT` or
 statements that cannot run inside a transaction (`CREATE INDEX CONCURRENTLY`,
 `VACUUM`, `CREATE DATABASE`).
 
+Known exception: `49-platform-settings-vi-labels.sql` wraps its statements in
+its own `BEGIN;` ... `COMMIT;`. Under `--single-transaction` that `COMMIT` ends
+the runner's transaction early, so the `INSERT INTO schema_migrations` that
+follows runs in autocommit mode and is no longer atomic with the file. The file
+only contains idempotent `UPDATE ... WHERE key = ...` statements, so a re-run
+after a failure in that window is harmless. Do not copy this pattern into new
+migrations.
+
 Version 22 is used by two legacy files (`22-answer-submission-turn-id.sql`,
 `22-rich-media-recovery.sql`). The ledger keys on the full file name, so both
 keep their names and apply in file-name order; renaming either would make the

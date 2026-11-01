@@ -54,12 +54,17 @@ trực tiếp** trong buổi phỏng vấn — điểm được tính theo lô s
 | Lưu trữ nhị phân | MinIO bucket `interview-platform` ở chế độ private, truy cập bằng presigned URL |
 | Chống gian lận mềm | Proctoring phía trình duyệt (tab, fullscreen, khuôn mặt) + audit hậu kỳ (voiceprint ECAPA, nhịp nói, tổng hợp tín hiệu thị giác) |
 | Tách tải AI | Hai worker Python riêng (`integrity-worker`, `rich-media-worker`) để không tranh CPU với STT/TTS trực tuyến |
-| Cấu hình vận hành tại chỗ | Bảng `platform_settings` do admin chỉnh (tham số TTS/STT); AI Service nạp lúc khởi động và làm mới định kỳ 60 giây qua `GET /internal/settings` |
+| Cấu hình vận hành tại chỗ | Bảng `platform_settings` (50 khoá: TTS, STT, điều tiết luồng audio) do admin chỉnh ở `/admin/settings`; AI Service lấy snapshot từ API Gateway qua `GET /internal/settings` (header `x-internal-token`) và làm mới mỗi 60 giây (`SETTINGS_REFRESH_INTERVAL`) |
 | Ghi câu trả lời bền vững | Bảng `interview_answer_submissions` + worker relay đẩy signal `submit_answer` sang Temporal đúng-một-lần theo `submission_id` |
 | Gửi email qua provider | Resend; `email_deliveries` là nguồn sự thật, BullMQ `mail` chỉ vận chuyển; idempotency bằng hash payload; webhook HMAC |
-| Tách tiến trình mail | Biến `MAIL_WORKER_PROCESS=true` cho phép chạy container `mail-worker` độc lập (không mở cổng HTTP), giảm tải cho API Gateway |
+| Tách tiến trình mail | Biến `MAIL_WORKER_PROCESS=true` cho phép chạy container `mail-worker` độc lập (không mở cổng HTTP, chỉ nạp `MailWorkerModule`), giảm tải cho API Gateway |
 | Giám sát HR realtime | Socket.IO gateway `hr-events` (namespace `/events`) phát các sự kiện `cv.analysis.progress`, `campaign.updated`, `candidate.updated`, `invite.created` đến dashboard HR |
 | Đặt lại tên miền UI | Frontend dùng route `/jobs` (thay `/campaigns`), `/interviews`, `/invitations`, `/reports`, `/mail`, `/admin/mail-designs`, `/dashboard`, `/settings`; API và DB vẫn giữ nguyên từ khoá `campaigns` |
+| Di trú schema một chiều | Service `db-migrations` (`docker/run-migrations.sh`) áp dụng migration từ phiên bản 22 cho volume đã có, ghi `schema_migrations` (tên tệp + checksum); `docker/init-db` chỉ chạy lần đầu |
+| Song ngữ giao diện | Frontend có i18n `en` / `vi` (`frontend/lib/i18n/`); nhãn cài đặt admin và thông báo liêm chính được bản địa hoá theo ngôn ngữ UI |
+| Chỉ hỗ trợ máy tính | `DesktopOnlyGate` chặn điện thoại và máy tính bảng ở khu đăng nhập, thư mời, phòng phỏng vấn, HR và Admin (phỏng vấn cần ghi màn hình và proctoring toàn màn hình); trang marketing và trang in không bị chặn |
+| Giới hạn buổi phỏng vấn | Tối đa 15 câu định sẵn và 30 phút mỗi buổi (`MAX_INTERVIEW_QUESTIONS`, `DefaultSessionTimeout`); 3 phút không có đầu vào của ứng viên thì phiên tạm dừng (không tiêu hao lượt vi phạm) |
+| Quyết định do con người | Điểm AI hiển thị cho HR dưới dạng mức độ phù hợp (fit band), không phải điểm năng lực; HR ghi quyết định `shortlist` / `hold` / `reject` (`reject` cần lý do), lưu append-only kèm lịch sử và audit |
 
 ## 1.3. Các actor của hệ thống
 
@@ -110,7 +115,7 @@ Ba vai trò được định nghĩa tại `api-gateway/src/auth/roles/role.enum.
 
 | Vai trò (`Role`) | Giá trị | Ghi chú |
 |------------------|---------|---------|
-| `Role.Admin` | `admin` | Quản trị hệ thống. Quản lý kho câu hỏi hệ thống, xem analytics |
+| `Role.Admin` | `admin` | Quản trị hệ thống. Quản lý kho câu hỏi hệ thống, xem analytics, chỉnh `platform_settings`, giám sát hàng đợi mail / dead-letter / audit log / phiên (`/admin/*`) |
 | `Role.Recruiter` | `recruiter` | HR. Quản lý campaign, ứng viên, thư mời, xem media, xuất báo cáo |
 | `Role.Candidate` | `candidate` | Ứng viên. Vai trò mặc định khi đăng ký |
 
@@ -156,18 +161,21 @@ d:\ai-interview
 ├── proto/                     Hợp đồng gRPC (ai_service.proto, workflow_service.proto)
 ├── generated/                 Mã sinh từ proto cho Go / TypeScript / Python
 ├── docker/
-│   ├── init-db/               33 tệp SQL khởi tạo và migration tuần tự (00 → 31)
+│   ├── init-db/               50 tệp SQL khởi tạo và migration tuần tự (00 → 51; không có 29, 35, 38; hai tệp mang số 22)
+│   ├── seed/                  Dữ liệu demo (tài khoản công khai), chỉ áp dụng khi SEED_DEMO_DATA=true
+│   ├── run-migrations.sh      Bộ chạy migration một chiều của service db-migrations
 │   ├── temporal-config/       Dynamic config cho Temporal
 │   └── otel-collector-config.yaml  Cấu hình OpenTelemetry Collector
 ├── api-gateway/               NestJS — API REST, WebSocket, Outbox, tích hợp gRPC
 ├── workflow-service/          Go — Temporal workflow/activity + gRPC server + Kafka
 ├── ai-service/                Python — gRPC AI, STT, TTS, LLM, phân tích CV, 2 worker audit
 ├── frontend/                  Next.js App Router — UI cho HR và ứng viên
-├── scripts/                   Tiện ích sinh mã proto
+├── scripts/                   Tiện ích sinh mã proto, kịch bản kiểm thử hệ thống (`system-tests/`)
 ├── fixtures/                  Dữ liệu mẫu (ví dụ canary_session_ids.json)
 ├── data/                      Volume model AI (whisper-ggml, piper_voices, minilm-onnx, ecapa-onnx)
 ├── docker-compose.yml         Định nghĩa toàn bộ stack
 ├── docker-compose.gpu.yml     Lớp phủ bật GPU cho STT
+├── docker-compose.student30.yml  Profile dung lượng cho 30 phỏng vấn đồng thời
 └── docs/                      Bộ tài liệu này
 ```
 
@@ -175,7 +183,7 @@ d:\ai-interview
 
 | Module | Trách nhiệm |
 |--------|-------------|
-| `auth` | Đăng ký, đăng nhập, đăng xuất, luân chuyển refresh token trong Redis, JWT RS256, cookie httpOnly, guard toàn cục, RBAC |
+| `auth` | Đăng ký, đăng nhập, đăng xuất, luân chuyển refresh token trong Redis, quên/đặt lại mật khẩu (`forgot-password`, `reset-password`, token một lần trong Redis), JWT RS256, cookie httpOnly, guard toàn cục, RBAC |
 | `users` | Hồ sơ người dùng (`profiles`) |
 | `files` | Presigned upload/download tổng quát trên MinIO |
 | `cv` | Tài liệu CV: xin URL upload, xác nhận upload, tra cứu |
@@ -183,20 +191,21 @@ d:\ai-interview
 | `job-descriptions` | Tạo và tra cứu JD |
 | `organizations` | Tổ chức và thành viên |
 | `campaigns` | Campaign, câu hỏi campaign, ứng viên campaign, nhập CV theo lô |
-| `question-bank` | Kho câu hỏi (chỉ `admin`) |
+| `question-bank` | Kho câu hỏi: `admin` tạo/sửa/xoá mục hệ thống; `admin` và `recruiter` được liệt kê, xem facet và xem chi tiết |
 | `invites` | Phát hành, xác thực, nhận (claim), thu hồi thư mời |
 | `consents` | Ghi nhận đồng ý thu thập dữ liệu |
-| `interviews` | Vòng đời session, nộp câu trả lời (ghi bền vững + relay signal sang Temporal theo `submission_id`), checkpoint, proctoring, đối soát workflow bị kẹt trạng thái `starting`, consumer Kafka |
+| `interviews` | Vòng đời session, nộp câu trả lời (ghi bền vững + relay signal sang Temporal theo `submission_id`), checkpoint, proctoring, đối soát workflow bị kẹt trạng thái `starting`, dọn phiên bị bỏ dở (`AbandonedSessionReaperService`), tạm dừng phiên không có đầu vào sau 3 phút (`IdleSessionWatchdogService`), consumer Kafka |
 | `media` | Reserve/verify chunk, chốt manifest, segment, observable signal |
 | `mail` | Phân phối email (Resend), kho thiết kế (`mail_designs`), mẫu riêng tổ chức (`mail_custom_templates`), gắn mail vào campaign (`campaign_mails`), AI content/design, webhook Resend, giám sát hàng đợi admin |
 | `realtime` | Socket.IO namespace `/interview` (phiên phỏng vấn) và `/events` (`hr-events.gateway.ts` — tiến độ phân tích CV, cập nhật campaign/candidate, thông báo tạo invite) |
 | `history` | Lịch sử phỏng vấn của ứng viên và chi tiết session |
 | `analytics` | Chuyển tiếp truy vấn analytics sang Workflow Service |
-| `reports` | Hàng đợi báo cáo HR, audit, sửa transcript và đánh giá lại |
+| `reports` | Hàng đợi báo cáo HR, audit, sửa transcript, đánh giá lại và quyết định tuyển dụng của HR (`hr_decisions`: shortlist / hold / reject) |
 | `retention` | Tác vụ xoá media hết hạn lưu trữ |
 | `outbox` | Ghi sự kiện outbox và worker relay sang Kafka |
 | `kafka` | Dịch vụ chống xử lý trùng (idempotent consumer) |
 | `settings` | Cấu hình vận hành `platform_settings`: API admin (`/settings`) và API nội bộ cho AI Service (`/internal/settings`) |
+| `admin-ops` | Vận hành cho admin: lưu trữ dead-letter Kafka (`event_dead_letters`, `DLQ_ARCHIVER_ENABLED`), audit log, trạng thái hệ thống, thao tác phiên |
 | `database` | Tầng truy cập dữ liệu tập trung: connection pool và các repository theo bảng |
 | `domains` | Logic nghiệp vụ theo domain, tách khỏi controller/transport |
 | `grpc-client` | Client gRPC tới AI Service và Workflow Service |
@@ -214,8 +223,8 @@ d:\ai-interview
    `MailService` (trạng thái), `MailDeliveryWorker` (BullMQ), `MailOutboxRelay` (từ
    bảng `mail_outbox` sang BullMQ), `MailAuthoringService` (kho design + custom template)
    và `MailAiService` (gọi AI Service để sinh/cải tiến nội dung). Provider là Resend,
-   xác thực webhook bằng HMAC (`RESEND_WEBHOOK_SECRET`). Legacy `sendInviteEmailStub`
-   được giữ lại như lớp dự phòng khi `MAIL_DELIVERY_ENABLED` chưa bật.
+   xác thực webhook bằng HMAC (`RESEND_WEBHOOK_SECRET`). Hàm giả lập `sendInviteEmailStub`
+   (`invites/email-invite.stub.ts`) đã bị xoá khỏi mã; không có cờ `MAIL_DELIVERY_ENABLED`.
 2. **Chế độ đối sánh CV theo tiêu đề công việc (`by_title`) đã bị loại bỏ.** Handler
    `handle_jd_match_requested` trả về sự kiện `cv.jd_match.failed` khi nhận `mode = by_title`;
    chỉ còn `by_jd_text` (dán nội dung JD).
@@ -229,15 +238,19 @@ d:\ai-interview
    chú thích rõ vẫn giữ bảng này (RateLimitService còn nạp cấu hình endpoint pattern từ
    Postgres, còn cửa sổ đếm thực thi bằng Redis); migration `13-question-bank-recommend-indexes.sql`
    tạo lại bảng nếu volume cũ bị mất.
-6. **Trang `forgot-password` tồn tại ở frontend nhưng không có endpoint REST tương ứng**
-   trong API Gateway. `AuthController` chỉ có `register`, `login`, `refresh`, `logout`, `me`;
-   luồng đặt lại mật khẩu chưa xác định trong mã nguồn phía backend.
-7. **Chỉnh tham số TTS/STT khi đang chạy dùng bảng `platform_settings`**, không dùng biến
-   môi trường cho các giá trị này. `16-admin-settings.sql` và `18-admin-runtime-settings.sql`
-   seed danh mục; AI Service làm mới mỗi 60 giây (STT nạp lúc khởi động, không nóng giữa luồng).
+6. **Đặt lại mật khẩu đã có đủ hai đầu.** Frontend có các trang `/forgot-password` và
+   `/reset-password`; `AuthController` có `POST /auth/forgot-password` (giới hạn 5 lần / 15
+   phút theo `ip+email`) và `POST /auth/reset-password` (10 lần / 15 phút theo `ip`), token
+   dùng một lần lưu trong Redis (`PASSWORD_RESET_TTL_SECONDS`, mặc định 3600 giây).
+7. **Chỉnh tham số TTS/STT/điều tiết luồng khi đang chạy dùng bảng `platform_settings`**, không
+   dùng biến môi trường cho các giá trị này. Các migration `16`, `18`, `21`, `42`, `47` seed
+   danh mục (50 khoá hiện hành); AI Service làm mới mỗi 60 giây (nhóm `stt_engine` và các tham
+   số STT nạp lúc khởi động, không nóng giữa luồng — xem chương 15).
 8. **Mail worker chạy tách tiến trình.** Container `mail-worker` dùng cùng image với
    `api-gateway` nhưng khởi động bằng `MAIL_WORKER_PROCESS=true` để vào nhánh
-   `NestFactory.createApplicationContext` (không mở cổng HTTP, không mount controller).
+   `NestFactory.createApplicationContext(MailWorkerModule)` (không mở cổng HTTP, không mount
+   controller, không nạp `AppModule` nên không tham gia các consumer group Kafka của gateway;
+   chỉ có `MailDeliveryWorker`, còn `MailOutboxRelay` chạy ở tiến trình API).
    Điều này giữ cho tiến trình API không bị nghẽn vì giới hạn tần suất gửi mail
    (`MAIL_RATE_LIMIT_MAX`, mặc định 2 email/giây).
 9. **Realtime cho HR dùng namespace riêng `/events`.** `hr-events.gateway.ts` xác thực

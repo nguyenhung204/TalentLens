@@ -19,7 +19,7 @@ flowchart TB
     end
 
     subgraph BFF["Tầng API"]
-        NEST["NestJS 11 · Node.js · TypeScript 5.7<br/>Socket.IO 4.8 · Passport JWT<br/>kafkajs · pg · minio · bullmq<br/>OpenTelemetry"]
+        NEST["NestJS 11 · Node.js 22 · TypeScript 5.7<br/>Socket.IO 4.8 · Passport JWT (RS256)<br/>kafkajs · pg · minio · bullmq<br/>OpenTelemetry"]
     end
 
     subgraph ORCH["Tầng điều phối"]
@@ -31,7 +31,7 @@ flowchart TB
     end
 
     subgraph WORKER["Tầng worker"]
-        MAILW["mail-worker<br/>(Node, application context)"]
+        MAILW["mail-worker<br/>(Node, application context<br/>MailWorkerModule)"]
         INTEG["integrity-worker<br/>(Python)"]
         RICH["rich-media-worker<br/>(Python)"]
     end
@@ -79,6 +79,9 @@ flowchart TB
 | React / React DOM | 19.2.4 | UI |
 | TypeScript | ^5 | Ngôn ngữ |
 | Tailwind CSS | ^4 (`@tailwindcss/postcss`) | Styling |
+| Radix UI (`react-dialog`, `react-dropdown-menu`, `react-slot`, `react-tooltip`) | 1.1.23 / 2.1.24 / 1.3.3 / 1.2.16 | Thành phần UI nền tảng |
+| TipTap (`@tiptap/react`, `starter-kit`, `extension-color`, `extension-text-style`, `extension-underline`) | 3.31.3 | Trình soạn thảo nội dung email (mail authoring) |
+| react-markdown + remark-gfm | ^10.1.0 / ^4.0.1 | Hiển thị Markdown (nội dung do AI sinh) |
 | Zustand | ^5.0.14 | Quản lý state phía client |
 | TanStack React Query | ^5.66.0 | Cache dữ liệu server |
 | TanStack React Table | ^8.21.2 | Bảng dữ liệu HR |
@@ -86,15 +89,17 @@ flowchart TB
 | @mediapipe/tasks-vision | ^0.10.18 | Nhận diện hiện diện khuôn mặt phía trình duyệt |
 | motion | ^12.40.0 | Animation |
 | @phosphor-icons/react | ^2.1.10 | Icon |
-| Vitest + Testing Library + fast-check + jsdom | — | Kiểm thử, bao gồm property-based test |
+| Vitest ^4.1.8 + Testing Library + fast-check ^4.8.0 + jsdom ^28.1.0 | — | Kiểm thử, bao gồm property-based test |
+| Playwright | ^1.63.0 (devDependency) | Kịch bản trình duyệt (`scripts/system-tests/e2e_full_flow.mjs`) |
+| i18n | Tự cài đặt (`frontend/lib/i18n/en.json`, `vi.json`) | Giao diện song ngữ Việt / Anh |
 
 ## 2.3. API Gateway (NestJS)
 
 | Nhóm | Thư viện chính |
 |------|----------------|
-| Framework | `@nestjs/common` `@nestjs/core` `@nestjs/platform-express` ^11 |
+| Framework | `@nestjs/common` `@nestjs/core` `@nestjs/platform-express` ^11, `@nestjs/config` ^4.0.4, `@nestjs/microservices` ^11.1.28, `cookie-parser`, `p-limit` |
 | WebSocket | `@nestjs/websockets` `@nestjs/platform-socket.io` ^11.1.26, `socket.io` ^4.8.3, `@socket.io/redis-adapter` ^8.3.0 |
-| Xác thực | `@nestjs/jwt` ^11.0.2, `@nestjs/passport`, `passport-jwt`, `bcrypt` ^6 |
+| Xác thực | `@nestjs/passport`, `passport-jwt`, `bcrypt` ^6; token RS256 do `JwtService` (`api-gateway/src/auth/jwt.service.ts`) tự ký/kiểm bằng module `crypto` của Node (`@nestjs/jwt` ^11.0.2 có trong `package.json` nhưng không được import trong `src`) |
 | gRPC | `@grpc/grpc-js` ^1.14.4, `@grpc/proto-loader` ^0.8.1, `protobufjs`, `@bufbuild/protobuf` |
 | Kafka | `kafkajs` ^2.2.4 |
 | PostgreSQL | `pg` ^8.21.0 (dùng `Pool` trực tiếp, không ORM) |
@@ -104,7 +109,7 @@ flowchart TB
 | Email giao dịch | Resend qua REST API `https://api.resend.com/emails` (gọi bằng `fetch` thuần, không dùng SDK); xác thực webhook bằng HMAC SHA-256 qua `RESEND_WEBHOOK_SECRET` |
 | Validation | `class-validator` ^0.15.1, `class-transformer` |
 | Observability | `@opentelemetry/sdk-node`, auto-instrumentations, exporter OTLP gRPC |
-| Kiểm thử | Jest 30 + ts-jest, `fast-check` ^4.8.0, supertest |
+| Kiểm thử | Jest ^30 + ts-jest ^29.2.5, `fast-check` ^4.8.0, supertest |
 
 Điểm cần lưu ý: **không sử dụng ORM**. Toàn bộ truy vấn là SQL thuần qua `pg.Pool`,
 với tham số hoá (`$1`, `$2`, …) — xem tài liệu 14 về khía cạnh bảo mật.
@@ -118,9 +123,14 @@ với tham số hoá (`$1`, `$2`, …) — xem tài liệu 14 về khía cạnh 
   mở cổng 3001, phục vụ REST + WebSocket. Tùy chọn `rawBody` được bật để controller
   `/mail/webhooks/resend` có thể xác thực chữ ký HMAC trên payload nguyên bản.
 - **Chế độ mail worker:** `MAIL_WORKER_PROCESS=true` khiến `main.ts` gọi
-  `NestFactory.createApplicationContext(AppModule)` và **không** mở cổng HTTP. Trong
-  chế độ này chỉ có `MailDeliveryWorker` (BullMQ consumer của queue `mail`) và
-  `MailOutboxRelay` được kích hoạt, nhận job gửi mail và gọi sang Resend API.
+  `NestFactory.createApplicationContext(MailWorkerModule)` và **không** mở cổng HTTP. Module
+  này cố ý không import `AppModule` (để không tham gia các consumer group Kafka của gateway
+  và không "nuốt" sự kiện mà worker không có socket để phát); nó chỉ nạp `ConfigModule`,
+  `DatabaseModule`, `BullMQModule` và `MailDeliveryWorker` (BullMQ consumer của queue `mail`),
+  nhận job gửi mail, gọi sang Resend API và ghi nhịp tim vào `mail_worker_heartbeats` (10 giây
+  một lần). `MailOutboxRelay` (đẩy `mail_outbox` sang BullMQ) chạy ở tiến trình API, vì vậy
+  `docker-compose.yml` đặt `MAIL_OUTBOX_RELAY_ENABLED=true` cho `api-gateway` và `false`
+  cho `mail-worker`.
 
 Lý do tách tiến trình: nhà cung cấp SMTP áp giới hạn tần suất (mặc định 2 email/giây
 qua `MAIL_RATE_LIMIT_MAX` / `MAIL_RATE_LIMIT_DURATION_MS`). Nếu để gửi mail chung với
@@ -173,7 +183,7 @@ với `pywhispercpp` khi `sentence-transformers`/`torch` được nạp sau.
 
 | Mục đích | Nhà cung cấp | Model mặc định | Biến môi trường |
 |----------|--------------|----------------|-----------------|
-| Phỏng vấn trực tiếp (question, evaluate, summary, route) | OpenAI — được chọn khi `OPENAI_API_KEY` bắt đầu bằng `sk-` | `gpt-4o-mini` | `INTERVIEW_LLM_BASE_URL` (mặc định `https://api.openai.com/v1`), `INTERVIEW_LLM_MODEL`, `INTERVIEW_LLM_TIMEOUT` (mặc định 45s) |
+| Phỏng vấn trực tiếp (question, evaluate, summary, route) | OpenAI — được chọn khi `OPENAI_API_KEY` (hoặc `INTERVIEW_LLM_API_KEY`) bắt đầu bằng `sk-` | `gpt-4o-mini` | `INTERVIEW_LLM_BASE_URL` (mặc định `https://api.openai.com/v1`), `INTERVIEW_LLM_MODEL`, `INTERVIEW_LLM_TIMEOUT` (mặc định 12 giây — tổng ngân sách cho công việc LLM của một lượt trực tiếp), `INTERVIEW_LLM_LONG_TIMEOUT` (mặc định 180 giây cho tóm tắt/đánh giá) |
 | Phỏng vấn trực tiếp (phương án còn lại) | Groq | `openai/gpt-oss-120b` | `INTERVIEW_GROQ_MODEL`, `INTERVIEW_GROQ_FALLBACK_MODELS` (mặc định trong `docker-compose.yml`: `openai/gpt-oss-20b,qwen/qwen3.6-27b`) |
 | Phân tích CV | Groq (`LLM_PROVIDER=groq`) | `openai/gpt-oss-120b` (`GROQ_MODEL`) | `GROQ_API_KEY`; khi Groq gặp giới hạn TPM/tần suất (413/429) sẽ dùng OpenAI (`OPENAI_API_KEY`, tuỳ chọn `CV_ANALYSIS_OPENAI_MODEL`) làm phương án dự phòng |
 | Phân tích CV (tuỳ chọn) | Máy chủ fine-tune cục bộ | `cv-evaluator-lora` | `LOCAL_FT_BASE_URL` (mặc định `http://host.docker.internal:8000/v1`), `LOCAL_FT_MODEL` |
@@ -185,16 +195,17 @@ và `create_llm_client` (`ai-service/src/cv_analysis/llm_provider.py`).
 
 | Model | Dùng cho | Biến / thư mục |
 |-------|----------|----------------|
-| whisper.cpp GGML, mặc định `large-v3-turbo-q5_0` | STT trực tuyến | `WHISPER_MODEL`, `WHISPER_MODEL_DIR=/opt/app-home/whisper-ggml`, mount `./data/whisper-ggml` |
+| whisper.cpp GGML, `large-v3-turbo-q5_0` (lựa chọn duy nhất của Admin `stt.model`) | STT trực tuyến | `stt.model` (Admin Settings, cần khởi động lại ai-service; thiết bị STT trực tuyến do Admin `stt.device` quyết định, seed `cuda`; `auto` = cuda nếu có GPU, ngược lại cpu), `WHISPER_MODEL_DIR=/opt/app-home/whisper-ggml`, mount `./data/whisper-ggml` |
 | whisper.cpp (Admin `stt.model`) | Chép lời hậu kỳ trong `rich-media-worker` | Cùng model với STT trực tuyến, `RICH_MEDIA_WHISPER_DEVICE=auto` (GPU) |
 | Silero VAD (ONNX) | Phát hiện tiếng nói | Nằm cạnh trọng số GGML (`silero_vad.onnx`) |
-| VieNeu TTS (ONNX) | TTS phiên tiếng Việt (code-switch thuật ngữ tiếng Anh trong cùng lượt) | `VIENEU_BACKEND=onnx`, `VIENEU_PRECISION` (compose mặc định `fp32`, giá trị admin trong `platform_settings` mặc định `int8`), giọng `tts.vieneu.voice_vi` (mặc định `Đoan Trang`), `tts.vieneu.style_vi=tu_nhien`. Không có giọng tiếng Anh riêng cho VieNeu |
+| VieNeu TTS (ONNX) | TTS phiên tiếng Việt (code-switch thuật ngữ tiếng Anh trong cùng lượt) | `tts.vieneu.precision` (mặc định `int8`; `fp32` chất lượng cao hơn, chậm hơn), giọng `tts.vieneu.voice_vi` (mặc định `Đoan Trang`), `tts.vieneu.style_vi=tu_nhien` — toàn bộ qua Admin Settings, không còn biến `VIENEU_*` trong compose. Không có giọng tiếng Anh riêng cho VieNeu |
 | Piper (ONNX) | TTS phiên tiếng Anh + dự phòng khi VieNeu lỗi | `PIPER_VOICE_DIR=/app/data/piper_voices`, `PIPER_VOICE_VI=vi_VN-vais1000-medium`, `PIPER_VOICE_EN=en_US-lessac-medium` |
 | MiniLM (ONNX) | Embedding cho RAG | `EMBEDDING_MODEL_DIR=/opt/app-home/minilm-onnx`, `BAKED_EMBEDDING_HOME=/opt/baked-minilm-onnx` |
 | ECAPA (ONNX) | Voiceprint trong `integrity-worker` | `ECAPA_MODEL_DIR=/opt/app-home/ecapa-onnx`, mount `./data/ecapa-onnx` |
 
-Giọng Piper **không được nướng vào image**; chúng được tải chậm (lazy) từ Hugging Face
-vào volume bind-mount ở lần dùng đầu tiên.
+Giọng Piper **không được nướng vào image**; entrypoint của `ai-service` tải trước cả hai giọng
+(`vi_VN-vais1000-medium`, `en_US-lessac-medium`) từ Hugging Face vào volume bind-mount
+(`python -m audio.synthesis.assets`) trước khi mở cổng gRPC, và dừng nếu một giọng tải lỗi.
 
 ## 2.8. Hạ tầng và cổng dịch vụ
 
@@ -202,17 +213,21 @@ vào volume bind-mount ở lần dùng đầu tiên.
 |---------|-------|------------------------|---------------------|
 | `postgres` | `postgres:16-alpine` | 5432 | 5432 |
 | `redis` | `redis:7-alpine` | 6379 | 6379 |
-| `kafka` | `apache/kafka:3.7.0` | 9092 (`PLAINTEXT`), 9093 (controller) | 39092 (`PLAINTEXT_HOST`) |
-| `minio` | `firstfinger/minio:latest-amd64` | 9000 | 9000 (API), 9001 (console), 9002 (admin console) |
+| `kafka` | `apache/kafka:3.7.0` | 9092 (`PLAINTEXT`), 9093 (controller), 39092 (`PLAINTEXT_HOST`) | 39092 (`PLAINTEXT_HOST`) |
+| `minio` | `firstfinger/minio:latest-amd64` (ghim theo digest) | 9000 | 9000 (API, cũng publish trên `[::1]`), 9001 (console), 9002 (admin console) |
 | `temporal` | `temporalio/auto-setup:1.24.2` | 7233 | 18080 |
-| `temporal-ui` | `temporalio/ui:2.55.0` (profile `ops`: `docker compose --profile ops up -d temporal-ui`) | 8080 | 8080 |
+| `temporal-ui` | `temporalio/ui:2.55.0` (profile `ops`: `docker compose --profile ops up -d temporal-ui`) | 8080 | 8181 |
 | `ai-service` | build từ `ai-service/Dockerfile` | 50051 | 50051 |
 | `workflow-service` | build từ `workflow-service/Dockerfile` | 50052 | 50052 |
 | `api-gateway` | build từ `api-gateway/Dockerfile` | 3001 | 3001 |
 | `mail-worker` | build từ `api-gateway/Dockerfile` (cùng image, `MAIL_WORKER_PROCESS=true`) | — | — |
 | `frontend` | build từ `frontend/Dockerfile` | 3000 | 3000 |
-| `integrity-worker` | `ai-service/Dockerfile.workers` target `integrity-worker` | — | — |
-| `rich-media-worker` | `ai-service/Dockerfile` (image ai-service, CUDA) | — | GPU |
+| `integrity-worker` | `ai-service/Dockerfile.workers` target `integrity-worker` | 8091 (health HTTP, nội bộ) | — |
+| `rich-media-worker` | `ai-service/Dockerfile` (image ai-service, CUDA) | 8092 (health HTTP, nội bộ) | GPU |
+| `db-migrations` | `postgres:16-alpine` (job một lần, chạy `docker/run-migrations.sh`) | — | — |
+
+Mọi cổng publish ra host đều bind vào `${INFRA_BIND_ADDR:-127.0.0.1}`; frontend (3000), gateway
+(3001) và MinIO API (9000) còn được publish thêm trên `${INFRA_BIND_ADDR_V6:-[::1]}`.
 
 Cổng host của PostgreSQL và Temporal được chú thích trong `docker-compose.yml` là bị
 ảnh hưởng bởi dải cổng loại trừ của Hyper-V trên Windows; đó là lý do Temporal được
@@ -222,12 +237,13 @@ Cổng host của PostgreSQL và Temporal được chú thích trong `docker-com
 
 | Job | Nhiệm vụ |
 |-----|----------|
-| `minio-init` (`quay.io/minio/mc`) | Tạo bucket `interview-platform`, đặt `anonymous set none` (bắt buộc dùng presigned URL) |
-| `kafka-init` (`apache/kafka:3.7.0`) | Tạo 18 topic với 1 partition, replication factor 1 |
+| `db-migrations` (`postgres:16-alpine`) | Áp dụng migration một chiều từ phiên bản 22 cho volume đã tồn tại, ghi `schema_migrations`; khi `SEED_DEMO_DATA=true` áp thêm `docker/seed/*.sql`. Mọi service ứng dụng chờ job này hoàn tất |
+| `minio-init` (cùng image `firstfinger/minio`, dùng `mc`) | Tạo bucket `interview-platform`, đặt `anonymous set none` (bắt buộc dùng presigned URL) |
+| `kafka-init` (`apache/kafka:3.7.0`) | Tạo 21 topic với 1 partition, replication factor 1 (gồm `audio.assembled`, `audio_assembly_failed`, `session.media_ready`, `stt.offline.ready`, `job_description.updated`) |
 
 Kafka bật `KAFKA_AUTO_CREATE_TOPICS_ENABLE=true`, nên các topic không nằm trong
-`kafka-init` (ví dụ `stt.offline.ready` mà Workflow Service đăng ký nhận) vẫn được tạo
-tự động khi có message đầu tiên.
+`kafka-init` (ví dụ các topic dead-letter `<topic>.dlq`, xuất hiện khi một service
+dead-letter lần đầu) vẫn được tạo tự động khi có message đầu tiên.
 
 ## 2.9. Quan hệ phụ thuộc khi khởi động
 
@@ -239,6 +255,14 @@ flowchart LR
     MINIOINIT[minio-init] --> AI
     KAFKA --> KAFKAINIT[kafka-init]
     MINIO[(minio)] --> MINIOINIT
+
+    PG --> DBM[db-migrations]
+    DBM -->|completed| AI
+    DBM -->|completed| WF
+    DBM -->|completed| GW
+    DBM -->|completed| IW
+    DBM -->|completed| RM
+    DBM -->|completed| MW
 
     PG --> WF[workflow-service]
     KAFKA --> WF
@@ -257,22 +281,27 @@ flowchart LR
 
     PG --> IW[integrity-worker]
     KAFKA --> IW
+    KAFKAINIT --> IW
+    MINIOINIT --> IW
     AI -->|started| IW
     PG --> RM[rich-media-worker]
     KAFKA --> RM
-    AI -->|started| RM
+    KAFKAINIT --> RM
+    MINIOINIT --> RM
+    AI -->|healthy| RM
 
     PG --> MW[mail-worker]
     RD --> MW
 
-    TEMPORAL --> TUI[temporal-ui]
+    TEMPORAL -->|started| TUI[temporal-ui<br/>profile ops]
 ```
 
 Điều kiện `depends_on` được lấy nguyên từ `docker-compose.yml`. Health check của
 `ai-service` có `start_period: 180s` và `retries: 12` vì Whisper có thể còn đang tải
 trọng số ở lần khởi động đầu. `mail-worker` phụ thuộc vào `postgres`, `db-migrations`
-và `redis` (không phụ thuộc Kafka, MinIO hay Temporal) vì nó chỉ đọc từ bảng
-`mail_outbox` và đẩy job sang BullMQ.
+và `redis` (không phụ thuộc Kafka, MinIO hay Temporal) vì nó chỉ tiêu thụ job từ BullMQ,
+ghi trạng thái vào `email_deliveries` và gửi qua Resend; việc đẩy `mail_outbox` sang BullMQ
+do relay của `api-gateway` đảm nhiệm.
 
 ## 2.10. Kiểm thử và CI
 
@@ -283,7 +312,9 @@ và `redis` (không phụ thuộc Kafka, MinIO hay Temporal) vì nó chỉ đọ
 | workflow-service | `go test` | testify + `pgregory.net/rapid` |
 | ai-service | pytest (`testpaths = ["tests"]`, `asyncio_mode = auto`) | hypothesis (thư mục `.hypothesis` là cache của hypothesis); `tests/test_mail_ai_capabilities.py` kiểm tra biên `mail_ai` |
 
-Workflow GitHub Actions: `.github/workflows/ci.yml` và `.github/workflows/proto-check.yml`.
+Workflow GitHub Actions: `.github/workflows/ci.yml` (các job `api-gateway`, `ai-service`,
+`ai-eval-gate`, `worker-images`, `workflow-service`, `frontend`, `infra`, `migrations`,
+`gitleaks`) và `.github/workflows/proto-check.yml`. Chi tiết ở [tài liệu 15, mục 15.6](./15-cau-hinh-van-hanh.md).
 
 ## 2.11. Các biến môi trường liên quan đến phân phối email
 
@@ -300,4 +331,4 @@ Module mail đưa vào một nhóm biến môi trường mới (xem `.env.exampl
 | `MAIL_WORKER_CONCURRENCY` | `2` | Số job xử lý song song trong worker |
 | `MAIL_RATE_LIMIT_MAX` | `2` | Số email tối đa trong một cửa sổ |
 | `MAIL_RATE_LIMIT_DURATION_MS` | `1000` | Kích thước cửa sổ rate-limit |
-| `MAIL_OUTBOX_RELAY_ENABLED` | `true` (API), `false` (worker) | Bật/tắt relay `mail_outbox` → BullMQ; chỉ một trong hai tiến trình nên bật để tránh cạnh tranh |
+| `MAIL_OUTBOX_RELAY_ENABLED` | `true` (API), `false` (worker) | Bật/tắt relay `mail_outbox` → BullMQ; chỉ tiến trình API chạy relay (compose đặt `false` cho `mail-worker`, vốn không nạp `MailOutboxRelay`) |
