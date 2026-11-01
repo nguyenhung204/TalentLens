@@ -249,3 +249,30 @@ describe('placeholder lookup ignores the prototype chain', () => {
     );
   });
 });
+
+describe('legacy shell strings follow the campaign language', () => {
+  const viShell =
+    '<!doctype html><html><body><div>{{content_body}}</div><p><a href="{{interview_url}}" style="color:#fff">Bắt đầu phỏng vấn</a></p><p>Liên kết hết hạn vào {{expires_at}}.</p></body></html>';
+  const enShell =
+    '<!doctype html><html><body><div>{{content_body}}</div><p><a href="{{interview_url}}">Start interview</a></p><p>This invitation expires on {{expires_at}}.</p></body></html>';
+
+  it('en campaign: a Vietnamese CTA and expiry line are replaced', () => {
+    const { html } = render('en', viShell);
+    expect(html).toContain('>Start interview</a>');
+    expect(html).not.toContain('Bắt đầu phỏng vấn');
+    expect(html).not.toContain('Liên kết hết hạn');
+    expect(html).toContain('This invitation expires on');
+  });
+
+  it('vi campaign: an English CTA and expiry line are replaced', () => {
+    const { html } = render('vi', enShell);
+    expect(html).toContain('>Bắt đầu phỏng vấn</a>');
+    expect(html).not.toContain('Start interview');
+    expect(html).not.toContain('This invitation expires on');
+  });
+
+  it('keeps a custom CTA label untouched', () => {
+    const custom = viShell.replace('Bắt đầu phỏng vấn', 'Vào phòng thi ngay');
+    expect(render('en', custom).html).toContain('>Vào phòng thi ngay</a>');
+  });
+});

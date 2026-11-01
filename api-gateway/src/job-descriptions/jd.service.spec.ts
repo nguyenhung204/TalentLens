@@ -129,6 +129,37 @@ describe('JDService', () => {
     });
   });
 
+  describe('getJobDescriptionForUser', () => {
+    const jd = { id: 'jd-1', user_id: 'owner', title: 'T' };
+
+    it('returns the JD when the access query matches', async () => {
+      mockPool.query.mockResolvedValue({ rows: [jd] });
+      const result = await service.getJobDescriptionForUser('jd-1', 'owner', [
+        'recruiter',
+      ]);
+      expect(result).toEqual(jd);
+      const [sql, params] = mockPool.query.mock.calls.at(-1);
+      expect(sql).toContain('organization_members');
+      expect(params).toEqual(['jd-1', 'owner']);
+    });
+
+    it('throws NotFound when the user has no access', async () => {
+      mockPool.query.mockResolvedValue({ rows: [] });
+      await expect(
+        service.getJobDescriptionForUser('jd-1', 'stranger', ['candidate']),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('lets admins read any JD without the ownership filter', async () => {
+      mockPool.query.mockResolvedValue({ rows: [jd] });
+      const result = await service.getJobDescriptionForUser('jd-1', 'adm', [
+        'admin',
+      ]);
+      expect(result).toEqual(jd);
+      expect(mockPool.query.mock.calls.at(-1)[1]).toEqual(['jd-1']);
+    });
+  });
+
   describe('listJobDescriptions', () => {
     it('should return all job descriptions for a user', async () => {
       const jds = [

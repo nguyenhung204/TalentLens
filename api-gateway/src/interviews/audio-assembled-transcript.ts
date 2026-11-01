@@ -41,6 +41,25 @@ export function shouldPreferOffline(live: string, offline: string): boolean {
   return ot >= Math.max(3, Math.floor(lt * 0.6));
 }
 
+/**
+ * Offline text for the latest soft turn of a multi-turn answer (one line per
+ * turn). The stored WAV may be the cumulative recording, so when the offline
+ * text already covers the earlier turns it stands alone; otherwise the earlier
+ * turns are kept in front of it.
+ */
+export function mergeOfflineIntoTurns(live: string, offline: string): string {
+  const cut = live.lastIndexOf('\n');
+  if (cut < 0) return offline;
+  const earlier = live.slice(0, cut);
+  const offlineSet = new Set(tokens(offline));
+  const earlierTokens = tokens(earlier);
+  const covered = earlierTokens.filter((t) => offlineSet.has(t)).length;
+  if (earlierTokens.length === 0 || covered >= earlierTokens.length * 0.7) {
+    return offline;
+  }
+  return `${earlier}\n${offline}`;
+}
+
 /** STT confidence summary stored at interview_qa.feedback.stt (contract P5). */
 export interface SttFeedback {
   avgLogprob: number | null;

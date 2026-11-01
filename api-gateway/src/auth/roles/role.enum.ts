@@ -5,10 +5,10 @@ export enum Role {
 }
 
 /**
- * Role hierarchy defines access levels. Higher roles implicitly
- * have access to lower-level endpoints when hierarchy is enabled.
- * For now, we use a flat role check (user must have at least one
- * matching role). Hierarchy can be layered on top later.
+ * Role hierarchy defines access levels: each role lists every role whose
+ * endpoints it may access. RolesGuard expands the user's roles through this
+ * map, so an admin passes @Roles(Recruiter) and a recruiter passes
+ * @Roles(Candidate).
  */
 export const ROLE_HIERARCHY: Record<Role, Role[]> = {
   [Role.Admin]: [Role.Admin, Role.Recruiter, Role.Candidate],

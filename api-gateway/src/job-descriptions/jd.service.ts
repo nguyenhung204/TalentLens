@@ -112,6 +112,26 @@ export class JDService {
   }
 
   /**
+   * Retrieve a job description on behalf of a user. Admins may read any JD;
+   * everyone else only the ones they own, share through an organization
+   * campaign, or interview on. Unauthorized reads look like "not found".
+   */
+  async getJobDescriptionForUser(
+    id: string,
+    userId: string,
+    roles: readonly string[] = [],
+  ): Promise<JobDescription> {
+    if (roles.includes('admin')) {
+      return this.getJobDescription(id);
+    }
+    const jd = await this.jobDescriptions.findAccessibleById(id, userId);
+    if (!jd) {
+      throw new NotFoundException('Job description not found');
+    }
+    return jd as JobDescription;
+  }
+
+  /**
    * List all job descriptions for a user.
    */
   async listJobDescriptions(userId: string): Promise<JobDescription[]> {

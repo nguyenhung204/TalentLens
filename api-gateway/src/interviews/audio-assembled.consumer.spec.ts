@@ -146,6 +146,51 @@ describe('AudioAssembledConsumer', () => {
     );
   });
 
+  it('keeps earlier soft-turn answers when the latest turn gets an offline transcript', async () => {
+    const { consumer, qa } = setup();
+    qa.findById.mockResolvedValue({
+      answer_text: 'alpha bravo charlie delta\nsecond turn live answer text',
+    });
+    await (consumer as any).handleMessage(
+      payload({
+        event_id: 'evt-4b',
+        sessionId: 'session-1',
+        questionId: QA_UUID,
+        minioPath: 'audio.wav',
+        offline_transcript: 'second turn offline answer text',
+      }),
+    );
+
+    expect(qa.replaceWithOfflineTranscript).toHaveBeenCalledWith(
+      QA_UUID,
+      'alpha bravo charlie delta\nsecond turn offline answer text',
+      'alpha bravo charlie delta\nsecond turn live answer text',
+    );
+  });
+
+  it('does not duplicate earlier turns when the offline text already covers them', async () => {
+    const { consumer, qa } = setup();
+    qa.findById.mockResolvedValue({
+      answer_text: 'first turn answer text\nsecond turn live answer text',
+    });
+    await (consumer as any).handleMessage(
+      payload({
+        event_id: 'evt-4c',
+        sessionId: 'session-1',
+        questionId: QA_UUID,
+        minioPath: 'audio.wav',
+        offline_transcript:
+          'first turn answer text second turn offline answer text',
+      }),
+    );
+
+    expect(qa.replaceWithOfflineTranscript).toHaveBeenCalledWith(
+      QA_UUID,
+      'first turn answer text second turn offline answer text',
+      'first turn answer text\nsecond turn live answer text',
+    );
+  });
+
   it('stores STT confidence and clip data under feedback.stt (P5)', async () => {
     const { consumer, qa } = setup();
     await (consumer as any).handleMessage(

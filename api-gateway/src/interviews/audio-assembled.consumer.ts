@@ -24,6 +24,7 @@ import {
 import {
   buildSttFeedback,
   finiteOrNull,
+  mergeOfflineIntoTurns,
   shouldPreferOffline,
 } from './audio-assembled-transcript';
 
@@ -364,12 +365,17 @@ export class AudioAssembledConsumer implements OnModuleInit, OnModuleDestroy {
 
     const current = await this.qa.findById(rowId);
     const live = String(current?.answer_text ?? '');
-    if (!shouldPreferOffline(live, offline)) {
+    // Soft-turn follow-ups are appended to the same row (one line per turn),
+    // but the stored WAV and so this offline text cover the latest turn only.
+    // Compare and replace that last line; earlier turns stay untouched.
+    const latest = live.slice(live.lastIndexOf('\n') + 1);
+    if (!shouldPreferOffline(latest, offline)) {
       await this.qa.recordOfflineTranscriptKept(rowId, offline);
       return;
     }
 
-    await this.qa.replaceWithOfflineTranscript(rowId, offline, live);
+    const merged = mergeOfflineIntoTurns(live, offline);
+    await this.qa.replaceWithOfflineTranscript(rowId, merged, live);
     this.logger.debug(`Offline write-back applied for interview_qa ${rowId}`);
   }
 

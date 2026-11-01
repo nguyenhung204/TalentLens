@@ -49,7 +49,10 @@ export class JDController {
 
   @Get(':id')
   @HttpCode(HttpStatus.OK)
-  async getById(@Param('id') id: string): Promise<JobDescription> {
-    return this.jdService.getJobDescription(id);
+  async getById(
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+  ): Promise<JobDescription> {
+    return this.jdService.getJobDescriptionForUser(id, user.sub, user.roles);
   }
 }

@@ -334,21 +334,12 @@ export class WorkflowEventsConsumer implements OnModuleInit, OnModuleDestroy {
   private async handleEvaluationCompleted(
     event: EvaluationCompletedEvent,
   ): Promise<void> {
-    if (!event.userId || event.score === undefined || !event.feedback) {
-      this.logger.warn(
-        'Received evaluation_completed event with missing required fields',
-      );
-      return;
-    }
-
+    // Deliberately not forwarded: no client listens for `session:evaluation`
+    // and per-question scores must not be pushed to the candidate while the
+    // interview is running. Final results are served through the report APIs.
+    // The topic stays subscribed so the event is consumed and acknowledged.
     this.logger.debug(
-      `Forwarding evaluation to client: session=${event.sessionId}, score=${event.score}`,
-    );
-
-    this.realtimeGateway.sendSessionEvaluation(
-      event.userId,
-      event.score,
-      event.feedback,
+      `evaluation_completed received (not forwarded): session=${event.sessionId}, question=${event.questionId}`,
     );
   }
 

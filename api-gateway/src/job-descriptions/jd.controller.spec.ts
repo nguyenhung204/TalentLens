@@ -8,7 +8,7 @@ describe('JDController', () => {
 
   const mockJDService = {
     createJobDescription: jest.fn(),
-    getJobDescription: jest.fn(),
+    getJobDescriptionForUser: jest.fn(),
     listJobDescriptions: jest.fn(),
   };
 
@@ -93,12 +93,16 @@ describe('JDController', () => {
         created_at: new Date(),
       };
 
-      mockJDService.getJobDescription.mockResolvedValue(jd);
+      mockJDService.getJobDescriptionForUser.mockResolvedValue(jd);
 
-      const result = await controller.getById('jd-uuid-1');
+      const result = await controller.getById(mockUser, 'jd-uuid-1');
 
       expect(result).toEqual(jd);
-      expect(mockJDService.getJobDescription).toHaveBeenCalledWith('jd-uuid-1');
+      expect(mockJDService.getJobDescriptionForUser).toHaveBeenCalledWith(
+        'jd-uuid-1',
+        mockUser.sub,
+        mockUser.roles,
+      );
     });
   });
 });

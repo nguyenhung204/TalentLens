@@ -275,11 +275,9 @@ export class OutboxRelayWorker implements OnModuleInit, OnModuleDestroy {
     errorMessage: string,
   ): Promise<void> {
     const newRetryCount = event.retry_count + 1;
+    const retriesExhausted = newRetryCount >= MAX_RETRY_COUNT;
 
-    if (
-      event.event_type === 'session.created' &&
-      newRetryCount >= MAX_RETRY_COUNT
-    ) {
+    if (retriesExhausted && event.event_type === 'session.created') {
       // Never discard the event that can repair a committed session whose direct
       // gRPC workflow start failed. Keep its retry count capped and retry at the
       // maximum bounded delay.
@@ -304,7 +302,7 @@ export class OutboxRelayWorker implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    if (newRetryCount >= MAX_RETRY_COUNT) {
+    if (retriesExhausted) {
       const client = await this.db.getClient();
       try {
         await client.query('BEGIN');

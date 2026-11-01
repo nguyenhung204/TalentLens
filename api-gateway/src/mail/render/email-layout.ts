@@ -9,7 +9,7 @@
  * inline styles only, a solid background before any gradient, a bulletproof
  * table button and a system font stack that renders Vietnamese diacritics.
  */
-import type { MailLanguage } from './mail-i18n';
+import { MAIL_STRINGS, type MailLanguage } from './mail-i18n';
 
 export const MAIL_FONT_STACK =
   "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
@@ -230,8 +230,39 @@ function renderText(model: EmailModel, ctaAt: number): string {
   return blocks.join('\n\n');
 }
 
+const SHELL_CTA_LABELS = Object.values(MAIL_STRINGS).map((s) => s.inviteCta);
+const SHELL_EXPIRY_LINES: Record<MailLanguage, string> = {
+  vi: 'Liên kết hết hạn vào {{expires_at}}.',
+  en: 'This invitation expires on {{expires_at}}.',
+};
+
+/**
+ * Designs are authored in one language but are rendered for the campaign's
+ * language. A legacy shell that hard-codes the invitation button label or the
+ * expiry sentence in the other language would mix languages in the mail, so
+ * those two well-known strings are swapped for the campaign language.
+ */
+export function localizeShellStrings(
+  shell: string,
+  lang: MailLanguage,
+): string {
+  const label = MAIL_STRINGS[lang].inviteCta;
+  let out = shell.replaceAll(
+    /(<a\b[^>]*href\s*=\s*["']?\{\{interview_url\}\}[^>]*>)\s*([^<]*?)\s*(<\/a>)/gi,
+    (match, open: string, text: string, close: string) =>
+      SHELL_CTA_LABELS.includes(text) ? `${open}${escapeHtml(label)}${close}` : match,
+  );
+  for (const [other, line] of Object.entries(SHELL_EXPIRY_LINES)) {
+    if (other !== lang) out = out.replaceAll(line, SHELL_EXPIRY_LINES[lang]);
+  }
+  return out;
+}
+
 export function renderEmail(model: EmailModel): RenderedEmail {
-  const shell = model.design?.trim() || DEFAULT_DESIGN_SHELL;
+  const shell = localizeShellStrings(
+    model.design?.trim() || DEFAULT_DESIGN_SHELL,
+    model.lang,
+  );
   const accent = readShellColor(
     shell,
     'data-accent',

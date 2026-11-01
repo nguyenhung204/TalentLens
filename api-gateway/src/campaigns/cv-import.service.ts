@@ -14,10 +14,6 @@ import {
   ConfirmImportDraftDto,
   RequestImportCvUploadDto,
 } from './dto';
-import {
-  extractContactFromStructured,
-  extractSkillsFromStructured,
-} from '../cv';
 import { assertCampaignNotExpired } from './campaign-expiration';
 
 @Injectable()
@@ -403,61 +399,5 @@ export class CvImportService {
       [campaignId],
     );
     return !!result.rows[0];
-  }
-
-  /** Called from CvService when cv.processed event arrives. */
-  async handleProcessedCv(
-    fileId: string,
-    structuredData: Record<string, unknown>,
-  ): Promise<void> {
-    const itemRes = await this.db.query(
-      `SELECT * FROM cv_import_items WHERE cv_document_id = $1`,
-      [fileId],
-    );
-    const item = itemRes.rows[0];
-    if (!item) return;
-
-    const extracted = extractContactFromStructured(structuredData);
-    const skills = extractSkillsFromStructured(structuredData);
-
-    let status: string;
-    if (extracted.email && extracted.fullName) {
-      status = 'ready';
-    } else {
-      status = 'needs_review';
-    }
-
-    const dup = extracted.email
-      ? await this.db.query(
-          `SELECT 1 FROM candidates c
-           JOIN campaign_candidates cc ON cc.candidate_id = c.id
-           WHERE cc.campaign_id = $1 AND lower(c.email) = lower($2)`,
-          [item.campaign_id, extracted.email],
-        )
-      : { rows: [] };
-    if (dup.rows[0]) {
-      status = 'duplicate';
-    }
-
-    await this.db.query(
-      `UPDATE cv_import_items SET
-         status = $1,
-         extracted_email = $2,
-         extracted_full_name = $3,
-         extracted_phone = $4,
-         extracted_skills = $5,
-         structured_preview = $6,
-         updated_at = NOW()
-       WHERE id = $7`,
-      [
-        status,
-        extracted.email,
-        extracted.fullName,
-        extracted.phone,
-        skills,
-        JSON.stringify(structuredData),
-        item.id,
-      ],
-    );
   }
 }

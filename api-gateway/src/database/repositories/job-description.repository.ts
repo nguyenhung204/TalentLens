@@ -71,6 +71,32 @@ export class JobDescriptionRepository extends BaseRepository {
     );
   }
 
+  /**
+   * Fetch a JD only when `userId` may read it: the owner, a member of an
+   * organization whose campaign uses it, or a user who has an interview
+   * session on it (the candidate). Returns null otherwise.
+   */
+  async findAccessibleById(
+    id: string,
+    userId: string,
+  ): Promise<JobDescriptionRow | null> {
+    return this.queryOne<JobDescriptionRow>(
+      `SELECT jd.* FROM job_descriptions jd
+        WHERE jd.id = $1
+          AND (
+            jd.user_id = $2
+            OR EXISTS (
+              SELECT 1 FROM campaigns c
+                JOIN organization_members om ON om.org_id = c.organization_id
+               WHERE c.job_description_id = jd.id AND om.user_id = $2)
+            OR EXISTS (
+              SELECT 1 FROM interview_sessions s
+               WHERE s.job_description_id = jd.id AND s.user_id = $2)
+          )`,
+      [id, userId],
+    );
+  }
+
   async exists(id: string, client?: PoolClient): Promise<boolean> {
     const sql = 'SELECT 1 AS present FROM job_descriptions WHERE id = $1';
     const result = client
