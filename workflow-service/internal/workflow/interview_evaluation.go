@@ -385,9 +385,11 @@ func (r *interviewRun) evaluateAndComplete() (*WorkflowResult, error) {
 
 		evaluationFuture := workflow.ExecuteActivity(emitCtx, EmitEvaluationCompletedActivityName, EmitEvaluationCompletedInput{
 			SessionID:              r.state.SessionID,
+			UserID:                 r.state.UserID,
 			QuestionID:             eval.QuestionID,
 			QuestionIndex:          qIndex,
 			Score:                  eval.Score,
+			Feedback:               evaluationFeedbackText(eval),
 			Strengths:              eval.Strengths,
 			Weaknesses:             eval.Weaknesses,
 			ImprovementSuggestions: eval.ImprovementSuggestions,
@@ -422,6 +424,7 @@ func (r *interviewRun) evaluateAndComplete() (*WorkflowResult, error) {
 		Scores:             scores,
 		CurrentSubPhase:    r.state.CurrentSubPhase,
 		LanguagePreference: r.state.LanguagePreference,
+		DurationSeconds:    sessionDurationSeconds(r.state.StartedAt, now),
 	}).Get(r.ctx, nil)
 	if emitErr != nil {
 		r.logger.Error("Failed to emit session.completed event", "error", emitErr)
@@ -487,4 +490,32 @@ func hasPendingAnswer(state *WorkflowState, questionID string, questionIndex int
 		}
 	}
 	return false
+}
+
+// sessionDurationSeconds is the whole seconds between session start and
+// completion. Both times come from workflow.Now, so it is deterministic.
+func sessionDurationSeconds(startedAt, completedAt time.Time) int {
+	if startedAt.IsZero() || completedAt.Before(startedAt) {
+		return 0
+	}
+	return int(completedAt.Sub(startedAt).Seconds())
+}
+
+// evaluationFeedbackText builds the one-line feedback string the gateway
+// forwards to the candidate. It prefers an explicit Feedback value and falls
+// back to the first strength, weakness and suggestion.
+func evaluationFeedbackText(eval EvaluationRecord) string {
+	if f := strings.TrimSpace(eval.Feedback); f != "" {
+		return f
+	}
+	parts := make([]string, 0, 3)
+	for _, list := range [][]string{eval.Strengths, eval.Weaknesses, eval.ImprovementSuggestions} {
+		for _, item := range list {
+			if item = strings.TrimSpace(item); item != "" {
+				parts = append(parts, item)
+				break
+			}
+		}
+	}
+	return strings.Join(parts, " ")
 }

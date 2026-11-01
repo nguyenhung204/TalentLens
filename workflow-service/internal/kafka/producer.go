@@ -88,9 +88,11 @@ type WorkflowStepFailedPayload struct {
 // EvaluationCompletedPayload is the payload for workflow.evaluation_completed events.
 type EvaluationCompletedPayload struct {
 	SessionID              string   `json:"sessionId"`
+	UserID                 string   `json:"userId,omitempty"`
 	QuestionID             string   `json:"questionId"`
 	QuestionIndex          int      `json:"questionIndex"`
 	Score                  float32  `json:"score"`
+	Feedback               string   `json:"feedback,omitempty"`
 	Strengths              []string `json:"strengths"`
 	Weaknesses             []string `json:"weaknesses"`
 	ImprovementSuggestions []string `json:"improvementSuggestions"`
@@ -187,7 +189,7 @@ func (p *Producer) Close() error {
 // PublishSessionCompleted publishes a session.completed event to Kafka with
 // the full session summary when a workflow completes successfully.
 // Trace context is propagated in Kafka message headers.
-func (p *Producer) PublishSessionCompleted(ctx context.Context, sessionID string, summary interface{}, scores interface{}, currentSubPhase string, languagePreference string) error {
+func (p *Producer) PublishSessionCompleted(ctx context.Context, sessionID string, summary interface{}, scores interface{}, currentSubPhase string, languagePreference string, durationSeconds int) error {
 	ctx, span := tracing.Tracer().Start(ctx, "kafka.publish.session_completed",
 		trace.WithSpanKind(trace.SpanKindProducer),
 		trace.WithAttributes(
@@ -203,6 +205,7 @@ func (p *Producer) PublishSessionCompleted(ctx context.Context, sessionID string
 		Summary:            summary,
 		Scores:             scores,
 		OverallScore:       overallScoreFromSummary(summary),
+		DurationSeconds:    durationSeconds,
 		CurrentSubPhase:    currentSubPhase,
 		LanguagePreference: languagePreference,
 	}

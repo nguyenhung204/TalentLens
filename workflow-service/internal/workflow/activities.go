@@ -210,6 +210,7 @@ type EmitSessionCompletedInput struct {
 	Scores             []ScoreEntry    `json:"scores"`
 	CurrentSubPhase    string          `json:"currentSubPhase,omitempty"`    // Phase at completion: "cv_discovery", "warm_up", "structured"
 	LanguagePreference string          `json:"languagePreference,omitempty"` // "en" or "vi"
+	DurationSeconds    int             `json:"durationSeconds,omitempty"`    // Session start to completion, from workflow time
 }
 
 // ScoreEntry represents an individual question score in the session completion event.
@@ -226,9 +227,11 @@ type ScoreEntry struct {
 // EmitEvaluationCompletedInput is the input for the EmitEvaluationCompleted activity.
 type EmitEvaluationCompletedInput struct {
 	SessionID              string   `json:"sessionId"`
+	UserID                 string   `json:"userId,omitempty"`
 	QuestionID             string   `json:"questionId"`
 	QuestionIndex          int      `json:"questionIndex"`
 	Score                  float32  `json:"score"`
+	Feedback               string   `json:"feedback,omitempty"`
 	Strengths              []string `json:"strengths"`
 	Weaknesses             []string `json:"weaknesses"`
 	ImprovementSuggestions []string `json:"improvementSuggestions"`

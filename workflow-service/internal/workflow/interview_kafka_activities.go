@@ -99,9 +99,11 @@ func (a *InterviewActivities) EmitEvaluationCompleted(ctx context.Context, input
 
 	if err := a.kafkaProducer.PublishEvaluationCompleted(ctx, kafka.EvaluationCompletedPayload{
 		SessionID:              input.SessionID,
+		UserID:                 input.UserID,
 		QuestionID:             input.QuestionID,
 		QuestionIndex:          input.QuestionIndex,
 		Score:                  input.Score,
+		Feedback:               input.Feedback,
 		Strengths:              input.Strengths,
 		Weaknesses:             input.Weaknesses,
 		ImprovementSuggestions: input.ImprovementSuggestions,
@@ -176,7 +178,7 @@ func (a *InterviewActivities) EmitSessionCompleted(ctx context.Context, input Em
 		scores = append(scores, entry)
 	}
 
-	if err := a.kafkaProducer.PublishSessionCompleted(ctx, input.SessionID, input.Summary, scores, input.CurrentSubPhase, input.LanguagePreference); err != nil {
+	if err := a.kafkaProducer.PublishSessionCompleted(ctx, input.SessionID, input.Summary, scores, input.CurrentSubPhase, input.LanguagePreference, input.DurationSeconds); err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "failed to publish session.completed event")
 		return fmt.Errorf("emit session.completed: %w", err)
