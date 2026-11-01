@@ -110,3 +110,25 @@ class TestAnalyzeSpeechCadence:
         )
         assert metrics["is_scripted_flag"] is True
         assert "confidence" not in metrics
+
+
+class TestVietnameseWpmCalibration:
+    """Vietnamese words are single syllables, so WPM runs ~1.4x English."""
+
+    @staticmethod
+    def _fast_natural_segments():
+        # 200 words in 60s = 200 WPM, no pauses (same pace as the VI e2e audio).
+        return [{"text": " ".join(["tôi"] * 40), "start": i * 12.0, "end": i * 12.0 + 12.0} for i in range(5)]
+
+    def test_english_pace_is_flagged(self):
+        m = analyze_speech_cadence(self._fast_natural_segments(), 60.0, language="en")
+        assert m["is_scripted_flag"] is True
+
+    def test_vietnamese_same_pace_is_not_flagged(self):
+        m = analyze_speech_cadence(self._fast_natural_segments(), 60.0, language="vi")
+        assert m["is_scripted_flag"] is False
+
+    def test_vietnamese_far_above_calibrated_pace_still_flagged(self):
+        segs = [{"text": " ".join(["tôi"] * 60), "start": i * 12.0, "end": i * 12.0 + 12.0} for i in range(5)]
+        m = analyze_speech_cadence(segs, 60.0, language="vi")
+        assert m["is_scripted_flag"] is True

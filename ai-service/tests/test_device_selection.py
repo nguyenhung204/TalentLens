@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from unittest.mock import MagicMock, patch
 
+import pytest
 
 from audio.transcription.device import (
     cuda_is_available,
@@ -174,3 +175,25 @@ class TestOfflineTranscriptionDevice:
 
             device, _ = resolve_device_and_compute_type("cpu", "int8")
             assert device == "cpu"
+
+
+class TestSttDeviceSettingWiring:
+    """Admin ``stt.device`` must reach the online STT engine (not hardcoded)."""
+
+    def test_server_reads_stt_device_setting(self):
+        from pathlib import Path
+
+        src = (Path(__file__).resolve().parents[1] / "src" / "server.py").read_text(
+            encoding="utf-8"
+        )
+        assert 'cfg.get("stt.device"' in src
+        assert 'device="cuda"' not in src
+
+    @pytest.mark.parametrize(
+        ("setting", "gpu", "expected"),
+        [("auto", True, "cuda"), ("auto", False, "cpu"), ("cuda", True, "cuda"),
+         ("cpu", True, "cpu"), ("CPU", False, "cpu")],
+    )
+    def test_setting_values_resolve(self, setting, gpu, expected):
+        with patch("audio.transcription.device.cuda_is_available", return_value=gpu):
+            assert resolve_device_and_compute_type(setting, "")[0] == expected

@@ -22,6 +22,12 @@ DEFAULT_PAUSE_RATE_SCRIPTED = 0.02
 DEFAULT_SEGMENT_WPM_SCRIPTED = 165.0
 DEFAULT_SEGMENT_PAUSE_RATE_SCRIPTED = 0.01
 
+# WPM counts whitespace-separated words. Vietnamese writes one syllable per
+# word (~1.4 syllables per English word), so the same natural speaking pace
+# yields ~1.4x more "words" per minute and must not trip the English-tuned
+# scripted-reading threshold.
+VI_WPM_FACTOR = 1.4
+
 
 def _env_float(name: str, default: float) -> float:
     raw = os.environ.get(name, "").strip()
@@ -40,6 +46,7 @@ def analyze_speech_cadence(
     wpm_scripted_threshold: float | None = None,
     pause_gap_sec: float | None = None,
     pause_rate_scripted_threshold: float | None = None,
+    language: str | None = None,
 ) -> dict[str, Any]:
     """Compute WPM / thinking-pause metrics for integrity auditing.
 
@@ -76,6 +83,8 @@ def analyze_speech_cadence(
             default_wpm,
         )
     )
+    if wpm_scripted_threshold is None and (language or "").lower().startswith("vi"):
+        wpm_thresh *= _env_float("CADENCE_VI_WPM_FACTOR", VI_WPM_FACTOR)
     gap_thresh = (
         float(pause_gap_sec)
         if pause_gap_sec is not None

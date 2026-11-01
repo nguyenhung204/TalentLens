@@ -226,7 +226,11 @@ class UtteranceSegmenterMixin:
                 )
             except (KeyError, TypeError, ValueError, IndexError):
                 duration = 0.0
-        metrics = analyze_speech_cadence(timing, duration)
+        metrics = analyze_speech_cadence(
+            timing,
+            duration,
+            language=self._locked_language or self._language_hint,
+        )
         self.last_cadence_metrics = metrics
         self._last_timing_segments = []
         self._last_audio_duration_sec = 0.0

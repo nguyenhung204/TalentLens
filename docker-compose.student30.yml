@@ -6,7 +6,7 @@
 #   docker compose -f docker-compose.yml -f docker-compose.gpu.yml \
 #     -f docker-compose.student30.yml up -d --build
 #
-# Sum of mem_limit below = 12.375 GiB (host .wslconfig: memory=13GB, swap=4GB).
+# Sum of mem_limit below = 12.875 GiB (host .wslconfig: memory=13GB, swap=4GB).
 # Every knob set here defaults to the previous behaviour in code, so dropping
 # this file restores the default deployment unchanged.
 #

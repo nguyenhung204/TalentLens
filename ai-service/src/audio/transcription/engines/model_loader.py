@@ -200,11 +200,11 @@ class WhisperModelLoader:
             if not cuda_is_available():
                 logger.error(
                     "CUDA requested for live STT but no GPU is visible. "
-                    "Set WHISPER_MODEL_DEVICE=cpu in environment for CPU fallback."
+                    "Set Admin setting stt.device=cpu (or auto) for CPU fallback."
                 )
                 raise RuntimeError(
                     "CUDA is required for live STT but no GPU is visible. "
-                    "Set WHISPER_MODEL_DEVICE=cpu for CPU mode."
+                    "Set Admin setting stt.device=cpu for CPU mode."
                 )
 
         try:
@@ -239,7 +239,7 @@ class WhisperModelLoader:
             # masking them by silently switching to CPU.
             raise RuntimeError(
                 f"CUDA Whisper initialization failed for {self.model_name}. "
-                f"Set WHISPER_MODEL_DEVICE=cpu for CPU fallback mode."
+                f"Set Admin setting stt.device=cpu for CPU fallback mode."
             ) from exc
 
     def _load_kwargs(self) -> dict[str, bool]:

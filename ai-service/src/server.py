@@ -142,7 +142,7 @@ def create_registry() -> ServiceRegistry:
     else:
         engine = WhisperTranscriptionEngine(
             model_name=whisper_model,
-            device="cuda",
+            device=cfg.get("stt.device", "auto"),  # auto|cuda|cpu (resolved by the engine)
             compute_type=cfg.get("stt.compute_type", ""),
         )
         # Load Whisper after registration so gRPC health can pass while GGML load runs.
