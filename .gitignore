@@ -94,6 +94,7 @@ out/
 !frontend/public/**/*.pdf
 
 e2e-browser-out/
+e2e-full-out/
 
 # Local Claude Code skills and their lock file (per-developer tooling);
 # graphify stays tracked because .claude/CLAUDE.md relies on it.
