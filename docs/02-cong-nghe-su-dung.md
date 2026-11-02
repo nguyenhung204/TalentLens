@@ -195,7 +195,7 @@ và `create_llm_client` (`ai-service/src/cv_analysis/llm_provider.py`).
 
 | Model | Dùng cho | Biến / thư mục |
 |-------|----------|----------------|
-| whisper.cpp GGML, `large-v3-turbo-q5_0` (lựa chọn duy nhất của Admin `stt.model`) | STT trực tuyến | `stt.model` (Admin Settings, cần khởi động lại ai-service; thiết bị STT trực tuyến do Admin `stt.device` quyết định, seed `cuda`; `auto` = cuda nếu có GPU, ngược lại cpu), `WHISPER_MODEL_DIR=/opt/app-home/whisper-ggml`, mount `./data/whisper-ggml` |
+| whisper.cpp GGML, `large-v3-turbo-q5_0` (lựa chọn duy nhất của Admin `stt.model`) | STT trực tuyến | `stt.model` (Admin Settings, cần khởi động lại ai-service; thiết bị STT trực tuyến do Admin `stt.device` quyết định, seed `auto`; `auto` = cuda nếu có GPU, ngược lại cpu), `WHISPER_MODEL_DIR=/opt/app-home/whisper-ggml`, mount `./data/whisper-ggml` |
 | whisper.cpp (Admin `stt.model`) | Chép lời hậu kỳ trong `rich-media-worker` | Cùng model với STT trực tuyến, `RICH_MEDIA_WHISPER_DEVICE=auto` (GPU) |
 | Silero VAD (ONNX) | Phát hiện tiếng nói | Nằm cạnh trọng số GGML (`silero_vad.onnx`) |
 | VieNeu TTS (ONNX) | TTS phiên tiếng Việt (code-switch thuật ngữ tiếng Anh trong cùng lượt) | `tts.vieneu.precision` (mặc định `int8`; `fp32` chất lượng cao hơn, chậm hơn), giọng `tts.vieneu.voice_vi` (mặc định `Đoan Trang`), `tts.vieneu.style_vi=tu_nhien` — toàn bộ qua Admin Settings, không còn biến `VIENEU_*` trong compose. Không có giọng tiếng Anh riêng cho VieNeu |

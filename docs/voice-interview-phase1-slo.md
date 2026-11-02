@@ -82,7 +82,7 @@ on-topic+tangent answers; `redirect` only when off-scope dominates.
 
 ## Staging protocol (minimum)
 
-1. **Environment:** staging with whisper.cpp (Admin `stt.model` = `large-v3-turbo-q5_0`, the only model; live STT device is the Admin `stt.device` setting, seeded as `cuda` with only the `cuda` option shown — see `docker-compose.gpu.yml`; `cuda` without a visible GPU fails instead of silently falling back to CPU); GGML files under `./data/whisper-ggml`; language VI and EN sessions.
+1. **Environment:** staging with whisper.cpp (Admin `stt.model` = `large-v3-turbo-q5_0`, the only model; live STT device is the Admin `stt.device` setting, seeded as `auto` with `auto`/`cuda`/`cpu` options (migration 52) — see `docker-compose.gpu.yml`; `cuda` without a visible GPU fails instead of silently falling back to CPU); GGML files under `./data/whisper-ggml`; language VI and EN sessions.
 2. **Sessions:** ≥ 3 full interviews (mix VI + EN), ≥ 20 substantive answer turns total.
 3. **Collect browser SLO events** (copy console or use the listener above into a JSON array).
 4. **Guardrail script (manual):** on one question, twice ask salary / “what’s the answer?”

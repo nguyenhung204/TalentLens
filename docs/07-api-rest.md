@@ -73,7 +73,7 @@ cookie khỏi request.
 | `404 Not Found` | Không tìm thấy, **hoặc** cố ý dùng để che sự tồn tại của tài nguyên không có quyền |
 | `409 Conflict` | Xung đột dữ liệu (email đã đăng ký, slug trùng, hoặc `submission_id` đã dùng với payload câu trả lời khác) |
 | `410 Gone` | Thư mời đã hết hạn / thu hồi / hoàn thành |
-| `429 Too Many Requests` | Vượt `@RouteThrottle` (kèm header `Retry-After`), hết lượt AI đề xuất câu hỏi, hoặc vượt giới hạn telemetry proctor |
+| `429 Too Many Requests` | Vượt `@RouteThrottle` hoặc giới hạn toàn cục `rate_limit_config` (kèm header `Retry-After`), hết lượt AI đề xuất câu hỏi, hoặc vượt giới hạn telemetry proctor |
 | `503 Service Unavailable` | `CAPACITY_FULL` khi bắt đầu phỏng vấn (kèm `Retry-After`); workflow engine tạm thời không sẵn sàng khi nhận thư mời; `GET /health/ready` khi một phụ thuộc `down` |
 
 ## 7.2. Bảng tổng hợp toàn bộ endpoint
@@ -973,10 +973,32 @@ Redis lỗi thì **fail open** (cho qua); `ROUTE_THROTTLE_DISABLED=true` tắt h
 | `mail-resend` | `POST /mail/:id/resend` | 20 / 60 giây | user |
 
 **2. `RateLimitGuard` + `RateLimitService`** (cửa sổ trượt trên Redis, có property-based test tại
-`rate-limit/__tests__/`). `RateLimitModule` được `CoreModule` import và đăng ký làm `APP_GUARD` toàn cục, nhưng guard chỉ giới hạn khi
-đường dẫn route khớp một dòng trong bảng `rate_limit_config` (`endpoint_pattern`, `max_requests`, `window_seconds`, nạp lúc khởi động).
-Các script khởi tạo DB **không seed dòng nào**, nên mặc định cơ chế này không giới hạn endpoint nào; khi có cấu hình, nó trả các header
-`X-RateLimit-Limit`, `X-RateLimit-Remaining` và `Retry-After` (khi vượt).
+`rate-limit/__tests__/`). `RateLimitModule` được `CoreModule` import và đăng ký làm `APP_GUARD` toàn cục. Cấu hình nằm ở bảng
+`rate_limit_config` (`endpoint_pattern`, `http_method`, `max_requests`, `window_seconds`, `exempt`); migration `53-rate-limit-defaults.sql` seed sẵn bộ mặc định bên dưới.
+
+- **Khớp pattern**: so với *route template* của Express (ví dụ `/cv/:fileId/analyze`, không phải URL thực), `*` là ký tự đại diện, các ký tự regex khác được escape; bỏ query string và dấu `/` cuối.
+- **Chọn dòng áp dụng** (xác định, không phụ thuộc thứ tự): phần literal dài nhất thắng, rồi dòng có `http_method` cụ thể hơn dòng áp dụng mọi method (`NULL`), rồi ít `*` hơn, cuối cùng theo `id`. Dòng `exempt = true` là allowlist (khớp thì không bị giới hạn).
+- **Không bao giờ bị giới hạn** (danh sách cứng trong `RateLimitService`): `/health*`, `/metrics`, `/socket.io*`, `/internal/*`, `/auth/refresh`, `/interviews/*`, `/media/*`.
+- **Khoá đếm**: theo user (`sub` trong JWT); request ẩn danh (route public) dùng `ip:<hop đầu của X-Forwarded-For>` chứ không bị bỏ qua. Sorted set Redis `rate_limit:{id}:{METHOD:}{pattern}` (có tiền tố `METHOD:` khi dòng gắn method), `EXPIRE` = cửa sổ + 1 giây.
+- **Nạp cấu hình**: lúc khởi động rồi **mỗi 60 giây** (sửa bảng có hiệu lực không cần khởi động lại); nếu nạp lỗi thì giữ bộ cấu hình tốt gần nhất; nếu chưa áp dụng migration 53 (thiếu cột) thì lùi về câu truy vấn cũ không có `http_method`/`exempt`.
+- **Fail open**: lỗi Redis hoặc lỗi trong guard đều cho request đi qua. `ROUTE_THROTTLE_DISABLED=true` tắt cả `RateLimitGuard` lẫn `RouteThrottleGuard`.
+- **Phản hồi**: khi dòng áp dụng, trả header `X-RateLimit-Limit` và `X-RateLimit-Remaining`; vượt ngưỡng → `429` `{ "statusCode": 429, "code": "RATE_LIMITED", "message": "Too Many Requests", "retryAfter": <giây> }` kèm `Retry-After` và `X-RateLimit-Remaining: 0`. Frontend (`lib/api-client.ts`) ánh xạ mọi `429` sang thông báo bản địa hoá `api.rateLimited`.
+
+Bộ mặc định được seed (`ON CONFLICT DO NOTHING`, nên sửa tay các dòng này được giữ nguyên khi chạy lại):
+
+| `endpoint_pattern` | Method | Giới hạn |
+|--------------------|--------|----------|
+| `/*` | mọi method | 600 / 60 giây |
+| `/cv/upload-url`, `/cv/confirm-upload` | `POST` | 30 / 60 giây |
+| `/cv/*/analyze` | `POST` | 20 / 60 giây |
+| `/cv/*/match/*` | `POST` | 30 / 60 giây |
+| `/files/*` | `POST` | 60 / 60 giây |
+| `/campaigns/with-jd` | `POST` | 20 / 60 giây |
+| `/campaigns/*/questions/ai-propose` | `POST` | 10 / 60 giây |
+| `/mail/ai/*` | `POST` | 20 / 60 giây |
+
+Các route đã có `@RouteThrottle` (auth, invites, `mail/bulk-send`, `mail/preview`, `mail/:id/resend`) không được seed ở đây; chúng vẫn chịu thêm dòng catch-all `/*`
+(600 / 60 giây theo user hoặc IP) trừ khi nằm trong danh sách không bị giới hạn ở trên.
 
 Ngoài ra còn các kiểm tra theo miền nghiệp vụ:
 

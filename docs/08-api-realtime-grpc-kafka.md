@@ -157,12 +157,12 @@ Khi socket cuối cùng của một session **trên pod này** ngắt (`handleDi
 ```mermaid
 stateDiagram-v2
     [*] --> Forwarding: khởi tạo AudioFlowController
-    Forwarding --> Buffering: nhận FlowState.WAIT<br/>emit stream:status=buffering
-    Buffering --> Forwarding: nhận FlowState.READY<br/>xả đệm, emit stream:status=connected
+    Forwarding --> Buffering: nhận FlowState.WAIT<br/>emit stream#58;status=buffering
+    Buffering --> Forwarding: nhận FlowState.READY<br/>xả đệm, emit stream#58;status=connected
     Buffering --> DataLoss: đệm vượt ngưỡng
-    DataLoss --> Buffering: emit stream:data_loss{droppedBytes}
-    Forwarding --> Inactive: không có chunk trong 45 giây<br/>emit stream:status=checking_microphone
-    Inactive --> Forwarding: có chunk lại<br/>emit stream:status=connected
+    DataLoss --> Buffering: emit stream#58;data_loss {droppedBytes}
+    Forwarding --> Inactive: không có chunk trong 45 giây<br/>emit stream#58;status=checking_microphone
+    Inactive --> Forwarding: có chunk lại<br/>emit stream#58;status=connected
     Forwarding --> Paused: TTS bắt đầu<br/>pauseInactivityDetection()
     Paused --> Forwarding: TTS kết thúc/lỗi<br/>resumeInactivityDetection()
 ```
@@ -921,7 +921,7 @@ sequenceDiagram
     MW->>RS: POST /emails (Resend API)
     RS-->>MW: 200 + provider_message_id
     MW->>DB: UPDATE email_deliveries.status='SENT'
-    Note over DB,GW: Trạng thái cuối được ghi vào email_deliveries;<br/>HR đọc lại qua REST GET /mail/:id
+    Note over DB,GW: Trạng thái cuối được ghi vào email_deliveries#59;<br/>HR đọc lại qua REST GET /mail/:id
 
     RS->>GW: POST /mail/webhooks/resend (HMAC)
     GW->>DB: INSERT email_webhook_events + UPDATE email_deliveries

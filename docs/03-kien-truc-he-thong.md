@@ -708,7 +708,7 @@ flowchart TB
 Ghi chú:
 
 - `docker/init-db` được mount vào `/docker-entrypoint-initdb.d` của PostgreSQL, nên
-  các tệp SQL ở đó (50 tệp, `00-…` đến `51-…`) chỉ chạy **một lần khi volume còn rỗng**.
+  các tệp SQL ở đó (52 tệp, `00-…` đến `53-…`) chỉ chạy **một lần khi volume còn rỗng**.
   Với volume đã tồn tại, job `db-migrations` (`docker/run-migrations.sh`,
   `MIGRATION_MIN_VERSION=22`) áp dụng tiếp các migration từ phiên bản 22 trở đi theo kiểu
   forward-only, mỗi migration và dòng sổ cái `schema_migrations` nằm trong cùng một

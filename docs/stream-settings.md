@@ -48,7 +48,7 @@ warm-up; Piper tải sẵn cả `vi_VN-vais1000-medium` và `en_US-lessac-medium
 | Tham số | Mặc định | Ý nghĩa và cách dùng |
 | --- | --- | --- |
 | `stt.model` | `large-v3-turbo-q5_0` | Tên file/mẫu GGML; hiện chỉ có đúng một lựa chọn (bắt buộc cho STT trực tuyến). Cũng là model cho mọi lượt chép offline (chương, re-STT) trừ khi đặt `RICH_MEDIA_WHISPER_MODEL`. **Khởi động lại**. |
-| `stt.device` | `cuda` | Thiết bị Whisper cho STT trực tuyến, được `server.py` đọc khi khởi động: mã chấp nhận `auto` (cuda nếu có GPU, ngược lại cpu), `cuda`, `cpu`. Giá trị seed là `cuda` và Admin chỉ hiện lựa chọn `cuda` (đặt `cuda` mà không có GPU thì ai-service báo lỗi, không tự chuyển CPU). **Khởi động lại**. |
+| `stt.device` | `auto` | Thiết bị Whisper cho STT trực tuyến, được `server.py` đọc khi khởi động: mã chấp nhận `auto` (cuda nếu có GPU, ngược lại cpu), `cuda`, `cpu`. Giá trị seed là `auto` và Admin hiện đủ ba lựa chọn (migration 52; trước đó seed là `cuda` với một lựa chọn) (đặt `cuda` mà không có GPU thì ai-service báo lỗi, không tự chuyển CPU). **Khởi động lại**. |
 | `stt.compute_type` | rỗng | Nhãn tương thích; để trống để tự chọn `float16` CUDA hoặc `int8` CPU. **Khởi động lại**. |
 | `stt.cpu_threads` | `0` | Số luồng whisper.cpp CPU; `0` để thư viện tự chọn. **Khởi động lại**. |
 | `stt.stub` | `false` | Chỉ cho phát triển; không dùng ở phỏng vấn thật vì transcript giả. **Khởi động lại**. |

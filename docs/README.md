@@ -100,7 +100,7 @@ Phiên bản này của bộ tài liệu phản ánh các đợt hoàn thiện v
 5. **Phân bổ thiết bị STT/TTS và dự phòng có kiểm soát.** Bổ sung bộ phân giải thiết bị
    `resolve_device_and_compute_type()` trong `ai-service/src/audio/transcription/device.py`
    hỗ trợ tự động nhận diện CUDA (chép lời offline của `rich-media-worker` chọn thiết bị qua biến
-   `RICH_MEDIA_WHISPER_DEVICE`; STT trực tuyến luôn nạp với `device="cuda"` trong `src/server.py`).
+   `RICH_MEDIA_WHISPER_DEVICE`; STT trực tuyến lấy thiết bị từ Admin `stt.device`, mặc định `auto`, trong `src/server.py`).
    Nếu CUDA được yêu cầu nhưng không phát hiện GPU, hệ thống ghi log lỗi tường minh và
    hướng dẫn fallback CPU thay vì crash ngầm. Công cụ TTS cũng hỗ trợ cơ chế nạp provider
    linh hoạt giữa VieNeu ONNX và Piper ONNX (có tuỳ chọn `onnxruntime-gpu`).

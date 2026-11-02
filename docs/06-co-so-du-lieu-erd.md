@@ -5,8 +5,8 @@
 > trúc, vừa lý giải các quyết định lược đồ có ảnh hưởng đến độ tin cậy, tính bất biến
 > của dữ liệu, và khả năng vận hành độc lập giữa các thành phần.*
 
-Nguồn: 50 tệp SQL trong `docker/init-db/` (`00-temporal-db.sql` đến
-`51-session-last-input.sql`; không có tệp số 29, 35, 38 và số 22 có hai tệp), chạy tuần tự theo tên tệp bởi entrypoint của
+Nguồn: 52 tệp SQL trong `docker/init-db/` (`00-temporal-db.sql` đến
+`53-rate-limit-defaults.sql`; không có tệp số 29, 35, 38 và số 22 có hai tệp), chạy tuần tự theo tên tệp bởi entrypoint của
 PostgreSQL khi volume còn rỗng, và bởi job `db-migrations` (`docker/run-migrations.sh`) khi nâng cấp volume đã có. Migration **không dùng công cụ ORM**, mỗi tệp là một bước cộng dồn, có
 `CREATE TABLE IF NOT EXISTS` hoặc `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` để đảm bảo
 idempotent.
@@ -28,7 +28,9 @@ idempotent.
 Bảng `rate_limit_config` được tạo ở `01-schema.sql` và **vẫn được giữ lại**:
 `03-hr-campaign-schema.sql` có chú thích rõ giữ bảng này (RateLimitService còn nạp
 endpoint pattern từ Postgres, cửa sổ đếm thực thi bằng Redis), và
-`13-question-bank-recommend-indexes.sql` tạo lại bảng nếu volume cũ bị mất.
+`13-question-bank-recommend-indexes.sql` tạo lại bảng nếu volume cũ bị mất. Cột của bảng: `id`, `endpoint_pattern`, `max_requests`,
+`window_seconds`, `created_at` (từ `01`) cùng `http_method` và `exempt` (từ `53`, kèm unique index `uq_rate_limit_config_pattern_method`
+trên `endpoint_pattern` + method, NULL được coi như chuỗi rỗng); `53` cũng seed bộ giới hạn mặc định.
 
 Bảng `refresh_tokens` **đã bị xoá** ở `11-drop-refresh-tokens.sql`; `01-schema.sql`
 không còn tạo bảng này. Refresh token chỉ nằm ở Redis.
@@ -51,7 +53,7 @@ không còn tạo bảng này. Refresh token chỉ nằm ở Redis.
 | **Liêm chính** (1) | `integrity_reports` |
 | **Rich media** (3) | `interview_sentence_chapters`, `interview_pip_media`, `rich_media_jobs` (migration 22) |
 | **Hạ tầng sự kiện** (3) | `outbox_events`, `processed_events`, `event_dead_letters` (migration 24) |
-| **Cấu hình / vận hành** (3) | `platform_settings` (migration 16/18/21/23/31/32/42/49), `rate_limit_config`, `worker_heartbeats` (migration 46) |
+| **Cấu hình / vận hành** (3) | `platform_settings` (migration 16/18/21/23/31/32/42/49/52), `rate_limit_config`, `worker_heartbeats` (migration 46) |
 | **Phân phối email** (3) | `email_deliveries`, `mail_outbox`, `email_webhook_events` (migration 26) |
 | **Giám sát mail worker** (1) | `mail_worker_heartbeats` (migration 27) |
 | **Soạn thảo email** (6) | `mail_designs`, `mail_design_versions`, `system_mail_templates`, `organization_mail_designs`, `mail_custom_templates`, `campaign_mails` (migration 28, 30) |
@@ -1348,6 +1350,8 @@ sống. Worker (`MailDeliveryWorker`, chạy khi `MAIL_WORKER_PROCESS=true`) ups
 | `49-platform-settings-vi-labels.sql` | Nhãn, mô tả, nhãn tuỳ chọn tiếng Việt cho các khoá `stt.*`/`tts.*` của `platform_settings` (chỉ metadata hiển thị) |
 | `50-hr-decisions.sql` | `hr_decisions` (quyết định shortlist/hold/reject của HR, append-only) + `idx_hr_decisions_session` |
 | `51-session-last-input.sql` | `interview_sessions.last_input_at` + `idx_interview_sessions_idle_scan` (luật ngắt kết nối sau 3 phút không có đầu vào) |
+| `52-stt-device-options.sql` | `platform_settings` khoá `stt.device`: đổi seed `cuda` thành `auto` (giữ nguyên nếu đã là `cpu`), thêm đủ tuỳ chọn `auto`/`cuda`/`cpu` và nhãn/mô tả tiếng Việt (chỉ `UPDATE`) |
+| `53-rate-limit-defaults.sql` | `rate_limit_config`: thêm cột `http_method VARCHAR(10)` (NULL = mọi method) và `exempt BOOLEAN NOT NULL DEFAULT FALSE` (dòng allowlist); xoá dòng trùng rồi tạo unique index `uq_rate_limit_config_pattern_method` trên `(endpoint_pattern, COALESCE(http_method, ''))`; seed 9 dòng mặc định (`ON CONFLICT DO NOTHING`) |
 
 **Đặc điểm migration** — Từ tệp `02` trở đi, mọi câu lệnh dùng `CREATE TABLE IF NOT EXISTS`,
 `ADD COLUMN IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, `DROP CONSTRAINT IF EXISTS` —
@@ -1392,7 +1396,7 @@ trả `400` "Invalid minio path" nếu tiền tố không khớp.
 | **Lưu refresh token** | Khoá `refresh_token:{sha256(token)}` → `userId`, TTL = `JWT_REFRESH_EXPIRY_DAYS` (mặc định 7) × 86400 giây, kèm tập băm theo người dùng để thu hồi hàng loạt. Đổi token bằng `GETDEL` (nguyên tử, dùng một lần); token đã dùng để lại tombstone, nếu bị xuất trình lại thì mọi phiên của người dùng đó bị thu hồi | `auth/refresh-token.store.ts` |
 | Phát tán Socket.IO liên pod | `@socket.io/redis-adapter`, kết nối `REDIS_URL` (compose: `redis://:${REDIS_PASSWORD}@redis:6379`) | `realtime/redis-io.adapter.ts` |
 | Hàng đợi job | BullMQ | `bullmq/` |
-| Giới hạn tần suất | Cửa sổ trượt trên Redis; pattern/giới hạn nạp từ bảng `rate_limit_config`; `RateLimitGuard` đăng ký toàn cục (`APP_GUARD`) qua `RateLimitModule` trong `CoreModule` | `rate-limit/rate-limit.service.ts`, `rate-limit.module.ts` |
+| Giới hạn tần suất | Cửa sổ trượt (sorted set) trên Redis, khoá `rate_limit:{userId hoặc ip:…}:{METHOD:}{pattern}`, `EXPIRE` = cửa sổ + 1 giây; pattern/giới hạn nạp từ bảng `rate_limit_config` mỗi 60 giây; `RateLimitGuard` đăng ký toàn cục (`APP_GUARD`) qua `RateLimitModule` trong `CoreModule` | `rate-limit/rate-limit.service.ts`, `rate-limit.module.ts` |
 | Client Redis dùng chung | Provider `REDIS_CLIENT` trên `ioredis` | `common/redis/redis.provider.ts` |
 
 Vì refresh token nằm ở Redis, **mất dữ liệu Redis đồng nghĩa mọi phiên đăng nhập bị đăng

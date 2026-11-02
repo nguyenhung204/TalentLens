@@ -225,10 +225,10 @@ sequenceDiagram
             CH-->>WF: received = true
         else Nhận eventType khác
             CH-->>WF: Ghi log "Ignoring candidate event"<br/>tiếp tục chờ
-        else Nhận command 'end' / 'forfeited'
+        else Nhận lệnh kết thúc hoặc forfeited
             CH-->>WF: questioningDone = true (forfeited: forfeited = true)<br/>bỏ qua Q1, sang closeout
         else Timer hết
-            WF->>WF: timedOut = true<br/>Ghi log warn "Timed out waiting for candidate event; continuing"
+            WF->>WF: timedOut = true<br/>Ghi log warn "Timed out waiting for candidate event#59; continuing"
         end
     end
 

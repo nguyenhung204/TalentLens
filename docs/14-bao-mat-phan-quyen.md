@@ -421,11 +421,17 @@ Không tìm thấy nội suy chuỗi trực tiếp vào câu SQL trong mã ngu�
 **Trạng thái hiện tại** — Giới hạn tần suất đã được kích hoạt ở hai tầng (`api-gateway/src/rate-limit/`,
 `RateLimitModule` được import qua `domains/core.module.ts`):
 
-1. **`RateLimitGuard`** (`APP_GUARD` toàn cục) — cửa sổ trượt trên Redis theo từng user, cấu
-   hình endpoint nạp từ bảng `rate_limit_config`. Bảng này **không có dòng seed nào**, nên guard
-   hiện cho qua mọi endpoint cho đến khi có người thêm cấu hình (migration `03` chú thích giữ
-   bảng; `13` tạo lại nếu volume cũ mất). Vượt ngưỡng → `429` kèm `Retry-After`. Hệ quả: mặc định guard toàn cục
-   không giới hạn gì, và route không gắn `@RouteThrottle` hoàn toàn không bị giới hạn tần suất.
+1. **`RateLimitGuard`** (`APP_GUARD` toàn cục) — cửa sổ trượt trên Redis (sorted set), khoá theo user
+   (`sub` của JWT); request ẩn danh dùng `ip:<hop đầu X-Forwarded-For>` chứ không bị bỏ qua. Cấu hình nạp từ bảng
+   `rate_limit_config` (`endpoint_pattern`, `http_method`, `max_requests`, `window_seconds`, `exempt`) lúc khởi động rồi mỗi 60 giây
+   (giữ bộ cấu hình tốt gần nhất nếu nạp lỗi). Pattern (`*` là đại diện, còn lại được escape) khớp với route template Express;
+   khi nhiều dòng cùng khớp, dòng cụ thể nhất thắng một cách xác định (literal dài nhất, rồi gắn method cụ thể, rồi ít `*` hơn, rồi `id`).
+   Migration `53-rate-limit-defaults.sql` seed mặc định: catch-all `/*` 600/60 giây và các POST tốn kém/dễ bị lạm dụng
+   (`/cv/upload-url`, `/cv/confirm-upload` 30; `/cv/*/analyze` 20; `/cv/*/match/*` 30; `/files/*` 60; `/campaigns/with-jd` 20;
+   `/campaigns/*/questions/ai-propose` 10; `/mail/ai/*` 20, đều mỗi 60 giây). Danh sách cứng không bao giờ bị giới hạn:
+   `/health*`, `/metrics`, `/socket.io*`, `/internal/*`, `/auth/refresh`, `/interviews/*`, `/media/*`. Vượt ngưỡng → `429`
+   `{ statusCode, code: 'RATE_LIMITED', message, retryAfter }` kèm `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining`.
+   Lỗi Redis/DB → fail-open; `ROUTE_THROTTLE_DISABLED=true` cũng tắt guard này. Chi tiết ở tài liệu 07, mục 7.21.
 2. **`@RouteThrottle`** (`RouteThrottleGuard`, gắn theo route) — cửa sổ cố định trên Redis, khoá
    theo `ip`, `user` hoặc `ip+email`; Redis lỗi thì cho qua (fail-open); đặt
    `ROUTE_THROTTLE_DISABLED=true` để tắt. Các route đang gắn:
@@ -715,7 +721,7 @@ Kiểm thử xâm nhập và rà soát bảo mật chuyên sâu vẫn cần th�
 
 | # | Quan sát | Bằng chứng |
 |---|----------|------------|
-| 1 | `RateLimitGuard` toàn cục chưa có cấu hình nào | Bảng `rate_limit_config` không được seed; chỉ các route gắn `@RouteThrottle` (auth, invite, mail) thực sự bị giới hạn — các route khác (ví dụ `/interviews`, `/files`, `/cv`) không có giới hạn |
+| 1 | `RateLimitGuard` toàn cục chỉ có bộ mặc định thận trọng | Migration `53` seed `/*` 600/60 giây cùng vài POST tốn kém (`/cv`, `/files`, `/campaigns`, `/mail/ai`); `/interviews/*`, `/media/*`, `/auth/refresh`, `/health*`, `/metrics`, `/socket.io*`, `/internal/*` cố ý không bị giới hạn. Ngưỡng chỉnh được trong `rate_limit_config` (áp dụng trong ~60 giây); lỗi Redis/DB thì fail-open |
 | 2 | JWT sinh khoá mới mỗi instance nếu không cấp khoá | `JwtService.generateKeyPair()` trong nhánh mặc định |
 | 3 | (Đã xử lý) `JWT_SECRET` đã bị xoá khỏi compose | `JwtService` chỉ đọc `JWT_PRIVATE_KEY*` / `JWT_PUBLIC_KEY*` |
 | 4 | (Đã xử lý) Token từng đi qua query string ở WebSocket | `extractToken` chỉ đọc cookie, `auth.token`, Bearer |

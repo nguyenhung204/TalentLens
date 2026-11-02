@@ -161,7 +161,7 @@ d:\ai-interview
 ├── proto/                     Hợp đồng gRPC (ai_service.proto, workflow_service.proto)
 ├── generated/                 Mã sinh từ proto cho Go / TypeScript / Python
 ├── docker/
-│   ├── init-db/               50 tệp SQL khởi tạo và migration tuần tự (00 → 51; không có 29, 35, 38; hai tệp mang số 22)
+│   ├── init-db/               52 tệp SQL khởi tạo và migration tuần tự (00 → 53; không có 29, 35, 38; hai tệp mang số 22)
 │   ├── seed/                  Dữ liệu demo (tài khoản công khai), chỉ áp dụng khi SEED_DEMO_DATA=true
 │   ├── run-migrations.sh      Bộ chạy migration một chiều của service db-migrations
 │   ├── temporal-config/       Dynamic config cho Temporal
@@ -236,7 +236,7 @@ d:\ai-interview
    `anxiety`, `honesty`, `trustworthiness`.
 5. **Bảng `rate_limit_config` được giữ lại.** Migration `03-hr-campaign-schema.sql` có
    chú thích rõ vẫn giữ bảng này (RateLimitService còn nạp cấu hình endpoint pattern từ
-   Postgres, còn cửa sổ đếm thực thi bằng Redis); migration `13-question-bank-recommend-indexes.sql`
+   Postgres mỗi 60 giây, còn cửa sổ đếm thực thi bằng Redis; migration `53` bổ sung cột `http_method`, `exempt` và seed bộ mặc định); migration `13-question-bank-recommend-indexes.sql`
    tạo lại bảng nếu volume cũ bị mất.
 6. **Đặt lại mật khẩu đã có đủ hai đầu.** Frontend có các trang `/forgot-password` và
    `/reset-password`; `AuthController` có `POST /auth/forgot-password` (giới hạn 5 lần / 15

@@ -62,7 +62,7 @@ Hệ thống được thiết kế theo kiến trúc microservices phân tán, g
 - **Node.js**: 22 LTS (`.nvmrc`, image Docker dùng `node:22-alpine`).
 - **Go**: 1.22+.
 - **Python**: 3.11+.
-- **NVIDIA GPU** (cần cho STT trực tuyến: `ai-service` nạp whisper.cpp theo cài đặt Admin `stt.device`, seed là `cuda` và Admin chỉ hiện lựa chọn `cuda`; `docker-compose.yml` đã khai báo `gpus: all`. Muốn chạy không GPU phải bật `stt.stub` hoặc đặt `stt.device` = `cpu`/`auto` trực tiếp trong DB): NVIDIA Driver 535+, NVIDIA Container Toolkit (`nvidia-smi`).
+- **NVIDIA GPU** (cần cho STT trực tuyến: `ai-service` nạp whisper.cpp theo cài đặt Admin `stt.device`, seed là `auto` (CUDA nếu thấy GPU, ngược lại CPU) và Admin hiện đủ `auto`/`cuda`/`cpu`; `docker-compose.yml` đã khai báo `gpus: all`. Muốn chạy không GPU phải bật `stt.stub` hoặc đặt `stt.device` = `cpu`/`auto` trực tiếp trong DB): NVIDIA Driver 535+, NVIDIA Container Toolkit (`nvidia-smi`).
 
 ---
 
@@ -187,7 +187,7 @@ cd ai-service && pytest -q
 ├── ai-service/           # Dịch vụ AI (Python / FastAPI / gRPC / whisper.cpp / VieNeu / RAG)
 ├── api-gateway/          # API Gateway (NestJS / TypeScript / PostgreSQL / Redis / Outbox)
 ├── data/                 # Volume lưu trữ mô hình AI và question bank
-├── docker/               # Cấu hình Docker, 50 tệp SQL migration (`init-db/`, 00 → 51), bộ chạy migration (`run-migrations.sh`) và dữ liệu demo (`seed/`)
+├── docker/               # Cấu hình Docker, 52 tệp SQL migration (`init-db/`, 00 → 53), bộ chạy migration (`run-migrations.sh`) và dữ liệu demo (`seed/`)
 ├── docs/                 # Bộ 16 chương tài liệu đặc tả kiến trúc kỹ thuật chi tiết
 │   ├── reports/          # Báo cáo kỹ thuật, nghiệm thu SLO và phân tích lỗi (RCA)
 │   ├── stream-settings.md# Cấu hình tham số luồng audio trực tuyến

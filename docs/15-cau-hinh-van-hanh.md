@@ -18,7 +18,7 @@ Nguồn: `.env.example`, `docker-compose.yml`, `docker-compose.gpu.yml`, `Makefi
 | Docker | Docker Compose v2 (dùng cú pháp `docker compose`) |
 | Khoá LLM | `GROQ_API_KEY` (phân tích CV) và/hoặc `OPENAI_API_KEY` (phỏng vấn trực tiếp) |
 | Bí mật hạ tầng (bắt buộc) | `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `INTERNAL_API_TOKEN` — compose dùng `${VAR:?}` nên dừng ngay và nêu tên biến nếu thiếu |
-| GPU NVIDIA | **Cần cho STT trực tuyến**: `ai-service` luôn nạp whisper.cpp với `device="cuda"` (`src/server.py`) và không tự lùi về CPU; `docker-compose.yml` đã khai báo `gpus: all`. Cần NVIDIA + `nvidia-container-toolkit` trên Linux, hoặc Docker Desktop + WSL2 trên Windows. Chỉ khi bật cài đặt `stt.stub` (chế độ phát triển, transcript giả) mới chạy được không có GPU |
+| GPU NVIDIA | **Khuyến nghị cho STT trực tuyến**: `ai-service` nạp whisper.cpp theo cài đặt Admin `stt.device` (mặc định `auto` = CUDA nếu thấy GPU, ngược lại CPU; đặt `cuda` mà không có GPU thì báo lỗi, không tự lùi về CPU); `docker-compose.yml` đã khai báo `gpus: all`. Cần NVIDIA + `nvidia-container-toolkit` trên Linux, hoặc Docker Desktop + WSL2 trên Windows. Không có GPU thì chạy `auto`/`cpu` (chậm hơn) hoặc bật `stt.stub` (chế độ phát triển, transcript giả) |
 | Ổ đĩa | Trọng số model (Whisper GGML, VieNeu, Piper, MiniLM, ECAPA) tải vào `./data/` |
 
 ### Trình tự
@@ -118,8 +118,8 @@ bị và model STT không còn chọn bằng biến môi trường. Model là c�
 `large-v3-turbo-q5_0`), đổi xong phải khởi động lại `ai-service` (xem mục "Cấu hình runtime
 qua Admin Settings"). Thiết bị của STT trực tuyến do khoá `stt.device` quyết định: `server.py` đọc `cfg.get("stt.device", "auto")`
 và engine phân giải qua `resolve_device_and_compute_type` (`auto` = `cuda` nếu có GPU, ngược lại `cpu`; `cuda` / `cpu` dùng đúng giá trị đó).
-Giá trị seed trong DB là `cuda` (`docker/init-db/21-stream-settings.sql`) và Admin chỉ hiện lựa chọn `cuda`, nên cấu hình mặc định luôn chạy GPU;
-muốn `cpu`/`auto` phải sửa trực tiếp giá trị trong DB (hoặc thêm lựa chọn vào cột `options`).
+Giá trị seed trong DB là `auto` và Admin hiện đủ ba lựa chọn `auto` | `cuda` | `cpu`: `21-stream-settings.sql` seed ban đầu là `cuda` với một lựa chọn duy nhất,
+migration `52-stt-device-options.sql` đổi `cuda` thành `auto` (giữ nguyên nếu Admin đã chọn `cpu`) và thêm đủ ba lựa chọn; mặc định trong mã `ai-service/src/infrastructure/settings.py` cũng là `auto`.
 
 ## 15.4. Bảng biến môi trường theo nhóm
 
@@ -305,7 +305,7 @@ Admin Settings"). Biến môi trường STT còn hiệu lực:
 | `HF_TOKEN` | Rỗng — token Hugging Face cho tải model cần xác thực |
 
 `.env.example` không còn khai báo `WHISPER_MODEL_DEVICE`: thiết bị STT trực tuyến là khoá Admin `stt.device`
-(`auto` | `cuda` | `cpu`, seed `cuda`), còn thiết bị chép lời offline do `RICH_MEDIA_WHISPER_DEVICE` quyết định.
+(`auto` | `cuda` | `cpu`, seed `auto`), còn thiết bị chép lời offline do `RICH_MEDIA_WHISPER_DEVICE` quyết định.
 
 ### Nhịp nói và liêm chính
 
@@ -339,7 +339,7 @@ Giọng đọc, phong cách, độ biểu cảm và nhà cung cấp TTS là các
 Toàn bộ tham số **TTS, STT và điều tiết luồng audio** không còn cấu hình bằng biến môi trường
 mà lưu ở bảng `platform_settings` — hiện **50 khoá**, seed bởi các migration `16-admin-settings.sql`,
 `18-admin-runtime-settings.sql`, `21-stream-settings.sql`, `42-stt-quiet-speaker-tuning.sql`,
-`47-session-last-activity.sql` và tinh chỉnh bởi `23`, `31`, `32`, `49` (nhãn tiếng Việt).
+`47-session-last-activity.sql` và tinh chỉnh bởi `23`, `31`, `32`, `49` (nhãn tiếng Việt), `52` (tuỳ chọn và mặc định của `stt.device`).
 
 | Hạng mục | Chi tiết |
 |----------|----------|
@@ -368,7 +368,7 @@ Danh mục khoá và giá trị mặc định (đối chiếu từ `platform_set
 | | `stt.trailing_silence_seconds` | `1.5` | 0.40 – 2.00 |
 | `stt_engine` | `stt.compute_type` | rỗng | chuỗi (nhãn tương thích) |
 | | `stt.cpu_threads` | `0` | 0 – 64 |
-| | `stt.device` | `cuda` | Mã chấp nhận `auto` \| `cuda` \| `cpu` (`auto` = cuda nếu có GPU, ngược lại cpu); Admin chỉ hiện lựa chọn `cuda` |
+| | `stt.device` | `auto` | Mã chấp nhận `auto` \| `cuda` \| `cpu` (`auto` = cuda nếu có GPU, ngược lại cpu); Admin hiện cả ba lựa chọn (migration 52) |
 | | `stt.model` | `large-v3-turbo-q5_0` | chỉ `large-v3-turbo-q5_0` |
 | | `stt.stub` | `false` | boolean |
 | `stt_quality` | `stt.beam_size` | `2` | 1 – 8 |
@@ -409,7 +409,7 @@ Danh mục khoá và giá trị mặc định (đối chiếu từ `platform_set
 
 Mô tả ý nghĩa từng tham số ở [stream-settings.md](./stream-settings.md). Khi gateway chưa trả
 được snapshot, `ConfigLoader` dùng bản mặc định dựng sẵn trong mã; bản này trùng với bảng
-trên (kể cả `stt.device` = `cuda`, trùng với seed DB).
+trên (kể cả `stt.device` = `auto`, trùng với seed DB sau migration 52).
 
 ### Rich media
 
@@ -587,7 +587,7 @@ mới trong mỗi lần `docker compose up`; `ai-service`, `workflow-service`, `
 
 | Tình huống | Hệ quả |
 |------------|--------|
-| Môi trường mới (volume rỗng) | initdb chạy toàn bộ 50 tệp SQL trong `docker/init-db` (`00`–`51`; không có `29`, `35`, `38`; hai tệp mang số `22`: `22-answer-submission-turn-id.sql` và `22-rich-media-recovery.sql`) → schema đầy đủ; sau đó `db-migrations` ghi sổ cái cho các tệp từ phiên bản 22 |
+| Môi trường mới (volume rỗng) | initdb chạy toàn bộ 52 tệp SQL trong `docker/init-db` (`00`–`53`; không có `29`, `35`, `38`; hai tệp mang số `22`: `22-answer-submission-turn-id.sql` và `22-rich-media-recovery.sql`) → schema đầy đủ; sau đó `db-migrations` ghi sổ cái cho các tệp từ phiên bản 22 |
 | Môi trường đã có volume, thêm migration mới | `db-migrations` áp dụng tệp mới theo thứ tự tên tệp |
 
 Quy tắc của `run-migrations.sh`:
@@ -730,7 +730,7 @@ mã nguồn và chú thích của chính repository.
 | 5 | Cookie | Đặt `NODE_ENV=production` (tự bật `Secure`), cân nhắc `COOKIE_SAMESITE` và `COOKIE_DOMAIN` | Cookie phải đi qua HTTPS |
 | 6 | CORS | Đặt `CORS_ORIGINS` theo domain thật | Mặc định là localhost và tên service Docker |
 | 7 | CORS MinIO | Thu hẹp `MINIO_API_CORS_ALLOW_ORIGIN` | Mặc định là `*` |
-| 8 | Giới hạn tần suất | (Đã xử lý) `RateLimitModule` được import ở `CoreModule` và đăng ký `RateLimitGuard` làm `APP_GUARD`; bảng `rate_limit_config` **không có dòng seed**, nên guard toàn cục mặc định không giới hạn gì và route không gắn `@RouteThrottle` không bị giới hạn — chỉ các route gắn `@RouteThrottle` (auth, invite, mail) bị giới hạn; thêm dòng `rate_limit_config` hoặc `@RouteThrottle` nếu cần | Redis giữ bộ đếm cửa sổ |
+| 8 | Giới hạn tần suất | (Đã xử lý) `RateLimitModule` được import ở `CoreModule` và đăng ký `RateLimitGuard` làm `APP_GUARD`; migration `53-rate-limit-defaults.sql` seed bộ mặc định cho `rate_limit_config` (catch-all `/*` 600/60 giây theo user hoặc IP, cùng các POST tốn kém như `/cv/*/analyze` 20, `/campaigns/*/questions/ai-propose` 10, `/mail/ai/*` 20); `/interviews/*`, `/media/*`, `/auth/refresh`, `/health*`, `/metrics`, `/socket.io*`, `/internal/*` không bao giờ bị giới hạn; cấu hình nạp lại mỗi 60 giây (không cần khởi động lại), lỗi Redis/DB thì fail-open, `ROUTE_THROTTLE_DISABLED=true` tắt cả hai guard; các route `@RouteThrottle` (auth, invite, mail) không được seed vì đã có giới hạn riêng; sửa/thêm dòng `rate_limit_config` nếu cần (xem tài liệu 07, mục 7.21) | Redis giữ bộ đếm cửa sổ |
 | 9 | Gửi email | Đã tích hợp Resend qua module `mail` (migrations 26–30) | Hàm giả lập `sendInviteEmailStub` (`invites/email-invite.stub.ts`) đã bị xoá khỏi mã nguồn |
 | 10 | Migration | (Đã xử lý) service `db-migrations` áp dụng migration một chiều có sổ cái `schema_migrations` | Xem mục 15.7; vẫn cần chạy `docker compose up db-migrations` trước khi triển khai |
 | 11 | Dọn `processed_events` | (Đã xử lý) job dọn mỗi giờ theo `PROCESSED_EVENTS_TTL_HOURS` | Điều chỉnh TTL nếu cần giữ lâu hơn |
@@ -743,7 +743,7 @@ mã nguồn và chú thích của chính repository.
 | 18 | (Đã xử lý) Sandbox Puppeteer | Không còn Puppeteer | — |
 | 19 | Nghiệm thu SLO | Hoàn thành danh sách trong `voice-interview-phase1-slo.md` | Tài liệu ghi rõ nghiệm thu cần đo trên audio thật ở staging, không chỉ pytest/vitest |
 | 20 | Đặt lại mật khẩu | (Đã xử lý) `POST /auth/forgot-password` và `POST /auth/reset-password` | Email chứa link đặt lại đi qua hạ tầng gửi mail, nên môi trường thật cần `RESEND_API_KEY` |
-| 21 | Cài đặt `stt.device` | Khoá có hiệu lực (sau khi khởi động lại ai-service) nhưng seed là `cuda` và Admin chỉ có lựa chọn `cuda` | Máy chủ cần GPU NVIDIA; chạy CPU phải đặt `stt.device` = `cpu` hoặc `auto` trực tiếp trong DB (hoặc bật `stt.stub` khi phát triển) |
+| 21 | Cài đặt `stt.device` | (Đã xử lý bởi migration 52) Khoá có hiệu lực sau khi khởi động lại ai-service; seed là `auto` và Admin có đủ `auto` \| `cuda` \| `cpu` | Máy có GPU dùng `auto`/`cuda`; không có GPU thì `auto` tự chạy CPU (hoặc đặt `cpu`, hoặc bật `stt.stub` khi phát triển); `cuda` mà không thấy GPU thì báo lỗi |
 | 22 | Migration `49-platform-settings-vi-labels.sql` (ngoại lệ đã biết) | Bỏ `BEGIN;`/`COMMIT;` ở tệp này nếu sửa lại quy trình migration | Tệp tự chứa `BEGIN;`…`COMMIT;` trong khi runner dùng `psql --single-transaction`: `COMMIT` kết thúc transaction của runner sớm, nên lệnh `INSERT INTO schema_migrations` chạy sau đó ở chế độ autocommit (không còn nguyên tử cùng tệp). Vì tệp chỉ gồm `UPDATE` idempotent theo khoá nên chạy lại vô hại; migration mới vẫn không được tự chứa `BEGIN`/`COMMIT` (xem `docker/MIGRATIONS.md`) |
 
 ## 15.9. Bảng tra nhanh cổng và URL

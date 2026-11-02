@@ -802,7 +802,7 @@ sequenceDiagram
 
     K->>GW: session.completed (group api-gateway-session-completed)
     GW->>PG: BEGIN
-    GW->>PG: completeWithEvaluation: UPDATE interview_sessions<br/>status='completed', completed_at=NOW(), overall_score,<br/>duration_seconds (lấy từ payload; payload = 0 thì suy từ started_at),<br/>summary, coverage_json (nếu summary.coverage có mục)
+    GW->>PG: completeWithEvaluation: UPDATE interview_sessions<br/>status='completed', completed_at=NOW(), overall_score,<br/>duration_seconds (lấy từ payload, payload = 0 thì suy từ started_at),<br/>summary, coverage_json (nếu summary.coverage có mục)
     opt Có coverage
         GW->>PG: INSERT evaluation_runs (completed)
     end
