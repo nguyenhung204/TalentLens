@@ -72,3 +72,13 @@ npm run pg:down
 - ai-service dùng test `ast` nội bộ thay cho import-linter (không thêm dependency). Module servicer gRPC (`ai_servicer`, `server`, `audio/recording/stream`, `audio/transcription/service`, `servicer_support/*`) được coi là adapter gRPC hợp lệ, chỉ cho phép `grpc`.
 - `TransactionManager.execute` chỉ log khi ROLLBACK lỗi rồi release client (hành vi có sẵn, đã khoá bằng test PG; đề xuất ticket riêng).
 - Thêm vi phạm mới: sửa code cho đúng lớp, không thêm entry allowlist (ratchet sẽ fail).
+
+## 7. Giới hạn đã biết
+
+Những điểm dưới đây được chấp nhận có chủ đích khi đưa dự án về clean architecture; chưa phải lỗi mới.
+
+- **workflow-service (Go):** SQL đã nằm trọn trong `internal/repository` và được so khớp nguyên văn với bản cũ, nhưng repo chưa có test Go chạy SQL trên PostgreSQL thật (chỉ có fake `Store`). Nên thêm test có cổng env (vd `TEST_DATABASE_URL`) để khoá điều kiện WHERE/OFFSET; guardrail `archtest` chặn import driver, còn regex SQL bỏ sót SQL ghép mảnh. Chưa chạy `go test -race` (cần cgo).
+- **api-gateway:** `TransactionManager.execute` chỉ log khi ROLLBACK lỗi rồi trả client về pool với transaction còn mở; hai request `invites.claim` song song của cùng một user đều thành công (chỉ tạo một session); `finalizeManifest` gọi lặp tạo revision mới. Cả ba là hành vi có sẵn, được khoá bằng test PG, muốn đổi cần quyết định riêng.
+- **api-gateway:** một số service dài 300–390 dòng (`audio-ingress`, `mail.service`, ...) chưa tách thành use-case vì chưa vượt giới hạn 500 dòng; chỉ `interviews/` và `realtime/` có lớp `application/` đầy đủ.
+- **ai-service:** các module servicer gRPC được coi là adapter nên được import `grpc`; các worker `audit/` vẫn tự gọi `commit` (đúng phạm vi đã chốt).
+- **Test PG của api-gateway** cần Docker (`npm run pg:up`), không chạy trong jest mặc định. Test frontend dùng TZ cố định `Asia/Ho_Chi_Minh` (xem `frontend/vitest.config.ts`).
