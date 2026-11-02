@@ -1,4 +1,5 @@
 import { MailService } from './mail.service';
+import { deliveryIdempotencyKey } from './mail-invitation.helpers';
 
 describe('MailService delivery rendering', () => {
   const service = new MailService(
@@ -125,16 +126,7 @@ describe('MailService delivery rendering', () => {
   });
 
   it('uses a different idempotency key when the rendered payload changes', () => {
-    const makeKey = (
-      service as unknown as {
-        deliveryIdempotencyKey: (
-          inviteId: string,
-          subject: string,
-          body: string,
-          htmlBody: string | null,
-        ) => string;
-      }
-    ).deliveryIdempotencyKey;
+    const makeKey = deliveryIdempotencyKey;
 
     expect(makeKey('invite', 'Subject', 'Body', '<p>Body</p>')).toBe(
       makeKey('invite', 'Subject', 'Body', '<p>Body</p>'),

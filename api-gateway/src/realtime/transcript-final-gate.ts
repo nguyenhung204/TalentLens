@@ -6,7 +6,7 @@
  * finals can flush once their combination is substantive.
  */
 import { Logger } from '@nestjs/common';
-import { matchVoiceIntent } from './voice-intent';
+import { matchVoiceIntent } from './domain/voice-intent';
 
 /**
  * STT snippets that should never become candidate answers: punctuation,

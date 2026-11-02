@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import type { PoolClient } from 'pg';
 import { OutboxEventRepository } from '../database';
+import type { OutboxWriteClient } from '../database/repositories/outbox-event.repository';
 import { PublishEventParams } from './interfaces';
 
 /**
@@ -20,7 +20,7 @@ export class OutboxService {
    * @returns The generated outbox event ID
    */
   async publishEvent(
-    client: PoolClient,
+    client: OutboxWriteClient,
     params: PublishEventParams,
   ): Promise<string> {
     return this.outboxEvents.insert(client, params);

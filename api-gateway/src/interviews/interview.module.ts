@@ -13,6 +13,13 @@ import { GrpcWorkflowEngine } from './infrastructure/grpc-workflow-engine.adapte
 import { SessionCompletionService } from './session-completion.service';
 import { InterviewProctoringService } from './interview-proctoring.service';
 import { SessionCompletedConsumer } from './session-completed.consumer';
+import { HandleWorkflowEventUseCase } from './application/handle-workflow-event.use-case';
+import { QuestionGeneratedHandler } from './application/workflow-events/question-generated.handler';
+import { AnswerProcessedHandler } from './application/workflow-events/answer-processed.handler';
+import { StepFailedHandler } from './application/workflow-events/step-failed.handler';
+import { HandleAudioAssembledUseCase } from './application/handle-audio-assembled.use-case';
+import { OFFLINE_READY_PUBLISHER } from './application/ports/offline-ready-publisher.port';
+import { KafkaOfflineReadyPublisher } from './infrastructure/kafka-offline-ready.publisher';
 import { AudioAssembledConsumer } from './audio-assembled.consumer';
 import { WorkflowEventsConsumer } from './workflow-events.consumer';
 import { WorkflowStartReconciliationService } from './workflow-start-reconciliation.service';
@@ -45,7 +52,13 @@ import { InterviewReadModule } from './interview-read.module';
     MarkAwaitingMediaUseCase,
     InterviewProctoringService,
     SessionCompletedConsumer,
+    { provide: OFFLINE_READY_PUBLISHER, useClass: KafkaOfflineReadyPublisher },
+    HandleAudioAssembledUseCase,
     AudioAssembledConsumer,
+    QuestionGeneratedHandler,
+    AnswerProcessedHandler,
+    StepFailedHandler,
+    HandleWorkflowEventUseCase,
     WorkflowEventsConsumer,
     WorkflowStartReconciliationService,
     AnswerSubmissionRelayWorker,

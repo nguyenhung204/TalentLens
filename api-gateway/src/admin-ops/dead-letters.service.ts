@@ -8,8 +8,8 @@ import {
   Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import type { PoolClient } from 'pg';
-import type { IHeaders, Producer } from 'kafkajs';
+import type { TxClient } from './tx-client';
+import type { Producer } from 'kafkajs';
 import {
   DeadLetterRepository,
   OutboxEventRepository,
@@ -20,6 +20,7 @@ import { KAFKA_PRODUCER } from '../outbox';
 import { withTimeout } from '../common/async-utils';
 import { AdminAuditService } from './admin-audit.service';
 import { redactPayload, redactPii, redactString } from './pii-redaction';
+import { replayHeaders, replayValue, toSummary } from './dead-letter.policy';
 import {
   BatchReplayResult,
   DEAD_LETTER_PAGE_DEFAULT,
@@ -32,10 +33,9 @@ import {
   GATEWAY_CONSUMER_SOURCE,
   MAX_BATCH_REPLAY,
   OUTBOX_SOURCE,
-  REPLAY_COUNT_HEADER,
-  REPLAYED_BY_HEADER,
-  REPLAYED_FROM_HEADER,
 } from './dead-letter.types';
+
+export { replayHeaders, replayValue, toSummary };
 
 const REPLAY_PUBLISH_TIMEOUT_MS = 10_000;
 const UUID_RE =
@@ -44,64 +44,6 @@ const UUID_RE =
 const PG_LOCK_NOT_AVAILABLE = '55P03';
 const MIN_NOTE_LENGTH = 3;
 const MAX_NOTE_LENGTH = 1000;
-
-function iso(value: Date | string | null): string | null {
-  if (value === null || value === undefined) return null;
-  return value instanceof Date
-    ? value.toISOString()
-    : new Date(value).toISOString();
-}
-
-function statusOf(row: DeadLetterRow): DeadLetterSummary['status'] {
-  if (row.resolution === 'discarded') return 'discarded';
-  if (row.resolution === 'replayed') return 'replayed';
-  return 'open';
-}
-
-export function toSummary(row: DeadLetterRow): DeadLetterSummary {
-  return {
-    id: row.id,
-    source: row.source,
-    originService: row.origin_service,
-    topic: row.topic,
-    eventId: row.original_event_id ?? row.event_id,
-    eventType: row.event_type,
-    aggregateId: row.aggregate_id,
-    errorMessage: redactString(row.error_message ?? ''),
-    retryCount: Number(row.retry_count ?? 0),
-    failedAt: iso(row.failed_at) ?? '',
-    status: statusOf(row),
-    resolvedAt: iso(row.resolved_at),
-    resolvedBy: row.resolved_by,
-    resolutionNote: row.resolution_note,
-    replayCount: Number(row.replay_count ?? 0),
-    lastReplayedAt: iso(row.last_replayed_at),
-  };
-}
-
-/** The exact bytes to republish: raw text is stored as a JSON string. */
-export function replayValue(payload: unknown): string | null {
-  if (payload === null || payload === undefined) return null;
-  return typeof payload === 'string' ? payload : JSON.stringify(payload);
-}
-
-/** Original headers minus the `x-dlq-*` bookkeeping, plus who replayed it. */
-export function replayHeaders(
-  row: DeadLetterRow,
-  actorUserId: string,
-): IHeaders {
-  const headers: IHeaders = {};
-  for (const [key, value] of Object.entries(row.headers ?? {})) {
-    if (key.toLowerCase().startsWith('x-dlq-')) continue;
-    if (key === REPLAYED_BY_HEADER || key === REPLAYED_FROM_HEADER) continue;
-    if (key === REPLAY_COUNT_HEADER) continue;
-    headers[key] = String(value);
-  }
-  headers[REPLAYED_BY_HEADER] = actorUserId;
-  headers[REPLAYED_FROM_HEADER] = row.id;
-  headers[REPLAY_COUNT_HEADER] = String(Number(row.replay_count ?? 0) + 1);
-  return headers;
-}
 
 /**
  * Operator triage of parked events (`event_dead_letters`): list, inspect
@@ -305,7 +247,7 @@ export class DeadLettersService {
 
   private async lockAndRun<T>(
     id: string,
-    work: (client: PoolClient, row: DeadLetterRow) => Promise<T>,
+    work: (client: TxClient, row: DeadLetterRow) => Promise<T>,
   ): Promise<T> {
     try {
       return await this.tx.execute(async (client) => {
@@ -331,7 +273,7 @@ export class DeadLettersService {
   }
 
   private async republish(
-    client: PoolClient,
+    client: TxClient,
     row: DeadLetterRow,
     actorUserId: string,
   ): Promise<'outbox' | 'kafka'> {

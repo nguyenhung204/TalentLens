@@ -5,7 +5,6 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { PoolClient } from 'pg';
 import { status as GrpcStatus } from '@grpc/grpc-js';
 import {
   AbandonedSessionRepository,
@@ -14,6 +13,9 @@ import {
 } from '../database';
 import { GrpcClientService } from '../grpc-client';
 import { runDetached } from '../common/async-utils';
+
+/** Transaction handle handed out by TransactionManager.execute. */
+type TxClient = Parameters<Parameters<TransactionManager['execute']>[0]>[0];
 
 /** last_interrupt_reason + audit marker for sessions closed by the reaper. */
 export const ABANDONED_TIMEOUT_REASON = 'abandoned_timeout';
@@ -228,7 +230,7 @@ export class AbandonedSessionReaperService
    */
   private async failCloseouts(
     fail: (
-      client: PoolClient,
+      client: TxClient,
     ) => Promise<Array<{ id: string; organization_id: string | null }>>,
     detail: string,
   ): Promise<void> {
@@ -250,7 +252,7 @@ export class AbandonedSessionReaperService
   }
 
   private async writeAudit(
-    client: PoolClient,
+    client: TxClient,
     organizationId: string | null,
     sessionId: string,
     payload: Record<string, unknown>,

@@ -6,6 +6,9 @@ import type {
   PublishEventParams,
 } from '../types/outbox-event.types';
 
+/** Transaction handle the outbox insert participates in (a pg client). */
+export type OutboxWriteClient = PoolClient;
+
 /** An outbox row claimed by a relay, carrying the lease that guards its outcome. */
 export type ClaimedOutboxEvent = OutboxEvent & { lease_token: string };
 

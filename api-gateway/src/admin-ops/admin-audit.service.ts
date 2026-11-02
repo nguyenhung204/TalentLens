@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import type { PoolClient } from 'pg';
+import type { TxClient } from './tx-client';
 import { AuditLogRepository } from '../database';
 import { redactPii } from './pii-redaction';
 
@@ -77,7 +77,7 @@ function toIso(value: Date | string): string {
 export class AdminAuditService {
   constructor(private readonly auditLogs: AuditLogRepository) {}
 
-  async record(entry: AuditEntryInput, client?: PoolClient): Promise<void> {
+  async record(entry: AuditEntryInput, client?: TxClient): Promise<void> {
     await this.auditLogs.insertAdminEntry(
       {
         actorUserId: entry.actorUserId,

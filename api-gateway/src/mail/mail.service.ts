@@ -4,14 +4,20 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createHash } from 'node:crypto';
 import { TransactionManager } from '../database';
 import { MailRepository } from '../database/repositories/mail.repository';
 import { MailAuthoringRepository } from '../database/repositories/mail-authoring.repository';
 import { GrpcClientService } from '../grpc-client';
 import { BullMQProducerService } from '../bullmq';
-import type { PoolClient } from 'pg';
-import { sanitizeMailDesignHtml } from './html-sanitizer';
+import type { TxClient } from '../admin-ops/tx-client';
+import {
+  clientDesign,
+  DEFAULT_SENDER,
+  deliveryIdempotencyKey,
+  replaceSenderAddress,
+  sampleInvite,
+  type PreviewInvite,
+} from './mail-invitation.helpers';
 import type { MailInviteDetails } from '../database/repositories/mail.repository';
 import {
   MAIL_STRINGS,
@@ -32,20 +38,6 @@ import {
   PreviewMailCommand,
   SendInvitationEmailCommand,
 } from './mail.types';
-
-const DEFAULT_SENDER = 'interviews@mail.talentlens.vn';
-const PREVIEW_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
-
-type PreviewInvite = Pick<
-  MailInviteDetails,
-  | 'full_name'
-  | 'campaign_title'
-  | 'organization_name'
-  | 'recruiter_name'
-  | 'token'
-  | 'expires_at'
-  | 'language_preference'
->;
 
 @Injectable()
 export class MailService {
@@ -159,7 +151,7 @@ export class MailService {
               snapshot?.body ||
               MAIL_STRINGS[language].defaultBody,
             designHtml:
-              this.clientDesign(command.designHtml) ||
+              clientDesign(command.designHtml) ||
               campaignMail?.design_html_snapshot ||
               null,
           });
@@ -220,7 +212,7 @@ export class MailService {
    * values (organisation, recruiter, link, expiry) are used.
    */
   async preview(command: PreviewMailCommand): Promise<RenderedInvitationMail> {
-    let invite: PreviewInvite = this.sampleInvite(command.language);
+    let invite: PreviewInvite = sampleInvite(command.language);
     if (command.inviteId) {
       invite = await this.loadInvite(command.inviteId, command.actorUserId);
     }
@@ -233,13 +225,8 @@ export class MailService {
       subjectTemplate:
         command.subject?.trim() || MAIL_STRINGS[language].defaultSubject,
       bodyTemplate: command.body?.trim() || MAIL_STRINGS[language].defaultBody,
-      designHtml: this.clientDesign(command.designHtml),
+      designHtml: clientDesign(command.designHtml),
     });
-  }
-
-  /** Design HTML sent by the browser gets the same sanitizer as saved designs. */
-  private clientDesign(designHtml: string | undefined): string | null {
-    return designHtml?.trim() ? sanitizeMailDesignHtml(designHtml) : null;
   }
 
   async list(command: ListMailCommand): Promise<MailDeliveryRow[]> {
@@ -294,7 +281,10 @@ export class MailService {
         client,
         current.id,
         command.userId,
-        this.replaceSenderAddress(current.sender),
+        replaceSenderAddress(
+          current.sender,
+          this.config.get<string>('MAIL_FROM_ADDRESS') || DEFAULT_SENDER,
+        ),
         `${current.idempotency_key}:resend:${Date.now()}`,
         MAIL_STATUS.QUEUED,
         htmlBody,
@@ -329,7 +319,7 @@ export class MailService {
 
   /** Delivery owns an independent render snapshot, never a mutable template reference. */
   private async queueDelivery(
-    client: PoolClient,
+    client: TxClient,
     invite: MailInviteDetails,
     actorUserId: string,
     mail: RenderedInvitationMail,
@@ -350,7 +340,7 @@ export class MailService {
       htmlBody: mail.html,
       // Resend scopes idempotency to the exact request body: hash the payload
       // so duplicate clicks stay idempotent while edited mail is a new send.
-      idempotencyKey: this.deliveryIdempotencyKey(
+      idempotencyKey: deliveryIdempotencyKey(
         invite.invite_id,
         mail.subject,
         mail.text,
@@ -362,41 +352,11 @@ export class MailService {
     return delivery;
   }
 
-  private sampleInvite(language?: MailLanguage): PreviewInvite {
-    const vi = language !== 'en';
-    return {
-      full_name: vi ? 'Nguyễn Văn An' : 'Alex Morgan',
-      campaign_title: vi ? 'Kỹ sư Backend' : 'Backend Engineer',
-      organization_name: 'TalentLens',
-      recruiter_name: vi ? 'Bộ phận Tuyển dụng' : 'Recruiting Team',
-      token: 'preview',
-      expires_at: new Date(Date.now() + PREVIEW_EXPIRY_MS),
-      language_preference: language ?? null,
-    };
-  }
-
   private publicInviteUrl(token: string): string {
     const baseUrl =
       this.config.get<string>('PUBLIC_APP_URL') ||
       this.config.get<string>('FRONTEND_PUBLIC_URL') ||
       'http://localhost:3000';
     return `${baseUrl.replace(/\/$/, '')}/i/${token}`;
-  }
-
-  private deliveryIdempotencyKey(
-    inviteId: string,
-    subject: string,
-    body: string,
-    htmlBody: string | null,
-  ): string {
-    const fingerprint = createHash('sha256')
-      .update(`${subject}\u0000${body}\u0000${htmlBody ?? ''}`)
-      .digest('hex');
-    return `invitation:${inviteId}:${fingerprint}`;
-  }
-
-  private replaceSenderAddress(sender: string): string {
-    const from = this.config.get<string>('MAIL_FROM_ADDRESS') || DEFAULT_SENDER;
-    return sender.replace(/<[^>]+>$/, `<${from}>`);
   }
 }

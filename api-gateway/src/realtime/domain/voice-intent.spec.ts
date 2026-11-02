@@ -1,7 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { matchVoiceIntent } from './voice-intent';
-import { evaluateTranscriptFinal } from './transcript-final-gate';
+import { evaluateTranscriptFinal } from '../transcript-final-gate';
 
 interface VoiceIntentCase {
   text: string;
@@ -12,7 +12,7 @@ interface VoiceIntentCase {
 // Shared with workflow-service (authority) and the frontend copy.
 const VECTORS = join(
   __dirname,
-  '../../../workflow-service/internal/workflow/testdata/voice_intent_cases.json',
+  '../../../../workflow-service/internal/workflow/testdata/voice_intent_cases.json',
 );
 
 const cases = (
