@@ -1,5 +1,10 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { DatabaseService, TransactionManager } from '../database';
+import {
+  AuditLogRepository,
+  HrDecisionRepository,
+  TransactionManager,
+  UserRepository,
+} from '../database';
 import {
   DECISION_NOTE_MAX,
   DECISION_NOTE_MIN,
@@ -33,7 +38,9 @@ const HISTORY_LIMIT = 20;
 @Injectable()
 export class ReportDecisionService {
   constructor(
-    private readonly db: DatabaseService,
+    private readonly decisions: HrDecisionRepository,
+    private readonly auditLog: AuditLogRepository,
+    private readonly users: UserRepository,
     private readonly tx: TransactionManager,
     private readonly access: ReportAccessService,
   ) {}
@@ -47,16 +54,11 @@ export class ReportDecisionService {
       platformAdmin: viewer.platformAdmin,
       operation: 'decision_review',
     });
-    const result = await this.db.query<DecisionView>(
-      `SELECT d.id, d.decision, d.note, u.email AS decided_by, d.decided_at
-       FROM hr_decisions d
-       LEFT JOIN users u ON u.id = d.decided_by
-       WHERE d.session_id = $1
-       ORDER BY d.decided_at DESC, d.id
-       LIMIT $2`,
-      [sessionId, HISTORY_LIMIT],
-    );
-    return { current: result.rows[0] ?? null, history: result.rows };
+    const history = (await this.decisions.listForSession(
+      sessionId,
+      HISTORY_LIMIT,
+    )) as DecisionView[];
+    return { current: history[0] ?? null, history };
   }
 
   async set(
@@ -88,35 +90,27 @@ export class ReportDecisionService {
     );
 
     const row = await this.tx.execute(async (client) => {
-      const inserted = await client.query<DecisionView>(
-        `INSERT INTO hr_decisions (session_id, decision, note, decided_by)
-         VALUES ($1, $2, $3, $4)
-         RETURNING id, decision, note, decided_at, NULL::text AS decided_by`,
-        [sessionId, input.decision, note || null, userId],
-      );
-      const created = inserted.rows[0];
-      await client.query(
-        `INSERT INTO audit_logs
-           (organization_id, actor_user_id, action, entity_type, entity_id, payload)
-         VALUES ($1, $2, 'hr_decision_set', 'interview_session', $3, $4::jsonb)`,
-        [
-          organizationId,
-          userId,
-          sessionId,
-          JSON.stringify({
-            decision_id: created.id,
-            decision: input.decision,
-            has_note: note.length > 0,
-          }),
-        ],
-      );
+      const created = (await this.decisions.insert(client, {
+        sessionId,
+        decision: input.decision,
+        note: note || null,
+        decidedBy: userId,
+      })) as DecisionView;
+      await this.auditLog.insertSessionAudit(client, {
+        organizationId,
+        actorUserId: userId,
+        action: 'hr_decision_set',
+        sessionId,
+        payload: {
+          decision_id: created.id,
+          decision: input.decision,
+          has_note: note.length > 0,
+        },
+      });
       return created;
     });
 
-    const actor = await this.db.query<{ email: string }>(
-      `SELECT email FROM users WHERE id = $1`,
-      [userId],
-    );
-    return { ...row, decided_by: actor.rows[0]?.email ?? null };
+    const email = await this.users.findEmailById(userId);
+    return { ...row, decided_by: email };
   }
 }

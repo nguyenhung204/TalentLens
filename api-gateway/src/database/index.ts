@@ -17,6 +17,12 @@ export {
   AnswerSubmissionRepository,
   MailRepository,
   MailAuthoringRepository,
+  AuditLogRepository,
+  ReportQueryRepository,
+  HrDecisionRepository,
+  EvaluationRunRepository,
+  EvaluationResultRepository,
+  TranscriptCorrectionRepository,
 } from './repositories';
 export type {
   AnswerSubmissionRow,

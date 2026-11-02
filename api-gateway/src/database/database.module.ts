@@ -14,6 +14,12 @@ import { InterviewLifecycleRepository } from './repositories/interview-lifecycle
 import { AnswerSubmissionRepository } from './repositories/answer-submission.repository';
 import { MailRepository } from './repositories/mail.repository';
 import { MailAuthoringRepository } from './repositories/mail-authoring.repository';
+import { AuditLogRepository } from './repositories/audit-log.repository';
+import { ReportQueryRepository } from './repositories/report-query.repository';
+import { HrDecisionRepository } from './repositories/hr-decision.repository';
+import { EvaluationRunRepository } from './repositories/evaluation-run.repository';
+import { EvaluationResultRepository } from './repositories/evaluation-result.repository';
+import { TranscriptCorrectionRepository } from './repositories/transcript-correction.repository';
 
 const REPOSITORIES = [
   SessionRepository,
@@ -28,6 +34,12 @@ const REPOSITORIES = [
   InterviewMediaRepository,
   InterviewLifecycleRepository,
   AnswerSubmissionRepository,
+  AuditLogRepository,
+  ReportQueryRepository,
+  HrDecisionRepository,
+  EvaluationRunRepository,
+  EvaluationResultRepository,
+  TranscriptCorrectionRepository,
 ];
 
 /**

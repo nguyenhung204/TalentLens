@@ -5,8 +5,12 @@ import {
   Logger,
   OnModuleDestroy,
 } from '@nestjs/common';
-import type { PoolClient } from 'pg';
-import { DatabaseService, TransactionManager } from '../database';
+import {
+  AuditLogRepository,
+  EvaluationResultRepository,
+  EvaluationRunRepository,
+  TransactionManager,
+} from '../database';
 import { ReportAccessService } from './report-access.service';
 import { GrpcClientService } from '../grpc-client/grpc-client.service';
 import type { EvaluateSessionResponse } from '../grpc-client/ai-call.types';
@@ -14,7 +18,6 @@ import {
   buildEvaluationTurnsFromRows,
   hasAnsweredTurn,
   resolveExpectedAnswer,
-  type EvaluationQaRow,
   type EvaluationTurn,
 } from './evaluation-input.builder';
 
@@ -59,7 +62,9 @@ export class ReportReEvaluationService implements OnModuleDestroy {
   private readonly inFlight = new Map<string, Promise<void>>();
 
   constructor(
-    private readonly db: DatabaseService,
+    private readonly runs: EvaluationRunRepository,
+    private readonly results: EvaluationResultRepository,
+    private readonly auditLog: AuditLogRepository,
     private readonly tx: TransactionManager,
     private readonly access: ReportAccessService,
     private readonly grpc: GrpcClientService,
@@ -70,15 +75,7 @@ export class ReportReEvaluationService implements OnModuleDestroy {
     // "running" until the stale window lets HR retry.
     const ids = [...this.inFlight.keys()];
     if (ids.length === 0) return;
-    await this.db
-      .query(
-        `UPDATE evaluation_runs
-         SET status = 'failed', completed_at = NOW(),
-             error_message = 'Gateway restarted during re-evaluation'
-         WHERE id = ANY($1::uuid[]) AND status = 'running'`,
-        [ids],
-      )
-      .catch(() => undefined);
+    await this.runs.failRunningByIds(ids).catch(() => undefined);
   }
 
   async request(
@@ -97,45 +94,30 @@ export class ReportReEvaluationService implements OnModuleDestroy {
     }
 
     const started = await this.tx.execute(async (client) => {
-      await client.query(
-        `UPDATE evaluation_runs
-         SET status = 'failed', completed_at = NOW(),
-             error_message = COALESCE(error_message, 'Timed out (stale run)')
-         WHERE session_id = $1 AND status = 'running'
-           AND started_at < NOW() - ($2 || ' minutes')::interval`,
-        [sessionId, String(RE_EVALUATION_STALE_MINUTES)],
+      await this.runs.failStaleRunning(
+        client,
+        sessionId,
+        RE_EVALUATION_STALE_MINUTES,
       );
-      const running = await client.query(
-        `SELECT 1 FROM evaluation_runs WHERE session_id = $1 AND status = 'running'`,
-        [sessionId],
-      );
-      if ((running.rowCount ?? 0) > 0) throw reEvaluationConflict(sessionId);
-      let inserted;
+      if (await this.runs.hasRunning(client, sessionId)) {
+        throw reEvaluationConflict(sessionId);
+      }
+      let run;
       try {
-        inserted = await client.query<{ id: string; started_at: Date }>(
-          `INSERT INTO evaluation_runs
-             (session_id, status, started_at, run_trigger, requested_by)
-           VALUES ($1, 'running', NOW(), 're_evaluation', $2)
-           RETURNING id, started_at`,
-          [sessionId, userId],
-        );
+        run = await this.runs.insertReEvaluationRun(client, sessionId, userId);
       } catch (error) {
         if ((error as { code?: string }).code === '23505') {
           throw reEvaluationConflict(sessionId);
         }
         throw error;
       }
-      const run = inserted.rows[0];
-      await writeAudit(
-        client,
-        access.organizationId,
-        userId,
+      await this.auditLog.insertSessionAudit(client, {
+        organizationId: access.organizationId,
+        actorUserId: userId,
+        action: 're_evaluation_requested',
         sessionId,
-        're_evaluation_requested',
-        {
-          run_id: run.id,
-        },
-      );
+        payload: { run_id: run.id },
+      });
       return run;
     });
 
@@ -201,41 +183,14 @@ export class ReportReEvaluationService implements OnModuleDestroy {
     language: string;
   }> {
     const [qa, session] = await Promise.all([
-      this.db.query<EvaluationQaRow>(
-        `SELECT question_index, question_text, answer_text, expected_concepts,
-                feedback, answer_text_corrected_at IS NOT NULL AS corrected
-         FROM interview_qa
-         WHERE session_id = $1 AND question_index > 0
-         ORDER BY question_index`,
-        [sessionId],
-      ),
-      this.db.query<{
-        language_preference: string | null;
-        description_text: string | null;
-        questions_snapshot: unknown;
-      }>(
-        `SELECT s.language_preference, jd.description_text, i.questions_snapshot
-         FROM interview_sessions s
-         LEFT JOIN job_descriptions jd ON jd.id = s.job_description_id
-         LEFT JOIN invites i ON i.id = s.invite_id
-         WHERE s.id = $1`,
-        [sessionId],
-      ),
+      this.results.findQaForEvaluation(sessionId),
+      this.results.findSessionContext(sessionId),
     ]);
-    const campaign = await this.db.query<{ expected_answer: string | null }>(
-      `SELECT cq.expected_answer
-       FROM interview_sessions s
-       JOIN campaign_questions cq ON cq.campaign_id = s.campaign_id
-       WHERE s.id = $1
-       ORDER BY cq.sort_order ASC, cq.created_at ASC`,
-      [sessionId],
-    );
-    const snapshot = session.rows[0]?.questions_snapshot ?? null;
-    const campaignExpected = (campaign.rows ?? []).map(
-      (row) => row.expected_answer,
-    );
+    const campaignExpected =
+      await this.results.findCampaignExpectedAnswers(sessionId);
+    const snapshot = session?.questions_snapshot ?? null;
     const expectedAnswers = new Map<number, string>();
-    for (const row of qa.rows) {
+    for (const row of qa) {
       const index = Number(row.question_index);
       expectedAnswers.set(
         index,
@@ -243,9 +198,9 @@ export class ReportReEvaluationService implements OnModuleDestroy {
       );
     }
     return {
-      turns: buildEvaluationTurnsFromRows(qa.rows, expectedAnswers),
-      jdText: session.rows[0]?.description_text ?? '',
-      language: session.rows[0]?.language_preference ?? 'en',
+      turns: buildEvaluationTurnsFromRows(qa, expectedAnswers),
+      jdText: session?.description_text ?? '',
+      language: session?.language_preference ?? 'en',
     };
   }
 
@@ -283,37 +238,22 @@ export class ReportReEvaluationService implements OnModuleDestroy {
         };
         // `||` keeps keys this pass does not own (feedback.stt, proctor
         // signals, transcript_source...).
-        await client.query(
-          `UPDATE interview_qa
-           SET score = $3,
-               feedback = COALESCE(feedback, '{}'::jsonb) || $4::jsonb,
-               answer_summary = COALESCE(NULLIF($5, ''), answer_summary),
-               expected_answer_fit = COALESCE($6, expected_answer_fit),
-               semantic_match = COALESCE($7::jsonb, semantic_match)
-           WHERE session_id = $1 AND question_index = $2`,
-          [
-            context.sessionId,
-            questionIndex,
-            entry.score,
-            JSON.stringify(feedback),
-            entry.answerSummary ?? '',
-            fit,
-            semantic ? JSON.stringify(semantic) : null,
-          ],
-        );
-        await client.query(
-          `INSERT INTO evaluation_results (run_id, session_id, question_index, score, feedback)
-           VALUES ($1, $2, $3, $4, $5::jsonb)
-           ON CONFLICT (run_id, question_index) DO UPDATE SET
-             score = EXCLUDED.score, feedback = EXCLUDED.feedback`,
-          [
-            context.runId,
-            context.sessionId,
-            questionIndex,
-            entry.score,
-            JSON.stringify(feedback),
-          ],
-        );
+        await this.results.updateQuestionScore(client, {
+          sessionId: context.sessionId,
+          questionIndex,
+          score: entry.score,
+          feedbackJson: JSON.stringify(feedback),
+          answerSummary: entry.answerSummary ?? '',
+          expectedAnswerFit: fit,
+          semanticMatchJson: semantic ? JSON.stringify(semantic) : null,
+        });
+        await this.results.upsertEvaluationResult(client, {
+          runId: context.runId,
+          sessionId: context.sessionId,
+          questionIndex,
+          score: entry.score,
+          feedbackJson: JSON.stringify(feedback),
+        });
       }
 
       const coverage = (response.coverage ?? []).map((item) => ({
@@ -343,38 +283,23 @@ export class ReportReEvaluationService implements OnModuleDestroy {
               items: coverage,
             })
           : null;
-      await client.query(
-        `UPDATE interview_sessions
-         SET overall_score = $2,
-             summary = COALESCE(summary, '{}'::jsonb) || $3::jsonb,
-             coverage_json = COALESCE($4::jsonb, coverage_json),
-             status = CASE WHEN status = 'evaluation_failed' THEN 'completed' ELSE status END,
-             completed_at = COALESCE(completed_at, NOW())
-         WHERE id = $1`,
-        [
-          context.sessionId,
-          response.overallScore,
-          JSON.stringify(summary),
-          coverageJson,
-        ],
-      );
-      await client.query(
-        `UPDATE evaluation_runs
-         SET status = 'completed', completed_at = NOW(), error_message = NULL
-         WHERE id = $1`,
-        [context.runId],
-      );
-      await writeAudit(
-        client,
-        context.organizationId,
-        context.userId,
-        context.sessionId,
-        're_evaluation_completed',
-        {
+      await this.results.updateSessionScore(client, {
+        sessionId: context.sessionId,
+        overallScore: response.overallScore,
+        summaryJson: JSON.stringify(summary),
+        coverageJson,
+      });
+      await this.runs.markCompleted(client, context.runId);
+      await this.auditLog.insertSessionAudit(client, {
+        organizationId: context.organizationId,
+        actorUserId: context.userId,
+        action: 're_evaluation_completed',
+        sessionId: context.sessionId,
+        payload: {
           run_id: context.runId,
           overall_score: response.overallScore,
         },
-      );
+      });
     });
   }
 
@@ -384,23 +309,17 @@ export class ReportReEvaluationService implements OnModuleDestroy {
   ): Promise<void> {
     try {
       await this.tx.execute(async (client) => {
-        await client.query(
-          `UPDATE evaluation_runs
-           SET status = 'failed', completed_at = NOW(), error_message = $2
-           WHERE id = $1`,
-          [context.runId, message],
-        );
-        await writeAudit(
-          client,
-          context.organizationId,
-          context.userId,
-          context.sessionId,
-          're_evaluation_failed',
-          {
+        await this.runs.markFailed(client, context.runId, message);
+        await this.auditLog.insertSessionAudit(client, {
+          organizationId: context.organizationId,
+          actorUserId: context.userId,
+          action: 're_evaluation_failed',
+          sessionId: context.sessionId,
+          payload: {
             run_id: context.runId,
             error: message,
           },
-        );
+        });
       });
     } catch (error) {
       this.logger.error(
@@ -413,22 +332,6 @@ export class ReportReEvaluationService implements OnModuleDestroy {
 function reEvaluationConflict(sessionId: string): ConflictException {
   return new ConflictException(
     `A re-evaluation is already running for session ${sessionId}`,
-  );
-}
-
-async function writeAudit(
-  client: PoolClient,
-  organizationId: string | null,
-  userId: string,
-  sessionId: string,
-  action: string,
-  payload: Record<string, unknown>,
-): Promise<void> {
-  await client.query(
-    `INSERT INTO audit_logs
-       (organization_id, actor_user_id, action, entity_type, entity_id, payload)
-     VALUES ($1, $2, $3, 'interview_session', $4, $5::jsonb)`,
-    [organizationId, userId, action, sessionId, JSON.stringify(payload)],
   );
 }
 

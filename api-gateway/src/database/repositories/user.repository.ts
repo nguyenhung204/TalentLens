@@ -41,6 +41,14 @@ export class UserRepository extends BaseRepository {
     );
   }
 
+  async findEmailById(userId: string): Promise<string | null> {
+    const row = await this.queryOne<{ email: string }>(
+      `SELECT email FROM users WHERE id = $1`,
+      [userId],
+    );
+    return row?.email ?? null;
+  }
+
   async emailExists(email: string): Promise<boolean> {
     const row = await this.queryOne<{ id: string }>(
       'SELECT id FROM users WHERE email = $1',

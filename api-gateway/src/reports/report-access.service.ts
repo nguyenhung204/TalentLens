@@ -4,7 +4,8 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { DatabaseService } from '../database';
+import { AuditLogRepository, ReportQueryRepository } from '../database';
+import type { ReportAccessRow as AccessRow } from '../database/repositories/report-query.repository';
 import {
   type AdminReportOperation,
   recordAdminReportAccess,
@@ -27,14 +28,6 @@ export interface ReportAccessOptions {
    */
   platformAdmin?: boolean;
   operation?: AdminReportOperation;
-}
-
-interface AccessRow {
-  id: string;
-  organization_id: string | null;
-  status: string;
-  pip_status: string | null;
-  job_status: string | null;
 }
 
 /**
@@ -60,27 +53,18 @@ export function isRichMediaFinished(
 export class ReportAccessService {
   private readonly logger = new Logger(ReportAccessService.name);
 
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly queries: ReportQueryRepository,
+    private readonly auditLog: AuditLogRepository,
+  ) {}
 
   async load(
     userId: string,
     sessionId: string,
     options: ReportAccessOptions = {},
   ): Promise<ReportSessionAccess> {
-    const member = await this.db.query<AccessRow>(
-      `SELECT s.id, c.organization_id, s.status,
-              pip.status AS pip_status,
-              job.status AS job_status
-       FROM interview_sessions s
-       JOIN campaigns c ON c.id = s.campaign_id
-       JOIN organization_members om ON om.org_id = c.organization_id
-       LEFT JOIN interview_pip_media pip ON pip.session_id = s.id
-       LEFT JOIN rich_media_jobs job ON job.session_id = s.id
-       WHERE s.id = $1 AND om.user_id = $2
-       GROUP BY s.id, c.organization_id, s.status, pip.status, job.status`,
-      [sessionId, userId],
-    );
-    let row: AccessRow | undefined = member.rows[0];
+    let row: AccessRow | undefined =
+      (await this.queries.findForMember(sessionId, userId)) ?? undefined;
     if (!row && options.platformAdmin) {
       row = await this.loadAsPlatformAdmin(userId, sessionId, options);
     }
@@ -124,20 +108,10 @@ export class ReportAccessService {
     sessionId: string,
     options: ReportAccessOptions,
   ): Promise<AccessRow | undefined> {
-    const result = await this.db.query<AccessRow>(
-      `SELECT s.id, c.organization_id, s.status, pip.status AS pip_status,
-              job.status AS job_status
-       FROM interview_sessions s
-       LEFT JOIN campaigns c ON c.id = s.campaign_id
-       LEFT JOIN interview_pip_media pip ON pip.session_id = s.id
-       LEFT JOIN rich_media_jobs job ON job.session_id = s.id
-       WHERE s.id = $1
-       LIMIT 1`,
-      [sessionId],
-    );
-    const row = result.rows[0];
+    const row =
+      (await this.queries.findForPlatformAdmin(sessionId)) ?? undefined;
     if (row) {
-      await recordAdminReportAccess(this.db, this.logger, {
+      await recordAdminReportAccess(this.auditLog, this.logger, {
         actorUserId: userId,
         sessionId,
         organizationId: row.organization_id ?? null,

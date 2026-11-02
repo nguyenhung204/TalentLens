@@ -5,7 +5,7 @@ import type {
   EvaluateSessionResponse,
 } from '../grpc-client/ai-call.types';
 
-type QueryCall = { sql: string; params: unknown[] };
+type Call = { op: string; args: unknown[] };
 
 const RESPONSE: EvaluateSessionResponse = {
   overallScore: 7.5,
@@ -53,67 +53,63 @@ function makeHarness(
     qaRows?: Array<Record<string, unknown>>;
   } = {},
 ) {
-  const txCalls: QueryCall[] = [];
-  const client = {
-    query: jest.fn(async (sql: string, params: unknown[] = []) => {
-      txCalls.push({ sql, params });
-      if (sql.startsWith('SELECT 1 FROM evaluation_runs')) {
-        return { rowCount: options.running ? 1 : 0, rows: [] };
-      }
-      if (sql.includes('INSERT INTO evaluation_runs')) {
-        if (options.uniqueViolation) {
-          throw Object.assign(new Error('duplicate key'), { code: '23505' });
-        }
-        return {
-          rowCount: 1,
-          rows: [{ id: 'run-1', started_at: new Date('2026-10-18T10:00:00Z') }],
-        };
-      }
-      return { rowCount: 1, rows: [] };
-    }),
-  };
+  const txCalls: Call[] = [];
+  const record =
+    <T>(op: string, result?: (...args: unknown[]) => T) =>
+    (...args: unknown[]) => {
+      txCalls.push({ op, args });
+      return Promise.resolve(result ? result(...args) : undefined);
+    };
+  const client = {};
   const tx = {
     execute: jest.fn(async (work: (c: typeof client) => unknown) =>
       work(client),
     ),
   };
-  const db = {
-    query: jest.fn(async (sql: string) => {
-      if (sql.includes('FROM interview_qa')) {
-        return {
-          rows: options.qaRows ?? [
-            {
-              question_index: 1,
-              question_text: 'Explain hooks',
-              answer_text: 'Corrected: I use React hooks',
-              expected_concepts: ['hooks'],
-              feedback: {},
-              corrected: true,
-            },
-          ],
-        };
-      }
-      if (sql.includes('campaign_questions')) {
-        return {
-          rows: [
-            { expected_answer: 'campaign answer 1' },
-            { expected_answer: 'campaign answer 2' },
-          ],
-        };
-      }
-      if (sql.includes('FROM interview_sessions s')) {
-        return {
-          rows: [
-            {
-              language_preference: 'vi',
-              description_text: 'Frontend JD',
-              questions_snapshot: [{ expected_answer: 'Hooks manage state' }],
-            },
-          ],
-        };
-      }
-      return { rows: [] };
-    }),
+  const runs = {
+    failRunningByIds: jest.fn(record('failRunningByIds')),
+    failStaleRunning: jest.fn(record('failStaleRunning')),
+    hasRunning: jest.fn(record('hasRunning', () => !!options.running)),
+    insertReEvaluationRun: jest.fn(
+      record('insertReEvaluationRun', () => {
+        if (options.uniqueViolation) {
+          throw Object.assign(new Error('duplicate key'), { code: '23505' });
+        }
+        return { id: 'run-1', started_at: new Date('2026-10-18T10:00:00Z') };
+      }),
+    ),
+    markCompleted: jest.fn(record('markCompleted')),
+    markFailed: jest.fn(record('markFailed')),
+  };
+  const results = {
+    findQaForEvaluation: jest.fn(
+      async () =>
+        options.qaRows ?? [
+          {
+            question_index: 1,
+            question_text: 'Explain hooks',
+            answer_text: 'Corrected: I use React hooks',
+            expected_concepts: ['hooks'],
+            feedback: {},
+            corrected: true,
+          },
+        ],
+    ),
+    findCampaignExpectedAnswers: jest.fn(async () => [
+      'campaign answer 1',
+      'campaign answer 2',
+    ]),
+    findSessionContext: jest.fn(async () => ({
+      language_preference: 'vi',
+      description_text: 'Frontend JD',
+      questions_snapshot: [{ expected_answer: 'Hooks manage state' }],
+    })),
+    updateQuestionScore: jest.fn(record('updateQuestionScore')),
+    upsertEvaluationResult: jest.fn(record('upsertEvaluationResult')),
+    updateSessionScore: jest.fn(record('updateSessionScore')),
+  };
+  const auditLog = {
+    insertSessionAudit: jest.fn(record('insertSessionAudit')),
   };
   const access = {
     load: jest.fn(async () => ({
@@ -127,12 +123,16 @@ function makeHarness(
     callEvaluateSession: jest.fn(options.evaluate ?? (async () => RESPONSE)),
   };
   const service = new ReportReEvaluationService(
-    db as never,
+    runs as never,
+    results as never,
+    auditLog as never,
     tx as never,
     access as never,
     evaluator as never,
   );
-  return { service, txCalls, evaluator };
+  const callsOf = (op: string) =>
+    txCalls.filter((c) => c.op === op).map((c) => c.args);
+  return { service, txCalls, callsOf, evaluator };
 }
 
 describe('ReportReEvaluationService', () => {
@@ -149,37 +149,34 @@ describe('ReportReEvaluationService', () => {
     expect(request.languagePreference).toBe('vi');
     expect(request.jobDescriptionText).toBe('Frontend JD');
 
-    const qaUpdate = h.txCalls.find((c) =>
-      c.sql.includes('UPDATE interview_qa'),
-    );
-    expect(qaUpdate?.params.slice(0, 3)).toEqual(['s1', 1, 8]);
-    expect(qaUpdate?.params[5]).toBe('strong_match');
-    // Feedback is merged, not replaced (keeps feedback.stt and friends).
-    expect(qaUpdate?.sql).toContain(
-      "COALESCE(feedback, '{}'::jsonb) || $4::jsonb",
-    );
+    const [, qaInput] = h.callsOf('updateQuestionScore')[0] as [
+      unknown,
+      Record<string, unknown>,
+    ];
+    expect([qaInput.sessionId, qaInput.questionIndex, qaInput.score]).toEqual([
+      's1',
+      1,
+      8,
+    ]);
+    expect(qaInput.expectedAnswerFit).toBe('strong_match');
 
-    const sessionUpdate = h.txCalls.find((c) =>
-      c.sql.includes('UPDATE interview_sessions'),
-    );
-    expect(sessionUpdate?.params[1]).toBe(7.5);
-    expect(JSON.parse(String(sessionUpdate?.params[3]))).toMatchObject({
+    const [, sessionInput] = h.callsOf('updateSessionScore')[0] as [
+      unknown,
+      { overallScore: number; coverageJson: string },
+    ];
+    expect(sessionInput.overallScore).toBe(7.5);
+    expect(JSON.parse(String(sessionInput.coverageJson))).toMatchObject({
       items: [{ concept: 'hooks' }],
     });
 
-    const actions = h.txCalls
-      .filter((c) => c.sql.includes('INSERT INTO audit_logs'))
-      .map((c) => c.params[2]);
+    const actions = h
+      .callsOf('insertSessionAudit')
+      .map(([, input]) => (input as { action: string }).action);
     expect(actions).toEqual([
       're_evaluation_requested',
       're_evaluation_completed',
     ]);
-    expect(
-      h.txCalls.some(
-        (c) =>
-          c.sql.includes("SET status = 'completed'") && c.params[0] === 'run-1',
-      ),
-    ).toBe(true);
+    expect(h.callsOf('markCompleted')[0][1]).toBe('run-1');
   });
 
   it('sends the closeout input: stored question id, exchanges, skipped questions, expected answers', async () => {
@@ -292,9 +289,8 @@ describe('ReportReEvaluationService', () => {
     const h = makeHarness();
     await h.service.request('user-1', 's1');
     await h.service.waitForRun('run-1');
-    const first = h.txCalls[0];
-    expect(first.sql).toContain("SET status = 'failed'");
-    expect(first.sql).toContain('started_at < NOW()');
+    expect(h.txCalls[0].op).toBe('failStaleRunning');
+    expect(h.txCalls[1].op).toBe('hasRunning');
   });
 
   it('rejects sessions that are not finished', async () => {
@@ -312,18 +308,14 @@ describe('ReportReEvaluationService', () => {
     });
     await h.service.request('user-1', 's1');
     await h.service.waitForRun('run-1');
-    const failed = h.txCalls.find((c) =>
-      c.sql.includes(
-        "SET status = 'failed', completed_at = NOW(), error_message = $2",
-      ),
-    );
-    expect(failed?.params).toEqual(['run-1', 'DEADLINE_EXCEEDED']);
-    const actions = h.txCalls
-      .filter((c) => c.sql.includes('INSERT INTO audit_logs'))
-      .map((c) => c.params[2]);
+    expect(h.callsOf('markFailed')[0].slice(1)).toEqual([
+      'run-1',
+      'DEADLINE_EXCEEDED',
+    ]);
+    const actions = h
+      .callsOf('insertSessionAudit')
+      .map(([, input]) => (input as { action: string }).action);
     expect(actions).toContain('re_evaluation_failed');
-    expect(h.txCalls.some((c) => c.sql.includes('UPDATE interview_qa'))).toBe(
-      false,
-    );
+    expect(h.callsOf('updateQuestionScore')).toHaveLength(0);
   });
 });

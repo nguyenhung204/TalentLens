@@ -14,3 +14,9 @@ export {
 } from './answer-submission.repository';
 export { MailRepository } from './mail.repository';
 export { MailAuthoringRepository } from './mail-authoring.repository';
+export { AuditLogRepository } from './audit-log.repository';
+export { ReportQueryRepository } from './report-query.repository';
+export { HrDecisionRepository } from './hr-decision.repository';
+export { EvaluationRunRepository } from './evaluation-run.repository';
+export { EvaluationResultRepository } from './evaluation-result.repository';
+export { TranscriptCorrectionRepository } from './transcript-correction.repository';

@@ -8,7 +8,7 @@ import {
   normalizeTranscriptText,
 } from './transcript-correction.service';
 
-type QueryCall = { sql: string; params: unknown[] };
+type Step = { op: string; args: unknown[] };
 
 function makeHarness(
   options: {
@@ -17,49 +17,60 @@ function makeHarness(
     accessError?: Error;
   } = {},
 ) {
-  const txCalls: QueryCall[] = [];
-  const client = {
-    query: jest.fn(async (sql: string, params: unknown[] = []) => {
-      txCalls.push({ sql, params });
-      if (sql.includes('FROM interview_qa') && sql.includes('FOR UPDATE')) {
-        return options.qaMissing
-          ? { rowCount: 0, rows: [] }
-          : {
-              rowCount: 1,
-              rows: [{ answer_text: options.previousText ?? 'old text' }],
-            };
-      }
-      if (sql.includes('INSERT INTO transcript_corrections')) {
-        return {
-          rowCount: 1,
-          rows: [
-            {
-              id: 'corr-1',
-              question_index: params[1],
-              previous_text: params[2],
-              corrected_text: params[3],
-              reason: params[4],
-              corrected_at: new Date('2026-10-18T10:00:00Z'),
-              corrected_by: null,
-            },
-          ],
-        };
-      }
-      return { rowCount: 1, rows: [] };
-    }),
-  };
+  const steps: Step[] = [];
+  const auditCalls: Array<Record<string, unknown>> = [];
+  const client = {};
   const tx = {
     execute: jest.fn(async (work: (c: typeof client) => unknown) =>
       work(client),
     ),
   };
-  const db = {
-    query: jest.fn(async (sql: string) => {
-      if (sql.includes('FROM users'))
-        return { rows: [{ email: 'hr@example.com' }] };
-      return { rows: [] };
+  const corrections = {
+    lockAnswer: jest.fn(async () =>
+      options.qaMissing
+        ? null
+        : { answer_text: options.previousText ?? 'old text' },
+    ),
+    insert: jest.fn(
+      async (
+        _client: unknown,
+        input: {
+          questionIndex: number;
+          previousText: string | null;
+          correctedText: string;
+          reason: string;
+        },
+      ) => {
+        steps.push({ op: 'insert', args: [input] });
+        return {
+          id: 'corr-1',
+          question_index: input.questionIndex,
+          previous_text: input.previousText,
+          corrected_text: input.correctedText,
+          reason: input.reason,
+          corrected_at: new Date('2026-10-18T10:00:00Z'),
+          corrected_by: null,
+        };
+      },
+    ),
+    updateAnswerText: jest.fn(async (...args: unknown[]) => {
+      steps.push({ op: 'updateAnswerText', args });
     }),
+    markSessionCorrected: jest.fn(async (...args: unknown[]) => {
+      steps.push({ op: 'markSessionCorrected', args });
+    }),
+    listForSession: jest.fn(async () => []),
+    findSessionCorrectedAt: jest.fn(async () => null),
   };
+  const runs = { findLatestReEvaluation: jest.fn(async () => null) };
+  const auditLog = {
+    insertSessionAudit: jest.fn(
+      async (_client: unknown, input: Record<string, unknown>) => {
+        auditCalls.push(input);
+      },
+    ),
+  };
+  const users = { findEmailById: jest.fn(async () => 'hr@example.com') };
   const access = {
     assertReportReady: jest.fn(async () => {
       if (options.accessError) throw options.accessError;
@@ -78,11 +89,14 @@ function makeHarness(
     })),
   };
   const service = new TranscriptCorrectionService(
-    db as never,
+    corrections as never,
+    runs as never,
+    auditLog as never,
+    users as never,
     tx as never,
     access as never,
   );
-  return { service, txCalls, access, tx };
+  return { service, steps, auditCalls, access, tx };
 }
 
 describe('TranscriptCorrectionService.correctAnswer', () => {
@@ -100,26 +114,13 @@ describe('TranscriptCorrectionService.correctAnswer', () => {
       corrected_by: 'hr@example.com',
     });
 
-    const sqls = h.txCalls.map((c) => c.sql);
-    expect(
-      sqls.some(
-        (s) =>
-          s.includes('UPDATE interview_qa') &&
-          s.includes('answer_text_corrected_at'),
-      ),
-    ).toBe(true);
-    expect(
-      sqls.some((s) => s.includes('transcript_corrected_at = NOW()')),
-    ).toBe(true);
-    const audit = h.txCalls.find((c) =>
-      c.sql.includes('INSERT INTO audit_logs'),
-    );
+    const ops = h.steps.map((step) => step.op);
+    expect(ops).toContain('updateAnswerText');
+    expect(ops).toContain('markSessionCorrected');
+    const audit = h.auditCalls[0];
     expect(audit).toBeDefined();
-    expect(audit!.sql).toContain("'transcript_corrected'");
-    const payload = JSON.parse(String(audit!.params[3])) as Record<
-      string,
-      unknown
-    >;
+    expect(audit.action).toBe('transcript_corrected');
+    const payload = audit.payload as Record<string, unknown>;
     expect(payload).toMatchObject({
       correction_id: 'corr-1',
       question_index: 2,
@@ -152,11 +153,7 @@ describe('TranscriptCorrectionService.correctAnswer', () => {
         reason: 'no-op edit',
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
-    expect(
-      h.txCalls.some((c) =>
-        c.sql.includes('INSERT INTO transcript_corrections'),
-      ),
-    ).toBe(false);
+    expect(h.steps.some((step) => step.op === 'insert')).toBe(false);
   });
 
   it('404s for an unknown question', async () => {

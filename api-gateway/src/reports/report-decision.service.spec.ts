@@ -1,50 +1,41 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ReportDecisionService } from './report-decision.service';
 
-type QueryCall = { sql: string; params: unknown[] };
-
 function makeHarness(options: { accessError?: Error } = {}) {
-  const txCalls: QueryCall[] = [];
-  const client = {
-    query: jest.fn(async (sql: string, params: unknown[] = []) => {
-      txCalls.push({ sql, params });
-      if (sql.includes('INSERT INTO hr_decisions')) {
-        return {
-          rowCount: 1,
-          rows: [
-            {
-              id: 'dec-1',
-              decision: params[1],
-              note: params[2],
-              decided_at: new Date('2026-11-01T10:00:00Z'),
-              decided_by: null,
-            },
-          ],
-        };
-      }
-      return { rowCount: 1, rows: [] };
-    }),
-  };
+  const auditCalls: Array<Record<string, unknown>> = [];
+  const client = {};
   const tx = {
     execute: jest.fn(async (work: (c: typeof client) => unknown) =>
       work(client),
     ),
   };
-  const db = {
-    query: jest.fn(async (sql: string) => {
-      if (sql.includes('FROM users')) {
-        return { rows: [{ email: 'hr@example.com' }] };
-      }
-      if (sql.includes('FROM hr_decisions')) {
-        return {
-          rows: [
-            { id: 'dec-2', decision: 'shortlist', note: null },
-            { id: 'dec-1', decision: 'hold', note: 'wait for CV check' },
-          ],
-        };
-      }
-      return { rows: [] };
-    }),
+  const decisions = {
+    insert: jest.fn(
+      async (
+        _client: unknown,
+        input: { decision: string; note: string | null },
+      ) => ({
+        id: 'dec-1',
+        decision: input.decision,
+        note: input.note,
+        decided_at: new Date('2026-11-01T10:00:00Z'),
+        decided_by: null,
+      }),
+    ),
+    listForSession: jest.fn(async () => [
+      { id: 'dec-2', decision: 'shortlist', note: null },
+      { id: 'dec-1', decision: 'hold', note: 'wait for CV check' },
+    ]),
+  };
+  const auditLog = {
+    insertSessionAudit: jest.fn(
+      async (_client: unknown, input: Record<string, unknown>) => {
+        auditCalls.push(input);
+      },
+    ),
+  };
+  const users = {
+    findEmailById: jest.fn(async () => 'hr@example.com'),
   };
   const access = {
     assertReportReady: jest.fn(async () => {
@@ -54,11 +45,13 @@ function makeHarness(options: { accessError?: Error } = {}) {
     load: jest.fn(async () => ({ sessionId: 's1', organizationId: 'org-1' })),
   };
   const service = new ReportDecisionService(
-    db as never,
+    decisions as never,
+    auditLog as never,
+    users as never,
     tx as never,
     access as never,
   );
-  return { service, txCalls, access, tx };
+  return { service, auditCalls, access, tx, decisions };
 }
 
 describe('ReportDecisionService.set', () => {
@@ -75,14 +68,9 @@ describe('ReportDecisionService.set', () => {
       note: 'strong system design',
       decided_by: 'hr@example.com',
     });
-    const audit = h.txCalls.find((c) =>
-      c.sql.includes('INSERT INTO audit_logs'),
-    );
-    expect(audit!.sql).toContain("'hr_decision_set'");
-    const payload = JSON.parse(String(audit!.params[3])) as Record<
-      string,
-      unknown
-    >;
+    const audit = h.auditCalls[0];
+    expect(audit.action).toBe('hr_decision_set');
+    const payload = audit.payload as Record<string, unknown>;
     expect(payload).toEqual({
       decision_id: 'dec-1',
       decision: 'shortlist',

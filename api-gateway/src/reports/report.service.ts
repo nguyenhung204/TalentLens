@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { DatabaseService } from '../database';
+import { AuditLogRepository, ReportQueryRepository } from '../database';
 import { ReportAccessService } from './report-access.service';
 
 /** Collapse repeated report opens by the same recruiter into one audit row. */
@@ -59,7 +59,8 @@ export class ReportService {
   private readonly logger = new Logger(ReportService.name);
 
   constructor(
-    private readonly db: DatabaseService,
+    private readonly reports: ReportQueryRepository,
+    private readonly auditLog: AuditLogRepository,
     private readonly access: ReportAccessService,
   ) {}
 
@@ -88,55 +89,7 @@ export class ReportService {
     const offset = clampInt(page.offset, 0, 0, Number.MAX_SAFE_INTEGER);
     // $4: NULL = all, 'NONE' = no integrity report yet, else exact tag.
     const tag = page.integrityTag ?? null;
-    const result = await this.db.query<ReportListItem>(
-      `SELECT s.id AS session_id,
-              candidate.id AS candidate_id,
-              candidate.full_name,
-              candidate.email,
-              campaign.id AS campaign_id,
-              campaign.title AS campaign_title,
-              s.completed_at,
-              pip.status AS pip_status,
-              COALESCE(pip.error_message, job.last_error) AS pip_error,
-              'ready' AS report_status,
-              UPPER(integrity.integrity_tag) AS integrity_tag,
-              integrity.final_trust_score::float8 AS final_trust_score,
-              s.overall_score::float8 AS overall_score,
-              decision.decision AS hr_decision,
-              (s.transcript_corrected_at IS NOT NULL AND NOT EXISTS (
-                 SELECT 1 FROM evaluation_runs AS run
-                 WHERE run.session_id = s.id
-                   AND run.run_trigger = 're_evaluation'
-                   AND run.status = 'completed'
-                   AND run.started_at >= s.transcript_corrected_at
-               )) AS needs_re_evaluation
-       FROM interview_sessions AS s
-       JOIN campaigns AS campaign ON campaign.id = s.campaign_id
-       JOIN candidates AS candidate ON candidate.id = s.candidate_id
-       JOIN organization_members AS membership
-         ON membership.org_id = campaign.organization_id
-       LEFT JOIN interview_pip_media AS pip ON pip.session_id = s.id
-       LEFT JOIN rich_media_jobs AS job ON job.session_id = s.id
-       LEFT JOIN integrity_reports AS integrity ON integrity.session_id = s.id
-       LEFT JOIN LATERAL (
-         SELECT d.decision FROM hr_decisions AS d
-         WHERE d.session_id = s.id
-         ORDER BY d.decided_at DESC, d.id
-         LIMIT 1
-       ) AS decision ON TRUE
-       WHERE membership.user_id = $1
-         AND s.status = 'completed'
-         AND (pip.status IN ('ready', 'failed') OR job.status = 'failed')
-         AND (
-           $4::text IS NULL
-           OR ($4::text = 'NONE' AND integrity.integrity_tag IS NULL)
-           OR UPPER(integrity.integrity_tag) = $4::text
-         )
-       ORDER BY s.completed_at DESC NULLS LAST, s.created_at DESC, s.id
-       LIMIT $2 OFFSET $3`,
-      [userId, limit, offset, tag],
-    );
-    return result.rows;
+    return this.reports.listForMember(userId, limit, offset, tag);
   }
 
   /**
@@ -156,17 +109,8 @@ export class ReportService {
     );
     await this.recordReportViewed(organizationId, userId, sessionId);
 
-    const result = await this.db.query(
-      `SELECT a.action, a.entity_type, a.created_at, a.payload,
-              COALESCE(u.email, 'system') AS actor
-       FROM audit_logs a
-       LEFT JOIN users u ON u.id = a.actor_user_id
-       WHERE a.entity_type = 'interview_session' AND a.entity_id = $1
-       ORDER BY a.created_at DESC
-       LIMIT 50`,
-      [sessionId],
-    );
-    return { entries: result.rows as AuditEntry[] };
+    const entries = await this.auditLog.listForSession(sessionId);
+    return { entries };
   }
 
   /**
@@ -179,20 +123,12 @@ export class ReportService {
     sessionId: string,
   ): Promise<void> {
     try {
-      await this.db.query(
-        `INSERT INTO audit_logs
-           (organization_id, actor_user_id, action, entity_type, entity_id, payload)
-         SELECT $1, $2, 'report_viewed', 'interview_session', $3, '{}'::jsonb
-         WHERE NOT EXISTS (
-           SELECT 1 FROM audit_logs
-           WHERE actor_user_id = $2
-             AND action = 'report_viewed'
-             AND entity_type = 'interview_session'
-             AND entity_id = $3
-             AND created_at > NOW() - ($4 || ' minutes')::interval
-         )`,
-        [organizationId, userId, sessionId, String(VIEW_DEDUPE_MINUTES)],
-      );
+      await this.auditLog.recordReportViewed({
+        organizationId,
+        actorUserId: userId,
+        sessionId,
+        dedupeMinutes: VIEW_DEDUPE_MINUTES,
+      });
     } catch (error) {
       // Audit logging must never break report rendering.
       this.logger.warn(

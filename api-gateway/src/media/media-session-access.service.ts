@@ -4,7 +4,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { DatabaseService } from '../database';
+import { AuditLogRepository, DatabaseService } from '../database';
 import { recordAdminReportAccess } from '../reports/admin-report-access';
 
 /** Who may write (the candidate) or read (candidate or org HR) session media. */
@@ -12,7 +12,10 @@ import { recordAdminReportAccess } from '../reports/admin-report-access';
 export class MediaSessionAccess {
   private readonly logger = new Logger(MediaSessionAccess.name);
 
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly auditLog: AuditLogRepository,
+  ) {}
 
   /** Only the candidate who owns the session may upload its media. */
   async assertWriteAccess(userId: string, sessionId: string) {
@@ -62,7 +65,7 @@ export class MediaSessionAccess {
         `SELECT organization_id FROM campaigns WHERE id = $1`,
         [session.campaign_id ?? null],
       );
-      await recordAdminReportAccess(this.db, this.logger, {
+      await recordAdminReportAccess(this.auditLog, this.logger, {
         actorUserId: userId,
         sessionId,
         organizationId: org.rows[0]?.organization_id ?? null,
