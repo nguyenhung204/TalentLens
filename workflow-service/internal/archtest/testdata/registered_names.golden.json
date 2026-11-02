@@ -1,0 +1,44 @@
+{
+  "workflows": [
+    "InterviewWorkflow",
+    "EmailNotificationWorkflow",
+    "AuditLogWorkflow"
+  ],
+  "activities": {
+    "BackgroundActivities": [
+      "SendEmail",
+      "WriteAuditLog"
+    ],
+    "InterviewActivities": [
+      "AppendCrossAnswer",
+      "CheckOfflineReady",
+      "Close",
+      "EmitAnswerProcessed",
+      "EmitEvaluationCompleted",
+      "EmitQuestionGenerated",
+      "EmitSessionCompleted",
+      "EmitWorkflowStepFailed",
+      "EvaluateAnswer",
+      "EvaluateSession",
+      "GenerateQuestion",
+      "GenerateSessionSummary",
+      "RouteNextTurn",
+      "SyncPendingAnswers"
+    ]
+  },
+  "registrations": {
+    "RegisterBackgroundActivities": [
+      "bgActivities"
+    ],
+    "RegisterBackgroundWorkflows": [
+      "EmailNotificationWorkflow",
+      "AuditLogWorkflow"
+    ],
+    "RegisterInterviewActivities": [
+      "interviewActivities"
+    ],
+    "RegisterInterviewWorkflows": [
+      "InterviewWorkflow"
+    ]
+  }
+}

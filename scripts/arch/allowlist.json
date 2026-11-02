@@ -1,0 +1,90 @@
+{
+  "fileLength": {
+    "ai-service/src/audit/rich_media/session_processing.py": 542,
+    "ai-service/src/cv_analysis/analyzers/jd_match_enrichment.py": 831,
+    "ai-service/src/cv_analysis/hr_briefing.py": 587,
+    "ai-service/src/interview/context_budget.py": 623,
+    "frontend/app/(authenticated)/(hr)/jobs/[id]/page.tsx": 1147,
+    "frontend/app/(authenticated)/(hr)/jobs/new/page.tsx": 653,
+    "frontend/app/(authenticated)/(hr)/mail/new/page.tsx": 925,
+    "frontend/app/i/[token]/page.tsx": 749,
+    "frontend/components/interview-room-shell.tsx": 580,
+    "frontend/components/jd-briefing-panel.tsx": 563,
+    "frontend/components/markdown-editor.tsx": 524,
+    "frontend/components/report/report-pip-player.tsx": 779,
+    "frontend/hooks/use-interview-session.ts": 528,
+    "frontend/lib/report-model.ts": 629,
+    "workflow-service/internal/workflow/interview_activities.go": 1059,
+    "workflow-service/internal/workflow/interview_evaluation.go": 521
+  },
+  "eslint": {
+    "api-gateway": {
+      "controller-no-database": [
+        "src/campaigns/campaigns.controller.ts",
+        "src/cv/cv.controller.ts"
+      ],
+      "service-no-raw-db": [
+        "src/admin-ops/admin-audit.service.ts",
+        "src/admin-ops/dead-letters.service.ts",
+        "src/health/dependency-checker.service.ts",
+        "src/interviews/abandoned-session-reaper.service.ts",
+        "src/mail/mail.service.ts",
+        "src/outbox/outbox.service.ts"
+      ],
+      "repository-purity": [
+        "src/database/repositories/campaign.repository.ts",
+        "src/database/repositories/session.repository.ts"
+      ],
+      "domain-pure": []
+    },
+    "frontend": {
+      "ui-no-direct-fetch": [
+        "app/(authenticated)/candidate/page.tsx",
+        "app/(authenticated)/cv/[[]id]/analysis/page.tsx",
+        "app/i/[[]token]/page.tsx",
+        "components/cv-side-preview.tsx"
+      ]
+    }
+  },
+  "python": {
+    "forbidden-import": {
+      "ai_servicer.py": [
+        "grpc"
+      ],
+      "audio/recording/stream.py": [
+        "grpc"
+      ],
+      "audio/transcription/service.py": [
+        "grpc"
+      ],
+      "audit/rich_media/offline_transcription.py": [
+        "kafka"
+      ],
+      "cv_analysis/skill_graph/normalizer.py": [
+        "psycopg2"
+      ],
+      "server.py": [
+        "grpc"
+      ],
+      "servicer_support/llm_status.py": [
+        "grpc"
+      ],
+      "servicer_support/mail_rpcs.py": [
+        "grpc"
+      ]
+    },
+    "sql-outside-repository": [
+      "audit/integrity/artifacts.py",
+      "audit/integrity/proctoring_context.py",
+      "audit/integrity/second_voice.py",
+      "audit/integrity/worker.py",
+      "audit/rich_media/jobs.py",
+      "audit/rich_media/offline_transcription.py",
+      "audit/rich_media/tts_clips.py",
+      "audit/worker_heartbeat.py",
+      "cv_analysis/skill_graph/normalizer.py",
+      "interview/evaluation/quote_alignment.py",
+      "messaging/handlers/cv_analysis.py"
+    ]
+  }
+}
