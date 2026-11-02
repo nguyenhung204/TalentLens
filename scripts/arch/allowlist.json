@@ -1,11 +1,6 @@
 {
   "fileLength": {
-    "ai-service/src/cv_analysis/analyzers/jd_match_enrichment.py": 831,
-    "ai-service/src/cv_analysis/hr_briefing.py": 587,
-    "frontend/app/(authenticated)/(hr)/mail/new/page.tsx": 925,
-    "frontend/app/i/[token]/page.tsx": 749,
     "frontend/components/interview-room-shell.tsx": 580,
-    "frontend/components/markdown-editor.tsx": 524,
     "frontend/components/report/report-pip-player.tsx": 779,
     "frontend/hooks/use-interview-session.ts": 528,
     "frontend/lib/report-model.ts": 629
@@ -17,22 +12,14 @@
         "src/cv/cv.controller.ts"
       ],
       "service-no-raw-db": [
-        "src/admin-ops/admin-audit.service.ts",
-        "src/admin-ops/dead-letters.service.ts",
-        "src/health/dependency-checker.service.ts",
-        "src/interviews/abandoned-session-reaper.service.ts",
-        "src/mail/mail.service.ts",
-        "src/outbox/outbox.service.ts"
+        "src/health/dependency-checker.service.ts"
       ],
       "repository-purity": [],
       "domain-pure": []
     },
     "frontend": {
       "ui-no-direct-fetch": [
-        "app/(authenticated)/candidate/page.tsx",
-        "app/(authenticated)/cv/[[]id]/analysis/page.tsx",
-        "app/i/[[]token]/page.tsx",
-        "components/cv-side-preview.tsx"
+        "app/(authenticated)/cv/[[]id]/analysis/page.tsx"
       ]
     }
   },
@@ -47,9 +34,6 @@
       "audio/transcription/service.py": [
         "grpc"
       ],
-      "cv_analysis/skill_graph/normalizer.py": [
-        "psycopg2"
-      ],
       "server.py": [
         "grpc"
       ],
@@ -60,9 +44,6 @@
         "grpc"
       ]
     },
-    "sql-outside-repository": [
-      "cv_analysis/skill_graph/normalizer.py",
-      "messaging/handlers/cv_analysis.py"
-    ]
+    "sql-outside-repository": []
   }
 }
