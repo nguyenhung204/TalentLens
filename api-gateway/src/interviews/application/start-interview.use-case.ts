@@ -6,6 +6,7 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { requireOwnedSession } from './owned-session';
 import {
   InterviewLifecycleRepository,
   LiveSessionRepository,
@@ -152,10 +153,7 @@ export class StartInterviewUseCase {
     userId: string,
     sessionId: string,
   ): Promise<InterviewSession> {
-    return this.sessions.findByIdAndUserOrFail(
-      sessionId,
-      userId,
-    ) as Promise<InterviewSession>;
+    return requireOwnedSession(this.sessions, sessionId, userId);
   }
 
   private liveAdmission(): LiveSessionAdmission {

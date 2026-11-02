@@ -30,7 +30,7 @@ function build(overrides: {
 describe('SubmitAnswerUseCase', () => {
   it('rejects answer submission when a session is paused', async () => {
     const sessions = {
-      findByIdAndUserOrFail: jest.fn().mockResolvedValue({ status: 'paused' }),
+      findByIdAndUser: jest.fn().mockResolvedValue({ status: 'paused' }),
     };
 
     await expect(
@@ -42,7 +42,7 @@ describe('SubmitAnswerUseCase', () => {
     const txClient = { id: 'tx' };
     const session = { status: 'interviewing' };
     const sessions = {
-      findByIdAndUserOrFail: jest.fn().mockResolvedValue(session),
+      findByIdAndUser: jest.fn().mockResolvedValue(session),
       lockForAnswerSubmission: jest.fn().mockResolvedValue(session),
     };
     const submissions = {
@@ -78,9 +78,7 @@ describe('SubmitAnswerUseCase', () => {
 
   it('rejects one submission_id reused with a different payload', async () => {
     const sessions = {
-      findByIdAndUserOrFail: jest
-        .fn()
-        .mockResolvedValue({ status: 'interviewing' }),
+      findByIdAndUser: jest.fn().mockResolvedValue({ status: 'interviewing' }),
       lockForAnswerSubmission: jest
         .fn()
         .mockResolvedValue({ status: 'interviewing' }),
@@ -100,9 +98,7 @@ describe('SubmitAnswerUseCase', () => {
 
   it('does not wake the relay for an idempotent replay of the same payload', async () => {
     const sessions = {
-      findByIdAndUserOrFail: jest
-        .fn()
-        .mockResolvedValue({ status: 'interviewing' }),
+      findByIdAndUser: jest.fn().mockResolvedValue({ status: 'interviewing' }),
       lockForAnswerSubmission: jest
         .fn()
         .mockResolvedValue({ status: 'interviewing' }),

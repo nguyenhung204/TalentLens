@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { requireOwnedSession } from './owned-session';
 import { SessionRepository } from '../../database';
 
 /** Transition to awaiting_media after the interview ends (before evaluation). */
@@ -7,7 +8,7 @@ export class MarkAwaitingMediaUseCase {
   constructor(private readonly sessions: SessionRepository) {}
 
   async execute(userId: string, sessionId: string): Promise<void> {
-    await this.sessions.findByIdAndUserOrFail(sessionId, userId);
+    await requireOwnedSession(this.sessions, sessionId, userId);
     await this.sessions.markAwaitingMedia(sessionId);
   }
 }

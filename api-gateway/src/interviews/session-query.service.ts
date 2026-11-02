@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InterviewMediaRepository, SessionRepository } from '../database';
 import { InterviewSession } from './interfaces';
 
@@ -14,7 +14,9 @@ export class SessionQueryService {
   ) {}
 
   async getSession(sessionId: string): Promise<InterviewSession> {
-    return this.sessions.findByIdOrFail(sessionId) as Promise<InterviewSession>;
+    const row = await this.sessions.findById(sessionId);
+    if (!row) throw new NotFoundException('Interview session not found');
+    return row as InterviewSession;
   }
 
   /**

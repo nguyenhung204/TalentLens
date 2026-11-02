@@ -50,7 +50,7 @@ function buildService(opts: {
   sessions?: Record<string, jest.Mock>;
 }) {
   const sessions = {
-    findByIdAndUserOrFail: jest.fn().mockResolvedValue(opts.session),
+    findByIdAndUser: jest.fn().mockResolvedValue(opts.session),
     beginInterviewStart: jest
       .fn()
       .mockResolvedValue({ ...createdSession, status: 'starting' }),

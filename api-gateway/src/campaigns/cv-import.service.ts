@@ -37,7 +37,9 @@ export class CvImportService {
   ) {}
 
   private async assertCampaignAccess(userId: string, campaignId: string) {
-    return this.campaignRepo.findScopedOrFail(userId, campaignId);
+    const campaign = await this.campaignRepo.findScoped(userId, campaignId);
+    if (!campaign) throw new NotFoundException('Campaign not found');
+    return campaign;
   }
 
   async createBatch(userId: string, campaignId: string) {

@@ -20,7 +20,7 @@ function build(opts: {
   workflow?: { ensureStarted: jest.Mock };
 }) {
   const sessions = {
-    findByIdAndUserOrFail: jest.fn().mockResolvedValue(opts.session),
+    findByIdAndUser: jest.fn().mockResolvedValue(opts.session),
     beginInterviewStart: jest
       .fn()
       .mockResolvedValue({ ...created, status: 'starting' }),

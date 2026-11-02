@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   HttpException,
+  NotFoundException,
   HttpStatus,
   Inject,
   Injectable,
@@ -59,7 +60,9 @@ export class CampaignQuestionsService {
   ) {}
 
   private async getScoped(userId: string, campaignId: string) {
-    return this.campaignRepo.findScopedOrFail(userId, campaignId);
+    const campaign = await this.campaignRepo.findScoped(userId, campaignId);
+    if (!campaign) throw new NotFoundException('Campaign not found');
+    return campaign;
   }
 
   async listQuestions(userId: string, campaignId: string) {

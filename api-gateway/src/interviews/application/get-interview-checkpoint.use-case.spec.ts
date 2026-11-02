@@ -1,8 +1,9 @@
+import { NotFoundException } from '@nestjs/common';
 import { GetInterviewCheckpointUseCase } from './get-interview-checkpoint.use-case';
 
 function build(session: Record<string, unknown>) {
   const sessions = {
-    findByIdAndUserOrFail: jest.fn().mockResolvedValue(session),
+    findByIdAndUser: jest.fn().mockResolvedValue(session),
     countPrescribedQuestions: jest.fn().mockResolvedValue(7),
   };
   const qa = {
@@ -32,7 +33,7 @@ describe('GetInterviewCheckpointUseCase', () => {
     });
     const result = await useCase.execute('u1', 's1');
 
-    expect(sessions.findByIdAndUserOrFail).toHaveBeenCalledWith('s1', 'u1');
+    expect(sessions.findByIdAndUser).toHaveBeenCalledWith('s1', 'u1');
     expect(lifecycle.hasValidConsent).toHaveBeenCalledWith(null, 's1', 'u1');
     expect(result.completed_qa).toEqual([{ id: 'qa-1' }]);
     expect(result.current_question_index).toBe(3);
@@ -57,8 +58,10 @@ describe('GetInterviewCheckpointUseCase', () => {
 
   it('propagates not-found without loading anything else', async () => {
     const { useCase, sessions, qa } = build({});
-    sessions.findByIdAndUserOrFail.mockRejectedValue(new Error('nf'));
-    await expect(useCase.execute('u', 's')).rejects.toThrow('nf');
+    sessions.findByIdAndUser.mockResolvedValue(null);
+    await expect(useCase.execute('u', 's')).rejects.toThrow(
+      new NotFoundException('Interview session not found'),
+    );
     expect(qa.findAnsweredBySession).not.toHaveBeenCalled();
   });
 });

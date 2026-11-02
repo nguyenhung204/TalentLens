@@ -1,11 +1,12 @@
 import { Injectable } from '@nestjs/common';
+import { requireOwnedSession } from './owned-session';
 import {
   InterviewLifecycleRepository,
   InterviewQARepository,
   SessionRepository,
 } from '../../database';
 import { MAX_INTERVIEW_QUESTIONS } from '../../campaigns/dto';
-import { InterviewSession, SessionCheckpoint } from '../interfaces';
+import { SessionCheckpoint } from '../interfaces';
 
 const DEFAULT_MAX_ATTEMPTS = 3;
 
@@ -19,10 +20,7 @@ export class GetInterviewCheckpointUseCase {
   ) {}
 
   async execute(userId: string, sessionId: string): Promise<SessionCheckpoint> {
-    const session = (await this.sessions.findByIdAndUserOrFail(
-      sessionId,
-      userId,
-    )) as InterviewSession;
+    const session = await requireOwnedSession(this.sessions, sessionId, userId);
 
     const completedQa = await this.qaRepo.findAnsweredBySession(sessionId);
     const interruptEvents =

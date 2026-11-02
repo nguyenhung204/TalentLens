@@ -2,7 +2,7 @@ import { EndSessionUseCase } from './end-session.use-case';
 
 function build(session: object, workflow = { signalCandidateEnd: jest.fn() }) {
   const sessions = {
-    findByIdAndUserOrFail: jest.fn().mockResolvedValue(session),
+    findByIdAndUser: jest.fn().mockResolvedValue(session),
   };
   const notifier = { beginSessionConcluding: jest.fn() };
   const useCase = new EndSessionUseCase(

@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { SessionRepository } from '../../database';
-import { InterviewSession } from '../interfaces';
+import { requireOwnedSession } from './owned-session';
 import {
   SESSION_REALTIME_NOTIFIER,
   type SessionRealtimeNotifier,
@@ -25,10 +25,7 @@ export class EndSessionUseCase {
   ) {}
 
   async execute(userId: string, sessionId: string): Promise<void> {
-    const session = (await this.sessions.findByIdAndUserOrFail(
-      sessionId,
-      userId,
-    )) as InterviewSession;
+    const session = await requireOwnedSession(this.sessions, sessionId, userId);
     if (isEndNoop(session.status)) return;
 
     const closing = planSessionClosing(session.language_preference);

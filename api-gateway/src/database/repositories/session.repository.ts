@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { BaseRepository } from '../base.repository';
 
@@ -88,12 +88,6 @@ export class SessionRepository extends BaseRepository {
     );
   }
 
-  async findByIdOrFail(sessionId: string): Promise<SessionRow> {
-    const row = await this.findById(sessionId);
-    if (!row) throw new NotFoundException('Interview session not found');
-    return row;
-  }
-
   async findByIdAndUser(
     sessionId: string,
     userId: string,
@@ -102,15 +96,6 @@ export class SessionRepository extends BaseRepository {
       'SELECT * FROM interview_sessions WHERE id = $1 AND user_id = $2',
       [sessionId, userId],
     );
-  }
-
-  async findByIdAndUserOrFail(
-    sessionId: string,
-    userId: string,
-  ): Promise<SessionRow> {
-    const row = await this.findByIdAndUser(sessionId, userId);
-    if (!row) throw new NotFoundException('Interview session not found');
-    return row;
   }
 
   /** Locks a session while an answer submission is committed with its relay row. */

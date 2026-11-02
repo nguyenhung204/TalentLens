@@ -5,7 +5,7 @@ describe('CampaignQuestionsService.replaceQuestions', () => {
   let service: CampaignQuestionsService;
   let tx: { execute: jest.Mock };
   let client: object;
-  let campaignRepo: { findScopedOrFail: jest.Mock };
+  let campaignRepo: { findScoped: jest.Mock };
   let questionRepo: {
     hydrateEmptyAnswersFromBank: jest.Mock;
     listByCampaign: jest.Mock;
@@ -27,7 +27,7 @@ describe('CampaignQuestionsService.replaceQuestions', () => {
       ),
     };
     campaignRepo = {
-      findScopedOrFail: jest
+      findScoped: jest
         .fn()
         .mockResolvedValue({ id: campaignId, status: 'draft' }),
     };
@@ -132,7 +132,7 @@ describe('CampaignQuestionsService.replaceQuestions', () => {
     });
 
     it('proposes 3 tailored questions based on JD and enforces change limit', async () => {
-      campaignRepo.findScopedOrFail.mockResolvedValue({
+      campaignRepo.findScoped.mockResolvedValue({
         id: campaignId,
         title: 'Senior Backend Go Developer',
         language_preference: 'vi',

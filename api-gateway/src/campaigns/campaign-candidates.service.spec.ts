@@ -15,7 +15,7 @@ describe('CampaignCandidatesService.addCandidate', () => {
   it('rejects an expired campaign before opening a write transaction', async () => {
     const tx = makeTx();
     const campaignRepo = {
-      findScopedOrFail: jest.fn().mockResolvedValue({
+      findScoped: jest.fn().mockResolvedValue({
         id: 'campaign-1',
         organization_id: 'org-1',
         expires_at: new Date(Date.now() - 1_000),
@@ -42,7 +42,7 @@ describe('CampaignCandidatesService.addCandidate', () => {
   it('aborts the transaction when the campaign expires at the database write boundary', async () => {
     const tx = makeTx();
     const campaignRepo = {
-      findScopedOrFail: jest.fn().mockResolvedValue({
+      findScoped: jest.fn().mockResolvedValue({
         id: 'campaign-1',
         organization_id: 'org-1',
         expires_at: new Date(Date.now() + 60_000),
@@ -115,7 +115,7 @@ describe('CampaignCandidatesService.confirmCandidateCvUpload', () => {
     const service = new CampaignCandidatesService(
       tx as any,
       {
-        findScopedOrFail: jest
+        findScoped: jest
           .fn()
           .mockResolvedValue({ id: 'campaign-1', organization_id: 'org-1' }),
       } as any,
@@ -178,7 +178,7 @@ describe('CampaignCandidatesService.listCandidates', () => {
     const service = new CampaignCandidatesService(
       makeTx() as any,
       {
-        findScopedOrFail: jest.fn().mockResolvedValue({ id: 'campaign-1' }),
+        findScoped: jest.fn().mockResolvedValue({ id: 'campaign-1' }),
       } as any,
       candidateRepo as any,
       {} as any,

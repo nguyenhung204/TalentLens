@@ -5,13 +5,13 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { requireOwnedSession } from './owned-session';
 import {
   AnswerSubmissionRepository,
   SessionRepository,
   TransactionManager,
 } from '../../database';
 import { SubmitAnswerDto } from '../dto/submit-answer.dto';
-import { InterviewSession } from '../interfaces';
 import { AnswerSubmissionRelayWorker } from '../answer-submission-relay.worker';
 import {
   SESSION_REALTIME_NOTIFIER,
@@ -44,10 +44,11 @@ export class SubmitAnswerUseCase {
     userId: string,
     dto: SubmitAnswerDto,
   ): Promise<SubmitAnswerResult> {
-    const session = (await this.sessions.findByIdAndUserOrFail(
+    const session = await requireOwnedSession(
+      this.sessions,
       dto.session_id,
       userId,
-    )) as InterviewSession;
+    );
     this.assertAcceptsAnswers(session.status);
 
     const payloadHash = hashAnswerSubmission(dto);
