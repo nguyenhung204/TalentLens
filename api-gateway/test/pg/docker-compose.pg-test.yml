@@ -1,0 +1,21 @@
+# Throwaway PostgreSQL for repository/transaction tests (npm run pg:up).
+# NEVER the dev database: own container name, own project, host port 55432.
+name: interview-pg-test
+
+services:
+  pg-test:
+    image: postgres:16-alpine
+    container_name: interview-pg-test
+    environment:
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: interview_test
+    ports:
+      - "127.0.0.1:55432:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U test -d interview_test"]
+      interval: 1s
+      timeout: 3s
+      retries: 40

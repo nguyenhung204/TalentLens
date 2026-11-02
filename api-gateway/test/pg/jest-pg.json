@@ -1,0 +1,24 @@
+{
+  "moduleFileExtensions": [
+    "js",
+    "json",
+    "ts"
+  ],
+  "rootDir": "../..",
+  "roots": [
+    "<rootDir>/test/pg"
+  ],
+  "testEnvironment": "node",
+  "testRegex": ".*\\.pg-spec\\.ts$",
+  "testTimeout": 30000,
+  "transform": {
+    "^.+\\.(t|j)s$": "ts-jest"
+  },
+  "moduleNameMapper": {
+    "^(\\.{1,2}/.*)\\.js$": "$1",
+    "^@bufbuild/protobuf/wire$": "<rootDir>/node_modules/@bufbuild/protobuf/dist/cjs/wire/index.js"
+  },
+  "modulePaths": [
+    "<rootDir>/node_modules"
+  ]
+}

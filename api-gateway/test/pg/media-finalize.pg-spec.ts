@@ -1,0 +1,304 @@
+import { BadRequestException, NotFoundException } from '@nestjs/common';
+import type { Client as MinioClient } from 'minio';
+import type { FinalizeManifestDto } from '../../src/interviews/dto';
+import { InterviewLifecycleRepository } from '../../src/database/repositories/interview-lifecycle.repository';
+import { InterviewMediaRepository } from '../../src/database/repositories/interview-media.repository';
+import { MediaUploadRepository } from '../../src/database/repositories/media-upload.repository';
+import { OutboxEventRepository } from '../../src/database/repositories/outbox-event.repository';
+import { MediaUploadService } from '../../src/media/media-upload.service';
+import type { MediaSessionAccess } from '../../src/media/media-session-access.service';
+import { OutboxService } from '../../src/outbox/outbox.service';
+import {
+  count,
+  createPgContext,
+  Fixtures,
+  PgContext,
+  resetDatabase,
+} from './setup';
+
+describe('MediaUploadService.finalizeManifest on real PostgreSQL', () => {
+  let ctx: PgContext;
+  let fx: Fixtures;
+  let service: MediaUploadService;
+  let access: { assertWriteAccess: jest.Mock };
+
+  const dto = {
+    chunks: [],
+    summary: { total: 2 },
+  } as unknown as FinalizeManifestDto;
+
+  async function seedSession() {
+    const hr = await fx.user('hr@media.test', ['recruiter']);
+    const org = await fx.org(hr.id);
+    const jd = await fx.jobDescription(hr.id);
+    const campaignId = await fx.campaign(org, hr.id, jd);
+    const candidateId = await fx.candidate(org, 'cand@media.test');
+    await fx.campaignCandidate(campaignId, candidateId);
+    const inviteId = await fx.invite(campaignId, candidateId, 'media-token');
+    await ctx.db.query(
+      `UPDATE invites SET status = 'IN_PROGRESS' WHERE id = $1`,
+      [inviteId],
+    );
+    const candidateUser = await fx.user('cand@media.test');
+    const sessionId = await fx.session(candidateUser.id, jd, 'in_progress');
+    await ctx.db.query(
+      `UPDATE interview_sessions SET campaign_id = $1, candidate_id = $2, invite_id = $3 WHERE id = $4`,
+      [campaignId, candidateId, inviteId, sessionId],
+    );
+    await ctx.db.query(`UPDATE invites SET session_id = $1 WHERE id = $2`, [
+      sessionId,
+      inviteId,
+    ]);
+    return {
+      sessionId,
+      userId: candidateUser.id,
+      campaignId,
+      candidateId,
+      inviteId,
+    };
+  }
+
+  async function reserve(
+    sessionId: string,
+    mediaType: string,
+    chunkIndex: number,
+    status = 'verified',
+  ) {
+    await ctx.db.query(
+      `INSERT INTO media_upload_reservations
+         (session_id, media_type, question_index, chunk_index, minio_path, status)
+       VALUES ($1, $2, 0, $3, $4, $5)`,
+      [
+        sessionId,
+        mediaType,
+        chunkIndex,
+        `s/${sessionId}/${mediaType}-${chunkIndex}.webm`,
+        status,
+      ],
+    );
+  }
+
+  beforeAll(async () => {
+    ctx = await createPgContext();
+    fx = new Fixtures(ctx.db);
+  });
+  afterAll(async () => ctx.close());
+
+  beforeEach(async () => {
+    await resetDatabase(ctx.db);
+    access = { assertWriteAccess: jest.fn().mockResolvedValue({}) };
+    service = new MediaUploadService(
+      new MediaUploadRepository(ctx.db),
+      new InterviewMediaRepository(ctx.db),
+      ctx.tx,
+      new InterviewLifecycleRepository(ctx.db),
+      new OutboxService(new OutboxEventRepository(ctx.db)),
+      access as unknown as MediaSessionAccess,
+      {} as MinioClient,
+      {} as MinioClient,
+    );
+  });
+
+  it('writes manifest, awaiting_media revision, placeholders, rich-media job, completion status and outbox event atomically', async () => {
+    const s = await seedSession();
+    await reserve(s.sessionId, 'video', 0);
+    await reserve(s.sessionId, 'video', 1);
+    await reserve(s.sessionId, 'audio', 0);
+
+    const result = await service.finalizeManifest(s.userId, s.sessionId, dto);
+
+    expect(result).toEqual({ revision: 1, chunk_count: 3, is_complete: true });
+    const session = await ctx.db.query<{ status: string; rev: number }>(
+      `SELECT status, media_manifest_revision AS rev FROM interview_sessions WHERE id = $1`,
+      [s.sessionId],
+    );
+    expect(session.rows[0]).toEqual({ status: 'awaiting_media', rev: 1 });
+    expect(
+      await count(
+        ctx.db,
+        'session_media_manifests',
+        'is_complete AND revision = 1',
+      ),
+    ).toBe(1);
+    expect(await count(ctx.db, 'interview_media')).toBe(3);
+    const job = await ctx.db.query<{
+      manifest_revision: number;
+      status: string;
+    }>(
+      `SELECT manifest_revision, status FROM rich_media_jobs WHERE session_id = $1`,
+      [s.sessionId],
+    );
+    expect(job.rows).toEqual([{ manifest_revision: 1, status: 'pending' }]);
+    const inv = await ctx.db.query<{ status: string }>(
+      `SELECT status FROM invites WHERE id = $1`,
+      [s.inviteId],
+    );
+    expect(inv.rows[0].status).toBe('COMPLETED');
+    const cc = await ctx.db.query<{ status: string }>(
+      `SELECT status FROM campaign_candidates WHERE campaign_id = $1 AND candidate_id = $2`,
+      [s.campaignId, s.candidateId],
+    );
+    expect(cc.rows[0].status).toBe('COMPLETED');
+    const events = await ctx.db.query<{
+      topic: string;
+      payload: { revision: number };
+    }>(`SELECT topic, payload FROM outbox_events`);
+    expect(events.rows).toHaveLength(1);
+    expect(events.rows[0].topic).toBe('session.media_ready');
+    expect(events.rows[0].payload.revision).toBe(1);
+  });
+
+  it('repeated finalization is a new explicit revision: one job row, no duplicate media rows', async () => {
+    const s = await seedSession();
+    await reserve(s.sessionId, 'video', 0);
+    await reserve(s.sessionId, 'audio', 0);
+
+    const first = await service.finalizeManifest(s.userId, s.sessionId, dto);
+    const second = await service.finalizeManifest(s.userId, s.sessionId, dto);
+
+    expect(first.revision).toBe(1);
+    expect(second.revision).toBe(2);
+    expect(await count(ctx.db, 'session_media_manifests')).toBe(2);
+    expect(await count(ctx.db, 'interview_media')).toBe(2); // upsert, not insert
+    const job = await ctx.db.query<{
+      manifest_revision: number;
+      status: string;
+    }>(`SELECT manifest_revision, status FROM rich_media_jobs`);
+    expect(job.rows).toEqual([{ manifest_revision: 2, status: 'pending' }]);
+    expect(await count(ctx.db, 'outbox_events')).toBe(2);
+    const session = await ctx.db.query<{ rev: number }>(
+      `SELECT media_manifest_revision AS rev FROM interview_sessions WHERE id = $1`,
+      [s.sessionId],
+    );
+    expect(session.rows[0].rev).toBe(2);
+  });
+
+  it('a requeue resets an in-flight job (attempts, lease, error) back to pending', async () => {
+    const s = await seedSession();
+    await reserve(s.sessionId, 'video', 0);
+    await service.finalizeManifest(s.userId, s.sessionId, dto);
+    await ctx.db.query(
+      `UPDATE rich_media_jobs SET status = 'failed', attempt_count = 4,
+              last_error = 'boom', lease_token = gen_random_uuid(),
+              lease_expires_at = NOW() + INTERVAL '1 hour'
+        WHERE session_id = $1`,
+      [s.sessionId],
+    );
+
+    await service.finalizeManifest(s.userId, s.sessionId, dto);
+
+    const job = await ctx.db.query<{
+      status: string;
+      attempt_count: number;
+      last_error: string | null;
+      lease_token: string | null;
+    }>(
+      `SELECT status, attempt_count, last_error, lease_token FROM rich_media_jobs`,
+    );
+    expect(job.rows).toEqual([
+      {
+        status: 'pending',
+        attempt_count: 0,
+        last_error: null,
+        lease_token: null,
+      },
+    ]);
+  });
+
+  it('does not downgrade a session already completed', async () => {
+    const s = await seedSession();
+    await reserve(s.sessionId, 'video', 0);
+    await ctx.db.query(
+      `UPDATE interview_sessions SET status = 'completed' WHERE id = $1`,
+      [s.sessionId],
+    );
+    await service.finalizeManifest(s.userId, s.sessionId, dto);
+    const row = await ctx.db.query<{ status: string }>(
+      `SELECT status FROM interview_sessions WHERE id = $1`,
+      [s.sessionId],
+    );
+    expect(row.rows[0].status).toBe('completed');
+  });
+
+  it('rejects with nothing written when there is no verified capture', async () => {
+    const s = await seedSession();
+    await reserve(s.sessionId, 'audio', 0); // audio alone is not capture
+
+    await expect(
+      service.finalizeManifest(s.userId, s.sessionId, dto),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(await count(ctx.db, 'session_media_manifests')).toBe(0);
+    expect(await count(ctx.db, 'rich_media_jobs')).toBe(0);
+    expect(await count(ctx.db, 'outbox_events')).toBe(0);
+  });
+
+  it('rejects while capture chunks are still pending', async () => {
+    const s = await seedSession();
+    await reserve(s.sessionId, 'video', 0);
+    await reserve(s.sessionId, 'video', 1, 'pending');
+    await expect(
+      service.finalizeManifest(s.userId, s.sessionId, dto),
+    ).rejects.toThrow(
+      'Media uploads are still pending; retry finalization shortly',
+    );
+    expect(await count(ctx.db, 'session_media_manifests')).toBe(0);
+  });
+
+  it('rolls everything back when the outbox write (last step) fails', async () => {
+    const s = await seedSession();
+    await reserve(s.sessionId, 'video', 0);
+    const failing = new MediaUploadService(
+      new MediaUploadRepository(ctx.db),
+      new InterviewMediaRepository(ctx.db),
+      ctx.tx,
+      new InterviewLifecycleRepository(ctx.db),
+      {
+        publishEvent: jest.fn().mockRejectedValue(new Error('outbox down')),
+      } as unknown as OutboxService,
+      access as unknown as MediaSessionAccess,
+      {} as MinioClient,
+      {} as MinioClient,
+    );
+
+    await expect(
+      failing.finalizeManifest(s.userId, s.sessionId, dto),
+    ).rejects.toThrow('outbox down');
+
+    const session = await ctx.db.query<{ status: string; rev: number }>(
+      `SELECT status, media_manifest_revision AS rev FROM interview_sessions WHERE id = $1`,
+      [s.sessionId],
+    );
+    expect(session.rows[0]).toEqual({ status: 'in_progress', rev: 0 });
+    expect(await count(ctx.db, 'session_media_manifests')).toBe(0);
+    expect(await count(ctx.db, 'interview_media')).toBe(0);
+    expect(await count(ctx.db, 'rich_media_jobs')).toBe(0);
+    const inv = await ctx.db.query<{ status: string }>(
+      `SELECT status FROM invites WHERE id = $1`,
+      [s.inviteId],
+    );
+    expect(inv.rows[0].status).toBe('IN_PROGRESS');
+  });
+
+  it('an unknown session id is NotFound (after the access check)', async () => {
+    await expect(
+      service.finalizeManifest(
+        '00000000-0000-4000-8000-000000000001',
+        '00000000-0000-4000-8000-000000000002',
+        dto,
+      ),
+    ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('serialises concurrent finalizations of one session (row lock): revisions 1 and 2, no unique-violation', async () => {
+    const s = await seedSession();
+    await reserve(s.sessionId, 'video', 0);
+
+    const results = await Promise.all([
+      service.finalizeManifest(s.userId, s.sessionId, dto),
+      service.finalizeManifest(s.userId, s.sessionId, dto),
+    ]);
+
+    expect(results.map((r) => r.revision).sort()).toEqual([1, 2]);
+    expect(await count(ctx.db, 'session_media_manifests')).toBe(2);
+  });
+});
