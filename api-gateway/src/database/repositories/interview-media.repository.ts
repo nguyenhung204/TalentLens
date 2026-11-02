@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { PoolClient } from 'pg';
 import { BaseRepository } from '../base.repository';
 
 /** Same sanitisation as ai-service ``tts_clips._safe_key_part``. */
@@ -54,5 +55,74 @@ export class InterviewMediaRepository extends BaseRepository {
       [start, sessionId, ttsClipKeyPattern(questionId), provisional],
     );
     return result.rowCount ?? 0;
+  }
+
+  /** Register a client-reported media segment; returns the stored row. */
+  async insertSegment(input: {
+    sessionId: string;
+    questionIndex: number;
+    mediaType: string;
+    minioPath: string;
+    startMs: number;
+    endMs: number;
+  }): Promise<Record<string, unknown>> {
+    const result = await this.query(
+      `INSERT INTO interview_media
+       (session_id, question_index, media_type, minio_path, start_ms, end_ms)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+      [
+        input.sessionId,
+        input.questionIndex,
+        input.mediaType,
+        input.minioPath,
+        input.startMs,
+        input.endMs,
+      ],
+    );
+    return result.rows[0];
+  }
+
+  async listBySession(sessionId: string): Promise<Record<string, unknown>[]> {
+    const result = await this.query(
+      `SELECT * FROM interview_media WHERE session_id = $1 ORDER BY question_index, start_ms`,
+      [sessionId],
+    );
+    return result.rows;
+  }
+
+  /**
+   * Ordering placeholders for a verified chunk: rich-media-worker rewrites
+   * start_ms/end_ms later. Idempotent on (session_id, minio_path).
+   */
+  async upsertChunkPlaceholder(
+    client: PoolClient,
+    input: {
+      sessionId: string;
+      questionIndex: number;
+      mediaType: string;
+      minioPath: string;
+      startMs: number;
+      endMs: number;
+    },
+  ): Promise<void> {
+    await this.queryWith(
+      client,
+      `INSERT INTO interview_media
+           (session_id, question_index, media_type, minio_path, start_ms, end_ms)
+           VALUES ($1,$2,$3,$4,$5,$6)
+           ON CONFLICT (session_id, minio_path) DO UPDATE SET
+             question_index = EXCLUDED.question_index,
+             media_type = EXCLUDED.media_type,
+             start_ms = EXCLUDED.start_ms,
+             end_ms = EXCLUDED.end_ms`,
+      [
+        input.sessionId,
+        input.questionIndex,
+        input.mediaType,
+        input.minioPath,
+        input.startMs,
+        input.endMs,
+      ],
+    );
   }
 }

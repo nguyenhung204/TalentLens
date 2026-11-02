@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import Redis from 'ioredis';
 import { REDIS_CLIENT } from '../common/redis';
-import { DatabaseService } from '../database';
+import { AppSettingRepository, TransactionManager } from '../database';
 import { AdminAuditService } from '../admin-ops/admin-audit.service';
 import type { PlatformSetting } from './interfaces/platform-setting.interface';
 
@@ -20,7 +20,8 @@ export class SettingsService {
   private readonly logger = new Logger(SettingsService.name);
 
   constructor(
-    private readonly db: DatabaseService,
+    private readonly settingsRepo: AppSettingRepository,
+    private readonly tx: TransactionManager,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     @Optional() private readonly audit?: AdminAuditService,
   ) {}
@@ -35,13 +36,8 @@ export class SettingsService {
   }
 
   private async readDatabase(): Promise<PlatformSetting[]> {
-    const result = await this.db.query<Record<string, unknown>>(`
-      SELECT key, value, group_name, label, description, type,
-             options, min_value, max_value, step, updated_at, updated_by
-        FROM platform_settings
-       ORDER BY group_name, key
-    `);
-    return result.rows.map((row) => this.parseRow(row));
+    const rows = await this.settingsRepo.listAll();
+    return rows.map((row) => this.parseRow(row));
   }
 
   /** Return all settings as a flat key→value map — used by internal fetch. */
@@ -69,22 +65,15 @@ export class SettingsService {
     );
     await this.writeCache(next);
 
-    let updated: Awaited<ReturnType<DatabaseService['query']>>;
+    let updated: Record<string, unknown> | undefined;
     try {
-      updated = await this.db.query<Record<string, unknown>>(
-        `UPDATE platform_settings
-          SET value = $1, updated_at = NOW(), updated_by = $2
-        WHERE key = $3
-        RETURNING key, value, group_name, label, description, type,
-                  options, min_value, max_value, step, updated_at, updated_by`,
-        [value, updatedBy, key],
-      );
+      updated = await this.settingsRepo.updateValue(key, value, updatedBy);
     } catch (error) {
       await this.restoreCache(current);
       throw error;
     }
 
-    const setting = this.parseRow(updated.rows[0]);
+    const setting = this.parseRow(updated as Record<string, unknown>);
     try {
       await this.writeCache(
         next.map((item) => (item.key === key ? setting : item)),
@@ -127,42 +116,38 @@ export class SettingsService {
     });
     await this.writeCache(next);
 
-    const client = await this.db.getClient();
     try {
-      await client.query('BEGIN');
-      for (const { key, value } of accepted) {
-        await client.query(
-          `UPDATE platform_settings
-              SET value = $1, updated_at = NOW(), updated_by = $2
-            WHERE key = $3`,
-          [value, updatedBy, key],
-        );
-      }
-      const changes = accepted
-        .map(({ key, value }) => ({
-          key,
-          before: current.find((setting) => setting.key === key)!.value,
-          after: value,
-        }))
-        .filter((change) => change.before !== change.after);
-      if (this.audit && changes.length > 0) {
-        await this.audit.record(
-          {
-            actorUserId: updatedBy,
-            action: 'settings.bulk_update',
-            entityType: 'platform_settings',
-            payload: { changes },
-          },
-          client,
-        );
-      }
-      await client.query('COMMIT');
+      await this.tx.execute(async (client) => {
+        for (const { key, value } of accepted) {
+          await this.settingsRepo.updateValueInTransaction(
+            client,
+            key,
+            value,
+            updatedBy,
+          );
+        }
+        const changes = accepted
+          .map(({ key, value }) => ({
+            key,
+            before: current.find((setting) => setting.key === key)!.value,
+            after: value,
+          }))
+          .filter((change) => change.before !== change.after);
+        if (this.audit && changes.length > 0) {
+          await this.audit.record(
+            {
+              actorUserId: updatedBy,
+              action: 'settings.bulk_update',
+              entityType: 'platform_settings',
+              payload: { changes },
+            },
+            client,
+          );
+        }
+      });
     } catch (err) {
-      await client.query('ROLLBACK');
       await this.restoreCache(current);
       throw err;
-    } finally {
-      client.release();
     }
 
     try {

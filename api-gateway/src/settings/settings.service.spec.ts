@@ -43,34 +43,49 @@ class FakeRedis {
 
 describe('SettingsService cache ordering', () => {
   const dbRow = (value: string) => ({ ...setting(value), options: null });
+  const makeTx = (client: unknown = {}, trace?: string[]) => ({
+    execute: jest.fn(async (work: (c: unknown) => Promise<unknown>) => {
+      trace?.push('db');
+      return work(client);
+    }),
+  });
+  const makeRepo = () => ({
+    listAll: jest.fn(),
+    updateValue: jest.fn(),
+    updateValueInTransaction: jest.fn().mockResolvedValue(undefined),
+  });
 
   it('uses Redis on subsequent reads instead of PostgreSQL', async () => {
     const redis = new FakeRedis();
-    const db = {
-      query: jest.fn().mockResolvedValue({ rows: [dbRow('false')] }),
-    };
-    const service = new SettingsService(db as never, redis as never);
+    const repo = makeRepo();
+    repo.listAll.mockResolvedValue([dbRow('false')]);
+    const service = new SettingsService(
+      repo as never,
+      makeTx() as never,
+      redis as never,
+    );
 
     await service.findAll();
     await service.findAll();
 
-    expect(db.query).toHaveBeenCalledTimes(1);
+    expect(repo.listAll).toHaveBeenCalledTimes(1);
     expect(redis.calls).toEqual(['get', 'cache', 'get']);
   });
 
   it('writes the next cache snapshot before updating PostgreSQL', async () => {
     const redis = new FakeRedis();
     const trace: string[] = [];
-    const db = {
-      query: jest
-        .fn()
-        .mockResolvedValueOnce({ rows: [dbRow('false')] })
-        .mockImplementationOnce(async () => {
-          trace.push('db');
-          return { rows: [dbRow('true')] };
-        }),
-    };
-    const service = new SettingsService(db as never, redis as never);
+    const repo = makeRepo();
+    repo.listAll.mockResolvedValueOnce([dbRow('false')]);
+    repo.updateValue.mockImplementationOnce(async () => {
+      trace.push('db');
+      return dbRow('true');
+    });
+    const service = new SettingsService(
+      repo as never,
+      makeTx() as never,
+      redis as never,
+    );
     await service.findAll();
     redis.calls.length = 0;
     jest.spyOn(redis, 'set').mockImplementation(async (_key, value) => {
@@ -82,17 +97,23 @@ describe('SettingsService cache ordering', () => {
     await service.update('tts.disabled', 'true', adminId);
 
     expect(trace.slice(0, 2)).toEqual(['cache', 'db']);
+    expect(repo.updateValue).toHaveBeenCalledWith(
+      'tts.disabled',
+      'true',
+      adminId,
+    );
   });
 
   it('restores the previous cache snapshot when the database write fails', async () => {
     const redis = new FakeRedis();
-    const db = {
-      query: jest
-        .fn()
-        .mockResolvedValueOnce({ rows: [dbRow('false')] })
-        .mockRejectedValueOnce(new Error('database unavailable')),
-    };
-    const service = new SettingsService(db as never, redis as never);
+    const repo = makeRepo();
+    repo.listAll.mockResolvedValueOnce([dbRow('false')]);
+    repo.updateValue.mockRejectedValueOnce(new Error('database unavailable'));
+    const service = new SettingsService(
+      repo as never,
+      makeTx() as never,
+      redis as never,
+    );
     await service.findAll();
 
     await expect(
@@ -103,13 +124,14 @@ describe('SettingsService cache ordering', () => {
 
   it('does not restore stale cache after a committed update', async () => {
     const redis = new FakeRedis();
-    const db = {
-      query: jest
-        .fn()
-        .mockResolvedValueOnce({ rows: [dbRow('false')] })
-        .mockResolvedValueOnce({ rows: [dbRow('true')] }),
-    };
-    const service = new SettingsService(db as never, redis as never);
+    const repo = makeRepo();
+    repo.listAll.mockResolvedValueOnce([dbRow('false')]);
+    repo.updateValue.mockResolvedValueOnce(dbRow('true'));
+    const service = new SettingsService(
+      repo as never,
+      makeTx() as never,
+      redis as never,
+    );
     await service.findAll();
     let writes = 0;
     jest.spyOn(redis, 'set').mockImplementation(async (_key, value) => {
@@ -128,21 +150,20 @@ describe('SettingsService cache ordering', () => {
   it('writes cache before the database transaction in a bulk update', async () => {
     const redis = new FakeRedis();
     const trace: string[] = [];
-    const client = {
-      query: jest.fn().mockImplementation(async (sql: string) => {
-        trace.push(sql === 'BEGIN' ? 'db' : 'transaction');
-        return { rows: [] };
-      }),
-      release: jest.fn(),
-    };
-    const db = {
-      query: jest
-        .fn()
-        .mockResolvedValueOnce({ rows: [dbRow('false')] })
-        .mockResolvedValueOnce({ rows: [dbRow('true')] }),
-      getClient: jest.fn().mockResolvedValue(client),
-    };
-    const service = new SettingsService(db as never, redis as never);
+    const client = {};
+    const repo = makeRepo();
+    repo.listAll
+      .mockResolvedValueOnce([dbRow('false')])
+      .mockResolvedValueOnce([dbRow('true')]);
+    repo.updateValueInTransaction.mockImplementation(async () => {
+      trace.push('transaction');
+    });
+    const tx = makeTx(client, trace);
+    const service = new SettingsService(
+      repo as never,
+      tx as never,
+      redis as never,
+    );
     await service.findAll();
     jest.spyOn(redis, 'set').mockImplementation(async (_key, value) => {
       trace.push('cache');
@@ -153,30 +174,45 @@ describe('SettingsService cache ordering', () => {
 
     await service.bulkUpdate([{ key: 'tts.disabled', value: 'true' }], adminId);
 
-    expect(trace.slice(0, 2)).toEqual(['cache', 'db']);
-    expect(client.release).toHaveBeenCalledTimes(1);
+    expect(trace.slice(0, 3)).toEqual(['cache', 'db', 'transaction']);
+    expect(repo.updateValueInTransaction).toHaveBeenCalledWith(
+      client,
+      'tts.disabled',
+      'true',
+      adminId,
+    );
+  });
+
+  it('restores the previous cache snapshot when the bulk transaction fails', async () => {
+    const redis = new FakeRedis();
+    const repo = makeRepo();
+    repo.listAll.mockResolvedValueOnce([dbRow('false')]);
+    repo.updateValueInTransaction.mockRejectedValueOnce(new Error('deadlock'));
+    const service = new SettingsService(
+      repo as never,
+      makeTx() as never,
+      redis as never,
+    );
+    await service.findAll();
+
+    await expect(
+      service.bulkUpdate([{ key: 'tts.disabled', value: 'true' }], adminId),
+    ).rejects.toThrow('deadlock');
+    expect(JSON.parse(redis.value!)[0].value).toBe('false');
   });
 
   it('records an audit row with before/after inside the bulk transaction', async () => {
     const redis = new FakeRedis();
-    const sqls: string[] = [];
-    const client = {
-      query: jest.fn().mockImplementation(async (sql: string) => {
-        sqls.push(sql);
-        return { rows: [] };
-      }),
-      release: jest.fn(),
-    };
-    const db = {
-      query: jest
-        .fn()
-        .mockResolvedValueOnce({ rows: [dbRow('false')] })
-        .mockResolvedValueOnce({ rows: [dbRow('true')] }),
-      getClient: jest.fn().mockResolvedValue(client),
-    };
+    const client = {};
+    const repo = makeRepo();
+    repo.listAll
+      .mockResolvedValueOnce([dbRow('false')])
+      .mockResolvedValueOnce([dbRow('true')]);
+    const tx = makeTx(client);
     const audit = { record: jest.fn().mockResolvedValue(undefined) };
     const service = new SettingsService(
-      db as never,
+      repo as never,
+      tx as never,
       redis as never,
       audit as never,
     );
@@ -194,16 +230,19 @@ describe('SettingsService cache ordering', () => {
       },
       client,
     );
-    expect(sqls[sqls.length - 1]).toBe('COMMIT');
+    expect(tx.execute).toHaveBeenCalledTimes(1);
   });
 
   it('rejects a non-string value with 400 instead of crashing', async () => {
     const redis = new FakeRedis();
-    const db = {
-      query: jest.fn().mockResolvedValue({ rows: [dbRow('false')] }),
-      getClient: jest.fn(),
-    };
-    const service = new SettingsService(db as never, redis as never);
+    const repo = makeRepo();
+    repo.listAll.mockResolvedValue([dbRow('false')]);
+    const tx = makeTx();
+    const service = new SettingsService(
+      repo as never,
+      tx as never,
+      redis as never,
+    );
 
     await expect(
       service.bulkUpdate(
@@ -211,7 +250,7 @@ describe('SettingsService cache ordering', () => {
         adminId,
       ),
     ).rejects.toMatchObject({ status: 400 });
-    expect(db.getClient).not.toHaveBeenCalled();
+    expect(tx.execute).not.toHaveBeenCalled();
   });
 });
 

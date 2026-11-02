@@ -26,3 +26,8 @@ export { ConsentRepository } from './consent.repository';
 export { OrganizationRepository } from './organization.repository';
 export { QuestionBankRepository } from './question-bank.repository';
 export { InviteRepository } from './invite.repository';
+export { MediaUploadRepository } from './media-upload.repository';
+export { MediaReviewRepository } from './media-review.repository';
+export { ProctoringEventRepository } from './proctoring-event.repository';
+export { AppSettingRepository } from './app-setting.repository';
+export { RetentionRepository } from './retention.repository';

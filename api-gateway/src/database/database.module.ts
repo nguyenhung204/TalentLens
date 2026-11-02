@@ -26,6 +26,11 @@ import { ConsentRepository } from './repositories/consent.repository';
 import { OrganizationRepository } from './repositories/organization.repository';
 import { QuestionBankRepository } from './repositories/question-bank.repository';
 import { InviteRepository } from './repositories/invite.repository';
+import { MediaUploadRepository } from './repositories/media-upload.repository';
+import { MediaReviewRepository } from './repositories/media-review.repository';
+import { ProctoringEventRepository } from './repositories/proctoring-event.repository';
+import { AppSettingRepository } from './repositories/app-setting.repository';
+import { RetentionRepository } from './repositories/retention.repository';
 
 const REPOSITORIES = [
   SessionRepository,
@@ -52,6 +57,11 @@ const REPOSITORIES = [
   OrganizationRepository,
   QuestionBankRepository,
   InviteRepository,
+  MediaUploadRepository,
+  MediaReviewRepository,
+  ProctoringEventRepository,
+  AppSettingRepository,
+  RetentionRepository,
 ];
 
 /**

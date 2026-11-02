@@ -29,8 +29,17 @@ export {
   OrganizationRepository,
   QuestionBankRepository,
   InviteRepository,
+  MediaUploadRepository,
+  MediaReviewRepository,
+  ProctoringEventRepository,
+  AppSettingRepository,
+  RetentionRepository,
 } from './repositories';
 export type {
   AnswerSubmissionRow,
   WorkflowSubmissionStatus,
 } from './repositories/answer-submission.repository';
+export type {
+  ExpiredMediaCursor,
+  ExpiredMediaRow,
+} from './repositories/retention.repository';

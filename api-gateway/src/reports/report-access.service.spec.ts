@@ -164,29 +164,24 @@ describe('MediaSessionAccess.assertReadAccess', () => {
         },
       ),
     };
-    const query = jest.fn(async (sql: string) => {
-      if (sql.includes('FROM interview_sessions s WHERE s.id')) {
-        return {
-          rows: [
-            {
-              id: 's1',
-              user_id: 'cand-1',
-              campaign_id: 'camp-1',
-              status: 'completed',
-            },
-          ],
-        };
-      }
-      if (sql.includes('organization_members')) {
-        return { rows: isMember ? [{ '?column?': 1 }] : [] };
-      }
-      if (sql.includes('FROM campaigns WHERE id')) {
-        return { rows: [{ organization_id: 'org-1' }] };
-      }
-      return { rows: [] };
-    });
+    const sessions = {
+      findForMediaReadAccess: jest.fn(async () => ({
+        id: 's1',
+        user_id: 'cand-1',
+        campaign_id: 'camp-1',
+        status: 'completed',
+      })),
+    };
+    const campaigns = {
+      isOrgMemberOfCampaign: jest.fn(async () => isMember),
+      findOrganizationId: jest.fn(async () => 'org-1'),
+    };
     return {
-      access: new MediaSessionAccess({ query } as never, auditLog as never),
+      access: new MediaSessionAccess(
+        sessions as never,
+        campaigns as never,
+        auditLog as never,
+      ),
       audits,
     };
   }

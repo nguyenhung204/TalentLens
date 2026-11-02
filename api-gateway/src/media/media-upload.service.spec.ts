@@ -15,25 +15,17 @@ function webmStat(size: number, contentType = 'video/webm') {
 
 function setup(reservation: Record<string, unknown> = {}, snapshotCount = 0) {
   const db = {
-    query: jest.fn().mockImplementation((sql: string) => {
-      const text = String(sql);
-      if (text.includes('SELECT * FROM media_upload_reservations')) {
-        return Promise.resolve({
-          rows: [
-            {
-              id: RESERVATION_ID,
-              media_type: 'video',
-              minio_path: `s3://interview-platform/${OBJECT_NAME}`,
-              ...reservation,
-            },
-          ],
-        });
-      }
-      if (text.includes("media_type = 'proctor_snapshot'")) {
-        return Promise.resolve({ rows: [{ n: snapshotCount }] });
-      }
-      return Promise.resolve({ rows: [] });
+    findReservation: jest.fn().mockResolvedValue({
+      id: RESERVATION_ID,
+      media_type: 'video',
+      minio_path: `s3://interview-platform/${OBJECT_NAME}`,
+      ...reservation,
     }),
+    countActiveSnapshotReservations: jest.fn().mockResolvedValue(snapshotCount),
+    insertPendingReservation: jest.fn().mockResolvedValue(undefined),
+    markReservationFailed: jest.fn().mockResolvedValue(undefined),
+    markReservationVerified: jest.fn().mockResolvedValue(undefined),
+    insertSegment: jest.fn().mockResolvedValue({}),
   };
   const access = {
     assertWriteAccess: jest.fn().mockResolvedValue({ id: SESSION_ID }),
@@ -49,13 +41,17 @@ function setup(reservation: Record<string, unknown> = {}, snapshotCount = 0) {
   const uploads = new MediaUploadService(
     db as any,
     {} as any,
+    { insertSegment: db.insertSegment } as any,
+    {} as any,
+    {} as any,
     {} as any,
     access as any,
     minio as any,
     presign as any,
   );
   const media = new MediaService(
-    db as any,
+    { insertSegment: db.insertSegment } as any,
+    {} as any,
     access as any,
     minio as any,
     presign as any,
@@ -63,11 +59,6 @@ function setup(reservation: Record<string, unknown> = {}, snapshotCount = 0) {
   );
   return { db, minio, presign, uploads, media };
 }
-
-const statusUpdates = (db: { query: jest.Mock }) =>
-  db.query.mock.calls.filter(([sql]) =>
-    String(sql).includes('UPDATE media_upload_reservations'),
-  );
 
 describe('MediaUploadService.verifyChunk', () => {
   const verify = (uploads: MediaUploadService, byteSize = 10) =>
@@ -84,9 +75,11 @@ describe('MediaUploadService.verifyChunk', () => {
       verified: true,
       byte_size: 2_000_000,
     });
-    const [sql, params] = statusUpdates(db)[0];
-    expect(sql).toContain("status = 'verified'");
-    expect(params).toEqual([2_000_000, RESERVATION_ID]);
+    expect(db.markReservationVerified).toHaveBeenCalledWith(
+      RESERVATION_ID,
+      2_000_000,
+    );
+    expect(db.markReservationFailed).not.toHaveBeenCalled();
   });
 
   it('accepts a webm content type with codec parameters', async () => {
@@ -107,7 +100,7 @@ describe('MediaUploadService.verifyChunk', () => {
       'interview-platform',
       OBJECT_NAME,
     );
-    expect(String(statusUpdates(db)[0][0])).toContain("status = 'failed'");
+    expect(db.markReservationFailed).toHaveBeenCalledWith(RESERVATION_ID);
   });
 
   it('rejects a chunk whose stored content type is not webm', async () => {
@@ -123,7 +116,7 @@ describe('MediaUploadService.verifyChunk', () => {
     minio.statObject.mockRejectedValue({ code: 'NotFound' });
 
     await expect(verify(uploads)).rejects.toThrow(/not found in storage/);
-    expect(String(statusUpdates(db)[0][0])).toContain("status = 'failed'");
+    expect(db.markReservationFailed).toHaveBeenCalledWith(RESERVATION_ID);
   });
 
   it('keeps the reservation retryable on a transient storage error', async () => {
@@ -131,7 +124,8 @@ describe('MediaUploadService.verifyChunk', () => {
     minio.statObject.mockRejectedValue(new Error('ETIMEDOUT'));
 
     await expect(verify(uploads)).rejects.toThrow('ETIMEDOUT');
-    expect(statusUpdates(db)).toHaveLength(0);
+    expect(db.markReservationFailed).not.toHaveBeenCalled();
+    expect(db.markReservationVerified).not.toHaveBeenCalled();
     expect(minio.removeObject).not.toHaveBeenCalled();
   });
 });
@@ -163,11 +157,6 @@ describe('MediaUploadService.reserveChunk', () => {
       content_type,
     });
 
-  const insertedReservation = (db: { query: jest.Mock }) =>
-    db.query.mock.calls.find(([sql]) =>
-      String(sql).includes('INSERT INTO media_upload_reservations'),
-    ) as [string, unknown[]];
-
   it('names a Safari mp4 chunk .mp4 and records the declared type', async () => {
     const { db, presign, uploads } = setup();
 
@@ -181,8 +170,13 @@ describe('MediaUploadService.reserveChunk', () => {
       /sessions\/session-1\/video\/q2\/chunk-3-.+\.mp4$/,
     );
     expect(result.content_type).toBe('video/mp4');
-    const [, params] = insertedReservation(db);
-    expect(params[6]).toBe('video/mp4');
+    expect(db.insertPendingReservation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: SESSION_ID,
+        mediaType: 'video',
+        contentType: 'video/mp4',
+      }),
+    );
     expect(presign.presignedPutObject.mock.calls[0][1]).toMatch(/\.mp4$/);
   });
 
@@ -238,7 +232,7 @@ describe('MediaUploadService.verifyChunk typed reservations', () => {
     minio.statObject.mockResolvedValue(webmStat(5000, 'video/webm'));
     await expect(verify(uploads)).rejects.toThrow(/does not match/);
     expect(minio.removeObject).toHaveBeenCalled();
-    expect(String(statusUpdates(db)[0][0])).toContain("status = 'failed'");
+    expect(db.markReservationFailed).toHaveBeenCalledWith(RESERVATION_ID);
   });
 
   it('enforces the 200 KB JPEG policy for snapshots', async () => {
@@ -276,7 +270,7 @@ describe('MediaService.createSegment', () => {
       ).rejects.toThrow(BadRequestException);
     }
     expect(minio.statObject).not.toHaveBeenCalled();
-    expect(db.query).not.toHaveBeenCalled();
+    expect(db.insertSegment).not.toHaveBeenCalled();
   });
 
   it('registers a segment only after the stored object passes the media policy', async () => {
@@ -287,10 +281,10 @@ describe('MediaService.createSegment', () => {
     await expect(
       media.createSegment('user-1', SESSION_ID, segment(path) as any),
     ).rejects.toThrow(BadRequestException);
-    expect(db.query).not.toHaveBeenCalled();
+    expect(db.insertSegment).not.toHaveBeenCalled();
 
     minio.statObject.mockResolvedValue(webmStat(1000));
-    db.query.mockResolvedValueOnce({ rows: [{ id: 'm-1' }] });
+    db.insertSegment.mockResolvedValueOnce({ id: 'm-1' });
     await expect(
       media.createSegment('user-1', SESSION_ID, segment(path) as any),
     ).resolves.toEqual({ id: 'm-1' });

@@ -6,7 +6,13 @@ import {
 } from '@nestjs/common';
 import { Client as MinioClient } from 'minio';
 import { randomUUID } from 'crypto';
-import { DatabaseService, InterviewLifecycleRepository } from '../database';
+import {
+  InterviewLifecycleRepository,
+  InterviewMediaRepository,
+  MediaUploadRepository,
+  SessionRepository,
+  TransactionManager,
+} from '../database';
 import { OutboxService } from '../outbox/outbox.service';
 import { MINIO_CLIENT, MINIO_PRESIGN_CLIENT } from '../files/minio.provider';
 import { RequestMediaUploadDto, ReserveMediaChunkDto } from './dto';
@@ -33,7 +39,10 @@ const EXPIRY = 900;
 @Injectable()
 export class MediaUploadService {
   constructor(
-    private readonly db: DatabaseService,
+    private readonly uploads: MediaUploadRepository,
+    private readonly sessions: SessionRepository,
+    private readonly mediaRepo: InterviewMediaRepository,
+    private readonly tx: TransactionManager,
     private readonly lifecycle: InterviewLifecycleRepository,
     private readonly outbox: OutboxService,
     private readonly access: MediaSessionAccess,
@@ -75,13 +84,9 @@ export class MediaUploadService {
     await this.access.assertWriteAccess(userId, sessionId);
     const isSnapshot = dto.media_type === 'proctor_snapshot';
     if (isSnapshot) {
-      const used = await this.db.query(
-        `SELECT COUNT(*)::int AS n FROM media_upload_reservations
-         WHERE session_id = $1 AND media_type = 'proctor_snapshot'
-           AND status <> 'failed'`,
-        [sessionId],
-      );
-      if ((used.rows[0]?.n ?? 0) >= MAX_PROCTOR_SNAPSHOTS_PER_SESSION) {
+      const used =
+        await this.uploads.countActiveSnapshotReservations(sessionId);
+      if (used >= MAX_PROCTOR_SNAPSHOTS_PER_SESSION) {
         throw new BadRequestException(
           `Proctoring snapshot limit (${MAX_PROCTOR_SNAPSHOTS_PER_SESSION}) reached`,
         );
@@ -96,20 +101,15 @@ export class MediaUploadService {
       : `sessions/${sessionId}/${dto.media_type}/q${dto.question_index}/chunk-${dto.chunk_index}-${reservationId}${extension}`;
     const minioPath = `s3://${BUCKET}/${objectName}`;
 
-    await this.db.query(
-      `INSERT INTO media_upload_reservations
-       (id, session_id, media_type, question_index, chunk_index, minio_path, status, content_type)
-       VALUES ($1,$2,$3,$4,$5,$6,'pending',$7)`,
-      [
-        reservationId,
-        sessionId,
-        dto.media_type,
-        dto.question_index,
-        dto.chunk_index,
-        minioPath,
-        declaredType,
-      ],
-    );
+    await this.uploads.insertPendingReservation({
+      id: reservationId,
+      sessionId,
+      mediaType: dto.media_type,
+      questionIndex: dto.question_index,
+      chunkIndex: dto.chunk_index,
+      minioPath,
+      contentType: declaredType,
+    });
 
     const signed = await this.presignClient.presignedPutObject(
       BUCKET,
@@ -133,14 +133,12 @@ export class MediaUploadService {
   async verifyChunk(userId: string, sessionId: string, dto: VerifyChunkDto) {
     await this.access.assertWriteAccess(userId, sessionId);
 
-    const res = await this.db.query(
-      `SELECT * FROM media_upload_reservations
-       WHERE id = $1 AND session_id = $2`,
-      [dto.reservation_id, sessionId],
+    const row = await this.uploads.findReservation(
+      dto.reservation_id,
+      sessionId,
     );
-    if (!res.rows[0]) throw new NotFoundException('Reservation not found');
+    if (!row) throw new NotFoundException('Reservation not found');
 
-    const row = res.rows[0];
     const path = String(row.minio_path);
     if (!path.startsWith(`s3://${BUCKET}/`)) {
       throw new BadRequestException('Invalid minio path');
@@ -170,19 +168,11 @@ export class MediaUploadService {
       // (the object, if any, was deleted). Storage outages propagate so the
       // client can retry verify without losing the reservation.
       if (error instanceof BadRequestException) {
-        await this.db.query(
-          `UPDATE media_upload_reservations SET status = 'failed' WHERE id = $1`,
-          [dto.reservation_id],
-        );
+        await this.uploads.markReservationFailed(dto.reservation_id);
       }
       throw error;
     }
-    await this.db.query(
-      `UPDATE media_upload_reservations
-       SET status = 'verified', byte_size = $1, verified_at = NOW()
-       WHERE id = $2`,
-      [size, dto.reservation_id],
-    );
+    await this.uploads.markReservationVerified(dto.reservation_id, size);
     return { verified: true, byte_size: size };
   }
 
@@ -193,31 +183,24 @@ export class MediaUploadService {
     dto: FinalizeManifestDto,
   ) {
     await this.access.assertWriteAccess(userId, sessionId);
-    const client = await this.db.getClient();
-    try {
-      await client.query('BEGIN');
-
+    return this.tx.execute(async (client) => {
       // Serialize finalization for this session. This makes a browser retry a
       // new, explicit manifest revision rather than a racing duplicate write.
-      const sessionRes = await client.query(
-        `SELECT media_manifest_revision FROM interview_sessions
-         WHERE id = $1 FOR UPDATE`,
-        [sessionId],
+      const sessionRow = await this.sessions.lockMediaManifestRevision(
+        client,
+        sessionId,
       );
-      if (!sessionRes.rows[0]) throw new NotFoundException('Session not found');
-      const revision = (sessionRes.rows[0].media_manifest_revision ?? 0) + 1;
+      if (!sessionRow) throw new NotFoundException('Session not found');
+      const revision = (sessionRow.media_manifest_revision ?? 0) + 1;
 
-      const reservations = await client.query(
-        `SELECT * FROM media_upload_reservations
-         WHERE session_id = $1
-           AND media_type <> 'proctor_snapshot'
-         ORDER BY media_type, question_index, chunk_index, created_at`,
-        [sessionId],
+      const reservations = await this.uploads.listManifestReservations(
+        client,
+        sessionId,
       );
-      const verifiedRows = reservations.rows.filter(
+      const verifiedRows = reservations.filter(
         (row) => row.status === 'verified',
       );
-      const pendingRows = reservations.rows.filter(
+      const pendingRows = reservations.filter(
         (row) =>
           row.status === 'pending' &&
           (row.media_type === 'video' || row.media_type === 'screen'),
@@ -248,24 +231,17 @@ export class MediaUploadService {
         finalized_at: new Date().toISOString(),
       };
 
-      await client.query(
-        `INSERT INTO session_media_manifests (session_id, revision, manifest, is_complete, finalized_at)
-         VALUES ($1, $2, $3, TRUE, NOW())`,
-        [sessionId, revision, JSON.stringify(manifest)],
+      await this.uploads.insertCompleteManifest(
+        client,
+        sessionId,
+        revision,
+        JSON.stringify(manifest),
       );
 
-      await client.query(
-        `UPDATE interview_sessions
-         SET media_manifest_revision = $1,
-             status = CASE
-               WHEN status IN (
-                 'system_failed', 'forfeited', 'completed',
-                 'evaluating', 'evaluation_failed', 'media_failed'
-               ) THEN status
-               ELSE 'awaiting_media'
-             END
-         WHERE id = $2`,
-        [revision, sessionId],
+      await this.sessions.applyMediaManifestRevision(
+        client,
+        sessionId,
+        revision,
       );
 
       // The interview itself is over once the complete recording is durable.
@@ -276,45 +252,20 @@ export class MediaUploadService {
       // last chunk is usually shorter. rich-media-worker ffprobes each file
       // and rewrites start_ms/end_ms before chapter offsets / PiP seek map.
       for (const chunk of verifiedRows) {
-        await client.query(
-          `INSERT INTO interview_media
-           (session_id, question_index, media_type, minio_path, start_ms, end_ms)
-           VALUES ($1,$2,$3,$4,$5,$6)
-           ON CONFLICT (session_id, minio_path) DO UPDATE SET
-             question_index = EXCLUDED.question_index,
-             media_type = EXCLUDED.media_type,
-             start_ms = EXCLUDED.start_ms,
-             end_ms = EXCLUDED.end_ms`,
-          [
-            sessionId,
-            chunk.question_index,
-            chunk.media_type,
-            chunk.minio_path,
-            chunk.chunk_index * 10_000,
-            (chunk.chunk_index + 1) * 10_000,
-          ],
-        );
+        await this.mediaRepo.upsertChunkPlaceholder(client, {
+          sessionId,
+          questionIndex: chunk.question_index,
+          mediaType: chunk.media_type,
+          minioPath: chunk.minio_path,
+          startMs: chunk.chunk_index * 10_000,
+          endMs: (chunk.chunk_index + 1) * 10_000,
+        });
       }
 
       // The job ledger and outbox event share this transaction with the
       // manifest. Kafka can be unavailable or an event can be duplicated;
       // neither can make the recording disappear from post-processing.
-      await client.query(
-        `INSERT INTO rich_media_jobs
-           (session_id, manifest_revision, status, attempt_count, next_attempt_at,
-            lease_token, lease_expires_at, last_error, updated_at)
-         VALUES ($1, $2, 'pending', 0, NOW(), NULL, NULL, NULL, NOW())
-         ON CONFLICT (session_id) DO UPDATE SET
-           manifest_revision = EXCLUDED.manifest_revision,
-           status = 'pending',
-           attempt_count = 0,
-           next_attempt_at = NOW(),
-           lease_token = NULL,
-           lease_expires_at = NULL,
-           last_error = NULL,
-           updated_at = NOW()`,
-        [sessionId, revision],
-      );
+      await this.uploads.requeueRichMediaJob(client, sessionId, revision);
 
       await this.outbox.publishEvent(client, {
         aggregateType: 'session',
@@ -324,17 +275,11 @@ export class MediaUploadService {
         payload: { sessionId, revision, timestamp: new Date().toISOString() },
       });
 
-      await client.query('COMMIT');
       return {
         revision,
         chunk_count: verifiedRows.length,
         is_complete: true,
       };
-    } catch (e) {
-      await client.query('ROLLBACK');
-      throw e;
-    } finally {
-      client.release();
-    }
+    });
   }
 }

@@ -7,7 +7,11 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Client as MinioClient } from 'minio';
-import { DatabaseService } from '../database';
+import {
+  RetentionRepository,
+  type ExpiredMediaCursor,
+  type ExpiredMediaRow,
+} from '../database';
 import { MINIO_CLIENT } from '../files/minio.provider';
 import { runDetached } from '../common/async-utils';
 
@@ -20,17 +24,7 @@ const RETENTION_MAX_BATCHES_PER_RUN = 100;
 const RETENTION_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const RETENTION_FIRST_RUN_DELAY_MS = 60_000;
 
-interface ExpiredMediaRow {
-  id: string;
-  minio_path: string;
-  /** Postgres text rendering of timestamptz (full microsecond precision). */
-  created_at: string;
-}
-
-interface MediaCursor {
-  createdAt: string;
-  id: string;
-}
+type MediaCursor = ExpiredMediaCursor;
 
 type PurgeOutcome = 'removed' | 'failed' | 'skipped';
 
@@ -47,7 +41,7 @@ export class RetentionService implements OnModuleInit, OnModuleDestroy {
   private startTimer?: NodeJS.Timeout;
 
   constructor(
-    private readonly db: DatabaseService,
+    private readonly retention: RetentionRepository,
     @Inject(MINIO_CLIENT) private readonly minio: MinioClient,
     private readonly config: ConfigService,
   ) {}
@@ -89,33 +83,19 @@ export class RetentionService implements OnModuleInit, OnModuleDestroy {
    *   backlog cannot monopolise MinIO/Postgres; the next run continues.
    */
   async purgeExpiredMedia(): Promise<number> {
-    const lockClient = await this.db.getClient();
-    let locked = false;
-    try {
-      const lock = await lockClient.query<{ locked: boolean }>(
-        'SELECT pg_try_advisory_lock(hashtext($1)) AS locked',
-        [RETENTION_LOCK_NAME],
-      );
-      locked = lock.rows[0]?.locked === true;
-      if (!locked) {
-        this.logger.log('Retention purge already running on another replica');
-        return 0;
-      }
-      return await this.purgeAllBatches();
-    } finally {
-      if (locked) {
-        await lockClient
-          .query('SELECT pg_advisory_unlock(hashtext($1))', [
-            RETENTION_LOCK_NAME,
-          ])
-          .catch((error: unknown) =>
-            this.logger.warn(
-              `Failed to release retention lock: ${error instanceof Error ? error.message : String(error)}`,
-            ),
-          );
-      }
-      lockClient.release();
+    const outcome = await this.retention.withAdvisoryLock(
+      RETENTION_LOCK_NAME,
+      () => this.purgeAllBatches(),
+      (error: unknown) =>
+        this.logger.warn(
+          `Failed to release retention lock: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+    );
+    if (!outcome.acquired) {
+      this.logger.log('Retention purge already running on another replica');
+      return 0;
     }
+    return outcome.result;
   }
 
   private async purgeAllBatches(): Promise<number> {
@@ -156,31 +136,12 @@ export class RetentionService implements OnModuleInit, OnModuleDestroy {
     return removed;
   }
 
-  private async findExpiredBatch(
+  private findExpiredBatch(
     defaultDays: number,
     batchSize: number,
     cursor: MediaCursor | null,
   ): Promise<ExpiredMediaRow[]> {
-    // created_at is read back as text: a JS Date drops microseconds, which
-    // would make the keyset cursor re-select the same row forever.
-    const result = await this.db.query<ExpiredMediaRow>(
-      `SELECT media.id, media.minio_path, media.created_at::text AS created_at
-       FROM interview_media AS media
-       LEFT JOIN LATERAL (
-         SELECT MIN(retention_days) AS retention_days
-         FROM consents
-         WHERE session_id = media.session_id
-       ) AS consent ON TRUE
-       WHERE media.created_at < NOW() - (
-         GREATEST(1, COALESCE(consent.retention_days, $1)) || ' days'
-       )::interval
-         AND ($3::timestamptz IS NULL
-              OR (media.created_at, media.id) > ($3::timestamptz, $4::uuid))
-       ORDER BY media.created_at ASC, media.id ASC
-       LIMIT $2`,
-      [defaultDays, batchSize, cursor?.createdAt ?? null, cursor?.id ?? null],
-    );
-    return result.rows;
+    return this.retention.findExpiredMediaBatch(defaultDays, batchSize, cursor);
   }
 
   /** Object first, then row: a MinIO failure leaves the row for the next run. */
@@ -193,11 +154,8 @@ export class RetentionService implements OnModuleInit, OnModuleDestroy {
     const objectName = path.slice(`s3://${BUCKET}/`.length);
     try {
       await this.minio.removeObject(BUCKET, objectName);
-      const deletion = await this.db.query(
-        'DELETE FROM interview_media WHERE id = $1 AND minio_path = $2',
-        [row.id, path],
-      );
-      return (deletion.rowCount ?? 0) > 0 ? 'removed' : 'skipped';
+      const deleted = await this.retention.deleteMediaRecord(row.id, path);
+      return deleted ? 'removed' : 'skipped';
     } catch (error) {
       this.logger.warn(
         `Failed to purge media ${row.id}: ${

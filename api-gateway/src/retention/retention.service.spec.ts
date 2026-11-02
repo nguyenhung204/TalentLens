@@ -1,4 +1,5 @@
 import { ConfigService } from '@nestjs/config';
+import { RetentionRepository } from '../database';
 import { RetentionService } from './retention.service';
 
 interface MediaRow {
@@ -72,7 +73,7 @@ function makeService(
   batchSize: number,
 ) {
   return new RetentionService(
-    db as never,
+    new RetentionRepository(db as never),
     minio as never,
     new ConfigService({
       MEDIA_RETENTION_DAYS: '90',

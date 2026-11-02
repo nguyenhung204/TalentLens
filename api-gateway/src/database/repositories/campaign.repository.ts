@@ -152,4 +152,27 @@ export class CampaignRepository extends BaseRepository {
     );
     return !!row;
   }
+
+  /** True when the user belongs to the organization that owns the campaign. */
+  async isOrgMemberOfCampaign(
+    campaignId: string,
+    userId: string,
+  ): Promise<boolean> {
+    const row = await this.queryOne(
+      `SELECT 1 FROM campaigns c
+       JOIN organization_members om ON om.org_id = c.organization_id
+       WHERE c.id = $1 AND om.user_id = $2`,
+      [campaignId, userId],
+    );
+    return !!row;
+  }
+
+  /** Owning organization of a campaign; null when missing or unset. */
+  async findOrganizationId(campaignId: string | null): Promise<string | null> {
+    const row = await this.queryOne<{ organization_id: string | null }>(
+      `SELECT organization_id FROM campaigns WHERE id = $1`,
+      [campaignId ?? null],
+    );
+    return row?.organization_id ?? null;
+  }
 }
