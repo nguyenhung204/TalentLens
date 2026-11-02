@@ -37,7 +37,7 @@ func (a *InterviewActivities) EvaluateAnswer(ctx context.Context, input Evaluate
 
 	// Always soft-hydrate: fill JD/competencies when missing, and resolve the
 	// campaign/invite expected answer for this QuestionIndex (not bank samples).
-	hydrated, herr := HydrateSessionContext(ctx, input.JDID, "", input.SessionID, input.QuestionIndex)
+	hydrated, herr := hydrateSessionContextWith(ctx, a.db(), input.JDID, "", input.SessionID, input.QuestionIndex)
 	if herr == nil && hydrated != nil {
 		if req.JobDescriptionText == "" {
 			req.JobDescriptionText = hydrated.JobDescriptionText

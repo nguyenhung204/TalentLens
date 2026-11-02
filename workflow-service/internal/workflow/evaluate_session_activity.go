@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -10,6 +9,7 @@ import (
 	"strings"
 
 	pb "github.com/ai-interview/generated"
+	"github.com/ai-interview/workflow-service/internal/repository"
 	"github.com/ai-interview/workflow-service/internal/tracing"
 	"go.opentelemetry.io/otel/codes"
 	"google.golang.org/grpc/metadata"
@@ -19,7 +19,7 @@ import (
 // of a question's input (question id + follow-up exchanges) inside
 // interview_qa.feedback, so an HR re-evaluation rebuilds the exact same
 // request from the database (api-gateway report-reevaluation.service.ts).
-const evaluationInputFeedbackKey = "evaluation_input"
+const evaluationInputFeedbackKey = repository.EvaluationInputFeedbackKey
 
 // evaluationQARow is one question's evaluation input as stored in interview_qa.
 // Both the closeout activity and the gateway re-evaluation build
@@ -183,38 +183,31 @@ func mergeEvaluationRows(turns []SessionEvaluationTurn, dbRows []evaluationQARow
 	return out
 }
 
-func loadEvaluationRows(ctx context.Context, db *sql.DB, sessionID string) ([]evaluationQARow, error) {
-	rows, err := db.QueryContext(ctx, `
-		SELECT question_index, COALESCE(question_text, ''), COALESCE(answer_text, ''),
-		       COALESCE(expected_concepts::text, '[]'), COALESCE(feedback::text, '{}'),
-		       answer_text_corrected_at IS NOT NULL
-		FROM interview_qa
-		WHERE session_id = $1 AND question_index > 0
-		ORDER BY question_index
-	`, sessionID)
+func loadEvaluationRows(ctx context.Context, store Store, sessionID string) ([]evaluationQARow, error) {
+	stored, err := store.LoadEvaluationRows(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []evaluationQARow
-	for rows.Next() {
-		var row evaluationQARow
-		var concepts, feedback string
-		if err := rows.Scan(&row.QuestionIndex, &row.QuestionText, &row.AnswerText, &concepts, &feedback, &row.Corrected); err != nil {
-			return nil, err
+	for _, r := range stored {
+		row := evaluationQARow{
+			QuestionIndex: r.QuestionIndex,
+			QuestionText:  r.QuestionText,
+			AnswerText:    r.AnswerText,
+			Corrected:     r.Corrected,
 		}
-		_ = json.Unmarshal([]byte(concepts), &row.ExpectedConcepts)
-		row.Feedback = json.RawMessage(feedback)
+		_ = json.Unmarshal([]byte(r.ExpectedConceptsJSON), &row.ExpectedConcepts)
+		row.Feedback = json.RawMessage(r.FeedbackJSON)
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // persistEvaluationInput makes the database hold everything the request was
 // built from: a row per asked question (unanswered ones included) and the
 // evaluator-only input under feedback.evaluation_input. Best-effort: a
 // failure only means a later re-evaluation may see less context.
-func persistEvaluationInput(ctx context.Context, db *sql.DB, sessionID string, rows []evaluationQARow) {
+func persistEvaluationInput(ctx context.Context, store Store, sessionID string, rows []evaluationQARow) {
 	for _, row := range rows {
 		payload, err := json.Marshal(evaluationInputFeedback{QuestionID: row.questionID, Exchanges: row.exchanges})
 		if err != nil {
@@ -224,18 +217,7 @@ func persistEvaluationInput(ctx context.Context, db *sql.DB, sessionID string, r
 		if questionText == "" {
 			questionText = row.questionID
 		}
-		if _, err := db.ExecContext(ctx, `
-			INSERT INTO interview_qa (session_id, question_index, question_text, feedback)
-			VALUES ($1, $2, $3, jsonb_build_object('`+evaluationInputFeedbackKey+`', $4::jsonb))
-			ON CONFLICT (session_id, question_index) DO UPDATE SET
-				question_text = CASE
-					WHEN NULLIF(BTRIM(COALESCE(interview_qa.question_text, '')), '') IS NULL
-					THEN EXCLUDED.question_text
-					ELSE interview_qa.question_text
-				END,
-				feedback = COALESCE(interview_qa.feedback, '{}'::jsonb)
-					|| jsonb_build_object('`+evaluationInputFeedbackKey+`', $4::jsonb)
-		`, sessionID, row.QuestionIndex, questionText, string(payload)); err != nil {
+		if err := store.UpsertEvaluationInput(ctx, sessionID, row.QuestionIndex, questionText, string(payload)); err != nil {
 			log.Printf("[EvaluateSession] persist evaluation input failed: session=%s q=%d err=%v",
 				sessionID, row.QuestionIndex, err)
 		}
@@ -250,18 +232,18 @@ func (a *InterviewActivities) EvaluateSession(ctx context.Context, input Evaluat
 	defer span.End()
 
 	jdText := ""
-	hydrated, herr := HydrateSessionContext(ctx, input.JDID, "", input.SessionID, 0)
+	hydrated, herr := hydrateSessionContextWith(ctx, a.db(), input.JDID, "", input.SessionID, 0)
 	if herr == nil && hydrated != nil {
 		jdText = hydrated.JobDescriptionText
 	}
 
 	var dbRows []evaluationQARow
 	if input.SessionID != "" {
-		if db, err := getHydrateDB(); err == nil && db != nil {
-			if loaded, lerr := loadEvaluationRows(ctx, db, input.SessionID); lerr == nil {
+		if store := a.db(); store.Connect() == nil {
+			if loaded, lerr := loadEvaluationRows(ctx, store, input.SessionID); lerr == nil {
 				dbRows = loaded
 				merged := mergeEvaluationRows(input.Turns, dbRows)
-				persistEvaluationInput(ctx, db, input.SessionID, merged)
+				persistEvaluationInput(ctx, store, input.SessionID, merged)
 			} else {
 				log.Printf("[EvaluateSession] load interview_qa failed: session=%s err=%v", input.SessionID, lerr)
 			}
@@ -273,7 +255,7 @@ func (a *InterviewActivities) EvaluateSession(ctx context.Context, input Evaluat
 	// source the gateway re-evaluation reads), never from the caller.
 	expected := map[int]string{}
 	for _, row := range rows {
-		if idxHydrated, hErr := HydrateSessionContext(ctx, input.JDID, "", input.SessionID, row.QuestionIndex); hErr == nil && idxHydrated != nil {
+		if idxHydrated, hErr := hydrateSessionContextWith(ctx, a.db(), input.JDID, "", input.SessionID, row.QuestionIndex); hErr == nil && idxHydrated != nil {
 			expected[row.QuestionIndex] = idxHydrated.ExpectedAnswer
 		}
 	}

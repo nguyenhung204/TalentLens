@@ -3,13 +3,12 @@ package workflow
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"github.com/ai-interview/workflow-service/internal/dbconfig"
 	"log"
 	"time"
 
-	"github.com/lib/pq"
+	"github.com/ai-interview/workflow-service/internal/repository"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
@@ -38,16 +37,6 @@ type AuditLogPayload struct {
 // succeed; Temporal fails the workflow immediately instead of retrying it.
 const invalidPayloadErrorType = "InvalidPayload"
 
-// insertAuditLogSQL writes one audit row per AuditLogWorkflow run. The
-// idempotency key (workflow ID + run ID) makes a retried attempt whose first
-// INSERT committed - but whose completion was lost - a no-op instead of a
-// duplicate row (unique index from migration 37).
-const insertAuditLogSQL = `
-	INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, payload, created_at, idempotency_key)
-	VALUES ($1::uuid, $2, $3, $4::uuid, $5::jsonb, $6::timestamptz, $7)
-	ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
-`
-
 func invalidPayload(message string) error {
 	return temporal.NewNonRetryableApplicationError(message, invalidPayloadErrorType, nil)
 }
@@ -60,11 +49,13 @@ func auditLogIdempotencyKey(workflowID, runID string) string {
 // BackgroundActivities holds the activity implementations for consolidated
 // background tasks (email notifications, audit logging). These are triggered
 // by the NestJS Temporal Client on the "background-tasks" task queue.
-type BackgroundActivities struct{}
+type BackgroundActivities struct {
+	store Store
+}
 
 // NewBackgroundActivities creates a new BackgroundActivities instance.
 func NewBackgroundActivities() *BackgroundActivities {
-	return &BackgroundActivities{}
+	return &BackgroundActivities{store: defaultStore}
 }
 
 // --- Workflow Definitions ---
@@ -175,13 +166,13 @@ func (a *BackgroundActivities) WriteAuditLog(ctx context.Context, payload AuditL
 	if !dbconfig.Configured() {
 		// Local/dev runs without Postgres keep the previous log-only behaviour.
 		log.Printf("[WriteAuditLog] no DATABASE_URL / DB_HOST configured; audit entry is log-only")
-	} else if err := persistAuditLog(ctx, payload, string(detailsJSON), timestamp,
+	} else if err := a.persistAuditLog(ctx, payload, string(detailsJSON), timestamp,
 		auditLogIdempotencyKey(info.WorkflowExecution.ID, info.WorkflowExecution.RunID)); err != nil {
 		// Surface the failure so Temporal retries instead of silently dropping
 		// the audit row. Bad data (invalid uuid, constraint violation) cannot
 		// succeed on retry and fails the workflow immediately.
 		log.Printf("[WriteAuditLog] DB persist failed: %v", err)
-		if isPermanentPGError(err) {
+		if repository.IsPermanentError(err) {
 			return temporal.NewNonRetryableApplicationError(
 				fmt.Sprintf("audit log rejected by database: %v", err), "AuditLogInvalid", err)
 		}
@@ -194,30 +185,20 @@ func (a *BackgroundActivities) WriteAuditLog(ctx context.Context, payload AuditL
 	return nil
 }
 
-func persistAuditLog(ctx context.Context, payload AuditLogPayload, detailsJSON, timestamp, idempotencyKey string) error {
+func (a *BackgroundActivities) persistAuditLog(ctx context.Context, payload AuditLogPayload, detailsJSON, timestamp, idempotencyKey string) error {
 	// Reuse the process-wide pool: opening a pool per audit write paid a TCP +
 	// auth handshake every call and could exhaust Postgres connections.
-	db, err := getHydrateDB()
-	if err != nil {
+	store := a.db()
+	if err := store.Connect(); err != nil {
 		return err
 	}
-
-	var resourceID interface{}
-	if payload.ResourceID != "" {
-		resourceID = payload.ResourceID
-	}
-	_, err = db.ExecContext(ctx, insertAuditLogSQL,
-		payload.UserID, payload.Action, payload.Resource, resourceID, detailsJSON, timestamp, idempotencyKey)
-	return err
-}
-
-// isPermanentPGError reports Postgres errors that a retry cannot fix:
-// class 22 (data exception, e.g. invalid uuid) and 23 (integrity violation).
-func isPermanentPGError(err error) bool {
-	var pqErr *pq.Error
-	if !errors.As(err, &pqErr) {
-		return false
-	}
-	class := pqErr.Code.Class()
-	return class == "22" || class == "23"
+	return store.InsertAuditLog(ctx, repository.AuditLogRow{
+		UserID:         payload.UserID,
+		Action:         payload.Action,
+		Resource:       payload.Resource,
+		ResourceID:     payload.ResourceID,
+		DetailsJSON:    detailsJSON,
+		Timestamp:      timestamp,
+		IdempotencyKey: idempotencyKey,
+	})
 }

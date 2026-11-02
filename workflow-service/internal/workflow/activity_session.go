@@ -79,31 +79,15 @@ func (a *InterviewActivities) CheckOfflineReady(ctx context.Context, input Check
 	if input.SessionID == "" {
 		return &OfflineReadyStatus{Ready: true}, nil
 	}
-	db, err := getHydrateDB()
-	if err != nil {
+	store := a.db()
+	if err := store.Connect(); err != nil {
 		return nil, fmt.Errorf("CheckOfflineReady db: %w", err)
 	}
-	var withAudio, decided int
-	var richMediaReady bool
-	err = db.QueryRowContext(ctx, `
-		SELECT
-		  COUNT(*) FILTER (
-		    WHERE NULLIF(BTRIM(answer_audio_path), '') IS NOT NULL
-		  ),
-		  COUNT(*) FILTER (
-		    WHERE NULLIF(BTRIM(answer_audio_path), '') IS NOT NULL
-		      AND COALESCE(feedback->>'transcript_source', '') IN ('offline', 'live_kept', 'offline_failed', 'llm_adjudicated')
-		  ),
-			EXISTS (
-				SELECT 1 FROM interview_pip_media
-				WHERE session_id = $1 AND status = 'ready'
-			)
-		FROM interview_qa
-		WHERE session_id = $1
-	`, input.SessionID).Scan(&withAudio, &decided, &richMediaReady)
+	r, err := store.OfflineReadiness(ctx, input.SessionID)
 	if err != nil {
 		return nil, fmt.Errorf("CheckOfflineReady query: %w", err)
 	}
+	withAudio, decided, richMediaReady := r.WithAudio, r.Decided, r.RichMediaReady
 	ready := richMediaReady && (withAudio == 0 || decided >= withAudio)
 	return &OfflineReadyStatus{
 		Ready:          ready,
@@ -119,37 +103,24 @@ func (a *InterviewActivities) SyncPendingAnswers(ctx context.Context, input Sync
 	if len(input.Pending) == 0 {
 		return input.Pending, nil
 	}
-	db, err := getHydrateDB()
-	if err != nil {
+	store := a.db()
+	if err := store.Connect(); err != nil {
 		return nil, fmt.Errorf("SyncPendingAnswers db: %w", err)
 	}
-	rows, err := db.QueryContext(ctx, `
-		SELECT question_index, COALESCE(answer_text, ''), COALESCE(answer_audio_path, '')
-		FROM interview_qa
-		WHERE session_id = $1
-	`, input.SessionID)
+	answers, err := store.ListAnswers(ctx, input.SessionID)
 	if err != nil {
 		return nil, fmt.Errorf("SyncPendingAnswers query: %w", err)
 	}
-	defer rows.Close()
 
 	byIndex := map[int]struct {
 		text string
 		path string
 	}{}
-	for rows.Next() {
-		var qi int
-		var text, path string
-		if scanErr := rows.Scan(&qi, &text, &path); scanErr != nil {
-			return nil, scanErr
-		}
-		byIndex[qi] = struct {
+	for _, r := range answers {
+		byIndex[r.QuestionIndex] = struct {
 			text string
 			path string
-		}{text: text, path: path}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+		}{text: r.Text, path: r.AudioPath}
 	}
 
 	out := make([]PendingAnswer, len(input.Pending))
@@ -185,22 +156,12 @@ func (a *InterviewActivities) AppendCrossAnswer(ctx context.Context, input Appen
 	if input.QuestionIndex <= 0 || strings.TrimSpace(input.Excerpt) == "" || input.SessionID == "" {
 		return nil
 	}
-	db, err := getHydrateDB()
-	if err != nil || db == nil {
+	store := a.db()
+	if err := store.Connect(); err != nil {
 		return fmt.Errorf("AppendCrossAnswer db: %w", err)
 	}
 	excerpt := strings.TrimSpace(input.Excerpt)
-	_, err = db.ExecContext(ctx, `
-		UPDATE interview_qa
-		SET answer_text = CASE
-			WHEN NULLIF(BTRIM(COALESCE(answer_text, '')), '') IS NULL THEN $3
-			WHEN answer_text = $3
-			  OR RIGHT(answer_text, LENGTH($3) + 1) = E'\n' || $3
-			THEN answer_text
-			ELSE answer_text || E'\n' || $3
-		END
-		WHERE session_id = $1 AND question_index = $2
-	`, input.SessionID, input.QuestionIndex, excerpt)
+	err := store.AppendCrossAnswer(ctx, input.SessionID, input.QuestionIndex, excerpt)
 	if err != nil {
 		return fmt.Errorf("AppendCrossAnswer update: %w", err)
 	}

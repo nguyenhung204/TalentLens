@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"github.com/ai-interview/workflow-service/internal/dbconfig"
 	"log"
 	"net"
@@ -10,7 +9,6 @@ import (
 	"os/signal"
 	"syscall"
 
-	_ "github.com/lib/pq"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.temporal.io/sdk/client"
 	"google.golang.org/grpc"
@@ -22,6 +20,7 @@ import (
 	"github.com/ai-interview/workflow-service/internal/analytics"
 	grpcserver "github.com/ai-interview/workflow-service/internal/grpc"
 	kafkaconsumer "github.com/ai-interview/workflow-service/internal/kafka"
+	"github.com/ai-interview/workflow-service/internal/repository"
 	"github.com/ai-interview/workflow-service/internal/tracing"
 	"github.com/ai-interview/workflow-service/internal/worker"
 	bgworkflow "github.com/ai-interview/workflow-service/internal/workflow"
@@ -46,6 +45,10 @@ func main() {
 	// exit non-zero: nothing re-initialises workers, the Kafka consumer or the
 	// servicer later, so running on would only report NOT_SERVING forever. A
 	// clean exit lets the orchestrator's restart policy recover the service.
+	// Wire the Postgres repository (lazy pool) used by activities, hydration
+	// and the audit log. Must happen before the activities are constructed.
+	bgworkflow.SetDefaultStore(repository.NewPostgres())
+
 	workerCfg := worker.DefaultPoolConfig()
 	workerPool, err := worker.NewPool(ctx, workerCfg)
 	workerReady := false
@@ -123,14 +126,14 @@ func main() {
 	// Register WorkflowService gRPC servicer
 	// Pass the Temporal client if available so RPCs can delegate to real workflows.
 	databaseURL := dbconfig.DSN()
-	var analyticsDB *sql.DB
-	if db, dbErr := sql.Open("postgres", databaseURL); dbErr == nil {
-		analyticsDB = db
-		defer db.Close()
+	var analyticsStore analytics.SessionStatsStore
+	if repo, dbErr := repository.OpenAnalytics(databaseURL); dbErr == nil {
+		analyticsStore = repo
+		defer repo.Close()
 	} else {
 		log.Printf("WARNING: analytics database unavailable; GetAnalytics will return UNAVAILABLE: %v", dbErr)
 	}
-	analyticsAgg := analytics.NewAggregator(analyticsDB)
+	analyticsAgg := analytics.NewAggregator(analyticsStore)
 	var temporalClientForServicer client.Client
 	if workerReady {
 		temporalClientForServicer = workerPool.Client()

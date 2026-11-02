@@ -22,6 +22,7 @@ type InterviewActivities struct {
 	aiClient      pb.AIServiceClient
 	conn          *grpc.ClientConn
 	kafkaProducer *kafka.Producer
+	store         Store
 }
 
 // NewInterviewActivities creates InterviewActivities with a traced gRPC connection
@@ -49,6 +50,7 @@ func NewInterviewActivities() (*InterviewActivities, error) {
 		aiClient:      client,
 		conn:          conn,
 		kafkaProducer: producer,
+		store:         defaultStore,
 	}, nil
 }
 
@@ -58,6 +60,7 @@ func NewInterviewActivitiesWithClient(client pb.AIServiceClient, producer *kafka
 	return &InterviewActivities{
 		aiClient:      client,
 		kafkaProducer: producer,
+		store:         defaultStore,
 	}
 }
 

@@ -43,7 +43,7 @@ func (a *InterviewActivities) GenerateQuestion(ctx context.Context, input Genera
 
 	// Always soft-hydrate from Postgres so HR-prescribed campaign/invite
 	// questions are used even when JD/CV text was already supplied.
-	hydrated, herr := HydrateSessionContext(ctx, input.JDID, input.CVID, input.SessionID, input.QuestionIndex)
+	hydrated, herr := hydrateSessionContextWith(ctx, a.db(), input.JDID, input.CVID, input.SessionID, input.QuestionIndex)
 	hrPrescribed := false
 	if herr == nil && hydrated != nil {
 		if req.JobDescriptionText == "" {
@@ -84,7 +84,7 @@ func (a *InterviewActivities) GenerateQuestion(ctx context.Context, input Genera
 				ExpectedConcepts: nil,
 				QuestionIndex:    input.QuestionIndex,
 			}
-			persistExpectedConcepts(ctx, input.SessionID, rec)
+			a.persistExpectedConcepts(ctx, input.SessionID, rec)
 			return rec, nil
 		}
 		span.RecordError(err)
@@ -114,18 +114,18 @@ func (a *InterviewActivities) GenerateQuestion(ctx context.Context, input Genera
 		ExpectedConcepts: append([]string(nil), resp.GetExpectedConcepts()...),
 		QuestionIndex:    input.QuestionIndex,
 	}
-	persistExpectedConcepts(ctx, input.SessionID, rec)
+	a.persistExpectedConcepts(ctx, input.SessionID, rec)
 	return rec, nil
 }
 
 // persistExpectedConcepts writes GenerateQuestion rubric onto interview_qa.
 // Best-effort: Temporal remains source of truth if Postgres is unavailable.
-func persistExpectedConcepts(ctx context.Context, sessionID string, rec *QuestionRecord) {
+func (a *InterviewActivities) persistExpectedConcepts(ctx context.Context, sessionID string, rec *QuestionRecord) {
 	if rec == nil || sessionID == "" || rec.QuestionIndex <= 0 || len(rec.ExpectedConcepts) == 0 {
 		return
 	}
-	db, err := getHydrateDB()
-	if err != nil || db == nil {
+	store := a.db()
+	if err := store.Connect(); err != nil {
 		return
 	}
 	payload, err := json.Marshal(rec.ExpectedConcepts)
@@ -139,23 +139,7 @@ func persistExpectedConcepts(ctx context.Context, sessionID string, rec *Questio
 	if questionText == "" {
 		questionText = rec.QuestionID
 	}
-	_, err = db.ExecContext(ctx, `
-		INSERT INTO interview_qa (session_id, question_index, question_text, expected_concepts)
-		VALUES ($1, $2, $3, $4::jsonb)
-		ON CONFLICT (session_id, question_index)
-		DO UPDATE SET
-			expected_concepts = CASE
-				WHEN interview_qa.expected_concepts IS NULL
-				  OR interview_qa.expected_concepts = '[]'::jsonb
-				THEN EXCLUDED.expected_concepts
-				ELSE interview_qa.expected_concepts
-			END,
-			question_text = CASE
-				WHEN NULLIF(BTRIM(COALESCE(interview_qa.question_text, '')), '') IS NULL
-				THEN EXCLUDED.question_text
-				ELSE interview_qa.question_text
-			END
-	`, sessionID, rec.QuestionIndex, questionText, string(payload))
+	err = store.UpsertExpectedConcepts(ctx, sessionID, rec.QuestionIndex, questionText, string(payload))
 	if err != nil {
 		log.Printf("[GenerateQuestion] persist expected_concepts failed: session=%s q=%d err=%v",
 			sessionID, rec.QuestionIndex, err)

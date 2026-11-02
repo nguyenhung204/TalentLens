@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ai-interview/workflow-service/internal/repository"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -65,12 +66,12 @@ func (r *fakeRows) Next(dest []driver.Value) error {
 
 func init() { sql.Register("analytics-fake", fakeDriver{}) }
 
-func openFake(t *testing.T, mode string) *sql.DB {
+func openFake(t *testing.T, mode string) *repository.Analytics {
 	t.Helper()
 	db, err := sql.Open("analytics-fake", mode)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
-	return db
+	return repository.NewAnalytics(db)
 }
 
 func TestQuery_ReturnsDatabaseAggregate(t *testing.T) {

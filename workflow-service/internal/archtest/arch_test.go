@@ -66,11 +66,14 @@ func TestWorkflowDomainFilesArePure(t *testing.T) {
 			case strings.Contains(imp, "kafka"),
 				strings.HasPrefix(imp, "google.golang.org/grpc"),
 				imp == "database/sql",
+				strings.Contains(imp, "github.com/lib/pq"),
+				strings.Contains(imp, "jackc/pgx"),
+				strings.Contains(imp, "internal/repository"),
 				strings.Contains(imp, "/generated/go"),
 				strings.HasSuffix(imp, "/pb"),
 				strings.Contains(imp, "internal/dbconfig"),
 				strings.Contains(imp, "internal/grpc"):
-				t.Errorf("%s imports %q: domain files must stay free of kafka/grpc/database/sql/pb", name, imp)
+				t.Errorf("%s imports %q: domain files must stay free of kafka/grpc/database/sql/postgres driver/repository/pb", name, imp)
 			}
 		}
 	}

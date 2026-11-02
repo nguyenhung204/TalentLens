@@ -30,7 +30,7 @@ func (a *InterviewActivities) RouteNextTurn(ctx context.Context, input RouteNext
 	jdText := input.JobDescriptionText
 	cvSummary := input.CvSummary
 	if jdText == "" || cvSummary == "" {
-		hydrated, herr := HydrateSessionContext(ctx, input.JDID, input.CVID, input.SessionID, 0)
+		hydrated, herr := hydrateSessionContextWith(ctx, a.db(), input.JDID, input.CVID, input.SessionID, 0)
 		if herr == nil && hydrated != nil {
 			if jdText == "" {
 				jdText = hydrated.JobDescriptionText
