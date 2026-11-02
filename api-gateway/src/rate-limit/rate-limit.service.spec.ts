@@ -42,7 +42,7 @@ describe('RateLimitService', () => {
     it('should load rate limit configs from PostgreSQL', async () => {
       await service.onModuleInit();
       expect(mockPool.query).toHaveBeenCalledWith(
-        'SELECT id, endpoint_pattern, max_requests, window_seconds FROM rate_limit_config',
+        'SELECT id, endpoint_pattern, max_requests, window_seconds, http_method, exempt FROM rate_limit_config',
       );
     });
 
@@ -201,6 +201,147 @@ describe('RateLimitService', () => {
 
       // Verify that zremrangebyscore was called (key formation validated indirectly)
       expect(pipelineMock.zremrangebyscore).toHaveBeenCalled();
+    });
+  });
+
+  describe('deterministic matching, exemptions, reload, fail-open', () => {
+    const row = (
+      id: string,
+      endpoint_pattern: string,
+      extra: Partial<RateLimitConfig> = {},
+    ): RateLimitConfig => ({
+      id,
+      endpoint_pattern,
+      max_requests: 10,
+      window_seconds: 60,
+      ...extra,
+    });
+    const load = async (rows: RateLimitConfig[]) => {
+      mockPool.query.mockResolvedValue({ rows });
+      await service.loadConfigs();
+    };
+
+    it('picks the most specific pattern regardless of row order', async () => {
+      await load([
+        row('1', '/*'),
+        row('2', '/cv/*'),
+        row('3', '/cv/*/analyze'),
+      ]);
+      expect(service.findConfigForEndpoint('/cv/:id/analyze')?.id).toBe('3');
+      expect(service.findConfigForEndpoint('/cv/:id')?.id).toBe('2');
+      expect(service.findConfigForEndpoint('/users')?.id).toBe('1');
+      await load([
+        row('3', '/cv/*/analyze'),
+        row('2', '/cv/*'),
+        row('1', '/*'),
+      ]);
+      expect(service.findConfigForEndpoint('/cv/:id/analyze')?.id).toBe('3');
+    });
+
+    it('breaks ties by method-specific, then id', async () => {
+      await load([row('b', '/x/*'), row('a', '/x/*', { http_method: 'post' })]);
+      expect(service.findConfigForEndpoint('/x/y', 'POST')?.id).toBe('a');
+      expect(service.findConfigForEndpoint('/x/y', 'GET')?.id).toBe('b');
+      await load([row('2', '/y/*'), row('1', '/y/*')]);
+      expect(service.findConfigForEndpoint('/y/z')?.id).toBe('1');
+    });
+
+    it('applies method-specific rows only to that method', async () => {
+      await load([row('1', '/cv/*/analyze', { http_method: 'POST' })]);
+      expect(
+        service.findConfigForEndpoint('/cv/:id/analyze', 'POST'),
+      ).toBeDefined();
+      expect(
+        service.findConfigForEndpoint('/cv/:id/analyze', 'GET'),
+      ).toBeUndefined();
+    });
+
+    it('never throttles built-in exempt routes even with a catch-all', async () => {
+      await load([row('1', '/*')]);
+      for (const p of [
+        '/health',
+        '/health/ready',
+        '/metrics',
+        '/socket.io/',
+        '/internal/settings/x',
+        '/auth/refresh',
+        '/interviews/sessions/:sessionId/checkpoint',
+        '/media/sessions/:sessionId/reserve-chunk',
+      ]) {
+        expect(service.findConfigForEndpoint(p, 'POST')).toBeUndefined();
+      }
+      expect(service.findConfigForEndpoint('/campaigns')).toBeDefined();
+    });
+
+    it('honours exempt allowlist rows when they are the most specific match', async () => {
+      await load([row('1', '/*'), row('2', '/reports/live', { exempt: true })]);
+      expect(service.findConfigForEndpoint('/reports/live')).toBeUndefined();
+      expect(service.findConfigForEndpoint('/reports/other')?.id).toBe('1');
+    });
+
+    it('escapes regex metacharacters in patterns', async () => {
+      await load([row('1', '/a.b/*')]);
+      expect(service.findConfigForEndpoint('/aXb/c')).toBeUndefined();
+      expect(service.findConfigForEndpoint('/a.b/c')?.id).toBe('1');
+    });
+
+    it('falls back to legacy columns when the new ones are missing', async () => {
+      mockPool.query
+        .mockRejectedValueOnce(new Error('column "exempt" does not exist'))
+        .mockResolvedValueOnce({ rows: [row('1', '/*')] });
+      await service.loadConfigs();
+      expect(service.findConfigForEndpoint('/campaigns')?.id).toBe('1');
+    });
+
+    it('reloads periodically and keeps the last good set on failure', async () => {
+      jest.useFakeTimers();
+      try {
+        await load([row('1', '/*')]);
+        await service.onModuleInit();
+        mockPool.query.mockResolvedValue({ rows: [row('9', '/*')] });
+        await jest.advanceTimersByTimeAsync(60_000);
+        expect(service.findConfigForEndpoint('/campaigns')?.id).toBe('9');
+
+        mockPool.query.mockRejectedValue(new Error('db down'));
+        await jest.advanceTimersByTimeAsync(60_000);
+        expect(service.findConfigForEndpoint('/campaigns')?.id).toBe('9');
+      } finally {
+        service.onModuleDestroy();
+        jest.useRealTimers();
+      }
+    });
+
+    it('fails open when Redis throws', async () => {
+      mockRedis.pipeline.mockImplementation(() => {
+        throw new Error('redis down');
+      });
+      const result = await service.checkRateLimit('u', '/x', row('1', '/*'));
+      expect(result.allowed).toBe(true);
+    });
+
+    it('keys method-specific rows separately', async () => {
+      const calls: string[] = [];
+      mockRedis.pipeline.mockImplementation(() => {
+        const p: any = {
+          zremrangebyscore: (k: string) => (calls.push(k), p),
+          zcard: () => p,
+          zrange: () => p,
+          zadd: () => p,
+          expire: () => p,
+          exec: async () => [
+            [null, 0],
+            [null, 0],
+            [null, []],
+          ],
+        };
+        return p;
+      });
+      await service.checkRateLimit(
+        'u',
+        '/x',
+        row('1', '/x', { http_method: 'post' }),
+      );
+      expect(calls[0]).toBe('rate_limit:u:POST:/x');
     });
   });
 });

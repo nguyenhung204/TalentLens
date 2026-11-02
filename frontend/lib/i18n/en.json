@@ -1858,5 +1858,6 @@
   "dashboard.closes": "Closes {date}",
   "dashboard.openEnded": "Open-ended",
   "dashboard.noActive": "No active campaigns. Create one to start.",
-  "campaigns.maxQuestions": "Up to {max} questions"
+  "campaigns.maxQuestions": "Up to {max} questions",
+  "api.rateLimited": "Too many requests. Please wait a moment and try again."
 }

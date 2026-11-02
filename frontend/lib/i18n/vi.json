@@ -1858,5 +1858,6 @@
   "dashboard.closes": "Đóng {date}",
   "dashboard.openEnded": "Không giới hạn",
   "dashboard.noActive": "Chưa có chiến dịch đang mở. Tạo mới để bắt đầu.",
-  "campaigns.maxQuestions": "Tối đa {max} câu hỏi"
+  "campaigns.maxQuestions": "Tối đa {max} câu hỏi",
+  "api.rateLimited": "Bạn thao tác quá nhanh. Vui lòng đợi một lát rồi thử lại."
 }

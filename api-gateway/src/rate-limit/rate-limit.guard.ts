@@ -9,6 +9,7 @@ import {
 import { Request, Response } from 'express';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface.js';
 import { RateLimitService } from './rate-limit.service.js';
+import { clientIp } from './route-throttle.guard.js';
 
 /**
  * RateLimitGuard implements per-user per-endpoint rate limiting
@@ -24,6 +25,7 @@ import { RateLimitService } from './rate-limit.service.js';
 @Injectable()
 export class RateLimitGuard implements CanActivate {
   private readonly logger = new Logger(RateLimitGuard.name);
+  private readonly disabled = process.env.ROUTE_THROTTLE_DISABLED === 'true';
 
   constructor(private readonly rateLimitService: RateLimitService) {}
 
@@ -31,32 +33,40 @@ export class RateLimitGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<Request>();
     const response = context.switchToHttp().getResponse<Response>();
 
-    // Extract userId from JWT-authenticated request
+    if (this.disabled) return true;
+
+    // Key by user id; anonymous (public) requests fall back to the client IP.
     const user = request.user as JwtPayload | undefined;
-    const userId = user?.sub;
+    const identity = user?.sub ? user.sub : `ip:${clientIp(request)}`;
+    const userId = identity;
 
-    if (!userId) {
-      // No authenticated user - skip rate limiting
-      // (unauthenticated endpoints might use IP-based limiting in the future)
-      return true;
-    }
-
-    // Get the endpoint path (normalized)
+    // Route template (e.g. /campaigns/:campaignId) so ids do not fragment buckets
     const endpoint = request.route?.path ?? request.path;
 
-    // Find matching rate limit configuration
-    const config = this.rateLimitService.findConfigForEndpoint(endpoint);
+    // Most specific configured limit; undefined = unlimited or exempt
+    const config = this.rateLimitService.findConfigForEndpoint(
+      endpoint,
+      request.method,
+    );
 
     if (!config) {
-      // No rate limit configured for this endpoint - allow
       return true;
     }
 
-    const result = await this.rateLimitService.checkRateLimit(
-      userId,
-      endpoint,
-      config,
-    );
+    let result;
+    try {
+      result = await this.rateLimitService.checkRateLimit(
+        userId,
+        endpoint,
+        config,
+      );
+    } catch (error) {
+      // Fail open: never reject traffic because the limiter itself broke.
+      this.logger.warn(
+        `Rate limit check failed for ${endpoint}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return true;
+    }
 
     // Set rate limit headers for transparency
     response.setHeader('X-RateLimit-Limit', result.maxRequests);
@@ -78,6 +88,7 @@ export class RateLimitGuard implements CanActivate {
       throw new HttpException(
         {
           statusCode: HttpStatus.TOO_MANY_REQUESTS,
+          code: 'RATE_LIMITED',
           message: 'Too Many Requests',
           retryAfter: result.retryAfterSeconds,
         },

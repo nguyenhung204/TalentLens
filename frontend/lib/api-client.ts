@@ -1,5 +1,6 @@
 import type { SessionUser } from '@/features/auth/types';
 import { getApiBaseUrl } from './api-url';
+import { getStoredLocale, translate } from './i18n';
 
 export { getApiBaseUrl };
 
@@ -189,6 +190,11 @@ export async function apiRequest(
   if (response.ok) return response;
 
   const payload = await response.json().catch(() => null);
+  // The gateway answers a throttled request with code RATE_LIMITED: show a
+  // localized hint instead of the raw English status text.
+  if (response.status === 429) {
+    throw new ApiRequestError(translate(getStoredLocale(), 'api.rateLimited'), 429);
+  }
   const message = messageFromErrorPayload(payload);
   throw new ApiRequestError(
     message ?? `${fallbackMessage} (${response.status})`,

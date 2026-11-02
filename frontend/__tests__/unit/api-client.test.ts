@@ -5,6 +5,8 @@ import {
   fetchSession,
   redirectToLogin,
   refreshSession,
+  apiRequest,
+  ApiRequestError,
 } from '@/lib/api-client';
 
 const USER = { id: 'u1', email: 'a@b.co', roles: ['candidate'] };
@@ -302,6 +304,21 @@ describe('api-client (cookie-based auth)', () => {
         '/campaigns/42',
       );
       expect(locationMock.href).toBe('/login');
+    });
+  });
+
+  describe('rate limiting (429)', () => {
+    it('turns a throttled response into a localized ApiRequestError', async () => {
+      localStorage.setItem('locale', 'vi');
+      mockFetch.mockResolvedValue(
+        jsonResponse({ statusCode: 429, code: 'RATE_LIMITED', message: 'Too Many Requests' }, 429),
+      );
+
+      const err = await apiRequest('/cv/upload-url').catch((e) => e);
+
+      expect(err).toBeInstanceOf(ApiRequestError);
+      expect(err.status).toBe(429);
+      expect(err.message).toBe('Bạn thao tác quá nhanh. Vui lòng đợi một lát rồi thử lại.');
     });
   });
 });

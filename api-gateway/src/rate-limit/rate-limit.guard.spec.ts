@@ -51,6 +51,80 @@ describe('RateLimitGuard', () => {
     expect(result).toBe(true);
   });
 
+  it('keys anonymous requests by client IP and passes the method', async () => {
+    const config = {
+      id: '1',
+      endpoint_pattern: '/*',
+      max_requests: 10,
+      window_seconds: 60,
+    };
+    rateLimitService.findConfigForEndpoint.mockReturnValue(config);
+    rateLimitService.checkRateLimit.mockResolvedValue({
+      allowed: true,
+      retryAfterSeconds: null,
+      currentCount: 1,
+      maxRequests: 10,
+    });
+    const request = {
+      path: '/x',
+      method: 'GET',
+      headers: { 'x-forwarded-for': '1.2.3.4, 5.6.7.8' },
+      route: { path: '/x' },
+    };
+    const context = {
+      switchToHttp: () => ({
+        getRequest: () => request as any,
+        getResponse: () => ({ setHeader: jest.fn() }) as any,
+      }),
+    } as unknown as ExecutionContext;
+    await guard.canActivate(context);
+    expect(rateLimitService.findConfigForEndpoint).toHaveBeenCalledWith(
+      '/x',
+      'GET',
+    );
+    expect(rateLimitService.checkRateLimit).toHaveBeenCalledWith(
+      'ip:1.2.3.4',
+      '/x',
+      config,
+    );
+  });
+
+  it('fails open when the limiter throws', async () => {
+    rateLimitService.findConfigForEndpoint.mockReturnValue({
+      id: '1',
+      endpoint_pattern: '/*',
+      max_requests: 1,
+      window_seconds: 60,
+    });
+    rateLimitService.checkRateLimit.mockRejectedValue(new Error('boom'));
+    const context = createMockContext({ sub: 'user-1' }, '/x');
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+  });
+
+  it('returns a code-based 429 body', async () => {
+    rateLimitService.findConfigForEndpoint.mockReturnValue({
+      id: '1',
+      endpoint_pattern: '/*',
+      max_requests: 1,
+      window_seconds: 60,
+    });
+    rateLimitService.checkRateLimit.mockResolvedValue({
+      allowed: false,
+      retryAfterSeconds: 7,
+      currentCount: 1,
+      maxRequests: 1,
+    });
+    const context = createMockContext({ sub: 'user-1' }, '/x');
+    const err = await guard
+      .canActivate(context)
+      .catch((e) => e as HttpException);
+    expect((err as HttpException).getResponse()).toMatchObject({
+      statusCode: 429,
+      code: 'RATE_LIMITED',
+      retryAfter: 7,
+    });
+  });
+
   it('should allow requests when no rate limit config matches', async () => {
     rateLimitService.findConfigForEndpoint.mockReturnValue(undefined);
     const context = createMockContext({ sub: 'user-1' }, '/api/health');

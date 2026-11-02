@@ -1,4 +1,10 @@
-import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import Redis from 'ioredis';
 import { RateLimitConfig } from './interfaces/index.js';
 import { REDIS_CLIENT } from '../common/redis/redis.provider.js';
@@ -11,10 +17,39 @@ export interface RateLimitResult {
   maxRequests: number;
 }
 
+/** Built-in never-throttle routes (matched against the route template). */
+const BUILT_IN_EXEMPT: RegExp[] = [
+  /^\/health(\/|$)/,
+  /^\/metrics(\/|$)/,
+  /^\/socket\.io(\/|$)/,
+  /^\/internal\//,
+  /^\/auth\/refresh$/,
+  // Candidate interview hot path: polling, answers, media/audio chunk upload.
+  /^\/interviews(\/|$)/,
+  /^\/media(\/|$)/,
+];
+
+const RELOAD_INTERVAL_MS = 60_000;
+
+interface CompiledConfig {
+  config: RateLimitConfig;
+  regex: RegExp;
+  method: string | null;
+  literalLength: number;
+  wildcards: number;
+}
+
+function normalizePath(endpoint: string): string {
+  const path = endpoint.split('?')[0];
+  return path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path;
+}
+
 @Injectable()
-export class RateLimitService implements OnModuleInit {
+export class RateLimitService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RateLimitService.name);
-  private configs: RateLimitConfig[] = [];
+  /** Sorted most specific first; first match wins. */
+  private compiled: CompiledConfig[] = [];
+  private reloadTimer?: NodeJS.Timeout;
 
   constructor(
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
@@ -23,41 +58,101 @@ export class RateLimitService implements OnModuleInit {
 
   async onModuleInit(): Promise<void> {
     await this.loadConfigs();
+    this.reloadTimer = setInterval(() => {
+      void this.loadConfigs();
+    }, RELOAD_INTERVAL_MS);
+    this.reloadTimer.unref?.();
+  }
+
+  onModuleDestroy(): void {
+    if (this.reloadTimer) clearInterval(this.reloadTimer);
+    this.reloadTimer = undefined;
   }
 
   /**
-   * Load rate limit configurations from the database.
-   * Called at startup and can be refreshed periodically.
+   * Load rate limit configurations from the database (startup, then every
+   * minute). On failure the previously loaded set is kept (empty at startup),
+   * so a DB outage never starts rejecting requests.
    */
   async loadConfigs(): Promise<void> {
     try {
-      const result = await this.db.query<RateLimitConfig>(
-        'SELECT id, endpoint_pattern, max_requests, window_seconds FROM rate_limit_config',
-      );
-      this.configs = result.rows;
-      this.logger.log(
-        `Loaded ${this.configs.length} rate limit configurations`,
+      let rows: RateLimitConfig[];
+      try {
+        rows = (
+          await this.db.query<RateLimitConfig>(
+            'SELECT id, endpoint_pattern, max_requests, window_seconds, http_method, exempt FROM rate_limit_config',
+          )
+        ).rows;
+      } catch {
+        // Migration 53 not applied yet: fall back to the legacy columns.
+        rows = (
+          await this.db.query<RateLimitConfig>(
+            'SELECT id, endpoint_pattern, max_requests, window_seconds FROM rate_limit_config',
+          )
+        ).rows;
+      }
+      this.compiled = this.compile(rows);
+      this.logger.debug(
+        `Loaded ${this.compiled.length} rate limit configurations`,
       );
     } catch (error) {
-      this.logger.error('Failed to load rate limit configs', error);
-      // If we can't load configs, use an empty list (no rate limiting applied)
-      this.configs = [];
+      this.logger.error(
+        'Failed to load rate limit configs (keeping previous set)',
+        error,
+      );
     }
   }
 
+  private compile(rows: RateLimitConfig[]): CompiledConfig[] {
+    const out: CompiledConfig[] = [];
+    for (const config of rows) {
+      try {
+        const pattern = normalizePath(config.endpoint_pattern)
+          .split('*')
+          .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+          .join('.*');
+        out.push({
+          config,
+          regex: new RegExp(`^${pattern}$`),
+          method: config.http_method ? config.http_method.toUpperCase() : null,
+          literalLength: config.endpoint_pattern.replace(/\*/g, '').length,
+          wildcards: (config.endpoint_pattern.match(/\*/g) ?? []).length,
+        });
+      } catch (error) {
+        this.logger.warn(
+          `Ignoring invalid rate limit pattern "${config.endpoint_pattern}": ${String(error)}`,
+        );
+      }
+    }
+    // Most specific first: longer literal part, then method-specific, then
+    // fewer wildcards, then id for a stable order.
+    return out.sort(
+      (a, b) =>
+        b.literalLength - a.literalLength ||
+        Number(b.method !== null) - Number(a.method !== null) ||
+        a.wildcards - b.wildcards ||
+        String(a.config.id).localeCompare(String(b.config.id)),
+    );
+  }
+
   /**
-   * Find the matching rate limit config for an endpoint.
-   * Uses pattern matching against endpoint_pattern column.
+   * Find the rate limit that applies to a route. The most specific matching
+   * row wins (deterministic). Returns undefined when nothing matches, the
+   * route is on the built-in never-throttle list, or the winning row is an
+   * `exempt` allowlist row.
    */
-  findConfigForEndpoint(endpoint: string): RateLimitConfig | undefined {
-    return this.configs.find((config) => {
-      // Support wildcard patterns: /api/users/* matches /api/users/123
-      const pattern = config.endpoint_pattern
-        .replace(/\*/g, '.*')
-        .replace(/\//g, '\\/');
-      const regex = new RegExp(`^${pattern}$`);
-      return regex.test(endpoint);
-    });
+  findConfigForEndpoint(
+    endpoint: string,
+    method?: string,
+  ): RateLimitConfig | undefined {
+    const path = normalizePath(endpoint);
+    if (BUILT_IN_EXEMPT.some((re) => re.test(path))) return undefined;
+    const verb = method?.toUpperCase();
+    const hit = this.compiled.find(
+      (c) => c.regex.test(path) && (c.method === null || c.method === verb),
+    );
+    if (!hit || hit.config.exempt) return undefined;
+    return hit.config;
   }
 
   /**
@@ -76,7 +171,27 @@ export class RateLimitService implements OnModuleInit {
     endpoint: string,
     config: RateLimitConfig,
   ): Promise<RateLimitResult> {
-    const key = `rate_limit:${userId}:${config.endpoint_pattern}`;
+    try {
+      return await this.doCheckRateLimit(userId, config);
+    } catch (error) {
+      // Fail open: Redis trouble must never block legitimate traffic.
+      this.logger.warn(
+        `Rate limit check failed for ${endpoint}, allowing request: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return {
+        allowed: true,
+        retryAfterSeconds: null,
+        currentCount: 0,
+        maxRequests: config.max_requests,
+      };
+    }
+  }
+
+  private async doCheckRateLimit(
+    userId: string,
+    config: RateLimitConfig,
+  ): Promise<RateLimitResult> {
+    const key = `rate_limit:${userId}:${config.http_method ? `${config.http_method.toUpperCase()}:` : ''}${config.endpoint_pattern}`;
     const now = Date.now();
     const windowStart = now - config.window_seconds * 1000;
 
