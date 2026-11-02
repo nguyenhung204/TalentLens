@@ -1,10 +1,5 @@
 {
-  "fileLength": {
-    "frontend/components/interview-room-shell.tsx": 580,
-    "frontend/components/report/report-pip-player.tsx": 779,
-    "frontend/hooks/use-interview-session.ts": 528,
-    "frontend/lib/report-model.ts": 629
-  },
+  "fileLength": {},
   "eslint": {
     "api-gateway": {
       "controller-no-database": [
@@ -18,9 +13,7 @@
       "domain-pure": []
     },
     "frontend": {
-      "ui-no-direct-fetch": [
-        "app/(authenticated)/cv/[[]id]/analysis/page.tsx"
-      ]
+      "ui-no-direct-fetch": []
     }
   },
   "python": {

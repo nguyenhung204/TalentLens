@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft, Brain, Warning, XCircle, Check } from '@phosphor-icons/react';
 import { useI18n } from '@/lib/i18n';
-import { apiFetch } from '@/lib/api-client';
+import { fetchCvCampaignContext } from '@/features/reports/cv-context-api';
 import {
   isUsableCachedJdMatch,
   useJdMatchStore,
@@ -184,12 +184,10 @@ export default function CvAnalysisPage() {
       matchedLocaleRef.current = null;
 
       try {
-        const ctxRes = await apiFetch(`/cv/${id}/campaign-context`);
-        if (!ctxRes.ok) {
-          const body = await ctxRes.json().catch(() => ({}));
-          throw new Error(body.message || t('cvBriefing.contextLoadFailed'));
-        }
-        const ctx = await ctxRes.json();
+        const ctx = await fetchCvCampaignContext(
+          id,
+          t('cvBriefing.contextLoadFailed'),
+        );
         setHasJd(Boolean(ctx.has_jd));
         setCampaignId(ctx.campaign_id ?? null);
         setCampaignTitle(ctx.campaign_title ?? null);
