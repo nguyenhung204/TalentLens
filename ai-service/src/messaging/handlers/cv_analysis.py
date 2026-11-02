@@ -22,6 +22,7 @@ import logging
 from dataclasses import asdict
 from typing import Any
 
+from cv_analysis import jd_match_repository as repo
 from infrastructure.db_pool import pooled_connection
 from messaging.errors import PermanentMessageError, is_transient_error
 from messaging.outcomes import PENDING_OUTCOMES
@@ -36,62 +37,6 @@ AUTO_MATCH_LANGUAGE = "en"
 # (unless the analysis already said reject/hold).
 AUTO_MATCH_ADVANCE_SCORE = 80
 
-_CAMPAIGN_JD_TEXT_SQL = """
-    SELECT jd.description_text
-    FROM campaign_candidates cc
-    JOIN campaigns c ON c.id = cc.campaign_id
-    JOIN job_descriptions jd ON jd.id = c.job_description_id
-    WHERE cc.cv_document_id = %s
-      AND COALESCE(TRIM(jd.description_text), '') <> ''
-    UNION ALL
-    SELECT jd.description_text
-    FROM cv_import_items i
-    JOIN campaigns c ON c.id = i.campaign_id
-    JOIN job_descriptions jd ON jd.id = c.job_description_id
-    WHERE i.cv_document_id = %s
-      AND COALESCE(TRIM(jd.description_text), '') <> ''
-    LIMIT 1
-"""
-
-_UPSERT_JD_MATCH_SQL = """INSERT INTO cv_jd_match_results
-   (user_id, file_id, mode, match_result, language)
-   VALUES (%s, %s, %s, %s::jsonb, %s)
-   ON CONFLICT (file_id, user_id)
-   DO UPDATE SET match_result = EXCLUDED.match_result,
-                 mode = EXCLUDED.mode,
-                 language = EXCLUDED.language,
-                 created_at = NOW()"""
-
-_PATCH_BRIEFING_FIT_SQL = """
-    UPDATE cv_analysis_results
-    SET analysis_data = jsonb_set(
-      jsonb_set(
-        COALESCE(analysis_data, '{}'::jsonb),
-        '{hr_briefing,fit_score}',
-        to_jsonb(%s::int),
-        true
-      ),
-      '{hr_briefing,recommendation_rationale}',
-      to_jsonb(%s::text),
-      true
-    )
-    WHERE file_id = %s AND user_id = %s
-"""
-
-_PATCH_BRIEFING_ADVANCE_SQL = """
-    UPDATE cv_analysis_results
-    SET analysis_data = jsonb_set(
-      analysis_data,
-      '{hr_briefing,hire_recommendation}',
-      '"advance"'::jsonb,
-      true
-    )
-    WHERE file_id = %s AND user_id = %s
-      AND COALESCE(analysis_data->'hr_briefing'->>'hire_recommendation', '')
-          NOT IN ('reject', 'hold')
-"""
-
-
 def _publish(kafka_producer: Any, topic: str, payload: dict[str, Any], key: str) -> None:
     if kafka_producer:
         kafka_producer.publish(topic=topic, payload=payload, key=key)
@@ -101,14 +46,7 @@ def _cache_structured_data(file_id: str, user_id: str, structured_data: dict[str
     """Persist structured CV data (read later by JD-match requests)."""
     try:
         with pooled_connection() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    """INSERT INTO cv_structured_data (file_id, user_id, structured_data)
-                       VALUES (%s, %s, %s::jsonb)
-                       ON CONFLICT (file_id) DO UPDATE
-                       SET structured_data = EXCLUDED.structured_data""",
-                    (file_id, user_id, json.dumps(structured_data)),
-                )
+            repo.upsert_structured_data(conn, file_id, user_id, json.dumps(structured_data))
             conn.commit()
     except Exception as e:
         if is_transient_error(e):
@@ -219,41 +157,26 @@ def handle_cv_processed_for_analysis(
 def _lookup_campaign_jd_text(file_id: str) -> str | None:
     """Return campaign JD text linked to this CV, if any."""
     with pooled_connection() as conn:
-        with conn.cursor() as cursor:
-            cursor.execute(_CAMPAIGN_JD_TEXT_SQL, (file_id, file_id))
-            row = cursor.fetchone()
-    if not row:
+        text = repo.find_campaign_jd_text(conn, file_id)
+    if text is None:
         return None
-    text = row[0]
     return text.strip() if isinstance(text, str) and text.strip() else None
 
 
 def _store_campaign_jd_match(user_id: str, file_id: str, result: Any) -> None:
     score = int(result.overall_score.score)
     with pooled_connection() as conn:
-        with conn.cursor() as cursor:
-            cursor.execute(
-                _UPSERT_JD_MATCH_SQL,
-                (
-                    user_id,
-                    file_id,
-                    JD_MATCH_MODE_BY_TEXT,
-                    json.dumps(asdict(result)),
-                    AUTO_MATCH_LANGUAGE,
-                ),
-            )
-            # Patch stored analysis briefing so HR sees JD fit without re-paste.
-            cursor.execute(
-                _PATCH_BRIEFING_FIT_SQL,
-                (
-                    score,
-                    f"JD fit score {score}/100 from campaign job description.",
-                    file_id,
-                    user_id,
-                ),
-            )
-            if score >= AUTO_MATCH_ADVANCE_SCORE:
-                cursor.execute(_PATCH_BRIEFING_ADVANCE_SQL, (file_id, user_id))
+        repo.store_campaign_jd_match(
+            conn,
+            user_id=user_id,
+            file_id=file_id,
+            mode=JD_MATCH_MODE_BY_TEXT,
+            match_json=json.dumps(asdict(result)),
+            language=AUTO_MATCH_LANGUAGE,
+            score=score,
+            rationale=f"JD fit score {score}/100 from campaign job description.",
+            advance=score >= AUTO_MATCH_ADVANCE_SCORE,
+        )
         conn.commit()
 
 
@@ -312,15 +235,9 @@ def _auto_match_campaign_jd(
 
 def _load_structured_data(file_id: str) -> dict[str, Any] | None:
     with pooled_connection() as conn:
-        with conn.cursor() as cursor:
-            cursor.execute(
-                "SELECT structured_data FROM cv_structured_data WHERE file_id = %s",
-                (file_id,),
-            )
-            row = cursor.fetchone()
-    if not row:
+        structured_data = repo.find_structured_data(conn, file_id)
+    if structured_data is None:
         return None
-    structured_data = row[0]
     if isinstance(structured_data, str):
         structured_data = json.loads(structured_data)
     return structured_data
@@ -328,11 +245,7 @@ def _load_structured_data(file_id: str) -> dict[str, Any] | None:
 
 def _store_jd_match(user_id: str, file_id: str, mode: str, language: str, result: Any) -> None:
     with pooled_connection() as conn:
-        with conn.cursor() as cursor:
-            cursor.execute(
-                _UPSERT_JD_MATCH_SQL,
-                (user_id, file_id, mode, json.dumps(asdict(result)), language),
-            )
+        repo.upsert_jd_match(conn, user_id, file_id, mode, json.dumps(asdict(result)), language)
         conn.commit()
 
 
