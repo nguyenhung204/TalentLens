@@ -3,7 +3,12 @@
  * consumes: topic names, payload shapes and the decisions that need no I/O.
  */
 
-/** Receipt status the workflow reports for a submitted answer. */
+/**
+ * Receipt status the workflow reports for a submitted answer. Intentionally
+ * mirrors database/repositories/answer-submission.repository.ts: domain must
+ * not import database and database must not import feature modules, so the
+ * two stay structurally identical (assignable both ways).
+ */
 export type WorkflowSubmissionStatus =
   | 'accepted'
   | 'duplicate'

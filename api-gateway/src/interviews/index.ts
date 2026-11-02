@@ -16,7 +16,7 @@ export type {
   QuestionGeneratedEvent,
   EvaluationCompletedEvent,
   AnswerProcessedEvent,
-} from './workflow-events.consumer';
+} from './domain/workflow-events';
 export type {
   InterviewSession,
   InterviewQA,

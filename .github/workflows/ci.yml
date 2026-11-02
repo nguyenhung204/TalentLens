@@ -184,6 +184,8 @@ jobs:
 
   arch-guardrails:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -219,6 +221,8 @@ jobs:
 
   api-gateway-pg:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: api-gateway

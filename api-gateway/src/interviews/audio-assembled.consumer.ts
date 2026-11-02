@@ -14,14 +14,6 @@ import {
 import { HandleAudioAssembledUseCase } from './application/handle-audio-assembled.use-case';
 import { normalizeAudioAssembledEvent } from './domain/audio-assembled-event';
 
-// Re-exported: existing callers/specs import these from the consumer.
-export {
-  buildSttFeedback,
-  shouldPreferOffline,
-} from './domain/audio-assembled-transcript';
-export type { SttFeedback } from './domain/audio-assembled-transcript';
-export type { AudioAssembledEvent } from './domain/audio-assembled-event';
-
 const TOPIC = 'audio.assembled';
 const GROUP_ID = 'api-gateway-audio-assembled';
 

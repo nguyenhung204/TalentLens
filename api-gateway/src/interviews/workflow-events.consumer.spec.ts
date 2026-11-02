@@ -1,8 +1,5 @@
-import {
-  WorkflowEventsConsumer,
-  isNonAnswerAction,
-  toAnswerStartMs,
-} from './workflow-events.consumer';
+import { WorkflowEventsConsumer } from './workflow-events.consumer';
+import { isNonAnswerAction, toAnswerStartMs } from './domain/workflow-events';
 import { AnswerProcessedHandler } from './application/workflow-events/answer-processed.handler';
 import { HandleWorkflowEventUseCase } from './application/handle-workflow-event.use-case';
 import { QuestionGeneratedHandler } from './application/workflow-events/question-generated.handler';

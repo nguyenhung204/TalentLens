@@ -15,15 +15,6 @@ import {
   WORKFLOW_EVENT_TOPICS,
 } from './domain/workflow-events';
 
-// Re-exported: existing callers/specs import these from the consumer.
-export { isNonAnswerAction, toAnswerStartMs } from './domain/workflow-events';
-export type {
-  AnswerProcessedEvent,
-  EvaluationCompletedEvent,
-  QuestionGeneratedEvent,
-  WorkflowStepFailedEvent,
-} from './domain/workflow-events';
-
 const GROUP_ID = 'api-gateway-workflow-events';
 
 /**

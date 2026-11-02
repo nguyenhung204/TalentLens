@@ -6,7 +6,7 @@ import {
 import {
   isNonAnswerListeningId,
   toMainListeningQuestionId,
-} from '../../realtime/listening-question';
+} from '../../realtime/domain/listening-question';
 import {
   hrQuestionIndex,
   isQaRowId,
