@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
+import { HrEventAccessService } from './hr-event-access.service';
 import { HrEventsGateway } from './hr-events.gateway';
 
 /**
@@ -7,8 +8,8 @@ import { HrEventsGateway } from './hr-events.gateway';
  * injectable service for any module that needs to push real-time updates to
  * recruiter clients (CvService, CvAnalysisService, campaigns, invites).
  *
- * Imports AuthModule for JwtService (handshake auth). DatabaseService is
- * provided by the global DatabaseModule so no import is needed.
+ * Imports AuthModule for JwtService (handshake auth). Room authorization goes through
+ * HrEventAccessService (repository provided by the global DatabaseModule).
  *
  * Consumers inject `HrEventsGateway` directly and call `emit*` methods —
  * no EventEmitter2 indirection is used, because the app does not register
@@ -16,7 +17,7 @@ import { HrEventsGateway } from './hr-events.gateway';
  */
 @Module({
   imports: [AuthModule],
-  providers: [HrEventsGateway],
+  providers: [HrEventAccessService, HrEventsGateway],
   exports: [HrEventsGateway],
 })
 export class HrEventsModule {}

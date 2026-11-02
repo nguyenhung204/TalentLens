@@ -40,7 +40,6 @@ function setup(reservation: Record<string, unknown> = {}, snapshotCount = 0) {
   };
   const uploads = new MediaUploadService(
     db as any,
-    {} as any,
     { insertSegment: db.insertSegment } as any,
     {} as any,
     {} as any,

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { BaseRepository } from '../base.repository';
-import type { DeadLetterRow } from '../../admin-ops/dead-letter.types';
+import type { DeadLetterRow } from '../types/dead-letter.types';
 
 const SELECT_COLUMNS = `id, source, event_id, topic, aggregate_type, aggregate_id,
   event_type, payload, error_message, retry_count, failed_at, resolved_at,

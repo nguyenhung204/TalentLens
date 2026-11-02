@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash } from 'node:crypto';
-import { DatabaseService, TransactionManager } from '../database';
+import { TransactionManager } from '../database';
 import { MailRepository } from '../database/repositories/mail.repository';
 import { MailAuthoringRepository } from '../database/repositories/mail-authoring.repository';
 import { GrpcClientService } from '../grpc-client';
@@ -50,7 +50,6 @@ type PreviewInvite = Pick<
 @Injectable()
 export class MailService {
   constructor(
-    private readonly db: DatabaseService,
     private readonly tx: TransactionManager,
     private readonly repository: MailRepository,
     private readonly authoringRepository: MailAuthoringRepository,
@@ -59,30 +58,32 @@ export class MailService {
     private readonly producer: BullMQProducerService,
   ) {}
 
+  /** Reads the invite on a short-lived transaction (no client held afterwards). */
+  private async loadInvite(
+    inviteId: string,
+    actorUserId: string,
+  ): Promise<MailInviteDetails> {
+    const invite = await this.tx.execute((client) =>
+      this.repository.findInviteDetails(inviteId, actorUserId, client),
+    );
+    if (!invite)
+      throw new NotFoundException('Invite not found or access denied');
+    return invite;
+  }
+
   async getInvitationEmailDrafts(command: GetInvitationEmailDraftsCommand) {
-    const client = await this.db.getClient();
-    try {
-      const invite = await this.repository.findInviteDetails(
-        command.inviteId,
-        command.actorUserId,
-        client,
-      );
-      if (!invite)
-        throw new NotFoundException('Invite not found or access denied');
-      return this.grpc.callGenerateInvitationEmailDrafts({
-        inviteId: invite.invite_id,
-        candidateName: invite.full_name,
-        candidateEmail: invite.email,
-        jobTitle: invite.campaign_title,
-        organizationName: invite.organization_name,
-        interviewUrl: this.publicInviteUrl(invite.token),
-        expiresAt: new Date(invite.expires_at).toISOString(),
-        recruiterName: invite.recruiter_name,
-        language: invite.language_preference ?? 'en',
-      });
-    } finally {
-      client.release();
-    }
+    const invite = await this.loadInvite(command.inviteId, command.actorUserId);
+    return this.grpc.callGenerateInvitationEmailDrafts({
+      inviteId: invite.invite_id,
+      candidateName: invite.full_name,
+      candidateEmail: invite.email,
+      jobTitle: invite.campaign_title,
+      organizationName: invite.organization_name,
+      interviewUrl: this.publicInviteUrl(invite.token),
+      expiresAt: new Date(invite.expires_at).toISOString(),
+      recruiterName: invite.recruiter_name,
+      language: invite.language_preference ?? 'en',
+    });
   }
 
   async sendInvitationEmail(
@@ -221,19 +222,7 @@ export class MailService {
   async preview(command: PreviewMailCommand): Promise<RenderedInvitationMail> {
     let invite: PreviewInvite = this.sampleInvite(command.language);
     if (command.inviteId) {
-      const client = await this.db.getClient();
-      try {
-        const found = await this.repository.findInviteDetails(
-          command.inviteId,
-          command.actorUserId,
-          client,
-        );
-        if (!found)
-          throw new NotFoundException('Invite not found or access denied');
-        invite = found;
-      } finally {
-        client.release();
-      }
+      invite = await this.loadInvite(command.inviteId, command.actorUserId);
     }
     const language = resolveMailLanguage(
       command.language,

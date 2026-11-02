@@ -6,7 +6,6 @@ describe('MailService delivery rendering', () => {
     undefined as never,
     undefined as never,
     undefined as never,
-    undefined as never,
     {
       get: (key: string) =>
         key === 'PUBLIC_APP_URL' ? 'https://app.example.com/' : undefined,
@@ -38,7 +37,6 @@ describe('MailService delivery rendering', () => {
       createOutbox: jest.fn().mockResolvedValue(undefined),
     };
     const svc = new MailService(
-      { getClient: async () => ({ release: jest.fn() }) } as never,
       { execute: (fn: (c: unknown) => unknown) => fn({}) } as never,
       repo as never,
       { findCampaignMail: jest.fn().mockResolvedValue(campaignMail) } as never,
@@ -189,7 +187,6 @@ describe('MailService delivery rendering', () => {
     };
 
     const bulkService = new MailService(
-      {} as any,
       mockTx as any,
       mockRepo as any,
       mockAuthoringRepo as any,

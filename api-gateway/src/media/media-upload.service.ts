@@ -10,7 +10,6 @@ import {
   InterviewLifecycleRepository,
   InterviewMediaRepository,
   MediaUploadRepository,
-  SessionRepository,
   TransactionManager,
 } from '../database';
 import { OutboxService } from '../outbox/outbox.service';
@@ -40,7 +39,6 @@ const EXPIRY = 900;
 export class MediaUploadService {
   constructor(
     private readonly uploads: MediaUploadRepository,
-    private readonly sessions: SessionRepository,
     private readonly mediaRepo: InterviewMediaRepository,
     private readonly tx: TransactionManager,
     private readonly lifecycle: InterviewLifecycleRepository,
@@ -186,7 +184,7 @@ export class MediaUploadService {
     return this.tx.execute(async (client) => {
       // Serialize finalization for this session. This makes a browser retry a
       // new, explicit manifest revision rather than a racing duplicate write.
-      const sessionRow = await this.sessions.lockMediaManifestRevision(
+      const sessionRow = await this.mediaRepo.lockMediaManifestRevision(
         client,
         sessionId,
       );
@@ -238,7 +236,7 @@ export class MediaUploadService {
         JSON.stringify(manifest),
       );
 
-      await this.sessions.applyMediaManifestRevision(
+      await this.mediaRepo.applyMediaManifestRevision(
         client,
         sessionId,
         revision,

@@ -10,7 +10,7 @@ import { Client as MinioClient } from 'minio';
 import {
   MediaUploadRepository,
   ProctoringEventRepository,
-  SessionRepository,
+  InterviewMediaRepository,
   TransactionManager,
 } from '../database';
 import type { ProctoringEventDbRow } from '../database/repositories/proctoring-event.repository';
@@ -64,7 +64,7 @@ export class ProctoringEventsService {
 
   constructor(
     private readonly events: ProctoringEventRepository,
-    private readonly sessions: SessionRepository,
+    private readonly mediaRepo: InterviewMediaRepository,
     private readonly uploads: MediaUploadRepository,
     private readonly tx: TransactionManager,
     private readonly access: MediaSessionAccess,
@@ -101,7 +101,7 @@ export class ProctoringEventsService {
     return this.tx.execute(async (client) => {
       if (dto.recordingStartedAt) {
         // First epoch wins: every startedAtMs is relative to it.
-        await this.sessions.setRecordingStartedAtIfUnset(
+        await this.mediaRepo.setRecordingStartedAtIfUnset(
           client,
           sessionId,
           dto.recordingStartedAt,
@@ -110,7 +110,7 @@ export class ProctoringEventsService {
       if (kept.length > 0) {
         await this.events.upsertClientEvents(client, sessionId, kept);
       }
-      const captureFlags = await this.sessions.mergeCaptureFlags(
+      const captureFlags = await this.mediaRepo.mergeCaptureFlags(
         client,
         sessionId,
         flags,
@@ -136,7 +136,7 @@ export class ProctoringEventsService {
   async sessionCapture(
     sessionId: string,
   ): Promise<{ captureFlags: string[]; recordingStartedAt: string | null }> {
-    const row = await this.sessions.findCaptureState(sessionId);
+    const row = await this.mediaRepo.findCaptureState(sessionId);
     return {
       captureFlags: Array.isArray(row?.capture_flags) ? row.capture_flags : [],
       recordingStartedAt: toIso(row?.recording_started_at ?? null),

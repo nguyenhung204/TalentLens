@@ -7,7 +7,7 @@ import {
 /**
  * Write-side WebSocket notifications used by interview domain services.
  * Implemented by RealtimeGateway; injected via SESSION_REALTIME_NOTIFIER
- * to avoid InterviewService ↔ RealtimeGateway circular imports.
+ * to avoid the interview use-cases/InterviewController ↔ RealtimeGateway circular imports.
  */
 export interface SessionRealtimeNotifier {
   sendSessionProcessing(userId: string, sessionId: string): void;

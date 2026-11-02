@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { BaseRepository } from '../base.repository';
-import type { RateLimitConfig } from '../../rate-limit/interfaces/index.js';
+import type { RateLimitConfig } from '../types/rate-limit-config.types';
 
 /** Persistence boundary for rate_limit_config. */
 @Injectable()

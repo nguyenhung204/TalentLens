@@ -72,15 +72,20 @@ export class MailDeliveryRepository extends BaseRepository {
     );
   }
 
-  /** Apply a Resend webhook status, never downgrading a final state. */
+  /**
+   * Apply a Resend webhook status, never downgrading a final state.
+   * `$2` is cast to text everywhere: without it PostgreSQL deduces both
+   * varchar (column assignment) and text (CASE comparison) for the parameter
+   * and fails with "inconsistent types deduced for parameter $2".
+   */
   async applyWebhookStatus(
     providerMessageId: string,
     status: string,
     allowedCurrentStatuses: string[],
   ): Promise<void> {
     await this.query(
-      `UPDATE email_deliveries SET status = $2, delivered_at = CASE WHEN $2 = 'DELIVERED' THEN NOW() ELSE delivered_at END,
-      failed_at = CASE WHEN $2 IN ('BOUNCED', 'COMPLAINED') THEN NOW() ELSE failed_at END, updated_at = NOW()
+      `UPDATE email_deliveries SET status = $2::text, delivered_at = CASE WHEN $2::text = 'DELIVERED' THEN NOW() ELSE delivered_at END,
+      failed_at = CASE WHEN $2::text IN ('BOUNCED', 'COMPLAINED') THEN NOW() ELSE failed_at END, updated_at = NOW()
       WHERE provider = 'resend' AND provider_message_id = $1
         AND status = ANY($3::text[])`,
       [providerMessageId, status, allowedCurrentStatuses],

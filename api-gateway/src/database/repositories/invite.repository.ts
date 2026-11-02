@@ -138,9 +138,9 @@ export class InviteRepository extends BaseRepository {
     status: CampaignCandidateInviteStatus,
     client?: PoolClient,
   ): Promise<void> {
-    const sql = `UPDATE campaign_candidates SET status = '${status}'
+    const sql = `UPDATE campaign_candidates SET status = $3
        WHERE campaign_id = $1 AND candidate_id = $2`;
-    const values = [campaignId, candidateId];
+    const values = [campaignId, candidateId, status];
     if (client) {
       await this.queryWith(client, sql, values);
     } else {

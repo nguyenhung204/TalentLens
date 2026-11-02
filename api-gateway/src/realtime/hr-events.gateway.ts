@@ -13,7 +13,7 @@ import { Server, Socket } from 'socket.io';
 import { CREDENTIALED_CORS } from '../common/cors-origins';
 import { ACCESS_TOKEN_COOKIE, parseCookieHeader } from '../auth/auth-cookies';
 import { JwtService } from '../auth/jwt.service';
-import { HrEventAccessRepository } from '../database';
+import { HrEventAccessService } from './hr-event-access.service';
 
 /**
  * Payload contracts shared with the frontend (`frontend/stores/ws-store.ts`).
@@ -82,7 +82,7 @@ export class HrEventsGateway
 
   constructor(
     private readonly jwtService: JwtService,
-    private readonly access: HrEventAccessRepository,
+    private readonly access: HrEventAccessService,
   ) {}
 
   afterInit(): void {

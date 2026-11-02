@@ -59,7 +59,7 @@ export function isItRoleText(text: string): boolean {
 
 /**
  * Derive STT hotwords from JD + CV skills.
- * Must not depend on InterviewService, RealtimeGateway, or notifier.
+ * Must not depend on the interview use-cases/InterviewController, RealtimeGateway, or notifier.
  */
 @Injectable()
 export class SttHotwordsService {

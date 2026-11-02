@@ -7,7 +7,7 @@ import {
 import {
   AuditLogRepository,
   CampaignRepository,
-  SessionRepository,
+  InterviewMediaRepository,
 } from '../database';
 import { recordAdminReportAccess } from '../reports/admin-report-access';
 
@@ -17,14 +17,14 @@ export class MediaSessionAccess {
   private readonly logger = new Logger(MediaSessionAccess.name);
 
   constructor(
-    private readonly sessions: SessionRepository,
+    private readonly media: InterviewMediaRepository,
     private readonly campaigns: CampaignRepository,
     private readonly auditLog: AuditLogRepository,
   ) {}
 
   /** Only the candidate who owns the session may upload its media. */
   async assertWriteAccess(userId: string, sessionId: string) {
-    const session = await this.sessions.findOwnerForMedia(sessionId);
+    const session = await this.media.findOwnerForMedia(sessionId);
     if (!session) throw new NotFoundException('Session not found');
     if (session.user_id !== userId) {
       throw new ForbiddenException(
@@ -43,7 +43,7 @@ export class MediaSessionAccess {
     sessionId: string,
     options: { platformAdmin?: boolean } = {},
   ) {
-    const session = await this.sessions.findForMediaReadAccess(sessionId);
+    const session = await this.media.findForMediaReadAccess(sessionId);
     if (!session) throw new NotFoundException('Session not found');
     if (session.user_id === userId) return session;
 

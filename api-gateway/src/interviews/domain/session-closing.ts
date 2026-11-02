@@ -1,4 +1,4 @@
-import { SESSION_CLOSING_TEXT } from '../closing-phrase';
+import { SESSION_CLOSING_TEXT } from './closing-phrase';
 
 export interface SessionClosingPlan {
   language: 'vi' | 'en';

@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { BaseRepository } from '../base.repository';
-import type { OutboxEvent, PublishEventParams } from '../../outbox/interfaces';
+import type {
+  OutboxEvent,
+  PublishEventParams,
+} from '../types/outbox-event.types';
 
 /** An outbox row claimed by a relay, carrying the lease that guards its outcome. */
 export type ClaimedOutboxEvent = OutboxEvent & { lease_token: string };

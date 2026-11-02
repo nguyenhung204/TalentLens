@@ -3,7 +3,7 @@ import { InterviewMediaRepository, SessionRepository } from '../database';
 import { InterviewSession } from './interfaces';
 
 /**
- * Read-only session lookups. Must not depend on InterviewService,
+ * Read-only session lookups. Must not depend on the interview use-cases/InterviewController,
  * RealtimeGateway, or SESSION_REALTIME_NOTIFIER.
  */
 @Injectable()

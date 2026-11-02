@@ -2,7 +2,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { SESSION_CLOSING_TEXT } from './closing-phrase';
 
-const ROOT = join(__dirname, '../../..');
+const ROOT = join(__dirname, '../../../..');
 
 describe('SESSION_CLOSING_TEXT', () => {
   it.each(['vi', 'en'] as const)('%s promises no timeline', (lang) => {

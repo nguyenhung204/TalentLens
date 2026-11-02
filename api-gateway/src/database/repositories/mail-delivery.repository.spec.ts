@@ -48,6 +48,11 @@ describe('MailDeliveryRepository', () => {
     ]);
     const [sql, params] = query.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('status = ANY($3::text[])');
+    // $2 must be cast everywhere or PostgreSQL rejects the statement
+    // ("inconsistent types deduced for parameter $2").
+    expect(sql).toContain('SET status = $2::text');
+    expect(sql).toContain("CASE WHEN $2::text = 'DELIVERED'");
+    expect(sql).not.toMatch(/\$2(?!::text)/);
     expect(params).toEqual(['msg-1', 'COMPLAINED', ['DELIVERED', 'SENT']]);
   });
 

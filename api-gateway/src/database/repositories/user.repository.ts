@@ -26,6 +26,15 @@ export interface ProfileRow {
 /**
  * UserRepository — users + profiles tables.
  */
+/** Profile columns `updateProfile` may set (identifier allowlist). */
+const UpdateProfileColumns = new Set([
+  'full_name',
+  'phone',
+  'bio',
+  'skills',
+  'experience_years',
+]);
+
 @Injectable()
 export class UserRepository extends BaseRepository {
   async findByEmail(email: string): Promise<UserRow | null> {
@@ -159,6 +168,9 @@ export class UserRepository extends BaseRepository {
         val === undefined
       )
         continue;
+      if (!UpdateProfileColumns.has(key)) {
+        throw new Error(`Unsupported profile column: ${key}`);
+      }
       updates.push(`${key} = $${idx}`);
       values.push(val);
       idx++;
