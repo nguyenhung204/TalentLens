@@ -79,7 +79,7 @@ const eslintConfig = defineConfig([
     files: ["**/*.{ts,tsx}"],
     ignores: [...TEST_FILES, ".next/**", "**/generated/**", "lib/i18n/**"],
     rules: {
-      "max-lines": ["warn", { max: 500 }],
+      "max-lines": ["error", { max: 500 }],
     },
   },
 ]);

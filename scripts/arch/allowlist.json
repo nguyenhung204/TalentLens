@@ -2,10 +2,7 @@
   "fileLength": {},
   "eslint": {
     "api-gateway": {
-      "controller-no-database": [
-        "src/campaigns/campaigns.controller.ts",
-        "src/cv/cv.controller.ts"
-      ],
+      "controller-no-database": [],
       "service-no-raw-db": [
         "src/health/dependency-checker.service.ts"
       ],
@@ -17,26 +14,10 @@
     }
   },
   "python": {
-    "forbidden-import": {
-      "ai_servicer.py": [
-        "grpc"
-      ],
-      "audio/recording/stream.py": [
-        "grpc"
-      ],
-      "audio/transcription/service.py": [
-        "grpc"
-      ],
-      "server.py": [
-        "grpc"
-      ],
-      "servicer_support/llm_status.py": [
-        "grpc"
-      ],
-      "servicer_support/mail_rpcs.py": [
-        "grpc"
-      ]
-    },
+    "forbidden-import": {},
     "sql-outside-repository": []
+  },
+  "intentionalExceptions": {
+    "api-gateway/service-no-raw-db/src/health/dependency-checker.service.ts": "Health probe: DatabaseService.ping() is infrastructure liveness, not business data access; a repository wrapper would add indirection with no layering benefit."
   }
 }

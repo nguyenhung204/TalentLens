@@ -5,6 +5,9 @@ Rules (checked with ``ast``; no extra dependency):
 1. ``grpc`` / ``redis`` / ``psycopg2`` / ``kafka`` may only be imported from
    ``infrastructure/``, ``messaging/``, ``servicer_support/rpc_*`` and
    ``audio/*/io*`` modules (``psycopg2`` is also allowed in ``*repository*.py``).
+   ``grpc`` (only) is also allowed in the gRPC servicer adapters: ``ai_servicer``,
+   ``server``, ``audio/recording/stream``, ``audio/transcription/service`` and
+   ``servicer_support/*`` (they ARE the transport layer: status codes, context, streams).
 2. SQL statement text (SELECT .. FROM / INSERT INTO / UPDATE .. SET / DELETE FROM)
    may only appear in ``*repository*.py`` files or under ``infrastructure/``.
 
@@ -32,6 +35,14 @@ SQL_RE = re.compile(
 )
 
 
+GRPC_ADAPTER_MODULES = {
+    "ai_servicer.py",
+    "server.py",
+    "audio/recording/stream.py",
+    "audio/transcription/service.py",
+}
+
+
 def _rel(path: Path) -> str:
     return path.relative_to(SRC).as_posix()
 
@@ -45,6 +56,8 @@ def _import_allowed(rel: str, module: str = "") -> bool:
     name = parts[-1]
     if module == "psycopg2" and "repository" in name:
         return True  # repositories own the DB driver
+    if module == "grpc" and (rel in GRPC_ADAPTER_MODULES or parts[0] == "servicer_support"):
+        return True  # gRPC servicer adapters (transport layer)
     if parts[0] in {"infrastructure", "messaging"}:
         return True
     if parts[0] == "servicer_support" and name.startswith("rpc_"):
@@ -142,3 +155,20 @@ def test_sql_outside_repository_ratchet():
 )
 def test_import_allow_rules(rel, expected):
     assert _import_allowed(rel) is expected
+
+
+@pytest.mark.parametrize(
+    "rel,module,expected",
+    [
+        ("ai_servicer.py", "grpc", True),
+        ("server.py", "grpc", True),
+        ("audio/recording/stream.py", "grpc", True),
+        ("audio/transcription/service.py", "grpc", True),
+        ("servicer_support/llm_status.py", "grpc", True),
+        ("ai_servicer.py", "redis", False),
+        ("servicer_support/mail_rpcs.py", "psycopg2", False),
+        ("interview/application/x.py", "grpc", False),
+    ],
+)
+def test_grpc_adapter_allow_rules(rel, module, expected):
+    assert _import_allowed(rel, module) is expected

@@ -37,8 +37,3 @@ export function resolvePage(page: PageQuery, bounds: PageBounds): Page {
     offset: clampInt(page.offset, 0, 0, Number.MAX_SAFE_INTEGER),
   };
 }
-
-/** Query-string value → number (undefined when absent), for resolvePage. */
-export function pageParam(raw: string | undefined): number | undefined {
-  return raw === undefined ? undefined : Number(raw);
-}
