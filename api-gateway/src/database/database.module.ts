@@ -20,6 +20,8 @@ import { HrDecisionRepository } from './repositories/hr-decision.repository';
 import { EvaluationRunRepository } from './repositories/evaluation-run.repository';
 import { EvaluationResultRepository } from './repositories/evaluation-result.repository';
 import { TranscriptCorrectionRepository } from './repositories/transcript-correction.repository';
+import { CvImportRepository } from './repositories/cv-import.repository';
+import { CampaignQuestionRepository } from './repositories/campaign-question.repository';
 
 const REPOSITORIES = [
   SessionRepository,
@@ -40,6 +42,8 @@ const REPOSITORIES = [
   EvaluationRunRepository,
   EvaluationResultRepository,
   TranscriptCorrectionRepository,
+  CvImportRepository,
+  CampaignQuestionRepository,
 ];
 
 /**

@@ -23,6 +23,8 @@ export {
   EvaluationRunRepository,
   EvaluationResultRepository,
   TranscriptCorrectionRepository,
+  CvImportRepository,
+  CampaignQuestionRepository,
 } from './repositories';
 export type {
   AnswerSubmissionRow,

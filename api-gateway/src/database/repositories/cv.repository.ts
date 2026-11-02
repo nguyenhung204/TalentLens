@@ -164,4 +164,119 @@ export class CvRepository extends BaseRepository {
       : await this.query(sql, [fileId]);
     return result.rows.length > 0;
   }
+
+  /** Register an uploaded CV as 'processing'; an existing id is left untouched. */
+  async insertProcessingDocument(
+    client: PoolClient,
+    input: {
+      id: string;
+      userId: string;
+      organizationId: string;
+      minioPath: string;
+      originalFilename: string;
+      fileSize: number;
+    },
+  ): Promise<void> {
+    await this.queryWith(
+      client,
+      `INSERT INTO cv_documents (
+           id, user_id, organization_id, minio_path,
+           original_filename, file_size, upload_timestamp, processing_status
+         ) VALUES ($1, $2, $3, $4, $5, $6, NOW(), 'processing')
+         ON CONFLICT (id) DO NOTHING`,
+      [
+        input.id,
+        input.userId,
+        input.organizationId,
+        input.minioPath,
+        input.originalFilename,
+        input.fileSize,
+      ],
+    );
+  }
+
+  /** Register a candidate's uploaded CV as 'processing'; re-upload overwrites. */
+  async upsertProcessingDocumentForCandidate(
+    client: PoolClient,
+    input: {
+      id: string;
+      userId: string;
+      organizationId: string;
+      candidateId: string;
+      minioPath: string;
+      originalFilename: string;
+      fileSize: number;
+    },
+  ): Promise<void> {
+    await this.queryWith(
+      client,
+      `INSERT INTO cv_documents (
+           id, user_id, organization_id, candidate_id, minio_path,
+           original_filename, file_size, upload_timestamp, processing_status
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), 'processing')
+         ON CONFLICT (id) DO UPDATE SET
+           organization_id = EXCLUDED.organization_id,
+           candidate_id = EXCLUDED.candidate_id,
+           original_filename = EXCLUDED.original_filename,
+           file_size = EXCLUDED.file_size,
+           processing_status = 'processing'`,
+      [
+        input.id,
+        input.userId,
+        input.organizationId,
+        input.candidateId,
+        input.minioPath,
+        input.originalFilename,
+        input.fileSize,
+      ],
+    );
+  }
+
+  /** Record which candidate/organization owns a CV document. */
+  async assignOwner(
+    id: string,
+    organizationId: string,
+    candidateId: string,
+    client?: PoolClient,
+  ): Promise<void> {
+    const sql = `UPDATE cv_documents SET organization_id = $1, candidate_id = $2 WHERE id = $3`;
+    const values = [organizationId, candidateId, id];
+    if (client) {
+      await this.queryWith(client, sql, values);
+    } else {
+      await this.query(sql, values);
+    }
+  }
+
+  async isUsedByInterviewSession(
+    client: PoolClient,
+    fileId: string,
+  ): Promise<boolean> {
+    const row = await this.queryOneWith(
+      client,
+      'SELECT 1 FROM interview_sessions WHERE cv_document_id = $1 LIMIT 1',
+      [fileId],
+    );
+    return !!row;
+  }
+
+  /**
+   * Delete a CV document no campaign candidate references any more.
+   * Returns its storage path, or null when it was still referenced.
+   */
+  async deleteIfUnlinked(
+    client: PoolClient,
+    fileId: string,
+  ): Promise<{ minio_path: string | null } | null> {
+    return this.queryOneWith<{ minio_path: string | null }>(
+      client,
+      `DELETE FROM cv_documents
+         WHERE id = $1
+           AND NOT EXISTS (
+             SELECT 1 FROM campaign_candidates WHERE cv_document_id = $1
+           )
+         RETURNING minio_path`,
+      [fileId],
+    );
+  }
 }

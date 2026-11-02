@@ -8,10 +8,12 @@ import {
 import { FileService } from '../files/file.service';
 import { OutboxService } from '../outbox/outbox.service';
 import {
-  DatabaseService,
   CampaignRepository,
+  CandidateRepository,
+  CvRepository,
   PageBounds,
   PageQuery,
+  TransactionManager,
   resolvePage,
 } from '../database';
 import {
@@ -33,8 +35,10 @@ export class CampaignCandidatesService {
   private readonly logger = new Logger(CampaignCandidatesService.name);
 
   constructor(
-    private readonly db: DatabaseService,
+    private readonly tx: TransactionManager,
     private readonly campaignRepo: CampaignRepository,
+    private readonly candidateRepo: CandidateRepository,
+    private readonly cvRepo: CvRepository,
     private readonly files: FileService,
     private readonly outbox: OutboxService,
   ) {}
@@ -47,11 +51,7 @@ export class CampaignCandidatesService {
     campaignId: string,
     candidateId: string,
   ) {
-    const result = await this.db.query(
-      `SELECT 1 FROM campaign_candidates WHERE campaign_id = $1 AND candidate_id = $2`,
-      [campaignId, candidateId],
-    );
-    if (!result.rows[0]) {
+    if (!(await this.candidateRepo.isInCampaign(campaignId, candidateId))) {
       throw new NotFoundException('Candidate is not part of this campaign');
     }
   }
@@ -63,40 +63,26 @@ export class CampaignCandidatesService {
   ) {
     const campaign = await this.getScoped(userId, campaignId);
     assertCampaignNotExpired(campaign.expires_at);
-    const client = await this.db.getClient();
-    try {
-      await client.query('BEGIN');
-      const candidate = await client.query(
-        `INSERT INTO candidates (organization_id, email, full_name, phone)
-         VALUES ($1, lower($2), $3, $4)
-         ON CONFLICT (organization_id, email) DO UPDATE
-         SET full_name = EXCLUDED.full_name, phone = COALESCE(EXCLUDED.phone, candidates.phone)
-         RETURNING *`,
-        [campaign.organization_id, dto.email, dto.full_name, dto.phone ?? null],
+    return this.tx.execute(async (client) => {
+      const candidate = await this.candidateRepo.upsertLowercasingEmail(
+        {
+          organizationId: campaign.organization_id,
+          email: dto.email,
+          fullName: dto.full_name,
+          phone: dto.phone ?? null,
+        },
+        client,
       );
-      const attached = await client.query(
-        `INSERT INTO campaign_candidates (campaign_id, candidate_id)
-         SELECT $1, $2
-         WHERE EXISTS (
-           SELECT 1 FROM campaigns
-           WHERE id = $1
-             AND (expires_at IS NULL OR expires_at > clock_timestamp())
-         )
-         ON CONFLICT (campaign_id, candidate_id) DO UPDATE SET campaign_id = EXCLUDED.campaign_id
-         RETURNING *`,
-        [campaignId, candidate.rows[0].id],
+      const attached = await this.candidateRepo.attachToCampaignIfActive(
+        client,
+        campaignId,
+        candidate.id,
       );
-      if (!attached.rows[0]) {
+      if (!attached) {
         throw new GoneException('Campaign has expired');
       }
-      await client.query('COMMIT');
-      return { ...attached.rows[0], candidate: candidate.rows[0] };
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+      return { ...attached, candidate };
+    });
   }
 
   async listCandidates(
@@ -106,25 +92,7 @@ export class CampaignCandidatesService {
   ) {
     await this.getScoped(userId, campaignId);
     const { limit, offset } = resolvePage(pageQuery, CANDIDATE_LIST_PAGE);
-    const result = await this.db.query(
-      `SELECT cc.*, c.email, c.full_name, c.phone, c.user_id,
-              cv.original_filename AS cv_filename,
-              i.id AS invite_id, i.token AS invite_token, i.status AS invite_status,
-              i.session_id, i.expires_at AS invite_expires_at
-       FROM campaign_candidates cc
-       JOIN candidates c ON c.id = cc.candidate_id
-       LEFT JOIN cv_documents cv ON cv.id = cc.cv_document_id
-       LEFT JOIN LATERAL (
-         SELECT id, token, status, session_id, expires_at FROM invites
-         WHERE campaign_id = cc.campaign_id AND candidate_id = cc.candidate_id
-         ORDER BY created_at DESC LIMIT 1
-       ) i ON TRUE
-       WHERE cc.campaign_id = $1
-       ORDER BY c.created_at DESC, cc.candidate_id DESC
-       LIMIT $2 OFFSET $3`,
-      [campaignId, limit, offset],
-    );
-    return result.rows;
+    return this.candidateRepo.listRoster(campaignId, limit, offset);
   }
 
   async removeCandidate(
@@ -133,48 +101,36 @@ export class CampaignCandidatesService {
     candidateId: string,
   ) {
     await this.getScoped(userId, campaignId);
-    const client = await this.db.getClient();
-    try {
-      await client.query('BEGIN');
-      const membership = await client.query(
-        `SELECT 1 FROM campaign_candidates
-         WHERE campaign_id = $1 AND candidate_id = $2
-         FOR UPDATE`,
-        [campaignId, candidateId],
+    return this.tx.execute(async (client) => {
+      const isMember = await this.candidateRepo.lockMembership(
+        client,
+        campaignId,
+        candidateId,
       );
-      if (!membership.rows[0]) {
+      if (!isMember) {
         throw new NotFoundException('Candidate is not part of this campaign');
       }
 
-      const activeInvite = await client.query(
-        `SELECT 1 FROM invites
-         WHERE campaign_id = $1 AND candidate_id = $2 AND status = 'IN_PROGRESS'
-         LIMIT 1`,
-        [campaignId, candidateId],
-      );
-      if (activeInvite.rows[0]) {
+      if (
+        await this.candidateRepo.hasInProgressInvite(
+          client,
+          campaignId,
+          candidateId,
+        )
+      ) {
         throw new BadRequestException(
           'Cannot remove a candidate with an interview in progress',
         );
       }
 
-      await client.query(
-        `DELETE FROM invites WHERE campaign_id = $1 AND candidate_id = $2`,
-        [campaignId, candidateId],
+      await this.candidateRepo.deleteInvites(client, campaignId, candidateId);
+      await this.candidateRepo.removeFromCampaign(
+        campaignId,
+        candidateId,
+        client,
       );
-      await client.query(
-        `DELETE FROM campaign_candidates
-         WHERE campaign_id = $1 AND candidate_id = $2`,
-        [campaignId, candidateId],
-      );
-      await client.query('COMMIT');
       return { deleted: true };
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   async attachCv(
@@ -184,26 +140,21 @@ export class CampaignCandidatesService {
     dto: AttachCampaignCvDto,
   ) {
     const campaign = await this.getScoped(userId, campaignId);
-    const result = await this.db.query(
-      `UPDATE campaign_candidates cc
-       SET cv_document_id = $1
-       FROM candidates c, cv_documents cv
-       WHERE cc.campaign_id = $2 AND cc.candidate_id = $3
-         AND c.id = cc.candidate_id
-         AND c.organization_id = $4
-         AND cv.id = $1
-         AND (cv.organization_id IS NULL OR cv.organization_id = $4)
-       RETURNING cc.*`,
-      [dto.cv_document_id, campaignId, candidateId, campaign.organization_id],
-    );
-    if (!result.rows[0]) {
+    const attached = await this.candidateRepo.attachCvScopedToOrg({
+      campaignId,
+      candidateId,
+      cvDocumentId: dto.cv_document_id,
+      organizationId: campaign.organization_id,
+    });
+    if (!attached) {
       throw new NotFoundException('Campaign candidate or CV not found');
     }
-    await this.db.query(
-      `UPDATE cv_documents SET organization_id = $1, candidate_id = $2 WHERE id = $3`,
-      [campaign.organization_id, candidateId, dto.cv_document_id],
+    await this.cvRepo.assignOwner(
+      dto.cv_document_id,
+      campaign.organization_id,
+      candidateId,
     );
-    return result.rows[0];
+    return attached;
   }
 
   async removeCandidateCv(
@@ -212,20 +163,12 @@ export class CampaignCandidatesService {
     candidateId: string,
   ) {
     await this.getScoped(userId, campaignId);
-    const client = await this.db.getClient();
-    let minioPath: string | null = null;
-    let documentDeleted = false;
-    try {
-      await client.query('BEGIN');
-      const result = await client.query(
-        `SELECT cc.cv_document_id, cv.minio_path
-         FROM campaign_candidates cc
-         LEFT JOIN cv_documents cv ON cv.id = cc.cv_document_id
-         WHERE cc.campaign_id = $1 AND cc.candidate_id = $2
-         FOR UPDATE OF cc`,
-        [campaignId, candidateId],
+    const removed = await this.tx.execute(async (client) => {
+      const row = await this.candidateRepo.lockMembershipWithCv(
+        client,
+        campaignId,
+        candidateId,
       );
-      const row = result.rows[0];
       if (!row) {
         throw new NotFoundException('Candidate is not part of this campaign');
       }
@@ -233,42 +176,27 @@ export class CampaignCandidatesService {
         throw new NotFoundException('Candidate CV not found');
       }
 
-      const session = await client.query(
-        'SELECT 1 FROM interview_sessions WHERE cv_document_id = $1 LIMIT 1',
-        [row.cv_document_id],
-      );
-      if (session.rows[0]) {
+      if (
+        await this.cvRepo.isUsedByInterviewSession(client, row.cv_document_id)
+      ) {
         throw new BadRequestException(
           'Cannot delete a CV that is already used by an interview',
         );
       }
 
-      await client.query(
-        `UPDATE campaign_candidates SET cv_document_id = NULL
-         WHERE campaign_id = $1 AND candidate_id = $2`,
-        [campaignId, candidateId],
+      await this.candidateRepo.setCv(client, campaignId, candidateId, null);
+      const deleted = await this.cvRepo.deleteIfUnlinked(
+        client,
+        row.cv_document_id,
       );
-      const deleted = await client.query(
-        `DELETE FROM cv_documents
-         WHERE id = $1
-           AND NOT EXISTS (
-             SELECT 1 FROM campaign_candidates WHERE cv_document_id = $1
-           )
-         RETURNING minio_path`,
-        [row.cv_document_id],
-      );
-      documentDeleted = Boolean(deleted.rows[0]);
-      minioPath = deleted.rows[0]?.minio_path ?? null;
-      await client.query('COMMIT');
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+      return {
+        documentDeleted: Boolean(deleted),
+        minioPath: deleted?.minio_path ?? null,
+      };
+    });
 
-    if (documentDeleted && minioPath) {
-      await this.files.deleteObject(minioPath);
+    if (removed.documentDeleted && removed.minioPath) {
+      await this.files.deleteObject(removed.minioPath);
     }
     return { deleted: true };
   }
@@ -308,36 +236,22 @@ export class CampaignCandidatesService {
     // Size/type of the stored object, not the client's claim (presigned PUT).
     const { size } = await this.files.verifyUpload(minioPath);
 
-    const client = await this.db.getClient();
-    try {
-      await client.query('BEGIN');
+    return this.tx.execute(async (client) => {
+      await this.cvRepo.upsertProcessingDocumentForCandidate(client, {
+        id: dto.file_id,
+        userId,
+        organizationId: campaign.organization_id,
+        candidateId,
+        minioPath,
+        originalFilename: dto.original_filename,
+        fileSize: size,
+      });
 
-      await client.query(
-        `INSERT INTO cv_documents (
-           id, user_id, organization_id, candidate_id, minio_path,
-           original_filename, file_size, upload_timestamp, processing_status
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), 'processing')
-         ON CONFLICT (id) DO UPDATE SET
-           organization_id = EXCLUDED.organization_id,
-           candidate_id = EXCLUDED.candidate_id,
-           original_filename = EXCLUDED.original_filename,
-           file_size = EXCLUDED.file_size,
-           processing_status = 'processing'`,
-        [
-          dto.file_id,
-          userId,
-          campaign.organization_id,
-          candidateId,
-          minioPath,
-          dto.original_filename,
-          size,
-        ],
-      );
-
-      await client.query(
-        `UPDATE campaign_candidates SET cv_document_id = $1
-         WHERE campaign_id = $2 AND candidate_id = $3`,
-        [dto.file_id, campaignId, candidateId],
+      await this.candidateRepo.setCv(
+        client,
+        campaignId,
+        candidateId,
+        dto.file_id,
       );
 
       await this.outbox.publishEvent(client, {
@@ -355,16 +269,10 @@ export class CampaignCandidatesService {
         },
       });
 
-      await client.query('COMMIT');
       this.logger.log(
         `CV ${dto.file_id} uploaded for candidate ${candidateId} in campaign ${campaignId}`,
       );
       return { file_id: dto.file_id, minio_path: minioPath };
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+    });
   }
 }

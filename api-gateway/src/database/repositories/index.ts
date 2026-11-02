@@ -20,3 +20,5 @@ export { HrDecisionRepository } from './hr-decision.repository';
 export { EvaluationRunRepository } from './evaluation-run.repository';
 export { EvaluationResultRepository } from './evaluation-result.repository';
 export { TranscriptCorrectionRepository } from './transcript-correction.repository';
+export { CvImportRepository } from './cv-import.repository';
+export { CampaignQuestionRepository } from './campaign-question.repository';
