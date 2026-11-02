@@ -1,4 +1,4 @@
-import { InterviewService } from './interview.service';
+import { StartInterviewUseCase } from './application/start-interview.use-case';
 import {
   CAPACITY_FULL,
   CapacityFullException,
@@ -57,22 +57,14 @@ function buildService(opts: {
   const lifecycle = {
     hasValidConsent: jest.fn().mockResolvedValue({ valid: true }),
   };
-  const grpc = { callInitiateWorkflow: jest.fn().mockResolvedValue({}) };
-  const service = new InterviewService(
+  const workflow = { ensureStarted: jest.fn().mockResolvedValue(undefined) };
+  const service = new StartInterviewUseCase(
     sessions as any,
-    {} as any,
-    {} as any,
     lifecycle as any,
-    {} as any,
-    {} as any,
     opts.tx as any,
-    {} as any,
-    grpc as any,
-    {} as any,
-    {} as any,
-    {} as any,
+    workflow as any,
   );
-  return { service, sessions, grpc };
+  return { service, sessions, workflow };
 }
 
 describe('LiveSessionAdmission', () => {
@@ -155,21 +147,21 @@ describe('LiveSessionAdmission', () => {
     expect(queries.some((q) => q.text.includes('UPDATE'))).toBe(false);
   });
 
-  describe('InterviewService.startInterview', () => {
+  describe('StartInterviewUseCase', () => {
     it('enforce + full -> 503 CAPACITY_FULL and the session is not moved', async () => {
       process.env.LIVE_SESSION_CAPACITY = '30';
       process.env.LIVE_SESSION_CAPACITY_MODE = 'enforce';
       const { tx } = fakeTx(30, null);
-      const { service, sessions, grpc } = buildService({
+      const { service, sessions, workflow } = buildService({
         session: createdSession,
         tx,
       });
 
       await expect(
-        service.startInterview('user-1', 'session-31'),
+        service.execute('user-1', 'session-31'),
       ).rejects.toBeInstanceOf(CapacityFullException);
       expect(sessions.beginInterviewStart).not.toHaveBeenCalled();
-      expect(grpc.callInitiateWorkflow).not.toHaveBeenCalled();
+      expect(workflow.ensureStarted).not.toHaveBeenCalled();
     });
 
     it('reconnect of an interviewing session is never capacity-checked', async () => {
@@ -178,9 +170,7 @@ describe('LiveSessionAdmission', () => {
       const live = { ...createdSession, status: 'interviewing' };
       const { service } = buildService({ session: live, tx });
 
-      await expect(
-        service.startInterview('user-1', 'session-31'),
-      ).resolves.toBe(live);
+      await expect(service.execute('user-1', 'session-31')).resolves.toBe(live);
       expect(tx.execute).not.toHaveBeenCalled();
     });
 
@@ -190,9 +180,9 @@ describe('LiveSessionAdmission', () => {
       const starting = { ...createdSession, status: 'starting' };
       const { service } = buildService({ session: starting, tx });
 
-      await expect(
-        service.startInterview('user-1', 'session-31'),
-      ).resolves.toEqual(expect.objectContaining({ status: 'interviewing' }));
+      await expect(service.execute('user-1', 'session-31')).resolves.toEqual(
+        expect.objectContaining({ status: 'interviewing' }),
+      );
       expect(tx.execute).not.toHaveBeenCalled();
     });
 
@@ -204,9 +194,9 @@ describe('LiveSessionAdmission', () => {
         tx,
       });
 
-      await expect(
-        service.startInterview('user-1', 'session-31'),
-      ).resolves.toEqual(expect.objectContaining({ status: 'interviewing' }));
+      await expect(service.execute('user-1', 'session-31')).resolves.toEqual(
+        expect.objectContaining({ status: 'interviewing' }),
+      );
       expect(tx.execute).toHaveBeenCalledTimes(1);
       expect(sessions.beginInterviewStart).not.toHaveBeenCalled();
     });
@@ -219,9 +209,9 @@ describe('LiveSessionAdmission', () => {
         tx,
       });
 
-      await expect(
-        service.startInterview('user-1', 'session-31'),
-      ).resolves.toEqual(expect.objectContaining({ status: 'interviewing' }));
+      await expect(service.execute('user-1', 'session-31')).resolves.toEqual(
+        expect.objectContaining({ status: 'interviewing' }),
+      );
       expect(sessions.beginInterviewStart).toHaveBeenCalledWith(
         'session-31',
         'user-1',

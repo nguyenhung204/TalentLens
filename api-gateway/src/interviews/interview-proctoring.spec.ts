@@ -36,8 +36,8 @@ describe('InterviewProctoringService', () => {
     let realtimeNotifier: {
       sendSessionResumed: jest.Mock;
     };
-    let interviewService: {
-      getCheckpoint: jest.Mock;
+    let getCheckpoint: {
+      execute: jest.Mock;
     };
     let service: InterviewProctoringService;
 
@@ -54,13 +54,13 @@ describe('InterviewProctoringService', () => {
       realtimeNotifier = {
         sendSessionResumed: jest.fn(),
       };
-      interviewService = {
-        getCheckpoint: jest.fn(),
+      getCheckpoint = {
+        execute: jest.fn(),
       };
       service = new InterviewProctoringService(
         tx as any,
         lifecycle as any,
-        interviewService as any,
+        getCheckpoint as any,
         realtimeNotifier as any,
         { callNotifySessionForfeited: jest.fn() } as any,
       );
@@ -87,7 +87,7 @@ describe('InterviewProctoringService', () => {
         ...pausedSession,
         status: 'interviewing',
       });
-      interviewService.getCheckpoint.mockResolvedValue(checkpoint);
+      getCheckpoint.execute.mockResolvedValue(checkpoint);
 
       const result = await service.resumeSession('user-1', 's1');
 
@@ -97,7 +97,7 @@ describe('InterviewProctoringService', () => {
         'user-1',
       );
       expect(lifecycle.resumeIfPaused).toHaveBeenCalledWith(txClient, 's1');
-      expect(interviewService.getCheckpoint).toHaveBeenCalledWith(
+      expect(getCheckpoint.execute).toHaveBeenCalledWith(
         'user-1',
         's1',
       );
@@ -127,7 +127,7 @@ describe('InterviewProctoringService', () => {
       };
 
       lifecycle.lockSessionForUser.mockResolvedValue(activeSession);
-      interviewService.getCheckpoint.mockResolvedValue(checkpoint);
+      getCheckpoint.execute.mockResolvedValue(checkpoint);
 
       const result = await service.resumeSession('user-1', 's1');
 
@@ -241,7 +241,7 @@ describe('InterviewProctoringService', () => {
         valid: true,
         acceptedAt: new Date(),
       });
-      interviewService.getCheckpoint.mockImplementation(async () => ({
+      getCheckpoint.execute.mockImplementation(async () => ({
         session: { id: 's1', status: 'interviewing' },
         current_question_index: 1,
         attempts_remaining: 2,

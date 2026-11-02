@@ -1,5 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
-import { InterviewService } from './interview.service';
+import { CreateSessionUseCase } from './application/create-session.use-case';
 import { InterviewProctoringService } from './interview-proctoring.service';
 
 describe('Interview write-path persistence boundaries', () => {
@@ -23,24 +23,18 @@ describe('Interview write-path persistence boundaries', () => {
     const jobDescriptions = { exists: jest.fn().mockResolvedValue(true) };
     const cvs = { exists: jest.fn() };
     const outbox = { publishEvent: jest.fn().mockResolvedValue('outbox-1') };
-    const grpc = { callInitiateWorkflow: jest.fn().mockResolvedValue({}) };
-    const service = new InterviewService(
+    const workflow = { ensureStarted: jest.fn().mockResolvedValue(undefined) };
+    const service = new CreateSessionUseCase(
       sessions as any,
-      {} as any,
-      {} as any,
-      {} as any,
       jobDescriptions as any,
       cvs as any,
       tx as any,
       outbox as any,
-      grpc as any,
-      {} as any,
-      {} as any,
-      {} as any,
+      workflow as any,
     );
 
     await expect(
-      service.createSession('user-1', {
+      service.execute('user-1', {
         job_description_id: 'jd-1',
         language_preference: 'en',
       }),
@@ -57,7 +51,7 @@ describe('Interview write-path persistence boundaries', () => {
         topic: 'session.created',
       }),
     );
-    expect(grpc.callInitiateWorkflow).toHaveBeenCalledWith(
+    expect(workflow.ensureStarted).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: 'session-1' }),
     );
   });
@@ -65,23 +59,17 @@ describe('Interview write-path persistence boundaries', () => {
   it('does not create a session when its job description is missing', async () => {
     const tx = { execute: jest.fn(async (work) => work({})) };
     const sessions = { create: jest.fn() };
-    const service = new InterviewService(
+    const service = new CreateSessionUseCase(
       sessions as any,
-      {} as any,
-      {} as any,
-      {} as any,
       { exists: jest.fn().mockResolvedValue(false) } as any,
       {} as any,
       tx as any,
       {} as any,
       {} as any,
-      {} as any,
-      {} as any,
-      {} as any,
     );
 
     await expect(
-      service.createSession('user-1', {
+      service.execute('user-1', {
         job_description_id: 'missing',
         language_preference: 'en',
       }),

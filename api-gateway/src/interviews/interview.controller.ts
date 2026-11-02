@@ -10,7 +10,13 @@ import {
   UsePipes,
   ValidationPipe,
 } from '@nestjs/common';
-import { InterviewService } from './interview.service';
+import { CreateSessionUseCase } from './application/create-session.use-case';
+import { SubmitAnswerUseCase } from './application/submit-answer.use-case';
+import { GetAnswerSubmissionUseCase } from './application/get-answer-submission.use-case';
+import { GetInterviewCheckpointUseCase } from './application/get-interview-checkpoint.use-case';
+import { StartInterviewUseCase } from './application/start-interview.use-case';
+import { EndSessionUseCase } from './application/end-session.use-case';
+import { MarkAwaitingMediaUseCase } from './application/mark-awaiting-media.use-case';
 import { CapacityFullFilter } from './capacity-full.filter';
 import { InterviewProctoringService } from './interview-proctoring.service';
 import { CreateSessionDto } from './dto/create-session.dto';
@@ -28,7 +34,13 @@ import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 @Controller('interviews')
 export class InterviewController {
   constructor(
-    private readonly interviewService: InterviewService,
+    private readonly createSessionUseCase: CreateSessionUseCase,
+    private readonly submitAnswerUseCase: SubmitAnswerUseCase,
+    private readonly getAnswerSubmissionUseCase: GetAnswerSubmissionUseCase,
+    private readonly getCheckpointUseCase: GetInterviewCheckpointUseCase,
+    private readonly startInterviewUseCase: StartInterviewUseCase,
+    private readonly endSessionUseCase: EndSessionUseCase,
+    private readonly markAwaitingMediaUseCase: MarkAwaitingMediaUseCase,
     private readonly proctoringService: InterviewProctoringService,
   ) {}
 
@@ -39,7 +51,7 @@ export class InterviewController {
     @CurrentUser() user: JwtPayload,
     @Body() dto: CreateSessionDto,
   ): Promise<InterviewSession> {
-    return this.interviewService.createSession(user.sub, dto);
+    return this.createSessionUseCase.execute(user.sub, dto);
   }
 
   @Post('answers')
@@ -55,7 +67,7 @@ export class InterviewController {
     @CurrentUser() user: JwtPayload,
     @Body() dto: SubmitAnswerDto,
   ): Promise<{ submission_id: string; status: 'pending' | 'accepted' }> {
-    return this.interviewService.submitAnswer(user.sub, dto);
+    return this.submitAnswerUseCase.execute(user.sub, dto);
   }
 
   @Get('sessions/:sessionId/submissions/:submissionId')
@@ -64,7 +76,7 @@ export class InterviewController {
     @Param('sessionId') sessionId: string,
     @Param('submissionId') submissionId: string,
   ): Promise<AnswerSubmissionRecovery> {
-    return this.interviewService.getAnswerSubmission(
+    return this.getAnswerSubmissionUseCase.execute(
       user.sub,
       sessionId,
       submissionId,
@@ -76,7 +88,7 @@ export class InterviewController {
     @CurrentUser() user: JwtPayload,
     @Param('sessionId') sessionId: string,
   ): Promise<SessionCheckpoint> {
-    return this.interviewService.getCheckpoint(user.sub, sessionId);
+    return this.getCheckpointUseCase.execute(user.sub, sessionId);
   }
 
   @Post('sessions/:sessionId/start')
@@ -86,7 +98,7 @@ export class InterviewController {
     @CurrentUser() user: JwtPayload,
     @Param('sessionId') sessionId: string,
   ): Promise<InterviewSession> {
-    return this.interviewService.startInterview(user.sub, sessionId);
+    return this.startInterviewUseCase.execute(user.sub, sessionId);
   }
 
   @Post('sessions/:sessionId/interrupt')
@@ -115,7 +127,7 @@ export class InterviewController {
     @CurrentUser() user: JwtPayload,
     @Param('sessionId') sessionId: string,
   ): Promise<void> {
-    await this.interviewService.endSession(user.sub, sessionId);
+    await this.endSessionUseCase.execute(user.sub, sessionId);
   }
 
   @Post('sessions/:sessionId/awaiting-media')
@@ -124,6 +136,6 @@ export class InterviewController {
     @CurrentUser() user: JwtPayload,
     @Param('sessionId') sessionId: string,
   ): Promise<void> {
-    await this.interviewService.markAwaitingMedia(user.sub, sessionId);
+    await this.markAwaitingMediaUseCase.execute(user.sub, sessionId);
   }
 }

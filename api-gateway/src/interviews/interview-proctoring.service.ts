@@ -13,7 +13,7 @@ import {
   SessionCheckpoint,
   InterruptResult,
 } from './interfaces';
-import { InterviewService } from './interview.service';
+import { GetInterviewCheckpointUseCase } from './application/get-interview-checkpoint.use-case';
 import {
   SESSION_REALTIME_NOTIFIER,
   type SessionRealtimeNotifier,
@@ -28,7 +28,7 @@ export class InterviewProctoringService {
   constructor(
     private readonly tx: TransactionManager,
     private readonly lifecycle: InterviewLifecycleRepository,
-    private readonly interviewService: InterviewService,
+    private readonly getCheckpoint: GetInterviewCheckpointUseCase,
     @Inject(SESSION_REALTIME_NOTIFIER)
     private readonly realtimeNotifier: SessionRealtimeNotifier,
     private readonly grpcClient: GrpcClientService,
@@ -217,10 +217,7 @@ export class InterviewProctoringService {
       }
     });
 
-    const checkpoint = await this.interviewService.getCheckpoint(
-      userId,
-      sessionId,
-    );
+    const checkpoint = await this.getCheckpoint.execute(userId, sessionId);
     this.realtimeNotifier.sendSessionResumed(userId, {
       sessionId,
       currentQuestionIndex: checkpoint.current_question_index,
