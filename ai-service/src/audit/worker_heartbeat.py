@@ -15,25 +15,16 @@ import threading
 import time
 from typing import Any, Callable
 
+from messaging.worker_heartbeat_repository import upsert_heartbeat
+
 logger = logging.getLogger(__name__)
 
 HEARTBEAT_INTERVAL_SECONDS = float(os.environ.get("WORKER_HEARTBEAT_INTERVAL_SECONDS", "15"))
 # One warning per this many seconds while the database stays unreachable.
 _ERROR_LOG_INTERVAL_SECONDS = 60.0
 
-UPSERT_SQL = """
-    INSERT INTO worker_heartbeats (worker_name, host, last_seen_at, meta)
-    VALUES (%s, %s, NOW(), %s::jsonb)
-    ON CONFLICT (worker_name) DO UPDATE
-       SET host = EXCLUDED.host,
-           last_seen_at = EXCLUDED.last_seen_at,
-           meta = EXCLUDED.meta
-"""
-
-
 def write_heartbeat(conn: Any, worker_name: str, host: str, meta: dict[str, Any]) -> None:
-    with conn.cursor() as cur:
-        cur.execute(UPSERT_SQL, (worker_name, host, json.dumps(meta, default=str)))
+    upsert_heartbeat(conn, worker_name, host, json.dumps(meta, default=str))
     conn.commit()
 
 

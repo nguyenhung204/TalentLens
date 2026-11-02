@@ -12,6 +12,8 @@ import uuid
 import wave
 from typing import Any
 
+from .tts_repository import replace_tts_clip
+
 logger = logging.getLogger(__name__)
 
 _SAFE_KEY = re.compile(r"[^a-zA-Z0-9._-]+")
@@ -163,38 +165,15 @@ def persist_tts_clip(
     try:
         conn = db_connect()
         try:
-            with conn.cursor() as cur:
-                # Same playback persisted twice → keep only the newest copy.
-                cur.execute(
-                    """
-                    DELETE FROM interview_media
-                    WHERE session_id = %s
-                      AND media_type = 'tts'
-                      AND minio_path ~ %s
-                      AND start_ms < %s
-                      AND GREATEST(end_ms, start_ms + 1) > %s
-                    """,
-                    (
-                        session_id,
-                        tts_clip_key_pattern(question_id),
-                        max(end_ms, start_ms + 1),
-                        start_ms,
-                    ),
-                )
-                cur.execute(
-                    """
-                    INSERT INTO interview_media
-                      (session_id, question_index, media_type, minio_path, start_ms, end_ms)
-                    VALUES (%s, %s, 'tts', %s, %s, %s)
-                    """,
-                    (
-                        session_id,
-                        question_index_from_id(question_id),
-                        minio_path,
-                        start_ms,
-                        end_ms,
-                    ),
-                )
+            replace_tts_clip(
+                conn,
+                session_id=session_id,
+                key_pattern=tts_clip_key_pattern(question_id),
+                question_index=question_index_from_id(question_id),
+                minio_path=minio_path,
+                start_ms=start_ms,
+                end_ms=end_ms,
+            )
             conn.commit()
         finally:
             conn.close()

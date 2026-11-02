@@ -23,6 +23,7 @@ from typing import Any, Callable
 import numpy as np
 
 from .audio_io import TARGET_SR
+from .repository import replace_second_voice_events
 
 logger = logging.getLogger("integrity.second_voice")
 
@@ -216,47 +217,31 @@ def persist_second_voice_events(conn: Any, session_id: str, summary: dict[str, A
     volume) is logged and skipped.
     """
     episodes = summary.get("episodes") or []
+    rows = [
+        (
+            session_id,
+            f"srv:second_voice:{ep['question_index']}:{ep['start_ms']}",
+            ep.get("started_at_ms"),
+            (
+                ep["started_at_ms"] + ep["duration_ms"]
+                if ep.get("started_at_ms") is not None
+                else None
+            ),
+            ep["duration_ms"],
+            ep["question_index"],
+            json.dumps(
+                {
+                    "answer_start_ms": ep["start_ms"],
+                    "answer_end_ms": ep["end_ms"],
+                    "min_similarity": ep["min_similarity"],
+                    "mean_similarity": ep["mean_similarity"],
+                }
+            ),
+        )
+        for ep in episodes
+    ]
     try:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                DELETE FROM proctoring_events
-                WHERE session_id = %s AND source = 'server' AND type = 'second_voice'
-                """,
-                (session_id,),
-            )
-            for ep in episodes:
-                cur.execute(
-                    """
-                    INSERT INTO proctoring_events
-                      (session_id, client_event_id, source, type, severity,
-                       started_at_ms, ended_at_ms, duration_ms, occurred_at,
-                       question_index, meta)
-                    VALUES (%s, %s, 'server', 'second_voice', 'critical',
-                            %s, %s, %s, NOW(), %s, %s::jsonb)
-                    ON CONFLICT (session_id, client_event_id) DO NOTHING
-                    """,
-                    (
-                        session_id,
-                        f"srv:second_voice:{ep['question_index']}:{ep['start_ms']}",
-                        ep.get("started_at_ms"),
-                        (
-                            ep["started_at_ms"] + ep["duration_ms"]
-                            if ep.get("started_at_ms") is not None
-                            else None
-                        ),
-                        ep["duration_ms"],
-                        ep["question_index"],
-                        json.dumps(
-                            {
-                                "answer_start_ms": ep["start_ms"],
-                                "answer_end_ms": ep["end_ms"],
-                                "min_similarity": ep["min_similarity"],
-                                "mean_similarity": ep["mean_similarity"],
-                            }
-                        ),
-                    ),
-                )
+        replace_second_voice_events(conn, session_id, rows)
         conn.commit()
     except Exception as exc:  # noqa: BLE001 — evidence write must not fail the audit
         try:
