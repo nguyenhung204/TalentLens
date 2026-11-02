@@ -106,7 +106,7 @@ _DEFAULTS: dict[str, str] = {
     "stt.force_language": "true",
     # STT engine startup (takes effect after ai-service restart).
     "stt.model": "large-v3-turbo-q5_0",
-    "stt.device": "cuda",
+    "stt.device": "auto",
     "stt.compute_type": "",
     "stt.cpu_threads": "0",
     "stt.stub": "false",

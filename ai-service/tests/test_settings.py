@@ -82,7 +82,7 @@ class TestSettingsStartupAndDefaults:
         # Core keys present
         assert loader.get("tts.provider") == "vieneu"
         assert loader.get("stt.model") == "large-v3-turbo-q5_0"
-        assert loader.get("stt.device") == "cuda"
+        assert loader.get("stt.device") == "auto"
         assert loader.getfloat("stt.trailing_silence_seconds") == 1.5
         assert loader.getint("stream.flow.max_buffer_bytes") == 10485760
         assert loader.getbool("tts.disabled") is False
