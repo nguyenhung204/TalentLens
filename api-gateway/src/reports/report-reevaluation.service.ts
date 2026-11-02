@@ -20,18 +20,17 @@ import {
   resolveExpectedAnswer,
   type EvaluationTurn,
 } from './evaluation-input.builder';
+import {
+  buildQuestionPayload,
+  buildSessionPayload,
+  errorMessage,
+  resolveQuestionIndex,
+} from './re-evaluation.mapper';
 
 /** A run still "running" after this long died with its gateway pod. */
 export const RE_EVALUATION_STALE_MINUTES = 10;
-const ERROR_MESSAGE_MAX = 500;
 /** Sessions whose transcript can be re-scored. */
 const RE_EVALUABLE_STATUSES = new Set(['completed', 'evaluation_failed']);
-const EXPECTED_FIT_VALUES = new Set([
-  'strong_match',
-  'partial_match',
-  'weak_match',
-  'no_match',
-]);
 
 export interface ReEvaluationStarted {
   run_id: string;
@@ -214,28 +213,11 @@ export class ReportReEvaluationService implements OnModuleDestroy {
       for (const entry of response.perQuestion ?? []) {
         const questionIndex = resolveQuestionIndex(entry, turns);
         if (questionIndex == null) continue;
-        const semantic = entry.semanticMatch
-          ? {
-              matched_concepts: (entry.semanticMatch.matchedConcepts ?? []).map(
-                String,
-              ),
-              missing_concepts: (entry.semanticMatch.missingConcepts ?? []).map(
-                String,
-              ),
-              hr_notes: entry.semanticMatch.hrNotes ?? '',
-            }
-          : null;
-        const fit = normalizeFit(entry.expectedAnswerFit);
-        const feedback = {
-          strengths: entry.strengths ?? [],
-          weaknesses: entry.weaknesses ?? [],
-          improvementSuggestions: entry.improvementSuggestions ?? [],
-          answer_summary: entry.answerSummary ?? '',
-          expected_answer_fit: entry.expectedAnswerFit ?? '',
-          semantic_match: semantic,
-          re_evaluated_at: reEvaluatedAt,
-          re_evaluation_run_id: context.runId,
-        };
+        const { semantic, fit, feedback } = buildQuestionPayload(
+          entry,
+          context.runId,
+          reEvaluatedAt,
+        );
         // `||` keeps keys this pass does not own (feedback.stt, proctor
         // signals, transcript_source...).
         await this.results.updateQuestionScore(client, {
@@ -256,37 +238,15 @@ export class ReportReEvaluationService implements OnModuleDestroy {
         });
       }
 
-      const coverage = (response.coverage ?? []).map((item) => ({
-        concept: item.concept,
-        status: item.status,
-        quote: item.quote || undefined,
-        source_question_index: item.sourceQuestionIndex,
-        assigned_question_index: item.assignedQuestionIndex,
-        start_ms: Number(item.startMs) || undefined,
-        end_ms: Number(item.endMs) || undefined,
-      }));
-      const summary = {
-        overallScore: response.overallScore,
-        performanceRating: response.performanceRating ?? '',
-        summaryText: response.summaryText ?? '',
-        strengths: response.strengths ?? [],
-        areasForImprovement: response.areasForImprovement ?? [],
-        recommendations: response.recommendations ?? [],
-        coverage,
+      const { summaryJson, coverageJson } = buildSessionPayload(
+        response,
+        context.runId,
         reEvaluatedAt,
-        reEvaluationRunId: context.runId,
-      };
-      const coverageJson =
-        coverage.length > 0
-          ? JSON.stringify({
-              overall_score: response.overallScore,
-              items: coverage,
-            })
-          : null;
+      );
       await this.results.updateSessionScore(client, {
         sessionId: context.sessionId,
         overallScore: response.overallScore,
-        summaryJson: JSON.stringify(summary),
+        summaryJson,
         coverageJson,
       });
       await this.runs.markCompleted(client, context.runId);
@@ -333,32 +293,4 @@ function reEvaluationConflict(sessionId: string): ConflictException {
   return new ConflictException(
     `A re-evaluation is already running for session ${sessionId}`,
   );
-}
-
-function resolveQuestionIndex(
-  entry: { questionIndex: number; questionId: string },
-  turns: EvaluationTurn[],
-): number | null {
-  if (
-    entry.questionIndex > 0 &&
-    turns.some((turn) => turn.questionIndex === entry.questionIndex)
-  ) {
-    return entry.questionIndex;
-  }
-  const byId = turns.find((turn) => turn.questionId === entry.questionId);
-  return byId ? byId.questionIndex : null;
-}
-
-function normalizeFit(raw: string | undefined): string | null {
-  if (!raw) return null;
-  const normalized = raw
-    .trim()
-    .toLowerCase()
-    .replace(/[\s-]+/g, '_');
-  return EXPECTED_FIT_VALUES.has(normalized) ? normalized : null;
-}
-
-function errorMessage(error: unknown): string {
-  const raw = error instanceof Error ? error.message : String(error);
-  return raw.slice(0, ERROR_MESSAGE_MAX);
 }
