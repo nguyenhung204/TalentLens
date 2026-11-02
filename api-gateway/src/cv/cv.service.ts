@@ -13,8 +13,10 @@ import {
   extractSkillsFromStructured,
 } from './cv-contact.util';
 import {
-  DatabaseService,
+  CandidateRepository,
+  CvImportRepository,
   CvRepository,
+  TransactionManager,
   PageBounds,
   PageQuery,
   resolvePage,
@@ -32,8 +34,10 @@ export class CvService {
   private readonly logger = new Logger(CvService.name);
 
   constructor(
-    private readonly db: DatabaseService,
+    private readonly tx: TransactionManager,
     private readonly cvRepo: CvRepository,
+    private readonly cvImports: CvImportRepository,
+    private readonly candidates: CandidateRepository,
     private readonly fileService: FileService,
     private readonly outboxService: OutboxService,
     private readonly hrEventsGateway: HrEventsGateway,
@@ -108,20 +112,16 @@ export class CvService {
     const minioPath = this.fileService.generateFullPath(userId, fileId);
     // The declared size is only a fast pre-check; the stored object decides.
     const { size } = await this.fileService.verifyUpload(minioPath);
-    const client = await this.db.getClient();
 
-    try {
-      await client.query('BEGIN');
-
+    const cvDocument = (await this.tx.execute(async (client) => {
       // Insert CV metadata
-      const insertResult = await client.query(
-        `INSERT INTO cv_documents (id, user_id, minio_path, original_filename, file_size, upload_timestamp)
-         VALUES ($1, $2, $3, $4, $5, NOW())
-         RETURNING *`,
-        [fileId, userId, minioPath, originalFilename || null, size],
-      );
-
-      const cvDocument = insertResult.rows[0] as CvDocument;
+      const doc = await this.cvRepo.insertUploadedDocument(client, {
+        id: fileId,
+        userId,
+        minioPath,
+        originalFilename: originalFilename || null,
+        fileSize: size,
+      });
 
       // Write cv.uploaded event to outbox within the same transaction
       await this.outboxService.publishEvent(client, {
@@ -137,43 +137,25 @@ export class CvService {
         },
       });
 
-      await client.query('COMMIT');
+      return doc;
+    })) as unknown as CvDocument;
 
-      this.logger.log(
-        `CV upload confirmed for user ${userId}, fileId ${fileId}`,
-      );
+    this.logger.log(`CV upload confirmed for user ${userId}, fileId ${fileId}`);
 
-      return cvDocument;
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+    return cvDocument;
   }
 
   /**
    * Get a CV document by its ID for a specific user.
    */
   async getCvDocument(userId: string, fileId: string): Promise<CvDocument> {
-    const result = await this.db.query(
-      `SELECT cv.* FROM cv_documents cv
-       WHERE cv.id = $1
-         AND (
-           cv.user_id = $2
-           OR EXISTS (
-             SELECT 1 FROM organization_members om
-             WHERE om.org_id = cv.organization_id AND om.user_id = $2
-           )
-         )`,
-      [fileId, userId],
-    );
+    const document = await this.cvRepo.findAccessibleDocument(fileId, userId);
 
-    if (result.rows.length === 0) {
+    if (!document) {
       throw new NotFoundException('CV document not found');
     }
 
-    return result.rows[0] as CvDocument;
+    return document as unknown as CvDocument;
   }
 
   /**
@@ -184,13 +166,9 @@ export class CvService {
     pageQuery: PageQuery = {},
   ): Promise<CvDocument[]> {
     const { limit, offset } = resolvePage(pageQuery, CV_LIST_PAGE);
-    const result = await this.db.query(
-      `SELECT * FROM cv_documents WHERE user_id = $1
-       ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`,
-      [userId, limit, offset],
-    );
+    const rows = await this.cvRepo.listByUser(userId, limit, offset);
 
-    return result.rows as CvDocument[];
+    return rows as unknown as CvDocument[];
   }
 
   /**
@@ -255,17 +233,7 @@ export class CvService {
     try {
       // cv_import_items.campaign_id carries the campaign; candidate is found
       // via campaign_candidates keyed by the same cv_document_id.
-      const itemRes = await this.db.query(
-        `SELECT i.campaign_id, cc.candidate_id
-         FROM cv_import_items i
-         LEFT JOIN campaign_candidates cc
-                ON cc.campaign_id = i.campaign_id
-               AND cc.cv_document_id = i.cv_document_id
-         WHERE i.cv_document_id = $1
-         LIMIT 1`,
-        [fileId],
-      );
-      const row = itemRes.rows[0];
+      const row = await this.cvImports.findCampaignContextByCvDocument(fileId);
       return {
         candidateId: row?.candidate_id ?? null,
         campaignId: row?.campaign_id ?? null,
@@ -289,11 +257,7 @@ export class CvService {
     structuredData: Record<string, unknown>,
     ctx: { candidateId: string | null; campaignId: string | null },
   ): Promise<void> {
-    const itemRes = await this.db.query(
-      `SELECT * FROM cv_import_items WHERE cv_document_id = $1`,
-      [fileId],
-    );
-    const item = itemRes.rows[0];
+    const item = await this.cvImports.findItemByCvDocument(fileId);
     if (!item) return;
 
     const extracted = extractContactFromStructured(structuredData);
@@ -304,34 +268,18 @@ export class CvService {
 
     const campaignId = ctx.campaignId ?? item.campaign_id;
     if (extracted.email && campaignId) {
-      const dup = await this.db.query(
-        `SELECT 1 FROM candidates c
-         JOIN campaign_candidates cc ON cc.candidate_id = c.id
-         WHERE cc.campaign_id = $1 AND lower(c.email) = lower($2)`,
-        [campaignId, extracted.email],
-      );
-      if (dup.rows[0]) status = 'duplicate';
+      if (await this.candidates.hasEmailInCampaign(campaignId, extracted.email))
+        status = 'duplicate';
     }
 
-    await this.db.query(
-      `UPDATE cv_import_items SET
-         status = $1,
-         extracted_email = $2,
-         extracted_full_name = $3,
-         extracted_phone = $4,
-         extracted_skills = $5,
-         structured_preview = $6,
-         updated_at = NOW()
-       WHERE id = $7`,
-      [
-        status,
-        extracted.email || null,
-        extracted.fullName || null,
-        extracted.phone || null,
-        skills,
-        JSON.stringify(structuredData),
-        item.id,
-      ],
-    );
+    await this.cvImports.applyExtractionResult({
+      itemId: item.id,
+      status,
+      email: extracted.email || null,
+      fullName: extracted.fullName || null,
+      phone: extracted.phone || null,
+      skills,
+      structuredPreview: JSON.stringify(structuredData),
+    });
   }
 }

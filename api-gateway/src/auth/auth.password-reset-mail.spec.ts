@@ -19,6 +19,7 @@ describe('AuthService password reset mail', () => {
       undefined as never,
       undefined as never,
       undefined as never,
+      undefined as never,
     );
 
     const sent = await (

@@ -25,6 +25,10 @@ export {
   TranscriptCorrectionRepository,
   CvImportRepository,
   CampaignQuestionRepository,
+  ConsentRepository,
+  OrganizationRepository,
+  QuestionBankRepository,
+  InviteRepository,
 } from './repositories';
 export type {
   AnswerSubmissionRow,

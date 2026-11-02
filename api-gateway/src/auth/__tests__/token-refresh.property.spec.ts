@@ -306,7 +306,7 @@ describe('Property 4: Token Refresh Validity', () => {
         configService,
         jwtService,
         store,
-        { query: mockQuery, getClient: jest.fn() } as any,
+        { execute: jest.fn() } as any,
         {
           emailExists: jest.fn().mockResolvedValue(false),
           findByEmail: jest.fn().mockResolvedValue(null),
@@ -318,6 +318,7 @@ describe('Property 4: Token Refresh Validity', () => {
           createProfile: jest.fn(),
           addRole: jest.fn(),
         } as any,
+        {} as any,
         { issue: jest.fn(), consume: jest.fn() } as any,
       );
     });

@@ -58,6 +58,157 @@ export class CvRepository extends BaseRepository {
     return result.rows[0];
   }
 
+  /** Insert the metadata row for a confirmed upload (inside the caller's tx). */
+  async insertUploadedDocument(
+    client: PoolClient,
+    input: {
+      id: string;
+      userId: string;
+      minioPath: string;
+      originalFilename: string | null;
+      fileSize: number;
+    },
+  ): Promise<CvDocumentRow> {
+    const result = await this.queryWith<CvDocumentRow>(
+      client,
+      `INSERT INTO cv_documents (id, user_id, minio_path, original_filename, file_size, upload_timestamp)
+         VALUES ($1, $2, $3, $4, $5, NOW())
+         RETURNING *`,
+      [
+        input.id,
+        input.userId,
+        input.minioPath,
+        input.originalFilename,
+        input.fileSize,
+      ],
+    );
+    return result.rows[0];
+  }
+
+  /** Insert an HR-imported, organization/candidate-scoped document. */
+  async insertOrgScopedDocument(input: {
+    id: string;
+    userId: string;
+    organizationId: string;
+    candidateId: string;
+    minioPath: string;
+    originalFilename: string | null;
+    fileSize: number;
+  }): Promise<CvDocumentRow> {
+    const result = await this.query<CvDocumentRow>(
+      `INSERT INTO cv_documents (
+         id, user_id, organization_id, candidate_id, minio_path,
+         original_filename, file_size, upload_timestamp
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+       RETURNING *`,
+      [
+        input.id,
+        input.userId,
+        input.organizationId,
+        input.candidateId,
+        input.minioPath,
+        input.originalFilename,
+        input.fileSize,
+      ],
+    );
+    return result.rows[0];
+  }
+
+  /** Insert a user-owned document on the shared pool (no outbox event). */
+  async insertUserDocument(input: {
+    id: string;
+    userId: string;
+    minioPath: string;
+    fileSize: number;
+  }): Promise<CvDocumentRow> {
+    const result = await this.query<CvDocumentRow>(
+      `INSERT INTO cv_documents (id, user_id, minio_path, file_size, upload_timestamp)
+       VALUES ($1, $2, $3, $4, NOW())
+       RETURNING *`,
+      [input.id, input.userId, input.minioPath, input.fileSize],
+    );
+    return result.rows[0];
+  }
+
+  /** Document owned by the user or belonging to one of their organizations. */
+  async findAccessibleDocument(
+    fileId: string,
+    userId: string,
+  ): Promise<CvDocumentRow | null> {
+    return this.queryOne<CvDocumentRow>(
+      `SELECT cv.* FROM cv_documents cv
+       WHERE cv.id = $1
+         AND (
+           cv.user_id = $2
+           OR EXISTS (
+             SELECT 1 FROM organization_members om
+             WHERE om.org_id = cv.organization_id AND om.user_id = $2
+           )
+         )`,
+      [fileId, userId],
+    );
+  }
+
+  async listByUser(
+    userId: string,
+    limit: number,
+    offset: number,
+  ): Promise<CvDocumentRow[]> {
+    const result = await this.query<CvDocumentRow>(
+      `SELECT * FROM cv_documents WHERE user_id = $1
+       ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`,
+      [userId, limit, offset],
+    );
+    return result.rows;
+  }
+
+  /** structured_data from the cv_structured_data table (not cv_documents). */
+  async findStructuredDataRow(
+    fileId: string,
+  ): Promise<{ structured_data: Record<string, string[]> } | null> {
+    return this.queryOne<{ structured_data: Record<string, string[]> }>(
+      'SELECT structured_data FROM cv_structured_data WHERE file_id = $1',
+      [fileId],
+    );
+  }
+
+  async hasAnalysisResult(fileId: string): Promise<boolean> {
+    const row = await this.queryOne(
+      'SELECT analysis_data FROM cv_analysis_results WHERE file_id = $1 LIMIT 1',
+      [fileId],
+    );
+    return !!row;
+  }
+
+  /**
+   * Campaign + JD text linked to a CV via campaign_candidates or
+   * cv_import_items (first match).
+   */
+  async findCampaignJdContext(fileId: string): Promise<{
+    campaign_id: string | null;
+    campaign_title: string | null;
+    jd_id: string | null;
+    jd_text: string | null;
+  } | null> {
+    return this.queryOne(
+      `SELECT c.id AS campaign_id, c.title AS campaign_title,
+              c.job_description_id AS jd_id,
+              jd.description_text AS jd_text
+       FROM campaign_candidates cc
+       JOIN campaigns c ON c.id = cc.campaign_id
+       LEFT JOIN job_descriptions jd ON jd.id = c.job_description_id
+       WHERE cc.cv_document_id = $1
+       UNION ALL
+       SELECT c.id, c.title, c.job_description_id, jd.description_text
+       FROM cv_import_items i
+       JOIN campaigns c ON c.id = i.campaign_id
+       LEFT JOIN job_descriptions jd ON jd.id = c.job_description_id
+       WHERE i.cv_document_id = $1
+       LIMIT 1`,
+      [fileId],
+    );
+  }
+
   async findByIdAndUser(
     fileId: string,
     userId: string,

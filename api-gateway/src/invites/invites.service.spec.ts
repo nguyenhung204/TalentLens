@@ -1,24 +1,30 @@
 import { GoneException } from '@nestjs/common';
 import { InvitesService } from './invites.service';
 
+function build(invites: Record<string, jest.Mock>) {
+  return new InvitesService(
+    invites as any,
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+  );
+}
+
 describe('InvitesService.generate', () => {
   it('rejects an expired campaign before reading questions or inserting an invite', async () => {
-    const db = {
-      query: jest.fn().mockResolvedValue({
-        rows: [
-          {
-            status: 'published',
-            expires_at: new Date(Date.now() - 1_000),
-          },
-        ],
+    const invites = {
+      findCampaignForMember: jest.fn().mockResolvedValue({
+        status: 'published',
+        expires_at: new Date(Date.now() - 1_000),
       }),
+      findPendingForMember: jest.fn(),
+      listCampaignQuestions: jest.fn(),
+      createIfPublishedForMember: jest.fn(),
+      setCandidateStatus: jest.fn(),
     };
-    const service = new InvitesService(
-      db as any,
-      {} as any,
-      {} as any,
-      {} as any,
-    );
+    const service = build(invites);
 
     await expect(
       service.generate('user-1', {
@@ -26,66 +32,55 @@ describe('InvitesService.generate', () => {
         candidate_id: 'candidate-1',
       }),
     ).rejects.toBeInstanceOf(GoneException);
-    expect(db.query).toHaveBeenCalledTimes(1);
-    expect(String(db.query.mock.calls[0][0])).toContain('FROM campaigns c');
+    expect(invites.findCampaignForMember).toHaveBeenCalledTimes(1);
+    expect(invites.findPendingForMember).not.toHaveBeenCalled();
+    expect(invites.listCampaignQuestions).not.toHaveBeenCalled();
+    expect(invites.createIfPublishedForMember).not.toHaveBeenCalled();
   });
 
-  it('keeps an atomic expiration check in the invite insert', async () => {
-    const db = {
-      query: jest.fn(async (sql: string) => {
-        if (sql.includes('FROM campaigns c')) {
-          return {
-            rows: [
-              {
-                status: 'published',
-                expires_at: new Date(Date.now() + 60_000),
-              },
-            ],
-          };
-        }
-        if (sql.includes('FROM campaign_questions')) {
-          return {
-            rows: [
-              {
-                question_text: 'Question?',
-                expected_answer: 'Answer',
-                language: 'en',
-                source: 'hr',
-                sort_order: 0,
-                question_bank_item_id: null,
-              },
-            ],
-          };
-        }
-        if (sql.includes('INSERT INTO invites')) {
-          return {
-            rows: [
-              { token: 'token', expires_at: new Date(Date.now() + 60_000) },
-            ],
-          };
-        }
-        return { rows: [] };
+  it('inserts through the atomic repository guard and marks the candidate pending', async () => {
+    const invites = {
+      findCampaignForMember: jest.fn().mockResolvedValue({
+        status: 'published',
+        expires_at: new Date(Date.now() + 60_000),
       }),
+      findPendingForMember: jest.fn().mockResolvedValue(null),
+      listCampaignQuestions: jest.fn().mockResolvedValue([
+        {
+          question_text: 'Question?',
+          expected_answer: 'Answer',
+          language: 'en',
+          source: 'hr',
+          sort_order: 0,
+          question_bank_item_id: null,
+        },
+      ]),
+      createIfPublishedForMember: jest.fn().mockResolvedValue({
+        token: 'token',
+        expires_at: new Date(Date.now() + 60_000),
+      }),
+      setCandidateStatus: jest.fn(),
     };
-    const service = new InvitesService(
-      db as any,
-      {} as any,
-      {} as any,
-      {} as any,
-    );
+    const service = build(invites);
 
-    await service.generate('user-1', {
+    const result = await service.generate('user-1', {
       campaign_id: 'campaign-1',
       candidate_id: 'candidate-1',
     });
 
-    const insertSql = String(
-      db.query.mock.calls.find(([sql]) =>
-        String(sql).includes('INSERT INTO invites'),
-      )?.[0],
+    expect(result.invite_url).toBe('/i/token');
+    expect(invites.createIfPublishedForMember).toHaveBeenCalledWith(
+      expect.objectContaining({
+        campaignId: 'campaign-1',
+        candidateId: 'candidate-1',
+        userId: 'user-1',
+        questionsSnapshotJson: expect.stringContaining('Question?'),
+      }),
     );
-    expect(insertSql).toContain(
-      '(c.expires_at IS NULL OR c.expires_at > NOW())',
+    expect(invites.setCandidateStatus).toHaveBeenCalledWith(
+      'campaign-1',
+      'candidate-1',
+      'PENDING',
     );
   });
 });

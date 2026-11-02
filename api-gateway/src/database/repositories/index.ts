@@ -22,3 +22,7 @@ export { EvaluationResultRepository } from './evaluation-result.repository';
 export { TranscriptCorrectionRepository } from './transcript-correction.repository';
 export { CvImportRepository } from './cv-import.repository';
 export { CampaignQuestionRepository } from './campaign-question.repository';
+export { ConsentRepository } from './consent.repository';
+export { OrganizationRepository } from './organization.repository';
+export { QuestionBankRepository } from './question-bank.repository';
+export { InviteRepository } from './invite.repository';

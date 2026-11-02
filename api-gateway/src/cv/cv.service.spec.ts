@@ -6,7 +6,13 @@ import { HrEventsGateway } from '../realtime/hr-events.gateway';
 
 describe('CvService', () => {
   let service: CvService;
-  let mockPool: { query: jest.Mock; getClient: jest.Mock };
+  let mockTx: { execute: jest.Mock };
+  let mockCvImports: {
+    findCampaignContextByCvDocument: jest.Mock;
+    findItemByCvDocument: jest.Mock;
+    applyExtractionResult: jest.Mock;
+  };
+  let mockCandidates: { hasEmailInCampaign: jest.Mock };
   let mockFileService: {
     generateUploadUrl: jest.Mock;
     generateFullPath: jest.Mock;
@@ -14,24 +20,33 @@ describe('CvService', () => {
     verifyUpload: jest.Mock;
   };
   let mockOutboxService: { publishEvent: jest.Mock };
-  let mockClient: { query: jest.Mock; release: jest.Mock };
+  let mockClient: { query: jest.Mock };
   let mockCvRepo: {
     updateProcessingStatus: jest.Mock;
     findById: jest.Mock;
     getOwner: jest.Mock;
+    insertUploadedDocument: jest.Mock;
+    findAccessibleDocument: jest.Mock;
+    listByUser: jest.Mock;
   };
   let mockHrEventsGateway: { emitCvAnalysisProgress: jest.Mock };
 
   beforeEach(() => {
-    mockClient = {
-      query: jest.fn(),
-      release: jest.fn(),
+    mockClient = { query: jest.fn() };
+
+    mockTx = {
+      execute: jest.fn(async (work: (c: typeof mockClient) => unknown) =>
+        work(mockClient),
+      ),
     };
 
-    mockPool = {
-      query: jest.fn(),
-      getClient: jest.fn().mockResolvedValue(mockClient),
+    mockCvImports = {
+      findCampaignContextByCvDocument: jest.fn().mockResolvedValue(null),
+      findItemByCvDocument: jest.fn().mockResolvedValue(null),
+      applyExtractionResult: jest.fn(),
     };
+
+    mockCandidates = { hasEmailInCampaign: jest.fn() };
 
     mockFileService = {
       generateUploadUrl: jest.fn(),
@@ -52,11 +67,16 @@ describe('CvService', () => {
       updateProcessingStatus: jest.fn(),
       findById: jest.fn(),
       getOwner: jest.fn(),
+      insertUploadedDocument: jest.fn(),
+      findAccessibleDocument: jest.fn(),
+      listByUser: jest.fn().mockResolvedValue([]),
     };
 
     service = new CvService(
-      mockPool as any,
+      mockTx as any,
       mockCvRepo as any,
+      mockCvImports as any,
+      mockCandidates as any,
       mockFileService as unknown as FileService,
       mockOutboxService,
       mockHrEventsGateway as unknown as HrEventsGateway,
@@ -165,17 +185,16 @@ describe('CvService', () => {
         size: 7777,
         contentType: 'application/pdf',
       });
-      mockClient.query
-        .mockResolvedValueOnce(undefined as any) // BEGIN
-        .mockResolvedValueOnce({ rows: [{ id: fileId }] } as any) // INSERT
-        .mockResolvedValueOnce(undefined as any); // COMMIT
+      mockCvRepo.insertUploadedDocument.mockResolvedValue({ id: fileId });
 
       await service.confirmUpload(userId, fileId, 10);
 
       expect(mockFileService.verifyUpload).toHaveBeenCalledWith(
         's3://interview-platform/users/user-123/cvs/file-456.pdf',
       );
-      expect(mockClient.query.mock.calls[1][1][4]).toBe(7777);
+      expect(mockCvRepo.insertUploadedDocument.mock.calls[0][1].fileSize).toBe(
+        7777,
+      );
       expect(mockOutboxService.publishEvent.mock.calls[0][1].payload.size).toBe(
         7777,
       );
@@ -189,7 +208,7 @@ describe('CvService', () => {
       await expect(
         service.confirmUpload(userId, fileId, fileSize),
       ).rejects.toThrow(BadRequestException);
-      expect(mockPool.getClient).not.toHaveBeenCalled();
+      expect(mockTx.execute).not.toHaveBeenCalled();
       expect(mockOutboxService.publishEvent).not.toHaveBeenCalled();
     });
 
@@ -205,18 +224,18 @@ describe('CvService', () => {
         created_at: '2024-01-01T00:00:00Z',
       };
 
-      mockClient.query
-        .mockResolvedValueOnce(undefined as any) // BEGIN
-        .mockResolvedValueOnce({ rows: [mockCvDocument] } as any) // INSERT
-        .mockResolvedValueOnce(undefined as any); // COMMIT
+      mockCvRepo.insertUploadedDocument.mockResolvedValue(mockCvDocument);
 
       mockOutboxService.publishEvent.mockResolvedValue('event-id');
 
       const result = await service.confirmUpload(userId, fileId, fileSize);
 
       expect(result).toEqual(mockCvDocument);
-      expect(mockClient.query).toHaveBeenCalledWith('BEGIN');
-      expect(mockClient.query).toHaveBeenCalledWith('COMMIT');
+      expect(mockTx.execute).toHaveBeenCalledTimes(1);
+      expect(mockCvRepo.insertUploadedDocument).toHaveBeenCalledWith(
+        mockClient,
+        expect.objectContaining({ id: fileId, userId, fileSize }),
+      );
       expect(mockOutboxService.publishEvent).toHaveBeenCalledWith(
         mockClient,
         expect.objectContaining({
@@ -233,20 +252,18 @@ describe('CvService', () => {
           },
         }),
       );
-      expect(mockClient.release).toHaveBeenCalled();
     });
 
-    it('should rollback transaction on error', async () => {
-      mockClient.query
-        .mockResolvedValueOnce(undefined as any) // BEGIN
-        .mockRejectedValueOnce(new Error('DB error')); // INSERT fails
+    it('propagates a failed insert out of the transaction and publishes nothing', async () => {
+      mockCvRepo.insertUploadedDocument.mockRejectedValue(
+        new Error('DB error'),
+      );
 
       await expect(
         service.confirmUpload(userId, fileId, fileSize),
       ).rejects.toThrow('DB error');
 
-      expect(mockClient.query).toHaveBeenCalledWith('ROLLBACK');
-      expect(mockClient.release).toHaveBeenCalled();
+      expect(mockOutboxService.publishEvent).not.toHaveBeenCalled();
     });
 
     it('should reject zero-size uploads', async () => {
@@ -264,21 +281,15 @@ describe('CvService', () => {
 
   describe('listCvDocuments', () => {
     it('returns the newest page with a bounded default limit', async () => {
-      mockPool.query.mockResolvedValue({ rows: [] } as any);
-
       await service.listCvDocuments('user-1');
 
-      const [sql, params] = mockPool.query.mock.calls[0];
-      expect(sql).toContain('LIMIT $2 OFFSET $3');
-      expect(params).toEqual(['user-1', 100, 0]);
+      expect(mockCvRepo.listByUser).toHaveBeenCalledWith('user-1', 100, 0);
     });
 
     it('honours limit/offset but caps the limit', async () => {
-      mockPool.query.mockResolvedValue({ rows: [] } as any);
-
       await service.listCvDocuments('user-1', { limit: 9999, offset: 40 });
 
-      expect(mockPool.query.mock.calls[0][1]).toEqual(['user-1', 500, 40]);
+      expect(mockCvRepo.listByUser).toHaveBeenCalledWith('user-1', 500, 40);
     });
   });
 
@@ -294,14 +305,14 @@ describe('CvService', () => {
         structured_data: null,
         created_at: '2024-01-01T00:00:00Z',
       };
-      mockPool.query.mockResolvedValue({ rows: [mockDoc] } as any);
+      mockCvRepo.findAccessibleDocument.mockResolvedValue(mockDoc);
 
       const result = await service.getCvDocument('user-1', 'file-1');
       expect(result).toEqual(mockDoc);
     });
 
     it('should throw NotFoundException when not found', async () => {
-      mockPool.query.mockResolvedValue({ rows: [] } as any);
+      mockCvRepo.findAccessibleDocument.mockResolvedValue(null);
 
       await expect(service.getCvDocument('user-1', 'unknown')).rejects.toThrow(
         NotFoundException,
@@ -312,7 +323,6 @@ describe('CvService', () => {
   describe('handleCvProcessedEvent', () => {
     it('should update processing_status and structured_data', async () => {
       // cv_import_items lookup misses — the path for a non-imported CV.
-      mockPool.query.mockResolvedValue({ rowCount: 0, rows: [] } as any);
 
       await service.handleCvProcessedEvent({
         userId: 'user-1',
@@ -329,7 +339,6 @@ describe('CvService', () => {
 
     it('should handle unknown fileId gracefully', async () => {
       // cv_import_items lookup misses
-      mockPool.query.mockResolvedValue({ rowCount: 0, rows: [] } as any);
 
       // Should not throw
       await expect(

@@ -6,7 +6,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { extractEmailDomain } from '../auth/corporate-email';
-import { DatabaseService, UserRepository } from '../database';
+import {
+  OrganizationRepository,
+  TransactionManager,
+  UserRepository,
+} from '../database';
 import { CreateOrganizationDto, InviteOrganizationMemberDto } from './dto';
 
 @Injectable()
@@ -14,7 +18,8 @@ export class OrganizationsService {
   private readonly logger = new Logger(OrganizationsService.name);
 
   constructor(
-    private readonly db: DatabaseService,
+    private readonly tx: TransactionManager,
+    private readonly orgs: OrganizationRepository,
     private readonly userRepo: UserRepository,
   ) {}
 
@@ -28,55 +33,33 @@ export class OrganizationsService {
       );
     }
 
-    const client = await this.db.getClient();
     try {
-      await client.query('BEGIN');
-      const created = await client.query(
-        `INSERT INTO organizations (name, slug) VALUES ($1, $2) RETURNING *`,
-        [dto.name, dto.slug],
-      );
-      await client.query(
-        `INSERT INTO organization_members (org_id, user_id, role)
-         VALUES ($1, $2, 'owner')`,
-        [created.rows[0].id, userId],
-      );
-      await client.query('COMMIT');
-      this.logger.log(
-        `Organization ${created.rows[0].id} created by ${userId}`,
-      );
-      return created.rows[0];
+      const created = await this.tx.execute(async (client) => {
+        const org = await this.orgs.create(client, {
+          name: dto.name,
+          slug: dto.slug,
+        });
+        await this.orgs.addOwner(client, org.id, userId);
+        return org;
+      });
+      this.logger.log(`Organization ${created.id} created by ${userId}`);
+      return created;
     } catch (error) {
-      await client.query('ROLLBACK');
       if ((error as { code?: string }).code === '23505') {
         throw new ConflictException('Organization slug is already in use');
       }
       throw error;
-    } finally {
-      client.release();
     }
   }
 
   async listMine(userId: string) {
-    const result = await this.db.query(
-      `SELECT o.*, om.role
-       FROM organizations o
-       JOIN organization_members om ON om.org_id = o.id
-       WHERE om.user_id = $1 ORDER BY o.created_at DESC`,
-      [userId],
-    );
-    return result.rows;
+    return this.orgs.listForUser(userId);
   }
 
   async get(userId: string, orgId: string) {
-    const result = await this.db.query(
-      `SELECT o.*, om.role
-       FROM organizations o
-       JOIN organization_members om ON om.org_id = o.id
-       WHERE o.id = $1 AND om.user_id = $2`,
-      [orgId, userId],
-    );
-    if (!result.rows[0]) throw new NotFoundException('Organization not found');
-    return result.rows[0];
+    const org = await this.orgs.findForUser(userId, orgId);
+    if (!org) throw new NotFoundException('Organization not found');
+    return org;
   }
 
   async inviteMember(
@@ -84,23 +67,15 @@ export class OrganizationsService {
     orgId: string,
     dto: InviteOrganizationMemberDto,
   ) {
-    const owner = await this.db.query(
-      `SELECT 1 FROM organization_members
-       WHERE org_id = $1 AND user_id = $2 AND role = 'owner'`,
-      [orgId, userId],
-    );
-    if (!owner.rows[0]) {
+    if (!(await this.orgs.isOwner(orgId, userId))) {
       throw new ForbiddenException('Only organization owners can add members');
     }
 
-    const org = await this.db.query(
-      `SELECT email_domain FROM organizations WHERE id = $1`,
-      [orgId],
-    );
-    if (!org.rows[0]) {
+    const org = await this.orgs.findEmailDomain(orgId);
+    if (!org) {
       throw new NotFoundException('Organization not found');
     }
-    const orgDomain = org.rows[0].email_domain as string | null;
+    const orgDomain = org.email_domain;
     if (orgDomain) {
       const inviteDomain = extractEmailDomain(dto.email);
       if (inviteDomain !== orgDomain.toLowerCase()) {
@@ -110,21 +85,15 @@ export class OrganizationsService {
       }
     }
 
-    const member = await this.db.query(
-      `SELECT id, email FROM users WHERE lower(email) = lower($1)`,
-      [dto.email],
+    const member = await this.userRepo.findIdentityByEmailInsensitive(
+      dto.email,
     );
-    if (!member.rows[0]) {
+    if (!member) {
       throw new NotFoundException('User must register before being added');
     }
 
-    await this.db.query(
-      `INSERT INTO organization_members (org_id, user_id, role)
-       VALUES ($1, $2, 'hr')
-       ON CONFLICT (org_id, user_id) DO UPDATE SET role = 'hr'`,
-      [orgId, member.rows[0].id],
-    );
-    await this.userRepo.addRole(member.rows[0].id, 'recruiter');
-    return { org_id: orgId, user_id: member.rows[0].id, role: 'hr' };
+    await this.orgs.upsertHrMember(orgId, member.id);
+    await this.userRepo.addRole(member.id, 'recruiter');
+    return { org_id: orgId, user_id: member.id, role: 'hr' };
   }
 }

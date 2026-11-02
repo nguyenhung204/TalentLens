@@ -100,6 +100,20 @@ export class CandidateRepository extends BaseRepository {
     return !!row;
   }
 
+  /** True when a candidate with this email (case-insensitive) is in the campaign. */
+  async hasEmailInCampaign(
+    campaignId: string,
+    email: string,
+  ): Promise<boolean> {
+    const row = await this.queryOne(
+      `SELECT 1 FROM candidates c
+         JOIN campaign_candidates cc ON cc.candidate_id = c.id
+         WHERE cc.campaign_id = $1 AND lower(c.email) = lower($2)`,
+      [campaignId, email],
+    );
+    return !!row;
+  }
+
   /** List all campaign_candidates for a campaign. */
   async findByCampaign(campaignId: string): Promise<CampaignCandidateRow[]> {
     const result = await this.query<CampaignCandidateRow>(

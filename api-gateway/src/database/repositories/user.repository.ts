@@ -49,6 +49,16 @@ export class UserRepository extends BaseRepository {
     return row?.email ?? null;
   }
 
+  /** Case-insensitive lookup returning id + email only. */
+  async findIdentityByEmailInsensitive(
+    email: string,
+  ): Promise<{ id: string; email: string } | null> {
+    return this.queryOne<{ id: string; email: string }>(
+      `SELECT id, email FROM users WHERE lower(email) = lower($1)`,
+      [email],
+    );
+  }
+
   async emailExists(email: string): Promise<boolean> {
     const row = await this.queryOne<{ id: string }>(
       'SELECT id FROM users WHERE email = $1',
@@ -106,9 +116,37 @@ export class UserRepository extends BaseRepository {
     return !!row;
   }
 
+  async insertProfile(
+    client: PoolClient,
+    input: {
+      userId: string;
+      fullName: string;
+      phone: string | null;
+      bio: string | null;
+      skills: string[] | null;
+      experienceYears: number | null;
+    },
+  ): Promise<ProfileRow> {
+    const result = await this.queryWith<ProfileRow>(
+      client,
+      `INSERT INTO profiles (user_id, full_name, phone, bio, skills, experience_years)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+      [
+        input.userId,
+        input.fullName,
+        input.phone,
+        input.bio,
+        input.skills,
+        input.experienceYears,
+      ],
+    );
+    return result.rows[0];
+  }
+
   async updateProfile(
     userId: string,
     fields: Partial<ProfileRow>,
+    client?: PoolClient,
   ): Promise<ProfileRow | null> {
     const updates: string[] = [];
     const values: unknown[] = [];
@@ -127,10 +165,10 @@ export class UserRepository extends BaseRepository {
     }
     if (!updates.length) return this.findProfile(userId);
     values.push(userId);
-    const result = await this.query<ProfileRow>(
-      `UPDATE profiles SET ${updates.join(', ')}, updated_at = NOW() WHERE user_id = $${idx} RETURNING *`,
-      values,
-    );
+    const sql = `UPDATE profiles SET ${updates.join(', ')}, updated_at = NOW() WHERE user_id = $${idx} RETURNING *`;
+    const result = client
+      ? await this.queryWith<ProfileRow>(client, sql, values)
+      : await this.query<ProfileRow>(sql, values);
     return result.rows[0] ?? null;
   }
 

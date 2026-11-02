@@ -17,6 +17,8 @@ describe('UserService', () => {
   const users = {
     profileExists: jest.fn(),
     findProfile: jest.fn(),
+    insertProfile: jest.fn(),
+    updateProfile: jest.fn(),
   };
   const tx = {
     execute: jest.fn(
@@ -35,7 +37,7 @@ describe('UserService', () => {
 
   it('creates a profile and records its domain event in the same unit of work', async () => {
     users.profileExists.mockResolvedValue(false);
-    client.query.mockResolvedValue({ rows: [mockProfile] });
+    users.insertProfile.mockResolvedValue(mockProfile);
 
     await expect(
       service.createProfile('user-123', { full_name: 'John Doe' }),
@@ -57,7 +59,7 @@ describe('UserService', () => {
     await expect(
       service.createProfile('user-123', { full_name: 'John Doe' }),
     ).rejects.toThrow(ConflictException);
-    expect(client.query).not.toHaveBeenCalled();
+    expect(users.insertProfile).not.toHaveBeenCalled();
     expect(outbox.publishEvent).not.toHaveBeenCalled();
   });
 
@@ -83,7 +85,7 @@ describe('UserService', () => {
       experience_years: 10,
     };
     users.findProfile.mockResolvedValue(mockProfile);
-    client.query.mockResolvedValue({ rows: [updated] });
+    users.updateProfile.mockResolvedValue(updated);
 
     await expect(
       service.updateProfile('user-123', {
@@ -91,6 +93,11 @@ describe('UserService', () => {
         experience_years: 10,
       }),
     ).resolves.toEqual(updated);
+    expect(users.updateProfile).toHaveBeenCalledWith(
+      'user-123',
+      { full_name: 'Jane Doe', experience_years: 10 },
+      client,
+    );
     expect(outbox.publishEvent).toHaveBeenCalledWith(
       client,
       expect.objectContaining({
@@ -108,7 +115,7 @@ describe('UserService', () => {
     await expect(service.updateProfile('user-123', {})).resolves.toEqual(
       mockProfile,
     );
-    expect(client.query).not.toHaveBeenCalled();
+    expect(users.updateProfile).not.toHaveBeenCalled();
     expect(outbox.publishEvent).not.toHaveBeenCalled();
   });
 });

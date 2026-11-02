@@ -105,6 +105,61 @@ export class CvImportRepository extends BaseRepository {
     );
   }
 
+  /** Campaign/candidate context for the import row holding a CV document. */
+  async findCampaignContextByCvDocument(
+    fileId: string,
+  ): Promise<{ campaign_id: string; candidate_id: string | null } | null> {
+    return this.queryOne<{ campaign_id: string; candidate_id: string | null }>(
+      `SELECT i.campaign_id, cc.candidate_id
+         FROM cv_import_items i
+         LEFT JOIN campaign_candidates cc
+                ON cc.campaign_id = i.campaign_id
+               AND cc.cv_document_id = i.cv_document_id
+         WHERE i.cv_document_id = $1
+         LIMIT 1`,
+      [fileId],
+    );
+  }
+
+  async findItemByCvDocument(fileId: string): Promise<CvImportItemRow | null> {
+    return this.queryOne<CvImportItemRow>(
+      `SELECT * FROM cv_import_items WHERE cv_document_id = $1`,
+      [fileId],
+    );
+  }
+
+  /** Store the AI-extracted fields and resulting status on an import item. */
+  async applyExtractionResult(input: {
+    itemId: string;
+    status: string;
+    email: string | null;
+    fullName: string | null;
+    phone: string | null;
+    skills: string[];
+    structuredPreview: string;
+  }): Promise<void> {
+    await this.query(
+      `UPDATE cv_import_items SET
+         status = $1,
+         extracted_email = $2,
+         extracted_full_name = $3,
+         extracted_phone = $4,
+         extracted_skills = $5,
+         structured_preview = $6,
+         updated_at = NOW()
+       WHERE id = $7`,
+      [
+        input.status,
+        input.email,
+        input.fullName,
+        input.phone,
+        input.skills,
+        input.structuredPreview,
+        input.itemId,
+      ],
+    );
+  }
+
   async findItem(
     itemId: string,
     campaignId: string,

@@ -22,6 +22,10 @@ import { EvaluationResultRepository } from './repositories/evaluation-result.rep
 import { TranscriptCorrectionRepository } from './repositories/transcript-correction.repository';
 import { CvImportRepository } from './repositories/cv-import.repository';
 import { CampaignQuestionRepository } from './repositories/campaign-question.repository';
+import { ConsentRepository } from './repositories/consent.repository';
+import { OrganizationRepository } from './repositories/organization.repository';
+import { QuestionBankRepository } from './repositories/question-bank.repository';
+import { InviteRepository } from './repositories/invite.repository';
 
 const REPOSITORIES = [
   SessionRepository,
@@ -44,6 +48,10 @@ const REPOSITORIES = [
   TranscriptCorrectionRepository,
   CvImportRepository,
   CampaignQuestionRepository,
+  ConsentRepository,
+  OrganizationRepository,
+  QuestionBankRepository,
+  InviteRepository,
 ];
 
 /**
