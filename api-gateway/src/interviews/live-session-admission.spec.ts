@@ -7,20 +7,24 @@ import {
 } from './live-session-admission';
 import { CapacityFullFilter } from './capacity-full.filter';
 
-type Query = { text: string; params: unknown[] };
-
+/**
+ * Fake transaction + LiveSessionRepository: records the ordered repository
+ * calls made inside the admission transaction.
+ */
 function fakeTx(liveCount: number, updatedRow: object | null) {
-  const queries: Query[] = [];
-  const client = {
-    query: jest.fn((text: string, params: unknown[] = []) => {
-      queries.push({ text, params });
-      if (text.includes('COUNT(*)')) {
-        return Promise.resolve({ rows: [{ live: liveCount }] });
-      }
-      if (text.includes('UPDATE interview_sessions')) {
-        return Promise.resolve({ rows: updatedRow ? [updatedRow] : [] });
-      }
-      return Promise.resolve({ rows: [] });
+  const calls: string[] = [];
+  const client = { sentinel: 'tx-client' };
+  const sessions = {
+    acquireAdmissionLock: jest.fn(async () => {
+      calls.push('lock');
+    }),
+    countLive: jest.fn(async () => {
+      calls.push('count');
+      return liveCount;
+    }),
+    beginStart: jest.fn(async () => {
+      calls.push('begin');
+      return updatedRow;
     }),
   };
   const tx = {
@@ -28,7 +32,7 @@ function fakeTx(liveCount: number, updatedRow: object | null) {
       work(client),
     ),
   };
-  return { tx, client, queries };
+  return { tx, client, sessions, calls };
 }
 
 const createdSession = {
@@ -42,6 +46,7 @@ const createdSession = {
 function buildService(opts: {
   session: object;
   tx: object;
+  liveSessions?: object;
   sessions?: Record<string, jest.Mock>;
 }) {
   const sessions = {
@@ -62,6 +67,7 @@ function buildService(opts: {
     sessions as any,
     lifecycle as any,
     opts.tx as any,
+    (opts.liveSessions ?? {}) as any,
     workflow as any,
   );
   return { service, sessions, workflow };
@@ -74,17 +80,17 @@ describe('LiveSessionAdmission', () => {
   });
 
   it('is disabled by default', () => {
-    const admission = new LiveSessionAdmission({} as any, {});
+    const admission = new LiveSessionAdmission({} as any, {} as any, {});
     expect(admission.enabled).toBe(false);
     expect(admission.capacity).toBe(0);
   });
 
   it('locks, counts other live seats and reserves the start atomically', async () => {
-    const { tx, queries } = fakeTx(29, {
+    const { tx, client, sessions, calls } = fakeTx(29, {
       id: 'session-31',
       status: 'starting',
     });
-    const admission = new LiveSessionAdmission(tx as any, {
+    const admission = new LiveSessionAdmission(tx as any, sessions as any, {
       LIVE_SESSION_CAPACITY: '30',
     });
 
@@ -92,25 +98,30 @@ describe('LiveSessionAdmission', () => {
       admission.reserveStart('session-31', 'user-1'),
     ).resolves.toEqual({ id: 'session-31', status: 'starting' });
     expect(tx.execute).toHaveBeenCalledTimes(1);
-    expect(queries[0].text).toContain('pg_advisory_xact_lock');
-    expect(queries[0].params).toEqual([LIVE_ADMISSION_LOCK_KEY]);
-    expect(queries[1].params).toEqual([
-      ['interviewing', 'paused'],
+    expect(calls).toEqual(['lock', 'count', 'begin']);
+    expect(sessions.acquireAdmissionLock).toHaveBeenCalledWith(
+      client,
+      LIVE_ADMISSION_LOCK_KEY,
+    );
+    // Counted inside the same transaction, excluding the session itself,
+    // with the default 180-minute abandoned-seat age cap.
+    expect(sessions.countLive).toHaveBeenCalledWith(180, {
+      excludeSessionId: 'session-31',
+      client,
+    });
+    expect(sessions.beginStart).toHaveBeenCalledWith(
+      client,
       'session-31',
-      180,
-    ]);
-    // A 'starting' row has no live timestamp (started_at may be an old
-    // invite anchor), so it must hold a seat without the age filter.
-    expect(queries[1].text).toMatch(/status = 'starting'\s+OR/);
-    expect(queries[2].text).toContain("status IN ('created', 'system_failed')");
+      'user-1',
+    );
   });
 
   it('defaults to warn mode: past the estimate it admits and logs', async () => {
-    const { tx, queries } = fakeTx(30, {
+    const { tx, sessions } = fakeTx(30, {
       id: 'session-31',
       status: 'starting',
     });
-    const admission = new LiveSessionAdmission(tx as any, {
+    const admission = new LiveSessionAdmission(tx as any, sessions as any, {
       LIVE_SESSION_CAPACITY: '30',
     });
     const warn = jest
@@ -124,12 +135,12 @@ describe('LiveSessionAdmission', () => {
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('exceed the estimated capacity (30)'),
     );
-    expect(queries.some((q) => q.text.includes('UPDATE'))).toBe(true);
+    expect(sessions.beginStart).toHaveBeenCalled();
   });
 
   it('enforce mode: throws 503 CAPACITY_FULL with retryAfterSec when every seat is taken', async () => {
-    const { tx, queries } = fakeTx(30, null);
-    const admission = new LiveSessionAdmission(tx as any, {
+    const { tx, sessions } = fakeTx(30, null);
+    const admission = new LiveSessionAdmission(tx as any, sessions as any, {
       LIVE_SESSION_CAPACITY: '30',
       LIVE_SESSION_CAPACITY_MODE: 'enforce',
       LIVE_SESSION_RETRY_AFTER_SEC: '45',
@@ -144,17 +155,18 @@ describe('LiveSessionAdmission', () => {
       expect.objectContaining({ code: CAPACITY_FULL, retryAfterSec: 45 }),
     );
     // No state transition when full.
-    expect(queries.some((q) => q.text.includes('UPDATE'))).toBe(false);
+    expect(sessions.beginStart).not.toHaveBeenCalled();
   });
 
   describe('StartInterviewUseCase', () => {
     it('enforce + full -> 503 CAPACITY_FULL and the session is not moved', async () => {
       process.env.LIVE_SESSION_CAPACITY = '30';
       process.env.LIVE_SESSION_CAPACITY_MODE = 'enforce';
-      const { tx } = fakeTx(30, null);
+      const { tx, sessions: liveSessions } = fakeTx(30, null);
       const { service, sessions, workflow } = buildService({
         session: createdSession,
         tx,
+        liveSessions,
       });
 
       await expect(
@@ -188,10 +200,14 @@ describe('LiveSessionAdmission', () => {
 
     it('below capacity -> starts through the admission transaction', async () => {
       process.env.LIVE_SESSION_CAPACITY = '30';
-      const { tx } = fakeTx(12, { ...createdSession, status: 'starting' });
+      const { tx, sessions: liveSessions } = fakeTx(12, {
+        ...createdSession,
+        status: 'starting',
+      });
       const { service, sessions } = buildService({
         session: createdSession,
         tx,
+        liveSessions,
       });
 
       await expect(service.execute('user-1', 'session-31')).resolves.toEqual(

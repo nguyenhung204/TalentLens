@@ -34,6 +34,17 @@ export {
   ProctoringEventRepository,
   AppSettingRepository,
   RetentionRepository,
+  OutboxEventRepository,
+  DeadLetterRepository,
+  ProcessedEventRepository,
+  SessionOpsRepository,
+  OpsStatusRepository,
+  LiveSessionRepository,
+  AbandonedSessionRepository,
+  MailDeliveryRepository,
+  MailOutboxRepository,
+  RateLimitConfigRepository,
+  HrEventAccessRepository,
 } from './repositories';
 export type {
   AnswerSubmissionRow,
@@ -43,3 +54,4 @@ export type {
   ExpiredMediaCursor,
   ExpiredMediaRow,
 } from './repositories/retention.repository';
+export type { ClaimedOutboxEvent } from './repositories/outbox-event.repository';

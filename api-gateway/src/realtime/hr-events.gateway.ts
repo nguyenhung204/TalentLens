@@ -13,7 +13,7 @@ import { Server, Socket } from 'socket.io';
 import { CREDENTIALED_CORS } from '../common/cors-origins';
 import { ACCESS_TOKEN_COOKIE, parseCookieHeader } from '../auth/auth-cookies';
 import { JwtService } from '../auth/jwt.service';
-import { DatabaseService } from '../database';
+import { HrEventAccessRepository } from '../database';
 
 /**
  * Payload contracts shared with the frontend (`frontend/stores/ws-store.ts`).
@@ -82,7 +82,7 @@ export class HrEventsGateway
 
   constructor(
     private readonly jwtService: JwtService,
-    private readonly db: DatabaseService,
+    private readonly access: HrEventAccessRepository,
   ) {}
 
   afterInit(): void {
@@ -242,15 +242,7 @@ export class HrEventsGateway
     userId: string,
     campaignId: string,
   ): Promise<boolean> {
-    const result = await this.db.query(
-      `SELECT 1
-       FROM campaigns c
-       JOIN organization_members om ON om.org_id = c.organization_id
-       WHERE c.id = $1 AND om.user_id = $2
-       LIMIT 1`,
-      [campaignId, userId],
-    );
-    return result.rows.length > 0;
+    return this.access.canAccessCampaign(userId, campaignId);
   }
 
   /** True when the user shares an organization owning a campaign the candidate belongs to. */
@@ -258,16 +250,7 @@ export class HrEventsGateway
     userId: string,
     candidateId: string,
   ): Promise<boolean> {
-    const result = await this.db.query(
-      `SELECT 1
-       FROM campaign_candidates cc
-       JOIN campaigns c ON c.id = cc.campaign_id
-       JOIN organization_members om ON om.org_id = c.organization_id
-       WHERE cc.candidate_id = $1 AND om.user_id = $2
-       LIMIT 1`,
-      [candidateId, userId],
-    );
-    return result.rows.length > 0;
+    return this.access.canAccessCandidate(userId, candidateId);
   }
 
   private reject(client: Socket, message: string): void {

@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Consumer, EachMessagePayload, IHeaders, Kafka } from 'kafkajs';
-import { DatabaseService } from '../database';
+import { DeadLetterRepository } from '../database';
 import { runDetached } from '../common/async-utils';
 import {
   DEAD_LETTER_TOPIC_SUFFIX,
@@ -104,7 +104,7 @@ export class DlqArchiverConsumer implements OnModuleInit, OnModuleDestroy {
   private stopped = false;
 
   constructor(
-    private readonly db: DatabaseService,
+    private readonly deadLetters: DeadLetterRepository,
     private readonly config: ConfigService,
   ) {}
 
@@ -206,31 +206,27 @@ export class DlqArchiverConsumer implements OnModuleInit, OnModuleDestroy {
     const attempts = Number.parseInt(headers[DLQ_HEADER_ATTEMPTS] ?? '', 10);
     const failedAtMs = Number(message.timestamp);
 
-    await this.db.query(
-      `INSERT INTO event_dead_letters (
-         source, event_id, topic, aggregate_id, event_type, payload,
-         error_message, retry_count, failed_at, origin_service,
-         original_event_id, message_key, headers
-       ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11, $12, $13::jsonb)
-       ON CONFLICT (source, event_id) DO NOTHING`,
-      [
-        KAFKA_DLQ_SOURCE,
-        `${topic}:${partition}:${message.offset}`,
-        sourceTopic,
-        fields.aggregateId,
-        fields.eventType,
-        JSON.stringify(raw),
-        (headers[DLQ_HEADER_REASON] || 'unknown').slice(0, MAX_REASON_LENGTH),
-        Number.isFinite(attempts) && attempts > 0 ? attempts : 1,
+    await this.deadLetters.archiveKafkaRecord({
+      source: KAFKA_DLQ_SOURCE,
+      eventId: `${topic}:${partition}:${message.offset}`,
+      topic: sourceTopic,
+      aggregateId: fields.aggregateId,
+      eventType: fields.eventType,
+      payloadJson: JSON.stringify(raw),
+      errorMessage: (headers[DLQ_HEADER_REASON] || 'unknown').slice(
+        0,
+        MAX_REASON_LENGTH,
+      ),
+      retryCount: Number.isFinite(attempts) && attempts > 0 ? attempts : 1,
+      failedAtIso:
         Number.isFinite(failedAtMs) && failedAtMs > 0
           ? new Date(failedAtMs).toISOString()
           : new Date().toISOString(),
-        originServiceOf(headers),
-        fields.eventId ?? key,
-        key,
-        JSON.stringify(headers),
-      ],
-    );
+      originService: originServiceOf(headers),
+      originalEventId: fields.eventId ?? key,
+      messageKey: key,
+      headersJson: JSON.stringify(headers),
+    });
     this.logger.debug(
       `Archived DLQ record topic=${topic} partition=${partition} offset=${message.offset}`,
     );

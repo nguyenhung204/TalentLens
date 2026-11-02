@@ -41,6 +41,7 @@ function build(opts: {
     sessions as any,
     lifecycle as any,
     {} as any,
+    {} as any,
     workflow as any,
   );
   return { useCase, sessions, workflow };

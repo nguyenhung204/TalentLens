@@ -78,7 +78,7 @@ describe('CvService', () => {
       mockCvImports as any,
       mockCandidates as any,
       mockFileService as unknown as FileService,
-      mockOutboxService,
+      mockOutboxService as any,
       mockHrEventsGateway as unknown as HrEventsGateway,
     );
   });

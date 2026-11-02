@@ -31,6 +31,17 @@ import { MediaReviewRepository } from './repositories/media-review.repository';
 import { ProctoringEventRepository } from './repositories/proctoring-event.repository';
 import { AppSettingRepository } from './repositories/app-setting.repository';
 import { RetentionRepository } from './repositories/retention.repository';
+import { OutboxEventRepository } from './repositories/outbox-event.repository';
+import { DeadLetterRepository } from './repositories/dead-letter.repository';
+import { ProcessedEventRepository } from './repositories/processed-event.repository';
+import { SessionOpsRepository } from './repositories/session-ops.repository';
+import { OpsStatusRepository } from './repositories/ops-status.repository';
+import { LiveSessionRepository } from './repositories/live-session.repository';
+import { AbandonedSessionRepository } from './repositories/abandoned-session.repository';
+import { MailDeliveryRepository } from './repositories/mail-delivery.repository';
+import { MailOutboxRepository } from './repositories/mail-outbox.repository';
+import { RateLimitConfigRepository } from './repositories/rate-limit-config.repository';
+import { HrEventAccessRepository } from './repositories/hr-event-access.repository';
 
 const REPOSITORIES = [
   SessionRepository,
@@ -62,6 +73,17 @@ const REPOSITORIES = [
   ProctoringEventRepository,
   AppSettingRepository,
   RetentionRepository,
+  OutboxEventRepository,
+  DeadLetterRepository,
+  ProcessedEventRepository,
+  SessionOpsRepository,
+  OpsStatusRepository,
+  LiveSessionRepository,
+  AbandonedSessionRepository,
+  MailDeliveryRepository,
+  MailOutboxRepository,
+  RateLimitConfigRepository,
+  HrEventAccessRepository,
 ];
 
 /**

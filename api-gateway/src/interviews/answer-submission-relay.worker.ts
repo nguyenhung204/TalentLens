@@ -5,11 +5,10 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { PoolClient } from 'pg';
 import {
   AnswerSubmissionRepository,
   AnswerSubmissionRow,
-  DatabaseService,
+  TransactionManager,
 } from '../database';
 import pLimit from 'p-limit';
 import { GrpcClientService } from '../grpc-client';
@@ -42,7 +41,7 @@ export class AnswerSubmissionRelayWorker
   private readonly callDeadlineMs: number;
 
   constructor(
-    private readonly db: DatabaseService,
+    private readonly tx: TransactionManager,
     private readonly submissions: AnswerSubmissionRepository,
     private readonly grpc: GrpcClientService,
     config: ConfigService,
@@ -136,23 +135,13 @@ export class AnswerSubmissionRelayWorker
   }
 
   private async claimLeases(): Promise<AnswerSubmissionRow[]> {
-    let client: PoolClient | null = null;
-    try {
-      client = await this.db.getClient();
-      await client.query('BEGIN');
-      const rows = await this.submissions.claimForDelivery(
+    return this.tx.execute((client) =>
+      this.submissions.claimForDelivery(
         client,
         this.batchSize,
         this.leaseSeconds,
-      );
-      await client.query('COMMIT');
-      return rows;
-    } catch (error) {
-      await client?.query('ROLLBACK').catch(() => undefined);
-      throw error;
-    } finally {
-      client?.release();
-    }
+      ),
+    );
   }
 
   private async deliver(row: AnswerSubmissionRow): Promise<void> {

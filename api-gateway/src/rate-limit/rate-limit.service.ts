@@ -8,7 +8,7 @@ import {
 import Redis from 'ioredis';
 import { RateLimitConfig } from './interfaces/index.js';
 import { REDIS_CLIENT } from '../common/redis/redis.provider.js';
-import { DatabaseService } from '../database';
+import { RateLimitConfigRepository } from '../database';
 
 export interface RateLimitResult {
   allowed: boolean;
@@ -53,7 +53,7 @@ export class RateLimitService implements OnModuleInit, OnModuleDestroy {
 
   constructor(
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
-    private readonly db: DatabaseService,
+    private readonly configs: RateLimitConfigRepository,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -78,18 +78,10 @@ export class RateLimitService implements OnModuleInit, OnModuleDestroy {
     try {
       let rows: RateLimitConfig[];
       try {
-        rows = (
-          await this.db.query<RateLimitConfig>(
-            'SELECT id, endpoint_pattern, max_requests, window_seconds, http_method, exempt FROM rate_limit_config',
-          )
-        ).rows;
+        rows = await this.configs.findAll();
       } catch {
         // Migration 53 not applied yet: fall back to the legacy columns.
-        rows = (
-          await this.db.query<RateLimitConfig>(
-            'SELECT id, endpoint_pattern, max_requests, window_seconds FROM rate_limit_config',
-          )
-        ).rows;
+        rows = await this.configs.findAllLegacy();
       }
       this.compiled = this.compile(rows);
       this.logger.debug(

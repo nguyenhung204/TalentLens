@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import {
   InterviewLifecycleRepository,
+  LiveSessionRepository,
   SessionRepository,
   TransactionManager,
 } from '../../database';
@@ -32,6 +33,7 @@ export class StartInterviewUseCase {
     private readonly sessions: SessionRepository,
     private readonly lifecycle: InterviewLifecycleRepository,
     private readonly tx: TransactionManager,
+    private readonly liveSessions: LiveSessionRepository,
     @Inject(WORKFLOW_ENGINE) private readonly workflow: WorkflowEngine,
   ) {}
 
@@ -157,7 +159,7 @@ export class StartInterviewUseCase {
   }
 
   private liveAdmission(): LiveSessionAdmission {
-    this.admission ??= new LiveSessionAdmission(this.tx);
+    this.admission ??= new LiveSessionAdmission(this.tx, this.liveSessions);
     return this.admission;
   }
 }

@@ -45,29 +45,20 @@ function row(overrides: Partial<DeadLetterRow> = {}): DeadLetterRow {
 }
 
 function setup(current: DeadLetterRow | null = row()) {
-  const clientQuery = jest.fn(async (sql: string, _values?: unknown): Promise<any> => {
-    if (sql.includes('FOR UPDATE NOWAIT'))
-      return { rows: current ? [current] : [] };
-    if (sql.startsWith('UPDATE event_dead_letters')) {
-      return {
-        rows: [
-          {
-            ...current,
-            resolution: sql.includes("'discarded'") ? 'discarded' : 'replayed',
-          },
-        ],
-      };
-    }
-    if (sql.includes('UPDATE outbox_events')) return { rowCount: 1, rows: [] };
-    return { rows: [], rowCount: 0 };
-  });
-  const client = { query: clientQuery };
-  const db = {
-    query: jest.fn(async (sql: string, _values?: unknown): Promise<any> => {
-      if (sql.includes('FROM event_dead_letters WHERE id'))
-        return { rows: current ? [current] : [] };
-      return { rows: [], rowCount: 0 };
-    }),
+  const client = { sentinel: 'tx-client' };
+  const deadLetters = {
+    findById: jest.fn(async () => current),
+    lockByIdNoWait: jest.fn(async () => current),
+    markReplayed: jest.fn(async () => ({ ...current, resolution: 'replayed' })),
+    markDiscarded: jest.fn(async () => ({
+      ...current,
+      resolution: 'discarded',
+    })),
+    list: jest.fn(),
+  };
+  const outboxEvents = { resetFailedToPending: jest.fn(async () => 1) };
+  const processedEvents = {
+    clearGatewayMarker: jest.fn(async () => undefined),
   };
   const tx = {
     execute: jest.fn((work: (c: unknown) => unknown) => work(client)),
@@ -75,17 +66,27 @@ function setup(current: DeadLetterRow | null = row()) {
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
   const producer = { send: jest.fn().mockResolvedValue([]) };
   const service = new DeadLettersService(
-    db as never,
+    deadLetters as never,
+    outboxEvents as never,
+    processedEvents as never,
     tx as never,
     audit as never,
     producer as never,
   );
-  return { service, db, client, audit, producer };
+  return {
+    service,
+    deadLetters,
+    outboxEvents,
+    processedEvents,
+    client,
+    audit,
+    producer,
+  };
 }
 
 describe('DeadLettersService', () => {
   it('replays to the original topic with original key/headers plus x-replayed-by, and audits', async () => {
-    const { service, producer, audit, client } = setup();
+    const { service, producer, audit, client, deadLetters } = setup();
     const result = await service.replay(ID, ACTOR);
 
     expect(producer.send).toHaveBeenCalledTimes(1);
@@ -99,10 +100,7 @@ describe('DeadLettersService', () => {
       'x-replayed-from': ID,
       'x-replay-count': '1',
     });
-    expect(client.query).toHaveBeenCalledWith(
-      expect.stringContaining('replay_count = replay_count + 1'),
-      [ID, ACTOR],
-    );
+    expect(deadLetters.markReplayed).toHaveBeenCalledWith(client, ID, ACTOR);
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
         actorUserId: ACTOR,
@@ -121,22 +119,16 @@ describe('DeadLettersService', () => {
   it('clears the gateway processed marker only for events the gateway parked', async () => {
     const ai = setup();
     await ai.service.replay(ID, ACTOR);
-    expect(ai.db.query).not.toHaveBeenCalledWith(
-      expect.stringContaining('DELETE FROM processed_events'),
-      expect.anything(),
-    );
+    expect(ai.processedEvents.clearGatewayMarker).not.toHaveBeenCalled();
 
     const gw = setup(row({ origin_service: 'api-gateway' }));
     await gw.service.replay(ID, ACTOR);
-    expect(gw.db.query).toHaveBeenCalledWith(
-      expect.stringContaining('DELETE FROM processed_events'),
-      ['evt-1'],
-    );
+    expect(gw.processedEvents.clearGatewayMarker).toHaveBeenCalledWith('evt-1');
   });
 
   it('re-arms a failed outbox row instead of publishing directly', async () => {
     const outboxId = '33333333-3333-4333-8333-333333333333';
-    const { service, producer, client } = setup(
+    const { service, producer, client, outboxEvents } = setup(
       row({
         source: 'api-gateway.outbox',
         event_id: outboxId,
@@ -144,9 +136,9 @@ describe('DeadLettersService', () => {
       }),
     );
     await service.replay(ID, ACTOR);
-    expect(client.query).toHaveBeenCalledWith(
-      expect.stringContaining('UPDATE outbox_events'),
-      [outboxId],
+    expect(outboxEvents.resetFailedToPending).toHaveBeenCalledWith(
+      client,
+      outboxId,
     );
     expect(producer.send).not.toHaveBeenCalled();
   });
@@ -160,8 +152,8 @@ describe('DeadLettersService', () => {
   });
 
   it('maps a concurrent operator lock to 409', async () => {
-    const { service, client } = setup();
-    client.query.mockImplementationOnce(async () => {
+    const { service, deadLetters } = setup();
+    deadLetters.lockByIdNoWait.mockImplementationOnce(async () => {
       throw Object.assign(new Error('could not obtain lock'), {
         code: '55P03',
       });
@@ -181,7 +173,7 @@ describe('DeadLettersService', () => {
   });
 
   it('requires a note to discard and records it in the audit log', async () => {
-    const { service, audit, client } = setup();
+    const { service, audit, client, deadLetters } = setup();
     await expect(service.discard(ID, ACTOR, '')).rejects.toBeInstanceOf(
       BadRequestException,
     );
@@ -191,9 +183,11 @@ describe('DeadLettersService', () => {
     expect(audit.record).not.toHaveBeenCalled();
 
     const result = await service.discard(ID, ACTOR, '  test data  ');
-    expect(client.query).toHaveBeenCalledWith(
-      expect.stringContaining("resolution = 'discarded'"),
-      [ID, ACTOR, 'test data'],
+    expect(deadLetters.markDiscarded).toHaveBeenCalledWith(
+      client,
+      ID,
+      ACTOR,
+      'test data',
     );
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -241,26 +235,31 @@ describe('DeadLettersService', () => {
     expect(results).toEqual([{ id: ID, ok: true }]);
   });
 
-  it('builds list filters and pagination', async () => {
-    const { service, db } = setup();
-    db.query.mockImplementation(async (sql: string): Promise<any> => {
-      if (sql.includes('COUNT(*)')) return { rows: [{ total: '60' }] };
-      if (sql.includes('DISTINCT topic'))
-        return { rows: [{ topic: 'session.completed' }] };
-      return { rows: [row()] };
+  it('clamps pagination, escapes the search term and maps rows', async () => {
+    const { service, deadLetters } = setup();
+    deadLetters.list.mockResolvedValue({
+      rows: [row()],
+      total: 60,
+      topics: ['session.completed'],
     });
     const page = await service.list({
       status: 'open',
       topic: 'session.completed',
+      q: '50%_x',
       limit: 500,
       offset: 25,
     });
-    const [sql, values] = db.query.mock.calls[0];
-    expect(sql).toContain('resolution IS NULL');
-    expect(sql).toContain('topic = $1');
-    expect(values).toEqual(['session.completed', 100, 25]);
+    expect(deadLetters.list).toHaveBeenCalledWith({
+      status: 'open',
+      topic: 'session.completed',
+      source: undefined,
+      searchPattern: '%50\\%\\_x%',
+      limit: 100,
+      offset: 25,
+    });
     expect(page.total).toBe(60);
     expect(page.limit).toBe(100);
+    expect(page.topics).toEqual(['session.completed']);
     expect(page.items[0].eventId).toBe('evt-1');
     expect(page.items[0].errorMessage).toBe('boom for [redacted]');
   });

@@ -5,20 +5,12 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DatabaseService } from '../database';
-import { PoolClient } from 'pg';
+import { MailOutboxRepository, TransactionManager } from '../database';
+import type { ClaimedMailOutboxRow } from '../database/repositories/mail-outbox.repository';
 import { BullMQProducerService } from '../bullmq';
 import { runDetached } from '../common/async-utils';
 
 const STALE_ENQUEUED_MINUTES = 10;
-
-interface ClaimedMailOutboxRow {
-  id: string;
-  delivery_id: string;
-  attempts: number;
-  locked_at: Date;
-  previous_status: string;
-}
 
 @Injectable()
 export class MailOutboxRelay implements OnModuleInit, OnModuleDestroy {
@@ -27,7 +19,8 @@ export class MailOutboxRelay implements OnModuleInit, OnModuleDestroy {
   private running = false;
 
   constructor(
-    private readonly db: DatabaseService,
+    private readonly tx: TransactionManager,
+    private readonly outbox: MailOutboxRepository,
     private readonly producer: BullMQProducerService,
     private readonly config: ConfigService,
   ) {}
@@ -69,37 +62,9 @@ export class MailOutboxRelay implements OnModuleInit, OnModuleDestroy {
    * after STALE_ENQUEUED_MINUTES; the worker's claim() keeps a re-run safe.
    */
   private async claimBatch(): Promise<ClaimedMailOutboxRow[]> {
-    let client: PoolClient | null = null;
-    try {
-      client = await this.db.getClient();
-      await client.query('BEGIN');
-      const result = await client.query<ClaimedMailOutboxRow>(
-        `WITH due AS (
-           SELECT id, status AS previous_status
-           FROM mail_outbox
-           WHERE (status IN ('PENDING', 'FAILED') AND available_at <= NOW())
-              OR (status = 'ENQUEUED'
-                  AND locked_at < NOW() - ($1 * INTERVAL '1 minute'))
-           ORDER BY created_at ASC
-           LIMIT 50
-           FOR UPDATE SKIP LOCKED
-         )
-         UPDATE mail_outbox m
-         SET status = 'ENQUEUED', locked_at = NOW(), updated_at = NOW()
-         FROM due
-         WHERE m.id = due.id
-         RETURNING m.id, m.delivery_id, m.attempts, m.locked_at,
-                   due.previous_status`,
-        [STALE_ENQUEUED_MINUTES],
-      );
-      await client.query('COMMIT');
-      return result.rows;
-    } catch (error) {
-      await client?.query('ROLLBACK').catch(() => undefined);
-      throw error;
-    } finally {
-      client?.release();
-    }
+    return this.tx.execute((client) =>
+      this.outbox.claimDue(client, STALE_ENQUEUED_MINUTES),
+    );
   }
 
   private async enqueue(row: ClaimedMailOutboxRow): Promise<void> {
@@ -110,12 +75,10 @@ export class MailOutboxRelay implements OnModuleInit, OnModuleDestroy {
         { jobId: mailJobId(row) },
       );
     } catch (error) {
-      await this.db
-        .query(
-          `UPDATE mail_outbox
-           SET status = 'FAILED', last_error = $2, available_at = NOW() + INTERVAL '5 seconds', updated_at = NOW()
-           WHERE id = $1`,
-          [row.id, error instanceof Error ? error.message : String(error)],
+      await this.outbox
+        .markEnqueueFailed(
+          row.id,
+          error instanceof Error ? error.message : String(error),
         )
         .catch((dbError: unknown) =>
           this.logger.error(

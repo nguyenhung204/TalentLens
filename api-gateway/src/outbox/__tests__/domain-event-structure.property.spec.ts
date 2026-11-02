@@ -1,5 +1,6 @@
 import * as fc from 'fast-check';
 import { OutboxService } from '../outbox.service';
+import { OutboxEventRepository } from '../../database';
 import { PublishEventParams } from '../interfaces';
 
 /**
@@ -437,7 +438,7 @@ describe('Property 12: Domain Event Structure Validity', () => {
     let capturedEvents: PublishEventParams[];
 
     beforeEach(() => {
-      outboxService = new OutboxService();
+      outboxService = new OutboxService(new OutboxEventRepository({} as never));
       capturedEvents = [];
     });
 

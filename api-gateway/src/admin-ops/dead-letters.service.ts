@@ -10,7 +10,12 @@ import {
 } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import type { IHeaders, Producer } from 'kafkajs';
-import { DatabaseService, TransactionManager } from '../database';
+import {
+  DeadLetterRepository,
+  OutboxEventRepository,
+  ProcessedEventRepository,
+  TransactionManager,
+} from '../database';
 import { KAFKA_PRODUCER } from '../outbox';
 import { withTimeout } from '../common/async-utils';
 import { AdminAuditService } from './admin-audit.service';
@@ -39,11 +44,6 @@ const UUID_RE =
 const PG_LOCK_NOT_AVAILABLE = '55P03';
 const MIN_NOTE_LENGTH = 3;
 const MAX_NOTE_LENGTH = 1000;
-
-const SELECT_COLUMNS = `id, source, event_id, topic, aggregate_type, aggregate_id,
-  event_type, payload, error_message, retry_count, failed_at, resolved_at,
-  resolution, resolved_by, resolution_note, replay_count, last_replayed_at,
-  origin_service, original_event_id, message_key, headers`;
 
 function iso(value: Date | string | null): string | null {
   if (value === null || value === undefined) return null;
@@ -121,7 +121,9 @@ export class DeadLettersService {
   private readonly logger = new Logger(DeadLettersService.name);
 
   constructor(
-    private readonly db: DatabaseService,
+    private readonly deadLetters: DeadLetterRepository,
+    private readonly outboxEvents: OutboxEventRepository,
+    private readonly processedEvents: ProcessedEventRepository,
     private readonly tx: TransactionManager,
     private readonly audit: AdminAuditService,
     @Optional()
@@ -135,49 +137,23 @@ export class DeadLettersService {
       Math.max(1, Math.floor(filter.limit ?? DEAD_LETTER_PAGE_DEFAULT)),
     );
     const offset = Math.max(0, Math.floor(filter.offset ?? 0));
-    const where: string[] = [];
-    const values: unknown[] = [];
-    const add = (clause: (p: string) => string, value: unknown) => {
-      values.push(value);
-      where.push(clause(`$${values.length}`));
-    };
     const status = filter.status ?? 'open';
-    if (status === 'open') where.push('resolution IS NULL');
-    else if (status !== 'all') add((p) => `resolution = ${p}`, status);
-    if (filter.topic) add((p) => `topic = ${p}`, filter.topic);
-    if (filter.source) {
-      add((p) => `(source = ${p} OR origin_service = ${p})`, filter.source);
-    }
-    if (filter.q) {
-      add(
-        (p) =>
-          `(event_id ILIKE ${p} OR original_event_id ILIKE ${p} OR aggregate_id ILIKE ${p} OR error_message ILIKE ${p})`,
-        `%${filter.q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`,
-      );
-    }
-    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-
-    const [rows, count, topics] = await Promise.all([
-      this.db.query<DeadLetterRow>(
-        `SELECT ${SELECT_COLUMNS} FROM event_dead_letters ${whereSql}
-         ORDER BY failed_at DESC, id DESC
-         LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
-        [...values, limit, offset],
-      ),
-      this.db.query<{ total: string }>(
-        `SELECT COUNT(*)::text AS total FROM event_dead_letters ${whereSql}`,
-        values,
-      ),
-      this.db.query<{ topic: string }>(
-        'SELECT DISTINCT topic FROM event_dead_letters ORDER BY topic LIMIT 200',
-      ),
-    ]);
-    return {
-      items: rows.rows.map(toSummary),
-      total: Number(count.rows[0]?.total ?? 0),
+    const page = await this.deadLetters.list({
+      status,
+      topic: filter.topic,
+      source: filter.source,
+      searchPattern: filter.q
+        ? `%${filter.q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`
+        : undefined,
       limit,
       offset,
-      topics: topics.rows.map((r) => r.topic),
+    });
+    return {
+      items: page.rows.map(toSummary),
+      total: page.total,
+      limit,
+      offset,
+      topics: page.topics,
     };
   }
 
@@ -216,13 +192,10 @@ export class DeadLettersService {
         );
       }
       const via = await this.republish(client, row, actorUserId);
-      const result = await client.query<DeadLetterRow>(
-        `UPDATE event_dead_letters
-         SET resolution = 'replayed', resolved_at = NOW(), resolved_by = $2,
-             replay_count = replay_count + 1, last_replayed_at = NOW()
-         WHERE id = $1
-         RETURNING ${SELECT_COLUMNS}`,
-        [id, actorUserId],
+      const updatedRow = await this.deadLetters.markReplayed(
+        client,
+        id,
+        actorUserId,
       );
       await this.audit.record(
         {
@@ -241,7 +214,7 @@ export class DeadLettersService {
         },
         client,
       );
-      return result.rows[0];
+      return updatedRow as DeadLetterRow;
     });
     this.logger.log(
       `Dead letter ${id} replayed to ${preview.topic} by ${actorUserId}`,
@@ -265,13 +238,11 @@ export class DeadLettersService {
       if (row.resolution === 'discarded') {
         throw new ConflictException('Dead letter is already discarded');
       }
-      const result = await client.query<DeadLetterRow>(
-        `UPDATE event_dead_letters
-         SET resolution = 'discarded', resolved_at = NOW(), resolved_by = $2,
-             resolution_note = $3
-         WHERE id = $1
-         RETURNING ${SELECT_COLUMNS}`,
-        [id, actorUserId, trimmed],
+      const updatedRow = await this.deadLetters.markDiscarded(
+        client,
+        id,
+        actorUserId,
+        trimmed,
       );
       await this.audit.record(
         {
@@ -288,7 +259,7 @@ export class DeadLettersService {
         },
         client,
       );
-      return result.rows[0];
+      return updatedRow as DeadLetterRow;
     });
     return toSummary(updated);
   }
@@ -327,11 +298,7 @@ export class DeadLettersService {
 
   private async findRow(id: string): Promise<DeadLetterRow> {
     assertUuid(id);
-    const result = await this.db.query<DeadLetterRow>(
-      `SELECT ${SELECT_COLUMNS} FROM event_dead_letters WHERE id = $1`,
-      [id],
-    );
-    const row = result.rows[0];
+    const row = await this.deadLetters.findById(id);
     if (!row) throw new NotFoundException('Dead letter not found');
     return row;
   }
@@ -342,11 +309,7 @@ export class DeadLettersService {
   ): Promise<T> {
     try {
       return await this.tx.execute(async (client) => {
-        const locked = await client.query<DeadLetterRow>(
-          `SELECT ${SELECT_COLUMNS} FROM event_dead_letters WHERE id = $1 FOR UPDATE NOWAIT`,
-          [id],
-        );
-        const row = locked.rows[0];
+        const row = await this.deadLetters.lockByIdNoWait(client, id);
         if (!row) throw new NotFoundException('Dead letter not found');
         return work(client, row);
       });
@@ -364,10 +327,7 @@ export class DeadLettersService {
       row.origin_service === 'api-gateway';
     const eventId = row.original_event_id ?? row.event_id;
     if (!parkedByGateway || !eventId) return;
-    await this.db.query(
-      `DELETE FROM processed_events WHERE event_id = $1 AND event_id NOT LIKE 'ai-service:%'`,
-      [eventId],
-    );
+    await this.processedEvents.clearGatewayMarker(eventId);
   }
 
   private async republish(
@@ -376,14 +336,11 @@ export class DeadLettersService {
     actorUserId: string,
   ): Promise<'outbox' | 'kafka'> {
     if (row.source === OUTBOX_SOURCE && UUID_RE.test(row.event_id)) {
-      const reset = await client.query(
-        `UPDATE outbox_events
-         SET status = 'pending', retry_count = 0, error_message = NULL,
-             next_attempt_at = NOW(), lease_token = NULL
-         WHERE id = $1 AND status = 'failed'`,
-        [row.event_id],
+      const reset = await this.outboxEvents.resetFailedToPending(
+        client,
+        row.event_id,
       );
-      if ((reset.rowCount ?? 0) > 0) return 'outbox';
+      if (reset > 0) return 'outbox';
     }
     if (!this.producer) {
       throw new ServiceUnavailableException('Kafka producer unavailable');

@@ -9,7 +9,12 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import type { Producer } from 'kafkajs';
-import { DatabaseService, TransactionManager } from '../database';
+import {
+  ProcessedEventRepository,
+  SessionOpsRepository,
+  TransactionManager,
+} from '../database';
+import type { ProblemSessionRow } from '../database/repositories/session-ops.repository';
 import { KAFKA_PRODUCER } from '../outbox';
 import { withTimeout } from '../common/async-utils';
 import { AdminAuditService } from './admin-audit.service';
@@ -69,23 +74,6 @@ const PUBLISH_TIMEOUT_MS = 10_000;
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-interface ProblemRow {
-  id: string;
-  status: string;
-  candidate_name: string | null;
-  campaign_title: string | null;
-  completed_at: Date | string | null;
-  created_at: Date | string;
-  rich_media_status: string | null;
-  rich_media_error: string | null;
-  rich_media_attempts: number | null;
-  has_integrity: boolean;
-  evaluation_status: string | null;
-  evaluation_error: string | null;
-  transcript_dirty: boolean;
-  integrity_due: boolean;
-}
-
 function iso(value: Date | string | null): string | null {
   if (!value) return null;
   return value instanceof Date
@@ -93,7 +81,7 @@ function iso(value: Date | string | null): string | null {
     : new Date(value).toISOString();
 }
 
-export function issuesOf(row: ProblemRow): SessionIssue[] {
+export function issuesOf(row: ProblemSessionRow): SessionIssue[] {
   const issues: SessionIssue[] = [];
   if (row.rich_media_status === 'failed') issues.push('rich_media_failed');
   if (!row.has_integrity && row.integrity_due) issues.push('integrity_missing');
@@ -116,7 +104,8 @@ export function issuesOf(row: ProblemRow): SessionIssue[] {
 @Injectable()
 export class SessionOpsService {
   constructor(
-    private readonly db: DatabaseService,
+    private readonly sessionOps: SessionOpsRepository,
+    private readonly processedEvents: ProcessedEventRepository,
     private readonly tx: TransactionManager,
     private readonly audit: AdminAuditService,
     @Optional()
@@ -133,66 +122,20 @@ export class SessionOpsService {
     const statuses = status ? [status] : POST_INTERVIEW_STATUSES;
     // transcript_corrections is created by the report/transcript migration;
     // degrade gracefully on a database that does not have it yet.
-    const corrections = await this.db.query<{ present: boolean }>(
-      `SELECT to_regclass('public.transcript_corrections') IS NOT NULL AS present`,
-    );
-    const transcriptDirty = corrections.rows[0]?.present
-      ? `EXISTS (
-           SELECT 1 FROM transcript_corrections tc
-           WHERE tc.session_id = s.id
-             AND tc.corrected_at > COALESCE(er.completed_at, er.created_at, s.completed_at, s.created_at)
-         )`
-      : 'FALSE';
+    const hasTranscriptCorrections =
+      await this.sessionOps.hasTranscriptCorrectionsTable();
 
-    const result = await this.db.query<ProblemRow>(
-      `WITH base AS (
-         SELECT s.id, s.status, s.completed_at, s.created_at,
-                cand.full_name AS candidate_name,
-                camp.title AS campaign_title,
-                job.status AS rich_media_status,
-                job.last_error AS rich_media_error,
-                job.attempt_count AS rich_media_attempts,
-                (ir.session_id IS NOT NULL) AS has_integrity,
-                (s.status = ANY($2::text[])
-                  AND COALESCE(s.completed_at, s.created_at)
-                      < NOW() - ($3 * INTERVAL '1 minute')) AS integrity_due,
-                er.status AS evaluation_status,
-                er.error_message AS evaluation_error,
-                ${transcriptDirty} AS transcript_dirty
-         FROM interview_sessions s
-         LEFT JOIN candidates cand ON cand.id = s.candidate_id
-         LEFT JOIN campaigns camp ON camp.id = s.campaign_id
-         LEFT JOIN rich_media_jobs job ON job.session_id = s.id
-         LEFT JOIN integrity_reports ir ON ir.session_id = s.id
-         LEFT JOIN LATERAL (
-           SELECT status, error_message, completed_at, created_at
-           FROM evaluation_runs
-           WHERE session_id = s.id
-           ORDER BY created_at DESC
-           LIMIT 1
-         ) er ON TRUE
-         WHERE s.status = ANY($1::text[])
-           AND s.created_at > NOW() - ($4 * INTERVAL '1 day')
-       )
-       SELECT * FROM base
-       WHERE rich_media_status = 'failed'
-          OR (NOT has_integrity AND integrity_due)
-          OR status = 'evaluation_failed'
-          OR evaluation_status = 'failed'
-          OR transcript_dirty
-       ORDER BY COALESCE(completed_at, created_at) DESC
-       LIMIT $5`,
-      [
-        statuses,
-        COMPLETED_STATUSES,
-        INTEGRITY_GRACE_MINUTES,
-        LOOKBACK_DAYS,
-        // One extra row tells the console the list was truncated.
-        PROBLEM_LIMIT + 1,
-      ],
-    );
-    const capped = result.rows.length > PROBLEM_LIMIT;
-    const items = result.rows.slice(0, PROBLEM_LIMIT).map((row) => ({
+    const rows = await this.sessionOps.listProblemSessions({
+      statuses,
+      completedStatuses: COMPLETED_STATUSES,
+      integrityGraceMinutes: INTEGRITY_GRACE_MINUTES,
+      lookbackDays: LOOKBACK_DAYS,
+      // One extra row tells the console the list was truncated.
+      limit: PROBLEM_LIMIT + 1,
+      hasTranscriptCorrections,
+    });
+    const capped = rows.length > PROBLEM_LIMIT;
+    const items = rows.slice(0, PROBLEM_LIMIT).map((row) => ({
       sessionId: row.id,
       status: row.status,
       candidateName: row.candidate_name,
@@ -239,20 +182,13 @@ export class SessionOpsService {
     actorUserId: string,
   ): Promise<string> {
     return this.tx.execute(async (client) => {
-      const session = await client.query<{ media_manifest_revision: number }>(
-        'SELECT media_manifest_revision FROM interview_sessions WHERE id = $1',
-        [sessionId],
+      const session = await this.sessionOps.findMediaManifestRevision(
+        client,
+        sessionId,
       );
-      if (!session.rows[0]) throw new NotFoundException('Session not found');
+      if (!session) throw new NotFoundException('Session not found');
 
-      const job = await client.query<{
-        status: string;
-        lease_expires_at: Date | null;
-      }>(
-        `SELECT status, lease_expires_at FROM rich_media_jobs WHERE session_id = $1 FOR UPDATE`,
-        [sessionId],
-      );
-      const current = job.rows[0];
+      const current = await this.sessionOps.lockRichMediaJob(client, sessionId);
       if (
         current?.status === 'processing' &&
         current.lease_expires_at &&
@@ -262,21 +198,13 @@ export class SessionOpsService {
       }
       let outcome: string;
       if (current) {
-        await client.query(
-          `UPDATE rich_media_jobs
-           SET status = 'pending', attempt_count = 0, next_attempt_at = NOW(),
-               lease_token = NULL, lease_expires_at = NULL, last_error = NULL,
-               updated_at = NOW()
-           WHERE session_id = $1`,
-          [sessionId],
-        );
+        await this.sessionOps.requeueRichMediaJob(client, sessionId);
         outcome = 'requeued';
       } else {
-        await client.query(
-          `INSERT INTO rich_media_jobs (session_id, manifest_revision, status, next_attempt_at)
-           VALUES ($1, $2, 'pending', NOW())
-           ON CONFLICT (session_id) DO NOTHING`,
-          [sessionId, session.rows[0].media_manifest_revision ?? 0],
+        await this.sessionOps.enqueueRichMediaJob(
+          client,
+          sessionId,
+          session.media_manifest_revision ?? 0,
         );
         outcome = 'enqueued';
       }
@@ -306,13 +234,7 @@ export class SessionOpsService {
     sessionId: string,
     actorUserId: string,
   ): Promise<string> {
-    const session = await this.db.query<{ status: string; questions: string }>(
-      `SELECT s.status,
-              (SELECT COUNT(*) FROM interview_qa qa WHERE qa.session_id = s.id)::text AS questions
-       FROM interview_sessions s WHERE s.id = $1`,
-      [sessionId],
-    );
-    const row = session.rows[0];
+    const row = await this.sessionOps.findStatusWithQuestionCount(sessionId);
     if (!row) throw new NotFoundException('Session not found');
     if (!COMPLETED_STATUSES.includes(row.status)) {
       throw new ConflictException(
@@ -323,11 +245,7 @@ export class SessionOpsService {
       throw new ServiceUnavailableException('Kafka producer unavailable');
 
     const eventId = `admin-retry:${randomUUID()}`;
-    await this.db.query(
-      `INSERT INTO processed_events (event_id, topic, processed_at)
-       VALUES ($1, $2, NOW()) ON CONFLICT (event_id) DO NOTHING`,
-      [eventId, SESSION_COMPLETED_TOPIC],
-    );
+    await this.processedEvents.markProcessed(eventId, SESSION_COMPLETED_TOPIC);
     const envelope = {
       event_id: eventId,
       event_type: SESSION_COMPLETED_TOPIC,

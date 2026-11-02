@@ -10,7 +10,12 @@ import { randomUUID } from 'node:crypto';
 import * as kafkajs from 'kafkajs';
 import { KAFKA_PRODUCER } from './kafka.provider';
 import type { OutboxEvent } from './interfaces';
-import { DatabaseService } from '../database';
+import {
+  ClaimedOutboxEvent,
+  DeadLetterRepository,
+  OutboxEventRepository,
+  TransactionManager,
+} from '../database';
 import { injectTraceContextToKafkaHeaders } from '../tracing-utils';
 import { runDetached, TimeoutError, withTimeout } from '../common/async-utils';
 
@@ -18,8 +23,6 @@ const MAX_RETRY_COUNT = 5;
 const MAX_RETRY_DELAY_MS = 5 * 60 * 1000;
 const DEFAULT_PUBLISH_TIMEOUT_MS = 10_000;
 const DEFAULT_LEASE_SECONDS = 120;
-
-type ClaimedOutboxEvent = OutboxEvent & { lease_token: string };
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -55,7 +58,9 @@ export class OutboxRelayWorker implements OnModuleInit, OnModuleDestroy {
   private readonly leaseSeconds: number;
 
   constructor(
-    private readonly db: DatabaseService,
+    private readonly outboxEvents: OutboxEventRepository,
+    private readonly deadLetters: DeadLetterRepository,
+    private readonly tx: TransactionManager,
     @Inject(KAFKA_PRODUCER) private readonly kafkaProducer: kafkajs.Producer,
     private readonly configService: ConfigService,
   ) {
@@ -128,30 +133,14 @@ export class OutboxRelayWorker implements OnModuleInit, OnModuleDestroy {
 
   private async claimBatch(): Promise<ClaimedOutboxEvent[]> {
     const leaseToken = randomUUID();
-    const result = await this.db.query<ClaimedOutboxEvent & { due_at: Date }>(
-      `WITH claimable AS (
-         SELECT id, next_attempt_at AS due_at
-         FROM outbox_events
-         WHERE status = 'pending'
-           AND next_attempt_at <= NOW()
-         ORDER BY next_attempt_at ASC, created_at ASC
-         LIMIT $1
-         FOR UPDATE SKIP LOCKED
-       )
-       UPDATE outbox_events o
-       SET lease_token = $2,
-           next_attempt_at = NOW() + ($3 * INTERVAL '1 second')
-       FROM claimable
-       WHERE o.id = claimable.id
-       RETURNING o.id, o.aggregate_type, o.aggregate_id, o.event_type, o.topic,
-                 o.payload, o.status, o.created_at, o.processed_at,
-                 o.retry_count, o.error_message, o.next_attempt_at,
-                 o.lease_token, claimable.due_at`,
-      [this.batchSize, leaseToken, this.leaseSeconds],
+    const rows = await this.outboxEvents.claimBatch(
+      this.batchSize,
+      leaseToken,
+      this.leaseSeconds,
     );
     // UPDATE ... RETURNING does not preserve the CTE order; restore it so
     // per-aggregate ordering survives into the Kafka batch.
-    return [...(result?.rows ?? [])]
+    return [...rows]
       .sort(
         (a, b) =>
           new Date(a.due_at).getTime() - new Date(b.due_at).getTime() ||
@@ -245,11 +234,9 @@ export class OutboxRelayWorker implements OnModuleInit, OnModuleDestroy {
   }
 
   private async markProcessed(events: ClaimedOutboxEvent[]): Promise<void> {
-    await this.db.query(
-      `UPDATE outbox_events
-       SET status = 'processed', processed_at = NOW(), lease_token = NULL
-       WHERE id = ANY($1::uuid[]) AND lease_token = $2`,
-      [events.map((event) => event.id), events[0].lease_token],
+    await this.outboxEvents.markProcessed(
+      events.map((event) => event.id),
+      events[0].lease_token,
     );
   }
 
@@ -282,19 +269,12 @@ export class OutboxRelayWorker implements OnModuleInit, OnModuleDestroy {
       // gRPC workflow start failed. Keep its retry count capped and retry at the
       // maximum bounded delay.
       const cappedRetryCount = MAX_RETRY_COUNT - 1;
-      await this.db.query(
-        `UPDATE outbox_events
-         SET retry_count = $1, error_message = $2,
-             next_attempt_at = NOW() + ($3 * INTERVAL '1 millisecond'),
-             lease_token = NULL
-         WHERE id = $4 AND lease_token = $5`,
-        [
-          cappedRetryCount,
-          errorMessage,
-          MAX_RETRY_DELAY_MS,
-          event.id,
-          event.lease_token,
-        ],
+      await this.outboxEvents.scheduleRetry(
+        event.id,
+        event.lease_token,
+        cappedRetryCount,
+        errorMessage,
+        MAX_RETRY_DELAY_MS,
       );
       this.logger.error(
         `Workflow-start outbox event ${event.id} is still failing; retaining it for retry: ${errorMessage}`,
@@ -303,58 +283,39 @@ export class OutboxRelayWorker implements OnModuleInit, OnModuleDestroy {
     }
 
     if (retriesExhausted) {
-      const client = await this.db.getClient();
-      try {
-        await client.query('BEGIN');
-        const updated = await client.query(
-          `UPDATE outbox_events
-           SET status = 'failed', retry_count = $1, error_message = $2,
-               lease_token = NULL
-           WHERE id = $3 AND lease_token = $4`,
-          [newRetryCount, errorMessage, event.id, event.lease_token],
+      await this.tx.execute(async (client) => {
+        const updated = await this.outboxEvents.markFailed(
+          client,
+          event.id,
+          event.lease_token,
+          newRetryCount,
+          errorMessage,
         );
-        if ((updated?.rowCount ?? 0) > 0) {
-          await client.query(
-            `INSERT INTO event_dead_letters (
-               source, event_id, topic, aggregate_type, aggregate_id, event_type,
-               payload, error_message, retry_count
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9)
-             ON CONFLICT (source, event_id) DO UPDATE SET
-               error_message = EXCLUDED.error_message,
-               retry_count = EXCLUDED.retry_count,
-               failed_at = NOW()`,
-            [
-              'api-gateway.outbox',
-              event.id,
-              event.topic,
-              event.aggregate_type,
-              event.aggregate_id,
-              event.event_type,
-              JSON.stringify(event.payload),
-              errorMessage,
-              newRetryCount,
-            ],
-          );
+        if (updated > 0) {
+          await this.deadLetters.upsertOutboxFailure(client, {
+            source: 'api-gateway.outbox',
+            eventId: event.id,
+            topic: event.topic,
+            aggregateType: event.aggregate_type,
+            aggregateId: event.aggregate_id,
+            eventType: event.event_type,
+            payloadJson: JSON.stringify(event.payload),
+            errorMessage,
+            retryCount: newRetryCount,
+          });
         }
-        await client.query('COMMIT');
-      } catch (error) {
-        await client.query('ROLLBACK').catch(() => undefined);
-        throw error;
-      } finally {
-        client.release();
-      }
+      });
       this.logger.warn(
         `Outbox event ${event.id} permanently failed after ${MAX_RETRY_COUNT} retries: ${errorMessage}`,
       );
     } else {
       const delayMs = Math.min(MAX_RETRY_DELAY_MS, 2 ** newRetryCount * 1000);
-      await this.db.query(
-        `UPDATE outbox_events
-         SET retry_count = $1, error_message = $2,
-             next_attempt_at = NOW() + ($3 * INTERVAL '1 millisecond'),
-             lease_token = NULL
-         WHERE id = $4 AND lease_token = $5`,
-        [newRetryCount, errorMessage, delayMs, event.id, event.lease_token],
+      await this.outboxEvents.scheduleRetry(
+        event.id,
+        event.lease_token,
+        newRetryCount,
+        errorMessage,
+        delayMs,
       );
       this.logger.warn(
         `Outbox event ${event.id} failed (retry ${newRetryCount}/${MAX_RETRY_COUNT}): ${errorMessage}`,

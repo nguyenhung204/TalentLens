@@ -20,7 +20,7 @@ export class DependencyCheckerService {
 
   async check(): Promise<Record<DependencyName, DependencyStatus>> {
     const [postgres, redis, kafka, temporal, ai] = await Promise.all([
-      this.probe('postgres', () => this.db.query('SELECT 1')),
+      this.probe('postgres', () => this.db.ping()),
       this.probe('redis', () => this.redis.ping()),
       this.probe('kafka', () => this.checkKafka()),
       this.probe('temporal', () => this.grpc.checkReady('workflow')),

@@ -1,6 +1,7 @@
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
-import type { PoolClient, QueryResult, QueryResultRow } from 'pg';
-import type { TransactionManager } from '../database';
+import type { PoolClient } from 'pg';
+import type { LiveSessionRepository, TransactionManager } from '../database';
+import { LIVE_SESSION_STATUSES } from '../database/repositories/live-session.repository';
 import type { SessionRow } from '../database/repositories/session.repository';
 
 /**
@@ -20,18 +21,7 @@ import type { SessionRow } from '../database/repositories/session.repository';
 
 export const CAPACITY_FULL = 'CAPACITY_FULL';
 
-/** Session states that hold a live seat (see 06-interview-proctoring-evaluation.sql). */
-export const LIVE_SESSION_STATUSES = ['starting', 'interviewing', 'paused'];
-
-/**
- * 'starting' always holds a seat: the row has no live timestamp yet
- * (started_at is the invite/session anchor, set elsewhere and kept on
- * retry), and stuck rows are reconciled by workflow-start recovery instead
- * of aging out. Only these states are subject to the abandoned-seat age cap.
- */
-const AGED_LIVE_SESSION_STATUSES = LIVE_SESSION_STATUSES.filter(
-  (status) => status !== 'starting',
-);
+export { LIVE_SESSION_STATUSES };
 
 /** Fixed pg_advisory_xact_lock key for the admission critical section. */
 export const LIVE_ADMISSION_LOCK_KEY = 724_301_030;
@@ -78,14 +68,6 @@ function capacityMode(env: NodeJS.ProcessEnv): CapacityMode {
   return raw === 'enforce' ? 'enforce' : DEFAULT_CAPACITY_MODE;
 }
 
-/** Anything that can run a parameterised query (PoolClient, DatabaseService). */
-export interface LiveSessionQueryable {
-  query<R extends QueryResultRow = QueryResultRow>(
-    text: string,
-    values?: unknown[],
-  ): Promise<QueryResult<R>>;
-}
-
 /**
  * The single definition of "sessions holding a live seat": every 'starting'
  * row plus interviewing/paused rows younger than the abandoned-seat age cap.
@@ -93,28 +75,11 @@ export interface LiveSessionQueryable {
  * sees is exactly the number admission compares against the capacity.
  */
 export async function countLiveSessions(
-  db: LiveSessionQueryable,
+  sessions: LiveSessionRepository,
   maxAgeMinutes: number,
-  options: { excludeSessionId?: string } = {},
+  options: { excludeSessionId?: string; client?: PoolClient } = {},
 ): Promise<number> {
-  const counted = await db.query<{ live: number | string }>(
-    `SELECT COUNT(*)::int AS live
-     FROM interview_sessions
-     WHERE ($2::uuid IS NULL OR id <> $2::uuid)
-       AND (
-         status = 'starting'
-         OR (
-           status = ANY($1::text[])
-           AND COALESCE(started_at, created_at) > NOW() - make_interval(mins => $3)
-         )
-       )`,
-    [
-      AGED_LIVE_SESSION_STATUSES,
-      options.excludeSessionId ?? null,
-      maxAgeMinutes,
-    ],
-  );
-  return Number(counted.rows[0]?.live ?? 0);
+  return sessions.countLive(maxAgeMinutes, options);
 }
 
 export class LiveSessionAdmission {
@@ -122,6 +87,7 @@ export class LiveSessionAdmission {
 
   constructor(
     private readonly tx: TransactionManager,
+    private readonly sessions: LiveSessionRepository,
     private readonly env: NodeJS.ProcessEnv = process.env,
   ) {}
 
@@ -167,11 +133,10 @@ export class LiveSessionAdmission {
   ): Promise<SessionRow | null> {
     const capacity = this.capacity;
     return this.tx.execute(async (client: PoolClient) => {
-      await client.query('SELECT pg_advisory_xact_lock($1)', [
-        LIVE_ADMISSION_LOCK_KEY,
-      ]);
-      const live = await countLiveSessions(client, this.maxAgeMinutes, {
+      await this.sessions.acquireAdmissionLock(client, LIVE_ADMISSION_LOCK_KEY);
+      const live = await countLiveSessions(this.sessions, this.maxAgeMinutes, {
         excludeSessionId: sessionId,
+        client,
       });
       if (live >= capacity) {
         if (this.mode === 'enforce') {
@@ -183,16 +148,7 @@ export class LiveSessionAdmission {
             `partial transcripts until load drops`,
         );
       }
-      const result = await client.query<SessionRow>(
-        `UPDATE interview_sessions
-         SET status = 'starting'
-         WHERE id = $1
-           AND user_id = $2
-           AND status IN ('created', 'system_failed')
-         RETURNING *`,
-        [sessionId, userId],
-      );
-      return result.rows[0] ?? null;
+      return this.sessions.beginStart(client, sessionId, userId);
     });
   }
 }

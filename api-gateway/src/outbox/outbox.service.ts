@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PoolClient } from 'pg';
+import { OutboxEventRepository } from '../database';
 import { PublishEventParams } from './interfaces';
 
 /**
@@ -9,6 +10,8 @@ import { PublishEventParams } from './interfaces';
  */
 @Injectable()
 export class OutboxService {
+  constructor(private readonly outboxEvents: OutboxEventRepository) {}
+
   /**
    * Write a domain event to the outbox_events table within the caller's transaction.
    *
@@ -20,15 +23,6 @@ export class OutboxService {
     client: PoolClient,
     params: PublishEventParams,
   ): Promise<string> {
-    const { aggregateType, aggregateId, eventType, topic, payload } = params;
-
-    const result = await client.query(
-      `INSERT INTO outbox_events (aggregate_type, aggregate_id, event_type, topic, payload)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id`,
-      [aggregateType, aggregateId, eventType, topic, JSON.stringify(payload)],
-    );
-
-    return result.rows[0].id as string;
+    return this.outboxEvents.insert(client, params);
   }
 }

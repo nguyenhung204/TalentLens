@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import type { PoolClient } from 'pg';
-import { DatabaseService } from '../database';
+import { AuditLogRepository } from '../database';
 import { redactPii } from './pii-redaction';
 
 export const AUDIT_PAGE_DEFAULT = 50;
@@ -42,19 +42,6 @@ export interface AuditLogPage {
   nextCursor: string | null;
 }
 
-interface AuditRow {
-  id: string;
-  created_at: Date | string;
-  cursor_ts: string;
-  actor_user_id: string | null;
-  actor_email: string | null;
-  action: string;
-  entity_type: string;
-  entity_id: string | null;
-  organization_id: string | null;
-  payload: unknown;
-}
-
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -88,20 +75,19 @@ function toIso(value: Date | string): string {
  */
 @Injectable()
 export class AdminAuditService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(private readonly auditLogs: AuditLogRepository) {}
 
   async record(entry: AuditEntryInput, client?: PoolClient): Promise<void> {
-    const sql = `INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, payload)
-       VALUES ($1, $2, $3, $4, $5::jsonb)`;
-    const values = [
-      entry.actorUserId,
-      entry.action,
-      entry.entityType,
-      entry.entityId ?? null,
-      JSON.stringify(redactPii(entry.payload ?? {})),
-    ];
-    if (client) await client.query(sql, values);
-    else await this.db.query(sql, values);
+    await this.auditLogs.insertAdminEntry(
+      {
+        actorUserId: entry.actorUserId,
+        action: entry.action,
+        entityType: entry.entityType,
+        entityId: entry.entityId ?? null,
+        payloadJson: JSON.stringify(redactPii(entry.payload ?? {})),
+      },
+      client,
+    );
   }
 
   async list(filter: AuditLogFilter): Promise<AuditLogPage> {
@@ -109,56 +95,28 @@ export class AdminAuditService {
       AUDIT_PAGE_MAX,
       Math.max(1, Math.floor(filter.limit ?? AUDIT_PAGE_DEFAULT)),
     );
-    const where: string[] = [];
-    const values: unknown[] = [];
-    const add = (clause: (p: string) => string, value: unknown) => {
-      values.push(value);
-      where.push(clause(`$${values.length}`));
-    };
-
-    if (filter.actor) {
-      if (UUID_RE.test(filter.actor)) {
-        add((p) => `a.actor_user_id = ${p}::uuid`, filter.actor);
-      } else {
-        add((p) => `u.email ILIKE ${p}`, `%${escapeLike(filter.actor)}%`);
-      }
+    if (filter.entityId && !UUID_RE.test(filter.entityId)) {
+      throw new BadRequestException('entityId must be a UUID');
     }
-    if (filter.action) {
-      add((p) => `a.action ILIKE ${p}`, `${escapeLike(filter.action)}%`);
-    }
-    if (filter.entityType)
-      add((p) => `a.entity_type = ${p}`, filter.entityType);
-    if (filter.entityId) {
-      if (!UUID_RE.test(filter.entityId)) {
-        throw new BadRequestException('entityId must be a UUID');
-      }
-      add((p) => `a.entity_id = ${p}::uuid`, filter.entityId);
-    }
-    if (filter.from)
-      add((p) => `a.created_at >= ${p}::timestamptz`, filter.from);
-    if (filter.to) add((p) => `a.created_at < ${p}::timestamptz`, filter.to);
-    if (filter.cursor) {
-      const { createdAt, id } = decodeAuditCursor(filter.cursor);
-      values.push(createdAt, id);
-      where.push(
-        `(a.created_at, a.id) < ($${values.length - 1}::timestamptz, $${values.length}::uuid)`,
-      );
-    }
-    values.push(limit + 1);
-
-    const result = await this.db.query<AuditRow>(
-      `SELECT a.id, a.created_at,
-              to_char(a.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_ts,
-              a.actor_user_id, u.email AS actor_email,
-              a.action, a.entity_type, a.entity_id, a.organization_id, a.payload
-       FROM audit_logs a
-       LEFT JOIN users u ON u.id = a.actor_user_id
-       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-       ORDER BY a.created_at DESC, a.id DESC
-       LIMIT $${values.length}`,
-      values,
-    );
-    const rows = result.rows.slice(0, limit);
+    const actorIsId = Boolean(filter.actor && UUID_RE.test(filter.actor));
+    const result = await this.auditLogs.search({
+      actorUserId: actorIsId ? filter.actor : undefined,
+      actorEmailPattern:
+        filter.actor && !actorIsId
+          ? `%${escapeLike(filter.actor)}%`
+          : undefined,
+      actionPattern: filter.action
+        ? `${escapeLike(filter.action)}%`
+        : undefined,
+      entityType: filter.entityType,
+      entityId: filter.entityId,
+      from: filter.from,
+      to: filter.to,
+      cursor: filter.cursor ? decodeAuditCursor(filter.cursor) : undefined,
+      // One extra row tells whether another page exists.
+      limit: limit + 1,
+    });
+    const rows = result.slice(0, limit);
     const last = rows[rows.length - 1];
     return {
       items: rows.map((row) => ({
@@ -175,7 +133,7 @@ export class AdminAuditService {
         payload: redactPii(row.payload),
       })),
       nextCursor:
-        result.rows.length > limit && last
+        result.length > limit && last
           ? // Microsecond precision: a JS Date would truncate to ms and skip
             // rows written within the same millisecond as the page boundary.
             encodeAuditCursor(last.cursor_ts, last.id)
