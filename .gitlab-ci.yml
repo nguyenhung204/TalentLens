@@ -119,3 +119,45 @@ api-gateway:pg:
     - cd api-gateway
     - npm ci --prefer-offline
     - npm run test:pg
+
+# workflow-service repository tests on a real PostgreSQL (job 002 D2).
+# The Go harness (internal/repository/pgtest_helpers_test.go) only runs with
+# TEST_DATABASE_URL set and refuses a database whose name does not end in
+# `_test`, so the service is reached directly as host `pg-test` (no socat:
+# unlike api-gateway's harness it does not pin 127.0.0.1:55432). Schema is
+# applied through psql exactly like `api-gateway:pg`. Mirrors the GitHub job
+# `workflow-service-pg`.
+workflow-service:pg:
+  image: golang:1.22
+  stage: guardrails
+  services:
+    - name: postgres:16-alpine
+      alias: pg-test
+  cache:
+    key: workflow-service-go
+    paths:
+      - .go-mod/
+  variables:
+    GOMODCACHE: "$CI_PROJECT_DIR/.go-mod"
+    GOFLAGS: "-mod=mod"
+    POSTGRES_USER: test
+    POSTGRES_PASSWORD: test
+    POSTGRES_DB: interview_test
+    TEST_DATABASE_URL: "postgres://test:test@pg-test:5432/interview_test?sslmode=disable"
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends postgresql-client > /dev/null
+    - |
+      for i in $(seq 1 40); do
+        pg_isready -h pg-test -p 5432 -U test -d interview_test && break
+        sleep 1
+      done
+      pg_isready -h pg-test -p 5432 -U test -d interview_test
+    - |
+      for f in $(ls docker/init-db/*.sql | sort); do
+        case "$(basename "$f")" in 00-temporal-db.sql) continue ;; esac
+        psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -q < "$f" || { echo "FAILED $f"; exit 1; }
+      done
+      echo "applied init-db files"
+  script:
+    - cd workflow-service
+    - go test ./internal/repository -run PG -race -count=1
