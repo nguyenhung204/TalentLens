@@ -117,6 +117,24 @@ export class MediaUploadRepository extends BaseRepository {
     return result.rows;
   }
 
+  /**
+   * Latest complete manifest of a session (inside the finalize tx, after the
+   * session row lock) — the identity a re-finalization is compared against.
+   */
+  async findLatestCompleteManifest(
+    client: PoolClient,
+    sessionId: string,
+  ): Promise<{ revision: number; manifest: unknown } | null> {
+    return this.queryOneWith<{ revision: number; manifest: unknown }>(
+      client,
+      `SELECT revision, manifest FROM session_media_manifests
+         WHERE session_id = $1 AND is_complete
+         ORDER BY revision DESC
+         LIMIT 1`,
+      [sessionId],
+    );
+  }
+
   async insertCompleteManifest(
     client: PoolClient,
     sessionId: string,

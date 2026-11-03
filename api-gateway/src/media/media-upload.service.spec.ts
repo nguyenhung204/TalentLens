@@ -289,3 +289,174 @@ describe('MediaService.createSegment', () => {
     ).resolves.toEqual({ id: 'm-1' });
   });
 });
+
+describe('MediaUploadService.finalizeManifest idempotency', () => {
+  const VERIFIED = [
+    {
+      id: 'res-a',
+      status: 'verified',
+      media_type: 'video',
+      question_index: 0,
+      chunk_index: 0,
+      minio_path: 's3://interview-platform/a.webm',
+      byte_size: 10,
+    },
+    {
+      id: 'res-b',
+      status: 'verified',
+      media_type: 'audio',
+      question_index: 0,
+      chunk_index: 0,
+      minio_path: 's3://interview-platform/b.webm',
+      byte_size: 10,
+    },
+  ];
+
+  function finalizeSetup(
+    previous: { revision: number; manifest: unknown } | null,
+    reservations = VERIFIED,
+  ) {
+    const client = { query: jest.fn() };
+    const tx = {
+      execute: jest.fn((work: (c: unknown) => Promise<unknown>) =>
+        work(client),
+      ),
+    };
+    const uploads = {
+      listManifestReservations: jest.fn().mockResolvedValue(reservations),
+      findLatestCompleteManifest: jest.fn().mockResolvedValue(previous),
+      insertCompleteManifest: jest.fn().mockResolvedValue(undefined),
+      requeueRichMediaJob: jest.fn().mockResolvedValue(undefined),
+    };
+    const mediaRepo = {
+      lockMediaManifestRevision: jest
+        .fn()
+        .mockResolvedValue({
+          media_manifest_revision: previous?.revision ?? 0,
+        }),
+      applyMediaManifestRevision: jest.fn().mockResolvedValue(undefined),
+      upsertChunkPlaceholder: jest.fn().mockResolvedValue(undefined),
+    };
+    const lifecycle = {
+      markCampaignCompleted: jest.fn().mockResolvedValue(undefined),
+    };
+    const outbox = { publishEvent: jest.fn().mockResolvedValue(undefined) };
+    const access = { assertWriteAccess: jest.fn().mockResolvedValue({}) };
+    const service = new MediaUploadService(
+      uploads as any,
+      mediaRepo as any,
+      tx as any,
+      lifecycle as any,
+      outbox as any,
+      access as any,
+      {} as any,
+      {} as any,
+    );
+    const finalize = () =>
+      service.finalizeManifest('user-1', SESSION_ID, {
+        chunks: [],
+        summary: { total: 2 },
+      } as any);
+    return {
+      service,
+      finalize,
+      uploads,
+      mediaRepo,
+      lifecycle,
+      outbox,
+      tx,
+      client,
+    };
+  }
+
+  it('returns the existing revision and writes nothing when the latest complete manifest has the same reservation set', async () => {
+    const { finalize, uploads, mediaRepo, lifecycle, outbox } = finalizeSetup({
+      revision: 3,
+      manifest: {
+        revision: 3,
+        chunks: [{ reservation_id: 'res-b' }, { reservation_id: 'res-a' }],
+      },
+    });
+
+    await expect(finalize()).resolves.toEqual({
+      revision: 3,
+      chunk_count: 2,
+      is_complete: true,
+    });
+    expect(uploads.findLatestCompleteManifest).toHaveBeenCalledTimes(1);
+    expect(uploads.insertCompleteManifest).not.toHaveBeenCalled();
+    expect(uploads.requeueRichMediaJob).not.toHaveBeenCalled();
+    expect(mediaRepo.applyMediaManifestRevision).not.toHaveBeenCalled();
+    expect(mediaRepo.upsertChunkPlaceholder).not.toHaveBeenCalled();
+    expect(lifecycle.markCampaignCompleted).not.toHaveBeenCalled();
+    expect(outbox.publishEvent).not.toHaveBeenCalled();
+  });
+
+  it('opens a new revision when a verified reservation is not in the latest manifest', async () => {
+    const { finalize, uploads, mediaRepo, outbox } = finalizeSetup({
+      revision: 1,
+      manifest: { revision: 1, chunks: [{ reservation_id: 'res-a' }] },
+    });
+
+    await expect(finalize()).resolves.toEqual({
+      revision: 2,
+      chunk_count: 2,
+      is_complete: true,
+    });
+    expect(uploads.insertCompleteManifest).toHaveBeenCalledWith(
+      expect.anything(),
+      SESSION_ID,
+      2,
+      expect.stringContaining('"reservation_id":"res-b"'),
+    );
+    expect(uploads.requeueRichMediaJob).toHaveBeenCalledWith(
+      expect.anything(),
+      SESSION_ID,
+      2,
+    );
+    expect(mediaRepo.applyMediaManifestRevision).toHaveBeenCalledWith(
+      expect.anything(),
+      SESSION_ID,
+      2,
+    );
+    expect(outbox.publishEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('treats a legacy manifest without reservation ids as different and writes a new revision', async () => {
+    const { finalize, uploads } = finalizeSetup({
+      revision: 1,
+      manifest: { revision: 1, chunks: [{ minio_path: 'legacy' }] },
+    });
+
+    await expect(finalize()).resolves.toMatchObject({ revision: 2 });
+    expect(uploads.insertCompleteManifest).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes revision 1 on the first finalization (no previous manifest)', async () => {
+    const { finalize, uploads, outbox } = finalizeSetup(null);
+
+    await expect(finalize()).resolves.toEqual({
+      revision: 1,
+      chunk_count: 2,
+      is_complete: true,
+    });
+    expect(uploads.insertCompleteManifest).toHaveBeenCalledTimes(1);
+    expect(outbox.publishEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('still rejects pending capture chunks before consulting the previous manifest', async () => {
+    const { finalize, uploads } = finalizeSetup(
+      { revision: 1, manifest: { chunks: [{ reservation_id: 'res-a' }] } },
+      [
+        VERIFIED[0],
+        { ...VERIFIED[0], id: 'res-c', chunk_index: 1, status: 'pending' },
+      ],
+    );
+
+    await expect(finalize()).rejects.toThrow(
+      'Media uploads are still pending; retry finalization shortly',
+    );
+    expect(uploads.findLatestCompleteManifest).not.toHaveBeenCalled();
+    expect(uploads.insertCompleteManifest).not.toHaveBeenCalled();
+  });
+});

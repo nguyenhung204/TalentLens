@@ -91,7 +91,7 @@ describe('TransactionManager on real PostgreSQL', () => {
     ).toBe(0);
   });
 
-  it('releases the client and still surfaces the work error when ROLLBACK itself fails', async () => {
+  it('destroys the connection when ROLLBACK fails: release(err) once, work error surfaces, client no longer queryable, pool still serves', async () => {
     const captured = captureClient();
     const boom = new Error('work failed');
 
@@ -112,13 +112,30 @@ describe('TransactionManager on real PostgreSQL', () => {
       }),
     ).rejects.toBe(boom);
 
+    // The original work error is what surfaces; the client is released
+    // exactly once WITH the rollback error, which makes pg destroy it instead
+    // of handing a connection with an open transaction back to the pool.
     expect(captured.release).toHaveBeenCalledTimes(1);
-    // Characterisation of today's behaviour (do NOT "fix" in a refactor): the
-    // failed ROLLBACK is only logged and the client goes back to the pool with
-    // its transaction still open. Clean it up here so later tests are not
-    // polluted by that dirty connection.
+    expect(captured.release).toHaveBeenCalledWith(expect.any(Error));
+    expect((captured.release!.mock.calls[0][0] as Error).message).toBe(
+      'rollback failed',
+    );
+
     delete (captured.client as unknown as { query?: unknown }).query; // un-patch
-    await captured.client!.query('ROLLBACK');
+    await expect(captured.client!.query('SELECT 1')).rejects.toThrow();
+
+    // The server aborted the orphaned transaction with the connection: the
+    // uncommitted insert never became visible.
+    expect(
+      await count(ctx.db, 'users', 'email = $1', ['leaky@pgtest.dev']),
+    ).toBe(0);
+
+    // The pool replaces the destroyed connection and keeps serving.
+    await expect(
+      ctx.tx.execute(
+        async (c) => (await c.query('SELECT 1 AS one')).rows[0].one,
+      ),
+    ).resolves.toBe(1);
   });
 
   it('does not leak pooled connections: 40 failing transactions on a 10-connection pool still leave it usable', async () => {

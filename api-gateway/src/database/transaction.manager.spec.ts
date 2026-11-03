@@ -53,6 +53,48 @@ describe('TransactionManager.execute', () => {
     expect(client.release).toHaveBeenCalledTimes(1);
   });
 
+  it('releases WITH the rollback error (connection destroyed) when ROLLBACK rejects', async () => {
+    const rollbackFailure = new Error('connection closed');
+    const { manager, client } = setup(async (sql) => {
+      if (sql === 'ROLLBACK') throw rollbackFailure;
+    });
+    await expect(
+      manager.execute(async () => {
+        throw new Error('original');
+      }),
+    ).rejects.toThrow('original');
+    expect(client.release).toHaveBeenCalledTimes(1);
+    expect(client.release).toHaveBeenCalledWith(rollbackFailure);
+  });
+
+  it('wraps a non-Error ROLLBACK rejection into an Error for release(err)', async () => {
+    const { manager, client } = setup(async (sql) => {
+      if (sql === 'ROLLBACK') throw 'socket gone';
+    });
+    await expect(
+      manager.execute(async () => Promise.reject(new Error('original'))),
+    ).rejects.toThrow('original');
+    expect(client.release).toHaveBeenCalledTimes(1);
+    expect(client.release).toHaveBeenCalledWith(expect.any(Error));
+    expect((client.release.mock.calls[0][0] as Error).message).toBe(
+      'socket gone',
+    );
+  });
+
+  it('releases with no error (client returned to pool) on the success and clean-rollback paths', async () => {
+    const ok = setup();
+    await ok.manager.execute(async () => 1);
+    expect(ok.client.release).toHaveBeenCalledWith(undefined);
+
+    const failing = setup();
+    await expect(
+      failing.manager.execute(async () => {
+        throw new Error('boom');
+      }),
+    ).rejects.toThrow('boom');
+    expect(failing.client.release).toHaveBeenCalledWith(undefined);
+  });
+
   it('rolls back and releases when COMMIT fails', async () => {
     const { manager, client, sqls } = setup(async (sql) => {
       if (sql === 'COMMIT') throw new Error('commit failed');

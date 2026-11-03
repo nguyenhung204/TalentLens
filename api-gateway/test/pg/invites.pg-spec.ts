@@ -129,22 +129,54 @@ describe('InvitesService.claim on real PostgreSQL', () => {
     expect(grpc.callInitiateWorkflow).toHaveBeenCalledTimes(1);
   });
 
-  it('two concurrent claims of the same token by the same user create ONE session (row lock serialises them)', async () => {
+  // Concurrency contract (I8): `lockForClaim` (SELECT ... FOR UPDATE) is the
+  // FIRST statement of the claim transaction, so N requests for one token
+  // serialise on the invite row; every waiter reads the winner's committed
+  // session_id after the lock is released and resumes it instead of creating
+  // another session. Pool is 10 connections (setup.ts), N=5 leaves headroom.
+  it('N=5 concurrent claims by the same user: one session, one outbox event, all responses share session_id, exactly one resume=false, workflow ensured 5 times', async () => {
     const w = await seedWorld();
     const user = payload(w.candidateUser);
+    const N = 5;
 
-    const [a, b] = await Promise.all([
-      service.claim(TOKEN, user),
-      service.claim(TOKEN, user),
-    ]);
+    const results = await Promise.all(
+      Array.from({ length: N }, () => service.claim(TOKEN, user)),
+    );
 
-    expect(a.session_id).toBe(b.session_id);
-    expect([a.resume, b.resume].sort()).toEqual([false, true]); // one creates, one resumes
+    expect(results).toHaveLength(N);
+    expect(new Set(results.map((r) => r.session_id)).size).toBe(1);
+    expect(results.filter((r) => r.resume === false)).toHaveLength(1);
+    expect(results.filter((r) => r.resume === true)).toHaveLength(N - 1);
     expect(await count(ctx.db, 'interview_sessions')).toBe(1);
     expect(
       await count(ctx.db, 'outbox_events', `event_type = 'session.created'`),
     ).toBe(1);
     expect((await inviteStatus(w.inviteId)).status).toBe('IN_PROGRESS');
+    expect(await ccStatus(w.campaignId, w.candidateId)).toBe('IN_PROGRESS');
+
+    const sessionId = results[0].session_id;
+    expect(grpc.callInitiateWorkflow).toHaveBeenCalledTimes(N);
+    for (const call of grpc.callInitiateWorkflow.mock.calls) {
+      expect(call[0]).toMatchObject({ sessionId, userId: user.sub });
+    }
+  });
+
+  it("the waiting requests observe the winner's commit: the invite row points at the shared session", async () => {
+    const w = await seedWorld();
+    const user = payload(w.candidateUser);
+
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => service.claim(TOKEN, user)),
+    );
+
+    const shared = results[0].session_id;
+    const inv = await inviteStatus(w.inviteId);
+    expect(inv.session_id).toBe(shared);
+    expect(results.every((r) => r.session_id === inv.session_id)).toBe(true);
+    const sessions = await ctx.db.query<{ id: string; invite_id: string }>(
+      `SELECT id, invite_id FROM interview_sessions`,
+    );
+    expect(sessions.rows).toEqual([{ id: shared, invite_id: w.inviteId }]);
   });
 
   it('two concurrent claims by different accounts: exactly one wins, the other is Forbidden', async () => {

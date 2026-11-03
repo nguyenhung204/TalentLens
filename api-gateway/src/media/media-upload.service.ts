@@ -25,6 +25,7 @@ import {
   storedTypeMatchesReservation,
   uploadPolicyFor,
 } from './media-types';
+import { manifestChunkIds, sameChunkSet } from './domain/manifest-identity';
 
 export {
   MAX_MEDIA_CHUNK_BYTES,
@@ -182,8 +183,9 @@ export class MediaUploadService {
   ) {
     await this.access.assertWriteAccess(userId, sessionId);
     return this.tx.execute(async (client) => {
-      // Serialize finalization for this session. This makes a browser retry a
-      // new, explicit manifest revision rather than a racing duplicate write.
+      // Serialize finalization for this session: the row lock is the FIRST
+      // statement of the transaction, so a concurrent or retried request
+      // waits here and then reads the winner's committed manifest below.
       const sessionRow = await this.mediaRepo.lockMediaManifestRevision(
         client,
         sessionId,
@@ -213,6 +215,28 @@ export class MediaUploadService {
         throw new BadRequestException(
           'Media uploads are still pending; retry finalization shortly',
         );
+      }
+
+      // Idempotent re-finalization: the same set of verified reservations is
+      // the same recording, so answer with the existing revision and write
+      // nothing (no manifest, no job reset, no outbox event). A manifest whose
+      // identity cannot be read (legacy rows) counts as different.
+      const previous = await this.uploads.findLatestCompleteManifest(
+        client,
+        sessionId,
+      );
+      if (
+        previous &&
+        sameChunkSet(
+          manifestChunkIds(previous.manifest),
+          verifiedRows.map((row) => row.id),
+        )
+      ) {
+        return {
+          revision: previous.revision,
+          chunk_count: verifiedRows.length,
+          is_complete: true,
+        };
       }
 
       const manifest = {
