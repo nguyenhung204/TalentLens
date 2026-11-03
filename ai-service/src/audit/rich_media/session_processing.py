@@ -12,12 +12,18 @@ import os
 import shutil
 import tempfile
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from minio import Minio
 
+from .pip_result import (  # noqa: F401 - re-exported (worker, scripts, tests)
+    MIN_PIP_DURATION_RATIO,
+    MediaPendingError,
+    RichMediaResult,
+    _pip_duration_is_acceptable,
+    _summarize_warnings,
+)
 from .stitching import TtsClip, probe_duration_ms, stitch_pip_from_chunks
 from audit.object_storage import download_minio_object, parse_s3_path
 from .chapters import (
@@ -56,56 +62,6 @@ logger = logging.getLogger("rich_media_worker")
 
 LATCH_MAX_RETRIES = int(os.environ.get("RICH_MEDIA_LATCH_MAX_RETRIES", "8"))
 LATCH_INITIAL_WAIT_SEC = float(os.environ.get("RICH_MEDIA_LATCH_SEC", "8"))
-# A completed MP4 which is much shorter than its source chunks is corrupt even
-# when FFmpeg exits successfully (a common failure mode with MediaRecorder
-# WebM timeslices). Never expose it as a playable recording.
-MIN_PIP_DURATION_RATIO = float(os.environ.get("RICH_MEDIA_MIN_PIP_DURATION_RATIO", "0.80"))
-
-
-@dataclass(frozen=True)
-class RichMediaResult:
-    """Durable outcome used by the retry queue after one rendering attempt."""
-
-    pip_status: str
-    duration_ms: int
-    chapter_count: int
-    error_message: str | None = None
-
-    @property
-    def complete(self) -> bool:
-        return self.pip_status == "ready" and self.chapter_count > 0
-
-
-class MediaPendingError(Exception):
-    """Retryable: camera/screen chunks not finalized yet — do not Kafka-commit."""
-
-
-def _pip_duration_is_acceptable(
-    rendered_duration_ms: int,
-    expected_duration_ms: int,
-    *,
-    minimum_ratio: float = MIN_PIP_DURATION_RATIO,
-) -> bool:
-    """Return whether an FFmpeg output covers a safe proportion of its source.
-
-    The final MediaRecorder timeslice and camera/screen tracks can differ a
-    little, so this is deliberately tolerant. A 30-second MP4 from several
-    minutes of uploaded chunks, however, is always a failed stitch.
-    """
-    expected = max(0, int(expected_duration_ms))
-    rendered = max(0, int(rendered_duration_ms))
-    if expected <= 0:
-        return rendered > 0
-    ratio = min(1.0, max(0.0, float(minimum_ratio)))
-    return rendered >= max(1_000, int(expected * ratio))
-
-
-def _summarize_warnings(warnings: list[str], *, limit: int = 1500) -> str | None:
-    """Compact, bounded warning text for ``interview_pip_media.error_message``."""
-    if not warnings:
-        return None
-    text = f"{len(warnings)} warning(s): " + "; ".join(warnings)
-    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def _answer_timeline_starts(

@@ -3,7 +3,11 @@ import { OutboxRelayWorker } from './outbox-relay.worker';
 import { PoolClient } from 'pg';
 import { Producer } from 'kafkajs';
 import { OutboxEvent } from './interfaces';
-import { DatabaseService } from '../database';
+import {
+  DeadLetterRepository,
+  OutboxEventRepository,
+  TransactionManager,
+} from '../database';
 
 type Claimed = OutboxEvent & { lease_token: string; due_at: Date };
 
@@ -30,25 +34,47 @@ function makeEvent(overrides: Partial<Claimed> = {}): Claimed {
 
 describe('OutboxRelayWorker', () => {
   let worker: OutboxRelayWorker;
-  let mockDb: jest.Mocked<Pick<DatabaseService, 'getClient' | 'query'>>;
+  let outboxEvents: jest.Mocked<
+    Pick<
+      OutboxEventRepository,
+      'claimBatch' | 'markProcessed' | 'scheduleRetry' | 'markFailed'
+    >
+  >;
+  let deadLetters: jest.Mocked<
+    Pick<DeadLetterRepository, 'upsertOutboxFailure'>
+  >;
+  let tx: { execute: jest.Mock };
   let mockClient: jest.Mocked<PoolClient>;
   let mockProducer: jest.Mocked<Producer>;
   let config: Record<string, string>;
 
   const buildWorker = () =>
-    new OutboxRelayWorker(mockDb as unknown as DatabaseService, mockProducer, {
-      get: jest.fn((key: string) => config[key]),
-    } as unknown as ConfigService);
+    new OutboxRelayWorker(
+      outboxEvents as unknown as OutboxEventRepository,
+      deadLetters as unknown as DeadLetterRepository,
+      tx as unknown as TransactionManager,
+      mockProducer,
+      {
+        get: jest.fn((key: string) => config[key]),
+      } as unknown as ConfigService,
+    );
 
   beforeEach(() => {
-    mockClient = {
-      query: jest.fn().mockResolvedValue({ rowCount: 1, rows: [] }),
-      release: jest.fn(),
-    } as unknown as jest.Mocked<PoolClient>;
+    mockClient = {} as unknown as jest.Mocked<PoolClient>;
 
-    mockDb = {
-      getClient: jest.fn().mockResolvedValue(mockClient),
-      query: jest.fn().mockResolvedValue({ rowCount: 1, rows: [] }),
+    outboxEvents = {
+      claimBatch: jest.fn().mockResolvedValue([]),
+      markProcessed: jest.fn().mockResolvedValue(undefined),
+      scheduleRetry: jest.fn().mockResolvedValue(undefined),
+      markFailed: jest.fn().mockResolvedValue(1),
+    };
+    deadLetters = {
+      upsertOutboxFailure: jest.fn().mockResolvedValue(undefined),
+    };
+    tx = {
+      execute: jest.fn((work: (client: PoolClient) => Promise<unknown>) =>
+        work(mockClient),
+      ),
     };
 
     mockProducer = {
@@ -66,10 +92,7 @@ describe('OutboxRelayWorker', () => {
   });
 
   const claimReturns = (rows: Claimed[]) =>
-    mockDb.query.mockResolvedValueOnce({
-      rows,
-      rowCount: rows.length,
-    } as never);
+    outboxEvents.claimBatch.mockResolvedValueOnce(rows as never);
 
   describe('poll', () => {
     it('claims with a lease in one statement and never opens a transaction', async () => {
@@ -77,12 +100,13 @@ describe('OutboxRelayWorker', () => {
 
       await worker.poll();
 
-      expect(mockDb.query).toHaveBeenCalledTimes(1);
-      const [sql, params] = mockDb.query.mock.calls[0];
-      expect(sql).toContain('FOR UPDATE SKIP LOCKED');
-      expect(sql).toContain('SET lease_token = $2');
-      expect(params?.[0]).toBe(10);
-      expect(mockDb.getClient).not.toHaveBeenCalled();
+      expect(outboxEvents.claimBatch).toHaveBeenCalledTimes(1);
+      const [batchSize, leaseToken, leaseSeconds] =
+        outboxEvents.claimBatch.mock.calls[0];
+      expect(batchSize).toBe(10);
+      expect(typeof leaseToken).toBe('string');
+      expect(leaseSeconds).toBe(120);
+      expect(tx.execute).not.toHaveBeenCalled();
       expect(mockProducer.send).not.toHaveBeenCalled();
     });
 
@@ -107,9 +131,9 @@ describe('OutboxRelayWorker', () => {
           },
         ],
       });
-      expect(mockDb.query).toHaveBeenCalledWith(
-        expect.stringContaining("SET status = 'processed'"),
-        [['event-1'], 'lease-1'],
+      expect(outboxEvents.markProcessed).toHaveBeenCalledWith(
+        ['event-1'],
+        'lease-1',
       );
     });
 
@@ -125,9 +149,12 @@ describe('OutboxRelayWorker', () => {
 
       await worker.poll();
 
-      expect(mockDb.query).toHaveBeenCalledWith(
-        expect.stringContaining('SET retry_count = $1, error_message = $2'),
-        [1, 'Kafka unavailable', 2000, 'event-2', 'lease-1'],
+      expect(outboxEvents.scheduleRetry).toHaveBeenCalledWith(
+        'event-2',
+        'lease-1',
+        1,
+        'Kafka unavailable',
+        2000,
       );
     });
 
@@ -141,17 +168,24 @@ describe('OutboxRelayWorker', () => {
 
       await worker.poll();
 
-      expect(mockClient.query).toHaveBeenCalledWith('BEGIN');
-      expect(mockClient.query).toHaveBeenCalledWith(
-        expect.stringContaining("SET status = 'failed'"),
-        [5, 'Kafka still unavailable', 'event-3', 'lease-1'],
+      expect(tx.execute).toHaveBeenCalledTimes(1);
+      expect(outboxEvents.markFailed).toHaveBeenCalledWith(
+        mockClient,
+        'event-3',
+        'lease-1',
+        5,
+        'Kafka still unavailable',
       );
-      expect(mockClient.query).toHaveBeenCalledWith(
-        expect.stringContaining('INSERT INTO event_dead_letters'),
-        expect.any(Array),
+      expect(deadLetters.upsertOutboxFailure).toHaveBeenCalledWith(
+        mockClient,
+        expect.objectContaining({
+          source: 'api-gateway.outbox',
+          eventId: 'event-3',
+          topic: 'cv.uploaded',
+          retryCount: 5,
+          errorMessage: 'Kafka still unavailable',
+        }),
       );
-      expect(mockClient.query).toHaveBeenCalledWith('COMMIT');
-      expect(mockClient.release).toHaveBeenCalled();
     });
 
     it('retains session.created after max retries for workflow recovery', async () => {
@@ -169,20 +203,15 @@ describe('OutboxRelayWorker', () => {
 
       await worker.poll();
 
-      expect(mockDb.query).toHaveBeenCalledWith(
-        expect.stringContaining('SET retry_count = $1, error_message = $2'),
-        [
-          4,
-          'Kafka still unavailable',
-          300000,
-          'event-session-created',
-          'lease-1',
-        ],
+      expect(outboxEvents.scheduleRetry).toHaveBeenCalledWith(
+        'event-session-created',
+        'lease-1',
+        4,
+        'Kafka still unavailable',
+        300000,
       );
-      expect(mockClient.query).not.toHaveBeenCalledWith(
-        expect.stringContaining("SET status = 'failed'"),
-        expect.anything(),
-      );
+      expect(outboxEvents.markFailed).not.toHaveBeenCalled();
+      expect(deadLetters.upsertOutboxFailure).not.toHaveBeenCalled();
     });
 
     it('publishes multi-topic batches through sendBatch preserving claim order', async () => {
@@ -217,9 +246,9 @@ describe('OutboxRelayWorker', () => {
       expect(
         topicMessages![0].messages.map((m) => m.headers?.event_id),
       ).toEqual(['e1', 'e3']);
-      expect(mockDb.query).toHaveBeenCalledWith(
-        expect.stringContaining("SET status = 'processed'"),
-        [['e1', 'e3', 'e2'], 'lease-1'],
+      expect(outboxEvents.markProcessed).toHaveBeenCalledWith(
+        ['e1', 'e3', 'e2'],
+        'lease-1',
       );
     });
 
@@ -236,13 +265,16 @@ describe('OutboxRelayWorker', () => {
       await worker.poll();
 
       expect(mockProducer.send).toHaveBeenCalledTimes(3);
-      expect(mockDb.query).toHaveBeenCalledWith(
-        expect.stringContaining("SET status = 'processed'"),
-        [['good'], 'lease-1'],
+      expect(outboxEvents.markProcessed).toHaveBeenCalledWith(
+        ['good'],
+        'lease-1',
       );
-      expect(mockDb.query).toHaveBeenCalledWith(
-        expect.stringContaining('SET retry_count = $1'),
-        [1, 'MESSAGE_TOO_LARGE', 2000, 'bad', 'lease-1'],
+      expect(outboxEvents.scheduleRetry).toHaveBeenCalledWith(
+        'bad',
+        'lease-1',
+        1,
+        'MESSAGE_TOO_LARGE',
+        2000,
       );
     });
 
@@ -263,25 +295,28 @@ describe('OutboxRelayWorker', () => {
       await jest.advanceTimersByTimeAsync(1000);
       await polled;
 
-      expect(mockDb.query).toHaveBeenCalledWith(
-        expect.stringContaining('SET retry_count = $1'),
-        [1, 'Kafka publish timed out after 1000ms', 2000, 'event-1', 'lease-1'],
+      expect(outboxEvents.scheduleRetry).toHaveBeenCalledWith(
+        'event-1',
+        'lease-1',
+        1,
+        'Kafka publish timed out after 1000ms',
+        2000,
       );
 
       // While the abandoned send is still in flight, polls do not claim.
-      mockDb.query.mockClear();
+      outboxEvents.claimBatch.mockClear();
       await worker.poll();
-      expect(mockDb.query).not.toHaveBeenCalled();
+      expect(outboxEvents.claimBatch).not.toHaveBeenCalled();
 
       resolveSend();
       await jest.advanceTimersByTimeAsync(0);
       claimReturns([]);
       await worker.poll();
-      expect(mockDb.query).toHaveBeenCalledTimes(1);
+      expect(outboxEvents.claimBatch).toHaveBeenCalledTimes(1);
     });
 
     it('logs and survives claim failures', async () => {
-      mockDb.query.mockRejectedValueOnce(new Error('DB error'));
+      outboxEvents.claimBatch.mockRejectedValueOnce(new Error('DB error'));
 
       await expect(worker.poll()).resolves.toBeUndefined();
       expect(mockProducer.send).not.toHaveBeenCalled();
@@ -289,7 +324,7 @@ describe('OutboxRelayWorker', () => {
 
     it('should not run concurrent polls (guard against overlapping)', async () => {
       let resolveQuery!: (value: unknown) => void;
-      mockDb.query.mockImplementationOnce(
+      outboxEvents.claimBatch.mockImplementationOnce(
         () =>
           new Promise((resolve) => {
             resolveQuery = resolve;
@@ -299,9 +334,9 @@ describe('OutboxRelayWorker', () => {
       const firstPoll = worker.poll();
       await worker.poll();
 
-      expect(mockDb.query).toHaveBeenCalledTimes(1);
+      expect(outboxEvents.claimBatch).toHaveBeenCalledTimes(1);
 
-      resolveQuery({ rows: [] });
+      resolveQuery([]);
       await firstPoll;
     });
   });

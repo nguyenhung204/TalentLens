@@ -1,4 +1,4 @@
-import { pageParam, resolvePage } from './pagination';
+import { resolvePage } from './pagination';
 
 const BOUNDS = { defaultLimit: 100, maxLimit: 500 };
 
@@ -23,16 +23,5 @@ describe('resolvePage', () => {
   it('never yields a negative or fractional offset', () => {
     expect(resolvePage({ offset: -10 }, BOUNDS).offset).toBe(0);
     expect(resolvePage({ offset: 20.7 }, BOUNDS).offset).toBe(20);
-  });
-});
-
-describe('pageParam', () => {
-  it('keeps an absent param absent so the default applies', () => {
-    expect(pageParam(undefined)).toBeUndefined();
-  });
-
-  it('parses numbers and turns garbage into NaN', () => {
-    expect(pageParam('25')).toBe(25);
-    expect(pageParam('abc')).toBeNaN();
   });
 });

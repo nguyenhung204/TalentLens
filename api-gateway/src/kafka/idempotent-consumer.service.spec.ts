@@ -4,21 +4,32 @@ import {
   AI_SERVICE_PROCESSED_EVENTS_TTL_HOURS,
   IdempotentConsumerService,
 } from './idempotent-consumer.service';
-import { DatabaseService } from '../database';
+import { DeadLetterRepository, ProcessedEventRepository } from '../database';
 
 describe('IdempotentConsumerService', () => {
   let service: IdempotentConsumerService;
-  let mockPool: { query: jest.Mock };
+  let processed: {
+    exists: jest.Mock;
+    markProcessed: jest.Mock;
+    deleteExpired: jest.Mock;
+  };
+  let deadLetters: { upsertConsumerFailure: jest.Mock };
 
   beforeEach(async () => {
-    mockPool = {
-      query: jest.fn(),
+    processed = {
+      exists: jest.fn(),
+      markProcessed: jest.fn().mockResolvedValue(undefined),
+      deleteExpired: jest.fn(),
+    };
+    deadLetters = {
+      upsertConsumerFailure: jest.fn().mockResolvedValue(undefined),
     };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         IdempotentConsumerService,
-        { provide: DatabaseService, useValue: mockPool },
+        { provide: ProcessedEventRepository, useValue: processed },
+        { provide: DeadLetterRepository, useValue: deadLetters },
         {
           provide: ConfigService,
           useValue: {
@@ -39,22 +50,19 @@ describe('IdempotentConsumerService', () => {
     it('should return false for empty event_id', async () => {
       const result = await service.isAlreadyProcessed('');
       expect(result).toBe(false);
-      expect(mockPool.query).not.toHaveBeenCalled();
+      expect(processed.exists).not.toHaveBeenCalled();
     });
 
     it('should return false when event_id is not found', async () => {
-      mockPool.query.mockResolvedValueOnce({ rowCount: 0, rows: [] });
+      processed.exists.mockResolvedValueOnce(false);
 
       const result = await service.isAlreadyProcessed('event-123');
       expect(result).toBe(false);
-      expect(mockPool.query).toHaveBeenCalledWith(
-        'SELECT 1 FROM processed_events WHERE event_id = $1',
-        ['event-123'],
-      );
+      expect(processed.exists).toHaveBeenCalledWith('event-123');
     });
 
     it('should return true when event_id already exists', async () => {
-      mockPool.query.mockResolvedValueOnce({ rowCount: 1, rows: [{ '1': 1 }] });
+      processed.exists.mockResolvedValueOnce(true);
 
       const result = await service.isAlreadyProcessed('event-123');
       expect(result).toBe(true);
@@ -62,30 +70,17 @@ describe('IdempotentConsumerService', () => {
   });
 
   describe('markAsProcessed', () => {
-    it('should not query for empty event_id', async () => {
+    it('should not write for empty event_id', async () => {
       await service.markAsProcessed('', 'some.topic');
-      expect(mockPool.query).not.toHaveBeenCalled();
+      expect(processed.markProcessed).not.toHaveBeenCalled();
     });
 
-    it('should insert event_id into processed_events table', async () => {
-      mockPool.query.mockResolvedValueOnce({ rowCount: 1 });
-
+    it('should record the event_id in the processed ledger', async () => {
       await service.markAsProcessed('event-456', 'cv.processed');
 
-      expect(mockPool.query).toHaveBeenCalledWith(
-        expect.stringContaining('INSERT INTO processed_events'),
-        ['event-456', 'cv.processed'],
-      );
-    });
-
-    it('should use ON CONFLICT DO NOTHING for safety', async () => {
-      mockPool.query.mockResolvedValueOnce({ rowCount: 0 });
-
-      await service.markAsProcessed('event-456', 'cv.processed');
-
-      expect(mockPool.query).toHaveBeenCalledWith(
-        expect.stringContaining('ON CONFLICT (event_id) DO NOTHING'),
-        expect.any(Array),
+      expect(processed.markProcessed).toHaveBeenCalledWith(
+        'event-456',
+        'cv.processed',
       );
     });
   });
@@ -97,24 +92,16 @@ describe('IdempotentConsumerService', () => {
       ).cleanupOldEvents();
 
     it('keeps ai-service rows for its 7-day retention, not the gateway 72h TTL', async () => {
-      mockPool.query.mockResolvedValueOnce({ rowCount: 3 });
+      processed.deleteExpired.mockResolvedValueOnce(3);
 
       await runCleanup(service);
 
-      expect(mockPool.query).toHaveBeenCalledTimes(1);
-      const [sql, params] = mockPool.query.mock.calls[0] as [string, unknown[]];
-      expect(sql).toContain('DELETE FROM processed_events');
-      expect(sql).toMatch(
-        /event_id NOT LIKE \$3\s+AND processed_at < NOW\(\) - INTERVAL '1 hour' \* \$1/,
-      );
-      expect(sql).toMatch(
-        /event_id LIKE \$3\s+AND processed_at < NOW\(\) - INTERVAL '1 hour' \* \$2/,
-      );
-      expect(params).toEqual([
+      expect(processed.deleteExpired).toHaveBeenCalledTimes(1);
+      expect(processed.deleteExpired).toHaveBeenCalledWith(
         72,
         AI_SERVICE_PROCESSED_EVENTS_TTL_HOURS,
         'ai-service:%',
-      ]);
+      );
       expect(AI_SERVICE_PROCESSED_EVENTS_TTL_HOURS).toBe(168);
     });
 
@@ -122,7 +109,8 @@ describe('IdempotentConsumerService', () => {
       const module = await Test.createTestingModule({
         providers: [
           IdempotentConsumerService,
-          { provide: DatabaseService, useValue: mockPool },
+          { provide: ProcessedEventRepository, useValue: processed },
+          { provide: DeadLetterRepository, useValue: deadLetters },
           {
             provide: ConfigService,
             useValue: { get: jest.fn().mockReturnValue('240') },
@@ -130,7 +118,7 @@ describe('IdempotentConsumerService', () => {
         ],
       }).compile();
       const longTtl = module.get(IdempotentConsumerService);
-      mockPool.query.mockResolvedValueOnce({ rowCount: 0 });
+      processed.deleteExpired.mockResolvedValueOnce(0);
 
       try {
         await runCleanup(longTtl);
@@ -138,21 +126,19 @@ describe('IdempotentConsumerService', () => {
         longTtl.onModuleDestroy();
       }
 
-      const params = mockPool.query.mock.calls[0][1] as unknown[];
+      const params = processed.deleteExpired.mock.calls[0] as unknown[];
       expect(params.slice(0, 2)).toEqual([240, 240]);
     });
 
     it('logs and swallows a cleanup failure', async () => {
-      mockPool.query.mockRejectedValueOnce(new Error('db down'));
+      processed.deleteExpired.mockRejectedValueOnce(new Error('db down'));
 
       await expect(runCleanup(service)).resolves.toBeUndefined();
     });
   });
 
   describe('moveToDeadLetter', () => {
-    it('persists a poison message idempotently', async () => {
-      mockPool.query.mockResolvedValueOnce({ rowCount: 1 });
-
+    it('parks a poison message through the dead-letter repository', async () => {
       await service.moveToDeadLetter({
         eventId: 'event-poison',
         topic: 'cv.processed',
@@ -161,17 +147,14 @@ describe('IdempotentConsumerService', () => {
         retryCount: 3,
       });
 
-      expect(mockPool.query).toHaveBeenCalledWith(
-        expect.stringContaining('INSERT INTO event_dead_letters'),
-        [
-          'api-gateway.kafka-consumer',
-          'event-poison',
-          'cv.processed',
-          '{"fileId":"file-1"}',
-          'invalid payload',
-          3,
-        ],
-      );
+      expect(deadLetters.upsertConsumerFailure).toHaveBeenCalledWith({
+        source: 'api-gateway.kafka-consumer',
+        eventId: 'event-poison',
+        topic: 'cv.processed',
+        payloadJson: '{"fileId":"file-1"}',
+        errorMessage: 'invalid payload',
+        retryCount: 3,
+      });
     });
   });
 });

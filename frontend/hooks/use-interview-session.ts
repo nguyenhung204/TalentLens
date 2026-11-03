@@ -9,12 +9,13 @@ import { useInterviewAnswerSubmit } from './use-interview-answer-submit';
 import type { AnswerStartMark } from './interview-answer/types';
 import { useInterviewEndpointing } from './use-interview-endpointing';
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
-import { showToast } from '@/components/toast-stack';
-import { useI18n } from '@/lib/i18n';
-import type { AudioInputDevice } from '@/lib/audio-devices';
-import type { AudioLevelSource } from '@/lib/audio/audio-level-store';
 import { AudioUplink } from '@/lib/interview/audio-uplink';
-import { readPersistedQuestion } from '@/lib/interview/session-question-storage';
+import type {
+  UseInterviewSessionOptions,
+  UseInterviewSessionReturn,
+} from './interview-session/session-types';
+import { useDeviceLostToast } from './interview-session/use-device-lost-toast';
+import { usePersistedQuestion } from './interview-session/use-persisted-question';
 import { useSessionControlRefs } from './interview-session/use-session-control-refs';
 import { useAnswerRecovery } from './interview-session/use-answer-recovery';
 import {
@@ -22,10 +23,7 @@ import {
   useTtsTurnBoundary,
 } from './interview-session/use-tts-turn-boundary';
 import { useSessionSignals } from './interview-session/use-session-signals';
-import {
-  useSessionSocketEvents,
-  type ServerInterruptPayload,
-} from './interview-session/use-session-socket-events';
+import { useSessionSocketEvents } from './interview-session/use-session-socket-events';
 import {
   NO_SPEECH_SILENCE_MS,
   END_TURN_SILENCE_MS,
@@ -68,39 +66,6 @@ export {
 
 /** @deprecated Prefer NO_SPEECH_SILENCE_MS — kept for older imports. */
 export const SILENCE_TIMEOUT_MS = NO_SPEECH_SILENCE_MS;
-
-interface UseInterviewSessionOptions {
-  sessionId: string;
-  autoStartMic?: boolean;
-  /** Recording timeline SoT from the room (excludes proctor pauses). */
-  getRecordingElapsedMs?: () => number | null;
-  /** The server paused the session (e.g. idle watchdog); the room must follow. */
-  onServerInterrupt?: (payload: ServerInterruptPayload) => void;
-}
-
-interface UseInterviewSessionReturn {
-  startRecording: () => Promise<void>;
-  stopRecording: () => void;
-  stopPlayback: () => void;
-  pauseIncomingAudio: () => void;
-  resumeIncomingAudio: () => void;
-  setAudioInputDevice: (deviceId: string) => Promise<boolean>;
-  isRecording: boolean;
-  permissionDenied: boolean;
-  /** Live mic level store — subscribe with useAudioLevel where it is drawn. */
-  audioLevelSource: AudioLevelSource;
-  isClipping: boolean;
-  audioInputs: AudioInputDevice[];
-  selectedDeviceId: string | null;
-  isPlaying: boolean;
-  sendReady: () => Promise<void>;
-  sendJoined: () => Promise<void>;
-  /** Tell the server a person is here (mouse/keyboard), throttled by the caller. */
-  sendInput: () => void;
-  submitCurrentAnswer: () => Promise<boolean>;
-  unlockAudio: () => void;
-  syncRecordingClock: (elapsedMs: number) => void;
-}
 
 /**
  * Thin orchestrator: media (mic + TTS) + endpointing + answer submit + sockets.
@@ -154,17 +119,7 @@ export function useInterviewSession({
     uplink.configure({ send: socketEmitAudio });
   }, [uplink, socketEmitAudio]);
 
-  // An acknowledged question must survive a same-tab refresh. Without this,
-  // Redis would correctly consider it delivered while the freshly loaded UI no
-  // longer knows which turn it is showing.
-  useEffect(() => {
-    const persisted = readPersistedQuestion(sessionId);
-    if (!persisted) return;
-    const state = useInterviewSessionStore.getState();
-    if (!state.questions.some((question) => question.turnId === persisted.turnId)) {
-      addQuestion(persisted);
-    }
-  }, [addQuestion, sessionId]);
+  usePersistedQuestion(sessionId, addQuestion);
 
   /** Serialises Blob→ArrayBuffer reads so chunks always leave in order. */
   const chunkChainRef = useRef<Promise<void>>(Promise.resolve());
@@ -187,17 +142,7 @@ export function useInterviewSession({
     [uplink],
   );
 
-  const { t } = useI18n();
-  const onDeviceLost = useCallback(
-    (fallbackDeviceId: string | null) => {
-      if (fallbackDeviceId) {
-        showToast(t('device.disconnectedSwitched'), 'warning');
-      } else {
-        showToast(t('device.disconnected'), 'error');
-      }
-    },
-    [t],
-  );
+  const onDeviceLost = useDeviceLostToast();
 
   const {
     startRecording,

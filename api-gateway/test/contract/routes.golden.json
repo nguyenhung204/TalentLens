@@ -1,0 +1,1998 @@
+[
+  {
+    "file": "admin-ops/admin-ops.controller.ts",
+    "controller": "AdminOpsController",
+    "handler": "auditLogs",
+    "method": "GET",
+    "path": "/admin/ops/audit-logs",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-ops/admin-ops.controller.ts",
+    "controller": "AdminOpsController",
+    "handler": "discard",
+    "method": "POST",
+    "path": "/admin/ops/dead-letters/:id/discard",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-ops/admin-ops.controller.ts",
+    "controller": "AdminOpsController",
+    "handler": "getDeadLetter",
+    "method": "GET",
+    "path": "/admin/ops/dead-letters/:id",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-ops/admin-ops.controller.ts",
+    "controller": "AdminOpsController",
+    "handler": "getStatus",
+    "method": "GET",
+    "path": "/admin/ops/status",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-ops/admin-ops.controller.ts",
+    "controller": "AdminOpsController",
+    "handler": "listDeadLetters",
+    "method": "GET",
+    "path": "/admin/ops/dead-letters",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-ops/admin-ops.controller.ts",
+    "controller": "AdminOpsController",
+    "handler": "problemSessions",
+    "method": "GET",
+    "path": "/admin/ops/sessions",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-ops/admin-ops.controller.ts",
+    "controller": "AdminOpsController",
+    "handler": "replay",
+    "method": "POST",
+    "path": "/admin/ops/dead-letters/:id/replay",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-ops/admin-ops.controller.ts",
+    "controller": "AdminOpsController",
+    "handler": "replayBatch",
+    "method": "POST",
+    "path": "/admin/ops/dead-letters/replay-batch",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-ops/admin-ops.controller.ts",
+    "controller": "AdminOpsController",
+    "handler": "retrySession",
+    "method": "POST",
+    "path": "/admin/ops/sessions/:id/retry",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "analytics/analytics.controller.ts",
+    "controller": "AnalyticsController",
+    "handler": "getAnalytics",
+    "method": "GET",
+    "path": "/analytics/",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "app.controller.ts",
+    "controller": "AppController",
+    "handler": "getHello",
+    "method": "GET",
+    "path": "/",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "auth/auth.controller.ts",
+    "controller": "AuthController",
+    "handler": "forgotPassword",
+    "method": "POST",
+    "path": "/auth/forgot-password",
+    "guards": [
+      "RouteThrottleGuard"
+    ],
+    "roles": null,
+    "public": true,
+    "throttle": {
+      "name": "auth-forgot-password",
+      "limit": 5,
+      "windowSeconds": 900,
+      "by": "ip+email"
+    }
+  },
+  {
+    "file": "auth/auth.controller.ts",
+    "controller": "AuthController",
+    "handler": "login",
+    "method": "POST",
+    "path": "/auth/login",
+    "guards": [
+      "RouteThrottleGuard"
+    ],
+    "roles": null,
+    "public": true,
+    "throttle": {
+      "name": "auth-login",
+      "limit": 20,
+      "windowSeconds": 60,
+      "by": "ip+email"
+    }
+  },
+  {
+    "file": "auth/auth.controller.ts",
+    "controller": "AuthController",
+    "handler": "logout",
+    "method": "POST",
+    "path": "/auth/logout",
+    "guards": [],
+    "roles": null,
+    "public": true,
+    "throttle": null
+  },
+  {
+    "file": "auth/auth.controller.ts",
+    "controller": "AuthController",
+    "handler": "me",
+    "method": "GET",
+    "path": "/auth/me",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "auth/auth.controller.ts",
+    "controller": "AuthController",
+    "handler": "refresh",
+    "method": "POST",
+    "path": "/auth/refresh",
+    "guards": [],
+    "roles": null,
+    "public": true,
+    "throttle": null
+  },
+  {
+    "file": "auth/auth.controller.ts",
+    "controller": "AuthController",
+    "handler": "register",
+    "method": "POST",
+    "path": "/auth/register",
+    "guards": [
+      "RouteThrottleGuard"
+    ],
+    "roles": null,
+    "public": true,
+    "throttle": {
+      "name": "auth-register",
+      "limit": 10,
+      "windowSeconds": 60,
+      "by": "ip"
+    }
+  },
+  {
+    "file": "auth/auth.controller.ts",
+    "controller": "AuthController",
+    "handler": "resetPassword",
+    "method": "POST",
+    "path": "/auth/reset-password",
+    "guards": [
+      "RouteThrottleGuard"
+    ],
+    "roles": null,
+    "public": true,
+    "throttle": {
+      "name": "auth-reset-password",
+      "limit": 10,
+      "windowSeconds": 900,
+      "by": "ip"
+    }
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "addCandidate",
+    "method": "POST",
+    "path": "/campaigns/:campaignId/candidates",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "attachCv",
+    "method": "POST",
+    "path": "/campaigns/:campaignId/candidates/:candidateId/cv",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "confirmCandidateCvUpload",
+    "method": "POST",
+    "path": "/campaigns/:campaignId/candidates/:candidateId/cv/confirm",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "confirmImportDraft",
+    "method": "POST",
+    "path": "/campaigns/:campaignId/cv-import/items/:itemId/confirm",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "confirmImportUpload",
+    "method": "POST",
+    "path": "/campaigns/:campaignId/cv-import/batches/:batchId/confirm",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "create",
+    "method": "POST",
+    "path": "/campaigns/",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "createImportBatch",
+    "method": "POST",
+    "path": "/campaigns/:campaignId/cv-import/batches",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "createWithJd",
+    "method": "POST",
+    "path": "/campaigns/with-jd",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "get",
+    "method": "GET",
+    "path": "/campaigns/:campaignId",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "getImportBatch",
+    "method": "GET",
+    "path": "/campaigns/:campaignId/cv-import/batches/:batchId",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "getJd",
+    "method": "GET",
+    "path": "/campaigns/:campaignId/jd",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "list",
+    "method": "GET",
+    "path": "/campaigns/",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "listCandidates",
+    "method": "GET",
+    "path": "/campaigns/:campaignId/candidates",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "listImportItems",
+    "method": "GET",
+    "path": "/campaigns/:campaignId/cv-import/items",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "listQuestions",
+    "method": "GET",
+    "path": "/campaigns/:campaignId/questions",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "proposeQuestions",
+    "method": "POST",
+    "path": "/campaigns/:campaignId/questions/ai-propose",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "proposeQuestionsStatus",
+    "method": "GET",
+    "path": "/campaigns/:campaignId/questions/ai-propose-status",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "publish",
+    "method": "POST",
+    "path": "/campaigns/:campaignId/publish",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "recommendQuestions",
+    "method": "GET",
+    "path": "/campaigns/:campaignId/questions/recommendations",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "remove",
+    "method": "DELETE",
+    "path": "/campaigns/:campaignId",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "removeCandidate",
+    "method": "DELETE",
+    "path": "/campaigns/:campaignId/candidates/:candidateId",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "removeCandidateCv",
+    "method": "DELETE",
+    "path": "/campaigns/:campaignId/candidates/:candidateId/cv",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "removeImportItem",
+    "method": "DELETE",
+    "path": "/campaigns/:campaignId/cv-import/items/:itemId",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "replaceQuestions",
+    "method": "PUT",
+    "path": "/campaigns/:campaignId/questions",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "requestCandidateCvUpload",
+    "method": "POST",
+    "path": "/campaigns/:campaignId/candidates/:candidateId/cv/upload-url",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "requestImportUpload",
+    "method": "POST",
+    "path": "/campaigns/:campaignId/cv-import/batches/:batchId/upload-url",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "update",
+    "method": "PATCH",
+    "path": "/campaigns/:campaignId",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "updateImportDraft",
+    "method": "PATCH",
+    "path": "/campaigns/:campaignId/cv-import/items/:itemId",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "campaigns/campaigns.controller.ts",
+    "controller": "CampaignsController",
+    "handler": "updateJd",
+    "method": "PATCH",
+    "path": "/campaigns/:campaignId/jd",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "consents/consents.controller.ts",
+    "controller": "ConsentsController",
+    "handler": "create",
+    "method": "POST",
+    "path": "/consents/",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "consents/consents.controller.ts",
+    "controller": "ConsentsController",
+    "handler": "getForSession",
+    "method": "GET",
+    "path": "/consents/sessions/:sessionId",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "cv-analysis/cv-analysis.controller.ts",
+    "controller": "CvAnalysisController",
+    "handler": "getAnalysis",
+    "method": "GET",
+    "path": "/cv/:fileId/analysis",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "cv-analysis/cv-analysis.controller.ts",
+    "controller": "CvAnalysisController",
+    "handler": "getCampaignContext",
+    "method": "GET",
+    "path": "/cv/:fileId/campaign-context",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "cv-analysis/cv-analysis.controller.ts",
+    "controller": "CvAnalysisController",
+    "handler": "getJdMatchResult",
+    "method": "GET",
+    "path": "/cv/:fileId/match",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "cv-analysis/cv-analysis.controller.ts",
+    "controller": "CvAnalysisController",
+    "handler": "matchAgainstCampaign",
+    "method": "POST",
+    "path": "/cv/:fileId/match/campaign",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "cv-analysis/cv-analysis.controller.ts",
+    "controller": "CvAnalysisController",
+    "handler": "matchByJdText",
+    "method": "POST",
+    "path": "/cv/:fileId/match/by-jd",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "cv-analysis/cv-analysis.controller.ts",
+    "controller": "CvAnalysisController",
+    "handler": "streamAnalysis",
+    "method": "GET",
+    "path": "/cv/:fileId/analysis/stream",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "cv-analysis/cv-analysis.controller.ts",
+    "controller": "CvAnalysisController",
+    "handler": "triggerAnalysis",
+    "method": "POST",
+    "path": "/cv/:fileId/analyze",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "cv/cv.controller.ts",
+    "controller": "CvController",
+    "handler": "confirmUpload",
+    "method": "POST",
+    "path": "/cv/confirm-upload",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "cv/cv.controller.ts",
+    "controller": "CvController",
+    "handler": "getCvDocument",
+    "method": "GET",
+    "path": "/cv/:fileId",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "cv/cv.controller.ts",
+    "controller": "CvController",
+    "handler": "listCvDocuments",
+    "method": "GET",
+    "path": "/cv/",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "cv/cv.controller.ts",
+    "controller": "CvController",
+    "handler": "requestUpload",
+    "method": "POST",
+    "path": "/cv/upload-url",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "files/file.controller.ts",
+    "controller": "FileController",
+    "handler": "confirmUpload",
+    "method": "POST",
+    "path": "/files/confirm-upload",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "files/file.controller.ts",
+    "controller": "FileController",
+    "handler": "getDownloadUrl",
+    "method": "GET",
+    "path": "/files/:fileId/download-url",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "files/file.controller.ts",
+    "controller": "FileController",
+    "handler": "getFileMetadata",
+    "method": "GET",
+    "path": "/files/:fileId",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "files/file.controller.ts",
+    "controller": "FileController",
+    "handler": "requestUploadUrl",
+    "method": "POST",
+    "path": "/files/upload-url",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "health/health.controller.ts",
+    "controller": "HealthController",
+    "handler": "check",
+    "method": "GET",
+    "path": "/health/",
+    "guards": [],
+    "roles": null,
+    "public": true,
+    "throttle": null
+  },
+  {
+    "file": "health/health.controller.ts",
+    "controller": "HealthController",
+    "handler": "ready",
+    "method": "GET",
+    "path": "/health/ready",
+    "guards": [],
+    "roles": null,
+    "public": true,
+    "throttle": null
+  },
+  {
+    "file": "history/history.controller.ts",
+    "controller": "HistoryController",
+    "handler": "getHistory",
+    "method": "GET",
+    "path": "/history/",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "history/history.controller.ts",
+    "controller": "HistoryController",
+    "handler": "getSessionDetail",
+    "method": "GET",
+    "path": "/history/:sessionId",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "interviews/interview.controller.ts",
+    "controller": "InterviewController",
+    "handler": "createSession",
+    "method": "POST",
+    "path": "/interviews/sessions",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "interviews/interview.controller.ts",
+    "controller": "InterviewController",
+    "handler": "endSession",
+    "method": "POST",
+    "path": "/interviews/sessions/:sessionId/end",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "interviews/interview.controller.ts",
+    "controller": "InterviewController",
+    "handler": "getAnswerSubmission",
+    "method": "GET",
+    "path": "/interviews/sessions/:sessionId/submissions/:submissionId",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "interviews/interview.controller.ts",
+    "controller": "InterviewController",
+    "handler": "getCheckpoint",
+    "method": "GET",
+    "path": "/interviews/sessions/:sessionId/checkpoint",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "interviews/interview.controller.ts",
+    "controller": "InterviewController",
+    "handler": "interruptSession",
+    "method": "POST",
+    "path": "/interviews/sessions/:sessionId/interrupt",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "interviews/interview.controller.ts",
+    "controller": "InterviewController",
+    "handler": "markAwaitingMedia",
+    "method": "POST",
+    "path": "/interviews/sessions/:sessionId/awaiting-media",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "interviews/interview.controller.ts",
+    "controller": "InterviewController",
+    "handler": "resumeSession",
+    "method": "POST",
+    "path": "/interviews/sessions/:sessionId/resume",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "interviews/interview.controller.ts",
+    "controller": "InterviewController",
+    "handler": "startInterview",
+    "method": "POST",
+    "path": "/interviews/sessions/:sessionId/start",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "interviews/interview.controller.ts",
+    "controller": "InterviewController",
+    "handler": "submitAnswer",
+    "method": "POST",
+    "path": "/interviews/answers",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "invites/invites.controller.ts",
+    "controller": "InvitesController",
+    "handler": "claim",
+    "method": "POST",
+    "path": "/invites/:token/claim",
+    "guards": [
+      "RouteThrottleGuard"
+    ],
+    "roles": null,
+    "public": false,
+    "throttle": {
+      "name": "invite-claim",
+      "limit": 20,
+      "windowSeconds": 60,
+      "by": "user"
+    }
+  },
+  {
+    "file": "invites/invites.controller.ts",
+    "controller": "InvitesController",
+    "handler": "emailDrafts",
+    "method": "POST",
+    "path": "/invites/:id/email-drafts",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "invites/invites.controller.ts",
+    "controller": "InvitesController",
+    "handler": "generate",
+    "method": "POST",
+    "path": "/invites/",
+    "guards": [
+      "RouteThrottleGuard",
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": {
+      "name": "invite-generate",
+      "limit": 60,
+      "windowSeconds": 60,
+      "by": "user"
+    }
+  },
+  {
+    "file": "invites/invites.controller.ts",
+    "controller": "InvitesController",
+    "handler": "prepare",
+    "method": "POST",
+    "path": "/invites/prepare",
+    "guards": [
+      "RouteThrottleGuard",
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": {
+      "name": "invite-generate",
+      "limit": 60,
+      "windowSeconds": 60,
+      "by": "user"
+    }
+  },
+  {
+    "file": "invites/invites.controller.ts",
+    "controller": "InvitesController",
+    "handler": "revoke",
+    "method": "POST",
+    "path": "/invites/:token/revoke",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "invites/invites.controller.ts",
+    "controller": "InvitesController",
+    "handler": "send",
+    "method": "POST",
+    "path": "/invites/:id/send",
+    "guards": [
+      "RouteThrottleGuard",
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": {
+      "name": "invite-send",
+      "limit": 30,
+      "windowSeconds": 60,
+      "by": "user"
+    }
+  },
+  {
+    "file": "invites/invites.controller.ts",
+    "controller": "InvitesController",
+    "handler": "verify",
+    "method": "GET",
+    "path": "/invites/verify/:token",
+    "guards": [],
+    "roles": null,
+    "public": true,
+    "throttle": null
+  },
+  {
+    "file": "job-descriptions/jd.controller.ts",
+    "controller": "JDController",
+    "handler": "create",
+    "method": "POST",
+    "path": "/job-descriptions/",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "job-descriptions/jd.controller.ts",
+    "controller": "JDController",
+    "handler": "getById",
+    "method": "GET",
+    "path": "/job-descriptions/:id",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "job-descriptions/jd.controller.ts",
+    "controller": "JDController",
+    "handler": "list",
+    "method": "GET",
+    "path": "/job-descriptions/",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "job-descriptions/jd.controller.ts",
+    "controller": "JDController",
+    "handler": "update",
+    "method": "PATCH",
+    "path": "/job-descriptions/:id",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "adminDesigns",
+    "method": "GET",
+    "path": "/mail/admin/designs",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "attachCampaignMail",
+    "method": "POST",
+    "path": "/mail/campaigns/:campaignId/mail",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "bulkSend",
+    "method": "POST",
+    "path": "/mail/bulk-send",
+    "guards": [
+      "RolesGuard",
+      "RouteThrottleGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": {
+      "name": "mail-bulk-send",
+      "limit": 10,
+      "windowSeconds": 60,
+      "by": "user"
+    }
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "campaignMail",
+    "method": "GET",
+    "path": "/mail/campaigns/:campaignId/mail",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "createCustomTemplate",
+    "method": "POST",
+    "path": "/mail/custom-templates",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "createDesignDraft",
+    "method": "POST",
+    "path": "/mail/admin/designs",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "createDesignVersion",
+    "method": "POST",
+    "path": "/mail/admin/designs/:id/versions",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "customTemplates",
+    "method": "GET",
+    "path": "/mail/custom-templates",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "generateContent",
+    "method": "POST",
+    "path": "/mail/ai/content-v2",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "generateDesign",
+    "method": "POST",
+    "path": "/mail/ai/design",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "get",
+    "method": "GET",
+    "path": "/mail/:id",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "getAiQuota",
+    "method": "GET",
+    "path": "/mail/ai/quota",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "library",
+    "method": "GET",
+    "path": "/mail/library",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "list",
+    "method": "GET",
+    "path": "/mail/",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "monitor",
+    "method": "GET",
+    "path": "/mail/monitor",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "preview",
+    "method": "POST",
+    "path": "/mail/preview",
+    "guards": [
+      "RolesGuard",
+      "RouteThrottleGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": {
+      "name": "mail-preview",
+      "limit": 120,
+      "windowSeconds": 60,
+      "by": "user"
+    }
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "queueAction",
+    "method": "POST",
+    "path": "/mail/monitor/:action",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "releaseDesign",
+    "method": "POST",
+    "path": "/mail/admin/design-versions/:id/release",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "resend",
+    "method": "POST",
+    "path": "/mail/:id/resend",
+    "guards": [
+      "RolesGuard",
+      "RouteThrottleGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": {
+      "name": "mail-resend",
+      "limit": 20,
+      "windowSeconds": 60,
+      "by": "user"
+    }
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "resendWebhook",
+    "method": "POST",
+    "path": "/mail/webhooks/resend",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [],
+    "public": true,
+    "throttle": null
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "updateCustomTemplate",
+    "method": "PATCH",
+    "path": "/mail/custom-templates/:id",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "mail/mail.controller.ts",
+    "controller": "MailController",
+    "handler": "updateDesignDraft",
+    "method": "PATCH",
+    "path": "/mail/admin/design-versions/:id",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "media/media.controller.ts",
+    "controller": "MediaController",
+    "handler": "createProctorEvents",
+    "method": "POST",
+    "path": "/media/sessions/:sessionId/proctor-events",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "media/media.controller.ts",
+    "controller": "MediaController",
+    "handler": "createSegment",
+    "method": "POST",
+    "path": "/media/sessions/:sessionId/segments",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "media/media.controller.ts",
+    "controller": "MediaController",
+    "handler": "createSignal",
+    "method": "POST",
+    "path": "/media/sessions/:sessionId/signals",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "media/media.controller.ts",
+    "controller": "MediaController",
+    "handler": "finalizeManifest",
+    "method": "POST",
+    "path": "/media/sessions/:sessionId/finalize-manifest",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "media/media.controller.ts",
+    "controller": "MediaController",
+    "handler": "list",
+    "method": "GET",
+    "path": "/media/sessions/:sessionId",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter",
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "media/media.controller.ts",
+    "controller": "MediaController",
+    "handler": "requestUpload",
+    "method": "POST",
+    "path": "/media/sessions/:sessionId/upload-url",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "media/media.controller.ts",
+    "controller": "MediaController",
+    "handler": "reserveChunk",
+    "method": "POST",
+    "path": "/media/sessions/:sessionId/reserve-chunk",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "media/media.controller.ts",
+    "controller": "MediaController",
+    "handler": "verifyChunk",
+    "method": "POST",
+    "path": "/media/sessions/:sessionId/verify-chunk",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "organizations/organizations.controller.ts",
+    "controller": "OrganizationsController",
+    "handler": "create",
+    "method": "POST",
+    "path": "/organizations/",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter",
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "organizations/organizations.controller.ts",
+    "controller": "OrganizationsController",
+    "handler": "get",
+    "method": "GET",
+    "path": "/organizations/:orgId",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter",
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "organizations/organizations.controller.ts",
+    "controller": "OrganizationsController",
+    "handler": "inviteMember",
+    "method": "POST",
+    "path": "/organizations/:orgId/members",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter",
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "organizations/organizations.controller.ts",
+    "controller": "OrganizationsController",
+    "handler": "listMine",
+    "method": "GET",
+    "path": "/organizations/",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "candidate",
+      "recruiter",
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "question-bank/question-bank.controller.ts",
+    "controller": "QuestionBankController",
+    "handler": "create",
+    "method": "POST",
+    "path": "/question-bank/",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "question-bank/question-bank.controller.ts",
+    "controller": "QuestionBankController",
+    "handler": "facets",
+    "method": "GET",
+    "path": "/question-bank/facets",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin",
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "question-bank/question-bank.controller.ts",
+    "controller": "QuestionBankController",
+    "handler": "get",
+    "method": "GET",
+    "path": "/question-bank/:itemId",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin",
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "question-bank/question-bank.controller.ts",
+    "controller": "QuestionBankController",
+    "handler": "list",
+    "method": "GET",
+    "path": "/question-bank/",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin",
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "question-bank/question-bank.controller.ts",
+    "controller": "QuestionBankController",
+    "handler": "remove",
+    "method": "DELETE",
+    "path": "/question-bank/:itemId",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "question-bank/question-bank.controller.ts",
+    "controller": "QuestionBankController",
+    "handler": "update",
+    "method": "PATCH",
+    "path": "/question-bank/:itemId",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "reports/report.controller.ts",
+    "controller": "ReportController",
+    "handler": "correctTranscript",
+    "method": "PATCH",
+    "path": "/reports/:sessionId/transcript/:questionIndex",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter",
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "reports/report.controller.ts",
+    "controller": "ReportController",
+    "handler": "getAudit",
+    "method": "GET",
+    "path": "/reports/:sessionId/audit",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter",
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "reports/report.controller.ts",
+    "controller": "ReportController",
+    "handler": "getDecision",
+    "method": "GET",
+    "path": "/reports/:sessionId/decision",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter",
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "reports/report.controller.ts",
+    "controller": "ReportController",
+    "handler": "getTranscriptReview",
+    "method": "GET",
+    "path": "/reports/:sessionId/transcript-review",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter",
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "reports/report.controller.ts",
+    "controller": "ReportController",
+    "handler": "listReports",
+    "method": "GET",
+    "path": "/reports/",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter",
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "reports/report.controller.ts",
+    "controller": "ReportController",
+    "handler": "reEvaluate",
+    "method": "POST",
+    "path": "/reports/:sessionId/re-evaluate",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter",
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "reports/report.controller.ts",
+    "controller": "ReportController",
+    "handler": "setDecision",
+    "method": "PUT",
+    "path": "/reports/:sessionId/decision",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "settings/internal-settings.controller.ts",
+    "controller": "InternalSettingsController",
+    "handler": "getFlat",
+    "method": "GET",
+    "path": "/internal/settings/",
+    "guards": [
+      "InternalTokenGuard"
+    ],
+    "roles": null,
+    "public": true,
+    "throttle": null
+  },
+  {
+    "file": "settings/settings.controller.ts",
+    "controller": "SettingsController",
+    "handler": "bulkUpdate",
+    "method": "POST",
+    "path": "/settings/bulk",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "settings/settings.controller.ts",
+    "controller": "SettingsController",
+    "handler": "findAll",
+    "method": "GET",
+    "path": "/settings/",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "settings/settings.controller.ts",
+    "controller": "SettingsController",
+    "handler": "update",
+    "method": "PATCH",
+    "path": "/settings/:key",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "users/user.controller.ts",
+    "controller": "UserController",
+    "handler": "createProfile",
+    "method": "POST",
+    "path": "/users/profile",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "users/user.controller.ts",
+    "controller": "UserController",
+    "handler": "getProfile",
+    "method": "GET",
+    "path": "/users/profile",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "users/user.controller.ts",
+    "controller": "UserController",
+    "handler": "updateProfile",
+    "method": "PATCH",
+    "path": "/users/profile",
+    "guards": [],
+    "roles": null,
+    "public": false,
+    "throttle": null
+  }
+]

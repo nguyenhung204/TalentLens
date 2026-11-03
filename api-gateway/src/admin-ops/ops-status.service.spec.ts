@@ -37,32 +37,47 @@ describe('heartbeatState', () => {
   });
 });
 
-describe('OpsStatusService workers', () => {
-  function build(heartbeatQuery: () => Promise<unknown>) {
-    const query = jest.fn((sql: string) => {
-      if (sql.includes('FROM worker_heartbeats')) return heartbeatQuery();
-      return Promise.resolve({ rows: [] });
-    });
-    const service = new OpsStatusService(
-      { query } as never,
-      {} as never,
-      { check: jest.fn().mockResolvedValue({ ai: { status: 'up' } }) } as never,
-      {
-        snapshot: jest.fn().mockResolvedValue({
-          available: true,
-          groups: [],
-          collectedAt: '',
-        }),
-      } as never,
-      { monitor: jest.fn().mockResolvedValue(null) } as never,
-    );
-    return { service, query };
-  }
+function buildService(overrides: {
+  opsRepo?: Record<string, jest.Mock>;
+  liveSessions?: Record<string, jest.Mock>;
+  deps?: unknown;
+}) {
+  const opsRepo = {
+    findWorkerHeartbeats: jest.fn().mockResolvedValue([]),
+    countRichMediaJobsByStatus: jest.fn().mockResolvedValue([]),
+    pipelineCounts24h: jest.fn().mockResolvedValue(undefined),
+    ...overrides.opsRepo,
+  };
+  const liveSessions = {
+    countLive: jest.fn().mockResolvedValue(0),
+    ...overrides.liveSessions,
+  };
+  const service = new OpsStatusService(
+    opsRepo as never,
+    { backlog: jest.fn().mockResolvedValue(undefined) } as never,
+    { countOpenByTopic: jest.fn().mockResolvedValue([]) } as never,
+    liveSessions as never,
+    {} as never,
+    (overrides.deps ?? {
+      check: jest.fn().mockResolvedValue({ ai: { status: 'up' } }),
+    }) as never,
+    {
+      snapshot: jest.fn().mockResolvedValue({
+        available: true,
+        groups: [],
+        collectedAt: '',
+      }),
+    } as never,
+    { monitor: jest.fn().mockResolvedValue(null) } as never,
+  );
+  return { service, opsRepo, liveSessions };
+}
 
+describe('OpsStatusService workers', () => {
   it('reads worker_heartbeats for the rich-media and integrity workers', async () => {
-    const { service, query } = build(() =>
-      Promise.resolve({
-        rows: [
+    const { service, opsRepo } = buildService({
+      opsRepo: {
+        findWorkerHeartbeats: jest.fn().mockResolvedValue([
           {
             worker_name: 'rich-media-worker',
             host: 'a',
@@ -75,9 +90,9 @@ describe('OpsStatusService workers', () => {
             last_seen_at: '2026-10-18T09:00:00.000Z',
             age_seconds: 3600,
           },
-        ],
-      }),
-    );
+        ]),
+      },
+    });
 
     const status = await service.status();
 
@@ -86,16 +101,22 @@ describe('OpsStatusService workers', () => {
       status: 'down',
       detail: 'heartbeat_stale',
     });
-    const call = query.mock.calls.find(([sql]) =>
-      String(sql).includes('worker_heartbeats'),
-    ) as unknown as [string, unknown[]];
-    expect(call[1]).toEqual([['rich-media-worker', 'integrity-worker']]);
+    expect(opsRepo.findWorkerHeartbeats).toHaveBeenCalledWith([
+      'rich-media-worker',
+      'integrity-worker',
+    ]);
   });
 
   it('shows workers unknown (not failing the page) when the table is unavailable', async () => {
-    const { service } = build(() =>
-      Promise.reject(new Error('relation "worker_heartbeats" does not exist')),
-    );
+    const { service } = buildService({
+      opsRepo: {
+        findWorkerHeartbeats: jest
+          .fn()
+          .mockRejectedValue(
+            new Error('relation "worker_heartbeats" does not exist'),
+          ),
+      },
+    });
 
     const status = await service.status();
 
@@ -109,36 +130,15 @@ describe('OpsStatusService workers', () => {
 
 describe('OpsStatusService liveSessions', () => {
   it('counts live seats with the admission predicate (age cap included)', async () => {
-    const query = jest.fn((sql: string) => {
-      if (sql.includes('FROM interview_sessions') && sql.includes('COUNT(*)'))
-        return Promise.resolve({ rows: [{ live: 2 }] });
-      return Promise.resolve({ rows: [] });
+    const { service, liveSessions } = buildService({
+      liveSessions: { countLive: jest.fn().mockResolvedValue(2) },
+      deps: { check: jest.fn().mockResolvedValue({}) },
     });
-    const service = new OpsStatusService(
-      { query } as never,
-      {} as never,
-      { check: jest.fn().mockResolvedValue({}) } as never,
-      {
-        snapshot: jest.fn().mockResolvedValue({
-          available: true,
-          groups: [],
-          collectedAt: '',
-        }),
-      } as never,
-      { monitor: jest.fn().mockResolvedValue(null) } as never,
-    );
 
     const status = await service.status();
 
     expect(status.liveSessions.active).toBe(2);
-    const call = query.mock.calls.find(
-      ([sql]) =>
-        String(sql).includes('FROM interview_sessions') &&
-        String(sql).includes('make_interval'),
-    ) as unknown as [string, unknown[]];
-    expect(call).toBeDefined();
-    expect(call[0]).toMatch(/status = 'starting'\s+OR/);
-    // [aged statuses, no excluded session, default 180-minute age cap]
-    expect(call[1]).toEqual([['interviewing', 'paused'], null, 180]);
+    // Default 180-minute abandoned-seat age cap, no excluded session.
+    expect(liveSessions.countLive).toHaveBeenCalledWith(180, {});
   });
 });

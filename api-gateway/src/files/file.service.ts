@@ -7,7 +7,7 @@ import {
   PresignedUrlResponse,
   DownloadUrlResponse,
 } from './interfaces';
-import { DatabaseService } from '../database';
+import { CvRepository } from '../database';
 import {
   CV_UPLOAD_POLICY,
   UploadPolicy,
@@ -21,7 +21,7 @@ const PRESIGNED_URL_EXPIRY_SECONDS = 900; // 15 minutes
 @Injectable()
 export class FileService {
   constructor(
-    private readonly db: DatabaseService,
+    private readonly cvRepo: CvRepository,
     @Inject(MINIO_CLIENT) private readonly minioClient: MinioClient,
     @Inject(MINIO_PRESIGN_CLIENT)
     private readonly presignClient: MinioClient,
@@ -165,16 +165,13 @@ export class FileService {
     userId: string,
     fileId: string,
   ): Promise<DownloadUrlResponse> {
-    const result = await this.db.query(
-      'SELECT * FROM cv_documents WHERE id = $1 AND user_id = $2',
-      [fileId, userId],
-    );
+    const row = await this.cvRepo.findByIdAndUser(fileId, userId);
 
-    if (result.rows.length === 0) {
+    if (!row) {
       throw new NotFoundException('File metadata not found');
     }
 
-    const metadata = result.rows[0] as FileMetadata;
+    const metadata = row as unknown as FileMetadata;
     const objectName = this.objectNameFromMetadata(metadata, userId, fileId);
 
     try {
@@ -255,14 +252,14 @@ export class FileService {
     const minioPath = this.generateFullPath(userId, fileId);
     const { size } = await this.verifyUpload(minioPath);
 
-    const result = await this.db.query(
-      `INSERT INTO cv_documents (id, user_id, minio_path, file_size, upload_timestamp)
-       VALUES ($1, $2, $3, $4, NOW())
-       RETURNING *`,
-      [fileId, userId, minioPath, size],
-    );
+    const row = await this.cvRepo.insertUserDocument({
+      id: fileId,
+      userId,
+      minioPath,
+      fileSize: size,
+    });
 
-    return result.rows[0] as FileMetadata;
+    return row as unknown as FileMetadata;
   }
 
   /**
@@ -284,24 +281,17 @@ export class FileService {
     const minioPath = `s3://${BUCKET_NAME}/${objectName}`;
     const { size } = await this.verifyUpload(objectName);
 
-    const result = await this.db.query(
-      `INSERT INTO cv_documents (
-         id, user_id, organization_id, candidate_id, minio_path,
-         original_filename, file_size, upload_timestamp
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-       RETURNING *`,
-      [
-        params.fileId,
-        params.userId,
-        params.organizationId,
-        params.candidateId,
-        minioPath,
-        params.originalFilename ?? null,
-        size,
-      ],
-    );
+    const row = await this.cvRepo.insertOrgScopedDocument({
+      id: params.fileId,
+      userId: params.userId,
+      organizationId: params.organizationId,
+      candidateId: params.candidateId,
+      minioPath,
+      originalFilename: params.originalFilename ?? null,
+      fileSize: size,
+    });
 
-    return result.rows[0] as FileMetadata;
+    return row as unknown as FileMetadata;
   }
 
   /**
@@ -332,15 +322,12 @@ export class FileService {
    * Retrieve file metadata by file ID and user ID.
    */
   async getFileMetadata(userId: string, fileId: string): Promise<FileMetadata> {
-    const result = await this.db.query(
-      'SELECT * FROM cv_documents WHERE id = $1 AND user_id = $2',
-      [fileId, userId],
-    );
+    const row = await this.cvRepo.findByIdAndUser(fileId, userId);
 
-    if (result.rows.length === 0) {
+    if (!row) {
       throw new NotFoundException('File not found');
     }
 
-    return result.rows[0] as FileMetadata;
+    return row as unknown as FileMetadata;
   }
 }

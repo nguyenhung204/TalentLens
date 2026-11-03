@@ -10,36 +10,14 @@ import os
 import time
 from typing import Any
 
+from .repository import count_session_qa
+from .repository import fetch_session_artifacts as _fetch_session_artifacts
+
 logger = logging.getLogger("integrity.worker")
 
 # Latch: wait for late audio.assembled / cadence merge after session.completed.
 LATCH_MAX_RETRIES = int(os.environ.get("INTEGRITY_LATCH_MAX_RETRIES", "5"))
 LATCH_INITIAL_WAIT_SEC = float(os.environ.get("INTEGRITY_LATCH_WAIT_SEC", "1.0"))
-
-
-def _fetch_session_artifacts(conn, session_id: str) -> dict[str, Any]:
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT question_index, answer_audio_path, feedback
-            FROM interview_qa
-            WHERE session_id = %s
-            ORDER BY question_index ASC
-            """,
-            (session_id,),
-        )
-        qa_rows = cur.fetchall()
-        cur.execute(
-            """
-            SELECT signal_type, value_json, question_index, created_at
-            FROM observable_signals
-            WHERE session_id = %s
-            ORDER BY created_at ASC NULLS LAST
-            """,
-            (session_id,),
-        )
-        signal_rows = cur.fetchall()
-    return {"qa": qa_rows, "signals": signal_rows}
 
 
 def _extract_cadence_from_feedback(feedback: Any) -> dict[str, Any] | None:
@@ -93,13 +71,7 @@ def _db_expected_audio_count(conn: Any, session_id: str) -> int:
     """
     if conn is None:
         return 1
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT COUNT(*) FROM interview_qa WHERE session_id = %s",
-            (session_id,),
-        )
-        row = cur.fetchone()
-        total = int(row[0] or 0) if row else 0
+    total = count_session_qa(conn, session_id)
     return max(total, 1)
 
 

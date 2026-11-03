@@ -124,19 +124,11 @@ def load_sentence_chapters(session_id: str) -> list[dict[str, Any]]:
     try:
         from audit.rich_media.tts_clips import default_db_connect
 
+        from .repository import fetch_sentence_chapter_rows
+
         conn = default_db_connect()
         try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT question_index, sentence_index, start_ms, end_ms, sentence_text
-                    FROM interview_sentence_chapters
-                    WHERE session_id = %s
-                    ORDER BY start_ms ASC, question_index ASC, sentence_index ASC
-                    """,
-                    (session_id,),
-                )
-                rows = cur.fetchall()
+            rows = fetch_sentence_chapter_rows(conn, session_id)
         finally:
             conn.close()
     except Exception:  # noqa: BLE001

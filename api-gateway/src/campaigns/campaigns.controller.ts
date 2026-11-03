@@ -16,7 +16,7 @@ import { Role } from '../auth/roles/role.enum';
 import { Roles } from '../auth/roles/roles.decorator';
 import { RolesGuard } from '../auth/roles/roles.guard';
 import { CampaignsService } from './campaigns.service';
-import { pageParam } from '../database';
+import { pageParam } from '../common/page-param';
 import { UpdateJobDescriptionDto } from '../job-descriptions/dto';
 import {
   AddCampaignCandidateDto,

@@ -59,3 +59,29 @@ export interface CandidateCvUploadInput {
   candidateId: string;
   file: File;
 }
+
+/** One row of the candidate's own interview history (candidate home). */
+export interface InterviewHistoryItem {
+  id: string;
+  title: string;
+  company_name: string;
+  status: string;
+  created_at: string;
+  completed_at: string | null;
+  duration_seconds: number | null;
+}
+
+/** The signed-in user's own profile (candidate home). */
+export interface UserProfile {
+  id?: string;
+  user_id?: string;
+  full_name?: string | null;
+  phone?: string | null;
+  bio?: string | null;
+}
+
+export interface UpdateUserProfileInput {
+  full_name: string;
+  phone: string | null;
+  bio: string | null;
+}

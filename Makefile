@@ -151,3 +151,22 @@ rag-index:
 rag-index-check:
 	@echo "[INFO] Checking RAG FAISS index is in sync with markdown..."
 	cd ai-service && PYTHONPATH=scripts python scripts/check_rag_index.py
+
+# -- Architecture guardrails (job 001-clean-architecture-all; ratchet mode) --------------------
+.PHONY: arch-check arch-lint
+
+# Fast structural checks: file length (500), allowlist ratchet, frozen contract names,
+# Python ast architecture test, Go archtest, api-gateway route/HTTP-error contract.
+arch-check:
+	node scripts/arch/check-file-length.mjs
+	node scripts/arch/check-allowlist-ratchet.mjs
+	node scripts/arch/contract.mjs
+	cd ai-service && python -m pytest tests/test_architecture.py -q -p no:cacheprovider
+	cd workflow-service && go test ./internal/archtest/... -count=1
+	cd api-gateway && npx jest --config test/contract/jest-contract.json
+
+# Lint-based layering rules (ESLint no-restricted-imports/-syntax) + go vet.
+arch-lint:
+	cd api-gateway && npm run lint
+	cd frontend && npx eslint .
+	cd workflow-service && go vet ./...

@@ -2,7 +2,7 @@ export { DatabaseModule } from './database.module';
 export { DatabaseService } from './database.service';
 export { TransactionManager } from './transaction.manager';
 export { BaseRepository } from './base.repository';
-export { pageParam, resolvePage } from './pagination';
+export { resolvePage } from './pagination';
 export type { Page, PageBounds, PageQuery } from './pagination';
 export {
   SessionRepository,
@@ -17,8 +17,41 @@ export {
   AnswerSubmissionRepository,
   MailRepository,
   MailAuthoringRepository,
+  AuditLogRepository,
+  ReportQueryRepository,
+  HrDecisionRepository,
+  EvaluationRunRepository,
+  EvaluationResultRepository,
+  TranscriptCorrectionRepository,
+  CvImportRepository,
+  CampaignQuestionRepository,
+  ConsentRepository,
+  OrganizationRepository,
+  QuestionBankRepository,
+  InviteRepository,
+  MediaUploadRepository,
+  MediaReviewRepository,
+  ProctoringEventRepository,
+  AppSettingRepository,
+  RetentionRepository,
+  OutboxEventRepository,
+  DeadLetterRepository,
+  ProcessedEventRepository,
+  SessionOpsRepository,
+  OpsStatusRepository,
+  LiveSessionRepository,
+  AbandonedSessionRepository,
+  MailDeliveryRepository,
+  MailOutboxRepository,
+  RateLimitConfigRepository,
+  HrEventAccessRepository,
 } from './repositories';
 export type {
   AnswerSubmissionRow,
   WorkflowSubmissionStatus,
 } from './repositories/answer-submission.repository';
+export type {
+  ExpiredMediaCursor,
+  ExpiredMediaRow,
+} from './repositories/retention.repository';
+export type { ClaimedOutboxEvent } from './repositories/outbox-event.repository';

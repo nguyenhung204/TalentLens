@@ -2,7 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { FileService } from './file.service';
-import { DatabaseService } from '../database';
+import { CvRepository } from '../database';
 import { MINIO_CLIENT, MINIO_PRESIGN_CLIENT } from './minio.provider';
 import { MAX_CV_UPLOAD_BYTES } from './uploaded-object';
 
@@ -13,9 +13,10 @@ const pdfStat = (size: number) => ({
 
 describe('FileService', () => {
   let service: FileService;
-  let mockDb: {
-    query: jest.Mock;
-    getClient: jest.Mock;
+  let mockCvRepo: {
+    findByIdAndUser: jest.Mock;
+    insertUserDocument: jest.Mock;
+    insertOrgScopedDocument: jest.Mock;
   };
   let mockMinioClient: {
     presignedPutObject: jest.Mock;
@@ -25,9 +26,10 @@ describe('FileService', () => {
   };
 
   beforeEach(async () => {
-    mockDb = {
-      query: jest.fn(),
-      getClient: jest.fn(),
+    mockCvRepo = {
+      findByIdAndUser: jest.fn(),
+      insertUserDocument: jest.fn(),
+      insertOrgScopedDocument: jest.fn(),
     };
 
     mockMinioClient = {
@@ -40,7 +42,7 @@ describe('FileService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         FileService,
-        { provide: DatabaseService, useValue: mockDb },
+        { provide: CvRepository, useValue: mockCvRepo },
         { provide: MINIO_CLIENT, useValue: mockMinioClient },
         { provide: MINIO_PRESIGN_CLIENT, useValue: mockMinioClient },
         {
@@ -122,15 +124,11 @@ describe('FileService', () => {
       const userId = 'user-123';
       const fileId = 'file-456';
 
-      mockDb.query.mockResolvedValue({
-        rows: [
-          {
-            id: fileId,
-            user_id: userId,
-            minio_path: `s3://interview-platform/users/${userId}/cvs/${fileId}.pdf`,
-            file_size: 1024,
-          },
-        ],
+      mockCvRepo.findByIdAndUser.mockResolvedValue({
+        id: fileId,
+        user_id: userId,
+        minio_path: `s3://interview-platform/users/${userId}/cvs/${fileId}.pdf`,
+        file_size: 1024,
       });
       mockMinioClient.statObject.mockResolvedValue({ size: 1024 });
       mockMinioClient.presignedGetObject.mockResolvedValue(
@@ -145,7 +143,7 @@ describe('FileService', () => {
     });
 
     it('should throw NotFoundException when metadata does not exist', async () => {
-      mockDb.query.mockResolvedValue({ rows: [] });
+      mockCvRepo.findByIdAndUser.mockResolvedValue(null);
       await expect(
         service.generateDownloadUrl('user-123', 'nonexistent-file'),
       ).rejects.toThrow(NotFoundException);
@@ -154,15 +152,11 @@ describe('FileService', () => {
     it('should throw NotFoundException when file does not exist in MinIO', async () => {
       const userId = 'user-123';
       const fileId = 'file-456';
-      mockDb.query.mockResolvedValue({
-        rows: [
-          {
-            id: fileId,
-            user_id: userId,
-            minio_path: `s3://interview-platform/users/${userId}/cvs/${fileId}.pdf`,
-            file_size: 1024,
-          },
-        ],
+      mockCvRepo.findByIdAndUser.mockResolvedValue({
+        id: fileId,
+        user_id: userId,
+        minio_path: `s3://interview-platform/users/${userId}/cvs/${fileId}.pdf`,
+        file_size: 1024,
       });
       mockMinioClient.statObject.mockRejectedValue({ code: 'NotFound' });
       await expect(service.generateDownloadUrl(userId, fileId)).rejects.toThrow(
@@ -173,15 +167,11 @@ describe('FileService', () => {
     it('should re-throw non-NotFound MinIO errors', async () => {
       const userId = 'user-123';
       const fileId = 'file-456';
-      mockDb.query.mockResolvedValue({
-        rows: [
-          {
-            id: fileId,
-            user_id: userId,
-            minio_path: `s3://interview-platform/users/${userId}/cvs/${fileId}.pdf`,
-            file_size: 1024,
-          },
-        ],
+      mockCvRepo.findByIdAndUser.mockResolvedValue({
+        id: fileId,
+        user_id: userId,
+        minio_path: `s3://interview-platform/users/${userId}/cvs/${fileId}.pdf`,
+        file_size: 1024,
       });
       mockMinioClient.statObject.mockRejectedValue(
         new Error('Connection refused'),
@@ -208,7 +198,7 @@ describe('FileService', () => {
         created_at: new Date().toISOString(),
       };
 
-      mockDb.query.mockResolvedValue({ rows: [expectedRow] });
+      mockCvRepo.insertUserDocument.mockResolvedValue(expectedRow);
       mockMinioClient.statObject.mockResolvedValue(pdfStat(fileSize));
 
       const result = await service.confirmUpload(userId, fileId, fileSize);
@@ -216,15 +206,12 @@ describe('FileService', () => {
       expect(result.id).toBe(fileId);
       expect(result.minio_path).toContain(userId);
       expect(result.file_size).toBe(fileSize);
-      expect(mockDb.query).toHaveBeenCalledWith(
-        expect.stringContaining('INSERT INTO cv_documents'),
-        [
-          fileId,
-          userId,
-          `s3://interview-platform/users/${userId}/cvs/${fileId}.pdf`,
-          fileSize,
-        ],
-      );
+      expect(mockCvRepo.insertUserDocument).toHaveBeenCalledWith({
+        id: fileId,
+        userId,
+        minioPath: `s3://interview-platform/users/${userId}/cvs/${fileId}.pdf`,
+        fileSize,
+      });
     });
   });
 
@@ -235,7 +222,7 @@ describe('FileService', () => {
 
     it('persists the size MinIO reports, not the size the client declared', async () => {
       mockMinioClient.statObject.mockResolvedValue(pdfStat(4096));
-      mockDb.query.mockResolvedValue({ rows: [{ id: fileId }] });
+      mockCvRepo.insertUserDocument.mockResolvedValue({ id: fileId });
 
       await service.confirmUpload(userId, fileId, 1);
 
@@ -243,7 +230,9 @@ describe('FileService', () => {
         'interview-platform',
         objectName,
       );
-      expect(mockDb.query.mock.calls[0][1][3]).toBe(4096);
+      expect(mockCvRepo.insertUserDocument.mock.calls[0][0].fileSize).toBe(
+        4096,
+      );
     });
 
     it('rejects and deletes an object larger than 10MB even if the client declared less', async () => {
@@ -258,14 +247,14 @@ describe('FileService', () => {
         'interview-platform',
         objectName,
       );
-      expect(mockDb.query).not.toHaveBeenCalled();
+      expect(mockCvRepo.insertUserDocument).not.toHaveBeenCalled();
     });
 
     it('accepts an object of exactly 10MB', async () => {
       mockMinioClient.statObject.mockResolvedValue(
         pdfStat(MAX_CV_UPLOAD_BYTES),
       );
-      mockDb.query.mockResolvedValue({ rows: [{ id: fileId }] });
+      mockCvRepo.insertUserDocument.mockResolvedValue({ id: fileId });
 
       await expect(service.confirmUpload(userId, fileId, 1)).resolves.toEqual({
         id: fileId,
@@ -301,7 +290,7 @@ describe('FileService', () => {
         /not found in storage/,
       );
       expect(mockMinioClient.removeObject).not.toHaveBeenCalled();
-      expect(mockDb.query).not.toHaveBeenCalled();
+      expect(mockCvRepo.insertUserDocument).not.toHaveBeenCalled();
     });
 
     it('propagates transient storage errors without deleting anything', async () => {
@@ -318,7 +307,7 @@ describe('FileService', () => {
         size: 10,
         metaData: { 'content-type': 'Application/PDF; charset=binary' },
       });
-      mockDb.query.mockResolvedValue({ rows: [{ id: fileId }] });
+      mockCvRepo.insertUserDocument.mockResolvedValue({ id: fileId });
 
       await expect(
         service.confirmUpload(userId, fileId, 10),
@@ -330,8 +319,10 @@ describe('FileService', () => {
     it('should return metadata for existing file', async () => {
       const userId = 'user-123';
       const fileId = 'file-456';
-      mockDb.query.mockResolvedValue({
-        rows: [{ id: fileId, user_id: userId, file_size: 1024 }],
+      mockCvRepo.findByIdAndUser.mockResolvedValue({
+        id: fileId,
+        user_id: userId,
+        file_size: 1024,
       });
 
       const result = await service.getFileMetadata(userId, fileId);
@@ -339,7 +330,7 @@ describe('FileService', () => {
     });
 
     it('should throw NotFoundException for non-existent file', async () => {
-      mockDb.query.mockResolvedValue({ rows: [] });
+      mockCvRepo.findByIdAndUser.mockResolvedValue(null);
       await expect(
         service.getFileMetadata('user-123', 'nonexistent'),
       ).rejects.toThrow(NotFoundException);

@@ -28,42 +28,40 @@ function setup(
     verifiedPaths?: string[];
   } = {},
 ) {
-  const clientQueries: Array<[string, unknown[]]> = [];
-  const client = {
-    query: jest.fn().mockImplementation((sql: string, params: unknown[]) => {
-      clientQueries.push([String(sql), params]);
-      if (String(sql).includes('RETURNING capture_flags')) {
-        return Promise.resolve({
-          rows: [{ capture_flags: (params[1] as string[]) ?? [] }],
-        });
-      }
-      return Promise.resolve({ rows: [] });
+  const client = { tag: 'tx-client' };
+  const events = {
+    getSessionStats: jest.fn().mockResolvedValue({
+      recent: opts.recent ?? 0,
+      total: opts.total ?? 0,
     }),
-    release: jest.fn(),
+    findExistingClientEventIds: jest
+      .fn()
+      .mockResolvedValue(opts.existingIds ?? []),
+    upsertClientEvents: jest.fn().mockResolvedValue(undefined),
+    listForReview: jest.fn().mockResolvedValue([]),
   };
-  const db = {
-    query: jest.fn().mockImplementation((sql: string) => {
-      const text = String(sql);
-      if (text.includes('COUNT(*) FILTER')) {
-        return Promise.resolve({
-          rows: [{ recent: opts.recent ?? 0, total: opts.total ?? 0 }],
-        });
-      }
-      if (text.includes('SELECT client_event_id')) {
-        return Promise.resolve({
-          rows: (opts.existingIds ?? []).map((id) => ({ client_event_id: id })),
-        });
-      }
-      if (text.includes("media_type = 'proctor_snapshot'")) {
-        return Promise.resolve({
-          rows: (opts.verifiedPaths ?? []).map((p) => ({
-            minio_path: `s3://interview-platform/${p}`,
-          })),
-        });
-      }
-      return Promise.resolve({ rows: [] });
-    }),
-    getClient: jest.fn().mockResolvedValue(client),
+  const sessions = {
+    setRecordingStartedAtIfUnset: jest.fn().mockResolvedValue(undefined),
+    mergeCaptureFlags: jest
+      .fn()
+      .mockImplementation((_c: unknown, _s: string, flags: string[]) =>
+        Promise.resolve(flags),
+      ),
+    findCaptureState: jest.fn().mockResolvedValue(null),
+  };
+  const uploads = {
+    findVerifiedSnapshotPaths: jest
+      .fn()
+      .mockResolvedValue(
+        (opts.verifiedPaths ?? []).map((p) => `s3://interview-platform/${p}`),
+      ),
+  };
+  const tx = {
+    execute: jest
+      .fn()
+      .mockImplementation((work: (c: unknown) => Promise<unknown>) =>
+        work(client),
+      ),
   };
   const access = {
     assertWriteAccess: jest.fn().mockResolvedValue({ id: SESSION_ID }),
@@ -72,15 +70,29 @@ function setup(
     presignedGetObject: jest.fn().mockResolvedValue('https://signed/evidence'),
   };
   const service = new ProctoringEventsService(
-    db as any,
+    events as any,
+    sessions as any,
+    uploads as any,
+    tx as any,
     access as any,
     presign as any,
   );
-  const upsert = () =>
-    clientQueries.find(([sql]) =>
-      sql.includes('INSERT INTO proctoring_events'),
-    );
-  return { db, client, access, presign, service, clientQueries, upsert };
+  /** Events passed to the single batch upsert (undefined when none written). */
+  const upserted = () =>
+    events.upsertClientEvents.mock.calls[0]?.[2] as
+      | Array<Record<string, unknown>>
+      | undefined;
+  return {
+    events,
+    sessions,
+    uploads,
+    tx,
+    client,
+    access,
+    presign,
+    service,
+    upserted,
+  };
 }
 
 describe('ProctoringEventsService.ingest (P3)', () => {
@@ -93,39 +105,36 @@ describe('ProctoringEventsService.ingest (P3)', () => {
   });
 
   it('upserts idempotently on clientEventId and stores the canonical severity', async () => {
-    const { service, upsert } = setup();
+    const { service, upserted, events, client } = setup();
     const result = await service.ingest('u', SESSION_ID, {
       events: [
         event({ type: 'multiple_faces', severity: 'info', endedAtMs: 4000 }),
       ],
     });
     expect(result.accepted).toBe(1);
-    const [sql, params] = upsert()!;
-    expect(sql).toContain(
-      'ON CONFLICT (session_id, client_event_id) DO UPDATE',
-    );
-    expect(sql).toContain("proctoring_events.source = 'client'");
-    // [sessionId, id, type, severity, started, ended, duration, ...]
-    expect(params.slice(0, 8)).toEqual([
+    expect(events.upsertClientEvents).toHaveBeenCalledWith(
+      client,
       SESSION_ID,
-      'ep-1',
-      'multiple_faces',
-      'critical',
-      1000,
-      4000,
-      3000,
-      '2026-10-18T10:00:00.000Z',
-    ]);
+      expect.any(Array),
+    );
+    expect(upserted()![0]).toMatchObject({
+      clientEventId: 'ep-1',
+      type: 'multiple_faces',
+      severity: 'critical',
+      startedAtMs: 1000,
+      endedAtMs: 4000,
+      durationMs: 3000,
+      occurredAt: '2026-10-18T10:00:00.000Z',
+    });
   });
 
   it('merges a duplicate episode inside one batch (start then end)', async () => {
-    const { service, upsert } = setup();
+    const { service, upserted } = setup();
     await service.ingest('u', SESSION_ID, {
       events: [event(), event({ endedAtMs: 7000 })],
     });
-    const [, params] = upsert()!;
-    expect(params).toHaveLength(1 + 11);
-    expect(params[5]).toBe(7000);
+    expect(upserted()).toHaveLength(1);
+    expect(upserted()![0].endedAtMs).toBe(7000);
   });
 
   it('rejects an episode that ends before it starts', async () => {
@@ -162,7 +171,7 @@ describe('ProctoringEventsService.ingest (P3)', () => {
   });
 
   it('records capture flags on the session and the recording epoch once', async () => {
-    const { service, clientQueries } = setup();
+    const { service, sessions, client } = setup();
     const result = await service.ingest('u', SESSION_ID, {
       recordingStartedAt: '2026-10-18T09:59:00.000Z',
       events: [
@@ -174,10 +183,16 @@ describe('ProctoringEventsService.ingest (P3)', () => {
       ],
     });
     expect(result.captureFlags).toEqual(['screen_capture_unavailable']);
-    const epoch = clientQueries.find(([sql]) =>
-      sql.includes('recording_started_at = COALESCE'),
+    expect(sessions.setRecordingStartedAtIfUnset).toHaveBeenCalledWith(
+      client,
+      SESSION_ID,
+      '2026-10-18T09:59:00.000Z',
     );
-    expect(epoch?.[1]).toEqual([SESSION_ID, '2026-10-18T09:59:00.000Z']);
+    expect(sessions.mergeCaptureFlags).toHaveBeenCalledWith(
+      client,
+      SESSION_ID,
+      ['screen_capture_unavailable'],
+    );
   });
 
   it('requires a snake_case meta.flag on capture_flag events', async () => {
@@ -191,7 +206,7 @@ describe('ProctoringEventsService.ingest (P3)', () => {
 
   it('detaches evidence that is not a verified snapshot of this session', async () => {
     const good = `sessions/${SESSION_ID}/proctor/q0/snapshot-0-a.jpg`;
-    const { service, upsert } = setup({ verifiedPaths: [good] });
+    const { service, upserted } = setup({ verifiedPaths: [good] });
     await service.ingest('u', SESSION_ID, {
       events: [
         event({ clientEventId: 'a', evidenceObjectKey: good }),
@@ -205,9 +220,9 @@ describe('ProctoringEventsService.ingest (P3)', () => {
         }),
       ],
     });
-    const [, params] = upsert()!;
-    const evidence = (i: number) => params[1 + i * 11 + 8];
-    const meta = (i: number) => JSON.parse(params[1 + i * 11 + 9] as string);
+    const written = upserted()!;
+    const evidence = (i: number) => written[i].evidenceObjectKey;
+    const meta = (i: number) => written[i].meta as Record<string, unknown>;
     expect(evidence(0)).toBe(good);
     expect(evidence(1)).toBeNull();
     expect(meta(1).evidence_status).toBe('rejected');
@@ -217,24 +232,22 @@ describe('ProctoringEventsService.ingest (P3)', () => {
 
 describe('ProctoringEventsService.listForReview (P4)', () => {
   it('maps rows to camelCase with a presigned evidence URL', async () => {
-    const { db, service, presign } = setup();
-    db.query.mockResolvedValueOnce({
-      rows: [
-        {
-          id: 'pe-1',
-          source: 'server',
-          type: 'second_voice',
-          severity: 'critical',
-          started_at_ms: 12_000,
-          ended_at_ms: 15_000,
-          duration_ms: 3000,
-          occurred_at: new Date('2026-10-18T10:00:00Z'),
-          question_index: 2,
-          evidence_object_key: 'sessions/s/proctor/x.jpg',
-          meta: { similarity: 0.2 },
-        },
-      ],
-    });
+    const { events, service, presign } = setup();
+    events.listForReview.mockResolvedValueOnce([
+      {
+        id: 'pe-1',
+        source: 'server',
+        type: 'second_voice',
+        severity: 'critical',
+        started_at_ms: 12_000,
+        ended_at_ms: 15_000,
+        duration_ms: 3000,
+        occurred_at: new Date('2026-10-18T10:00:00Z'),
+        question_index: 2,
+        evidence_object_key: 'sessions/s/proctor/x.jpg',
+        meta: { similarity: 0.2 },
+      },
+    ]);
     const [dto] = await service.listForReview(SESSION_ID);
     expect(dto).toEqual({
       id: 'pe-1',
@@ -257,8 +270,10 @@ describe('ProctoringEventsService.listForReview (P4)', () => {
   });
 
   it('returns an empty list when the table is not migrated yet', async () => {
-    const { db, service } = setup();
-    db.query.mockRejectedValueOnce(new Error('relation does not exist'));
+    const { events, service } = setup();
+    events.listForReview.mockRejectedValueOnce(
+      new Error('relation does not exist'),
+    );
     await expect(service.listForReview(SESSION_ID)).resolves.toEqual([]);
   });
 });

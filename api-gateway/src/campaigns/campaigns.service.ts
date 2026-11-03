@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -41,11 +42,15 @@ export class CampaignsService {
   ) {}
 
   private async assertMember(userId: string, orgId: string) {
-    await this.campaignRepo.assertOrgMember(userId, orgId);
+    if (!(await this.campaignRepo.isOrgMember(userId, orgId))) {
+      throw new ForbiddenException('Organization access denied');
+    }
   }
 
   private async getScoped(userId: string, campaignId: string) {
-    return this.campaignRepo.findScopedOrFail(userId, campaignId);
+    const campaign = await this.campaignRepo.findScoped(userId, campaignId);
+    if (!campaign) throw new NotFoundException('Campaign not found');
+    return campaign;
   }
 
   async createWithJd(userId: string, dto: CreateCampaignWithJdDto) {

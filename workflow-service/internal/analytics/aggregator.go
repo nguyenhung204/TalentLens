@@ -4,7 +4,6 @@ package analytics
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -32,49 +31,44 @@ type AnalyticsAggregate struct {
 // AnalyticsResult is an alias for AnalyticsAggregate, used by the gRPC layer.
 type AnalyticsResult = AnalyticsAggregate
 
-// Aggregator answers analytics queries from Postgres. There is no in-memory
-// fallback: an empty fallback store used to turn a DB outage into a
-// successful all-zero report.
-type Aggregator struct {
-	db *sql.DB
+// SessionStatsStore reads the session aggregate for a period; the Postgres
+// implementation lives in internal/repository.
+type SessionStatsStore interface {
+	SessionStats(ctx context.Context, start, end time.Time) (total, completed int64, avgDuration, avgScore *float64, err error)
 }
 
-// NewAggregator creates an Aggregator backed by db. A nil db makes every
+// Aggregator answers analytics queries from a SessionStatsStore. There is no
+// in-memory fallback: an empty fallback store used to turn a DB outage into a
+// successful all-zero report.
+type Aggregator struct {
+	store SessionStatsStore
+}
+
+// NewAggregator creates an Aggregator backed by store. A nil store makes every
 // query fail with ErrUnavailable.
-func NewAggregator(db *sql.DB) *Aggregator {
-	return &Aggregator{db: db}
+func NewAggregator(store SessionStatsStore) *Aggregator {
+	return &Aggregator{store: store}
 }
 
 // Query computes aggregated analytics for sessions created within
 // [periodStart, periodEnd]. The granularity parameter is accepted for API
 // compatibility; the result is a single aggregate for the whole range.
 func (a *Aggregator) Query(ctx context.Context, periodStart, periodEnd time.Time, granularity string) (*AnalyticsAggregate, error) {
-	if a == nil || a.db == nil {
+	if a == nil || a.store == nil {
 		return nil, ErrUnavailable
 	}
 	queryCtx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
-	var result AnalyticsAggregate
-	var avgDuration, avgScore sql.NullFloat64
-	err := a.db.QueryRowContext(queryCtx, `
-		SELECT COUNT(*),
-		       COUNT(*) FILTER (WHERE status = 'completed'),
-		       AVG(duration_seconds) FILTER (WHERE status = 'completed'),
-		       AVG(overall_score) FILTER (WHERE status = 'completed')
-		FROM interview_sessions
-		WHERE created_at >= $1 AND created_at <= $2`, periodStart, periodEnd).
-		Scan(&result.TotalSessions, &result.CompletedSessions, &avgDuration, &avgScore)
+	total, completed, avgDuration, avgScore, err := a.store.SessionStats(queryCtx, periodStart, periodEnd)
 	if err != nil {
 		return nil, fmt.Errorf("query interview_sessions analytics: %w", err)
 	}
-	if avgDuration.Valid {
-		v := avgDuration.Float64
-		result.AverageDuration = &v
-	}
-	if avgScore.Valid {
-		v := avgScore.Float64
-		result.AverageScore = &v
+	result := AnalyticsAggregate{
+		TotalSessions:     total,
+		CompletedSessions: completed,
+		AverageDuration:   avgDuration,
+		AverageScore:      avgScore,
 	}
 	result.PeriodStart = periodStart
 	result.PeriodEnd = periodEnd

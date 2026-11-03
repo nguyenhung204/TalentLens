@@ -3,7 +3,13 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DatabaseService, TransactionManager } from '../database';
+import {
+  AuditLogRepository,
+  EvaluationRunRepository,
+  TranscriptCorrectionRepository,
+  TransactionManager,
+  UserRepository,
+} from '../database';
 import {
   CORRECTION_REASON_MAX,
   CORRECTION_REASON_MIN,
@@ -61,7 +67,10 @@ export function normalizeTranscriptText(value: string): string {
 @Injectable()
 export class TranscriptCorrectionService {
   constructor(
-    private readonly db: DatabaseService,
+    private readonly corrections: TranscriptCorrectionRepository,
+    private readonly runs: EvaluationRunRepository,
+    private readonly auditLog: AuditLogRepository,
+    private readonly users: UserRepository,
     private readonly tx: TransactionManager,
     private readonly access: ReportAccessService,
   ) {}
@@ -99,72 +108,58 @@ export class TranscriptCorrectionService {
     );
 
     const correction = await this.tx.execute(async (client) => {
-      const current = await client.query<{ answer_text: string | null }>(
-        `SELECT answer_text FROM interview_qa
-         WHERE session_id = $1 AND question_index = $2
-         FOR UPDATE`,
-        [sessionId, questionIndex],
+      const current = await this.corrections.lockAnswer(
+        client,
+        sessionId,
+        questionIndex,
       );
-      if (current.rowCount === 0) {
+      if (!current) {
         throw new NotFoundException(
           `Question ${questionIndex} not found in session ${sessionId}`,
         );
       }
-      const previous = current.rows[0].answer_text;
+      const previous = current.answer_text;
       if ((previous ?? '').trim() === text) {
         throw new BadRequestException('Corrected text is unchanged');
       }
 
-      const inserted = await client.query<TranscriptCorrectionView>(
-        `INSERT INTO transcript_corrections
-           (session_id, question_index, previous_text, corrected_text, reason, corrected_by)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING id, question_index, previous_text, corrected_text, reason,
-                   corrected_at, NULL::text AS corrected_by`,
-        [sessionId, questionIndex, previous, text, reason, userId],
+      const row = await this.corrections.insert(client, {
+        sessionId,
+        questionIndex,
+        previousText: previous,
+        correctedText: text,
+        reason,
+        correctedBy: userId,
+      });
+      await this.corrections.updateAnswerText(
+        client,
+        sessionId,
+        questionIndex,
+        text,
+        userId,
       );
-      await client.query(
-        `UPDATE interview_qa
-         SET answer_text = $3,
-             answer_text_corrected_at = NOW(),
-             answer_text_corrected_by = $4
-         WHERE session_id = $1 AND question_index = $2`,
-        [sessionId, questionIndex, text, userId],
-      );
-      await client.query(
-        `UPDATE interview_sessions SET transcript_corrected_at = NOW()
-         WHERE id = $1`,
-        [sessionId],
-      );
-      const row = inserted.rows[0];
+      await this.corrections.markSessionCorrected(client, sessionId);
       // Transcript text stays in transcript_corrections; the audit payload
       // references it so the log carries no candidate speech.
-      await client.query(
-        `INSERT INTO audit_logs
-           (organization_id, actor_user_id, action, entity_type, entity_id, payload)
-         VALUES ($1, $2, 'transcript_corrected', 'interview_session', $3, $4::jsonb)`,
-        [
-          organizationId,
-          userId,
-          sessionId,
-          JSON.stringify({
-            correction_id: row.id,
-            question_index: questionIndex,
-            reason,
-            previous_length: (previous ?? '').length,
-            corrected_length: text.length,
-          }),
-        ],
-      );
+      await this.auditLog.insertSessionAudit(client, {
+        organizationId,
+        actorUserId: userId,
+        action: 'transcript_corrected',
+        sessionId,
+        payload: {
+          correction_id: row.id,
+          question_index: questionIndex,
+          reason,
+          previous_length: (previous ?? '').length,
+          corrected_length: text.length,
+        },
+      });
       return row;
     });
 
-    const actor = await this.db.query<{ email: string }>(
-      `SELECT email FROM users WHERE id = $1`,
-      [userId],
-    );
+    const email = await this.users.findEmailById(userId);
     return {
-      correction: { ...correction, corrected_by: actor.rows[0]?.email ?? null },
+      correction: { ...correction, corrected_by: email },
       needs_re_evaluation: true,
     };
   }
@@ -178,35 +173,14 @@ export class TranscriptCorrectionService {
       platformAdmin: viewer.platformAdmin,
       operation: 'transcript_review',
     });
-    const [corrections, session, run] = await Promise.all([
-      this.db.query<TranscriptCorrectionView>(
-        `SELECT tc.id, tc.question_index, tc.previous_text, tc.corrected_text,
-                tc.reason, tc.corrected_at, u.email AS corrected_by
-         FROM transcript_corrections tc
-         LEFT JOIN users u ON u.id = tc.corrected_by
-         WHERE tc.session_id = $1
-         ORDER BY tc.question_index, tc.corrected_at, tc.id`,
-        [sessionId],
-      ),
-      this.db.query<{ transcript_corrected_at: Date | null }>(
-        `SELECT transcript_corrected_at FROM interview_sessions WHERE id = $1`,
-        [sessionId],
-      ),
-      this.db.query<ReEvaluationView>(
-        `SELECT r.id AS run_id, r.status, r.started_at, r.completed_at,
-                r.error_message, u.email AS requested_by
-         FROM evaluation_runs r
-         LEFT JOIN users u ON u.id = r.requested_by
-         WHERE r.session_id = $1 AND r.run_trigger = 're_evaluation'
-         ORDER BY r.created_at DESC
-         LIMIT 1`,
-        [sessionId],
-      ),
+    const [corrections, correctedAt, run] = await Promise.all([
+      this.corrections.listForSession(sessionId),
+      this.corrections.findSessionCorrectedAt(sessionId),
+      this.runs.findLatestReEvaluation(sessionId),
     ]);
-    const correctedAt = session.rows[0]?.transcript_corrected_at ?? null;
-    const latest = run.rows[0] ?? null;
+    const latest = (run as ReEvaluationView | null) ?? null;
     return {
-      corrections: corrections.rows,
+      corrections,
       transcript_corrected_at: correctedAt,
       needs_re_evaluation: needsReEvaluation(correctedAt, latest),
       re_evaluation: latest,

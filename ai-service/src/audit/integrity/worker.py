@@ -31,6 +31,7 @@ from infrastructure.connection_config import db_connect
 from messaging.errors import PermanentMessageError
 from messaging.worker_consumer import SettledWorkerConsumer, unwrap_session_event
 
+from . import repository
 from .artifacts import (
     _aggregate_cadence,
     _count_ready_audio,
@@ -76,28 +77,7 @@ def _db_connect():
 
 def _ensure_integrity_schema(conn) -> None:
     """Idempotent schema for volumes initialized before 09-integrity-reports.sql."""
-    with conn.cursor() as cur:
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS integrity_reports (
-                id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                session_id UUID NOT NULL REFERENCES interview_sessions(id) ON DELETE CASCADE,
-                final_trust_score DECIMAL(4,3) NOT NULL DEFAULT 1.0,
-                integrity_tag VARCHAR(16) NOT NULL DEFAULT 'GREEN'
-                    CHECK (integrity_tag IN ('GREEN', 'YELLOW', 'RED')),
-                vision_telemetry JSONB NOT NULL DEFAULT '{}'::jsonb,
-                voice_biometrics JSONB NOT NULL DEFAULT '{}'::jsonb,
-                behavioral_cadence JSONB NOT NULL DEFAULT '{}'::jsonb,
-                action_taken VARCHAR(64) NOT NULL DEFAULT 'NONE',
-                scorecard JSONB NOT NULL DEFAULT '{}'::jsonb,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                UNIQUE (session_id)
-            )
-            """)
-        cur.execute("""
-            CREATE INDEX IF NOT EXISTS idx_integrity_reports_tag
-                ON integrity_reports (integrity_tag)
-            """)
+    repository.ensure_integrity_schema(conn)
     conn.commit()
 
 
@@ -161,44 +141,23 @@ def _select_baseline_and_turns(
 
 
 def _upsert_report(conn, session_id: str, report: dict[str, Any]) -> None:
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            INSERT INTO integrity_reports (
-                id, session_id, final_trust_score, integrity_tag,
-                vision_telemetry, voice_biometrics, behavioral_cadence,
-                action_taken, scorecard
-            ) VALUES (%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb)
-            ON CONFLICT (session_id) DO UPDATE SET
-                final_trust_score = EXCLUDED.final_trust_score,
-                integrity_tag = EXCLUDED.integrity_tag,
-                vision_telemetry = EXCLUDED.vision_telemetry,
-                voice_biometrics = EXCLUDED.voice_biometrics,
-                behavioral_cadence = EXCLUDED.behavioral_cadence,
-                action_taken = EXCLUDED.action_taken,
-                scorecard = EXCLUDED.scorecard,
-                updated_at = NOW()
-            """,
-            (
-                str(uuid.uuid4()),
-                session_id,
-                report["final_trust_score"],
-                report["integrity_tag"],
-                json.dumps(report["vision_telemetry"]),
-                json.dumps(report["voice_biometrics"]),
-                json.dumps(report["behavioral_cadence"]),
-                report["action_taken"],
-                json.dumps(report),
-            ),
-        )
+    repository.upsert_integrity_report(
+        conn,
+        report_id=str(uuid.uuid4()),
+        session_id=session_id,
+        final_trust_score=report["final_trust_score"],
+        integrity_tag=report["integrity_tag"],
+        vision_telemetry_json=json.dumps(report["vision_telemetry"]),
+        voice_biometrics_json=json.dumps(report["voice_biometrics"]),
+        behavioral_cadence_json=json.dumps(report["behavioral_cadence"]),
+        action_taken=report["action_taken"],
+        scorecard_json=json.dumps(report),
+    )
     conn.commit()
 
 
 def _is_forfeited(conn: Any, session_id: str) -> bool:
-    with conn.cursor() as cur:
-        cur.execute("SELECT status FROM interview_sessions WHERE id = %s", (session_id,))
-        row = cur.fetchone()
-    return bool(row) and str(row[0]) == "forfeited"
+    return repository.get_session_status(conn, session_id) == "forfeited"
 
 
 def _expected_audio_from_payload(data: dict[str, Any]) -> int:

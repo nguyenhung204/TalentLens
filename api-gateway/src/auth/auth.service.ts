@@ -19,12 +19,11 @@ import { JwtService } from './jwt.service';
 import { renderPasswordResetMail } from '../mail/render';
 import { RefreshTokenStore } from './refresh-token.store';
 import { PasswordResetTokenStore } from './password-reset-token.store';
-import { DatabaseService, UserRepository } from '../database';
-
-/** Shape for org insert results */
-interface IdRow {
-  id: string;
-}
+import {
+  OrganizationRepository,
+  TransactionManager,
+  UserRepository,
+} from '../database';
 
 @Injectable()
 export class AuthService {
@@ -34,8 +33,9 @@ export class AuthService {
     private readonly configService: ConfigService,
     private readonly jwtService: JwtService,
     private readonly refreshTokenStore: RefreshTokenStore,
-    private readonly db: DatabaseService,
+    private readonly tx: TransactionManager,
     private readonly userRepo: UserRepository,
+    private readonly orgRepo: OrganizationRepository,
     private readonly passwordResetTokens: PasswordResetTokenStore,
   ) {}
 
@@ -48,81 +48,71 @@ export class AuthService {
     }
 
     const passwordHash = await bcrypt.hash(dto.password, 10);
-    const client = await this.db.getClient();
 
+    let user;
     try {
-      await client.query('BEGIN');
-
-      if (dto.account_type === 'hr') {
-        if (!dto.company_name?.trim()) {
-          throw new BadRequestException('Company name is required for HR');
-        }
-        let emailDomain: string;
-        try {
-          emailDomain = assertCorporateEmail(email);
-        } catch (error) {
-          throw new BadRequestException(
-            error instanceof Error
-              ? error.message
-              : 'Invalid corporate email address',
+      user = await this.tx.execute(async (client) => {
+        if (dto.account_type === 'hr') {
+          if (!dto.company_name?.trim()) {
+            throw new BadRequestException('Company name is required for HR');
+          }
+          let emailDomain: string;
+          try {
+            emailDomain = assertCorporateEmail(email);
+          } catch (error) {
+            throw new BadRequestException(
+              error instanceof Error
+                ? error.message
+                : 'Invalid corporate email address',
+            );
+          }
+          const hrUser = await this.userRepo.createUser(
+            { email, passwordHash, roles: ['candidate', 'recruiter'] },
+            client,
           );
+
+          await this.userRepo.createProfile(
+            { userId: hrUser.id, fullName: dto.full_name.trim() },
+            client,
+          );
+
+          const org = await this.orgRepo.createWithEmailDomain(client, {
+            name: dto.company_name.trim(),
+            slug: slugifyOrganization(dto.company_name),
+            emailDomain,
+          });
+
+          await this.orgRepo.addOwner(client, org.id, hrUser.id);
+          return hrUser;
         }
-        const user = await this.userRepo.createUser(
-          { email, passwordHash, roles: ['candidate', 'recruiter'] },
+
+        const candidateUser = await this.userRepo.createUser(
+          { email, passwordHash, roles: ['candidate'] },
           client,
         );
 
         await this.userRepo.createProfile(
-          { userId: user.id, fullName: dto.full_name.trim() },
+          { userId: candidateUser.id, fullName: dto.full_name.trim() },
           client,
         );
 
-        const orgResult = await client.query<IdRow>(
-          `INSERT INTO organizations (name, slug, email_domain)
-           VALUES ($1, $2, $3)
-           RETURNING id`,
-          [
-            dto.company_name.trim(),
-            slugifyOrganization(dto.company_name),
-            emailDomain,
-          ],
+        await this.userRepo.linkCandidateByEmail(
+          candidateUser.id,
+          email,
+          client,
         );
-
-        await client.query(
-          `INSERT INTO organization_members (org_id, user_id, role)
-           VALUES ($1, $2, 'owner')`,
-          [orgResult.rows[0].id, user.id],
-        );
-
-        await client.query('COMMIT');
-        return this.issueSession(user);
-      }
-
-      const user = await this.userRepo.createUser(
-        { email, passwordHash, roles: ['candidate'] },
-        client,
-      );
-
-      await this.userRepo.createProfile(
-        { userId: user.id, fullName: dto.full_name.trim() },
-        client,
-      );
-
-      await this.userRepo.linkCandidateByEmail(user.id, email, client);
-
-      await client.query('COMMIT');
-      return this.issueSession(user);
+        return candidateUser;
+      });
     } catch (error) {
-      await client.query('ROLLBACK');
       if ((error as { code?: string }).code === '23505') {
         throw new ConflictException(
           'Email or organization slug already in use',
         );
       }
       throw error;
-    } finally {
-      client.release();
     }
+
+    return this.issueSession(user);
   }
 
   async login(email: string, password: string): Promise<AuthResult> {

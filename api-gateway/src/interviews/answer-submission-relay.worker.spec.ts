@@ -14,8 +14,15 @@ describe('AnswerSubmissionRelayWorker', () => {
   };
 
   function setup() {
-    const client = { query: jest.fn(), release: jest.fn() };
-    const db = { getClient: jest.fn().mockResolvedValue(client) };
+    const client = { sentinel: 'tx-client' };
+    const state = { committed: false };
+    const tx = {
+      execute: jest.fn(async (work: (c: unknown) => Promise<unknown>) => {
+        const result = await work(client);
+        state.committed = true;
+        return result;
+      }),
+    };
     const submissions = {
       claimForDelivery: jest.fn().mockResolvedValue([row]),
       markSignaled: jest.fn().mockResolvedValue(true),
@@ -27,20 +34,21 @@ describe('AnswerSubmissionRelayWorker', () => {
     const config = { get: jest.fn().mockReturnValue(undefined) };
     return {
       worker: new AnswerSubmissionRelayWorker(
-        db as any,
+        tx as any,
         submissions as any,
         grpc as any,
         config as any,
       ),
       client,
-      db,
+      tx,
+      state,
       submissions,
       grpc,
     };
   }
 
   it('marks a durable row signaled only after Temporal accepts the signal', async () => {
-    const { worker, client, submissions, grpc } = setup();
+    const { worker, client, tx, submissions, grpc } = setup();
     await worker.poll();
 
     expect(grpc.callSubmitAnswer).toHaveBeenCalledWith(
@@ -58,12 +66,11 @@ describe('AnswerSubmissionRelayWorker', () => {
     );
     expect(submissions.markSignaled).toHaveBeenCalledWith('row-1', 'lease-1');
     expect(submissions.markRetryWait).not.toHaveBeenCalled();
-    expect(client.query).toHaveBeenCalledWith('BEGIN');
-    expect(client.query).toHaveBeenCalledWith('COMMIT');
+    expect(tx.execute).toHaveBeenCalledTimes(1);
   });
 
   it('moves an uncertain gRPC failure into retry_wait under the active lease', async () => {
-    const { worker, client, submissions, grpc } = setup();
+    const { worker, submissions, grpc } = setup();
     grpc.callSubmitAnswer.mockRejectedValue(new Error('unavailable'));
 
     await worker.poll();
@@ -78,9 +85,9 @@ describe('AnswerSubmissionRelayWorker', () => {
   });
 
   it('commits the lease before the gRPC call and cannot overwrite a receipt', async () => {
-    const { worker, client, submissions, grpc } = setup();
+    const { worker, state, submissions, grpc } = setup();
     grpc.callSubmitAnswer.mockImplementation(async () => {
-      expect(client.query).toHaveBeenLastCalledWith('COMMIT');
+      expect(state.committed).toBe(true);
       return { acknowledged: true };
     });
     submissions.markSignaled.mockResolvedValue(false);
@@ -92,7 +99,7 @@ describe('AnswerSubmissionRelayWorker', () => {
   });
   it('derives a lease longer than the worst-case retry budget of a claim', () => {
     const worker = new AnswerSubmissionRelayWorker(
-      { getClient: jest.fn() } as any,
+      { execute: jest.fn() } as any,
       {} as any,
       {} as any,
       { get: jest.fn().mockReturnValue(undefined) } as any,

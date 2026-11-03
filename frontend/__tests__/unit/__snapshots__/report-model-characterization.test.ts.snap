@@ -1,0 +1,238 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`report-model public surface > chapters, timeline, audit > timeline 1`] = `
+[
+  {
+    "detail": undefined,
+    "labelKey": "review.timelineCreated",
+    "timestamp": "2025-06-15T10:00:00Z",
+  },
+  {
+    "detail": undefined,
+    "labelKey": "review.timelineStarted",
+    "timestamp": "2025-06-15T10:05:00Z",
+  },
+  {
+    "detail": "a, b",
+    "labelKey": "review.timelinePaused",
+    "timestamp": "2025-06-15T10:10:00Z",
+  },
+  {
+    "detail": "tab_switch",
+    "labelKey": "review.timelinePausedAt",
+    "timestamp": "2025-06-15T10:20:00Z",
+  },
+  {
+    "detail": undefined,
+    "labelKey": "review.timelineCompleted",
+    "timestamp": "2025-06-15T10:40:00Z",
+  },
+]
+`;
+
+exports[`report-model public surface > exports exactly the same names > export-names 1`] = `
+[
+  "FIT_LEVELS",
+  "FIT_TONE",
+  "REVIEW_FLAG",
+  "buildTimeline",
+  "chaptersByQuestion",
+  "clipRange",
+  "competencySeries",
+  "coverageForQuestion",
+  "coverageTone",
+  "deriveSystemStatus",
+  "fitBandTone",
+  "fitLevel",
+  "fitTone",
+  "formatDateTime",
+  "formatDuration",
+  "formatMs",
+  "formatPercent",
+  "hasReviewFlag",
+  "qaNeedsReview",
+  "questionLabel",
+  "questionScoreSeries",
+  "ratingTone",
+  "readAnswerDetail",
+  "readCoverageItems",
+  "readExecutiveSummary",
+  "reportReference",
+  "scoreTone",
+  "securityAlerts",
+  "sortAuditEntries",
+  "stripReviewFlag",
+  "summaryNeedsReview",
+  "telemetryRows",
+  "toNumber",
+  "trustTone",
+  "trustWeights",
+]
+`;
+
+exports[`report-model public surface > summary, coverage, answer detail, series > answer-detail 1`] = `
+{
+  "criteria": [
+    {
+      "label": "s1",
+      "tone": "good",
+    },
+    {
+      "label": "w1",
+      "tone": "poor",
+    },
+    {
+      "label": "i1",
+      "tone": "fair",
+    },
+  ],
+  "hrNotes": "hr",
+  "matched": [
+    "m",
+  ],
+  "missing": [
+    "n",
+  ],
+  "reviewReason": "crit",
+}
+`;
+
+exports[`report-model public surface > summary, coverage, answer detail, series > answer-detail-empty 1`] = `
+{
+  "criteria": [],
+  "hrNotes": "",
+  "matched": [],
+  "missing": [],
+  "reviewReason": "",
+}
+`;
+
+exports[`report-model public surface > summary, coverage, answer detail, series > competency-series 1`] = `
+[
+  {
+    "key": "backend",
+    "label": "backend",
+    "needsReview": false,
+    "score": 8.2,
+    "tone": "good",
+  },
+  {
+    "key": "ops",
+    "label": "ops",
+    "needsReview": false,
+    "score": 10,
+    "tone": "good",
+  },
+]
+`;
+
+exports[`report-model public surface > summary, coverage, answer detail, series > coverage-items 1`] = `
+[
+  {
+    "assigned_question_index": 2,
+    "concept": "x",
+    "end_ms": 9,
+    "quote": "",
+    "source_question_index": 0,
+    "start_ms": 5,
+    "status": "covered",
+  },
+]
+`;
+
+exports[`report-model public surface > summary, coverage, answer detail, series > coverage-json 1`] = `
+[
+  {
+    "assigned_question_index": 0,
+    "concept": "k",
+    "end_ms": null,
+    "quote": "",
+    "source_question_index": 0,
+    "start_ms": null,
+    "status": "vague",
+  },
+]
+`;
+
+exports[`report-model public surface > summary, coverage, answer detail, series > executive-summary 1`] = `
+{
+  "improvements": [
+    "c",
+  ],
+  "needsReview": true,
+  "rating": "Good",
+  "recommendations": [],
+  "strengths": [
+    "a",
+    "b",
+  ],
+  "text": "Solid.",
+  "tone": "good",
+}
+`;
+
+exports[`report-model public surface > summary, coverage, answer detail, series > executive-summary-null 1`] = `
+{
+  "improvements": [],
+  "needsReview": false,
+  "rating": "",
+  "recommendations": [],
+  "strengths": [],
+  "text": "",
+  "tone": "neutral",
+}
+`;
+
+exports[`report-model public surface > summary, coverage, answer detail, series > score-series 1`] = `
+[
+  {
+    "key": "q1",
+    "label": "Q1",
+    "needsReview": true,
+    "score": 8.5,
+    "tone": "good",
+  },
+  {
+    "key": "q3",
+    "label": "Q3",
+    "needsReview": true,
+    "score": 3,
+    "tone": "poor",
+  },
+]
+`;
+
+exports[`report-model public surface > telemetry, alerts, system status > telemetry 1`] = `
+[
+  {
+    "key": "face_present_ratio",
+    "label": "Face present ratio",
+    "value": "0.50",
+  },
+  {
+    "key": "looking_away_ms",
+    "label": "Looking away",
+    "value": "1:05",
+  },
+  {
+    "key": "voice_score",
+    "label": "Voice sub-score",
+    "value": "7",
+  },
+  {
+    "key": "some_new_key",
+    "label": "Some new key",
+    "value": "Yes",
+  },
+  {
+    "key": "total_turns",
+    "label": "Total turns",
+    "value": "4",
+  },
+  {
+    "key": "status",
+    "label": "Status",
+    "value": "ok",
+  },
+]
+`;

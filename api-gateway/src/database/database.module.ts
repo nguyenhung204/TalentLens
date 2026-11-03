@@ -14,6 +14,34 @@ import { InterviewLifecycleRepository } from './repositories/interview-lifecycle
 import { AnswerSubmissionRepository } from './repositories/answer-submission.repository';
 import { MailRepository } from './repositories/mail.repository';
 import { MailAuthoringRepository } from './repositories/mail-authoring.repository';
+import { AuditLogRepository } from './repositories/audit-log.repository';
+import { ReportQueryRepository } from './repositories/report-query.repository';
+import { HrDecisionRepository } from './repositories/hr-decision.repository';
+import { EvaluationRunRepository } from './repositories/evaluation-run.repository';
+import { EvaluationResultRepository } from './repositories/evaluation-result.repository';
+import { TranscriptCorrectionRepository } from './repositories/transcript-correction.repository';
+import { CvImportRepository } from './repositories/cv-import.repository';
+import { CampaignQuestionRepository } from './repositories/campaign-question.repository';
+import { ConsentRepository } from './repositories/consent.repository';
+import { OrganizationRepository } from './repositories/organization.repository';
+import { QuestionBankRepository } from './repositories/question-bank.repository';
+import { InviteRepository } from './repositories/invite.repository';
+import { MediaUploadRepository } from './repositories/media-upload.repository';
+import { MediaReviewRepository } from './repositories/media-review.repository';
+import { ProctoringEventRepository } from './repositories/proctoring-event.repository';
+import { AppSettingRepository } from './repositories/app-setting.repository';
+import { RetentionRepository } from './repositories/retention.repository';
+import { OutboxEventRepository } from './repositories/outbox-event.repository';
+import { DeadLetterRepository } from './repositories/dead-letter.repository';
+import { ProcessedEventRepository } from './repositories/processed-event.repository';
+import { SessionOpsRepository } from './repositories/session-ops.repository';
+import { OpsStatusRepository } from './repositories/ops-status.repository';
+import { LiveSessionRepository } from './repositories/live-session.repository';
+import { AbandonedSessionRepository } from './repositories/abandoned-session.repository';
+import { MailDeliveryRepository } from './repositories/mail-delivery.repository';
+import { MailOutboxRepository } from './repositories/mail-outbox.repository';
+import { RateLimitConfigRepository } from './repositories/rate-limit-config.repository';
+import { HrEventAccessRepository } from './repositories/hr-event-access.repository';
 
 const REPOSITORIES = [
   SessionRepository,
@@ -28,6 +56,34 @@ const REPOSITORIES = [
   InterviewMediaRepository,
   InterviewLifecycleRepository,
   AnswerSubmissionRepository,
+  AuditLogRepository,
+  ReportQueryRepository,
+  HrDecisionRepository,
+  EvaluationRunRepository,
+  EvaluationResultRepository,
+  TranscriptCorrectionRepository,
+  CvImportRepository,
+  CampaignQuestionRepository,
+  ConsentRepository,
+  OrganizationRepository,
+  QuestionBankRepository,
+  InviteRepository,
+  MediaUploadRepository,
+  MediaReviewRepository,
+  ProctoringEventRepository,
+  AppSettingRepository,
+  RetentionRepository,
+  OutboxEventRepository,
+  DeadLetterRepository,
+  ProcessedEventRepository,
+  SessionOpsRepository,
+  OpsStatusRepository,
+  LiveSessionRepository,
+  AbandonedSessionRepository,
+  MailDeliveryRepository,
+  MailOutboxRepository,
+  RateLimitConfigRepository,
+  HrEventAccessRepository,
 ];
 
 /**

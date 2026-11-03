@@ -8,7 +8,13 @@ import {
 import { FileService } from '../files/file.service';
 import { MAX_CV_UPLOAD_BYTES } from '../files/uploaded-object';
 import { OutboxService } from '../outbox/outbox.service';
-import { DatabaseService, CampaignRepository, CvRepository } from '../database';
+import {
+  CampaignRepository,
+  CandidateRepository,
+  CvImportRepository,
+  CvRepository,
+  TransactionManager,
+} from '../database';
 import {
   ConfirmImportCvUploadDto,
   ConfirmImportDraftDto,
@@ -21,15 +27,19 @@ export class CvImportService {
   private readonly logger = new Logger(CvImportService.name);
 
   constructor(
-    private readonly db: DatabaseService,
+    private readonly tx: TransactionManager,
     private readonly campaignRepo: CampaignRepository,
     private readonly cvRepo: CvRepository,
+    private readonly candidateRepo: CandidateRepository,
+    private readonly importRepo: CvImportRepository,
     private readonly files: FileService,
     private readonly outbox: OutboxService,
   ) {}
 
   private async assertCampaignAccess(userId: string, campaignId: string) {
-    return this.campaignRepo.findScopedOrFail(userId, campaignId);
+    const campaign = await this.campaignRepo.findScoped(userId, campaignId);
+    if (!campaign) throw new NotFoundException('Campaign not found');
+    return campaign;
   }
 
   async createBatch(userId: string, campaignId: string) {
@@ -40,46 +50,30 @@ export class CvImportService {
         'CV import is only allowed for draft or published campaigns',
       );
     }
-    const result = await this.db.query(
-      `INSERT INTO cv_import_batches (campaign_id, organization_id, created_by)
-       SELECT $1, $2, $3
-       WHERE EXISTS (
-         SELECT 1 FROM campaigns
-         WHERE id = $1
-           AND (expires_at IS NULL OR expires_at > clock_timestamp())
-       )
-       RETURNING *`,
-      [campaignId, campaign.organization_id, userId],
-    );
-    if (!result.rows[0]) throw new GoneException('Campaign has expired');
-    return result.rows[0];
+    const batch = await this.importRepo.createBatchIfCampaignActive({
+      campaignId,
+      organizationId: campaign.organization_id,
+      createdBy: userId,
+    });
+    if (!batch) throw new GoneException('Campaign has expired');
+    return batch;
   }
 
   async getBatch(userId: string, campaignId: string, batchId: string) {
     await this.assertCampaignAccess(userId, campaignId);
-    const batch = await this.db.query(
-      `SELECT * FROM cv_import_batches WHERE id = $1 AND campaign_id = $2`,
-      [batchId, campaignId],
-    );
-    if (!batch.rows[0]) throw new NotFoundException('Import batch not found');
+    const batch = await this.importRepo.findBatch(batchId, campaignId);
+    if (!batch) throw new NotFoundException('Import batch not found');
 
-    const items = await this.db.query(
-      `SELECT * FROM cv_import_items WHERE batch_id = $1 ORDER BY created_at ASC`,
-      [batchId],
-    );
-    return { ...batch.rows[0], items: items.rows };
+    const items = await this.importRepo.listItemsByBatch(batchId);
+    return { ...batch, items };
   }
 
   async removeItem(userId: string, campaignId: string, itemId: string) {
     const campaign = await this.assertCampaignAccess(userId, campaignId);
-    const item = await this.db.query(
-      `SELECT i.*, cv.minio_path
-       FROM cv_import_items i
-       LEFT JOIN cv_documents cv ON cv.id = i.cv_document_id
-       WHERE i.id = $1 AND i.campaign_id = $2`,
-      [itemId, campaignId],
+    const row = await this.importRepo.findItemWithDocumentPath(
+      itemId,
+      campaignId,
     );
-    const row = item.rows[0];
     if (!row) throw new NotFoundException('Import item not found');
     if (row.status === 'confirmed') {
       throw new BadRequestException(
@@ -87,24 +81,11 @@ export class CvImportService {
       );
     }
 
-    const client = await this.db.getClient();
-    let deleteObject = true;
-    try {
-      await client.query('BEGIN');
-      await client.query('DELETE FROM cv_import_items WHERE id = $1', [itemId]);
-      if (row.cv_document_id) {
-        deleteObject = await this.cvRepo.deleteIfOrphaned(
-          row.cv_document_id,
-          client,
-        );
-      }
-      await client.query('COMMIT');
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+    const deleteObject = await this.tx.execute(async (client) => {
+      await this.importRepo.deleteItem(client, itemId);
+      if (!row.cv_document_id) return true;
+      return this.cvRepo.deleteIfOrphaned(row.cv_document_id, client);
+    });
 
     if (deleteObject) {
       const minioPath =
@@ -130,12 +111,7 @@ export class CvImportService {
   ) {
     const campaign = await this.assertCampaignAccess(userId, campaignId);
     assertCampaignNotExpired(campaign.expires_at);
-    const batch = await this.db.query(
-      `SELECT id FROM cv_import_batches
-       WHERE id = $1 AND campaign_id = $2 AND status = 'open'`,
-      [batchId, campaignId],
-    );
-    if (!batch.rows[0]) {
+    if (!(await this.importRepo.isBatchOpen(batchId, campaignId))) {
       throw new NotFoundException('Open import batch not found');
     }
     if (dto.file_size > MAX_CV_UPLOAD_BYTES) {
@@ -147,23 +123,17 @@ export class CvImportService {
       batchId,
     );
 
-    const item = await this.db.query(
-      `INSERT INTO cv_import_items
-       (batch_id, campaign_id, file_id, original_filename, status)
-       SELECT $1, $2, $3, $4, 'pending_upload'
-       WHERE EXISTS (
-         SELECT 1 FROM campaigns
-         WHERE id = $2
-           AND (expires_at IS NULL OR expires_at > clock_timestamp())
-       )
-       RETURNING *`,
-      [batchId, campaignId, presigned.file_id, dto.filename],
-    );
-    if (!item.rows[0]) throw new GoneException('Campaign has expired');
+    const item = await this.importRepo.createPendingUploadItemIfCampaignActive({
+      batchId,
+      campaignId,
+      fileId: presigned.file_id,
+      originalFilename: dto.filename,
+    });
+    if (!item) throw new GoneException('Campaign has expired');
 
     return {
       ...presigned,
-      import_item_id: item.rows[0].id,
+      import_item_id: item.id,
     };
   }
 
@@ -175,15 +145,15 @@ export class CvImportService {
   ) {
     const campaign = await this.assertCampaignAccess(userId, campaignId);
     assertCampaignNotExpired(campaign.expires_at);
-    const item = await this.db.query(
-      `SELECT * FROM cv_import_items
-       WHERE id = $1 AND batch_id = $2 AND campaign_id = $3`,
-      [dto.import_item_id, batchId, campaignId],
+    const item = await this.importRepo.findItemInBatch(
+      dto.import_item_id,
+      batchId,
+      campaignId,
     );
-    if (!item.rows[0]) {
+    if (!item) {
       throw new NotFoundException('Import item not found');
     }
-    if (item.rows[0].file_id !== dto.file_id) {
+    if (item.file_id !== dto.file_id) {
       throw new BadRequestException('file_id does not match import item');
     }
 
@@ -194,31 +164,20 @@ export class CvImportService {
     );
     const { size } = await this.files.verifyUpload(minioPath);
 
-    const client = await this.db.getClient();
-    try {
-      await client.query('BEGIN');
+    return this.tx.execute(async (client) => {
+      await this.cvRepo.insertProcessingDocument(client, {
+        id: dto.file_id,
+        userId,
+        organizationId: campaign.organization_id,
+        minioPath,
+        originalFilename: dto.original_filename,
+        fileSize: size,
+      });
 
-      await client.query(
-        `INSERT INTO cv_documents (
-           id, user_id, organization_id, minio_path,
-           original_filename, file_size, upload_timestamp, processing_status
-         ) VALUES ($1, $2, $3, $4, $5, $6, NOW(), 'processing')
-         ON CONFLICT (id) DO NOTHING`,
-        [
-          dto.file_id,
-          userId,
-          campaign.organization_id,
-          minioPath,
-          dto.original_filename,
-          size,
-        ],
-      );
-
-      await client.query(
-        `UPDATE cv_import_items
-         SET status = 'extracting', cv_document_id = $2, updated_at = NOW()
-         WHERE id = $1`,
-        [dto.import_item_id, dto.file_id],
+      await this.importRepo.markItemExtracting(
+        client,
+        dto.import_item_id,
+        dto.file_id,
       );
 
       await this.outbox.publishEvent(client, {
@@ -236,28 +195,16 @@ export class CvImportService {
         },
       });
 
-      await client.query('COMMIT');
       this.logger.log(
         `Import CV confirmed item=${dto.import_item_id} file=${dto.file_id}`,
       );
       return { import_item_id: dto.import_item_id, file_id: dto.file_id };
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   async listItems(userId: string, campaignId: string) {
     await this.assertCampaignAccess(userId, campaignId);
-    const result = await this.db.query(
-      `SELECT * FROM cv_import_items
-       WHERE campaign_id = $1
-       ORDER BY created_at DESC`,
-      [campaignId],
-    );
-    return result.rows;
+    return this.importRepo.listItemsByCampaign(campaignId);
   }
 
   async updateDraft(
@@ -267,21 +214,17 @@ export class CvImportService {
     dto: ConfirmImportDraftDto,
   ) {
     await this.assertCampaignAccess(userId, campaignId);
-    const result = await this.db.query(
-      `UPDATE cv_import_items
-       SET extracted_email = lower($1),
-           extracted_full_name = $2,
-           extracted_phone = $3,
-           updated_at = NOW()
-       WHERE id = $4 AND campaign_id = $5
-         AND status IN ('needs_review', 'ready', 'duplicate')
-       RETURNING *`,
-      [dto.email, dto.full_name, dto.phone ?? null, itemId, campaignId],
-    );
-    if (!result.rows[0]) {
+    const row = await this.importRepo.updateDraftFields({
+      itemId,
+      campaignId,
+      email: dto.email,
+      fullName: dto.full_name,
+      phone: dto.phone ?? null,
+    });
+    if (!row) {
       throw new NotFoundException('Import item not found or not editable');
     }
-    return result.rows[0];
+    return row;
   }
 
   async confirmDraft(
@@ -292,12 +235,7 @@ export class CvImportService {
   ) {
     const campaign = await this.assertCampaignAccess(userId, campaignId);
     assertCampaignNotExpired(campaign.expires_at);
-    const itemRes = await this.db.query(
-      `SELECT * FROM cv_import_items
-       WHERE id = $1 AND campaign_id = $2`,
-      [itemId, campaignId],
-    );
-    const item = itemRes.rows[0];
+    const item = await this.importRepo.findItem(itemId, campaignId);
     if (!item) throw new NotFoundException('Import item not found');
     if (!['needs_review', 'ready', 'duplicate'].includes(item.status)) {
       throw new BadRequestException('Import item cannot be confirmed yet');
@@ -307,97 +245,61 @@ export class CvImportService {
     const fullName = dto.full_name.trim();
     const phone = dto.phone?.trim() ?? null;
 
-    const client = await this.db.getClient();
-    try {
-      await client.query('BEGIN');
-
-      const duplicate = await client.query(
-        `SELECT cc.id FROM campaign_candidates cc
-         JOIN candidates c ON c.id = cc.candidate_id
-         WHERE cc.campaign_id = $1 AND lower(c.email) = lower($2)
-           AND ($3::uuid IS NULL OR cc.candidate_id <> $3)`,
-        [campaignId, email, item.candidate_id],
+    return this.tx.execute(async (client) => {
+      const duplicate = await this.candidateRepo.existsInCampaign(
+        campaignId,
+        email,
+        item.candidate_id,
+        client,
       );
-      if (duplicate.rows[0]) {
-        await client.query(
-          `UPDATE cv_import_items SET status = 'duplicate', updated_at = NOW()
-           WHERE id = $1`,
-          [itemId],
-        );
-        await client.query('ROLLBACK');
+      if (duplicate) {
+        // Written inside the transaction, so it is rolled back when the
+        // exception below propagates (same net effect as before).
+        await this.importRepo.markItemDuplicate(client, itemId);
         throw new BadRequestException(
           'A candidate with this email is already in the campaign',
         );
       }
 
-      const candidate = await client.query(
-        `INSERT INTO candidates (organization_id, email, full_name, phone)
-         VALUES ($1, $2, $3, $4)
-         ON CONFLICT (organization_id, email) DO UPDATE
-         SET full_name = EXCLUDED.full_name,
-             phone = COALESCE(EXCLUDED.phone, candidates.phone)
-         RETURNING *`,
-        [campaign.organization_id, email, fullName, phone],
+      const candidate = await this.candidateRepo.upsert(
+        {
+          organizationId: campaign.organization_id,
+          email,
+          fullName,
+          phone,
+        },
+        client,
       );
 
-      const attached = await client.query(
-        `INSERT INTO campaign_candidates (campaign_id, candidate_id, cv_document_id, status)
-         SELECT $1, $2, $3, 'PENDING'
-         WHERE EXISTS (
-           SELECT 1 FROM campaigns
-           WHERE id = $1
-             AND (expires_at IS NULL OR expires_at > clock_timestamp())
-         )
-         ON CONFLICT (campaign_id, candidate_id) DO UPDATE
-         SET cv_document_id = COALESCE(EXCLUDED.cv_document_id, campaign_candidates.cv_document_id),
-             status = 'PENDING'
-         RETURNING campaign_id`,
-        [campaignId, candidate.rows[0].id, item.cv_document_id],
-      );
-      if (!attached.rows[0]) {
+      const attached = await this.candidateRepo.linkToCampaignIfActive(client, {
+        campaignId,
+        candidateId: candidate.id,
+        cvDocumentId: item.cv_document_id,
+      });
+      if (!attached) {
         throw new GoneException('Campaign has expired');
       }
 
       if (item.cv_document_id) {
-        await client.query(
-          `UPDATE cv_documents
-           SET candidate_id = $1, organization_id = $2
-           WHERE id = $3`,
-          [candidate.rows[0].id, campaign.organization_id, item.cv_document_id],
+        await this.cvRepo.assignOwner(
+          item.cv_document_id,
+          campaign.organization_id,
+          candidate.id,
+          client,
         );
       }
 
-      const updated = await client.query(
-        `UPDATE cv_import_items
-         SET status = 'confirmed',
-             candidate_id = $1,
-             extracted_email = $2,
-             extracted_full_name = $3,
-             extracted_phone = $4,
-             updated_at = NOW()
-         WHERE id = $5
-         RETURNING *`,
-        [candidate.rows[0].id, email, fullName, phone, itemId],
-      );
-
-      await client.query('COMMIT');
-      return updated.rows[0];
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+      return this.importRepo.markItemConfirmed(client, {
+        itemId,
+        candidateId: candidate.id,
+        email,
+        fullName,
+        phone,
+      });
+    });
   }
 
   async hasPendingImports(campaignId: string): Promise<boolean> {
-    const result = await this.db.query(
-      `SELECT 1 FROM cv_import_items
-       WHERE campaign_id = $1
-         AND status IN ('pending_upload', 'uploaded', 'extracting', 'needs_review', 'duplicate')
-       LIMIT 1`,
-      [campaignId],
-    );
-    return !!result.rows[0];
+    return this.importRepo.hasPendingImports(campaignId);
   }
 }

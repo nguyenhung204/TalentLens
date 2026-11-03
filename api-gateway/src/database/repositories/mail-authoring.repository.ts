@@ -8,7 +8,7 @@ import type {
   MailDesignVersion,
   OrganizationMailDesign,
   SystemMailTemplate,
-} from '../../mail/mail-authoring.types';
+} from '../types/mail-authoring.types';
 
 @Injectable()
 export class MailAuthoringRepository extends BaseRepository {

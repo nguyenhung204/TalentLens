@@ -64,8 +64,8 @@ describe('AdminAuditService', () => {
       organization_id: null,
       payload: { candidateEmail: 'x@y.vn' },
     }));
-    const db = { query: jest.fn().mockResolvedValue({ rows }) };
-    const service = new AdminAuditService(db as never);
+    const auditLogs = { search: jest.fn().mockResolvedValue(rows) };
+    const service = new AdminAuditService(auditLogs as never);
     const cursor = encodeAuditCursor('2026-10-18T10:00:00.000001Z', SESSION);
     const page = await service.list({
       action: 'dead_letter',
@@ -74,18 +74,18 @@ describe('AdminAuditService', () => {
       cursor,
     });
 
-    const [sql, values] = db.query.mock.calls[0];
-    expect(sql).toContain('a.actor_user_id = $1::uuid');
-    expect(sql).toContain('a.action ILIKE $2');
-    expect(sql).toContain('(a.created_at, a.id) < ($3::timestamptz, $4::uuid)');
-    expect(sql).toContain('ORDER BY a.created_at DESC, a.id DESC');
-    expect(values).toEqual([
-      ACTOR,
-      'dead\\_letter%',
-      '2026-10-18T10:00:00.000001Z',
-      SESSION,
-      3,
-    ]);
+    expect(auditLogs.search).toHaveBeenCalledWith({
+      actorUserId: ACTOR,
+      actorEmailPattern: undefined,
+      actionPattern: 'dead\\_letter%',
+      entityType: undefined,
+      entityId: undefined,
+      from: undefined,
+      to: undefined,
+      cursor: { createdAt: '2026-10-18T10:00:00.000001Z', id: SESSION },
+      // one extra row to detect another page
+      limit: 3,
+    });
     expect(page.items).toHaveLength(2);
     expect(page.items[0].payload).toEqual({ candidateEmail: '[redacted]' });
     expect(decodeAuditCursor(page.nextCursor!)).toEqual({
@@ -95,15 +95,28 @@ describe('AdminAuditService', () => {
   });
 
   it('writes redacted payloads', async () => {
-    const db = { query: jest.fn().mockResolvedValue({ rows: [] }) };
-    await new AdminAuditService(db as never).record({
+    const auditLogs = {
+      insertAdminEntry: jest.fn().mockResolvedValue(undefined),
+    };
+    await new AdminAuditService(auditLogs as never).record({
       actorUserId: ACTOR,
       action: 'x',
       entityType: 'y',
       payload: { note: 'call 0901234567' },
     });
-    expect(db.query.mock.calls[0][1][4]).toBe(
+    expect(auditLogs.insertAdminEntry.mock.calls[0][0].payloadJson).toBe(
       JSON.stringify({ note: 'call [redacted]' }),
+    );
+  });
+
+  it('searches the actor by email when it is not a uuid', async () => {
+    const auditLogs = { search: jest.fn().mockResolvedValue([]) };
+    await new AdminAuditService(auditLogs as never).list({ actor: 'ad_min' });
+    expect(auditLogs.search).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorUserId: undefined,
+        actorEmailPattern: '%ad\\_min%',
+      }),
     );
   });
 });
@@ -138,23 +151,22 @@ describe('SessionOpsService', () => {
     job: { status: string; lease_expires_at: Date | null } | null,
     sessionStatus = 'completed',
   ) {
-    const client = {
-      query: jest.fn(async (sql: string, _values?: unknown): Promise<any> => {
-        if (sql.includes('media_manifest_revision FROM interview_sessions')) {
-          return { rows: [{ media_manifest_revision: 3 }] };
-        }
-        if (sql.includes('FROM rich_media_jobs'))
-          return { rows: job ? [job] : [] };
-        return { rows: [], rowCount: 1 };
-      }),
+    const client = { sentinel: 'tx-client' };
+    const sessionOps = {
+      hasTranscriptCorrectionsTable: jest.fn().mockResolvedValue(false),
+      listProblemSessions: jest.fn().mockResolvedValue([]),
+      findMediaManifestRevision: jest
+        .fn()
+        .mockResolvedValue({ media_manifest_revision: 3 }),
+      lockRichMediaJob: jest.fn().mockResolvedValue(job),
+      requeueRichMediaJob: jest.fn().mockResolvedValue(undefined),
+      enqueueRichMediaJob: jest.fn().mockResolvedValue(undefined),
+      findStatusWithQuestionCount: jest
+        .fn()
+        .mockResolvedValue({ status: sessionStatus, questions: '4' }),
     };
-    const db = {
-      query: jest.fn(async (sql: string, _values?: unknown): Promise<any> => {
-        if (sql.includes('FROM interview_sessions s WHERE s.id')) {
-          return { rows: [{ status: sessionStatus, questions: '4' }] };
-        }
-        return { rows: [], rowCount: 1 };
-      }),
+    const processedEvents = {
+      markProcessed: jest.fn().mockResolvedValue(undefined),
     };
     const tx = {
       execute: jest.fn((work: (c: unknown) => unknown) => work(client)),
@@ -162,16 +174,17 @@ describe('SessionOpsService', () => {
     const audit = { record: jest.fn().mockResolvedValue(undefined) };
     const producer = { send: jest.fn().mockResolvedValue([]) };
     const service = new SessionOpsService(
-      db as never,
+      sessionOps as never,
+      processedEvents as never,
       tx as never,
       audit as never,
       producer as never,
     );
-    return { service, client, db, audit, producer };
+    return { service, client, sessionOps, processedEvents, audit, producer };
   }
 
   it('flags a truncated problem list and filters by status', async () => {
-    const { service, db } = setup(null);
+    const { service, sessionOps } = setup(null);
     const row = (i: number) => ({
       id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
       status: 'evaluation_failed',
@@ -188,35 +201,37 @@ describe('SessionOpsService', () => {
       transcript_dirty: false,
       integrity_due: false,
     });
-    db.query.mockImplementation(async (sql: string): Promise<any> => {
-      if (sql.includes('to_regclass')) return { rows: [{ present: false }] };
-      return { rows: Array.from({ length: 201 }, (_, i) => row(i)) };
-    });
+    sessionOps.listProblemSessions.mockResolvedValue(
+      Array.from({ length: 201 }, (_, i) => row(i)),
+    );
 
     const page = await service.listProblemSessions('evaluation_failed');
 
     expect(page.capped).toBe(true);
     expect(page.items).toHaveLength(200);
     expect(page.limit).toBe(200);
-    const listCall = db.query.mock.calls.find(([sql]) =>
-      String(sql).includes('WITH base'),
+    expect(sessionOps.listProblemSessions).toHaveBeenCalledWith(
+      expect.objectContaining({
+        statuses: ['evaluation_failed'],
+        limit: 201,
+        hasTranscriptCorrections: false,
+      }),
     );
-    expect((listCall![1] as unknown[])[0]).toEqual(['evaluation_failed']);
     await expect(service.listProblemSessions('bogus')).rejects.toBeInstanceOf(
       BadRequestException,
     );
   });
 
   it('re-arms a failed rich-media job and audits it', async () => {
-    const { service, client, audit } = setup({
+    const { service, client, audit, sessionOps } = setup({
       status: 'failed',
       lease_expires_at: null,
     });
     const result = await service.retry(SESSION, 'rich_media', ACTOR);
     expect(result.result).toBe('requeued');
-    expect(client.query).toHaveBeenCalledWith(
-      expect.stringContaining("SET status = 'pending', attempt_count = 0"),
-      [SESSION],
+    expect(sessionOps.requeueRichMediaJob).toHaveBeenCalledWith(
+      client,
+      SESSION,
     );
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -228,13 +243,14 @@ describe('SessionOpsService', () => {
   });
 
   it('enqueues a missing rich-media job at the session manifest revision', async () => {
-    const { service, client } = setup(null);
+    const { service, client, sessionOps } = setup(null);
     expect((await service.retry(SESSION, 'rich_media', ACTOR)).result).toBe(
       'enqueued',
     );
-    expect(client.query).toHaveBeenCalledWith(
-      expect.stringContaining('INSERT INTO rich_media_jobs'),
-      [SESSION, 3],
+    expect(sessionOps.enqueueRichMediaJob).toHaveBeenCalledWith(
+      client,
+      SESSION,
+      3,
     );
   });
 
@@ -249,14 +265,13 @@ describe('SessionOpsService', () => {
   });
 
   it('re-triggers integrity with a pre-marked event id so the HR evaluation consumer skips it', async () => {
-    const { service, db, producer, audit } = setup(null);
+    const { service, processedEvents, producer, audit } = setup(null);
     await service.retry(SESSION, 'integrity', ACTOR);
-    const markCall = db.query.mock.calls.find(([sql]) =>
-      String(sql).includes('INSERT INTO processed_events'),
-    );
-    expect(markCall).toBeDefined();
-    const eventId = (markCall![1] as string[])[0];
+    expect(processedEvents.markProcessed).toHaveBeenCalledTimes(1);
+    const [eventId, markedTopic] = processedEvents.markProcessed.mock
+      .calls[0] as string[];
     expect(eventId).toMatch(/^admin-retry:/);
+    expect(markedTopic).toBe('session.completed');
 
     const sent = producer.send.mock.calls[0][0];
     expect(sent.topic).toBe('session.completed');
@@ -269,9 +284,9 @@ describe('SessionOpsService', () => {
     });
     expect(sent.messages[0].headers['x-replayed-by']).toBe(ACTOR);
     // marker is written before the publish
-    expect(db.query.mock.invocationCallOrder.at(-1)!).toBeLessThan(
-      producer.send.mock.invocationCallOrder[0],
-    );
+    expect(
+      processedEvents.markProcessed.mock.invocationCallOrder.at(-1)!,
+    ).toBeLessThan(producer.send.mock.invocationCallOrder[0]);
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'session.retry.integrity' }),
     );

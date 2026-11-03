@@ -5,7 +5,7 @@ import {
   Logger,
 } from '@nestjs/common';
 
-import { DatabaseService, CvRepository } from '../database';
+import { CvRepository, TransactionManager } from '../database';
 import { OutboxService } from '../outbox/outbox.service';
 
 import { CvAnalysisResult } from './interfaces';
@@ -25,7 +25,7 @@ export class CvAnalysisService {
   private readonly logger = new Logger(CvAnalysisService.name);
 
   constructor(
-    private readonly db: DatabaseService,
+    private readonly tx: TransactionManager,
     private readonly cvRepo: CvRepository,
     private readonly outboxService: OutboxService,
     private readonly hrEventsGateway: HrEventsGateway,
@@ -91,24 +91,20 @@ export class CvAnalysisService {
     // Verify CV exists and belongs to user
     await this.verifyCvOwnership(userId, fileId);
 
-    const client = await this.db.getClient();
-
     try {
-      await client.query('BEGIN');
-
-      await this.outboxService.publishEvent(client, {
-        aggregateType: 'cv_analysis',
-        aggregateId: fileId,
-        eventType: 'cv.analyze.requested',
-        topic: 'cv.analyze.requested',
-        payload: {
-          userId,
-          fileId,
-          jdId: jdId ?? null,
-        },
-      });
-
-      await client.query('COMMIT');
+      await this.tx.execute((client) =>
+        this.outboxService.publishEvent(client, {
+          aggregateType: 'cv_analysis',
+          aggregateId: fileId,
+          eventType: 'cv.analyze.requested',
+          topic: 'cv.analyze.requested',
+          payload: {
+            userId,
+            fileId,
+            jdId: jdId ?? null,
+          },
+        }),
+      );
 
       // Emit progress event for analysis start
       this.emitCvAnalysisProgress({
@@ -123,7 +119,6 @@ export class CvAnalysisService {
         `Analysis triggered for user ${userId}, fileId ${fileId}`,
       );
     } catch (error) {
-      await client.query('ROLLBACK');
       // Emit failure event
       this.emitCvAnalysisProgress({
         fileId,
@@ -133,8 +128,6 @@ export class CvAnalysisService {
         message: `Failed to start analysis: ${error instanceof Error ? error.message : String(error)}`,
       });
       throw error;
-    } finally {
-      client.release();
     }
   }
 
@@ -166,22 +159,14 @@ export class CvAnalysisService {
     fileId: string,
   ): Promise<Record<string, string[]>> {
     // Try to get from cv_structured_data table
-    const result = await this.db.query(
-      'SELECT structured_data FROM cv_structured_data WHERE file_id = $1',
-      [fileId],
-    );
+    const structured = await this.cvRepo.findStructuredDataRow(fileId);
 
-    if (result.rows.length > 0) {
-      return result.rows[0].structured_data;
+    if (structured) {
+      return structured.structured_data;
     }
 
     // Fallback: try to reconstruct from analysis_data if available
-    const analysisResult = await this.db.query(
-      'SELECT analysis_data FROM cv_analysis_results WHERE file_id = $1 LIMIT 1',
-      [fileId],
-    );
-
-    if (analysisResult.rows.length === 0) {
+    if (!(await this.cvRepo.hasAnalysisResult(fileId))) {
       throw new NotFoundException(
         'CV has not been processed yet. Please upload and wait for processing to complete.',
       );
@@ -205,25 +190,22 @@ export class CvAnalysisService {
   ): Promise<Record<string, unknown>> {
     await this.verifyCvOwnership(userId, fileId);
 
-    const client = await this.db.getClient();
     try {
-      await client.query('BEGIN');
-
-      await this.outboxService.publishEvent(client, {
-        aggregateType: 'cv_analysis',
-        aggregateId: fileId,
-        eventType: 'cv.jd_match.requested',
-        topic: 'cv.jd_match.requested',
-        payload: {
-          userId,
-          fileId,
-          mode: 'by_jd_text',
-          jdText,
-          language,
-        },
-      });
-
-      await client.query('COMMIT');
+      await this.tx.execute((client) =>
+        this.outboxService.publishEvent(client, {
+          aggregateType: 'cv_analysis',
+          aggregateId: fileId,
+          eventType: 'cv.jd_match.requested',
+          topic: 'cv.jd_match.requested',
+          payload: {
+            userId,
+            fileId,
+            mode: 'by_jd_text',
+            jdText,
+            language,
+          },
+        }),
+      );
 
       // Emit progress event for JD match start
       this.emitCvAnalysisProgress({
@@ -245,7 +227,6 @@ export class CvAnalysisService {
         jdTextLength: jdText.length,
       };
     } catch (error) {
-      await client.query('ROLLBACK');
       // Emit failure event
       this.emitCvAnalysisProgress({
         fileId,
@@ -255,8 +236,6 @@ export class CvAnalysisService {
         message: `Failed to start JD match: ${error instanceof Error ? error.message : String(error)}`,
       });
       throw error;
-    } finally {
-      client.release();
     }
   }
 
@@ -297,25 +276,9 @@ export class CvAnalysisService {
   }> {
     await this.verifyCvOwnership(userId, fileId);
 
-    const result = await this.db.query(
-      `SELECT c.id AS campaign_id, c.title AS campaign_title,
-              c.job_description_id AS jd_id,
-              jd.description_text AS jd_text
-       FROM campaign_candidates cc
-       JOIN campaigns c ON c.id = cc.campaign_id
-       LEFT JOIN job_descriptions jd ON jd.id = c.job_description_id
-       WHERE cc.cv_document_id = $1
-       UNION ALL
-       SELECT c.id, c.title, c.job_description_id, jd.description_text
-       FROM cv_import_items i
-       JOIN campaigns c ON c.id = i.campaign_id
-       LEFT JOIN job_descriptions jd ON jd.id = c.job_description_id
-       WHERE i.cv_document_id = $1
-       LIMIT 1`,
-      [fileId],
-    );
+    const row = await this.cvRepo.findCampaignJdContext(fileId);
 
-    if (result.rows.length === 0) {
+    if (!row) {
       return {
         campaign_id: null,
         campaign_title: null,
@@ -325,7 +288,6 @@ export class CvAnalysisService {
       };
     }
 
-    const row = result.rows[0];
     const jdText =
       typeof row.jd_text === 'string' && row.jd_text.trim().length > 0
         ? row.jd_text.trim()

@@ -1,15 +1,14 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { CvAnalysisService } from './cv-analysis.service';
 import { OutboxService } from '../outbox/outbox.service';
-import { CvRepository, DatabaseService } from '../database';
+import { CvRepository, TransactionManager } from '../database';
 import { HrEventsGateway } from '../realtime/hr-events.gateway';
 
 describe('CvAnalysisService JD match cache', () => {
   let service: CvAnalysisService;
 
-  const mockDb = {
-    query: jest.fn(),
-    getClient: jest.fn(),
+  const mockTx = {
+    execute: jest.fn(),
   };
 
   const mockOutboxService = {
@@ -29,7 +28,7 @@ describe('CvAnalysisService JD match cache', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         CvAnalysisService,
-        { provide: DatabaseService, useValue: mockDb },
+        { provide: TransactionManager, useValue: mockTx },
         { provide: CvRepository, useValue: mockCvRepo },
         { provide: OutboxService, useValue: mockOutboxService },
         { provide: HrEventsGateway, useValue: mockHrEventsGateway },

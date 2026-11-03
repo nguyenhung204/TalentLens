@@ -72,7 +72,7 @@ describe('AuthService', () => {
       configService,
       jwtService,
       refreshTokenStore,
-      { query: mockQuery, getClient: jest.fn() } as any,
+      { execute: jest.fn() } as any,
       {
         emailExists: jest.fn().mockImplementation(async () => false),
         findByEmail: jest.fn().mockImplementation(async () => shiftUser()),
@@ -82,6 +82,7 @@ describe('AuthService', () => {
         addRole: jest.fn(),
         linkCandidateByEmail: jest.fn().mockResolvedValue(undefined),
       } as any,
+      {} as any,
       { issue: jest.fn(), consume: jest.fn() } as any,
     );
   });

@@ -1,8 +1,8 @@
 import { MailService } from './mail.service';
+import { deliveryIdempotencyKey } from './mail-invitation.helpers';
 
 describe('MailService delivery rendering', () => {
   const service = new MailService(
-    undefined as never,
     undefined as never,
     undefined as never,
     undefined as never,
@@ -38,7 +38,6 @@ describe('MailService delivery rendering', () => {
       createOutbox: jest.fn().mockResolvedValue(undefined),
     };
     const svc = new MailService(
-      { getClient: async () => ({ release: jest.fn() }) } as never,
       { execute: (fn: (c: unknown) => unknown) => fn({}) } as never,
       repo as never,
       { findCampaignMail: jest.fn().mockResolvedValue(campaignMail) } as never,
@@ -127,16 +126,7 @@ describe('MailService delivery rendering', () => {
   });
 
   it('uses a different idempotency key when the rendered payload changes', () => {
-    const makeKey = (
-      service as unknown as {
-        deliveryIdempotencyKey: (
-          inviteId: string,
-          subject: string,
-          body: string,
-          htmlBody: string | null,
-        ) => string;
-      }
-    ).deliveryIdempotencyKey;
+    const makeKey = deliveryIdempotencyKey;
 
     expect(makeKey('invite', 'Subject', 'Body', '<p>Body</p>')).toBe(
       makeKey('invite', 'Subject', 'Body', '<p>Body</p>'),
@@ -189,7 +179,6 @@ describe('MailService delivery rendering', () => {
     };
 
     const bulkService = new MailService(
-      {} as any,
       mockTx as any,
       mockRepo as any,
       mockAuthoringRepo as any,

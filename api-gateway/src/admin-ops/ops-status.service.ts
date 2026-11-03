@@ -1,5 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { DatabaseService, TransactionManager } from '../database';
+import {
+  DeadLetterRepository,
+  LiveSessionRepository,
+  OpsStatusRepository,
+  OutboxEventRepository,
+  TransactionManager,
+} from '../database';
+import type { WorkerHeartbeatRow } from '../database/repositories/ops-status.repository';
 import { DependencyCheckerService } from '../health/dependency-checker.service';
 import { MailQueueAdminService } from '../mail/mail-queue-admin.service';
 import {
@@ -19,12 +26,7 @@ export const HEARTBEAT_WORKERS: Readonly<Record<string, string>> = {
   integrityWorker: 'integrity-worker',
 };
 
-export interface WorkerHeartbeatRow {
-  worker_name: string;
-  host: string | null;
-  last_seen_at: Date | string;
-  age_seconds: number | string;
-}
+export type { WorkerHeartbeatRow };
 
 /** up = fresh row, down = stale ("mất kết nối"), unknown = never reported. */
 export function heartbeatState(row: WorkerHeartbeatRow | undefined): {
@@ -77,13 +79,16 @@ export class OpsStatusService {
   private readonly admission: LiveSessionAdmission;
 
   constructor(
-    private readonly db: DatabaseService,
+    private readonly opsRepo: OpsStatusRepository,
+    private readonly outboxEvents: OutboxEventRepository,
+    private readonly deadLetterRepo: DeadLetterRepository,
+    private readonly liveSessionRepo: LiveSessionRepository,
     tx: TransactionManager,
     private readonly deps: DependencyCheckerService,
     private readonly kafkaLag: KafkaLagService,
     private readonly mailQueue: MailQueueAdminService,
   ) {
-    this.admission = new LiveSessionAdmission(tx);
+    this.admission = new LiveSessionAdmission(tx, liveSessionRepo);
   }
 
   async status(): Promise<OpsStatus> {
@@ -182,7 +187,10 @@ export class OpsStatusService {
     // Same predicate as admission (age cap included): abandoned rows past
     // LIVE_SESSION_MAX_AGE_MIN do not hold a seat, so they are not "live".
     return {
-      active: await countLiveSessions(this.db, this.admission.maxAgeMinutes),
+      active: await countLiveSessions(
+        this.liveSessionRepo,
+        this.admission.maxAgeMinutes,
+      ),
       capacity: this.admission.capacity,
       mode: this.admission.mode,
     };
@@ -190,20 +198,14 @@ export class OpsStatusService {
 
   private async workerHeartbeats(): Promise<Map<string, WorkerHeartbeatRow>> {
     // Age is computed by PostgreSQL so gateway/DB clock skew cannot fake it.
-    const result = await this.db.query<WorkerHeartbeatRow>(
-      `SELECT worker_name, host, last_seen_at,
-              EXTRACT(EPOCH FROM (NOW() - last_seen_at))::float8 AS age_seconds
-       FROM worker_heartbeats
-       WHERE worker_name = ANY($1::text[])`,
-      [Object.values(HEARTBEAT_WORKERS)],
+    const rows = await this.opsRepo.findWorkerHeartbeats(
+      Object.values(HEARTBEAT_WORKERS),
     );
-    return new Map(result.rows.map((row) => [row.worker_name, row]));
+    return new Map(rows.map((row) => [row.worker_name, row]));
   }
 
   private async richMedia(): Promise<Record<string, number>> {
-    const result = await this.db.query<{ status: string; count: string }>(
-      `SELECT status, COUNT(*)::text AS count FROM rich_media_jobs GROUP BY status`,
-    );
+    const rows = await this.opsRepo.countRichMediaJobsByStatus();
     const out: Record<string, number> = {
       pending: 0,
       processing: 0,
@@ -211,23 +213,12 @@ export class OpsStatusService {
       ready: 0,
       failed: 0,
     };
-    for (const row of result.rows) out[row.status] = Number(row.count);
+    for (const row of rows) out[row.status] = Number(row.count);
     return out;
   }
 
   private async outbox(): Promise<OpsStatus['outbox']> {
-    const result = await this.db.query<{
-      pending: string;
-      failed: string;
-      oldest: Date | string | null;
-    }>(
-      `SELECT COUNT(*) FILTER (WHERE status = 'pending')::text AS pending,
-              COUNT(*) FILTER (WHERE status = 'failed')::text AS failed,
-              MIN(created_at) FILTER (WHERE status = 'pending') AS oldest
-       FROM outbox_events
-       WHERE status IN ('pending', 'failed')`,
-    );
-    const row = result.rows[0];
+    const row = await this.outboxEvents.backlog();
     return {
       pending: Number(row?.pending ?? 0),
       failed: Number(row?.failed ?? 0),
@@ -236,11 +227,8 @@ export class OpsStatusService {
   }
 
   private async deadLetters(): Promise<OpsStatus['deadLetters']> {
-    const result = await this.db.query<{ topic: string; count: string }>(
-      `SELECT topic, COUNT(*)::text AS count FROM event_dead_letters
-       WHERE resolution IS NULL GROUP BY topic ORDER BY COUNT(*) DESC`,
-    );
-    const byTopic = result.rows.map((r) => ({
+    const rows = await this.deadLetterRepo.countOpenByTopic();
+    const byTopic = rows.map((r) => ({
       topic: r.topic,
       count: Number(r.count),
     }));
@@ -248,24 +236,7 @@ export class OpsStatusService {
   }
 
   private async pipeline(): Promise<OpsStatus['pipeline24h']> {
-    const result = await this.db.query<{
-      evaluating: string;
-      evaluation_failed: string;
-      integrity_missing: string;
-    }>(
-      `SELECT
-         COUNT(*) FILTER (WHERE s.status = 'evaluating')::text AS evaluating,
-         COUNT(*) FILTER (WHERE s.status = 'evaluation_failed')::text AS evaluation_failed,
-         COUNT(*) FILTER (
-           WHERE s.status IN ('completed', 'evaluating', 'evaluation_failed')
-             AND COALESCE(s.completed_at, s.created_at) < NOW() - ($1 * INTERVAL '1 minute')
-             AND NOT EXISTS (SELECT 1 FROM integrity_reports ir WHERE ir.session_id = s.id)
-         )::text AS integrity_missing
-       FROM interview_sessions s
-       WHERE COALESCE(s.completed_at, s.created_at) > NOW() - INTERVAL '24 hours'`,
-      [INTEGRITY_GRACE_MINUTES],
-    );
-    const row = result.rows[0];
+    const row = await this.opsRepo.pipelineCounts24h(INTEGRITY_GRACE_MINUTES);
     return {
       evaluating: Number(row?.evaluating ?? 0),
       evaluationFailed: Number(row?.evaluation_failed ?? 0),

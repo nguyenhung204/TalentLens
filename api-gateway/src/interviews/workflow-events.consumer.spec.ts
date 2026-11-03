@@ -1,8 +1,9 @@
-import {
-  WorkflowEventsConsumer,
-  isNonAnswerAction,
-  toAnswerStartMs,
-} from './workflow-events.consumer';
+import { WorkflowEventsConsumer } from './workflow-events.consumer';
+import { isNonAnswerAction, toAnswerStartMs } from './domain/workflow-events';
+import { AnswerProcessedHandler } from './application/workflow-events/answer-processed.handler';
+import { HandleWorkflowEventUseCase } from './application/handle-workflow-event.use-case';
+import { QuestionGeneratedHandler } from './application/workflow-events/question-generated.handler';
+import { StepFailedHandler } from './application/workflow-events/step-failed.handler';
 
 describe('WorkflowEventsConsumer answer_processed receipt', () => {
   it('closes the matching durable submission and emits its real Temporal status', async () => {
@@ -21,17 +22,14 @@ describe('WorkflowEventsConsumer answer_processed receipt', () => {
       }),
       attachQAForSession: jest.fn(),
     };
-    const consumer = new WorkflowEventsConsumer(
+    const consumer = new AnswerProcessedHandler(
       realtime as any,
-      {} as any,
-      {} as any,
       submissions as any,
       { upsertAnswer: jest.fn().mockResolvedValue({ id: 'qa-1' }) } as any,
       { execute: jest.fn((work) => work({})) } as any,
-      { deadLetter: jest.fn() } as any,
     );
 
-    await (consumer as any).handleAnswerProcessed({
+    await (consumer as any).handle({
       sessionId: 'session-1',
       submissionId: 'submission-1',
       turnId: 'session-1:T2',
@@ -69,17 +67,14 @@ describe('WorkflowEventsConsumer answer_processed receipt', () => {
       }),
     };
     const qa = { upsertAnswer: jest.fn() };
-    const consumer = new WorkflowEventsConsumer(
+    const consumer = new AnswerProcessedHandler(
       realtime as any,
-      {} as any,
-      {} as any,
       submissions as any,
       qa as any,
       { execute: jest.fn((work) => work({})) } as any,
-      { deadLetter: jest.fn() } as any,
     );
 
-    await (consumer as any).handleAnswerProcessed({
+    await (consumer as any).handle({
       sessionId: 'session-1',
       submissionId: 'submission-old',
       turnId: 'session-1:T1',
@@ -106,14 +101,11 @@ describe('WorkflowEventsConsumer answer_processed receipt', () => {
       attachQAForSession: jest.fn(),
     };
     const qa = { upsertAnswer: jest.fn().mockResolvedValue({ id: 'qa-1' }) };
-    const consumer = new WorkflowEventsConsumer(
+    const consumer = new AnswerProcessedHandler(
       realtime as any,
-      {} as any,
-      {} as any,
       submissions as any,
       qa as any,
       { execute: jest.fn((work) => work({})) } as any,
-      { deadLetter: jest.fn() } as any,
     );
     return { consumer, qa, realtime };
   }
@@ -122,7 +114,7 @@ describe('WorkflowEventsConsumer answer_processed receipt', () => {
     'keeps a spoken %s request out of interview_qa but still notifies the room',
     async (appliedAction) => {
       const { consumer, qa, realtime } = receiptConsumer();
-      await (consumer as any).handleAnswerProcessed({
+      await (consumer as any).handle({
         sessionId: 'session-1',
         submissionId: 'submission-1',
         turnId: 'session-1:T2',
@@ -139,7 +131,7 @@ describe('WorkflowEventsConsumer answer_processed receipt', () => {
 
   it('promotes a partial answer spoken before a repeat request', async () => {
     const { consumer, qa } = receiptConsumer();
-    await (consumer as any).handleAnswerProcessed({
+    await (consumer as any).handle({
       sessionId: 'session-1',
       submissionId: 'submission-1',
       turnId: 'session-1:T2',
@@ -165,13 +157,19 @@ describe('WorkflowEventsConsumer poison messages', () => {
     const realtime = { sendSessionEvaluation: jest.fn() };
     const deadLetters = { deadLetter: jest.fn().mockResolvedValue(undefined) };
     const sessionCompletion = { markSystemFailed: jest.fn() };
+    const useCase = new HandleWorkflowEventUseCase(
+      new QuestionGeneratedHandler(realtime as any),
+      new AnswerProcessedHandler(
+        realtime as any,
+        {} as any,
+        {} as any,
+        { execute: jest.fn((work) => work({})) } as any,
+      ),
+      new StepFailedHandler(realtime as any, sessionCompletion as any),
+    );
     const consumer = new WorkflowEventsConsumer(
-      realtime as any,
       {} as any,
-      sessionCompletion as any,
-      {} as any,
-      {} as any,
-      { execute: jest.fn((work) => work({})) } as any,
+      useCase,
       deadLetters as any,
     );
     return { consumer, deadLetters, sessionCompletion };
@@ -267,17 +265,14 @@ describe('answer start promotion (PiP timeline anchor)', () => {
       attachQAForSession: jest.fn(),
     };
     const qa = { upsertAnswer: jest.fn().mockResolvedValue({ id: 'qa-1' }) };
-    const consumer = new WorkflowEventsConsumer(
+    const consumer = new AnswerProcessedHandler(
       { sendTurnProcessed: jest.fn() } as any,
-      {} as any,
-      {} as any,
       submissions as any,
       qa as any,
       { execute: jest.fn((work) => work({})) } as any,
-      { deadLetter: jest.fn() } as any,
     );
 
-    await (consumer as any).handleAnswerProcessed({
+    await (consumer as any).handle({
       sessionId: 'session-1',
       submissionId: 'submission-1',
       turnId: 'session-1:T2',

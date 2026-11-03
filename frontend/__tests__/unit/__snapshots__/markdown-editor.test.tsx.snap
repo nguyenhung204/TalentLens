@@ -1,0 +1,9 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`MarkdownEditor > empty value renders one empty paragraph and applies placeholder / minHeight 1`] = `"<p><br class="ProseMirror-trailingBreak"></p>"`;
+
+exports[`MarkdownEditor > external value changes replace the content without emitting onChange 1`] = `"<h2>Second</h2><ul><li><p>x</p></li></ul><p><br class="ProseMirror-trailingBreak"></p>"`;
+
+exports[`MarkdownEditor > hydrates markdown into rich DOM (snapshot) and renders the toolbar 1`] = `"<h1>Title</h1><h2>Sub</h2><h3>Third</h3><p>Plain <strong>bold</strong> and <em>ital</em> and <s>gone</s> and <code>code</code> &amp; &lt;tag&gt;</p><ul><li><p>one</p></li><li><p>two with <strong>b</strong></p></li></ul><ol><li><p>first</p></li><li><p>second</p></li></ol><blockquote><p>quoted</p></blockquote><hr><pre><code>let a = 1 &lt; 2;</code></pre>"`;
+
+exports[`MarkdownEditor > toolbar actions emit markdown through onChange 1`] = `"- hello"`;

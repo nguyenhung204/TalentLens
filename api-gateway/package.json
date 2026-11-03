@@ -18,7 +18,10 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
-    "proto:generate": "node ../scripts/proto-gen-ts.js"
+    "proto:generate": "node ../scripts/proto-gen-ts.js",
+    "pg:up": "docker compose -f test/pg/docker-compose.pg-test.yml up -d --wait && node test/pg/apply-schema.mjs",
+    "pg:down": "docker compose -f test/pg/docker-compose.pg-test.yml down -v",
+    "test:pg": "jest --config test/pg/jest-pg.json --runInBand"
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.12.0",

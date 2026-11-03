@@ -16,23 +16,21 @@ const SESSION = {
   pip_status: 'ready',
 };
 
-/** Routes SQL by shape: membership join, admin lookup, audit insert. */
+/** Repository mocks: membership lookup, admin lookup, admin audit insert. */
 function makeDb(opts: { member: boolean; exists?: boolean }) {
-  const audits: unknown[][] = [];
-  const query = jest.fn(async (sql: string, params: unknown[] = []) => {
-    if (sql.includes('INSERT INTO audit_logs')) {
-      audits.push(params);
-      return { rows: [], rowCount: 1 };
-    }
-    if (sql.includes('organization_members')) {
-      return { rows: opts.member ? [SESSION] : [] };
-    }
-    if (sql.includes('FROM interview_sessions')) {
-      return { rows: opts.exists === false ? [] : [SESSION] };
-    }
-    return { rows: [] };
-  });
-  return { db: { query }, audits, query };
+  const audits: Array<Record<string, unknown>> = [];
+  const queries = {
+    findForMember: jest.fn(async () => (opts.member ? SESSION : null)),
+    findForPlatformAdmin: jest.fn(async () =>
+      opts.exists === false ? null : SESSION,
+    ),
+  };
+  const auditLog = {
+    recordAdminReportAccess: jest.fn(async (input: Record<string, unknown>) => {
+      audits.push(input);
+    }),
+  };
+  return { queries, auditLog, audits };
 }
 
 describe('isPlatformAdmin', () => {
@@ -45,8 +43,8 @@ describe('isPlatformAdmin', () => {
 
 describe('ReportAccessService', () => {
   it('lets an organization member in without an admin audit row', async () => {
-    const { db, audits } = makeDb({ member: true });
-    const access = new ReportAccessService(db as never);
+    const { queries, auditLog, audits } = makeDb({ member: true });
+    const access = new ReportAccessService(queries as never, auditLog as never);
 
     await expect(access.load('u1', 's1')).resolves.toMatchObject({
       organizationId: 'org-1',
@@ -55,8 +53,8 @@ describe('ReportAccessService', () => {
   });
 
   it('keeps the 404 for a recruiter who is not a member', async () => {
-    const { db, audits } = makeDb({ member: false });
-    const access = new ReportAccessService(db as never);
+    const { queries, auditLog, audits } = makeDb({ member: false });
+    const access = new ReportAccessService(queries as never, auditLog as never);
 
     await expect(access.load('u1', 's1')).rejects.toBeInstanceOf(
       NotFoundException,
@@ -68,8 +66,8 @@ describe('ReportAccessService', () => {
   });
 
   it('lets a platform admin open any organization report and audits it', async () => {
-    const { db, audits } = makeDb({ member: false });
-    const access = new ReportAccessService(db as never);
+    const { queries, auditLog, audits } = makeDb({ member: false });
+    const access = new ReportAccessService(queries as never, auditLog as never);
 
     const result = await access.assertReportReady('admin-1', 's1', {
       platformAdmin: true,
@@ -78,19 +76,22 @@ describe('ReportAccessService', () => {
 
     expect(result).toMatchObject({ sessionId: 's1', organizationId: 'org-1' });
     expect(audits).toHaveLength(1);
-    expect(audits[0]).toEqual([
-      'org-1',
-      'admin-1',
-      ADMIN_REPORT_ACCESS_ACTION,
-      's1',
-      're_evaluate',
-      '30',
-    ]);
+    expect(audits[0]).toEqual({
+      organizationId: 'org-1',
+      actorUserId: 'admin-1',
+      action: ADMIN_REPORT_ACCESS_ACTION,
+      sessionId: 's1',
+      operation: 're_evaluate',
+      dedupeMinutes: 30,
+    });
   });
 
   it('still 404s for an admin when the session does not exist', async () => {
-    const { db, audits } = makeDb({ member: false, exists: false });
-    const access = new ReportAccessService(db as never);
+    const { queries, auditLog, audits } = makeDb({
+      member: false,
+      exists: false,
+    });
+    const access = new ReportAccessService(queries as never, auditLog as never);
 
     await expect(
       access.load('admin-1', 'missing', { platformAdmin: true }),
@@ -99,13 +100,9 @@ describe('ReportAccessService', () => {
   });
 
   it('never lets a failed audit write hide the report from the admin', async () => {
-    const { db, query } = makeDb({ member: false });
-    const base = query.getMockImplementation()!;
-    query.mockImplementation(async (sql: string, params?: unknown[]) => {
-      if (sql.includes('INSERT INTO audit_logs')) throw new Error('db hiccup');
-      return base(sql, params);
-    });
-    const access = new ReportAccessService(db as never);
+    const { queries, auditLog } = makeDb({ member: false });
+    auditLog.recordAdminReportAccess.mockRejectedValue(new Error('db hiccup'));
+    const access = new ReportAccessService(queries as never, auditLog as never);
 
     await expect(
       access.load('admin-1', 's1', { platformAdmin: true }),
@@ -123,14 +120,13 @@ describe('report readiness gate', () => {
   });
 
   function gateDb(row: Record<string, unknown>) {
-    const query = jest.fn((sql: string) =>
-      Promise.resolve(
-        sql.includes('organization_members')
-          ? { rows: [{ ...SESSION, job_status: null, ...row }] }
-          : { rows: [] },
+    const queries = {
+      findForMember: jest.fn(() =>
+        Promise.resolve({ ...SESSION, job_status: null, ...row }),
       ),
-    );
-    return new ReportAccessService({ query } as never);
+      findForPlatformAdmin: jest.fn(() => Promise.resolve(null)),
+    };
+    return new ReportAccessService(queries as never, {} as never);
   }
 
   it('opens the report when the PiP render failed', async () => {
@@ -160,33 +156,34 @@ describe('report readiness gate', () => {
 
 describe('MediaSessionAccess.assertReadAccess', () => {
   function mediaDb(isMember: boolean) {
-    const audits: unknown[][] = [];
-    const query = jest.fn(async (sql: string, params: unknown[] = []) => {
-      if (sql.includes('INSERT INTO audit_logs')) {
-        audits.push(params);
-        return { rows: [] };
-      }
-      if (sql.includes('FROM interview_sessions s WHERE s.id')) {
-        return {
-          rows: [
-            {
-              id: 's1',
-              user_id: 'cand-1',
-              campaign_id: 'camp-1',
-              status: 'completed',
-            },
-          ],
-        };
-      }
-      if (sql.includes('organization_members')) {
-        return { rows: isMember ? [{ '?column?': 1 }] : [] };
-      }
-      if (sql.includes('FROM campaigns WHERE id')) {
-        return { rows: [{ organization_id: 'org-1' }] };
-      }
-      return { rows: [] };
-    });
-    return { access: new MediaSessionAccess({ query } as never), audits };
+    const audits: Array<Record<string, unknown>> = [];
+    const auditLog = {
+      recordAdminReportAccess: jest.fn(
+        async (input: Record<string, unknown>) => {
+          audits.push(input);
+        },
+      ),
+    };
+    const sessions = {
+      findForMediaReadAccess: jest.fn(async () => ({
+        id: 's1',
+        user_id: 'cand-1',
+        campaign_id: 'camp-1',
+        status: 'completed',
+      })),
+    };
+    const campaigns = {
+      isOrgMemberOfCampaign: jest.fn(async () => isMember),
+      findOrganizationId: jest.fn(async () => 'org-1'),
+    };
+    return {
+      access: new MediaSessionAccess(
+        sessions as never,
+        campaigns as never,
+        auditLog as never,
+      ),
+      audits,
+    };
   }
 
   it('forbids a non-member recruiter', async () => {
@@ -202,9 +199,12 @@ describe('MediaSessionAccess.assertReadAccess', () => {
     await expect(
       access.assertReadAccess('admin-1', 's1', { platformAdmin: true }),
     ).resolves.toMatchObject({ id: 's1' });
-    expect(audits[0]).toEqual(
-      expect.arrayContaining(['org-1', 'admin-1', 's1', 'media_read']),
-    );
+    expect(audits[0]).toMatchObject({
+      organizationId: 'org-1',
+      actorUserId: 'admin-1',
+      sessionId: 's1',
+      operation: 'media_read',
+    });
   });
 
   it('does not audit an admin who is also a member', async () => {

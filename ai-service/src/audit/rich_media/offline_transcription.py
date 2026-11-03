@@ -6,29 +6,25 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
-import uuid
 from typing import Any
 
-from kafka.serializer import Serializer
+from messaging.offline_ready import (  # noqa: F401 - re-exported for scripts/tests
+    JsonValueSerializer,
+    publish_offline_ready,
+)
+
+from .transcript_repository import (
+    count_answers_with_audio_and_decision,
+    fetch_answer_for_write_back,
+    mark_live_transcript_kept,
+    set_transcript_source_if_unset,
+    update_answer_text,
+)
 
 logger = logging.getLogger(__name__)
 
 
-class JsonValueSerializer(Serializer):
-    """Kafka-python 3.x-compatible JSON value serializer."""
-
-    def serialize(
-        self,
-        topic: str,
-        headers: list[tuple[str, bytes]],
-        data: Any,
-    ) -> bytes | None:
-        del topic, headers
-        return json.dumps(data).encode("utf-8") if data is not None else None
-
-_OFFLINE_READY_TOPIC = "stt.offline.ready"
 _TOKEN = re.compile(r"[^\wÀ-ỹ]+", re.UNICODE)
 
 
@@ -73,95 +69,58 @@ def write_back_answer_text(
     offline = (offline_text or "").strip()
     if not offline:
         return False
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT qa.id, qa.answer_text, qa.feedback, qa.question_text,
-                   COALESCE(candidate.full_name, ''),
-                   COALESCE(cv.structured_data::text, ''),
-                   COALESCE(jd.description_text, ''),
-                   COALESCE(jd.competencies::text, '')
-              FROM interview_qa AS qa
-              JOIN interview_sessions AS session ON session.id = qa.session_id
-              LEFT JOIN candidates AS candidate ON candidate.id = session.candidate_id
-              LEFT JOIN cv_documents AS cv ON cv.id = session.cv_document_id
-              LEFT JOIN job_descriptions AS jd ON jd.id = session.job_description_id
-             WHERE session_id = %s AND question_index = %s
-             LIMIT 1
-            """,
-            (session_id, question_index),
-        )
-        row = cur.fetchone()
-        if not row:
-            return False
-        qa_id, live_text, feedback = row[0], row[1] or "", row[2]
-        question, candidate_name, cv_data, jd_text, competencies = row[3:]
-        candidate = offline
-        source = "offline"
-        confidence: float | None = None
-        if not should_prefer_offline(str(live_text), offline):
-            from .transcript_adjudication import adjudicate_transcript
+    row = fetch_answer_for_write_back(conn, session_id, question_index)
+    if not row:
+        return False
+    qa_id, live_text, feedback = row[0], row[1] or "", row[2]
+    question, candidate_name, cv_data, jd_text, competencies = row[3:]
+    candidate = offline
+    source = "offline"
+    confidence: float | None = None
+    if not should_prefer_offline(str(live_text), offline):
+        from .transcript_adjudication import adjudicate_transcript
 
-            decision = adjudicate_transcript(
-                live=str(live_text),
-                offline=offline,
-                question=str(question or ""),
-                candidate_name=str(candidate_name or ""),
-                cv_and_jd_context="\n".join(
-                    str(value or "") for value in (cv_data, jd_text, competencies)
-                ),
-            )
-            if decision and decision.source in {"offline", "llm_adjudicated"}:
-                candidate, source, confidence = (
-                    decision.text,
-                    decision.source,
-                    decision.confidence,
-                )
-            else:
-                candidate = ""
-        if not candidate:
-            cur.execute(
-                """
-                UPDATE interview_qa
-                   SET feedback = COALESCE(feedback, '{}'::jsonb)
-                     || jsonb_build_object(
-                          'transcript_source', 'live_kept',
-                          'answer_text_offline', %s::text
-                        )
-                 WHERE id = %s
-                """,
-                (offline, qa_id),
-            )
-            conn.commit()
-            return False
-
-        fb: dict[str, Any] = {}
-        if isinstance(feedback, dict):
-            fb = dict(feedback)
-        elif isinstance(feedback, str) and feedback.strip():
-            try:
-                parsed = json.loads(feedback)
-                if isinstance(parsed, dict):
-                    fb = parsed
-            except json.JSONDecodeError:
-                fb = {}
-        fb["answer_text_live"] = str(live_text or "")
-        fb["answer_text_offline"] = offline
-        fb["transcript_source"] = source
-        if confidence is not None:
-            fb["transcript_adjudication"] = {
-                "confidence": confidence,
-                "mode": "bounded_glossary_repair",
-            }
-        cur.execute(
-            """
-            UPDATE interview_qa
-               SET answer_text = %s,
-                   feedback = COALESCE(feedback, '{}'::jsonb) || %s::jsonb
-             WHERE id = %s
-            """,
-            (candidate, json.dumps(fb), qa_id),
+        decision = adjudicate_transcript(
+            live=str(live_text),
+            offline=offline,
+            question=str(question or ""),
+            candidate_name=str(candidate_name or ""),
+            cv_and_jd_context="\n".join(
+                str(value or "") for value in (cv_data, jd_text, competencies)
+            ),
         )
+        if decision and decision.source in {"offline", "llm_adjudicated"}:
+            candidate, source, confidence = (
+                decision.text,
+                decision.source,
+                decision.confidence,
+            )
+        else:
+            candidate = ""
+    if not candidate:
+        mark_live_transcript_kept(conn, qa_id, offline)
+        conn.commit()
+        return False
+
+    fb: dict[str, Any] = {}
+    if isinstance(feedback, dict):
+        fb = dict(feedback)
+    elif isinstance(feedback, str) and feedback.strip():
+        try:
+            parsed = json.loads(feedback)
+            if isinstance(parsed, dict):
+                fb = parsed
+        except json.JSONDecodeError:
+            fb = {}
+    fb["answer_text_live"] = str(live_text or "")
+    fb["answer_text_offline"] = offline
+    fb["transcript_source"] = source
+    if confidence is not None:
+        fb["transcript_adjudication"] = {
+            "confidence": confidence,
+            "mode": "bounded_glossary_repair",
+        }
+    update_answer_text(conn, qa_id, candidate, json.dumps(fb))
     conn.commit()
     logger.info(
         "Offline write-back session=%s q=%s chars=%d",
@@ -180,74 +139,17 @@ def mark_offline_attempted(
     source: str = "offline_failed",
 ) -> None:
     """Mark a QA row so the Temporal gate does not wait forever."""
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            UPDATE interview_qa
-               SET feedback = COALESCE(feedback, '{}'::jsonb)
-                 || jsonb_build_object('transcript_source', %s::text)
-             WHERE session_id = %s
-               AND question_index = %s
-               AND COALESCE(feedback->>'transcript_source', '') = ''
-            """,
-            (source, session_id, question_index),
-        )
+    set_transcript_source_if_unset(conn, session_id, question_index, source)
     conn.commit()
 
 
 def session_offline_ready(conn, session_id: str) -> bool:
     """True when every answer with audio has an offline decision recorded."""
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT
-              COUNT(*) FILTER (
-                WHERE NULLIF(BTRIM(answer_audio_path), '') IS NOT NULL
-              ) AS with_audio,
-              COUNT(*) FILTER (
-                WHERE NULLIF(BTRIM(answer_audio_path), '') IS NOT NULL
-                  AND COALESCE(feedback->>'transcript_source', '') <> ''
-              ) AS decided
-            FROM interview_qa
-            WHERE session_id = %s
-            """,
-            (session_id,),
-        )
-        row = cur.fetchone()
+    row = count_answers_with_audio_and_decision(conn, session_id)
     if not row:
         return True
     with_audio, decided = int(row[0] or 0), int(row[1] or 0)
     return with_audio == 0 or decided >= with_audio
-
-
-def publish_offline_ready(session_id: str) -> None:
-    """Best-effort Kafka emit for Temporal offline gate."""
-    brokers = os.environ.get("KAFKA_BROKERS", "kafka:9092")
-    try:
-        from kafka import KafkaProducer
-
-        producer = KafkaProducer(
-            bootstrap_servers=brokers.split(","),
-            value_serializer=JsonValueSerializer(),
-        )
-        payload = {
-            "event_type": "stt.offline.ready",
-            "sessionId": session_id,
-            "session_id": session_id,
-        }
-        event_id = str(uuid.uuid4())
-        payload["event_id"] = event_id
-        producer.send(
-            _OFFLINE_READY_TOPIC,
-            key=session_id.encode("utf-8"),
-            value=payload,
-            headers=[("event_id", event_id.encode("utf-8"))],
-        )
-        producer.flush(timeout=5)
-        producer.close(timeout=5)
-        logger.info("Published %s for session=%s", _OFFLINE_READY_TOPIC, session_id)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Failed to publish %s session=%s: %s", _OFFLINE_READY_TOPIC, session_id, exc)
 
 
 def maybe_emit_offline_ready(conn, session_id: str) -> bool:

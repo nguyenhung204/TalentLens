@@ -68,9 +68,10 @@ describe('statusesThatMayBecome', () => {
 });
 
 describe('MailWebhookService', () => {
-  const query = jest.fn();
+  const insertWebhookEvent = jest.fn();
+  const applyWebhookStatus = jest.fn();
   const service = new MailWebhookService(
-    { query } as never,
+    { insertWebhookEvent, applyWebhookStatus } as never,
     {
       get: (key: string) =>
         key === 'RESEND_WEBHOOK_SECRET' ? SECRET : undefined,
@@ -78,9 +79,10 @@ describe('MailWebhookService', () => {
   );
 
   beforeEach(() => {
-    query.mockReset();
-    query.mockResolvedValueOnce({ rows: [{ id: 'row-1' }] });
-    query.mockResolvedValueOnce({ rows: [] });
+    insertWebhookEvent.mockReset();
+    applyWebhookStatus.mockReset();
+    insertWebhookEvent.mockResolvedValue(true);
+    applyWebhookStatus.mockResolvedValue(undefined);
   });
 
   it('records a complaint on an already-delivered mail', async () => {
@@ -91,16 +93,18 @@ describe('MailWebhookService', () => {
 
     await service.receiveResendWebhook(headers, rawBody);
 
-    const [sql, params] = query.mock.calls[1] as [string, unknown[]];
-    expect(sql).toContain('status = ANY($3::text[])');
-    expect(params[0]).toBe('msg-1');
-    expect(params[1]).toBe('COMPLAINED');
-    expect(params[2]).toContain('DELIVERED');
+    const [messageId, status, allowed] = applyWebhookStatus.mock.calls[0] as [
+      string,
+      string,
+      string[],
+    ];
+    expect(messageId).toBe('msg-1');
+    expect(status).toBe('COMPLAINED');
+    expect(allowed).toContain('DELIVERED');
   });
 
   it('skips the status update for a duplicate event', async () => {
-    query.mockReset();
-    query.mockResolvedValueOnce({ rows: [] });
+    insertWebhookEvent.mockResolvedValue(false);
     const { headers, rawBody } = signedRequest({
       type: 'email.delivered',
       email_id: 'msg-1',
@@ -108,7 +112,8 @@ describe('MailWebhookService', () => {
 
     await service.receiveResendWebhook(headers, rawBody);
 
-    expect(query).toHaveBeenCalledTimes(1);
+    expect(insertWebhookEvent).toHaveBeenCalledTimes(1);
+    expect(applyWebhookStatus).not.toHaveBeenCalled();
   });
 
   it('rejects a bad signature before touching the database', async () => {
@@ -123,7 +128,7 @@ describe('MailWebhookService', () => {
         rawBody,
       ),
     ).rejects.toThrow(BadRequestException);
-    expect(query).not.toHaveBeenCalled();
+    expect(insertWebhookEvent).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -142,13 +147,11 @@ describe('MailWebhookService', () => {
       await expect(
         service.receiveResendWebhook(headers, rawBody),
       ).rejects.toThrow('timestamp out of range');
-      expect(query).not.toHaveBeenCalled();
+      expect(insertWebhookEvent).not.toHaveBeenCalled();
     },
   );
 
   it('accepts a timestamp inside the tolerance window', async () => {
-    query.mockResolvedValueOnce({ rows: [{ id: 'row' }] });
-    query.mockResolvedValueOnce({ rows: [] });
     const timestamp = String(
       Math.floor(Date.now() / 1000) - WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS + 5,
     );

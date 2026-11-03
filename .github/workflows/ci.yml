@@ -181,3 +181,63 @@ jobs:
       - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  arch-guardrails:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+          cache-dependency-path: api-gateway/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - run: pip install -e "ai-service[dev]"
+      - name: File length, allowlist ratchet, frozen contract names
+        run: |
+          node scripts/arch/check-file-length.mjs
+          node scripts/arch/check-allowlist-ratchet.mjs
+          node scripts/arch/contract.mjs
+      - name: ai-service layering test (ast)
+        run: python -m pytest tests/test_architecture.py -q -p no:cacheprovider
+        working-directory: ai-service
+      - name: workflow-service archtest + vet
+        run: |
+          go test ./internal/archtest/... -count=1
+          go vet ./...
+        working-directory: workflow-service
+      - run: npm ci
+        working-directory: api-gateway
+      - name: api-gateway route / HTTP error contract
+        run: npx jest --config test/contract/jest-contract.json
+        working-directory: api-gateway
+
+  api-gateway-pg:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: api-gateway
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+          cache-dependency-path: api-gateway/package-lock.json
+      - run: npm ci
+      - name: Throwaway PostgreSQL (container interview-pg-test, port 55432) + schema
+        run: npm run pg:up
+      - name: Repository / transaction tests on real PostgreSQL
+        run: npm run test:pg
+      - name: Tear down
+        if: always()
+        run: npm run pg:down

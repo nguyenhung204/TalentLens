@@ -16,7 +16,13 @@ jest.mock('../grpc-client', () => ({
 }));
 
 import { InterviewController } from './interview.controller';
-import { InterviewService } from './interview.service';
+import { CreateSessionUseCase } from './application/create-session.use-case';
+import { SubmitAnswerUseCase } from './application/submit-answer.use-case';
+import { GetAnswerSubmissionUseCase } from './application/get-answer-submission.use-case';
+import { GetInterviewCheckpointUseCase } from './application/get-interview-checkpoint.use-case';
+import { StartInterviewUseCase } from './application/start-interview.use-case';
+import { EndSessionUseCase } from './application/end-session.use-case';
+import { MarkAwaitingMediaUseCase } from './application/mark-awaiting-media.use-case';
 import { InterviewProctoringService } from './interview-proctoring.service';
 import { CreateSessionDto } from './dto/create-session.dto';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
@@ -24,9 +30,9 @@ import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 describe('InterviewController', () => {
   let controller: InterviewController;
   let mockService: {
-    createSession: jest.Mock;
-    submitAnswer: jest.Mock;
-    getAnswerSubmission: jest.Mock;
+    createSession: { execute: jest.Mock };
+    submitAnswer: { execute: jest.Mock };
+    getAnswerSubmission: { execute: jest.Mock };
   };
 
   const mockUser: JwtPayload = {
@@ -37,15 +43,24 @@ describe('InterviewController', () => {
 
   beforeEach(async () => {
     mockService = {
-      createSession: jest.fn(),
-      submitAnswer: jest.fn(),
-      getAnswerSubmission: jest.fn(),
+      createSession: { execute: jest.fn() },
+      submitAnswer: { execute: jest.fn() },
+      getAnswerSubmission: { execute: jest.fn() },
     };
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [InterviewController],
       providers: [
-        { provide: InterviewService, useValue: mockService },
+        { provide: CreateSessionUseCase, useValue: mockService.createSession },
+        { provide: SubmitAnswerUseCase, useValue: mockService.submitAnswer },
+        {
+          provide: GetAnswerSubmissionUseCase,
+          useValue: mockService.getAnswerSubmission,
+        },
+        { provide: GetInterviewCheckpointUseCase, useValue: {} },
+        { provide: StartInterviewUseCase, useValue: {} },
+        { provide: EndSessionUseCase, useValue: {} },
+        { provide: MarkAwaitingMediaUseCase, useValue: {} },
         {
           provide: InterviewProctoringService,
           useValue: {
@@ -75,12 +90,15 @@ describe('InterviewController', () => {
         created_at: new Date(),
       };
 
-      mockService.createSession.mockResolvedValue(mockSession);
+      mockService.createSession.execute.mockResolvedValue(mockSession);
 
       const result = await controller.createSession(mockUser, dto);
 
       expect(result).toEqual(mockSession);
-      expect(mockService.createSession).toHaveBeenCalledWith(mockUser.sub, dto);
+      expect(mockService.createSession.execute).toHaveBeenCalledWith(
+        mockUser.sub,
+        dto,
+      );
     });
   });
 
@@ -107,12 +125,15 @@ describe('InterviewController', () => {
         created_at: new Date(),
       };
 
-      mockService.submitAnswer.mockResolvedValue(mockQA);
+      mockService.submitAnswer.execute.mockResolvedValue(mockQA);
 
       const result = await controller.submitAnswer(mockUser, dto);
 
       expect(result).toEqual(mockQA);
-      expect(mockService.submitAnswer).toHaveBeenCalledWith(mockUser.sub, dto);
+      expect(mockService.submitAnswer.execute).toHaveBeenCalledWith(
+        mockUser.sub,
+        dto,
+      );
     });
   });
 
@@ -129,12 +150,12 @@ describe('InterviewController', () => {
         error_message: null,
         updated_at: new Date(),
       };
-      mockService.getAnswerSubmission.mockResolvedValue(recovered);
+      mockService.getAnswerSubmission.execute.mockResolvedValue(recovered);
 
       await expect(
         controller.getAnswerSubmission(mockUser, 'session-1', 'submission-1'),
       ).resolves.toEqual(recovered);
-      expect(mockService.getAnswerSubmission).toHaveBeenCalledWith(
+      expect(mockService.getAnswerSubmission.execute).toHaveBeenCalledWith(
         mockUser.sub,
         'session-1',
         'submission-1',
@@ -193,11 +214,11 @@ describe('InterviewController', () => {
         status: 'created',
         created_at: new Date(),
       };
-      mockService.createSession.mockResolvedValue(mockSession);
+      mockService.createSession.execute.mockResolvedValue(mockSession);
 
       await controller.createSession(mockUser, dto);
 
-      expect(mockService.createSession).toHaveBeenCalledWith(
+      expect(mockService.createSession.execute).toHaveBeenCalledWith(
         mockUser.sub,
         expect.objectContaining({ language_preference: 'en' }),
       );
@@ -225,11 +246,11 @@ describe('InterviewController', () => {
         status: 'created',
         created_at: new Date(),
       };
-      mockService.createSession.mockResolvedValue(mockSession);
+      mockService.createSession.execute.mockResolvedValue(mockSession);
 
       await controller.createSession(mockUser, dto);
 
-      expect(mockService.createSession).toHaveBeenCalledWith(
+      expect(mockService.createSession.execute).toHaveBeenCalledWith(
         mockUser.sub,
         expect.objectContaining({ language_preference: 'vi' }),
       );

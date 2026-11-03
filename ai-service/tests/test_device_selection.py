@@ -183,7 +183,7 @@ class TestSttDeviceSettingWiring:
     def test_server_reads_stt_device_setting(self):
         from pathlib import Path
 
-        src = (Path(__file__).resolve().parents[1] / "src" / "server.py").read_text(
+        src = (Path(__file__).resolve().parents[1] / "src" / "server_bootstrap.py").read_text(
             encoding="utf-8"
         )
         assert 'cfg.get("stt.device"' in src

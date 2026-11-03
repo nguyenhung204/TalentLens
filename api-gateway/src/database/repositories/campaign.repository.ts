@@ -1,8 +1,4 @@
-import {
-  Injectable,
-  ForbiddenException,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { BaseRepository } from '../base.repository';
 
@@ -24,28 +20,26 @@ export interface CampaignRow {
  */
 @Injectable()
 export class CampaignRepository extends BaseRepository {
-  /** Assert user is a member of the organization. Throws ForbiddenException. */
-  async assertOrgMember(userId: string, orgId: string): Promise<void> {
+  /** True when the user is a member of the organization. */
+  async isOrgMember(userId: string, orgId: string): Promise<boolean> {
     const row = await this.queryOne(
       'SELECT 1 FROM organization_members WHERE org_id = $1 AND user_id = $2',
       [orgId, userId],
     );
-    if (!row) throw new ForbiddenException('Organization access denied');
+    return !!row;
   }
 
-  /** Get campaign with org membership check. */
-  async findScopedOrFail(
+  /** Get campaign with org membership check; null when absent or not a member. */
+  async findScoped(
     userId: string,
     campaignId: string,
-  ): Promise<CampaignRow> {
-    const row = await this.queryOne<CampaignRow>(
+  ): Promise<CampaignRow | null> {
+    return this.queryOne<CampaignRow>(
       `SELECT c.* FROM campaigns c
        JOIN organization_members om ON om.org_id = c.organization_id
        WHERE c.id = $1 AND om.user_id = $2`,
       [campaignId, userId],
     );
-    if (!row) throw new NotFoundException('Campaign not found');
-    return row;
   }
 
   async create(
@@ -151,5 +145,28 @@ export class CampaignRepository extends BaseRepository {
       [campaignId],
     );
     return !!row;
+  }
+
+  /** True when the user belongs to the organization that owns the campaign. */
+  async isOrgMemberOfCampaign(
+    campaignId: string,
+    userId: string,
+  ): Promise<boolean> {
+    const row = await this.queryOne(
+      `SELECT 1 FROM campaigns c
+       JOIN organization_members om ON om.org_id = c.organization_id
+       WHERE c.id = $1 AND om.user_id = $2`,
+      [campaignId, userId],
+    );
+    return !!row;
+  }
+
+  /** Owning organization of a campaign; null when missing or unset. */
+  async findOrganizationId(campaignId: string | null): Promise<string | null> {
+    const row = await this.queryOne<{ organization_id: string | null }>(
+      `SELECT organization_id FROM campaigns WHERE id = $1`,
+      [campaignId ?? null],
+    );
+    return row?.organization_id ?? null;
   }
 }

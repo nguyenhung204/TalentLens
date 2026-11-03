@@ -1,0 +1,23 @@
+{
+  "fileLength": {},
+  "eslint": {
+    "api-gateway": {
+      "controller-no-database": [],
+      "service-no-raw-db": [
+        "src/health/dependency-checker.service.ts"
+      ],
+      "repository-purity": [],
+      "domain-pure": []
+    },
+    "frontend": {
+      "ui-no-direct-fetch": []
+    }
+  },
+  "python": {
+    "forbidden-import": {},
+    "sql-outside-repository": []
+  },
+  "intentionalExceptions": {
+    "api-gateway/service-no-raw-db/src/health/dependency-checker.service.ts": "Health probe: DatabaseService.ping() is infrastructure liveness, not business data access; a repository wrapper would add indirection with no layering benefit."
+  }
+}

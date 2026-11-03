@@ -1,5 +1,5 @@
 export { InterviewModule } from './interview.module';
-export { InterviewService } from './interview.service';
+export { GetInterviewCheckpointUseCase } from './application/get-interview-checkpoint.use-case';
 export { SessionQueryService } from './session-query.service';
 export { SttHotwordsService } from './stt-hotwords.service';
 export { SessionCompletionService } from './session-completion.service';
@@ -16,7 +16,7 @@ export type {
   QuestionGeneratedEvent,
   EvaluationCompletedEvent,
   AnswerProcessedEvent,
-} from './workflow-events.consumer';
+} from './domain/workflow-events';
 export type {
   InterviewSession,
   InterviewQA,

@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DatabaseService } from '../database';
+import { DeadLetterRepository, ProcessedEventRepository } from '../database';
 import { runDetached } from '../common/async-utils';
 
 export const KAFKA_PG_POOL = 'PG_POOL_KAFKA'; // token kept for backward compat in specs
@@ -32,7 +32,8 @@ export class IdempotentConsumerService implements OnModuleDestroy {
   private readonly ttlHours: number;
 
   constructor(
-    private readonly db: DatabaseService,
+    private readonly processedEvents: ProcessedEventRepository,
+    private readonly deadLetters: DeadLetterRepository,
     private readonly configService: ConfigService,
   ) {
     this.ttlHours = parseInt(
@@ -67,12 +68,7 @@ export class IdempotentConsumerService implements OnModuleDestroy {
       return false; // No event_id means we can't deduplicate, proceed with processing
     }
 
-    const result = await this.db.query(
-      'SELECT 1 FROM processed_events WHERE event_id = $1',
-      [eventId],
-    );
-
-    return result.rowCount !== null && result.rowCount > 0;
+    return this.processedEvents.exists(eventId);
   }
 
   /**
@@ -84,12 +80,7 @@ export class IdempotentConsumerService implements OnModuleDestroy {
       return;
     }
 
-    await this.db.query(
-      `INSERT INTO processed_events (event_id, topic, processed_at)
-       VALUES ($1, $2, NOW())
-       ON CONFLICT (event_id) DO NOTHING`,
-      [eventId, topic],
-    );
+    await this.processedEvents.markProcessed(eventId, topic);
   }
 
   async moveToDeadLetter(input: {
@@ -99,23 +90,14 @@ export class IdempotentConsumerService implements OnModuleDestroy {
     errorMessage: string;
     retryCount?: number;
   }): Promise<void> {
-    await this.db.query(
-      `INSERT INTO event_dead_letters
-         (source, event_id, topic, payload, error_message, retry_count)
-       VALUES ($1, $2, $3, $4::jsonb, $5, $6)
-       ON CONFLICT (source, event_id) DO UPDATE SET
-         error_message = EXCLUDED.error_message,
-         retry_count = EXCLUDED.retry_count,
-         failed_at = NOW()`,
-      [
-        'api-gateway.kafka-consumer',
-        input.eventId,
-        input.topic,
-        JSON.stringify(input.payload ?? null),
-        input.errorMessage,
-        input.retryCount ?? 1,
-      ],
-    );
+    await this.deadLetters.upsertConsumerFailure({
+      source: 'api-gateway.kafka-consumer',
+      eventId: input.eventId,
+      topic: input.topic,
+      payloadJson: JSON.stringify(input.payload ?? null),
+      errorMessage: input.errorMessage,
+      retryCount: input.retryCount ?? 1,
+    });
   }
 
   /**
@@ -128,17 +110,14 @@ export class IdempotentConsumerService implements OnModuleDestroy {
       AI_SERVICE_PROCESSED_EVENTS_TTL_HOURS,
     );
     try {
-      const result = await this.db.query(
-        `DELETE FROM processed_events
-         WHERE (event_id NOT LIKE $3
-                AND processed_at < NOW() - INTERVAL '1 hour' * $1)
-            OR (event_id LIKE $3
-                AND processed_at < NOW() - INTERVAL '1 hour' * $2)`,
-        [this.ttlHours, aiServiceTtlHours, AI_SERVICE_EVENT_ID_PATTERN],
+      const deleted = await this.processedEvents.deleteExpired(
+        this.ttlHours,
+        aiServiceTtlHours,
+        AI_SERVICE_EVENT_ID_PATTERN,
       );
 
-      if (result.rowCount && result.rowCount > 0) {
-        this.logger.debug(`Cleaned up ${result.rowCount} old processed events`);
+      if (deleted && deleted > 0) {
+        this.logger.debug(`Cleaned up ${deleted} old processed events`);
       }
     } catch (error) {
       this.logger.error(

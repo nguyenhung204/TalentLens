@@ -11,7 +11,7 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import { CvService } from './cv.service';
-import { pageParam } from '../database';
+import { pageParam } from '../common/page-param';
 import { RequestUploadDto, ConfirmCvUploadDto } from './dto';
 import { CvDocument, CvUploadResponse } from './interfaces';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';

@@ -5,7 +5,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { Client as MinioClient } from 'minio';
-import { DatabaseService } from '../database';
+import { InterviewMediaRepository, MediaReviewRepository } from '../database';
 import { MINIO_CLIENT, MINIO_PRESIGN_CLIENT } from '../files/minio.provider';
 import { verifyUploadedObject } from '../files/uploaded-object';
 import { CreateSegmentDto, CreateSignalDto } from './dto';
@@ -33,7 +33,8 @@ const BLOCKED_SIGNAL_TYPES = new Set([
 @Injectable()
 export class MediaService {
   constructor(
-    private readonly db: DatabaseService,
+    private readonly mediaRepo: InterviewMediaRepository,
+    private readonly review: MediaReviewRepository,
     private readonly access: MediaSessionAccess,
     @Inject(MINIO_CLIENT) private readonly minio: MinioClient,
     @Inject(MINIO_PRESIGN_CLIENT)
@@ -62,20 +63,14 @@ export class MediaService {
       dto.minio_path.slice(`s3://${BUCKET}/`.length),
       MEDIA_CHUNK_UPLOAD_POLICY,
     );
-    const result = await this.db.query(
-      `INSERT INTO interview_media
-       (session_id, question_index, media_type, minio_path, start_ms, end_ms)
-       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-      [
-        sessionId,
-        dto.question_index,
-        dto.media_type,
-        dto.minio_path,
-        dto.start_ms,
-        dto.end_ms,
-      ],
-    );
-    return result.rows[0];
+    return this.mediaRepo.insertSegment({
+      sessionId,
+      questionIndex: dto.question_index,
+      mediaType: dto.media_type,
+      minioPath: dto.minio_path,
+      startMs: dto.start_ms,
+      endMs: dto.end_ms,
+    });
   }
 
   async createSignal(userId: string, sessionId: string, dto: CreateSignalDto) {
@@ -87,28 +82,18 @@ export class MediaService {
     }
 
     // Rate sanity: drop telemetry spam (>3 inserts / 10s for this session).
-    const recent = await this.db.query(
-      `SELECT COUNT(*)::int AS n FROM observable_signals
-       WHERE session_id = $1 AND created_at > NOW() - INTERVAL '10 seconds'`,
-      [sessionId],
-    );
-    if ((recent.rows[0]?.n ?? 0) >= 12) {
+    const recent = await this.review.countSignalsInLast10Seconds(sessionId);
+    if (recent >= 12) {
       // 4 signal types × 3 flushes ≈ ceiling; above that is spoof/spam.
       throw new BadRequestException('Telemetry rate limit exceeded');
     }
 
-    const result = await this.db.query(
-      `INSERT INTO observable_signals
-       (session_id, question_index, signal_type, value_json)
-       VALUES ($1,$2,$3,$4) RETURNING *`,
-      [
-        sessionId,
-        dto.question_index,
-        dto.signal_type,
-        JSON.stringify(dto.value_json),
-      ],
-    );
-    return result.rows[0];
+    return this.review.insertSignal({
+      sessionId,
+      questionIndex: dto.question_index,
+      signalType: dto.signal_type,
+      valueJson: JSON.stringify(dto.value_json),
+    });
   }
 
   async listForSession(
@@ -121,33 +106,17 @@ export class MediaService {
       sessionId,
       viewer,
     );
-    const media = await this.db.query(
-      `SELECT * FROM interview_media WHERE session_id = $1 ORDER BY question_index, start_ms`,
-      [sessionId],
-    );
-    const signals = await this.db.query(
-      `SELECT * FROM observable_signals WHERE session_id = $1 ORDER BY question_index, created_at`,
-      [sessionId],
-    );
-    const interrupts = await this.db.query(
-      `SELECT * FROM session_interrupt_events WHERE session_id = $1 ORDER BY created_at`,
-      [sessionId],
-    );
-    const technicalEvents = await this.db.query(
-      `SELECT * FROM technical_media_events WHERE session_id = $1 ORDER BY created_at`,
-      [sessionId],
-    );
-    const integrityReport = await this.db
-      .query(`SELECT * FROM integrity_reports WHERE session_id = $1`, [
-        sessionId,
-      ])
-      .catch(() => ({ rows: [] as unknown[] }));
+    const media = await this.mediaRepo.listBySession(sessionId);
+    const signals = await this.review.listSignals(sessionId);
+    const interrupts = await this.review.listInterruptEvents(sessionId);
+    const technicalEvents = await this.review.listTechnicalEvents(sessionId);
+    const integrityReport = await this.review.findIntegrityReport(sessionId);
     const proctoringEvents = await this.proctoring.listForReview(sessionId);
     const capture = await this.proctoring.sessionCapture(sessionId);
 
     // Fallback: If integrity_report is missing, synthesize one with the recorded violations
-    let effectiveIntegrityReport = integrityReport.rows[0] ?? null;
-    if (!effectiveIntegrityReport && interrupts.rows.length > 0) {
+    let effectiveIntegrityReport = integrityReport ?? null;
+    if (!effectiveIntegrityReport && interrupts.length > 0) {
       const isForfeited = session.status === 'forfeited';
       effectiveIntegrityReport = {
         session_id: sessionId,
@@ -160,46 +129,22 @@ export class MediaService {
         voice_biometrics: {},
         behavioral_cadence: {},
         scorecard: {
-          interrupt_count: interrupts.rows.length,
-          reasons: [
-            ...new Set(interrupts.rows.flatMap((i) => i.reasons || [])),
-          ],
+          interrupt_count: interrupts.length,
+          reasons: [...new Set(interrupts.flatMap((i) => i.reasons || []))],
         },
       };
     }
-    const manifest = await this.db.query(
-      `SELECT * FROM session_media_manifests WHERE session_id = $1 ORDER BY revision DESC LIMIT 1`,
-      [sessionId],
-    );
-    const chapters = await this.db
-      .query(
-        `SELECT id, question_index, sentence_index, start_ms, end_ms, sentence_text, speaker
-         FROM interview_sentence_chapters
-         WHERE session_id = $1
-         ORDER BY start_ms ASC, question_index ASC, sentence_index ASC`,
-        [sessionId],
-      )
-      .catch(() => ({ rows: [] as unknown[] }));
-    const pipRow = await this.db
-      .query(
-        `SELECT id, minio_path, duration_ms, status, error_message, created_at, updated_at
-         FROM interview_pip_media WHERE session_id = $1`,
-        [sessionId],
-      )
-      .catch(() => ({ rows: [] as unknown[] }));
+    const manifest = await this.review.findLatestManifest(sessionId);
+    const chapters = await this.review.listSentenceChapters(sessionId);
+    const pipRow = await this.review.findPipMedia(sessionId);
     // Reconciliation job state: tells the review page whether a missing PiP is
     // still being rendered or failed for good (and why).
-    const jobRow = await this.db
-      .query(
-        `SELECT status, last_error FROM rich_media_jobs WHERE session_id = $1`,
-        [sessionId],
-      )
-      .catch(() => ({ rows: [] as unknown[] }));
+    const jobRow = await this.review.findRichMediaJob(sessionId);
 
     const mediaWithUrls = await Promise.all(
-      media.rows.map(async (row) => {
+      media.map(async (row) => {
         let playback_url: string | null = null;
-        const path = String(row.minio_path ?? '');
+        const path = typeof row.minio_path === 'string' ? row.minio_path : '';
         if (path.startsWith(`s3://${BUCKET}/`)) {
           const objectName = path.slice(`s3://${BUCKET}/`.length);
           try {
@@ -218,7 +163,7 @@ export class MediaService {
     );
 
     let pip_playback_url: string | null = null;
-    const pip = (pipRow.rows[0] as Record<string, unknown> | undefined) ?? null;
+    const pip = (pipRow as Record<string, unknown> | null) ?? null;
     if (pip && String(pip.status) === 'ready') {
       const path = typeof pip.minio_path === 'string' ? pip.minio_path : '';
       if (path.startsWith(`s3://${BUCKET}/`)) {
@@ -235,9 +180,9 @@ export class MediaService {
       }
     }
 
-    const job = (jobRow.rows[0] as Record<string, unknown> | undefined) ?? null;
+    const job = (jobRow as Record<string, unknown> | null) ?? null;
 
-    const chapterRows = chapters.rows as Array<{
+    const chapterRows = chapters as Array<{
       question_index: number;
       sentence_index: number;
       start_ms: number;
@@ -246,13 +191,12 @@ export class MediaService {
       speaker: 'ai' | 'candidate' | null;
     }>;
 
-    const latestManifest =
-      (manifest.rows[0] as { manifest?: unknown } | undefined) ?? null;
+    const latestManifest = (manifest as { manifest?: unknown } | null) ?? null;
     const technicalReport = buildTechnicalReport({
       sessionId,
       proctoringEvents,
-      signals: signals.rows,
-      technicalEvents: technicalEvents.rows,
+      signals,
+      technicalEvents,
       captureFlags: capture.captureFlags,
       cameraChunkCount: cameraChunkCount(latestManifest?.manifest),
       recordingDurationMs:
@@ -263,15 +207,15 @@ export class MediaService {
 
     return {
       media: mediaWithUrls,
-      signals: signals.rows,
-      interrupt_events: interrupts.rows,
-      technical_events: technicalEvents.rows,
+      signals,
+      interrupt_events: interrupts,
+      technical_events: technicalEvents,
       technical_report: technicalReport,
       integrity_report: effectiveIntegrityReport,
       proctoringEvents,
       captureFlags: capture.captureFlags,
       recordingStartedAt: capture.recordingStartedAt,
-      manifest: manifest.rows[0] ?? null,
+      manifest: manifest ?? null,
       pip_media: pip ? { ...pip, playback_url: pip_playback_url } : null,
       pip_playback_url,
       rich_media_status: typeof job?.status === 'string' ? job.status : null,

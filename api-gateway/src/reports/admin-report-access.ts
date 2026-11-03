@@ -1,7 +1,7 @@
 import type { Logger } from '@nestjs/common';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { Role } from '../auth/roles/role.enum';
-import type { DatabaseService } from '../database';
+import type { AuditLogRepository } from '../database';
 
 /**
  * Cross-organization report access by a platform admin (role Admin), used by
@@ -24,7 +24,7 @@ export function isPlatformAdmin(user: Pick<JwtPayload, 'roles'>): boolean {
 }
 
 export async function recordAdminReportAccess(
-  db: Pick<DatabaseService, 'query'>,
+  audit: Pick<AuditLogRepository, 'recordAdminReportAccess'>,
   logger: Pick<Logger, 'warn'>,
   input: {
     actorUserId: string;
@@ -34,29 +34,14 @@ export async function recordAdminReportAccess(
   },
 ): Promise<void> {
   try {
-    await db.query(
-      `INSERT INTO audit_logs
-         (organization_id, actor_user_id, action, entity_type, entity_id, payload)
-       SELECT $1::uuid, $2::uuid, $3::text, 'interview_session', $4::uuid,
-              jsonb_build_object('operation', $5::text, 'cross_organization', true)
-       WHERE NOT EXISTS (
-         SELECT 1 FROM audit_logs
-         WHERE actor_user_id = $2::uuid
-           AND action = $3::text
-           AND entity_type = 'interview_session'
-           AND entity_id = $4::uuid
-           AND payload->>'operation' = $5::text
-           AND created_at > NOW() - ($6::text || ' minutes')::interval
-       )`,
-      [
-        input.organizationId,
-        input.actorUserId,
-        ADMIN_REPORT_ACCESS_ACTION,
-        input.sessionId,
-        input.operation,
-        String(ADMIN_ACCESS_DEDUPE_MINUTES),
-      ],
-    );
+    await audit.recordAdminReportAccess({
+      organizationId: input.organizationId,
+      actorUserId: input.actorUserId,
+      action: ADMIN_REPORT_ACCESS_ACTION,
+      sessionId: input.sessionId,
+      operation: input.operation,
+      dedupeMinutes: ADMIN_ACCESS_DEDUPE_MINUTES,
+    });
   } catch (error) {
     // The audit write must not hide the report from the operator.
     logger.warn(

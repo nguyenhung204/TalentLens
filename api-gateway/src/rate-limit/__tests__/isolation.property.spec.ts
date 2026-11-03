@@ -2,7 +2,7 @@ import * as fc from 'fast-check';
 import { Test, TestingModule } from '@nestjs/testing';
 import { RateLimitService } from '../rate-limit.service';
 import { REDIS_CLIENT } from '../../common/redis/redis.provider';
-import { DatabaseService } from '../../database';
+import { DatabaseService, RateLimitConfigRepository } from '../../database';
 import { RateLimitConfig } from '../interfaces';
 
 /**
@@ -186,6 +186,7 @@ describe('Property 16: Rate Limit Isolation', () => {
         RateLimitService,
         { provide: REDIS_CLIENT, useValue: mockRedis },
         { provide: DatabaseService, useValue: mockPool },
+        RateLimitConfigRepository,
       ],
     }).compile();
 

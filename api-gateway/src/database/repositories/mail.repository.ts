@@ -1,7 +1,7 @@
 import { PoolClient } from 'pg';
 import { Injectable } from '@nestjs/common';
 import { BaseRepository } from '../base.repository';
-import type { MailDeliveryRow } from '../../mail/mail.types';
+import type { MailDeliveryRow } from '../types/mail-delivery.types';
 
 export interface MailInviteDetails {
   invite_id: string;

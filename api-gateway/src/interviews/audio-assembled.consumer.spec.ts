@@ -1,7 +1,6 @@
-import {
-  AudioAssembledConsumer,
-  shouldPreferOffline,
-} from './audio-assembled.consumer';
+import { AudioAssembledConsumer } from './audio-assembled.consumer';
+import { shouldPreferOffline } from './domain/audio-assembled-transcript';
+import { HandleAudioAssembledUseCase } from './application/handle-audio-assembled.use-case';
 
 const QA_UUID = '326dff9b-1c2d-4e5f-8a9b-0c1d2e3f4a5b';
 
@@ -36,10 +35,10 @@ describe('AudioAssembledConsumer', () => {
     };
     const deadLetters = { deadLetter: jest.fn().mockResolvedValue(undefined) };
     const consumer = new AudioAssembledConsumer(
-      qa as any,
       { get: jest.fn().mockReturnValue('localhost:9092') } as any,
       idempotency as any,
       deadLetters as any,
+      new HandleAudioAssembledUseCase(qa as any),
     );
     return { consumer, qa, idempotency, deadLetters };
   }

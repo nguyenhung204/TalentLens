@@ -26,6 +26,15 @@ export interface ProfileRow {
 /**
  * UserRepository — users + profiles tables.
  */
+/** Profile columns `updateProfile` may set (identifier allowlist). */
+const UpdateProfileColumns = new Set([
+  'full_name',
+  'phone',
+  'bio',
+  'skills',
+  'experience_years',
+]);
+
 @Injectable()
 export class UserRepository extends BaseRepository {
   async findByEmail(email: string): Promise<UserRow | null> {
@@ -38,6 +47,24 @@ export class UserRepository extends BaseRepository {
     return this.queryOne<UserRow>(
       'SELECT id, email, roles FROM users WHERE id = $1',
       [userId],
+    );
+  }
+
+  async findEmailById(userId: string): Promise<string | null> {
+    const row = await this.queryOne<{ email: string }>(
+      `SELECT email FROM users WHERE id = $1`,
+      [userId],
+    );
+    return row?.email ?? null;
+  }
+
+  /** Case-insensitive lookup returning id + email only. */
+  async findIdentityByEmailInsensitive(
+    email: string,
+  ): Promise<{ id: string; email: string } | null> {
+    return this.queryOne<{ id: string; email: string }>(
+      `SELECT id, email FROM users WHERE lower(email) = lower($1)`,
+      [email],
     );
   }
 
@@ -98,9 +125,37 @@ export class UserRepository extends BaseRepository {
     return !!row;
   }
 
+  async insertProfile(
+    client: PoolClient,
+    input: {
+      userId: string;
+      fullName: string;
+      phone: string | null;
+      bio: string | null;
+      skills: string[] | null;
+      experienceYears: number | null;
+    },
+  ): Promise<ProfileRow> {
+    const result = await this.queryWith<ProfileRow>(
+      client,
+      `INSERT INTO profiles (user_id, full_name, phone, bio, skills, experience_years)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+      [
+        input.userId,
+        input.fullName,
+        input.phone,
+        input.bio,
+        input.skills,
+        input.experienceYears,
+      ],
+    );
+    return result.rows[0];
+  }
+
   async updateProfile(
     userId: string,
     fields: Partial<ProfileRow>,
+    client?: PoolClient,
   ): Promise<ProfileRow | null> {
     const updates: string[] = [];
     const values: unknown[] = [];
@@ -113,16 +168,19 @@ export class UserRepository extends BaseRepository {
         val === undefined
       )
         continue;
+      if (!UpdateProfileColumns.has(key)) {
+        throw new Error(`Unsupported profile column: ${key}`);
+      }
       updates.push(`${key} = $${idx}`);
       values.push(val);
       idx++;
     }
     if (!updates.length) return this.findProfile(userId);
     values.push(userId);
-    const result = await this.query<ProfileRow>(
-      `UPDATE profiles SET ${updates.join(', ')}, updated_at = NOW() WHERE user_id = $${idx} RETURNING *`,
-      values,
-    );
+    const sql = `UPDATE profiles SET ${updates.join(', ')}, updated_at = NOW() WHERE user_id = $${idx} RETURNING *`;
+    const result = client
+      ? await this.queryWith<ProfileRow>(client, sql, values)
+      : await this.query<ProfileRow>(sql, values);
     return result.rows[0] ?? null;
   }
 

@@ -92,6 +92,11 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     return this.pool.query<R>(text, values);
   }
 
+  /** Liveness probe: a trivial round trip that proves the pool can reach Postgres. */
+  async ping(): Promise<void> {
+    await this.pool.query('SELECT 1');
+  }
+
   /**
    * Acquire a PoolClient for manual transaction control.
    * Callers MUST call client.release() in a finally block.

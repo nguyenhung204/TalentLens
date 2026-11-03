@@ -1,0 +1,2058 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`NewCampaignPage wizard (characterization) > bank step: shows the browser and navigates 1`] = `
+<div>
+  <div
+    class="space-y-8 pb-24"
+  >
+    <div>
+      <a
+        class="text-[11px] font-medium uppercase tracking-widest text-muted transition-colors hover:text-accent"
+        href="/jobs"
+      >
+        ← 
+        Chiến dịch
+      </a>
+      <h1
+        class="mt-2 text-[20px] font-semibold tracking-tight text-foreground"
+      >
+        Tạo chiến dịch mới
+      </h1>
+      <div
+        class="mt-5 flex items-center gap-0"
+      >
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span
+                aria-hidden="true"
+                data-testid="icon-Check"
+                size="10"
+                weight="bold"
+              />
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-accent"
+            >
+              Thông tin
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-accent"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span
+                aria-hidden="true"
+                data-testid="icon-Check"
+                size="10"
+                weight="bold"
+              />
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-accent"
+            >
+              Gợi ý
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-accent"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span>
+                3
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-foreground"
+            >
+              Ngân hàng câu hỏi
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-border"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors border border-border text-muted bg-surface-raised"
+            >
+              <span>
+                4
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-muted"
+            >
+              Câu hỏi riêng
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-border"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors border border-border text-muted bg-surface-raised"
+            >
+              <span>
+                5
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-muted"
+            >
+              Xem lại & sắp xếp
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-border"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors border border-border text-muted bg-surface-raised"
+            >
+              <span>
+                6
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-muted"
+            >
+              Import CV
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div
+      class="space-y-4"
+    >
+      <p
+        class="text-[13px] text-muted"
+      >
+        Cần thêm câu hỏi? Tìm trong ngân hàng câu hỏi hệ thống và thêm câu phù hợp.
+      </p>
+      <div
+        data-testid="bank-browser"
+      />
+      <div
+        class="pointer-events-none fixed inset-x-0 bottom-6 z-30 flex justify-center px-4"
+      >
+        <div
+          class="pointer-events-auto flex w-full max-w-xl items-center justify-between gap-4 rounded-2xl border border-border bg-surface-overlay/95 py-2.5 pl-4 pr-2.5 shadow-lg shadow-black/10 backdrop-blur-md"
+        >
+          <span
+            class="min-w-0 truncate text-[12px] text-muted tabular-nums"
+          >
+            Đã chọn 2 câu hỏi
+          </span>
+          <div
+            class="flex shrink-0 items-center gap-2"
+          >
+            <button
+              class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-9  px-4   text-[14px] gap-2"
+            >
+              Trước
+            </button>
+            <button
+              class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-9  px-4   text-[14px] gap-2"
+            >
+              Tiếp tục đến câu hỏi riêng
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+`;
+
+exports[`NewCampaignPage wizard (characterization) > basics step: form fields + submit calls createCampaign 1`] = `
+<div>
+  <div
+    class="space-y-8 pb-24"
+  >
+    <div>
+      <a
+        class="text-[11px] font-medium uppercase tracking-widest text-muted transition-colors hover:text-accent"
+        href="/jobs"
+      >
+        ← 
+        Chiến dịch
+      </a>
+      <h1
+        class="mt-2 text-[20px] font-semibold tracking-tight text-foreground"
+      >
+        Tạo chiến dịch mới
+      </h1>
+      <div
+        class="mt-5 flex items-center gap-0"
+      >
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span>
+                1
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-foreground"
+            >
+              Thông tin
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-border"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors border border-border text-muted bg-surface-raised"
+            >
+              <span>
+                2
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-muted"
+            >
+              Gợi ý
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-border"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors border border-border text-muted bg-surface-raised"
+            >
+              <span>
+                3
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-muted"
+            >
+              Ngân hàng câu hỏi
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-border"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors border border-border text-muted bg-surface-raised"
+            >
+              <span>
+                4
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-muted"
+            >
+              Câu hỏi riêng
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-border"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors border border-border text-muted bg-surface-raised"
+            >
+              <span>
+                5
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-muted"
+            >
+              Xem lại & sắp xếp
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-border"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors border border-border text-muted bg-surface-raised"
+            >
+              <span>
+                6
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-muted"
+            >
+              Import CV
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <form>
+      <div
+        class="grid grid-cols-1 gap-5 lg:grid-cols-2"
+      >
+        <div>
+          <label
+            class="mb-1.5 block text-[12px] font-medium uppercase tracking-wide text-muted"
+            for="campaign-title"
+          >
+            Tên chiến dịch
+          </label>
+          <input
+            class="field-control"
+            id="campaign-title"
+            required=""
+            value="Dev"
+          />
+        </div>
+        <div
+          class="grid grid-cols-1 gap-4 sm:grid-cols-2"
+        >
+          <div>
+            <label
+              class="mb-1.5 block text-[12px] font-medium uppercase tracking-wide text-muted"
+              for="campaign-language"
+            >
+              Ngôn ngữ phỏng vấn
+            </label>
+            <select
+              class="field-control"
+              id="campaign-language"
+            >
+              <option
+                value="vi"
+              >
+                Tiếng Việt
+              </option>
+              <option
+                value="en"
+              >
+                English
+              </option>
+            </select>
+          </div>
+          <div>
+            <label
+              class="mb-1.5 block text-[12px] font-medium uppercase tracking-wide text-muted"
+              for="campaign-expires"
+            >
+              Hết hạn
+            </label>
+            <input
+              class="field-control"
+              id="campaign-expires"
+              required=""
+              type="datetime-local"
+              value="2030-01-01T10:00"
+            />
+          </div>
+        </div>
+        <div
+          class="lg:col-span-2 space-y-2"
+        >
+          <div
+            class="flex items-center justify-between pb-1"
+          >
+            <label
+              class="block text-[12px] font-medium uppercase tracking-wide text-muted"
+              for="campaign-jd"
+            >
+              Bản mô tả công việc (JD)
+            </label>
+          </div>
+          <textarea
+            data-testid="md-editor"
+          >
+            JD text
+          </textarea>
+          <input
+            aria-hidden="true"
+            class="sr-only"
+            id="campaign-jd"
+            required=""
+            tabindex="-1"
+            type="text"
+            value="JD text"
+          />
+          <p
+            class="text-[11px] text-muted"
+          >
+            AI sẽ trích xuất năng lực từ JD để tạo câu hỏi và đánh giá ứng viên.
+          </p>
+        </div>
+      </div>
+      <div
+        class="pointer-events-none fixed inset-x-0 bottom-6 z-30 flex justify-center px-4"
+      >
+        <div
+          class="pointer-events-auto flex w-full max-w-xl items-center justify-between gap-4 rounded-2xl border border-border bg-surface-overlay/95 py-2.5 pl-4 pr-2.5 shadow-lg shadow-black/10 backdrop-blur-md"
+        >
+          <span
+            class="min-w-0 truncate text-[12px] text-muted tabular-nums"
+          >
+            Thông tin
+          </span>
+          <div
+            class="flex shrink-0 items-center gap-2"
+          >
+            <button
+              class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-9  px-4   text-[14px] gap-2"
+              type="submit"
+            >
+              Tiếp
+            </button>
+          </div>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+`;
+
+exports[`NewCampaignPage wizard (characterization) > custom step (en): only the campaign language fields are shown 1`] = `
+<div>
+  <div
+    class="space-y-8 pb-24"
+  >
+    <div>
+      <a
+        class="text-[11px] font-medium uppercase tracking-widest text-muted transition-colors hover:text-accent"
+        href="/jobs"
+      >
+        ← 
+        Chiến dịch
+      </a>
+      <h1
+        class="mt-2 text-[20px] font-semibold tracking-tight text-foreground"
+      >
+        Tạo chiến dịch mới
+      </h1>
+      <div
+        class="mt-5 flex items-center gap-0"
+      >
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span
+                aria-hidden="true"
+                data-testid="icon-Check"
+                size="10"
+                weight="bold"
+              />
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-accent"
+            >
+              Thông tin
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-accent"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span
+                aria-hidden="true"
+                data-testid="icon-Check"
+                size="10"
+                weight="bold"
+              />
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-accent"
+            >
+              Gợi ý
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-accent"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span
+                aria-hidden="true"
+                data-testid="icon-Check"
+                size="10"
+                weight="bold"
+              />
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-accent"
+            >
+              Ngân hàng câu hỏi
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-accent"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span>
+                4
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-foreground"
+            >
+              Câu hỏi riêng
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-border"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors border border-border text-muted bg-surface-raised"
+            >
+              <span>
+                5
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-muted"
+            >
+              Xem lại & sắp xếp
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-border"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors border border-border text-muted bg-surface-raised"
+            >
+              <span>
+                6
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-muted"
+            >
+              Import CV
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div
+      class="space-y-4"
+    >
+      <p
+        class="text-[13px] text-muted"
+      >
+        Tự viết câu hỏi nếu ngân hàng chưa có câu phù hợp.
+      </p>
+      <div
+        class="rounded-xl border border-accent/25 bg-accent-subtle/30 p-5 space-y-4 shadow-xs"
+      >
+        <div
+          class="flex flex-wrap items-center justify-between gap-3"
+        >
+          <div
+            class="space-y-1"
+          >
+            <div
+              class="flex items-center gap-2"
+            >
+              <div
+                class="flex h-7 w-7 items-center justify-center rounded-lg bg-accent/15 text-accent"
+              >
+                <span
+                  aria-hidden="true"
+                  data-testid="icon-Sparkle"
+                  size="18"
+                  weight="fill"
+                />
+              </div>
+              <h3
+                class="text-[14px] font-semibold text-foreground"
+              >
+                AI đề xuất câu hỏi từ JD
+              </h3>
+              <span
+                class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium bg-accent/15 text-accent border border-accent/20"
+              >
+                Còn 3/3 lượt đổi
+              </span>
+            </div>
+            <p
+              class="text-[12px] text-muted"
+            >
+              AI tự động phân tích Job Description để gợi ý 3 câu hỏi phỏng vấn đặc thù cho vị trí này.
+            </p>
+          </div>
+          <button
+            class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-8  px-3   text-[13px] gap-1.5 flex items-center gap-1.5 shrink-0"
+          >
+            <span
+              aria-hidden="true"
+              class="text-accent"
+              data-testid="icon-Sparkle"
+              size="15"
+              weight="fill"
+            />
+            <span>
+              Đề xuất câu hỏi
+            </span>
+          </button>
+        </div>
+      </div>
+      <div
+        class="space-y-3 rounded-lg border border-border bg-surface p-5"
+      >
+        <div
+          class="grid grid-cols-1 gap-3 lg:grid-cols-2"
+        >
+          <textarea
+            class="field-control"
+            placeholder="Câu hỏi (EN)"
+            rows="4"
+          />
+          <textarea
+            class="field-control"
+            placeholder="Đáp án mong muốn (EN)"
+            rows="4"
+          />
+        </div>
+        <button
+          class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-9  px-4   text-[14px] gap-2"
+        >
+          Thêm vào danh sách
+        </button>
+      </div>
+      <div
+        class="pointer-events-none fixed inset-x-0 bottom-6 z-30 flex justify-center px-4"
+      >
+        <div
+          class="pointer-events-auto flex w-full max-w-xl items-center justify-between gap-4 rounded-2xl border border-border bg-surface-overlay/95 py-2.5 pl-4 pr-2.5 shadow-lg shadow-black/10 backdrop-blur-md"
+        >
+          <span
+            class="min-w-0 truncate text-[12px] text-muted tabular-nums"
+          >
+            Đã chọn 2 câu hỏi
+          </span>
+          <div
+            class="flex shrink-0 items-center gap-2"
+          >
+            <button
+              class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-9  px-4   text-[14px] gap-2"
+            >
+              Trước
+            </button>
+            <button
+              class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-9  px-4   text-[14px] gap-2"
+            >
+              Xem lại lựa chọn
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+`;
+
+exports[`NewCampaignPage wizard (characterization) > custom step (vi): only the campaign language fields are shown 1`] = `
+<div>
+  <div
+    class="space-y-8 pb-24"
+  >
+    <div>
+      <a
+        class="text-[11px] font-medium uppercase tracking-widest text-muted transition-colors hover:text-accent"
+        href="/jobs"
+      >
+        ← 
+        Chiến dịch
+      </a>
+      <h1
+        class="mt-2 text-[20px] font-semibold tracking-tight text-foreground"
+      >
+        Tạo chiến dịch mới
+      </h1>
+      <div
+        class="mt-5 flex items-center gap-0"
+      >
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span
+                aria-hidden="true"
+                data-testid="icon-Check"
+                size="10"
+                weight="bold"
+              />
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-accent"
+            >
+              Thông tin
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-accent"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span
+                aria-hidden="true"
+                data-testid="icon-Check"
+                size="10"
+                weight="bold"
+              />
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-accent"
+            >
+              Gợi ý
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-accent"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span
+                aria-hidden="true"
+                data-testid="icon-Check"
+                size="10"
+                weight="bold"
+              />
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-accent"
+            >
+              Ngân hàng câu hỏi
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-accent"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span>
+                4
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-foreground"
+            >
+              Câu hỏi riêng
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-border"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors border border-border text-muted bg-surface-raised"
+            >
+              <span>
+                5
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-muted"
+            >
+              Xem lại & sắp xếp
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-border"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors border border-border text-muted bg-surface-raised"
+            >
+              <span>
+                6
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-muted"
+            >
+              Import CV
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div
+      class="space-y-4"
+    >
+      <p
+        class="text-[13px] text-muted"
+      >
+        Tự viết câu hỏi nếu ngân hàng chưa có câu phù hợp.
+      </p>
+      <div
+        class="rounded-xl border border-accent/25 bg-accent-subtle/30 p-5 space-y-4 shadow-xs"
+      >
+        <div
+          class="flex flex-wrap items-center justify-between gap-3"
+        >
+          <div
+            class="space-y-1"
+          >
+            <div
+              class="flex items-center gap-2"
+            >
+              <div
+                class="flex h-7 w-7 items-center justify-center rounded-lg bg-accent/15 text-accent"
+              >
+                <span
+                  aria-hidden="true"
+                  data-testid="icon-Sparkle"
+                  size="18"
+                  weight="fill"
+                />
+              </div>
+              <h3
+                class="text-[14px] font-semibold text-foreground"
+              >
+                AI đề xuất câu hỏi từ JD
+              </h3>
+              <span
+                class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium bg-accent/15 text-accent border border-accent/20"
+              >
+                Còn 3/3 lượt đổi
+              </span>
+            </div>
+            <p
+              class="text-[12px] text-muted"
+            >
+              AI tự động phân tích Job Description để gợi ý 3 câu hỏi phỏng vấn đặc thù cho vị trí này.
+            </p>
+          </div>
+          <button
+            class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-8  px-3   text-[13px] gap-1.5 flex items-center gap-1.5 shrink-0"
+          >
+            <span
+              aria-hidden="true"
+              class="text-accent"
+              data-testid="icon-Sparkle"
+              size="15"
+              weight="fill"
+            />
+            <span>
+              Đề xuất câu hỏi
+            </span>
+          </button>
+        </div>
+      </div>
+      <div
+        class="space-y-3 rounded-lg border border-border bg-surface p-5"
+      >
+        <div
+          class="grid grid-cols-1 gap-3 lg:grid-cols-2"
+        >
+          <textarea
+            class="field-control"
+            placeholder="Câu hỏi (VI)"
+            rows="4"
+          />
+          <textarea
+            class="field-control"
+            placeholder="Đáp án mong muốn (VI)"
+            rows="4"
+          />
+        </div>
+        <button
+          class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-9  px-4   text-[14px] gap-2"
+        >
+          Thêm vào danh sách
+        </button>
+      </div>
+      <div
+        class="pointer-events-none fixed inset-x-0 bottom-6 z-30 flex justify-center px-4"
+      >
+        <div
+          class="pointer-events-auto flex w-full max-w-xl items-center justify-between gap-4 rounded-2xl border border-border bg-surface-overlay/95 py-2.5 pl-4 pr-2.5 shadow-lg shadow-black/10 backdrop-blur-md"
+        >
+          <span
+            class="min-w-0 truncate text-[12px] text-muted tabular-nums"
+          >
+            Đã chọn 2 câu hỏi
+          </span>
+          <div
+            class="flex shrink-0 items-center gap-2"
+          >
+            <button
+              class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-9  px-4   text-[14px] gap-2"
+            >
+              Trước
+            </button>
+            <button
+              class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-9  px-4   text-[14px] gap-2"
+            >
+              Xem lại lựa chọn
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+`;
+
+exports[`NewCampaignPage wizard (characterization) > cvs step: import table (all items incl. confirmed) and finish navigates to the campaign 1`] = `
+<div>
+  <div
+    class="space-y-8 pb-24"
+  >
+    <div>
+      <a
+        class="text-[11px] font-medium uppercase tracking-widest text-muted transition-colors hover:text-accent"
+        href="/jobs"
+      >
+        ← 
+        Chiến dịch
+      </a>
+      <h1
+        class="mt-2 text-[20px] font-semibold tracking-tight text-foreground"
+      >
+        Tạo chiến dịch mới
+      </h1>
+      <div
+        class="mt-5 flex items-center gap-0"
+      >
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span
+                aria-hidden="true"
+                data-testid="icon-Check"
+                size="10"
+                weight="bold"
+              />
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-accent"
+            >
+              Thông tin
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-accent"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span
+                aria-hidden="true"
+                data-testid="icon-Check"
+                size="10"
+                weight="bold"
+              />
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-accent"
+            >
+              Gợi ý
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-accent"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span
+                aria-hidden="true"
+                data-testid="icon-Check"
+                size="10"
+                weight="bold"
+              />
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-accent"
+            >
+              Ngân hàng câu hỏi
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-accent"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span
+                aria-hidden="true"
+                data-testid="icon-Check"
+                size="10"
+                weight="bold"
+              />
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-accent"
+            >
+              Câu hỏi riêng
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-accent"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span
+                aria-hidden="true"
+                data-testid="icon-Check"
+                size="10"
+                weight="bold"
+              />
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-accent"
+            >
+              Xem lại & sắp xếp
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-accent"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span>
+                6
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-foreground"
+            >
+              Import CV
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div
+      class="space-y-6"
+    >
+      <section
+        class="space-y-4"
+      >
+        <div>
+          <h2
+            class="text-[11px] font-medium uppercase tracking-widest text-muted"
+          >
+            Import CV
+          </h2>
+          <p
+            class="mt-1 text-[12px] text-muted"
+          >
+            Kéo thả PDF (tối đa 30 file mỗi lần). AI trích xuất hồ sơ ứng viên — tên, email, kỹ năng, kinh nghiệm — để HR duyệt.
+          </p>
+        </div>
+        <label
+          class="flex min-h-32 cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-border px-4 py-8 text-center text-[13px] text-muted transition-colors hover:border-accent/50 hover:text-foreground "
+        >
+          Thả file PDF vào đây hoặc bấm để chọn · AI sẽ tự trích xuất thông tin
+          <input
+            accept="application/pdf,.pdf"
+            class="sr-only"
+            multiple=""
+            type="file"
+          />
+        </label>
+      </section>
+      <section
+        class="overflow-x-auto rounded-lg border border-border"
+      >
+        <div
+          class="border-b border-border px-4 py-3"
+        >
+          <h2
+            class="text-[11px] font-medium uppercase tracking-widest text-muted"
+          >
+            Trạng thái import
+          </h2>
+        </div>
+        <table
+          class="w-full min-w-[640px] table-fixed text-[13px]"
+        >
+          <thead
+            class="border-b border-border"
+          >
+            <tr>
+              <th
+                class="px-4 py-2.5 text-left text-[11px] font-medium uppercase tracking-widest text-muted w-[22%]"
+              >
+                File
+              </th>
+              <th
+                class="px-4 py-2.5 text-left text-[11px] font-medium uppercase tracking-widest text-muted w-[40%]"
+              >
+                Hồ sơ
+              </th>
+              <th
+                class="px-4 py-2.5 text-left text-[11px] font-medium uppercase tracking-widest text-muted w-[18%]"
+              >
+                Trạng thái import
+              </th>
+              <th
+                class="px-4 py-2.5 text-left text-[11px] font-medium uppercase tracking-widest text-muted w-[20%]"
+              >
+                Thao tác
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              class="border-b border-border-subtle align-top last:border-0"
+            >
+              <td
+                class="px-4 py-3 text-[12px] break-words text-muted"
+              >
+                a.pdf
+              </td>
+              <td
+                class="min-w-0 px-4 py-3"
+              >
+                <div
+                  class="min-w-0 text-[12px]"
+                >
+                  <div
+                    class="break-words text-foreground"
+                  >
+                    An
+                  </div>
+                  <div
+                    class="break-all text-muted"
+                  >
+                    a@x.com
+                  </div>
+                  <div
+                    class="mt-1 break-words text-muted"
+                  >
+                    Go, SQL, K8s, Redis, Kafka
+                  </div>
+                </div>
+              </td>
+              <td
+                class="px-4 py-3"
+              >
+                <span
+                  class="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium border-success/20 bg-success-subtle text-success"
+                >
+                  label:ready
+                </span>
+              </td>
+              <td
+                class="px-4 py-3"
+              >
+                <div
+                  class="flex items-center gap-1"
+                >
+                  <button
+                    class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-8  px-3   text-[13px] gap-1.5"
+                  >
+                    Xác nhận hồ sơ
+                  </button>
+                  <button
+                    aria-expanded="false"
+                    aria-haspopup="menu"
+                    aria-label="Thao tác khác"
+                    class="rounded-md px-2 py-1 text-sm leading-none text-muted transition-colors hover:bg-surface-raised hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent/40"
+                    data-state="closed"
+                    id="radix-_r_0_"
+                    type="button"
+                  >
+                    ⋯
+                  </button>
+                </div>
+              </td>
+            </tr>
+            <tr
+              class="border-b border-border-subtle align-top last:border-0"
+            >
+              <td
+                class="px-4 py-3 text-[12px] break-words text-muted"
+              >
+                b.pdf
+              </td>
+              <td
+                class="min-w-0 px-4 py-3"
+              >
+                <div
+                  class="min-w-0 text-[12px]"
+                >
+                  <div
+                    class="break-words text-foreground"
+                  >
+                    Binh
+                  </div>
+                  <div
+                    class="break-all text-muted"
+                  >
+                    b@x.com
+                  </div>
+                </div>
+              </td>
+              <td
+                class="px-4 py-3"
+              >
+                <span
+                  class="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium border-success/20 bg-success-subtle text-success"
+                >
+                  label:confirmed
+                </span>
+              </td>
+              <td
+                class="px-4 py-3"
+              >
+                <div
+                  class="flex items-center gap-1"
+                />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+      <div
+        class="pointer-events-none fixed inset-x-0 bottom-6 z-30 flex justify-center px-4"
+      >
+        <div
+          class="pointer-events-auto flex w-full max-w-xl items-center justify-between gap-4 rounded-2xl border border-border bg-surface-overlay/95 py-2.5 pl-4 pr-2.5 shadow-lg shadow-black/10 backdrop-blur-md"
+        >
+          <span
+            class="min-w-0 truncate text-[12px] text-muted tabular-nums"
+          >
+            Đã import 2 CV
+          </span>
+          <div
+            class="flex shrink-0 items-center gap-2"
+          >
+            <button
+              class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-9  px-4   text-[14px] gap-2"
+            >
+              Hoàn tất
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+`;
+
+exports[`NewCampaignPage wizard (characterization) > review step: lists selected questions, reorder/remove wired, save calls saveQuestions 1`] = `
+<div>
+  <div
+    class="space-y-8 pb-24"
+  >
+    <div>
+      <a
+        class="text-[11px] font-medium uppercase tracking-widest text-muted transition-colors hover:text-accent"
+        href="/jobs"
+      >
+        ← 
+        Chiến dịch
+      </a>
+      <h1
+        class="mt-2 text-[20px] font-semibold tracking-tight text-foreground"
+      >
+        Tạo chiến dịch mới
+      </h1>
+      <div
+        class="mt-5 flex items-center gap-0"
+      >
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span
+                aria-hidden="true"
+                data-testid="icon-Check"
+                size="10"
+                weight="bold"
+              />
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-accent"
+            >
+              Thông tin
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-accent"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span
+                aria-hidden="true"
+                data-testid="icon-Check"
+                size="10"
+                weight="bold"
+              />
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-accent"
+            >
+              Gợi ý
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-accent"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span
+                aria-hidden="true"
+                data-testid="icon-Check"
+                size="10"
+                weight="bold"
+              />
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-accent"
+            >
+              Ngân hàng câu hỏi
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-accent"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span
+                aria-hidden="true"
+                data-testid="icon-Check"
+                size="10"
+                weight="bold"
+              />
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-accent"
+            >
+              Câu hỏi riêng
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-accent"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span>
+                5
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-foreground"
+            >
+              Xem lại & sắp xếp
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-border"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors border border-border text-muted bg-surface-raised"
+            >
+              <span>
+                6
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-muted"
+            >
+              Import CV
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div
+      class="space-y-4"
+    >
+      <div>
+        <h2
+          class="text-[15px] font-semibold text-foreground"
+        >
+          Bộ câu hỏi phỏng vấn
+           (
+          2
+          )
+        </h2>
+        <p
+          class="mt-0.5 text-[13px] text-muted"
+        >
+          Sắp xếp thứ tự câu hỏi sẽ hỏi ứng viên, rồi lưu lại.
+        </p>
+      </div>
+      <ol
+        class="space-y-2"
+      >
+        <li
+          class="rounded-md border border-border-subtle bg-surface p-3"
+        >
+          <div
+            class="flex items-start gap-2"
+          >
+            <span
+              class="shrink-0 font-mono text-[11px] text-accent"
+            >
+              01
+            </span>
+            <div
+              class="min-w-0 flex-1"
+            >
+              <p
+                class="text-[13px] leading-snug whitespace-pre-wrap"
+              >
+                Q one
+              </p>
+              <p
+                class="mt-0.5 text-[11px] text-muted"
+              >
+                Từ ngân hàng · chỉ xem
+              </p>
+            </div>
+          </div>
+          <div
+            class="mt-2 space-y-1"
+          >
+            <div
+              class="flex flex-wrap items-center justify-between gap-2"
+            >
+              <label
+                class="block text-xs font-medium text-muted"
+              >
+                Đáp án mong muốn
+              </label>
+              <button
+                class="text-xs font-medium text-accent hover:underline"
+                type="button"
+              >
+                Sửa
+              </button>
+            </div>
+            <div
+              class="rounded-md border border-border-subtle bg-surface-raised/40 max-h-36 overflow-y-auto px-2.5 py-2"
+            >
+              <div
+                class="markdown-content text-foreground/90 text-xs [&_p]:my-1 [&_h1]:text-base [&_h2]:text-sm [&_h3]:text-sm [&_li]:text-xs"
+              >
+                <p
+                  class="my-2 text-[14px] leading-relaxed text-foreground/90"
+                >
+                  A one
+                </p>
+              </div>
+            </div>
+            <p
+              class="text-[11px] leading-snug text-muted"
+            >
+              Chỉ lưu trên chiến dịch này. Ngân hàng hệ thống giữ nguyên đáp án mẫu gốc.
+            </p>
+          </div>
+          <div
+            class="mt-2 flex flex-wrap gap-1"
+          >
+            <button
+              class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-8  px-3   text-[13px] gap-1.5"
+              disabled=""
+            >
+              Lên
+            </button>
+            <button
+              class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-8  px-3   text-[13px] gap-1.5"
+            >
+              Xuống
+            </button>
+            <button
+              class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-8  px-3   text-[13px] gap-1.5"
+            >
+              Xóa
+            </button>
+          </div>
+        </li>
+        <li
+          class="rounded-md border border-border-subtle bg-surface p-3"
+        >
+          <div
+            class="flex items-start gap-2"
+          >
+            <span
+              class="shrink-0 font-mono text-[11px] text-accent"
+            >
+              02
+            </span>
+            <div
+              class="min-w-0 flex-1"
+            >
+              <p
+                class="text-[13px] leading-snug whitespace-pre-wrap"
+              >
+                Q two
+              </p>
+            </div>
+          </div>
+          <div
+            class="mt-2 space-y-1"
+          >
+            <div
+              class="flex flex-wrap items-center justify-between gap-2"
+            >
+              <label
+                class="block text-xs font-medium text-muted"
+              >
+                Đáp án mong muốn · chưa có
+              </label>
+            </div>
+            <textarea
+              data-testid="md-editor"
+            />
+            <p
+              class="text-[11px] leading-snug text-muted"
+            >
+              Chỉ lưu trên chiến dịch này. Ngân hàng hệ thống giữ nguyên đáp án mẫu gốc.
+            </p>
+          </div>
+          <div
+            class="mt-2 flex flex-wrap gap-1"
+          >
+            <button
+              class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-8  px-3   text-[13px] gap-1.5"
+            >
+              Lên
+            </button>
+            <button
+              class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-8  px-3   text-[13px] gap-1.5"
+              disabled=""
+            >
+              Xuống
+            </button>
+            <button
+              class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-8  px-3   text-[13px] gap-1.5"
+            >
+              Xóa
+            </button>
+          </div>
+        </li>
+      </ol>
+      <div
+        class="pointer-events-none fixed inset-x-0 bottom-6 z-30 flex justify-center px-4"
+      >
+        <div
+          class="pointer-events-auto flex w-full max-w-xl items-center justify-between gap-4 rounded-2xl border border-border bg-surface-overlay/95 py-2.5 pl-4 pr-2.5 shadow-lg shadow-black/10 backdrop-blur-md"
+        >
+          <span
+            class="min-w-0 truncate text-[12px] text-muted tabular-nums"
+          >
+            Đã chọn 2 câu hỏi
+          </span>
+          <div
+            class="flex shrink-0 items-center gap-2"
+          >
+            <button
+              class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-9  px-4   text-[14px] gap-2"
+            >
+              Trước
+            </button>
+            <button
+              class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-9  px-4   text-[14px] gap-2"
+            >
+              Tiếp
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+`;
+
+exports[`NewCampaignPage wizard (characterization) > suggested step: recommend panel + nav moves to bank / back to basics 1`] = `
+<div>
+  <div
+    class="space-y-8 pb-24"
+  >
+    <div>
+      <a
+        class="text-[11px] font-medium uppercase tracking-widest text-muted transition-colors hover:text-accent"
+        href="/jobs"
+      >
+        ← 
+        Chiến dịch
+      </a>
+      <h1
+        class="mt-2 text-[20px] font-semibold tracking-tight text-foreground"
+      >
+        Tạo chiến dịch mới
+      </h1>
+      <div
+        class="mt-5 flex items-center gap-0"
+      >
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span
+                aria-hidden="true"
+                data-testid="icon-Check"
+                size="10"
+                weight="bold"
+              />
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-accent"
+            >
+              Thông tin
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-accent"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors bg-accent text-white"
+            >
+              <span>
+                2
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-foreground"
+            >
+              Gợi ý
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-border"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors border border-border text-muted bg-surface-raised"
+            >
+              <span>
+                3
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-muted"
+            >
+              Ngân hàng câu hỏi
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-border"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors border border-border text-muted bg-surface-raised"
+            >
+              <span>
+                4
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-muted"
+            >
+              Câu hỏi riêng
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-border"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors border border-border text-muted bg-surface-raised"
+            >
+              <span>
+                5
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-muted"
+            >
+              Xem lại & sắp xếp
+            </span>
+          </div>
+        </div>
+        <div
+          class="flex items-center"
+        >
+          <div
+            class="h-px w-10 transition-colors bg-border"
+          />
+          <div
+            class="flex flex-col items-center gap-1.5"
+          >
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors border border-border text-muted bg-surface-raised"
+            >
+              <span>
+                6
+              </span>
+            </div>
+            <span
+              class="text-[11px] font-medium whitespace-nowrap text-muted"
+            >
+              Import CV
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div
+      class="space-y-4"
+    >
+      <p
+        class="text-[13px] text-muted"
+      >
+        Bắt đầu với các câu hỏi hệ thống đã khớp với vị trí này dựa trên JD.
+      </p>
+      <section
+        class="rounded-lg border border-border bg-surface p-5 space-y-5"
+      >
+        <div
+          class="flex flex-wrap items-start justify-between gap-3"
+        >
+          <div
+            class="min-w-0 space-y-1"
+          >
+            <h2
+              class="text-base font-semibold"
+            >
+              Câu hỏi gợi ý
+            </h2>
+            <p
+              class="text-sm text-muted"
+            >
+              Tích các câu muốn dùng trong buổi PV. Mỗi phần giải thích mục đích đánh giá, không cần đọc tag kỹ thuật.
+            </p>
+          </div>
+          <p
+            class="shrink-0 rounded-md bg-accent-subtle px-2.5 py-1 text-xs font-medium text-accent"
+          >
+            Đã chọn 0/0
+          </p>
+        </div>
+        <div
+          class="rounded-md border border-border-subtle bg-surface-raised/60 px-3 py-2.5"
+        >
+          <p
+            class="text-sm text-muted"
+          >
+            Độ phủ kỹ năng sẽ hiện sau khi hệ thống trích xuất competency từ JD. Bạn vẫn chọn câu hỏi bên dưới được.
+          </p>
+        </div>
+        <div
+          class="space-y-6"
+        >
+          <p
+            class="text-sm text-muted"
+          >
+            Lọc theo nhóm vai trò, chủ đề hoặc mức độ, rồi tích để thêm.
+          </p>
+        </div>
+      </section>
+      <div
+        class="pointer-events-none fixed inset-x-0 bottom-6 z-30 flex justify-center px-4"
+      >
+        <div
+          class="pointer-events-auto flex w-full max-w-xl items-center justify-between gap-4 rounded-2xl border border-border bg-surface-overlay/95 py-2.5 pl-4 pr-2.5 shadow-lg shadow-black/10 backdrop-blur-md"
+        >
+          <span
+            class="min-w-0 truncate text-[12px] text-muted tabular-nums"
+          >
+            Đã chọn 2 câu hỏi
+          </span>
+          <div
+            class="flex shrink-0 items-center gap-2"
+          >
+            <button
+              class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-9  px-4   text-[14px] gap-2"
+            >
+              Trước
+            </button>
+            <button
+              class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-9  px-4   text-[14px] gap-2"
+            >
+              Tiếp tục đến ngân hàng câu hỏi
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+`;

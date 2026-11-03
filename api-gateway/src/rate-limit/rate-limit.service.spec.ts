@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { RateLimitService, RateLimitResult } from './rate-limit.service';
 import { REDIS_CLIENT } from '../common/redis/redis.provider';
-import { DatabaseService } from '../database';
+import { DatabaseService, RateLimitConfigRepository } from '../database';
 import { RateLimitConfig } from './interfaces';
 
 describe('RateLimitService', () => {
@@ -32,6 +32,7 @@ describe('RateLimitService', () => {
         RateLimitService,
         { provide: REDIS_CLIENT, useValue: mockRedis },
         { provide: DatabaseService, useValue: mockPool },
+        RateLimitConfigRepository,
       ],
     }).compile();
 
@@ -43,6 +44,7 @@ describe('RateLimitService', () => {
       await service.onModuleInit();
       expect(mockPool.query).toHaveBeenCalledWith(
         'SELECT id, endpoint_pattern, max_requests, window_seconds, http_method, exempt FROM rate_limit_config',
+        undefined,
       );
     });
 

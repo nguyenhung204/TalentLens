@@ -4,7 +4,8 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DatabaseService } from '../database';
+import { OrganizationRepository, QuestionBankRepository } from '../database';
+import type { QuestionBankScopeFilter } from '../database/repositories/question-bank.repository';
 import { CreateQuestionBankItemDto, UpdateQuestionBankItemDto } from './dto';
 
 interface ListQuestionBankOptions {
@@ -27,102 +28,37 @@ interface FacetsOptions {
 
 @Injectable()
 export class QuestionBankService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly questions: QuestionBankRepository,
+    private readonly organizations: OrganizationRepository,
+  ) {}
 
   private async assertMember(userId: string, orgId: string) {
-    const result = await this.db.query(
-      `SELECT 1 FROM organization_members WHERE org_id = $1 AND user_id = $2`,
-      [orgId, userId],
-    );
-    if (!result.rows[0]) {
+    if (!(await this.organizations.isMember(orgId, userId))) {
       throw new ForbiddenException('Organization access denied');
     }
   }
 
   private async getScoped(userId: string, itemId: string) {
-    const result = await this.db.query(
-      `SELECT q.* FROM question_bank_items q
-       WHERE q.id = $1
-         AND (
-           q.scope = 'system'
-           OR EXISTS (
-             SELECT 1 FROM organization_members om
-             WHERE om.org_id = q.organization_id AND om.user_id = $2
-           )
-         )`,
-      [itemId, userId],
-    );
-    if (!result.rows[0]) throw new NotFoundException('Question not found');
-    return result.rows[0];
+    const item = await this.questions.findScoped(userId, itemId);
+    if (!item) throw new NotFoundException('Question not found');
+    return item;
   }
 
-  private async buildScopeClauses(
+  private async resolveScope(
     userId: string,
     options: { scope?: 'system' | 'organization'; organizationId?: string },
-  ): Promise<{ clauses: string[]; params: unknown[] }> {
+  ): Promise<QuestionBankScopeFilter> {
     const scope = options.scope ?? 'system';
-    const params: unknown[] = [];
-    const clauses: string[] = [];
-
-    if (scope === 'system') {
-      clauses.push(`scope = 'system'`);
-    } else if (scope === 'organization') {
+    if (scope === 'system') return { kind: 'system' };
+    if (scope === 'organization') {
       if (!options.organizationId) {
         throw new BadRequestException('organization_id is required');
       }
       await this.assertMember(userId, options.organizationId);
-      params.push(options.organizationId);
-      clauses.push(
-        `scope = 'organization' AND organization_id = $${params.length}`,
-      );
+      return { kind: 'organization', organizationId: options.organizationId };
     }
-
-    return { clauses, params };
-  }
-
-  private applyFilters(
-    clauses: string[],
-    params: unknown[],
-    options: {
-      category?: string;
-      difficulty?: string;
-      search?: string;
-      tag?: string;
-      hrGroup?: string;
-    },
-  ) {
-    if (options.category) {
-      params.push(options.category);
-      clauses.push(`category = $${params.length}`);
-    }
-
-    if (options.difficulty) {
-      params.push(options.difficulty);
-      clauses.push(`difficulty = $${params.length}`);
-    }
-
-    const exactTag = options.tag?.trim()
-      ? options.tag.trim()
-      : options.hrGroup?.trim()
-        ? `hr-group:${options.hrGroup.trim()}`
-        : null;
-
-    if (exactTag) {
-      params.push(exactTag);
-      clauses.push(`$${params.length} = ANY(tags)`);
-    }
-
-    if (options.search?.trim()) {
-      params.push(`%${options.search.trim().toLowerCase()}%`);
-      const idx = params.length;
-      clauses.push(
-        `(lower(question_text_en) LIKE $${idx}
-          OR lower(COALESCE(question_text_vi, '')) LIKE $${idx}
-          OR EXISTS (
-            SELECT 1 FROM unnest(tags) tag WHERE lower(tag) LIKE $${idx}
-          ))`,
-      );
-    }
+    return { kind: 'none' };
   }
 
   async create(userId: string, dto: CreateQuestionBankItemDto) {
@@ -134,52 +70,48 @@ export class QuestionBankService {
       await this.assertMember(userId, dto.organization_id);
     }
 
-    const result = await this.db.query(
-      `INSERT INTO question_bank_items
-       (organization_id, scope, question_text_en, question_text_vi,
-        expected_answer_en, expected_answer_vi, tags, category, difficulty)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
-      [
-        scope === 'system' ? null : (dto.organization_id ?? null),
-        scope,
-        dto.question_text_en,
-        dto.question_text_vi ?? null,
-        dto.expected_answer_en ?? null,
-        dto.expected_answer_vi ?? null,
-        dto.tags ?? [],
-        dto.category ?? null,
-        dto.difficulty ?? null,
-      ],
-    );
-    return result.rows[0];
+    return this.questions.create({
+      organizationId: scope === 'system' ? null : (dto.organization_id ?? null),
+      scope,
+      questionTextEn: dto.question_text_en,
+      questionTextVi: dto.question_text_vi ?? null,
+      expectedAnswerEn: dto.expected_answer_en ?? null,
+      expectedAnswerVi: dto.expected_answer_vi ?? null,
+      tags: dto.tags ?? [],
+      category: dto.category ?? null,
+      difficulty: dto.difficulty ?? null,
+    });
   }
 
   async list(userId: string, options: ListQuestionBankOptions = {}) {
-    const { clauses, params } = await this.buildScopeClauses(userId, options);
-    this.applyFilters(clauses, params, options);
+    const scope = await this.resolveScope(userId, options);
 
-    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-    const countResult = await this.db.query(
-      `SELECT COUNT(*)::int AS total FROM question_bank_items ${where}`,
-      params,
-    );
-    const total = Number(countResult.rows[0]?.total ?? 0);
+    const exactTag = options.tag?.trim()
+      ? options.tag.trim()
+      : options.hrGroup?.trim()
+        ? `hr-group:${options.hrGroup.trim()}`
+        : null;
 
     const pageSize = Math.min(Math.max(Number(options.pageSize) || 50, 1), 100);
     const page = Math.max(Number(options.page) || 1, 1);
     const offset = (page - 1) * pageSize;
 
-    const listParams = [...params, pageSize, offset];
-    const result = await this.db.query(
-      `SELECT * FROM question_bank_items
-       ${where}
-       ORDER BY category ASC NULLS LAST, question_text_en ASC, created_at DESC
-       LIMIT $${listParams.length - 1} OFFSET $${listParams.length}`,
-      listParams,
+    const { items, total } = await this.questions.list(
+      {
+        scope,
+        category: options.category,
+        difficulty: options.difficulty,
+        exactTag,
+        search: options.search?.trim()
+          ? options.search.trim().toLowerCase()
+          : null,
+      },
+      pageSize,
+      offset,
     );
 
     return {
-      items: result.rows,
+      items,
       total,
       page,
       pageSize,
@@ -188,44 +120,16 @@ export class QuestionBankService {
   }
 
   async facets(userId: string, options: FacetsOptions = {}) {
-    const { clauses, params } = await this.buildScopeClauses(userId, options);
+    const scope = await this.resolveScope(userId, options);
+    const hrGroupTag = options.hrGroup?.trim()
+      ? `hr-group:${options.hrGroup.trim()}`
+      : null;
 
-    if (options.hrGroup?.trim()) {
-      params.push(`hr-group:${options.hrGroup.trim()}`);
-      clauses.push(`$${params.length} = ANY(tags)`);
-    }
-
-    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-    const andWhere = where ? `${where} AND` : 'WHERE';
-
-    const [categories, difficulties, hrGroups] = await Promise.all([
-      this.db.query(
-        `SELECT DISTINCT category AS value
-         FROM question_bank_items
-         ${andWhere} category IS NOT NULL AND category <> ''
-         ORDER BY value ASC`,
-        params,
-      ),
-      this.db.query(
-        `SELECT DISTINCT difficulty AS value
-         FROM question_bank_items
-         ${andWhere} difficulty IS NOT NULL AND difficulty <> ''
-         ORDER BY value ASC`,
-        params,
-      ),
-      this.db.query(
-        `SELECT DISTINCT substring(tag FROM 10) AS value
-         FROM question_bank_items, unnest(tags) AS tag
-         ${andWhere} tag LIKE 'hr-group:%'
-         ORDER BY value ASC`,
-        params,
-      ),
-    ]);
-
+    const facets = await this.questions.facets(scope, hrGroupTag);
     return {
-      categories: categories.rows.map((r) => r.value as string),
-      difficulties: difficulties.rows.map((r) => r.value as string),
-      hr_groups: hrGroups.rows.map((r) => r.value as string),
+      categories: facets.categories,
+      difficulties: facets.difficulties,
+      hr_groups: facets.hrGroups,
     };
   }
 
@@ -235,35 +139,20 @@ export class QuestionBankService {
 
   async update(userId: string, itemId: string, dto: UpdateQuestionBankItemDto) {
     await this.getScoped(userId, itemId);
-    const result = await this.db.query(
-      `UPDATE question_bank_items SET
-       question_text_en = COALESCE($1, question_text_en),
-       question_text_vi = COALESCE($2, question_text_vi),
-       expected_answer_en = COALESCE($3, expected_answer_en),
-       expected_answer_vi = COALESCE($4, expected_answer_vi),
-       tags = COALESCE($5, tags),
-       category = COALESCE($6, category),
-       difficulty = COALESCE($7, difficulty)
-       WHERE id = $8 RETURNING *`,
-      [
-        dto.question_text_en ?? null,
-        dto.question_text_vi ?? null,
-        dto.expected_answer_en ?? null,
-        dto.expected_answer_vi ?? null,
-        dto.tags ?? null,
-        dto.category ?? null,
-        dto.difficulty ?? null,
-        itemId,
-      ],
-    );
-    return result.rows[0];
+    return this.questions.update(itemId, {
+      questionTextEn: dto.question_text_en ?? null,
+      questionTextVi: dto.question_text_vi ?? null,
+      expectedAnswerEn: dto.expected_answer_en ?? null,
+      expectedAnswerVi: dto.expected_answer_vi ?? null,
+      tags: dto.tags ?? null,
+      category: dto.category ?? null,
+      difficulty: dto.difficulty ?? null,
+    });
   }
 
   async remove(userId: string, itemId: string) {
     await this.getScoped(userId, itemId);
-    await this.db.query('DELETE FROM question_bank_items WHERE id = $1', [
-      itemId,
-    ]);
+    await this.questions.delete(itemId);
     return { deleted: true };
   }
 }

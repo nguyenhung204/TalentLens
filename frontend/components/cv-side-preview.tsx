@@ -2,9 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { FileText, FilePdf, Spinner } from '@phosphor-icons/react';
-import { apiFetch } from '@/lib/api-client';
 import { CvProfileDetail } from '@/components/cv-profile-preview';
-import type { CvStructuredPreview } from '@/types/cv';
+import { useCvPreview } from '@/features/candidates/use-cv-preview';
 import { useI18n } from '@/lib/i18n';
 
 type PreviewTab = 'parsed' | 'pdf';
@@ -30,63 +29,8 @@ export function CvSidePreview({
 }: CvSidePreviewProps) {
   const { t } = useI18n();
   const [tab, setTab] = useState<PreviewTab>('parsed');
-  const [preview, setPreview] = useState<CvStructuredPreview | null>(null);
-  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
-  const [filename, setFilename] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { preview, pdfUrl, filename, loading, error } = useCvPreview(fileId);
   const scrollRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      setLoading(true);
-      setError(null);
-      try {
-        const [docRes, urlRes] = await Promise.all([
-          apiFetch(`/cv/${fileId}`),
-          apiFetch(`/files/${fileId}/download-url`),
-        ]);
-
-        if (docRes.ok) {
-          const doc = await docRes.json();
-          if (!cancelled) {
-            setFilename(doc.original_filename ?? null);
-            const structured = doc.structured_data;
-            if (structured && typeof structured === 'object') {
-              setPreview({
-                summary: asStringList(structured.summary),
-                skills: asStringList(structured.skills),
-                experience: asStringList(structured.experience),
-                education: asStringList(structured.education),
-                projects: asStringList(structured.projects),
-                contact_info: asStringList(structured.contact_info),
-              });
-            }
-          }
-        }
-
-        if (urlRes.ok) {
-          const body = await urlRes.json();
-          if (!cancelled && body.download_url) {
-            setPdfUrl(body.download_url as string);
-          }
-        }
-      } catch (e) {
-        if (!cancelled) {
-          setError(
-            e instanceof Error ? e.message : t('cvBriefing.cvLoadFailed'),
-          );
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [fileId, t]);
 
   // When HR focuses a skill/evidence, jump to parsed view and scroll quote into view.
   useEffect(() => {
@@ -214,11 +158,4 @@ export function CvSidePreview({
       </div>
     </aside>
   );
-}
-
-function asStringList(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .map((item) => (typeof item === 'string' ? item : String(item ?? '')))
-    .filter((s) => s.trim().length > 0);
 }

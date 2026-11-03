@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"errors"
+	"github.com/ai-interview/workflow-service/internal/repository"
 	"strings"
 	"testing"
 
@@ -59,7 +60,7 @@ func TestWriteAuditLog_MissingFieldsAreNonRetryable(t *testing.T) {
 func TestAuditLogIdempotencyKey_StablePerRun(t *testing.T) {
 	assert.Equal(t, "audit-log-1:run-a", auditLogIdempotencyKey("audit-log-1", "run-a"))
 	assert.NotEqual(t, auditLogIdempotencyKey("audit-log-1", "run-a"), auditLogIdempotencyKey("audit-log-1", "run-b"))
-	assert.Contains(t, insertAuditLogSQL, "idempotency_key")
-	assert.Contains(t, strings.Join(strings.Fields(insertAuditLogSQL), " "),
+	assert.Contains(t, repository.InsertAuditLogSQL, "idempotency_key")
+	assert.Contains(t, strings.Join(strings.Fields(repository.InsertAuditLogSQL), " "),
 		"ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING")
 }

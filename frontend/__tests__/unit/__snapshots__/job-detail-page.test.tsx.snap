@@ -1,0 +1,1278 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`CampaignDetailPage (characterization) > draft campaign with saved questions: read-only list, JD section, publish next-step 1`] = `
+<div>
+  <div
+    class="space-y-0"
+  >
+    <div
+      class="flex items-start justify-between gap-4 pb-6"
+    >
+      <div>
+        <a
+          class="text-[11px] font-medium uppercase tracking-widest text-muted transition-colors hover:text-accent"
+          href="/jobs"
+        >
+          ← 
+          Chiến dịch
+        </a>
+        <h1
+          class="mt-2 text-[20px] font-semibold tracking-tight text-foreground"
+        >
+          Backend Engineer
+        </h1>
+        <div
+          class="mt-2 flex items-center gap-2.5"
+        >
+          <span
+            class="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium border-border bg-surface-raised text-muted"
+          >
+            Bản nháp
+          </span>
+          <span
+            class="font-mono text-[11px] uppercase text-muted"
+          >
+            vi
+          </span>
+          <span
+            class="text-[12px] text-muted"
+          >
+            Hết hạn
+            :
+             
+            1/1/2099, 7:00:00 AM
+          </span>
+        </div>
+      </div>
+      <div
+        class="flex shrink-0 items-center gap-2"
+      >
+        <button
+          aria-expanded="false"
+          aria-haspopup="menu"
+          aria-label="Thao tác khác"
+          class="rounded-md px-2 py-1 text-sm leading-none text-muted transition-colors hover:bg-surface-raised hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent/40"
+          data-state="closed"
+          id="radix-_r_0_"
+          type="button"
+        >
+          ⋯
+        </button>
+        <button
+          class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-9  px-4   text-[14px] gap-2"
+        >
+          Xuất bản
+        </button>
+      </div>
+    </div>
+    <div
+      class="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/5 px-4 py-3"
+      role="status"
+    >
+      <p
+        class="flex items-center gap-2 text-[13px] text-foreground"
+      >
+        <span
+          aria-hidden="true"
+          class="text-accent"
+          data-testid="icon-ArrowRight"
+          size="14"
+          weight="bold"
+        />
+        <span
+          class="font-medium"
+        >
+          Bước tiếp theo
+          :
+        </span>
+        <span>
+          Sẵn sàng xuất bản
+        </span>
+      </p>
+      <button
+        class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-8  px-3   text-[13px] gap-1.5"
+      >
+        Xuất bản
+      </button>
+    </div>
+    <section
+      class="border-t border-border py-6"
+    >
+      <div
+        class="mb-5 flex items-baseline justify-between gap-4"
+      >
+        <div>
+          <h2
+            class="text-[11px] font-medium uppercase tracking-widest text-muted"
+          >
+            Bản mô tả công việc (JD)
+          </h2>
+        </div>
+        <div
+          class="flex items-center gap-2"
+        >
+          <div
+            class="inline-flex items-center rounded-lg border border-border bg-surface-raised p-0.5 text-xs"
+          >
+            <button
+              class="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors bg-surface text-foreground shadow-xs font-semibold"
+              type="button"
+            >
+              <span
+                aria-hidden="true"
+                class="h-3.5 w-3.5 text-accent"
+                data-testid="icon-Eye"
+              />
+              Xem trước
+            </button>
+            <button
+              class="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors text-muted hover:text-foreground"
+              type="button"
+            >
+              <span
+                aria-hidden="true"
+                class="h-3.5 w-3.5"
+                data-testid="icon-Code"
+              />
+              Văn bản gốc
+            </button>
+          </div>
+          <button
+            class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-8  px-3   text-[13px] gap-1.5"
+          >
+            <span
+              aria-hidden="true"
+              class="mr-1.5 h-3.5 w-3.5"
+              data-testid="icon-PencilSimple"
+            />
+            Chỉnh sửa
+          </button>
+        </div>
+      </div>
+      <div
+        class="rounded-md border border-border-subtle bg-surface p-5"
+      >
+        <div
+          class="markdown-content text-foreground/90 "
+        >
+          <h1
+            class="mt-4 mb-2 pb-1.5 text-xl font-bold tracking-tight text-foreground border-b border-border/50 first:mt-0"
+          >
+            Senior backend
+          </h1>
+          
+
+          <p
+            class="my-2 text-[14px] leading-relaxed text-foreground/90"
+          >
+            Node.js
+          </p>
+        </div>
+      </div>
+    </section>
+    <section
+      class="border-t border-border py-6"
+      id="questions"
+    >
+      <div
+        class="mb-5 flex items-baseline justify-between gap-4"
+      >
+        <div>
+          <h2
+            class="text-[11px] font-medium uppercase tracking-widest text-muted"
+          >
+            Câu hỏi phỏng vấn
+          </h2>
+        </div>
+      </div>
+      <div
+        class="space-y-4"
+      >
+        <ol
+          class="space-y-2"
+        >
+          <li
+            class="rounded-md border border-border-subtle bg-surface p-3.5 space-y-2"
+          >
+            <p
+              class="text-[14px] leading-snug"
+            >
+              <span
+                class="mr-2 font-mono text-[11px] text-accent"
+              >
+                01
+              </span>
+              Giải thích event loop?
+            </p>
+            <div
+              class="space-y-1"
+            >
+              <div
+                class="flex flex-wrap items-center justify-between gap-2"
+              >
+                <label
+                  class="block text-xs font-medium text-muted"
+                >
+                  Đáp án mong muốn
+                </label>
+              </div>
+              <div
+                class="rounded-md border border-border-subtle bg-surface-raised/40 max-h-36 overflow-y-auto px-2.5 py-2"
+              >
+                <div
+                  class="markdown-content text-foreground/90 text-xs [&_p]:my-1 [&_h1]:text-base [&_h2]:text-sm [&_h3]:text-sm [&_li]:text-xs"
+                >
+                  <p
+                    class="my-2 text-[14px] leading-relaxed text-foreground/90"
+                  >
+                    Call stack + queue
+                  </p>
+                </div>
+              </div>
+              <p
+                class="text-[11px] leading-snug text-muted"
+              >
+                Chỉ lưu trên chiến dịch này. Ngân hàng hệ thống giữ nguyên đáp án mẫu gốc.
+              </p>
+            </div>
+          </li>
+          <li
+            class="rounded-md border border-border-subtle bg-surface p-3.5 space-y-2"
+          >
+            <p
+              class="text-[14px] leading-snug"
+            >
+              <span
+                class="mr-2 font-mono text-[11px] text-accent"
+              >
+                02
+              </span>
+              REST vs gRPC?
+            </p>
+            <div
+              class="space-y-1"
+            >
+              <div
+                class="flex flex-wrap items-center justify-between gap-2"
+              >
+                <label
+                  class="block text-xs font-medium text-muted"
+                >
+                  Đáp án mong muốn
+                </label>
+              </div>
+              <div
+                class="rounded-md border border-border-subtle bg-surface-raised/40 max-h-36 overflow-y-auto px-2.5 py-2"
+              >
+                <p
+                  class="text-xs italic text-muted"
+                >
+                  chưa có
+                </p>
+              </div>
+              <p
+                class="text-[11px] leading-snug text-muted"
+              >
+                Chỉ lưu trên chiến dịch này. Ngân hàng hệ thống giữ nguyên đáp án mẫu gốc.
+              </p>
+            </div>
+          </li>
+        </ol>
+        <button
+          class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-9  px-4   text-[14px] gap-2"
+        >
+          Chỉnh sửa câu hỏi
+        </button>
+      </div>
+    </section>
+    <section
+      class="border-t border-border py-6"
+      id="cv-import"
+    >
+      <div
+        class="mb-5"
+      >
+        <h2
+          class="text-[11px] font-medium uppercase tracking-widest text-muted"
+        >
+          Import CV
+        </h2>
+        <p
+          class="mt-1 text-[12px] text-muted"
+        >
+          Kéo thả PDF (tối đa 30 file mỗi lần). AI trích xuất hồ sơ ứng viên — tên, email, kỹ năng, kinh nghiệm — để HR duyệt.
+        </p>
+      </div>
+      <label
+        class="flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-border px-4 py-6 text-center text-[13px] text-muted transition-colors hover:border-accent/50 hover:text-foreground focus-within:ring-2 focus-within:ring-accent/40 "
+      >
+        <span
+          aria-live="polite"
+        >
+          Thả file PDF vào đây hoặc bấm để chọn · AI sẽ tự trích xuất thông tin
+        </span>
+        <input
+          accept="application/pdf,.pdf"
+          class="sr-only"
+          multiple=""
+          type="file"
+        />
+      </label>
+    </section>
+    <section
+      class="border-t border-border py-6"
+    >
+      <div
+        class="flex flex-wrap items-center justify-between gap-4"
+      >
+        <div>
+          <h2
+            class="text-[11px] font-medium uppercase tracking-widest text-muted"
+          >
+            Ứng viên
+          </h2>
+          <p
+            class="mt-1.5 text-[14px] text-foreground"
+          >
+            0 ứng viên trong chiến dịch này.
+          </p>
+          <p
+            class="mt-0.5 text-[12px] text-muted"
+          >
+            Thêm người, tạo link mời và xem kết quả phỏng vấn ở màn Ứng viên.
+          </p>
+        </div>
+        <a
+          class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-9  px-4   text-[14px] gap-2 shrink-0"
+          href="/candidates?campaign=camp-1"
+        >
+          Mở danh sách ứng viên
+        </a>
+      </div>
+    </section>
+  </div>
+</div>
+`;
+
+exports[`CampaignDetailPage (characterization) > draft with no questions auto-opens the editor and asks to add questions 1`] = `
+<div>
+  <div
+    class="space-y-0"
+  >
+    <div
+      class="flex items-start justify-between gap-4 pb-6"
+    >
+      <div>
+        <a
+          class="text-[11px] font-medium uppercase tracking-widest text-muted transition-colors hover:text-accent"
+          href="/jobs"
+        >
+          ← 
+          Chiến dịch
+        </a>
+        <h1
+          class="mt-2 text-[20px] font-semibold tracking-tight text-foreground"
+        >
+          Backend Engineer
+        </h1>
+        <div
+          class="mt-2 flex items-center gap-2.5"
+        >
+          <span
+            class="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium border-border bg-surface-raised text-muted"
+          >
+            Bản nháp
+          </span>
+          <span
+            class="font-mono text-[11px] uppercase text-muted"
+          >
+            vi
+          </span>
+          <span
+            class="text-[12px] text-muted"
+          >
+            Hết hạn
+            :
+             
+            1/1/2099, 7:00:00 AM
+          </span>
+        </div>
+      </div>
+      <div
+        class="flex shrink-0 items-center gap-2"
+      >
+        <button
+          aria-expanded="false"
+          aria-haspopup="menu"
+          aria-label="Thao tác khác"
+          class="rounded-md px-2 py-1 text-sm leading-none text-muted transition-colors hover:bg-surface-raised hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent/40"
+          data-state="closed"
+          id="radix-_r_2_"
+          type="button"
+        >
+          ⋯
+        </button>
+        <button
+          class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-9  px-4   text-[14px] gap-2"
+        >
+          Xuất bản
+        </button>
+      </div>
+    </div>
+    <div
+      class="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/5 px-4 py-3"
+      role="status"
+    >
+      <p
+        class="flex items-center gap-2 text-[13px] text-foreground"
+      >
+        <span
+          aria-hidden="true"
+          class="text-accent"
+          data-testid="icon-ArrowRight"
+          size="14"
+          weight="bold"
+        />
+        <span
+          class="font-medium"
+        >
+          Bước tiếp theo
+          :
+        </span>
+        <span>
+          Thêm câu hỏi phỏng vấn
+        </span>
+      </p>
+      <button
+        class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-8  px-3   text-[13px] gap-1.5"
+      >
+        Thêm câu hỏi
+      </button>
+    </div>
+    <section
+      class="border-t border-border py-6"
+    >
+      <div
+        class="mb-5 flex items-baseline justify-between gap-4"
+      >
+        <div>
+          <h2
+            class="text-[11px] font-medium uppercase tracking-widest text-muted"
+          >
+            Bản mô tả công việc (JD)
+          </h2>
+        </div>
+        <div
+          class="flex items-center gap-2"
+        >
+          <div
+            class="inline-flex items-center rounded-lg border border-border bg-surface-raised p-0.5 text-xs"
+          >
+            <button
+              class="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors bg-surface text-foreground shadow-xs font-semibold"
+              type="button"
+            >
+              <span
+                aria-hidden="true"
+                class="h-3.5 w-3.5 text-accent"
+                data-testid="icon-Eye"
+              />
+              Xem trước
+            </button>
+            <button
+              class="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors text-muted hover:text-foreground"
+              type="button"
+            >
+              <span
+                aria-hidden="true"
+                class="h-3.5 w-3.5"
+                data-testid="icon-Code"
+              />
+              Văn bản gốc
+            </button>
+          </div>
+          <button
+            class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-8  px-3   text-[13px] gap-1.5"
+          >
+            <span
+              aria-hidden="true"
+              class="mr-1.5 h-3.5 w-3.5"
+              data-testid="icon-PencilSimple"
+            />
+            Chỉnh sửa
+          </button>
+        </div>
+      </div>
+      <div
+        class="rounded-md border border-border-subtle bg-surface p-5"
+      >
+        <div
+          class="markdown-content text-foreground/90 "
+        >
+          <h1
+            class="mt-4 mb-2 pb-1.5 text-xl font-bold tracking-tight text-foreground border-b border-border/50 first:mt-0"
+          >
+            Senior backend
+          </h1>
+          
+
+          <p
+            class="my-2 text-[14px] leading-relaxed text-foreground/90"
+          >
+            Node.js
+          </p>
+        </div>
+      </div>
+    </section>
+    <section
+      class="border-t border-border py-6"
+      id="questions"
+    >
+      <div
+        class="mb-5 flex items-baseline justify-between gap-4"
+      >
+        <div>
+          <h2
+            class="text-[11px] font-medium uppercase tracking-widest text-muted"
+          >
+            Câu hỏi phỏng vấn
+          </h2>
+        </div>
+      </div>
+      <div
+        class="mb-4 flex flex-wrap items-center justify-between gap-2"
+      >
+        <p
+          class="text-[12px] font-medium text-muted"
+        >
+          Đã lưu
+        </p>
+        <button
+          class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-8  px-3   text-[13px] gap-1.5"
+        >
+          Đóng
+        </button>
+      </div>
+      <p
+        class="text-[13px] text-muted"
+      >
+        Chọn ít nhất một câu hỏi
+      </p>
+      <div
+        class="mt-4 rounded-md border border-border-subtle bg-surface p-4 space-y-3"
+      >
+        <div>
+          <h3
+            class="text-[13px] font-medium"
+          >
+            Duyệt ngân hàng hệ thống
+          </h3>
+          <p
+            class="mt-0.5 text-[12px] text-muted"
+          >
+            Lọc theo nhóm vai trò, chủ đề hoặc mức độ, rồi tích để thêm.
+          </p>
+        </div>
+        <div
+          data-testid="bank-browser"
+        />
+      </div>
+      <div
+        class="mt-4"
+      >
+        <div
+          class="rounded-xl border border-accent/25 bg-accent-subtle/30 p-5 space-y-4 shadow-xs"
+        >
+          <div
+            class="flex flex-wrap items-center justify-between gap-3"
+          >
+            <div
+              class="space-y-1"
+            >
+              <div
+                class="flex items-center gap-2"
+              >
+                <div
+                  class="flex h-7 w-7 items-center justify-center rounded-lg bg-accent/15 text-accent"
+                >
+                  <span
+                    aria-hidden="true"
+                    data-testid="icon-Sparkle"
+                    size="18"
+                    weight="fill"
+                  />
+                </div>
+                <h3
+                  class="text-[14px] font-semibold text-foreground"
+                >
+                  AI đề xuất câu hỏi từ JD
+                </h3>
+                <span
+                  class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium bg-accent/15 text-accent border border-accent/20"
+                >
+                  Còn 2/3 lượt đổi
+                </span>
+              </div>
+              <p
+                class="text-[12px] text-muted"
+              >
+                AI tự động phân tích Job Description để gợi ý 3 câu hỏi phỏng vấn đặc thù cho vị trí này.
+              </p>
+            </div>
+            <button
+              class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-8  px-3   text-[13px] gap-1.5 flex items-center gap-1.5 shrink-0"
+            >
+              <span
+                aria-hidden="true"
+                class="text-accent"
+                data-testid="icon-Sparkle"
+                size="15"
+                weight="fill"
+              />
+              <span>
+                Đề xuất câu hỏi
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+      <div
+        class="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2"
+      >
+        <input
+          class="field-control"
+          placeholder="Câu hỏi (EN)"
+          value=""
+        />
+        <input
+          class="field-control"
+          placeholder="Đáp án mong muốn (EN)"
+          value=""
+        />
+      </div>
+      <div
+        class="mt-2 flex flex-wrap gap-2"
+      >
+        <button
+          class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-9  px-4   text-[14px] gap-2"
+        >
+          Thêm vào danh sách
+        </button>
+      </div>
+      <div
+        class="sticky bottom-3 z-10 -mx-1 mt-4 rounded-lg border border-border bg-surface-overlay/95 px-4 py-3 shadow-lg backdrop-blur-sm"
+      >
+        <div
+          class="flex flex-wrap items-center justify-between gap-3"
+        >
+          <p
+            class="text-[12px] font-medium text-muted"
+          >
+            Đã lưu
+          </p>
+          <button
+            class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-9  px-4   text-[14px] gap-2"
+            disabled=""
+          >
+            Lưu câu hỏi
+          </button>
+        </div>
+      </div>
+    </section>
+    <section
+      class="border-t border-border py-6"
+      id="cv-import"
+    >
+      <div
+        class="mb-5"
+      >
+        <h2
+          class="text-[11px] font-medium uppercase tracking-widest text-muted"
+        >
+          Import CV
+        </h2>
+        <p
+          class="mt-1 text-[12px] text-muted"
+        >
+          Kéo thả PDF (tối đa 30 file mỗi lần). AI trích xuất hồ sơ ứng viên — tên, email, kỹ năng, kinh nghiệm — để HR duyệt.
+        </p>
+      </div>
+      <label
+        class="flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-border px-4 py-6 text-center text-[13px] text-muted transition-colors hover:border-accent/50 hover:text-foreground focus-within:ring-2 focus-within:ring-accent/40 "
+      >
+        <span
+          aria-live="polite"
+        >
+          Thả file PDF vào đây hoặc bấm để chọn · AI sẽ tự trích xuất thông tin
+        </span>
+        <input
+          accept="application/pdf,.pdf"
+          class="sr-only"
+          multiple=""
+          type="file"
+        />
+      </label>
+    </section>
+    <section
+      class="border-t border-border py-6"
+    >
+      <div
+        class="flex flex-wrap items-center justify-between gap-4"
+      >
+        <div>
+          <h2
+            class="text-[11px] font-medium uppercase tracking-widest text-muted"
+          >
+            Ứng viên
+          </h2>
+          <p
+            class="mt-1.5 text-[14px] text-foreground"
+          >
+            0 ứng viên trong chiến dịch này.
+          </p>
+          <p
+            class="mt-0.5 text-[12px] text-muted"
+          >
+            Thêm người, tạo link mời và xem kết quả phỏng vấn ở màn Ứng viên.
+          </p>
+        </div>
+        <a
+          class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-9  px-4   text-[14px] gap-2 shrink-0"
+          href="/candidates?campaign=camp-1"
+        >
+          Mở danh sách ứng viên
+        </a>
+      </div>
+    </section>
+  </div>
+</div>
+`;
+
+exports[`CampaignDetailPage (characterization) > published campaign with imports: import table + invite next-step 1`] = `
+<div>
+  <div
+    class="space-y-0"
+  >
+    <div
+      class="flex items-start justify-between gap-4 pb-6"
+    >
+      <div>
+        <a
+          class="text-[11px] font-medium uppercase tracking-widest text-muted transition-colors hover:text-accent"
+          href="/jobs"
+        >
+          ← 
+          Chiến dịch
+        </a>
+        <h1
+          class="mt-2 text-[20px] font-semibold tracking-tight text-foreground"
+        >
+          Backend Engineer
+        </h1>
+        <div
+          class="mt-2 flex items-center gap-2.5"
+        >
+          <span
+            class="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium border-success/20 bg-success-subtle text-success"
+          >
+            Đã xuất bản
+          </span>
+          <span
+            class="font-mono text-[11px] uppercase text-muted"
+          >
+            vi
+          </span>
+          <span
+            class="text-[12px] text-muted"
+          >
+            Hết hạn
+            :
+             
+            1/1/2099, 7:00:00 AM
+          </span>
+        </div>
+      </div>
+      <div
+        class="flex shrink-0 items-center gap-2"
+      >
+        <button
+          aria-expanded="false"
+          aria-haspopup="menu"
+          aria-label="Thao tác khác"
+          class="rounded-md px-2 py-1 text-sm leading-none text-muted transition-colors hover:bg-surface-raised hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent/40"
+          data-state="closed"
+          id="radix-_r_4_"
+          type="button"
+        >
+          ⋯
+        </button>
+      </div>
+    </div>
+    <div
+      class="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/5 px-4 py-3"
+      role="status"
+    >
+      <p
+        class="flex items-center gap-2 text-[13px] text-foreground"
+      >
+        <span
+          aria-hidden="true"
+          class="text-accent"
+          data-testid="icon-ArrowRight"
+          size="14"
+          weight="bold"
+        />
+        <span
+          class="font-medium"
+        >
+          Bước tiếp theo
+          :
+        </span>
+        <span>
+          Ứng viên chưa có link mời
+        </span>
+      </p>
+      <a
+        class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-8  px-3   text-[13px] gap-1.5"
+        href="/candidates?campaign=camp-1"
+      >
+        Tạo link mời
+      </a>
+    </div>
+    <section
+      class="border-t border-border py-6"
+    >
+      <div
+        class="mb-5 flex items-baseline justify-between gap-4"
+      >
+        <div>
+          <h2
+            class="text-[11px] font-medium uppercase tracking-widest text-muted"
+          >
+            Bản mô tả công việc (JD)
+          </h2>
+        </div>
+        <div
+          class="flex items-center gap-2"
+        >
+          <div
+            class="inline-flex items-center rounded-lg border border-border bg-surface-raised p-0.5 text-xs"
+          >
+            <button
+              class="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors bg-surface text-foreground shadow-xs font-semibold"
+              type="button"
+            >
+              <span
+                aria-hidden="true"
+                class="h-3.5 w-3.5 text-accent"
+                data-testid="icon-Eye"
+              />
+              Xem trước
+            </button>
+            <button
+              class="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors text-muted hover:text-foreground"
+              type="button"
+            >
+              <span
+                aria-hidden="true"
+                class="h-3.5 w-3.5"
+                data-testid="icon-Code"
+              />
+              Văn bản gốc
+            </button>
+          </div>
+          <button
+            class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-surface-raised text-foreground border border-border hover:bg-surface-overlay hover:border-border-strong h-8  px-3   text-[13px] gap-1.5"
+          >
+            <span
+              aria-hidden="true"
+              class="mr-1.5 h-3.5 w-3.5"
+              data-testid="icon-PencilSimple"
+            />
+            Chỉnh sửa
+          </button>
+        </div>
+      </div>
+      <div
+        class="rounded-md border border-border-subtle bg-surface p-5"
+      >
+        <div
+          class="markdown-content text-foreground/90 "
+        >
+          <h1
+            class="mt-4 mb-2 pb-1.5 text-xl font-bold tracking-tight text-foreground border-b border-border/50 first:mt-0"
+          >
+            Senior backend
+          </h1>
+          
+
+          <p
+            class="my-2 text-[14px] leading-relaxed text-foreground/90"
+          >
+            Node.js
+          </p>
+        </div>
+      </div>
+    </section>
+    <section
+      class="border-t border-border py-6"
+      id="questions"
+    >
+      <div
+        class="mb-5 flex items-baseline justify-between gap-4"
+      >
+        <div>
+          <h2
+            class="text-[11px] font-medium uppercase tracking-widest text-muted"
+          >
+            Câu hỏi phỏng vấn
+          </h2>
+        </div>
+      </div>
+      <div
+        class="space-y-4"
+      >
+        <ol
+          class="space-y-2"
+        >
+          <li
+            class="rounded-md border border-border-subtle bg-surface p-3.5 space-y-2"
+          >
+            <p
+              class="text-[14px] leading-snug"
+            >
+              <span
+                class="mr-2 font-mono text-[11px] text-accent"
+              >
+                01
+              </span>
+              Giải thích event loop?
+            </p>
+            <div
+              class="space-y-1"
+            >
+              <div
+                class="flex flex-wrap items-center justify-between gap-2"
+              >
+                <label
+                  class="block text-xs font-medium text-muted"
+                >
+                  Đáp án mong muốn
+                </label>
+              </div>
+              <div
+                class="rounded-md border border-border-subtle bg-surface-raised/40 max-h-36 overflow-y-auto px-2.5 py-2"
+              >
+                <div
+                  class="markdown-content text-foreground/90 text-xs [&_p]:my-1 [&_h1]:text-base [&_h2]:text-sm [&_h3]:text-sm [&_li]:text-xs"
+                >
+                  <p
+                    class="my-2 text-[14px] leading-relaxed text-foreground/90"
+                  >
+                    Call stack + queue
+                  </p>
+                </div>
+              </div>
+              <p
+                class="text-[11px] leading-snug text-muted"
+              >
+                Chỉ lưu trên chiến dịch này. Ngân hàng hệ thống giữ nguyên đáp án mẫu gốc.
+              </p>
+            </div>
+          </li>
+          <li
+            class="rounded-md border border-border-subtle bg-surface p-3.5 space-y-2"
+          >
+            <p
+              class="text-[14px] leading-snug"
+            >
+              <span
+                class="mr-2 font-mono text-[11px] text-accent"
+              >
+                02
+              </span>
+              REST vs gRPC?
+            </p>
+            <div
+              class="space-y-1"
+            >
+              <div
+                class="flex flex-wrap items-center justify-between gap-2"
+              >
+                <label
+                  class="block text-xs font-medium text-muted"
+                >
+                  Đáp án mong muốn
+                </label>
+              </div>
+              <div
+                class="rounded-md border border-border-subtle bg-surface-raised/40 max-h-36 overflow-y-auto px-2.5 py-2"
+              >
+                <p
+                  class="text-xs italic text-muted"
+                >
+                  chưa có
+                </p>
+              </div>
+              <p
+                class="text-[11px] leading-snug text-muted"
+              >
+                Chỉ lưu trên chiến dịch này. Ngân hàng hệ thống giữ nguyên đáp án mẫu gốc.
+              </p>
+            </div>
+          </li>
+        </ol>
+        <button
+          class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-9  px-4   text-[14px] gap-2"
+        >
+          Chỉnh sửa câu hỏi
+        </button>
+      </div>
+    </section>
+    <section
+      class="border-t border-border py-6"
+      id="cv-import"
+    >
+      <div
+        class="mb-5"
+      >
+        <h2
+          class="text-[11px] font-medium uppercase tracking-widest text-muted"
+        >
+          Import CV
+        </h2>
+        <p
+          class="mt-1 text-[12px] text-muted"
+        >
+          Kéo thả PDF (tối đa 30 file mỗi lần). AI trích xuất hồ sơ ứng viên — tên, email, kỹ năng, kinh nghiệm — để HR duyệt.
+        </p>
+      </div>
+      <label
+        class="flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-border px-4 py-6 text-center text-[13px] text-muted transition-colors hover:border-accent/50 hover:text-foreground focus-within:ring-2 focus-within:ring-accent/40 "
+      >
+        <span
+          aria-live="polite"
+        >
+          Thả file PDF vào đây hoặc bấm để chọn · AI sẽ tự trích xuất thông tin
+        </span>
+        <input
+          accept="application/pdf,.pdf"
+          class="sr-only"
+          multiple=""
+          type="file"
+        />
+      </label>
+      <div
+        class="mt-4 overflow-x-auto rounded-lg border border-border"
+      >
+        <table
+          class="w-full min-w-[640px] table-fixed text-[13px]"
+        >
+          <thead
+            class="border-b border-border"
+          >
+            <tr>
+              <th
+                class="px-4 py-2.5 text-left text-[11px] font-medium uppercase tracking-widest text-muted w-[22%]"
+              >
+                File
+              </th>
+              <th
+                class="px-4 py-2.5 text-left text-[11px] font-medium uppercase tracking-widest text-muted w-[40%]"
+              >
+                Hồ sơ
+              </th>
+              <th
+                class="px-4 py-2.5 text-left text-[11px] font-medium uppercase tracking-widest text-muted w-[18%]"
+              >
+                Trạng thái import
+              </th>
+              <th
+                class="px-4 py-2.5 text-left text-[11px] font-medium uppercase tracking-widest text-muted w-[20%]"
+              >
+                Thao tác
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              class="border-b border-border-subtle align-top last:border-0"
+            >
+              <td
+                class="px-4 py-3 text-[12px] break-words text-muted"
+              >
+                cv-a.pdf
+              </td>
+              <td
+                class="min-w-0 px-4 py-3"
+              >
+                <div
+                  class="min-w-0 text-[12px]"
+                >
+                  <div
+                    class="break-words text-foreground"
+                  >
+                    An Nguyen
+                  </div>
+                  <div
+                    class="break-all text-muted"
+                  >
+                    a@example.com
+                  </div>
+                  <div
+                    class="mt-1 break-words text-muted"
+                  >
+                    Go, SQL
+                  </div>
+                </div>
+              </td>
+              <td
+                class="px-4 py-3"
+              >
+                <span
+                  class="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium border-success/20 bg-success-subtle text-success"
+                >
+                  Sẵn sàng
+                </span>
+              </td>
+              <td
+                class="px-4 py-3"
+              >
+                <div
+                  class="flex items-center gap-1"
+                >
+                  <button
+                    class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-8  px-3   text-[13px] gap-1.5"
+                  >
+                    Xác nhận hồ sơ
+                  </button>
+                  <button
+                    aria-expanded="false"
+                    aria-haspopup="menu"
+                    aria-label="Thao tác khác"
+                    class="rounded-md px-2 py-1 text-sm leading-none text-muted transition-colors hover:bg-surface-raised hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent/40"
+                    data-state="closed"
+                    id="radix-_r_6_"
+                    type="button"
+                  >
+                    ⋯
+                  </button>
+                </div>
+              </td>
+            </tr>
+            <tr
+              class="border-b border-border-subtle align-top last:border-0"
+            >
+              <td
+                class="px-4 py-3 text-[12px] break-words text-muted"
+              >
+                cv-b.pdf
+              </td>
+              <td
+                class="min-w-0 px-4 py-3"
+              >
+                <div
+                  class="min-w-0 text-[12px]"
+                >
+                  <div
+                    class="break-words text-foreground"
+                  >
+                    -
+                  </div>
+                  <div
+                    class="break-all text-muted"
+                  >
+                    -
+                  </div>
+                </div>
+              </td>
+              <td
+                class="px-4 py-3"
+              >
+                <span
+                  class="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium border-warning/20 bg-warning-subtle text-warning"
+                >
+                  Cần duyệt
+                </span>
+              </td>
+              <td
+                class="px-4 py-3"
+              >
+                <div
+                  class="flex items-center gap-1"
+                >
+                  <button
+                    class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-8  px-3   text-[13px] gap-1.5"
+                  >
+                    Xác nhận hồ sơ
+                  </button>
+                  <button
+                    aria-expanded="false"
+                    aria-haspopup="menu"
+                    aria-label="Thao tác khác"
+                    class="rounded-md px-2 py-1 text-sm leading-none text-muted transition-colors hover:bg-surface-raised hover:text-foreground focus-visible:ring-2 focus-visible:ring-accent/40"
+                    data-state="closed"
+                    id="radix-_r_8_"
+                    type="button"
+                  >
+                    ⋯
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section
+      class="border-t border-border py-6"
+    >
+      <div
+        class="flex flex-wrap items-center justify-between gap-4"
+      >
+        <div>
+          <h2
+            class="text-[11px] font-medium uppercase tracking-widest text-muted"
+          >
+            Ứng viên
+          </h2>
+          <p
+            class="mt-1.5 text-[14px] text-foreground"
+          >
+            1 ứng viên trong chiến dịch này.
+          </p>
+          <p
+            class="mt-0.5 text-[12px] text-muted"
+          >
+            Thêm người, tạo link mời và xem kết quả phỏng vấn ở màn Ứng viên.
+          </p>
+        </div>
+        <a
+          class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--radius-md)] font-medium leading-none transition-colors duration-[var(--duration-fast)] active:translate-y-px disabled:opacity-40 disabled:cursor-not-allowed disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background bg-accent text-white border border-transparent hover:bg-accent-hover h-9  px-4   text-[14px] gap-2 shrink-0"
+          href="/candidates?campaign=camp-1"
+        >
+          Mở danh sách ứng viên
+        </a>
+      </div>
+    </section>
+  </div>
+</div>
+`;
+
+exports[`CampaignDetailPage (characterization) > shows the skeleton first, then the not-found message when the campaign fails to load 1`] = `
+<div>
+  <div>
+    <p
+      class="text-[13px] text-destructive"
+    >
+      boom
+    </p>
+    <a
+      class="mt-2 inline-block text-[13px] text-accent hover:underline"
+      href="/jobs"
+    >
+      Quay lại
+    </a>
+  </div>
+</div>
+`;

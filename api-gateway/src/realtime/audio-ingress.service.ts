@@ -18,7 +18,7 @@ import {
 import {
   isNonAnswerListeningId,
   toMainListeningQuestionId,
-} from './listening-question';
+} from './domain/listening-question';
 import { RealtimeEventEmitter } from './realtime-event-emitter.service';
 import { SessionActivityTracker } from './session-activity-tracker';
 import type { AudioUplinkFormat } from './audio-stream-metadata';

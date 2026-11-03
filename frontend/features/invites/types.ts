@@ -33,3 +33,18 @@ export const INVITE_FLOW_STEPS: InviteStep[] = [
   'device',
   'ready',
 ];
+
+export type ClaimInviteOutcome =
+  | { kind: 'ok'; result: ClaimResult }
+  | { kind: 'unauthorized' }
+  | { kind: 'gone' }
+  | { kind: 'failed' };
+
+export interface ConsentInput {
+  session_id: string;
+  mic: boolean;
+  camera: boolean;
+  screen: boolean;
+  llm_processing: boolean;
+  retention_days: number;
+}

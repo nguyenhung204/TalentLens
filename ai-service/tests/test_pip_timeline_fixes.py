@@ -171,13 +171,14 @@ def test_echo_exclusion_uses_real_answer_start():
 
 def test_proctoring_context_exposes_answer_starts():
     from audit.integrity import proctoring_context
+    from audit.integrity import repository as integrity_repository
 
     def fake_query(conn, sql, params):
         if "answer_start_ms" in sql:
             return [(1, 34_000), (2, None)]
         return []
 
-    with patch.object(proctoring_context, "_query", side_effect=fake_query):
+    with patch.object(integrity_repository, "_query", side_effect=fake_query):
         ctx = proctoring_context.fetch_proctoring_context(MagicMock(), "s1")
     assert ctx["answer_start_by_question"] == {1: 34_000}
 

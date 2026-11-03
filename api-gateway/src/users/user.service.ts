@@ -7,6 +7,7 @@ import { CreateProfileDto } from './dto/create-profile.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { Profile } from './interfaces/profile.interface';
 import { UserRepository, TransactionManager } from '../database';
+import type { ProfileRow } from '../database/repositories/user.repository';
 import { OutboxService } from '../outbox';
 
 @Injectable()
@@ -23,19 +24,14 @@ export class UserService {
         throw new ConflictException('Profile already exists for this user');
       }
 
-      const result = await client.query(
-        `INSERT INTO profiles (user_id, full_name, phone, bio, skills, experience_years)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-        [
-          userId,
-          dto.full_name,
-          dto.phone ?? null,
-          dto.bio ?? null,
-          dto.skills ?? null,
-          dto.experience_years ?? null,
-        ],
-      );
-      const profile = result.rows[0] as Profile;
+      const profile = (await this.users.insertProfile(client, {
+        userId,
+        fullName: dto.full_name,
+        phone: dto.phone ?? null,
+        bio: dto.bio ?? null,
+        skills: dto.skills ?? null,
+        experienceYears: dto.experience_years ?? null,
+      })) as Profile;
 
       await this.outbox.publishEvent(client, {
         aggregateType: 'profile',
@@ -72,42 +68,21 @@ export class UserService {
       const existing = await this.users.findProfile(userId);
       if (!existing) throw new NotFoundException('Profile not found');
 
-      // Build dynamic SET clause
-      const fields: string[] = [];
-      const values: unknown[] = [];
-      let idx = 1;
+      const fields: Partial<ProfileRow> = {};
+      if (dto.full_name !== undefined) fields.full_name = dto.full_name;
+      if (dto.phone !== undefined) fields.phone = dto.phone;
+      if (dto.bio !== undefined) fields.bio = dto.bio;
+      if (dto.skills !== undefined) fields.skills = dto.skills;
+      if (dto.experience_years !== undefined)
+        fields.experience_years = dto.experience_years;
 
-      if (dto.full_name !== undefined) {
-        fields.push(`full_name = $${idx++}`);
-        values.push(dto.full_name);
-      }
-      if (dto.phone !== undefined) {
-        fields.push(`phone = $${idx++}`);
-        values.push(dto.phone);
-      }
-      if (dto.bio !== undefined) {
-        fields.push(`bio = $${idx++}`);
-        values.push(dto.bio);
-      }
-      if (dto.skills !== undefined) {
-        fields.push(`skills = $${idx++}`);
-        values.push(dto.skills);
-      }
-      if (dto.experience_years !== undefined) {
-        fields.push(`experience_years = $${idx++}`);
-        values.push(dto.experience_years);
-      }
+      if (!Object.keys(fields).length) return existing;
 
-      if (!fields.length) return existing;
-
-      fields.push('updated_at = NOW()');
-      values.push(userId);
-
-      const result = await client.query(
-        `UPDATE profiles SET ${fields.join(', ')} WHERE user_id = $${idx} RETURNING *`,
-        values,
-      );
-      const profile = result.rows[0] as Profile;
+      const profile = (await this.users.updateProfile(
+        userId,
+        fields,
+        client,
+      )) as Profile;
 
       const updatedFields: Record<string, unknown> = {};
       if (dto.full_name !== undefined) updatedFields.full_name = dto.full_name;

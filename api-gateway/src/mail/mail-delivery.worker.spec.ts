@@ -6,30 +6,28 @@ describe('MailDeliveryWorker provider payload', () => {
   it('sends the stored html snapshot unchanged together with the text part', async () => {
     const html =
       '<!doctype html><html><body><p>{{content_body}} literal</p></body></html>';
-    const db = {
-      query: jest.fn().mockResolvedValueOnce({
-        rows: [
-          {
-            id: 'd1',
-            idempotency_key: 'k',
-            sender: 's@x',
-            recipient: 'r@x',
-            reply_to: null,
-            subject: 'Subj',
-            body: 'Plain text',
-            html_body: html,
-          },
-        ],
+    const deliveries = {
+      claimForProcessing: jest.fn().mockResolvedValue({
+        id: 'd1',
+        idempotency_key: 'k',
+        sender: 's@x',
+        recipient: 'r@x',
+        reply_to: null,
+        subject: 'Subj',
+        body: 'Plain text',
+        html_body: html,
       }),
+      markSent: jest.fn().mockResolvedValue(undefined),
     };
-    db.query.mockResolvedValue({ rows: [] });
+    const outbox = { markDone: jest.fn().mockResolvedValue(undefined) };
     const fetchMock = jest
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue(
         new Response(JSON.stringify({ id: 'p1' }), { status: 200 }),
       );
     const worker = new MailDeliveryWorker(
-      db as never,
+      deliveries as never,
+      outbox as never,
       { get: () => 'key' } as never,
       {} as never,
     );
@@ -41,14 +39,27 @@ describe('MailDeliveryWorker provider payload', () => {
     ) as { html: string; text: string };
     expect(payload.html).toBe(html);
     expect(payload.text).toBe('Plain text');
+    expect(deliveries.markSent).toHaveBeenCalledWith('d1', 'p1');
+    expect(outbox.markDone).toHaveBeenCalledWith('d1');
   });
 });
 
 describe('MailDeliveryWorker failure recording', () => {
-  it('records a retry without reusing a PostgreSQL status parameter in a CASE', async () => {
-    const db = { query: jest.fn().mockResolvedValue({ rows: [] }) };
+  it('records a retryable failure on the delivery, then on its outbox row', async () => {
+    const order: string[] = [];
+    const deliveries = {
+      markFailure: jest.fn(async () => {
+        order.push('delivery');
+      }),
+    };
+    const outbox = {
+      markDeliveryFailure: jest.fn(async () => {
+        order.push('outbox');
+      }),
+    };
     const worker = new MailDeliveryWorker(
-      db as never,
+      deliveries as never,
+      outbox as never,
       {} as never,
       {} as never,
     );
@@ -63,15 +74,16 @@ describe('MailDeliveryWorker failure recording', () => {
       }
     ).fail('delivery-1', 'provider unavailable', true);
 
-    expect(db.query).toHaveBeenNthCalledWith(
-      1,
-      expect.stringContaining("status = 'RETRY_WAIT'"),
-      ['delivery-1', 'provider unavailable'],
+    expect(deliveries.markFailure).toHaveBeenCalledWith(
+      'delivery-1',
+      'provider unavailable',
+      true,
     );
-    expect(db.query).toHaveBeenNthCalledWith(
-      2,
-      expect.stringContaining("status = 'FAILED'"),
-      ['delivery-1', 'provider unavailable'],
+    expect(outbox.markDeliveryFailure).toHaveBeenCalledWith(
+      'delivery-1',
+      'provider unavailable',
+      true,
     );
+    expect(order).toEqual(['delivery', 'outbox']);
   });
 });

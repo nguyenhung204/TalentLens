@@ -7,6 +7,7 @@ import logging
 import re
 from pathlib import Path
 
+from . import repository
 from .models import Job, Skill, SkillGraphData
 
 logger = logging.getLogger(__name__)
@@ -44,46 +45,28 @@ class SkillNormalizer:
 
     def _load_from_db(self) -> None:
         """Load full skill graph from PostgreSQL when skills table is populated."""
-        try:
-            import psycopg2  # noqa: F401
-        except ImportError:
+        if not repository.psycopg2_available():
             logger.warning("psycopg2 not installed, skipping DB skill graph load")
             return
 
-        from infrastructure.connection_config import db_connect
-
         try:
-            conn = db_connect()
+            conn = repository.connect()
         except Exception as e:
             logger.warning("DB skill graph connect failed, using JSON fallback: %s", e)
             return
 
         try:
-            cursor = conn.cursor()
-
             # Require skills rows; empty table → treat as unavailable
-            cursor.execute(
-                """
-                SELECT EXISTS (
-                    SELECT 1 FROM information_schema.tables
-                    WHERE table_schema = 'public' AND table_name = 'skills'
-                )
-                """
-            )
-            if not cursor.fetchone()[0]:
+            rows = repository.load_skill_graph_rows(conn)
+            if rows is None:
                 logger.info("skills table missing; using JSON fallback")
                 return
-
-            cursor.execute(
-                "SELECT id, name, domain, category FROM skills"
-            )
-            skill_rows = cursor.fetchall()
-            if not skill_rows:
+            if not rows.skills:
                 logger.info("skills table empty; using JSON fallback")
                 return
 
             skills: dict[str, Skill] = {}
-            for skill_id, name, domain, category in skill_rows:
+            for skill_id, name, domain, category in rows.skills:
                 skills[skill_id] = Skill(
                     id=skill_id,
                     name=name or skill_id,
@@ -95,16 +78,12 @@ class SkillNormalizer:
                     category=category or "",
                 )
 
-            cursor.execute("SELECT skill_id, synonym FROM skill_synonyms")
-            for skill_id, synonym in cursor.fetchall():
+            for skill_id, synonym in rows.synonyms:
                 skill = skills.get(skill_id)
                 if skill and synonym:
                     skill.synonyms.append(synonym)
 
-            cursor.execute(
-                "SELECT skill_id, related_skill_id, relation_type FROM skill_relations"
-            )
-            for skill_id, related_id, rel_type in cursor.fetchall():
+            for skill_id, related_id, rel_type in rows.relations:
                 skill = skills.get(skill_id)
                 if not skill:
                     continue
@@ -118,12 +97,7 @@ class SkillNormalizer:
             for skill in skills.values():
                 self._index_skill(skill)
 
-            cursor.execute(
-                "SELECT role_id, name, domain, keywords, focus_areas, "
-                "required_skills, preferred_skills "
-                "FROM job_roles"
-            )
-            for row in cursor.fetchall():
+            for row in rows.roles:
                 role_id, name, domain, keywords, focus_areas, req_skills, pref_skills = row
                 self._register_job(
                     Job(
