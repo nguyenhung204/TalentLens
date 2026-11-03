@@ -151,6 +151,45 @@ func TestCountPrescribedQuestions_SnapshotThenCampaign(t *testing.T) {
 	assert.Equal(t, 0, n)
 }
 
+// SetDefaultStore drops hydrate cache: a context memoised from store A must
+// not be served once the process-wide store is swapped to B (B3). Uses the
+// global store, so no t.Parallel (see the comment on defaultStore).
+func TestSetDefaultStore_DropsHydrateCache(t *testing.T) {
+	old := defaultStore
+	t.Cleanup(func() { SetDefaultStore(old) })
+	ctx := context.Background()
+
+	a := &fakeStore{jdText: "JD from A", jdComps: []byte(`["a"]`), jdFound: true}
+	SetDefaultStore(a)
+	out, err := HydrateSessionContext(ctx, "jd-reset", "", "", 0)
+	require.NoError(t, err)
+	assert.Equal(t, "JD from A", out.JobDescriptionText)
+
+	// second call is served from the cache: store A is not read again
+	callsBefore := len(a.calls)
+	out, err = HydrateSessionContext(ctx, "jd-reset", "", "", 0)
+	require.NoError(t, err)
+	assert.Equal(t, "JD from A", out.JobDescriptionText)
+	assert.Equal(t, callsBefore, len(a.calls), "cache hit must not touch the store")
+
+	b := &fakeStore{jdText: "JD from B", jdComps: []byte(`["b"]`), jdFound: true}
+	SetDefaultStore(b)
+	out, err = HydrateSessionContext(ctx, "jd-reset", "", "", 0)
+	require.NoError(t, err)
+	assert.Equal(t, "JD from B", out.JobDescriptionText, "stale entry from store A must be dropped")
+	assert.Equal(t, []string{"b"}, out.Competencies)
+	assert.Contains(t, b.calls, "JobDescription")
+
+	// nil is ignored: store and cache stay as they are
+	SetDefaultStore(nil)
+	assert.Same(t, b, defaultStore.(*fakeStore))
+	callsBefore = len(b.calls)
+	out, err = HydrateSessionContext(ctx, "jd-reset", "", "", 0)
+	require.NoError(t, err)
+	assert.Equal(t, "JD from B", out.JobDescriptionText)
+	assert.Equal(t, callsBefore, len(b.calls), "SetDefaultStore(nil) must keep the cache")
+}
+
 func TestHydrate_JDCompetenciesAndCompleteFlag(t *testing.T) {
 	f := &fakeStore{jdText: "JD", jdComps: []byte(`["go","sql"]`), jdFound: true}
 	out, complete := hydrateSessionContextUncached(context.Background(), f, "jd-1", "", "", 0)

@@ -35,13 +35,24 @@ var _ Store = (*repository.Postgres)(nil)
 // defaultStore backs the package-level HydrateSessionContext /
 // CountPrescribedQuestions and every activity struct built by the
 // constructors. Its pool is lazy, so creating it performs no I/O.
+//
+// It is process-wide and NOT guarded by a lock: it is written once at
+// startup (cmd/server) before any worker runs and only read afterwards.
+// Tests that swap it must NOT use t.Parallel (and should restore it in
+// t.Cleanup), otherwise two tests race on this variable.
 var defaultStore Store = repository.NewPostgres()
 
 // SetDefaultStore replaces the process-wide store. Call it once at startup,
 // before building activities or serving RPCs (cmd/server wiring, tests).
+//
+// Not safe for concurrent use (no lock, see defaultStore): never call it from
+// a test that uses t.Parallel. Swapping the store also drops the hydrate
+// cache, so HydrateSessionContext never serves rows memoised from the
+// previous store.
 func SetDefaultStore(s Store) {
 	if s != nil {
 		defaultStore = s
+		hydrateCache.reset()
 	}
 }
 

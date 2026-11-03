@@ -125,12 +125,12 @@ func (s *WorkflowState) isFinalQuestion() bool {
 
 // QuestionRecord stores a generated question within the workflow state.
 type QuestionRecord struct {
-	QuestionID       string    `json:"questionId"`
-	QuestionText     string    `json:"questionText"`
-	Text             string    `json:"text"` // Alias for QuestionText (used by state machine tests)
+	QuestionID   string `json:"questionId"`
+	QuestionText string `json:"questionText"`
+	Text         string `json:"text"` // Alias for QuestionText (used by state machine tests)
 	// PlainText is the question without the spoken bridge prepended to
 	// QuestionText; a spoken "repeat the question" replays this.
-	PlainText string `json:"plainText,omitempty"`
+	PlainText        string    `json:"plainText,omitempty"`
 	AnswerText       string    `json:"answerText,omitempty"`
 	Topic            string    `json:"topic"`
 	DifficultyLevel  string    `json:"difficultyLevel"`
