@@ -29,6 +29,8 @@ venv/
 *.swp
 *.swo
 
+factory
+
 # OS
 .DS_Store
 Thumbs.db
