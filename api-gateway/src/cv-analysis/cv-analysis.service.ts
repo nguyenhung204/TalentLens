@@ -1,321 +1,75 @@
-import {
-  Injectable,
-  NotFoundException,
-  ForbiddenException,
-  Logger,
-} from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
+import { GetCvAnalysisUseCase } from './application/get-cv-analysis.use-case';
+import { TriggerCvAnalysisUseCase } from './application/trigger-cv-analysis.use-case';
+import { MatchByJdTextUseCase } from './application/match-by-jd-text.use-case';
+import { GetJdMatchResultUseCase } from './application/get-jd-match-result.use-case';
+import { GetCampaignJdContextUseCase } from './application/get-campaign-jd-context.use-case';
+import { MatchAgainstCampaignJdUseCase } from './application/match-against-campaign-jd.use-case';
+import type { AnalysisResponse } from './application/get-cv-analysis.use-case';
+import type { CampaignJdContext } from './domain/jd-context';
 
-import { CvRepository, TransactionManager } from '../database';
-import { OutboxService } from '../outbox/outbox.service';
+export type { AnalysisResponse } from './application/get-cv-analysis.use-case';
 
-import { CvAnalysisResult } from './interfaces';
-import {
-  HrEventsGateway,
-  CvAnalysisProgressPayload,
-} from '../realtime/hr-events.gateway';
-
-export interface AnalysisResponse {
-  data: CvAnalysisResult;
-  actualLanguage: string;
-  isFallback: boolean;
-}
-
+/**
+ * Facade kept for the controller: every method delegates to one use-case in
+ * `application/`. Ownership checks, transactions, websocket progress and
+ * error messages live there.
+ */
 @Injectable()
 export class CvAnalysisService {
-  private readonly logger = new Logger(CvAnalysisService.name);
-
   constructor(
-    private readonly tx: TransactionManager,
-    private readonly cvRepo: CvRepository,
-    private readonly outboxService: OutboxService,
-    private readonly hrEventsGateway: HrEventsGateway,
+    private readonly getCvAnalysis: GetCvAnalysisUseCase,
+    private readonly triggerCvAnalysis: TriggerCvAnalysisUseCase,
+    private readonly matchByJdTextUseCase: MatchByJdTextUseCase,
+    private readonly getJdMatchResultUseCase: GetJdMatchResultUseCase,
+    private readonly getCampaignJdContextUseCase: GetCampaignJdContextUseCase,
+    private readonly matchAgainstCampaignJdUseCase: MatchAgainstCampaignJdUseCase,
   ) {}
 
-  /**
-   * Get stored analysis result for a CV document.
-   * Verifies ownership and returns the result in the requested language.
-   * Returns metadata about whether a fallback language was used.
-   */
-  async getAnalysis(
+  getAnalysis(
     userId: string,
     fileId: string,
     language: string = 'en',
   ): Promise<AnalysisResponse> {
-    // Verify CV exists and belongs to user
-    await this.verifyCvOwnership(userId, fileId);
-
-    // Query for stored analysis result in requested language
-    const analysisRow = await this.cvRepo.findAnalysis(
-      fileId,
-      userId,
-      language,
-    );
-
-    if (analysisRow) {
-      return {
-        data: analysisRow.analysis_data as unknown as CvAnalysisResult,
-        actualLanguage: language,
-        isFallback: false,
-      };
-    }
-
-    // If preferred language not available, try the other language (legacy data)
-    const fallbackLang = language === 'en' ? 'vi' : 'en';
-    const fallbackRow = await this.cvRepo.findAnalysis(
-      fileId,
-      userId,
-      fallbackLang,
-    );
-
-    if (fallbackRow) {
-      return {
-        data: fallbackRow.analysis_data as unknown as CvAnalysisResult,
-        actualLanguage: fallbackLang,
-        isFallback: true,
-      };
-    }
-
-    throw new NotFoundException(
-      'Analysis has not been performed for this CV document.',
-    );
+    return this.getCvAnalysis.execute(userId, fileId, language);
   }
 
-  /**
-   * Trigger on-demand CV analysis by publishing an event via the outbox.
-   */
-  async triggerAnalysis(
+  triggerAnalysis(
     userId: string,
     fileId: string,
     jdId?: string,
   ): Promise<void> {
-    // Verify CV exists and belongs to user
-    await this.verifyCvOwnership(userId, fileId);
-
-    try {
-      await this.tx.execute((client) =>
-        this.outboxService.publishEvent(client, {
-          aggregateType: 'cv_analysis',
-          aggregateId: fileId,
-          eventType: 'cv.analyze.requested',
-          topic: 'cv.analyze.requested',
-          payload: {
-            userId,
-            fileId,
-            jdId: jdId ?? null,
-          },
-        }),
-      );
-
-      // Emit progress event for analysis start
-      this.emitCvAnalysisProgress({
-        fileId,
-        userId,
-        status: 'processing',
-        progress: 10,
-        message: 'Starting CV analysis...',
-      });
-
-      this.logger.log(
-        `Analysis triggered for user ${userId}, fileId ${fileId}`,
-      );
-    } catch (error) {
-      // Emit failure event
-      this.emitCvAnalysisProgress({
-        fileId,
-        userId,
-        status: 'failed',
-        progress: 0,
-        message: `Failed to start analysis: ${error instanceof Error ? error.message : String(error)}`,
-      });
-      throw error;
-    }
+    return this.triggerCvAnalysis.execute(userId, fileId, jdId);
   }
 
-  /**
-   * Verify that the CV document exists and belongs to the requesting user.
-   * Throws NotFoundException if CV doesn't exist, ForbiddenException if not owner.
-   */
-  private async verifyCvOwnership(
-    userId: string,
-    fileId: string,
-  ): Promise<void> {
-    const owner = await this.cvRepo.getOwner(fileId);
-
-    if (owner === null) {
-      throw new NotFoundException('CV document not found.');
-    }
-
-    if (owner !== userId) {
-      throw new ForbiddenException(
-        'You do not have permission to access this CV document.',
-      );
-    }
-  }
-
-  /**
-   * Get the structured_data for a CV document from the cv_processed results.
-   */
-  private async getCvStructuredData(
-    fileId: string,
-  ): Promise<Record<string, string[]>> {
-    // Try to get from cv_structured_data table
-    const structured = await this.cvRepo.findStructuredDataRow(fileId);
-
-    if (structured) {
-      return structured.structured_data;
-    }
-
-    // Fallback: try to reconstruct from analysis_data if available
-    if (!(await this.cvRepo.hasAnalysisResult(fileId))) {
-      throw new NotFoundException(
-        'CV has not been processed yet. Please upload and wait for processing to complete.',
-      );
-    }
-
-    // If we have analysis but no structured data, we need to trigger reprocessing
-    throw new NotFoundException(
-      'CV structured data not available. Please re-upload the CV.',
-    );
-  }
-
-  /**
-   * Match CV against actual JD text using LLM + RAG.
-   * Publishes event to AI service for processing, then returns result.
-   */
-  async matchByJdText(
+  matchByJdText(
     userId: string,
     fileId: string,
     jdText: string,
     language: string = 'en',
   ): Promise<Record<string, unknown>> {
-    await this.verifyCvOwnership(userId, fileId);
-
-    try {
-      await this.tx.execute((client) =>
-        this.outboxService.publishEvent(client, {
-          aggregateType: 'cv_analysis',
-          aggregateId: fileId,
-          eventType: 'cv.jd_match.requested',
-          topic: 'cv.jd_match.requested',
-          payload: {
-            userId,
-            fileId,
-            mode: 'by_jd_text',
-            jdText,
-            language,
-          },
-        }),
-      );
-
-      // Emit progress event for JD match start
-      this.emitCvAnalysisProgress({
-        fileId,
-        userId,
-        status: 'processing',
-        progress: 15,
-        message: `Starting JD match analysis (${jdText.length} chars)...`,
-      });
-
-      this.logger.log(
-        `JD match (by_jd_text) triggered: user=${userId}, file=${fileId}, ` +
-          `jd_length=${jdText.length}`,
-      );
-
-      return {
-        message: 'JD match analysis triggered.',
-        mode: 'by_jd_text',
-        jdTextLength: jdText.length,
-      };
-    } catch (error) {
-      // Emit failure event
-      this.emitCvAnalysisProgress({
-        fileId,
-        userId,
-        status: 'failed',
-        progress: 0,
-        message: `Failed to start JD match: ${error instanceof Error ? error.message : String(error)}`,
-      });
-      throw error;
-    }
+    return this.matchByJdTextUseCase.execute(userId, fileId, jdText, language);
   }
 
-  private emitCvAnalysisProgress(payload: CvAnalysisProgressPayload): void {
-    try {
-      this.hrEventsGateway.emitCvAnalysisProgress(payload);
-    } catch (error) {
-      this.logger.warn(`Failed to emit CV analysis progress: ${error}`);
-    }
-  }
-
-  /**
-   * Get stored JD match result for a CV document.
-   * Includes `language` from the row so clients can skip rematch when locale matches.
-   */
-  async getJdMatchResult(
+  getJdMatchResult(
     userId: string,
     fileId: string,
   ): Promise<Record<string, unknown> | null> {
-    await this.verifyCvOwnership(userId, fileId);
-
-    return this.cvRepo.findJdMatchResult(fileId, userId);
+    return this.getJdMatchResultUseCase.execute(userId, fileId);
   }
 
-  /**
-   * Resolve the campaign + JD text linked to this CV (via campaign_candidates
-   * or cv_import_items). Used so HR never has to re-paste the campaign JD.
-   */
-  async getCampaignJdContext(
+  getCampaignJdContext(
     userId: string,
     fileId: string,
-  ): Promise<{
-    campaign_id: string | null;
-    campaign_title: string | null;
-    jd_id: string | null;
-    jd_text: string | null;
-    has_jd: boolean;
-  }> {
-    await this.verifyCvOwnership(userId, fileId);
-
-    const row = await this.cvRepo.findCampaignJdContext(fileId);
-
-    if (!row) {
-      return {
-        campaign_id: null,
-        campaign_title: null,
-        jd_id: null,
-        jd_text: null,
-        has_jd: false,
-      };
-    }
-
-    const jdText =
-      typeof row.jd_text === 'string' && row.jd_text.trim().length > 0
-        ? row.jd_text.trim()
-        : null;
-
-    return {
-      campaign_id: row.campaign_id ?? null,
-      campaign_title: row.campaign_title ?? null,
-      jd_id: row.jd_id ?? null,
-      jd_text: jdText,
-      has_jd: Boolean(jdText),
-    };
+  ): Promise<CampaignJdContext> {
+    return this.getCampaignJdContextUseCase.execute(userId, fileId);
   }
 
-  /**
-   * Match this CV against the JD already stored on its campaign.
-   */
-  async matchAgainstCampaignJd(
+  matchAgainstCampaignJd(
     userId: string,
     fileId: string,
     language: string = 'en',
   ): Promise<Record<string, unknown>> {
-    const ctx = await this.getCampaignJdContext(userId, fileId);
-    if (!ctx.jd_text) {
-      throw new NotFoundException(
-        'No job description is linked to this CV via a campaign.',
-      );
-    }
-    return this.matchByJdText(userId, fileId, ctx.jd_text, language);
+    return this.matchAgainstCampaignJdUseCase.execute(userId, fileId, language);
   }
 }
