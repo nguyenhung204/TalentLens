@@ -1,0 +1,104 @@
+# GitLab mirror of the architecture guardrails in .github/workflows/ci.yml
+# (jobs `arch-guardrails` and `api-gateway-pg`). The remaining GitHub jobs
+# (full unit suites, images, migrations, gitleaks) are NOT mirrored here.
+# Commands are the ones documented in docs/17-kien-truc-clean-architecture.md §4–5.
+
+stages:
+  - guardrails
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+variables:
+  GIT_DEPTH: "1"
+  npm_config_cache: "$CI_PROJECT_DIR/.npm"
+
+.node:
+  image: node:22
+  cache:
+    key: api-gateway-npm
+    paths:
+      - .npm/
+
+# File length <= 500, allowlist ratchet, frozen proto/topic/queue/event names,
+# api-gateway route/guard + HTTP error contract.
+arch:contracts:
+  extends: .node
+  stage: guardrails
+  script:
+    - node scripts/arch/check-file-length.mjs
+    - node scripts/arch/check-allowlist-ratchet.mjs
+    - node scripts/arch/contract.mjs
+    - cd api-gateway
+    - npm ci --prefer-offline
+    - npx jest --config test/contract/jest-contract.json
+
+# ai-service layering test (ast based, no import-linter dependency).
+arch:ai-service:
+  image: python:3.11
+  stage: guardrails
+  cache:
+    key: ai-service-pip
+    paths:
+      - .pip/
+  variables:
+    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.pip"
+  script:
+    - pip install -e "ai-service[dev]"
+    - cd ai-service
+    - python -m pytest tests/test_architecture.py -q -p no:cacheprovider
+
+# workflow-service archtest (layer boundaries + golden activity names) and vet.
+arch:workflow-service:
+  image: golang:1.22
+  stage: guardrails
+  cache:
+    key: workflow-service-go
+    paths:
+      - .go-mod/
+  variables:
+    GOMODCACHE: "$CI_PROJECT_DIR/.go-mod"
+    GOFLAGS: "-mod=mod"
+  script:
+    - cd workflow-service
+    - go test ./internal/archtest/... -count=1
+    - go vet ./...
+
+# Repository / transaction tests on a real PostgreSQL.
+# test/pg/setup.ts only accepts 127.0.0.1:55432 and a database ending in `_test`,
+# so the GitLab service (reachable as host `pg-test`) is forwarded to
+# 127.0.0.1:55432 with socat. The schema is applied the same way
+# test/pg/apply-schema.mjs does it (docker/init-db/*.sql sorted, minus the
+# Temporal bootstrap) but through psql, since `docker exec` is unavailable here.
+api-gateway:pg:
+  extends: .node
+  stage: guardrails
+  services:
+    - name: postgres:16-alpine
+      alias: pg-test
+  variables:
+    POSTGRES_USER: test
+    POSTGRES_PASSWORD: test
+    POSTGRES_DB: interview_test
+    PG_TEST_DATABASE_URL: "postgres://test:test@127.0.0.1:55432/interview_test"
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends socat postgresql-client > /dev/null
+    - socat TCP-LISTEN:55432,bind=127.0.0.1,fork,reuseaddr TCP:pg-test:5432 &
+    - |
+      for i in $(seq 1 40); do
+        pg_isready -h 127.0.0.1 -p 55432 -U test -d interview_test && break
+        sleep 1
+      done
+      pg_isready -h 127.0.0.1 -p 55432 -U test -d interview_test
+    - |
+      for f in $(ls docker/init-db/*.sql | sort); do
+        case "$(basename "$f")" in 00-temporal-db.sql) continue ;; esac
+        psql "$PG_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -q < "$f" || { echo "FAILED $f"; exit 1; }
+      done
+      echo "applied init-db files"
+  script:
+    - cd api-gateway
+    - npm ci --prefer-offline
+    - npm run test:pg

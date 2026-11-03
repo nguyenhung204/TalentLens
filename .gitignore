@@ -103,3 +103,6 @@ e2e-full-out/
 .claude/skills/*
 !.claude/skills/graphify/
 skills-lock.json
+
+# Coding-factory job artifacts (local pipeline state, not source)
+factory/jobs/
