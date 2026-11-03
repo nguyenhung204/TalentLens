@@ -8,8 +8,8 @@ import { JwtService } from '../../src/auth/jwt.service';
 import { ConsentRepository } from '../../src/database/repositories/consent.repository';
 import { InviteRepository } from '../../src/database/repositories/invite.repository';
 import { OutboxEventRepository } from '../../src/database/repositories/outbox-event.repository';
-import { GrpcClientService } from '../../src/grpc-client';
-import { InvitesService } from '../../src/invites/invites.service';
+import { ClaimInviteUseCase } from '../../src/invites/application/claim-invite.use-case';
+import { VerifyInviteUseCase } from '../../src/invites/application/verify-invite.use-case';
 import { OutboxService } from '../../src/outbox/outbox.service';
 import {
   count,
@@ -21,13 +21,14 @@ import {
 
 const TOKEN = 'tok-pg-claim-0001';
 
-describe('InvitesService.claim on real PostgreSQL', () => {
+describe('ClaimInviteUseCase / VerifyInviteUseCase on real PostgreSQL', () => {
   let ctx: PgContext;
   let fx: Fixtures;
   let invites: InviteRepository;
   let outboxRepo: OutboxEventRepository;
   let grpc: { callInitiateWorkflow: jest.Mock };
-  let service: InvitesService;
+  let claim: ClaimInviteUseCase;
+  let verify: VerifyInviteUseCase;
 
   const jwt = { sign: jest.fn().mockReturnValue('scoped.jwt') };
 
@@ -97,19 +98,20 @@ describe('InvitesService.claim on real PostgreSQL', () => {
   beforeEach(async () => {
     await resetDatabase(ctx.db);
     grpc = { callInitiateWorkflow: jest.fn().mockResolvedValue(undefined) };
-    service = new InvitesService(
+    claim = new ClaimInviteUseCase(
       invites,
       new ConsentRepository(ctx.db),
       ctx.tx,
       jwt as unknown as JwtService,
       new OutboxService(outboxRepo),
-      grpc as unknown as GrpcClientService,
+      grpc,
     );
+    verify = new VerifyInviteUseCase(invites);
   });
 
   it('creates exactly one session, one session.created outbox event and moves statuses to IN_PROGRESS', async () => {
     const w = await seedWorld();
-    const result = await service.claim(TOKEN, payload(w.candidateUser));
+    const result = await claim.execute(TOKEN, payload(w.candidateUser));
 
     expect(result.resume).toBe(false);
     expect(result.has_consent).toBe(false);
@@ -140,7 +142,7 @@ describe('InvitesService.claim on real PostgreSQL', () => {
     const N = 5;
 
     const results = await Promise.all(
-      Array.from({ length: N }, () => service.claim(TOKEN, user)),
+      Array.from({ length: N }, () => claim.execute(TOKEN, user)),
     );
 
     expect(results).toHaveLength(N);
@@ -166,7 +168,7 @@ describe('InvitesService.claim on real PostgreSQL', () => {
     const user = payload(w.candidateUser);
 
     const results = await Promise.all(
-      Array.from({ length: 5 }, () => service.claim(TOKEN, user)),
+      Array.from({ length: 5 }, () => claim.execute(TOKEN, user)),
     );
 
     const shared = results[0].session_id;
@@ -184,8 +186,8 @@ describe('InvitesService.claim on real PostgreSQL', () => {
     const other = await fx.user('someone-else@acme.test');
 
     const results = await Promise.allSettled([
-      service.claim(TOKEN, payload(w.candidateUser)),
-      service.claim(TOKEN, payload(other)),
+      claim.execute(TOKEN, payload(w.candidateUser)),
+      claim.execute(TOKEN, payload(other)),
     ]);
 
     const fulfilled = results.filter((r) => r.status === 'fulfilled');
@@ -202,7 +204,7 @@ describe('InvitesService.claim on real PostgreSQL', () => {
     const w = await seedWorld({ expiresInSeconds: -60 });
 
     await expect(
-      service.claim(TOKEN, payload(w.candidateUser)),
+      claim.execute(TOKEN, payload(w.candidateUser)),
     ).rejects.toThrow(new GoneException('Invite has expired'));
 
     expect((await inviteStatus(w.inviteId)).status).toBe('EXPIRED');
@@ -213,7 +215,7 @@ describe('InvitesService.claim on real PostgreSQL', () => {
 
   it('a failure mid-transaction (outbox write) rolls back session, link and statuses', async () => {
     const w = await seedWorld();
-    const failing = new InvitesService(
+    const failing = new ClaimInviteUseCase(
       invites,
       new ConsentRepository(ctx.db),
       ctx.tx,
@@ -221,11 +223,11 @@ describe('InvitesService.claim on real PostgreSQL', () => {
       {
         publishEvent: jest.fn().mockRejectedValue(new Error('outbox down')),
       } as unknown as OutboxService,
-      grpc as unknown as GrpcClientService,
+      grpc,
     );
 
     await expect(
-      failing.claim(TOKEN, payload(w.candidateUser)),
+      failing.execute(TOKEN, payload(w.candidateUser)),
     ).rejects.toThrow('outbox down');
 
     const inv = await inviteStatus(w.inviteId);
@@ -244,7 +246,7 @@ describe('InvitesService.claim on real PostgreSQL', () => {
   it('a mismatching account email is rejected and changes nothing', async () => {
     const w = await seedWorld();
     const other = await fx.user('intruder@acme.test');
-    await expect(service.claim(TOKEN, payload(other))).rejects.toBeInstanceOf(
+    await expect(claim.execute(TOKEN, payload(other))).rejects.toBeInstanceOf(
       ForbiddenException,
     );
     expect((await inviteStatus(w.inviteId)).status).toBe('PENDING');
@@ -256,7 +258,7 @@ describe('InvitesService.claim on real PostgreSQL', () => {
     async (status) => {
       const w = await seedWorld({ inviteStatus: status });
       await expect(
-        service.claim(TOKEN, payload(w.candidateUser)),
+        claim.execute(TOKEN, payload(w.candidateUser)),
       ).rejects.toBeInstanceOf(GoneException);
       expect((await inviteStatus(w.inviteId)).status).toBe(status);
       expect(await count(ctx.db, 'interview_sessions')).toBe(0);
@@ -266,7 +268,7 @@ describe('InvitesService.claim on real PostgreSQL', () => {
   it('an unknown token is NotFound', async () => {
     const w = await seedWorld();
     await expect(
-      service.claim('missing-token', payload(w.candidateUser)),
+      claim.execute('missing-token', payload(w.candidateUser)),
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 
@@ -275,25 +277,25 @@ describe('InvitesService.claim on real PostgreSQL', () => {
     grpc.callInitiateWorkflow.mockRejectedValueOnce(new Error('temporal down'));
 
     await expect(
-      service.claim(TOKEN, payload(w.candidateUser)),
+      claim.execute(TOKEN, payload(w.candidateUser)),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect((await inviteStatus(w.inviteId)).status).toBe('IN_PROGRESS');
     expect(await count(ctx.db, 'interview_sessions')).toBe(1);
 
-    const retry = await service.claim(TOKEN, payload(w.candidateUser));
+    const retry = await claim.execute(TOKEN, payload(w.candidateUser));
     expect(retry.resume).toBe(true);
     expect(await count(ctx.db, 'interview_sessions')).toBe(1);
   });
 
   it('a system_failed prior session is replaced by a fresh one on re-claim', async () => {
     const w = await seedWorld();
-    const first = await service.claim(TOKEN, payload(w.candidateUser));
+    const first = await claim.execute(TOKEN, payload(w.candidateUser));
     await ctx.db.query(
       `UPDATE interview_sessions SET status = 'system_failed' WHERE id = $1`,
       [first.session_id],
     );
 
-    const second = await service.claim(TOKEN, payload(w.candidateUser));
+    const second = await claim.execute(TOKEN, payload(w.candidateUser));
     expect(second.session_id).not.toBe(first.session_id);
     expect(second.resume).toBe(false);
     expect(await count(ctx.db, 'interview_sessions')).toBe(2);
@@ -301,7 +303,7 @@ describe('InvitesService.claim on real PostgreSQL', () => {
 
   it('verify() flips a due invite to EXPIRED before reading it', async () => {
     const w = await seedWorld({ expiresInSeconds: -5 });
-    const view = await service.verify(TOKEN);
+    const view = await verify.execute(TOKEN);
     expect(view.status).toBe('EXPIRED');
     expect((await inviteStatus(w.inviteId)).status).toBe('EXPIRED');
   });
