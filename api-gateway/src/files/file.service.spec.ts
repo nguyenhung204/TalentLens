@@ -5,12 +5,23 @@ import { FileService } from './file.service';
 import { CvRepository } from '../database';
 import { MINIO_CLIENT, MINIO_PRESIGN_CLIENT } from './minio.provider';
 import { MAX_CV_UPLOAD_BYTES } from './uploaded-object';
+import { ConfirmUploadUseCase } from './application/confirm-upload.use-case';
+import { GetDownloadUrlUseCase } from './application/get-download-url.use-case';
+import { GetFileMetadataUseCase } from './application/get-file-metadata.use-case';
+import { OBJECT_STORE } from './application/ports';
+import { RequestUploadUrlUseCase } from './application/request-upload-url.use-case';
+import { MinioObjectStore } from './infrastructure/minio-object-store';
 
 const pdfStat = (size: number) => ({
   size,
   metaData: { 'content-type': 'application/pdf' },
 });
 
+/**
+ * Facade wired through the real DI graph (use-cases + MinioObjectStore over
+ * mocked MinIO clients). The same `it(` live in the use-case specs under
+ * `application/`; this file proves the module wiring and delegation.
+ */
 describe('FileService', () => {
   let service: FileService;
   let mockCvRepo: {
@@ -42,6 +53,12 @@ describe('FileService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         FileService,
+        MinioObjectStore,
+        { provide: OBJECT_STORE, useExisting: MinioObjectStore },
+        RequestUploadUrlUseCase,
+        ConfirmUploadUseCase,
+        GetDownloadUrlUseCase,
+        GetFileMetadataUseCase,
         { provide: CvRepository, useValue: mockCvRepo },
         { provide: MINIO_CLIENT, useValue: mockMinioClient },
         { provide: MINIO_PRESIGN_CLIENT, useValue: mockMinioClient },
@@ -312,6 +329,215 @@ describe('FileService', () => {
       await expect(
         service.confirmUpload(userId, fileId, 10),
       ).resolves.toBeDefined();
+    });
+  });
+
+  describe('characterization (messages + side-effect order, job 002 P7)', () => {
+    const userId = 'user-123';
+    const fileId = 'file-456';
+
+    it("generateDownloadUrl: metadata missing -> NotFoundException('File metadata not found')", async () => {
+      mockCvRepo.findByIdAndUser.mockResolvedValue(null);
+      await expect(
+        service.generateDownloadUrl(userId, fileId),
+      ).rejects.toMatchObject({
+        constructor: NotFoundException,
+        message: 'File metadata not found',
+      });
+      expect(mockMinioClient.statObject).not.toHaveBeenCalled();
+    });
+
+    it("generateDownloadUrl: object missing -> NotFoundException('File does not exist in storage')", async () => {
+      mockCvRepo.findByIdAndUser.mockResolvedValue({
+        id: fileId,
+        minio_path: `s3://interview-platform/users/${userId}/cvs/${fileId}.pdf`,
+      });
+      mockMinioClient.statObject.mockRejectedValue({ code: 'NotFound' });
+      await expect(
+        service.generateDownloadUrl(userId, fileId),
+      ).rejects.toMatchObject({
+        constructor: NotFoundException,
+        message: 'File does not exist in storage',
+      });
+      expect(mockMinioClient.presignedGetObject).not.toHaveBeenCalled();
+    });
+
+    it('generateDownloadUrl: order is repo lookup -> stat -> presign GET, using the stored object name', async () => {
+      mockCvRepo.findByIdAndUser.mockResolvedValue({
+        id: fileId,
+        minio_path: 'users/other/cvs/legacy.pdf',
+      });
+      mockMinioClient.statObject.mockResolvedValue({ size: 1 });
+      mockMinioClient.presignedGetObject.mockResolvedValue('http://get');
+
+      const result = await service.generateDownloadUrl(userId, fileId);
+
+      const find = mockCvRepo.findByIdAndUser.mock.invocationCallOrder[0];
+      const stat = mockMinioClient.statObject.mock.invocationCallOrder[0];
+      const get =
+        mockMinioClient.presignedGetObject.mock.invocationCallOrder[0];
+      expect(find).toBeLessThan(stat);
+      expect(stat).toBeLessThan(get);
+      // legacy path without the bucket prefix falls back to the user CV convention
+      expect(mockMinioClient.statObject).toHaveBeenCalledWith(
+        'interview-platform',
+        `users/${userId}/cvs/${fileId}.pdf`,
+      );
+      expect(mockMinioClient.presignedGetObject).toHaveBeenCalledWith(
+        'interview-platform',
+        `users/${userId}/cvs/${fileId}.pdf`,
+        900,
+      );
+      expect(result).toEqual({
+        download_url: 'http://get',
+        file_id: fileId,
+        minio_path: 'users/other/cvs/legacy.pdf',
+        expires_in_seconds: 900,
+      });
+    });
+
+    it("getFileMetadata: missing -> NotFoundException('File not found')", async () => {
+      mockCvRepo.findByIdAndUser.mockResolvedValue(null);
+      await expect(
+        service.getFileMetadata(userId, fileId),
+      ).rejects.toMatchObject({
+        constructor: NotFoundException,
+        message: 'File not found',
+      });
+    });
+
+    it('confirmUpload: MinIO verify (stat) runs before the insert', async () => {
+      mockMinioClient.statObject.mockResolvedValue(pdfStat(10));
+      mockCvRepo.insertUserDocument.mockResolvedValue({ id: fileId });
+      await service.confirmUpload(userId, fileId, 10);
+      expect(
+        mockMinioClient.statObject.mock.invocationCallOrder[0],
+      ).toBeLessThan(mockCvRepo.insertUserDocument.mock.invocationCallOrder[0]);
+    });
+
+    it('confirmOrgUpload: verifies the org object, then inserts with the s3 path and MinIO size', async () => {
+      mockMinioClient.statObject.mockResolvedValue(pdfStat(777));
+      mockCvRepo.insertOrgScopedDocument.mockResolvedValue({ id: fileId });
+      await service.confirmOrgUpload({
+        fileId,
+        userId,
+        organizationId: 'org-1',
+        candidateId: 'cand-1',
+        fileSize: 1,
+        originalFilename: 'cv.pdf',
+      });
+      expect(mockMinioClient.statObject).toHaveBeenCalledWith(
+        'interview-platform',
+        `orgs/org-1/candidates/cand-1/cvs/${fileId}.pdf`,
+      );
+      expect(
+        mockMinioClient.statObject.mock.invocationCallOrder[0],
+      ).toBeLessThan(
+        mockCvRepo.insertOrgScopedDocument.mock.invocationCallOrder[0],
+      );
+      expect(mockCvRepo.insertOrgScopedDocument).toHaveBeenCalledWith({
+        id: fileId,
+        userId,
+        organizationId: 'org-1',
+        candidateId: 'cand-1',
+        minioPath: `s3://interview-platform/orgs/org-1/candidates/cand-1/cvs/${fileId}.pdf`,
+        originalFilename: 'cv.pdf',
+        fileSize: 777,
+      });
+    });
+
+    it('confirmOrgUpload: originalFilename defaults to null', async () => {
+      mockMinioClient.statObject.mockResolvedValue(pdfStat(5));
+      mockCvRepo.insertOrgScopedDocument.mockResolvedValue({ id: fileId });
+      await service.confirmOrgUpload({
+        fileId,
+        userId,
+        organizationId: 'org-1',
+        candidateId: 'cand-1',
+        fileSize: 1,
+      });
+      expect(
+        mockCvRepo.insertOrgScopedDocument.mock.calls[0][0].originalFilename,
+      ).toBeNull();
+    });
+
+    it('generateOrgUploadUrl / generateImportBatchUploadUrl: presign PUT with the same expiry and s3 path', async () => {
+      mockMinioClient.presignedPutObject.mockResolvedValue('http://put');
+      const org = await service.generateOrgUploadUrl('org-1', 'cand-1');
+      expect(org.upload_url).toBe('http://put');
+      expect(org.minio_path).toBe(
+        `s3://interview-platform/orgs/org-1/candidates/cand-1/cvs/${org.file_id}.pdf`,
+      );
+      expect(org.expires_in_seconds).toBe(900);
+
+      const batch = await service.generateImportBatchUploadUrl(
+        'org-1',
+        'batch-1',
+      );
+      expect(batch.minio_path).toBe(
+        `s3://interview-platform/orgs/org-1/imports/batch-1/${batch.file_id}.pdf`,
+      );
+      expect(mockMinioClient.presignedPutObject).toHaveBeenNthCalledWith(
+        2,
+        'interview-platform',
+        `orgs/org-1/imports/batch-1/${batch.file_id}.pdf`,
+        900,
+      );
+    });
+
+    it('path builders: org CV, import batch and s3 variants', () => {
+      expect(service.generateOrgCvPath('o', 'c', 'f')).toBe(
+        'orgs/o/candidates/c/cvs/f.pdf',
+      );
+      expect(service.buildOrgCvMinioPath('o', 'c', 'f')).toBe(
+        's3://interview-platform/orgs/o/candidates/c/cvs/f.pdf',
+      );
+      expect(service.generateImportBatchPath('o', 'b', 'f')).toBe(
+        'orgs/o/imports/b/f.pdf',
+      );
+      expect(service.buildImportBatchMinioPath('o', 'b', 'f')).toBe(
+        's3://interview-platform/orgs/o/imports/b/f.pdf',
+      );
+    });
+
+    it('generatePresignedGet: presigns the bare object name with 900s expiry', async () => {
+      mockMinioClient.presignedGetObject.mockResolvedValue('http://get');
+      await expect(service.generatePresignedGet('a/b.pdf')).resolves.toBe(
+        'http://get',
+      );
+      expect(mockMinioClient.presignedGetObject).toHaveBeenCalledWith(
+        'interview-platform',
+        'a/b.pdf',
+        900,
+      );
+    });
+
+    it('verifyUpload: accepts an s3:// path and a bare object name alike', async () => {
+      mockMinioClient.statObject.mockResolvedValue(pdfStat(3));
+      await service.verifyUpload('s3://interview-platform/x/y.pdf');
+      await service.verifyUpload('x/y.pdf');
+      expect(mockMinioClient.statObject).toHaveBeenNthCalledWith(
+        1,
+        'interview-platform',
+        'x/y.pdf',
+      );
+      expect(mockMinioClient.statObject).toHaveBeenNthCalledWith(
+        2,
+        'interview-platform',
+        'x/y.pdf',
+      );
+    });
+
+    it('deleteObject: strips the s3 prefix, swallows NotFound, rethrows others', async () => {
+      await service.deleteObject('s3://interview-platform/x/y.pdf');
+      expect(mockMinioClient.removeObject).toHaveBeenCalledWith(
+        'interview-platform',
+        'x/y.pdf',
+      );
+      mockMinioClient.removeObject.mockRejectedValueOnce({ code: 'NotFound' });
+      await expect(service.deleteObject('x/y.pdf')).resolves.toBeUndefined();
+      mockMinioClient.removeObject.mockRejectedValueOnce(new Error('boom'));
+      await expect(service.deleteObject('x/y.pdf')).rejects.toThrow('boom');
     });
   });
 
