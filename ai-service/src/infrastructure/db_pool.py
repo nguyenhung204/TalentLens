@@ -92,7 +92,10 @@ def acquire_connection(pool: Any, timeout_seconds: float | None = None) -> Any:
 
 @contextlib.contextmanager
 def pooled_connection() -> Iterator[Any]:
-    """Borrow a connection; commit is the caller's job, errors roll back.
+    """Borrow a connection; callers wrap writes in ``infrastructure.unit_of_work``.
+
+    Errors roll back and the connection is never returned with an open
+    transaction.
 
     Connections that raised a psycopg2 OperationalError/InterfaceError are
     discarded instead of returned, so a Postgres restart heals on next use.

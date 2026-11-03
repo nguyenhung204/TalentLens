@@ -28,6 +28,7 @@ from typing import Any
 from minio import Minio
 
 from infrastructure.connection_config import db_connect
+from infrastructure.unit_of_work import unit_of_work
 from messaging.errors import PermanentMessageError
 from messaging.worker_consumer import SettledWorkerConsumer, unwrap_session_event
 
@@ -77,8 +78,8 @@ def _db_connect():
 
 def _ensure_integrity_schema(conn) -> None:
     """Idempotent schema for volumes initialized before 09-integrity-reports.sql."""
-    repository.ensure_integrity_schema(conn)
-    conn.commit()
+    with unit_of_work(conn):
+        repository.ensure_integrity_schema(conn)
 
 
 def _is_greeting_baseline_path(path: Path, minio_path: str, q_idx: int) -> bool:
@@ -141,19 +142,19 @@ def _select_baseline_and_turns(
 
 
 def _upsert_report(conn, session_id: str, report: dict[str, Any]) -> None:
-    repository.upsert_integrity_report(
-        conn,
-        report_id=str(uuid.uuid4()),
-        session_id=session_id,
-        final_trust_score=report["final_trust_score"],
-        integrity_tag=report["integrity_tag"],
-        vision_telemetry_json=json.dumps(report["vision_telemetry"]),
-        voice_biometrics_json=json.dumps(report["voice_biometrics"]),
-        behavioral_cadence_json=json.dumps(report["behavioral_cadence"]),
-        action_taken=report["action_taken"],
-        scorecard_json=json.dumps(report),
-    )
-    conn.commit()
+    with unit_of_work(conn):
+        repository.upsert_integrity_report(
+            conn,
+            report_id=str(uuid.uuid4()),
+            session_id=session_id,
+            final_trust_score=report["final_trust_score"],
+            integrity_tag=report["integrity_tag"],
+            vision_telemetry_json=json.dumps(report["vision_telemetry"]),
+            voice_biometrics_json=json.dumps(report["voice_biometrics"]),
+            behavioral_cadence_json=json.dumps(report["behavioral_cadence"]),
+            action_taken=report["action_taken"],
+            scorecard_json=json.dumps(report),
+        )
 
 
 def _is_forfeited(conn: Any, session_id: str) -> bool:

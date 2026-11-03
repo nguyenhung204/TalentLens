@@ -22,6 +22,8 @@ from typing import Any, Callable
 
 import numpy as np
 
+from infrastructure.unit_of_work import unit_of_work
+
 from .audio_io import TARGET_SR
 from .repository import replace_second_voice_events
 
@@ -241,13 +243,9 @@ def persist_second_voice_events(conn: Any, session_id: str, summary: dict[str, A
         for ep in episodes
     ]
     try:
-        replace_second_voice_events(conn, session_id, rows)
-        conn.commit()
+        with unit_of_work(conn):
+            replace_second_voice_events(conn, session_id, rows)
     except Exception as exc:  # noqa: BLE001 — evidence write must not fail the audit
-        try:
-            conn.rollback()
-        except Exception:  # noqa: BLE001
-            pass
         logger.warning("second_voice events not persisted session=%s: %s", session_id, exc)
         return 0
     return len(episodes)

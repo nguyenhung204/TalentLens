@@ -12,6 +12,8 @@ import uuid
 import wave
 from typing import Any
 
+from infrastructure.unit_of_work import unit_of_work
+
 from .tts_repository import replace_tts_clip
 
 logger = logging.getLogger(__name__)
@@ -165,16 +167,16 @@ def persist_tts_clip(
     try:
         conn = db_connect()
         try:
-            replace_tts_clip(
-                conn,
-                session_id=session_id,
-                key_pattern=tts_clip_key_pattern(question_id),
-                question_index=question_index_from_id(question_id),
-                minio_path=minio_path,
-                start_ms=start_ms,
-                end_ms=end_ms,
-            )
-            conn.commit()
+            with unit_of_work(conn):
+                replace_tts_clip(
+                    conn,
+                    session_id=session_id,
+                    key_pattern=tts_clip_key_pattern(question_id),
+                    question_index=question_index_from_id(question_id),
+                    minio_path=minio_path,
+                    start_ms=start_ms,
+                    end_ms=end_ms,
+                )
         finally:
             conn.close()
     except Exception as exc:  # noqa: BLE001

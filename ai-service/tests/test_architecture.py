@@ -10,6 +10,11 @@ Rules (checked with ``ast``; no extra dependency):
    ``servicer_support/*`` (they ARE the transport layer: status codes, context, streams).
 2. SQL statement text (SELECT .. FROM / INSERT INTO / UPDATE .. SET / DELETE FROM)
    may only appear in ``*repository*.py`` files or under ``infrastructure/``.
+3. ``conn.commit()`` / ``conn.rollback()`` on a DB connection (receiver named
+   ``conn`` / ``connection`` / ``*_conn``; Kafka ``consumer.commit()`` is not a
+   DB call) may only appear in ``*repository*.py`` or under ``infrastructure/``.
+   Everyone else draws the transaction boundary with
+   ``with infrastructure.unit_of_work.unit_of_work(conn):`` (job 002, D5).
 
 Violations that already existed when the guardrail was introduced are listed in
 ``scripts/arch/allowlist.json`` (section ``python``). The list may only shrink:
@@ -33,6 +38,12 @@ FORBIDDEN_MODULES = {"grpc", "redis", "psycopg2", "kafka"}
 SQL_RE = re.compile(
     r"\bSELECT\b[\s\S]+?\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+\S+\s+SET\b|\bDELETE\s+FROM\b"
 )
+
+
+# Receiver of a ``.commit()`` / ``.rollback()`` call that is a DB connection:
+# ``conn``, ``connection``, ``self._conn``, ``db_conn`` ... but not ``consumer``.
+DB_CONN_RECEIVER_RE = re.compile(r"(^|\.|_)conn(ection)?$")
+TX_METHODS = {"commit", "rollback"}
 
 
 GRPC_ADAPTER_MODULES = {
@@ -115,6 +126,37 @@ def collect_violations() -> tuple[dict[str, set[str]], set[str]]:
     return imports, sql_files
 
 
+def _tx_calls_outside_uow(tree: ast.AST) -> list[int]:
+    """Line numbers of ``<db conn>.commit()`` / ``.rollback()`` calls in ``tree``."""
+    lines: list[int] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if node.func.attr not in TX_METHODS:
+            continue
+        if DB_CONN_RECEIVER_RE.search(ast.unparse(node.func.value)):
+            lines.append(node.lineno)
+    return lines
+
+
+def commit_outside_uow_in_source(rel: str, source: str) -> list[int]:
+    """Violating line numbers for one module (empty when ``rel`` may manage transactions)."""
+    if _sql_allowed(rel):
+        return []
+    return _tx_calls_outside_uow(ast.parse(source, filename=rel))
+
+
+def collect_commit_outside_uow() -> dict[str, list[int]]:
+    """{file: [lines]} of DB commit/rollback calls outside repositories / infrastructure."""
+    found: dict[str, list[int]] = {}
+    for path in _source_files():
+        rel = _rel(path)
+        lines = commit_outside_uow_in_source(rel, path.read_text(encoding="utf-8"))
+        if lines:
+            found[rel] = lines
+    return found
+
+
 def _allow() -> dict:
     data = json.loads(ALLOWLIST.read_text(encoding="utf-8")) if ALLOWLIST.exists() else {}
     return data.get("python", {})
@@ -139,6 +181,35 @@ def test_sql_outside_repository_ratchet():
     assert not new, f"SQL text outside *repository*.py / infrastructure/ (move to a repository): {new}"
     stale = sorted(allow - found)
     assert not stale, f"stale allowlist entries (violation fixed, delete from allowlist.json): {stale}"
+
+
+def test_commit_outside_unit_of_work_ratchet():
+    found = collect_commit_outside_uow()
+    allow = set(_allow().get("commit-outside-uow", []))
+    new = {f: lines for f, lines in found.items() if f not in allow}
+    assert not new, (
+        "conn.commit()/conn.rollback() outside *repository*.py / infrastructure/ "
+        f"(wrap the block in `with unit_of_work(conn):` instead): {new}"
+    )
+    stale = sorted(allow - set(found))
+    assert not stale, f"stale allowlist entries (violation fixed, delete from allowlist.json): {stale}"
+
+
+@pytest.mark.parametrize(
+    "rel,source,expected",
+    [
+        ("audit/x.py", "def f(conn):\n    conn.commit()\n", [2]),
+        ("audit/x.py", "def f(conn):\n    conn.rollback()\n", [2]),
+        ("audit/x.py", "def f(connection):\n    connection.commit()\n", [2]),
+        ("audit/x.py", "def f(self):\n    self.db_conn.commit()\n", [2]),
+        ("messaging/delivery.py", "def f(consumer):\n    consumer.commit()\n", []),
+        ("audit/x.py", "def f(conn):\n    with unit_of_work(conn):\n        pass\n", []),
+        ("infrastructure/x.py", "def f(self):\n    self._conn.rollback()\n", []),
+        ("audit/rich_media/repository.py", "def f(conn):\n    conn.commit()\n", []),
+    ],
+)
+def test_commit_outside_uow_rule(rel, source, expected):
+    assert commit_outside_uow_in_source(rel, source) == expected
 
 
 @pytest.mark.parametrize(
