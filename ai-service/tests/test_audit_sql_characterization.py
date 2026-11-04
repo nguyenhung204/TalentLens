@@ -114,6 +114,66 @@ def test_write_back_live_kept_when_adjudication_rejects():
     assert conn.log[1][2] == ("garbled", "qa-1")
 
 
+LIVE_TWO = (
+    "I am the candidate interviewing for the software engineering role. "
+    "I have extensive experience building scalable microservices with Node.js "
+    "and PostgreSQL databases."
+)
+OFFLINE_ONE = (
+    "I have extensive experience building scalable microservices with Node.js "
+    "and PostgreSQL databases."
+)
+
+
+def _row_for(live):
+    return ("qa-1", live, {}, "Tell me about yourself", "Ann", "{}", "jd", "[]")
+
+
+def test_write_back_keeps_live_when_offline_dropped_a_sentence(monkeypatch):
+    monkeypatch.setenv("RICH_MEDIA_LLM_ADJUDICATION", "false")
+    conn = FakeConn(results=[[_row_for(LIVE_TWO)], []])
+    ok = off.write_back_answer_text(
+        conn, session_id="s1", question_index=1, offline_text=OFFLINE_ONE
+    )
+    assert ok is False
+    assert _kinds(conn) == ["SELECT", "UPDATE", "commit"]
+    assert "'transcript_source', 'live_kept'" in conn.log[1][1]
+    assert "answer_text = %s" not in conn.log[1][1]
+
+
+def test_write_back_keeps_live_when_adjudicator_picks_shorter_offline():
+    from audit.rich_media.transcript_adjudication import TranscriptDecision
+
+    conn = FakeConn(results=[[_row_for(LIVE_TWO)], []])
+    shorter = TranscriptDecision(text=OFFLINE_ONE, source="offline", confidence=0.95)
+    with patch(
+        "audit.rich_media.transcript_adjudication.adjudicate_transcript", return_value=shorter
+    ):
+        ok = off.write_back_answer_text(
+            conn, session_id="s1", question_index=1, offline_text=OFFLINE_ONE
+        )
+    assert ok is False
+    assert "'transcript_source', 'live_kept'" in conn.log[1][1]
+
+
+def test_write_back_still_accepts_same_length_glossary_repair_of_live():
+    from audit.rich_media.transcript_adjudication import TranscriptDecision
+
+    live = "I deployed it with Kubernetis and Docker"
+    repaired = "I deployed it with Kubernetes and Docker"
+    conn = FakeConn(results=[[_row_for(live)], []])
+    decision = TranscriptDecision(text=repaired, source="llm_adjudicated", confidence=0.9)
+    with patch(
+        "audit.rich_media.transcript_adjudication.adjudicate_transcript", return_value=decision
+    ):
+        ok = off.write_back_answer_text(
+            conn, session_id="s1", question_index=1, offline_text="I deployed it with kubernetes"
+        )
+    assert ok is True
+    assert conn.log[1][1].startswith("UPDATE interview_qa SET answer_text = %s")
+    assert conn.log[1][2][0] == repaired
+
+
 def test_write_back_noop_without_row_or_text():
     conn = FakeConn(results=[[]])
     assert off.write_back_answer_text(conn, session_id="s1", question_index=2, offline_text="x") is False

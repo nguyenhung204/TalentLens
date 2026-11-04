@@ -39,6 +39,33 @@ def token_count(text: str) -> int:
     return len([t for t in _TOKEN.split(normalize_transcript(text)) if len(t) > 1])
 
 
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n+")
+# A live sentence counts as lost when fewer than this share of its tokens
+# survive in the replacement text. ASR corrections swap a few words and keep
+# well above this; a dropped sentence or clause falls far below it.
+_MIN_SENTENCE_COVERAGE = 0.7
+
+
+def _token_set(text: str) -> set[str]:
+    return {t for t in _TOKEN.split(normalize_transcript(text)) if len(t) > 1}
+
+
+def drops_live_sentence(live: str, replacement: str) -> bool:
+    """True when ``replacement`` would lose a sentence the candidate said live.
+
+    Offline STT can miss speech, so a shorter offline text must never overwrite
+    the stored answer if a whole live sentence has no counterpart in it. Wording
+    differences inside a sentence (ASR fixes, filler words, de-duplicated
+    repeats) keep most tokens and are not treated as a loss.
+    """
+    kept = _token_set(replacement)
+    for sentence in _SENTENCE_BREAK.split(live or ""):
+        tokens = _token_set(sentence)
+        if tokens and len(tokens & kept) / len(tokens) < _MIN_SENTENCE_COVERAGE:
+            return True
+    return False
+
+
 def should_prefer_offline(live: str, offline: str) -> bool:
     """Prefer full-WAV offline when non-empty and at least as informative as live."""
     o = (offline or "").strip()
@@ -47,16 +74,14 @@ def should_prefer_offline(live: str, offline: str) -> bool:
     live_text = (live or "").strip()
     if not live_text:
         return True
-    offline_tokens, live_tokens = token_count(o), token_count(live_text)
+    live_tokens = token_count(live_text)
     shared_tokens = set(filter(None, _TOKEN.split(normalize_transcript(o)))) & set(
         filter(None, _TOKEN.split(normalize_transcript(live_text)))
     )
     if live_tokens >= 3 and not shared_tokens:
         return False
-    if offline_tokens >= live_tokens:
-        return True
-    # Offline may be cleaner/shorter but still usable.
-    return offline_tokens >= max(3, int(live_tokens * 0.6))
+    # Never trade a whole live sentence for a cleaner-looking offline text.
+    return not drops_live_sentence(live_text, o)
 
 
 def write_back_answer_text(
@@ -98,6 +123,17 @@ def write_back_answer_text(
             )
         else:
             candidate = ""
+    # No candidate (offline or LLM-adjudicated) may replace the live answer when
+    # it would lose a whole live sentence. Glossary repairs are one-for-one, so a
+    # repaired live text keeps its sentences and passes.
+    if candidate and drops_live_sentence(str(live_text), candidate):
+        logger.warning(
+            "Offline write-back kept live transcript session=%s q=%s: candidate "
+            "would drop a live sentence",
+            session_id,
+            question_index,
+        )
+        candidate = ""
     if not candidate:
         with unit_of_work(conn):
             mark_live_transcript_kept(conn, qa_id, offline)
