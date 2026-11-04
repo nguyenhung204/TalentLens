@@ -1,9 +1,13 @@
 /** `event_dead_letters.source` for records archived from `<topic>.dlq`. */
 export const KAFKA_DLQ_SOURCE = 'kafka.dlq';
-/** Gateway rows: outbox rows that exhausted their retries. */
-export const OUTBOX_SOURCE = 'api-gateway.outbox';
-/** Gateway rows: consumer DLQ publish failed, parked in the table directly. */
-export const GATEWAY_CONSUMER_SOURCE = 'api-gateway.kafka-consumer';
+/** Source constants + paging/batch limits live in the pure domain rules. */
+export {
+  DEAD_LETTER_PAGE_DEFAULT,
+  DEAD_LETTER_PAGE_MAX,
+  GATEWAY_CONSUMER_SOURCE,
+  MAX_BATCH_REPLAY,
+  OUTBOX_SOURCE,
+} from './domain/dead-letter-rules';
 
 /** Header added to every replayed record (who asked for it). */
 export const REPLAYED_BY_HEADER = 'x-replayed-by';
@@ -16,10 +20,6 @@ export const REPLAY_COUNT_HEADER = 'x-replay-count';
 export { DLQ_HEADER_SOURCE_SERVICE as DLQ_SOURCE_SERVICE_HEADER } from '../kafka/kafka-dead-letter.service';
 /** Legacy fallback: only ai-service adds the source position. */
 export const DLQ_SOURCE_PARTITION_HEADER = 'x-dlq-source-partition';
-
-export const MAX_BATCH_REPLAY = 100;
-export const DEAD_LETTER_PAGE_DEFAULT = 25;
-export const DEAD_LETTER_PAGE_MAX = 100;
 
 export type {
   DeadLetterResolution,

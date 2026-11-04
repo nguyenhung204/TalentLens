@@ -1,315 +1,63 @@
-import {
-  BadRequestException,
-  ConflictException,
-  Inject,
-  Injectable,
-  Logger,
-  NotFoundException,
-  Optional,
-  ServiceUnavailableException,
-} from '@nestjs/common';
-import type { TxClient } from './tx-client';
-import type { Producer } from 'kafkajs';
-import {
-  DeadLetterRepository,
-  OutboxEventRepository,
-  ProcessedEventRepository,
-  TransactionManager,
-} from '../database';
-import { KAFKA_PRODUCER } from '../outbox';
-import { withTimeout } from '../common/async-utils';
-import { AdminAuditService } from './admin-audit.service';
-import { redactPayload, redactPii, redactString } from './pii-redaction';
+import { Injectable } from '@nestjs/common';
+import { DiscardDeadLetterUseCase } from './application/discard-dead-letter.use-case';
+import { GetDeadLetterUseCase } from './application/get-dead-letter.use-case';
+import { ListDeadLettersUseCase } from './application/list-dead-letters.use-case';
+import { ReplayDeadLetterUseCase } from './application/replay-dead-letter.use-case';
+import { ReplayDeadLettersBatchUseCase } from './application/replay-dead-letters-batch.use-case';
 import { replayHeaders, replayValue, toSummary } from './dead-letter.policy';
-import {
+import type {
   BatchReplayResult,
-  DEAD_LETTER_PAGE_DEFAULT,
-  DEAD_LETTER_PAGE_MAX,
   DeadLetterDetail,
   DeadLetterListFilter,
   DeadLetterPage,
-  DeadLetterRow,
   DeadLetterSummary,
-  GATEWAY_CONSUMER_SOURCE,
-  MAX_BATCH_REPLAY,
-  OUTBOX_SOURCE,
 } from './dead-letter.types';
 
 export { replayHeaders, replayValue, toSummary };
-
-const REPLAY_PUBLISH_TIMEOUT_MS = 10_000;
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** Postgres `lock_not_available` (FOR UPDATE NOWAIT lost the race). */
-const PG_LOCK_NOT_AVAILABLE = '55P03';
-const MIN_NOTE_LENGTH = 3;
-const MAX_NOTE_LENGTH = 1000;
 
 /**
  * Operator triage of parked events (`event_dead_letters`): list, inspect
  * (PII redacted server-side), replay to the original topic, or discard with a
  * mandatory note. Every mutation writes `audit_logs`.
  *
- * Replay paths:
- * - outbox rows → the outbox row goes back to `pending`, so the regular relay
- *   republishes it with its usual key/trace headers;
- * - everything else → publish the stored raw value to the original topic with
- *   the original key/headers plus `x-replayed-by`. Consumers are idempotent by
- *   event id; when the *gateway* parked the message it also marked it
- *   processed, so that marker is cleared first or the replay would be skipped.
+ * Facade kept for the controller: every method delegates to one use-case in
+ * `application/`. Replay paths, locking and error messages live there.
  */
 @Injectable()
 export class DeadLettersService {
-  private readonly logger = new Logger(DeadLettersService.name);
-
   constructor(
-    private readonly deadLetters: DeadLetterRepository,
-    private readonly outboxEvents: OutboxEventRepository,
-    private readonly processedEvents: ProcessedEventRepository,
-    private readonly tx: TransactionManager,
-    private readonly audit: AdminAuditService,
-    @Optional()
-    @Inject(KAFKA_PRODUCER)
-    private readonly producer?: Producer,
+    private readonly listDeadLetters: ListDeadLettersUseCase,
+    private readonly getDeadLetter: GetDeadLetterUseCase,
+    private readonly replayDeadLetter: ReplayDeadLetterUseCase,
+    private readonly replayDeadLettersBatch: ReplayDeadLettersBatchUseCase,
+    private readonly discardDeadLetter: DiscardDeadLetterUseCase,
   ) {}
 
-  async list(filter: DeadLetterListFilter): Promise<DeadLetterPage> {
-    const limit = Math.min(
-      DEAD_LETTER_PAGE_MAX,
-      Math.max(1, Math.floor(filter.limit ?? DEAD_LETTER_PAGE_DEFAULT)),
-    );
-    const offset = Math.max(0, Math.floor(filter.offset ?? 0));
-    const status = filter.status ?? 'open';
-    const page = await this.deadLetters.list({
-      status,
-      topic: filter.topic,
-      source: filter.source,
-      searchPattern: filter.q
-        ? `%${filter.q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`
-        : undefined,
-      limit,
-      offset,
-    });
-    return {
-      items: page.rows.map(toSummary),
-      total: page.total,
-      limit,
-      offset,
-      topics: page.topics,
-    };
+  list(filter: DeadLetterListFilter): Promise<DeadLetterPage> {
+    return this.listDeadLetters.execute(filter);
   }
 
-  async detail(id: string): Promise<DeadLetterDetail> {
-    const row = await this.findRow(id);
-    return {
-      ...toSummary(row),
-      payload: redactPayload(row.payload),
-      headers: redactPii(row.headers ?? {}) as Record<string, unknown>,
-      messageKey: row.message_key ? redactString(row.message_key) : null,
-      replayable: row.resolution !== 'discarded',
-    };
+  detail(id: string): Promise<DeadLetterDetail> {
+    return this.getDeadLetter.execute(id);
   }
 
-  async replay(
+  replay(
     id: string,
     actorUserId: string,
     batch = false,
   ): Promise<DeadLetterSummary> {
-    assertUuid(id);
-    const preview = await this.findRow(id);
-    if (preview.resolution === 'discarded') {
-      throw new ConflictException(
-        'Dead letter was discarded and cannot be replayed',
-      );
-    }
-    // Clear the gateway's "already processed" marker *before* publishing and
-    // outside the transaction: the consumer may read the replayed record
-    // before our COMMIT, and must not see a stale marker then.
-    await this.clearGatewayMarker(preview);
-
-    const updated = await this.lockAndRun(id, async (client, row) => {
-      if (row.resolution === 'discarded') {
-        throw new ConflictException(
-          'Dead letter was discarded and cannot be replayed',
-        );
-      }
-      const via = await this.republish(client, row, actorUserId);
-      const updatedRow = await this.deadLetters.markReplayed(
-        client,
-        id,
-        actorUserId,
-      );
-      await this.audit.record(
-        {
-          actorUserId,
-          action: 'dead_letter.replay',
-          entityType: 'event_dead_letter',
-          entityId: id,
-          payload: {
-            topic: row.topic,
-            source: row.source,
-            eventId: row.original_event_id ?? row.event_id,
-            via,
-            replayCount: Number(row.replay_count ?? 0) + 1,
-            batch,
-          },
-        },
-        client,
-      );
-      return updatedRow as DeadLetterRow;
-    });
-    this.logger.log(
-      `Dead letter ${id} replayed to ${preview.topic} by ${actorUserId}`,
-    );
-    return toSummary(updated);
+    return this.replayDeadLetter.execute(id, actorUserId, batch);
   }
 
-  async discard(
+  discard(
     id: string,
     actorUserId: string,
     note: unknown,
   ): Promise<DeadLetterSummary> {
-    assertUuid(id);
-    const trimmed = typeof note === 'string' ? note.trim() : '';
-    if (trimmed.length < MIN_NOTE_LENGTH || trimmed.length > MAX_NOTE_LENGTH) {
-      throw new BadRequestException(
-        `A note of ${MIN_NOTE_LENGTH}-${MAX_NOTE_LENGTH} characters is required to discard an event`,
-      );
-    }
-    const updated = await this.lockAndRun(id, async (client, row) => {
-      if (row.resolution === 'discarded') {
-        throw new ConflictException('Dead letter is already discarded');
-      }
-      const updatedRow = await this.deadLetters.markDiscarded(
-        client,
-        id,
-        actorUserId,
-        trimmed,
-      );
-      await this.audit.record(
-        {
-          actorUserId,
-          action: 'dead_letter.discard',
-          entityType: 'event_dead_letter',
-          entityId: id,
-          payload: {
-            topic: row.topic,
-            source: row.source,
-            eventId: row.original_event_id ?? row.event_id,
-            note: trimmed,
-          },
-        },
-        client,
-      );
-      return updatedRow as DeadLetterRow;
-    });
-    return toSummary(updated);
+    return this.discardDeadLetter.execute(id, actorUserId, note);
   }
 
-  async replayBatch(
-    ids: unknown,
-    actorUserId: string,
-  ): Promise<BatchReplayResult[]> {
-    if (!Array.isArray(ids) || ids.length === 0) {
-      throw new BadRequestException('ids must be a non-empty array');
-    }
-    const unique = [...new Set(ids.map(String))];
-    if (unique.length > MAX_BATCH_REPLAY) {
-      throw new BadRequestException(
-        `At most ${MAX_BATCH_REPLAY} ids per batch`,
-      );
-    }
-    unique.forEach(assertUuid);
-    // Sequential on purpose: keeps the broker/DB load of one click bounded
-    // and preserves the operator's order within a partition.
-    const results: BatchReplayResult[] = [];
-    for (const id of unique) {
-      try {
-        await this.replay(id, actorUserId, true);
-        results.push({ id, ok: true });
-      } catch (error) {
-        results.push({
-          id,
-          ok: false,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
-    return results;
+  replayBatch(ids: unknown, actorUserId: string): Promise<BatchReplayResult[]> {
+    return this.replayDeadLettersBatch.execute(ids, actorUserId);
   }
-
-  private async findRow(id: string): Promise<DeadLetterRow> {
-    assertUuid(id);
-    const row = await this.deadLetters.findById(id);
-    if (!row) throw new NotFoundException('Dead letter not found');
-    return row;
-  }
-
-  private async lockAndRun<T>(
-    id: string,
-    work: (client: TxClient, row: DeadLetterRow) => Promise<T>,
-  ): Promise<T> {
-    try {
-      return await this.tx.execute(async (client) => {
-        const row = await this.deadLetters.lockByIdNoWait(client, id);
-        if (!row) throw new NotFoundException('Dead letter not found');
-        return work(client, row);
-      });
-    } catch (error) {
-      if ((error as { code?: unknown })?.code === PG_LOCK_NOT_AVAILABLE) {
-        throw new ConflictException('Another operator is handling this event');
-      }
-      throw error;
-    }
-  }
-
-  private async clearGatewayMarker(row: DeadLetterRow): Promise<void> {
-    const parkedByGateway =
-      row.source === GATEWAY_CONSUMER_SOURCE ||
-      row.origin_service === 'api-gateway';
-    const eventId = row.original_event_id ?? row.event_id;
-    if (!parkedByGateway || !eventId) return;
-    await this.processedEvents.clearGatewayMarker(eventId);
-  }
-
-  private async republish(
-    client: TxClient,
-    row: DeadLetterRow,
-    actorUserId: string,
-  ): Promise<'outbox' | 'kafka'> {
-    if (row.source === OUTBOX_SOURCE && UUID_RE.test(row.event_id)) {
-      const reset = await this.outboxEvents.resetFailedToPending(
-        client,
-        row.event_id,
-      );
-      if (reset > 0) return 'outbox';
-    }
-    if (!this.producer) {
-      throw new ServiceUnavailableException('Kafka producer unavailable');
-    }
-    const value = replayValue(row.payload);
-    const send = this.producer.send({
-      topic: row.topic,
-      messages: [
-        {
-          key: row.message_key ?? row.aggregate_id ?? null,
-          value,
-          headers: replayHeaders(row, actorUserId),
-        },
-      ],
-    });
-    try {
-      await withTimeout(send, REPLAY_PUBLISH_TIMEOUT_MS, 'DLQ replay publish');
-    } catch (error) {
-      throw new ServiceUnavailableException(
-        `Could not publish to ${row.topic}: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-    return 'kafka';
-  }
-}
-
-function assertUuid(id: string): void {
-  if (!UUID_RE.test(id))
-    throw new BadRequestException('Invalid dead letter id');
 }

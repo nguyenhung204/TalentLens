@@ -7,6 +7,7 @@ import { DependencyCheckerService } from '../health/dependency-checker.service';
 import { MailQueueAdminService } from '../mail/mail-queue-admin.service';
 import { AdminAuditService } from './admin-audit.service';
 import { AdminOpsController } from './admin-ops.controller';
+import { DEAD_LETTER_USE_CASES } from './application/dead-letter-use-cases';
 import { DeadLettersService } from './dead-letters.service';
 import { DlqArchiverConsumer } from './dlq-archiver.consumer';
 import { KafkaLagService } from './kafka-lag.service';
@@ -23,6 +24,7 @@ import { SessionOpsService } from './session-ops.service';
   controllers: [AdminOpsController],
   providers: [
     AdminAuditService,
+    ...DEAD_LETTER_USE_CASES,
     DeadLettersService,
     DlqArchiverConsumer,
     KafkaLagService,
