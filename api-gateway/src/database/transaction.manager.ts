@@ -33,6 +33,7 @@ export class TransactionManager {
 
   async execute<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
     const client = await this.db.getClient();
+    let rollbackFailed = false;
     let rollbackErr: unknown;
     try {
       await client.query('BEGIN');
@@ -41,6 +42,7 @@ export class TransactionManager {
       return result;
     } catch (err) {
       await client.query('ROLLBACK').catch((rbErr: unknown) => {
+        rollbackFailed = true;
         rollbackErr = rbErr;
         this.logger.error('ROLLBACK failed; destroying connection', rbErr);
       });
@@ -48,13 +50,14 @@ export class TransactionManager {
     } finally {
       // release(err) with a truthy error destroys the connection (pg-pool);
       // release(undefined) returns a clean client to the pool.
-      client.release(toReleaseError(rollbackErr));
+      client.release(rollbackFailed ? toReleaseError(rollbackErr) : undefined);
     }
   }
 }
 
-function toReleaseError(cause: unknown): Error | undefined {
-  if (!cause) return undefined;
+function toReleaseError(cause: unknown): Error {
   if (cause instanceof Error) return cause;
-  return new Error(typeof cause === 'string' ? cause : 'ROLLBACK failed');
+  return new Error(
+    typeof cause === 'string' && cause ? cause : 'ROLLBACK failed',
+  );
 }

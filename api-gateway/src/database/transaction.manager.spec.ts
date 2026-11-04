@@ -81,6 +81,20 @@ describe('TransactionManager.execute', () => {
     );
   });
 
+  it.each([undefined, null, '', 0])(
+    'still destroys the connection when ROLLBACK rejects with falsy %p',
+    async (falsy) => {
+      const { manager, client } = setup(async (sql) => {
+        if (sql === 'ROLLBACK') throw falsy;
+      });
+      await expect(
+        manager.execute(async () => Promise.reject(new Error('original'))),
+      ).rejects.toThrow('original');
+      expect(client.release).toHaveBeenCalledTimes(1);
+      expect(client.release).toHaveBeenCalledWith(expect.any(Error));
+    },
+  );
+
   it('releases with no error (client returned to pool) on the success and clean-rollback paths', async () => {
     const ok = setup();
     await ok.manager.execute(async () => 1);

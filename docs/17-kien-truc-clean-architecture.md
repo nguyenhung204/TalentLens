@@ -102,7 +102,7 @@ TEST_DATABASE_URL=postgres://test:test@127.0.0.1:55432/interview_test?sslmode=di
 Những điểm dưới đây được chấp nhận có chủ đích hoặc là lỗi có sẵn ngoài phạm vi tái cấu trúc.
 
 - **workflow-service (Go):** `go test -race` cần cgo nên không chạy được trên máy Windows của nhóm; chỉ chạy ở CI (`workflow-service` / `workflow-service-pg` / `workflow-service:race`). Archtest dùng regex trên literal chuỗi, không có type info: SQL dựng bằng cách ghép động ngoài các dạng đã liệt kê ở mục 4 vẫn có thể lọt.
-- **api-gateway:** `media/media-upload.service.ts` dài 307 dòng (283 trước job, tăng do bước idempotent của `finalizeManifest`); chưa tách use-case vì chưa vượt giới hạn 500 dòng. Cùng với `grpc-client.service.ts` (adapter thuần, xem mục 3), đây là hai `*.service.ts` còn >= 300 dòng.
+- **api-gateway:** `grpc-client/grpc-client.service.ts` (310 dòng, adapter gRPC thuần, xem mục 3) là `*.service.ts` duy nhất còn >= 300 dòng. `media/media-upload.service.ts` chỉ còn 131 dòng (facade); finalize/verify nằm ở `media/application/`.
 - **ai-service:** các module servicer gRPC được coi là adapter nên được import `grpc`.
 - **Test PG** (api-gateway và Go) cần Docker (`npm run pg:up`), không chạy trong jest/`go test` mặc định. Test frontend dùng TZ cố định `Asia/Ho_Chi_Minh` (xem `frontend/vitest.config.ts`).
 - **Hành vi lạ giữ nguyên có chủ đích (chưa sửa, cần ticket riêng):** `campaigns.publish` phát `updatedAt` lấy từ `created_at`; `createWithJd` không chạy trong transaction (JD mồ côi nếu tạo campaign lỗi); `listQuestions` ghi hydrate ngoài transaction; `FileService.confirmOrgUpload`/`generatePresignedGet` chưa có caller.

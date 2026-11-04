@@ -71,7 +71,7 @@ def test_two_blocks_are_two_transactions():
     assert conn.rollbacks == 0
 
 
-def test_commit_failure_propagates_without_extra_rollback():
+def test_commit_failure_rolls_back_once_and_propagates():
     class _CommitFails(_CountingConnection):
         def commit(self) -> None:
             raise OSError("commit lost")
@@ -80,7 +80,7 @@ def test_commit_failure_propagates_without_extra_rollback():
     with pytest.raises(OSError, match="commit lost"):
         with unit_of_work(conn):
             pass
-    assert conn.rollbacks == 0
+    assert conn.rollbacks == 1
 
 
 def test_base_exception_still_rolls_back():
@@ -89,4 +89,32 @@ def test_base_exception_still_rolls_back():
         with unit_of_work(conn):
             raise KeyboardInterrupt()
     assert conn.commits == 0
+    assert conn.rollbacks == 1
+
+
+def test_commit_failure_rolls_back_once_and_reraises():
+    class _FailingCommit(_CountingConnection):
+        def commit(self) -> None:
+            super().commit()
+            raise ConnectionError("commit failed")
+
+    conn = _FailingCommit()
+    with pytest.raises(ConnectionError, match="commit failed"):
+        with unit_of_work(conn):
+            pass
+    assert conn.commits == 1
+    assert conn.rollbacks == 1
+
+
+def test_commit_failure_with_failing_rollback_still_reraises_commit_error():
+    class _FailingCommit(_CountingConnection):
+        def commit(self) -> None:
+            super().commit()
+            raise ConnectionError("commit failed")
+
+    conn = _FailingCommit(rollback_error=ConnectionError("socket closed"))
+    with pytest.raises(ConnectionError, match="commit failed"):
+        with unit_of_work(conn):
+            pass
+    assert conn.commits == 1
     assert conn.rollbacks == 1

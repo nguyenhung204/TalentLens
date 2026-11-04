@@ -22,7 +22,8 @@ logger = logging.getLogger(__name__)
 
 @contextlib.contextmanager
 def unit_of_work(conn: Any) -> Iterator[Any]:
-    """Commit ``conn`` on normal exit; roll back and re-raise on any exception.
+    """Commit ``conn`` on normal exit; roll back and re-raise on any exception
+    (including a failing ``commit()``).
 
     A failing ``rollback()`` is swallowed (debug log) so the original error is
     the one the caller sees; the pooled connection is discarded by
@@ -30,10 +31,10 @@ def unit_of_work(conn: Any) -> Iterator[Any]:
     """
     try:
         yield conn
+        conn.commit()
     except BaseException as exc:
         try:
             conn.rollback()
         except Exception as rollback_exc:  # noqa: BLE001
             logger.debug("unit_of_work rollback failed after %r: %s", exc, rollback_exc)
         raise
-    conn.commit()
