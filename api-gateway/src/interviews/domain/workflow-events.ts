@@ -4,10 +4,9 @@
  */
 
 /**
- * Receipt status the workflow reports for a submitted answer. Intentionally
- * mirrors database/repositories/answer-submission.repository.ts: domain must
- * not import database and database must not import feature modules, so the
- * two stay structurally identical (assignable both ways).
+ * Receipt status the workflow reports for a submitted answer. Single source of
+ * truth: database/repositories/answer-submission.repository.ts (and the
+ * database barrels) import this type from here; domain must not import database.
  */
 export type WorkflowSubmissionStatus =
   | 'accepted'

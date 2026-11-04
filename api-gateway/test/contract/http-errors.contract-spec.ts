@@ -6,6 +6,16 @@ import { CampaignsService } from '../../src/campaigns/campaigns.service';
 import { CampaignCandidatesService } from '../../src/campaigns/campaign-candidates.service';
 import { CampaignQuestionsService } from '../../src/campaigns/campaign-questions.service';
 import { CvImportService } from '../../src/campaigns/cv-import.service';
+import { CreateCampaignUseCase } from '../../src/campaigns/application/create-campaign.use-case';
+import { GetCampaignJdUseCase } from '../../src/campaigns/application/get-campaign-jd.use-case';
+import { UpdateCampaignJdUseCase } from '../../src/campaigns/application/update-campaign-jd.use-case';
+import { ListCampaignsUseCase } from '../../src/campaigns/application/list-campaigns.use-case';
+import { GetCampaignUseCase } from '../../src/campaigns/application/get-campaign.use-case';
+import { UpdateCampaignUseCase } from '../../src/campaigns/application/update-campaign.use-case';
+import { RemoveCampaignUseCase } from '../../src/campaigns/application/remove-campaign.use-case';
+import { PublishCampaignUseCase } from '../../src/campaigns/application/publish-campaign.use-case';
+import { ListCampaignQuestionsUseCase } from '../../src/campaigns/application/questions/list-campaign-questions.use-case';
+import { CreateImportBatchUseCase } from '../../src/campaigns/application/cv-import/create-import-batch.use-case';
 import { InterviewController } from '../../src/interviews/interview.controller';
 import { CreateSessionUseCase } from '../../src/interviews/application/create-session.use-case';
 import { SubmitAnswerUseCase } from '../../src/interviews/application/submit-answer.use-case';
@@ -64,9 +74,14 @@ describe('HTTP error contract (frozen): campaigns + interview session lookups', 
     sessionRepo = new SessionRepository(db);
     const noop = {} as never;
     const campaigns = new CampaignsService(
-      campaignRepo,
-      noop,
-      noop,
+      new CreateCampaignUseCase(campaignRepo, noop),
+      new GetCampaignJdUseCase(campaignRepo, noop),
+      new UpdateCampaignJdUseCase(campaignRepo, noop),
+      new ListCampaignsUseCase(campaignRepo),
+      new GetCampaignUseCase(campaignRepo),
+      new UpdateCampaignUseCase(campaignRepo),
+      new RemoveCampaignUseCase(campaignRepo),
+      new PublishCampaignUseCase(campaignRepo, noop, noop),
       noop,
       noop,
       noop,
@@ -214,8 +229,9 @@ describe('HTTP error contract (frozen): campaigns + interview session lookups', 
 
   it('CampaignQuestionsService.listQuestions -> 404 Campaign not found', async () => {
     const svc = new CampaignQuestionsService(
+      new ListCampaignQuestionsUseCase(campaignRepo, {} as never),
       {} as never,
-      campaignRepo,
+      {} as never,
       {} as never,
       {} as never,
     );
@@ -229,7 +245,9 @@ describe('HTTP error contract (frozen): campaigns + interview session lookups', 
   it('CvImportService.createBatch -> 404 Campaign not found', async () => {
     const svc = new CvImportService(
       {} as never,
-      campaignRepo,
+      new CreateImportBatchUseCase(campaignRepo, {} as never),
+      {} as never,
+      {} as never,
       {} as never,
       {} as never,
       {} as never,
