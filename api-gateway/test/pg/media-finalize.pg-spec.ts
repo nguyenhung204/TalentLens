@@ -7,6 +7,8 @@ import { MediaUploadRepository } from '../../src/database/repositories/media-upl
 import { OutboxEventRepository } from '../../src/database/repositories/outbox-event.repository';
 import { MediaUploadService } from '../../src/media/media-upload.service';
 import type { MediaSessionAccess } from '../../src/media/media-session-access.service';
+import { FinalizeManifestUseCase } from '../../src/media/application/finalize-manifest.use-case';
+import { VerifyMediaChunkUseCase } from '../../src/media/application/verify-media-chunk.use-case';
 import { OutboxService } from '../../src/outbox/outbox.service';
 import {
   count,
@@ -84,18 +86,28 @@ describe('MediaUploadService.finalizeManifest on real PostgreSQL', () => {
   });
   afterAll(async () => ctx.close());
 
+  function buildService(outbox: OutboxService) {
+    const uploads = new MediaUploadRepository(ctx.db);
+    return new MediaUploadService(
+      uploads,
+      access as unknown as MediaSessionAccess,
+      {} as MinioClient,
+      new VerifyMediaChunkUseCase(uploads, {} as MinioClient),
+      new FinalizeManifestUseCase(
+        uploads,
+        new InterviewMediaRepository(ctx.db),
+        ctx.tx,
+        new InterviewLifecycleRepository(ctx.db),
+        outbox,
+      ),
+    );
+  }
+
   beforeEach(async () => {
     await resetDatabase(ctx.db);
     access = { assertWriteAccess: jest.fn().mockResolvedValue({}) };
-    service = new MediaUploadService(
-      new MediaUploadRepository(ctx.db),
-      new InterviewMediaRepository(ctx.db),
-      ctx.tx,
-      new InterviewLifecycleRepository(ctx.db),
+    service = buildService(
       new OutboxService(new OutboxEventRepository(ctx.db)),
-      access as unknown as MediaSessionAccess,
-      {} as MinioClient,
-      {} as MinioClient,
     );
   });
 
@@ -335,18 +347,9 @@ describe('MediaUploadService.finalizeManifest on real PostgreSQL', () => {
   it('rolls everything back when the outbox write (last step) fails', async () => {
     const s = await seedSession();
     await reserve(s.sessionId, 'video', 0);
-    const failing = new MediaUploadService(
-      new MediaUploadRepository(ctx.db),
-      new InterviewMediaRepository(ctx.db),
-      ctx.tx,
-      new InterviewLifecycleRepository(ctx.db),
-      {
-        publishEvent: jest.fn().mockRejectedValue(new Error('outbox down')),
-      } as unknown as OutboxService,
-      access as unknown as MediaSessionAccess,
-      {} as MinioClient,
-      {} as MinioClient,
-    );
+    const failing = buildService({
+      publishEvent: jest.fn().mockRejectedValue(new Error('outbox down')),
+    } as unknown as OutboxService);
 
     await expect(
       failing.finalizeManifest(s.userId, s.sessionId, dto),
