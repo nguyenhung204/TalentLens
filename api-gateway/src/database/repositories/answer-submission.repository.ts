@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { BaseRepository } from '../base.repository';
+import type { WorkflowSubmissionStatus } from '../../interviews/domain/workflow-events';
 
 export type AnswerSubmissionStatus =
   | 'pending'
@@ -9,11 +10,6 @@ export type AnswerSubmissionStatus =
   | 'signaled'
   | 'processed'
   | 'rejected';
-export type WorkflowSubmissionStatus =
-  | 'accepted'
-  | 'duplicate'
-  | 'STALE_TURN'
-  | 'failed';
 
 export interface AnswerSubmissionRow {
   id: string;

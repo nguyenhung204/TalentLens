@@ -12,8 +12,8 @@ jobs:
       run:
         working-directory: api-gateway
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: '.nvmrc'
           cache: npm
@@ -29,8 +29,8 @@ jobs:
       run:
         working-directory: ai-service
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.11'
       - run: pip install -e ".[dev]"
@@ -46,8 +46,8 @@ jobs:
       run:
         working-directory: ai-service
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.11'
       - run: pip install pydantic
@@ -66,7 +66,7 @@ jobs:
   worker-images:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Build and smoke-test integrity worker
         run: |
           docker build --target integrity-worker -f ai-service/Dockerfile.workers -t ai-interview-integrity-worker .
@@ -84,11 +84,11 @@ jobs:
       run:
         working-directory: workflow-service
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.22'
-      - run: go test ./... -count=1
+      - run: go test -race ./... -count=1
 
   frontend:
     runs-on: ubuntu-latest
@@ -96,8 +96,8 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: '.nvmrc'
           cache: npm
@@ -113,7 +113,7 @@ jobs:
   infra:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Shell syntax
         run: |
           sh -n docker/run-migrations.sh
@@ -162,7 +162,7 @@ jobs:
           --health-cmd "pg_isready -U interview -d interview_platform"
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: init-db + migration runner + demo seed guard on a real PostgreSQL
         env:
           POSTGRES_HOST: localhost
@@ -175,7 +175,7 @@ jobs:
   gitleaks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
@@ -187,16 +187,16 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: '.nvmrc'
           cache: npm
           cache-dependency-path: api-gateway/package-lock.json
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.11'
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.22'
       - run: pip install -e "ai-service[dev]"
@@ -227,8 +227,8 @@ jobs:
       run:
         working-directory: api-gateway
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: '.nvmrc'
           cache: npm
@@ -241,3 +241,50 @@ jobs:
       - name: Tear down
         if: always()
         run: npm run pg:down
+
+  workflow-service-pg:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: workflow-service
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: interview_test
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d interview_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # The Go harness (internal/repository/pgtest_helpers_test.go) runs only
+      # with TEST_DATABASE_URL and refuses a database not ending in `_test`.
+      TEST_DATABASE_URL: postgres://test:test@127.0.0.1:55432/interview_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: '1.22'
+      - name: Apply docker/init-db schema (sorted, minus the Temporal bootstrap)
+        working-directory: ${{ github.workspace }}
+        run: |
+          if ! command -v psql > /dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends postgresql-client > /dev/null
+          fi
+          for i in $(seq 1 40); do
+            pg_isready -h 127.0.0.1 -p 55432 -U test -d interview_test && break
+            sleep 1
+          done
+          pg_isready -h 127.0.0.1 -p 55432 -U test -d interview_test
+          for f in $(ls docker/init-db/*.sql | sort); do
+            case "$(basename "$f")" in 00-temporal-db.sql) continue ;; esac
+            psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -q < "$f" || { echo "FAILED $f"; exit 1; }
+          done
+          echo "applied init-db files"
+      - name: Repository tests on real PostgreSQL (race)
+        run: go test ./internal/repository -run PG -race -count=1

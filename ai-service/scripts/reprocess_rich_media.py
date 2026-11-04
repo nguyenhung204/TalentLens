@@ -6,8 +6,6 @@ import logging
 import os
 import sys
 
-logging.basicConfig(level=logging.INFO)
-
 from audit.object_storage import minio_client_from_env
 from audit.rich_media.worker import (
     _db_connect,
@@ -17,6 +15,7 @@ from audit.rich_media.worker import (
 
 
 def main() -> int:
+    logging.basicConfig(level=logging.INFO)
     sid = sys.argv[1] if len(sys.argv) > 1 else ""
     if not sid:
         print("usage: reprocess_rich_media.py <session_id>", file=sys.stderr)

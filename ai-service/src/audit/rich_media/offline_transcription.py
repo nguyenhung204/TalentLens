@@ -9,6 +9,7 @@ import logging
 import re
 from typing import Any
 
+from infrastructure.unit_of_work import unit_of_work
 from messaging.offline_ready import (  # noqa: F401 - re-exported for scripts/tests
     JsonValueSerializer,
     publish_offline_ready,
@@ -98,8 +99,8 @@ def write_back_answer_text(
         else:
             candidate = ""
     if not candidate:
-        mark_live_transcript_kept(conn, qa_id, offline)
-        conn.commit()
+        with unit_of_work(conn):
+            mark_live_transcript_kept(conn, qa_id, offline)
         return False
 
     fb: dict[str, Any] = {}
@@ -120,8 +121,8 @@ def write_back_answer_text(
             "confidence": confidence,
             "mode": "bounded_glossary_repair",
         }
-    update_answer_text(conn, qa_id, candidate, json.dumps(fb))
-    conn.commit()
+    with unit_of_work(conn):
+        update_answer_text(conn, qa_id, candidate, json.dumps(fb))
     logger.info(
         "Offline write-back session=%s q=%s chars=%d",
         session_id,
@@ -139,8 +140,8 @@ def mark_offline_attempted(
     source: str = "offline_failed",
 ) -> None:
     """Mark a QA row so the Temporal gate does not wait forever."""
-    set_transcript_source_if_unset(conn, session_id, question_index, source)
-    conn.commit()
+    with unit_of_work(conn):
+        set_transcript_source_if_unset(conn, session_id, question_index, source)
 
 
 def session_offline_ready(conn, session_id: str) -> bool:

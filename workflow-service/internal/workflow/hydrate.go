@@ -218,6 +218,14 @@ func (c *ttlCache[V]) get(key string) (V, bool) {
 	return e.value, true
 }
 
+// reset drops every entry (SetDefaultStore: a new store must not be served
+// rows memoised from the previous one).
+func (c *ttlCache[V]) reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries = make(map[string]ttlEntry[V])
+}
+
 func (c *ttlCache[V]) put(key string, value V) {
 	if c.max <= 0 || c.ttl <= 0 {
 		return

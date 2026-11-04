@@ -15,7 +15,8 @@
   },
   "python": {
     "forbidden-import": {},
-    "sql-outside-repository": []
+    "sql-outside-repository": [],
+    "commit-outside-uow": []
   },
   "intentionalExceptions": {
     "api-gateway/service-no-raw-db/src/health/dependency-checker.service.ts": "Health probe: DatabaseService.ping() is infrastructure liveness, not business data access; a repository wrapper would add indirection with no layering benefit."

@@ -28,8 +28,12 @@ Mẫu tham chiếu: `api-gateway/src/interviews/{application,domain,infrastructu
 - Use-case: một lớp một việc (`start-interview.use-case.ts`), nhận port và repository qua DI, ném lỗi HTTP với message cũ.
 - Port: interface nhỏ ở `application/ports` hoặc `application/ports.ts` (ví dụ gRPC client của realtime), adapter ở `infrastructure/`.
 - Transaction: use-case gọi `TransactionManager.execute`; repository nhận `client?: PoolClient`. Side-effect ra ngoài (publish, mail, websocket) chạy SAU commit; outbox ghi cùng transaction.
+- Facade giữ chữ ký + use-case: service cũ (`InvitesService`, `MailService`, `FileService`, `CampaignsService`, `CvImportService`, `DeadLettersService`, ...) giữ tên class và mọi chữ ký public để controller và caller liên module không đổi. Mỗi method chỉ là `return this.xUseCase.execute(...)` (facade <= 150 dòng, không có `if` nghiệp vụ); logic nằm ở `<module>/application/*.use-case.ts` (một lớp `@Injectable()` một việc, kèm `*.use-case.spec.ts`), module đăng ký use-case vào `providers`. Helper dùng chung giữa use-case nằm riêng ở `application/` (`owned-session.ts`, `scoped-campaign.ts`, `locked-dead-letter.ts`); logic thuần (không `@nestjs/common`) nằm ở `domain/`; hàm thuần nhưng ném HTTP exception ở lại `application/`.
+- Port cấu trúc cho bên ngoài: `WorkflowStarter = Pick<GrpcClientService, 'callInitiateWorkflow'>` (`invites/application/ports.ts`, inject bằng `@Inject(GrpcClientService)` để vẫn một instance); `ObjectStorePort` + token `OBJECT_STORE` (`files/application/ports.ts`, adapter `files/infrastructure/minio-object-store.ts`); `ProposalQuotaPort` (`campaigns/application/ports.ts`, adapter `campaigns/infrastructure/redis-proposal-quota.ts`, không có Redis thì used=0 / increment=1).
+- Ngoại lệ có lý do, không phải use-case: `realtime/audio-ingress.service.ts` là máy trạng thái in-memory (không transaction, không nghiệp vụ HTTP) nên được tách theo trách nhiệm (`audio-ingress/ingress-session-state.ts` giữ các Map, `audio-ingress/ingress-callbacks.ts` dựng callback; service còn là facade <= 200 dòng). `grpc-client/grpc-client.service.ts` (310 dòng) không tách: mọi method là wrapper `unaryCallWithRetry`/stream, tức adapter gRPC thuần, và port đã nằm ở `interviews/application/ports`, `realtime/application/ports.ts`.
 - Consumer Kafka/BullMQ chỉ giải mã + dedupe + gọi use-case (`workflow-events.consumer.ts` -> `handle-workflow-event.use-case.ts`).
 - Go: tách file trong cùng package, giữ receiver `*InterviewActivities`; tên activity lấy từ tên method.
+- Python: ranh giới transaction nằm ở caller bằng `with unit_of_work(conn):` (`ai-service/src/infrastructure/unit_of_work.py`): thoát bình thường thì đúng một `commit`, có exception thì một `rollback` rồi ném lại lỗi gốc; repository không tự commit.
 - Python: package tách vẫn re-export tên công khai trong `__init__.py` để import cũ chạy được.
 - Frontend: page ráp `use-<x>.ts` (state/query) và `*-section.tsx` (UI thuần); giữ query key react-query và dependency array.
 
@@ -46,7 +50,9 @@ Máy không có `make` thì chạy từng lệnh (đường dẫn gốc repo). J
 | Layering api-gateway | `cd api-gateway && npm run lint` |
 | Layering frontend (gồm `max-lines` 500 ở mức error) | `cd frontend && npx eslint .` |
 | Layering ai-service | `cd ai-service && python -m pytest tests/test_architecture.py -q -p no:cacheprovider` |
-| Layering Go + golden tên activity | `cd workflow-service && go vet ./... && go test ./internal/archtest/... -count=1` |
+| Layering Go + golden tên activity | `cd workflow-service && go vet ./... && go test ./internal/archtest/... -count=1` (archtest `repository_boundary_test.go` bắt cả SQL ghép mảnh: `+`, `Sprintf`, `strings.Join`, `Builder.WriteString`, `WITH`, `TRUNCATE`, `ON CONFLICT`; ngoài `internal/repository` không được có SQL) |
+| SQL Go trên PostgreSQL thật | `cd workflow-service && TEST_DATABASE_URL=postgres://test:test@127.0.0.1:55432/interview_test?sslmode=disable go test ./internal/repository -run PG -count=1` (xem mục 5) |
+| Layering ai-service (commit/rollback) | `tests/test_architecture.py` rule `commit-outside-uow`: `.commit()`/`.rollback()` trên `conn`/`connection` chỉ ở repository hoặc `infrastructure/` |
 | Replay/version workflow | `cd workflow-service && go test ./internal/workflow -run 'Replay|Version' -count=1` |
 
 Makefile có `make arch-check` (nhanh) và `make arch-lint` (lint + `go vet`).
@@ -64,21 +70,40 @@ npm run pg:down
 
 `jest` thường không chạy file `*.pg-spec.ts`. `setup.ts` từ chối chạy nếu cổng khác 55432 hoặc tên DB không kết thúc `_test`. Cần Docker; CI chạy ở job `api-gateway-pg`.
 
+### Go PG test (workflow-service)
+
+Mọi hàm SQL của `workflow-service/internal/repository` có test `TestPG...` chạy trên PostgreSQL thật (seed hàng thật qua khoá ngoại, không tắt FK):
+
+```
+cd api-gateway && npm run pg:up
+cd ../workflow-service
+TEST_DATABASE_URL=postgres://test:test@127.0.0.1:55432/interview_test?sslmode=disable go test ./internal/repository -run PG -count=1 -v
+```
+
+- Chỉ đọc `TEST_DATABASE_URL`, không bao giờ đọc `DATABASE_URL`. Biến vắng thì test `SKIP`. Tên DB không kết thúc `_test` thì `t.Fatal` ngay trước khi chạy SQL nghiệp vụ (guard trước kết nối và kiểm lại bằng `current_database()`).
+- Mỗi test `TRUNCATE ... CASCADE` bảng nghiệp vụ: KHÔNG chạy đồng thời với `npm run test:pg` (cùng DB 55432). Test dùng `t.Setenv` nên không được `t.Parallel`.
+- CI: job GitHub `workflow-service-pg` và job GitLab `workflow-service:pg` dựng `postgres:16-alpine`, áp `docker/init-db/*.sql` (bỏ `00-temporal-db.sql`) rồi chạy `go test ./internal/repository -run PG -race -count=1`. Job `workflow-service` (GitHub) / `workflow-service:race` (GitLab) chạy `go test -race ./...`; `-race` cần cgo nên chỉ chạy ở CI, không chạy trên máy Windows.
+
 ## 6. Quyết định và ngoại lệ
 
 - Allowlist (`scripts/arch/allowlist.json`) chỉ còn ngoại lệ có chủ đích, kèm lý do ở khoá `intentionalExceptions`:
   `api-gateway/src/health/dependency-checker.service.ts` dùng `DatabaseService.ping()` làm health probe (liveness hạ tầng, không phải truy cập dữ liệu nghiệp vụ).
 - `pageParam` (parse query-string) nằm ở `api-gateway/src/common/page-param.ts`, không thuộc `database/`.
 - ai-service dùng test `ast` nội bộ thay cho import-linter (không thêm dependency). Module servicer gRPC (`ai_servicer`, `server`, `audio/recording/stream`, `audio/transcription/service`, `servicer_support/*`) được coi là adapter gRPC hợp lệ, chỉ cho phép `grpc`.
-- `TransactionManager.execute` chỉ log khi ROLLBACK lỗi rồi release client (hành vi có sẵn, đã khoá bằng test PG; đề xuất ticket riêng).
+- `TransactionManager.execute`: nếu `ROLLBACK` lỗi thì log, rồi `client.release(err)` để `pg` huỷ kết nối (không trả client còn transaction mở về pool) và ném lại lỗi gốc của work; `release` được gọi đúng một lần ở mọi nhánh. Khoá bằng `test/pg/transaction.pg-spec.ts` và `transaction.manager.spec.ts`.
+- `invites.claim` song song (cùng user, cùng token): câu đầu tiên trong transaction là `lockForClaim` (`SELECT ... FOR UPDATE OF i, candidate, cc`) và mọi quyết định đọc sau khi giữ khoá, nên chỉ một request tạo session; các request chờ thấy `session_id` đã commit (READ COMMITTED) và trả cùng `session_id` với `resume: true`. Mỗi request gọi `callInitiateWorkflow` cùng session; workflow-service xử lý `AlreadyStarted` idempotent. Khoá bằng test PG N=5.
+- `finalizeManifest` idempotent theo tập `reservation_id` của chunk đã xác minh: sau khi lock hàng session, nếu manifest hoàn chỉnh mới nhất có cùng tập thì trả lại revision đó và không ghi gì (không manifest, revision, outbox mới). Ngoại lệ duy nhất, trong cùng transaction và cùng khoá hàng session: nếu job `rich_media_jobs` của revision đó đang `failed` thì được đặt lại `pending` (`attempt_count` 0, bỏ lease, `next_attempt_at` = hiện tại, xoá `last_error`) để worker chạy lại, để candidate bấm lại không phải chờ admin; job ở trạng thái khác (`pending`, `retry_wait`, `processing`, `ready`) không bị đụng, và vẫn không có manifest/revision/outbox mới. Chunk verified mới (tập khác) vẫn mở revision mới và requeue job như cũ; admin requeue (`admin-ops/session-ops.service.ts`) giữ nguyên. Manifest cũ thiếu `reservation_id` coi là khác tập (tạo revision mới, an toàn).
+- ai-service: `infrastructure/unit_of_work.py` (`unit_of_work(conn)`) là nơi duy nhất caller commit/rollback; rule `commit-outside-uow` trong `tests/test_architecture.py` (allowlist `python["commit-outside-uow"]` rỗng, ratchet) chặn `conn.commit()`/`conn.rollback()` ngoài repository và `infrastructure/`. Kafka `consumer.commit()` không thuộc rule. Image worker phải COPY `unit_of_work.py` (`Dockerfile.workers`).
+- workflow-service: `hydrateCache` bị xoá mỗi lần `SetDefaultStore`; `defaultStore` là toàn cục, không khoá, gọi một lần trước khi chạy worker, test không dùng với `t.Parallel`.
 - Thêm vi phạm mới: sửa code cho đúng lớp, không thêm entry allowlist (ratchet sẽ fail).
 
 ## 7. Giới hạn đã biết
 
-Những điểm dưới đây được chấp nhận có chủ đích khi đưa dự án về clean architecture; chưa phải lỗi mới.
+Những điểm dưới đây được chấp nhận có chủ đích hoặc là lỗi có sẵn ngoài phạm vi tái cấu trúc.
 
-- **workflow-service (Go):** SQL đã nằm trọn trong `internal/repository` và được so khớp nguyên văn với bản cũ, nhưng repo chưa có test Go chạy SQL trên PostgreSQL thật (chỉ có fake `Store`). Nên thêm test có cổng env (vd `TEST_DATABASE_URL`) để khoá điều kiện WHERE/OFFSET; guardrail `archtest` chặn import driver, còn regex SQL bỏ sót SQL ghép mảnh. Chưa chạy `go test -race` (cần cgo).
-- **api-gateway:** `TransactionManager.execute` chỉ log khi ROLLBACK lỗi rồi trả client về pool với transaction còn mở; hai request `invites.claim` song song của cùng một user đều thành công (chỉ tạo một session); `finalizeManifest` gọi lặp tạo revision mới. Cả ba là hành vi có sẵn, được khoá bằng test PG, muốn đổi cần quyết định riêng.
-- **api-gateway:** một số service dài 300–390 dòng (`audio-ingress`, `mail.service`, ...) chưa tách thành use-case vì chưa vượt giới hạn 500 dòng; chỉ `interviews/` và `realtime/` có lớp `application/` đầy đủ.
-- **ai-service:** các module servicer gRPC được coi là adapter nên được import `grpc`; các worker `audit/` vẫn tự gọi `commit` (đúng phạm vi đã chốt).
-- **Test PG của api-gateway** cần Docker (`npm run pg:up`), không chạy trong jest mặc định. Test frontend dùng TZ cố định `Asia/Ho_Chi_Minh` (xem `frontend/vitest.config.ts`).
+- **workflow-service (Go):** `go test -race` cần cgo nên không chạy được trên máy Windows của nhóm; chỉ chạy ở CI (`workflow-service` / `workflow-service-pg` / `workflow-service:race`). Archtest dùng regex trên literal chuỗi, không có type info: SQL dựng bằng cách ghép động ngoài các dạng đã liệt kê ở mục 4 vẫn có thể lọt.
+- **api-gateway:** `grpc-client/grpc-client.service.ts` (310 dòng, adapter gRPC thuần, xem mục 3) là `*.service.ts` duy nhất còn >= 300 dòng. `media/media-upload.service.ts` chỉ còn 131 dòng (facade); finalize/verify nằm ở `media/application/`.
+- **ai-service:** các module servicer gRPC được coi là adapter nên được import `grpc`.
+- **Test PG** (api-gateway và Go) cần Docker (`npm run pg:up`), không chạy trong jest/`go test` mặc định. Test frontend dùng TZ cố định `Asia/Ho_Chi_Minh` (xem `frontend/vitest.config.ts`).
+- **Hành vi lạ giữ nguyên có chủ đích (chưa sửa, cần ticket riêng):** `campaigns.publish` phát `updatedAt` lấy từ `created_at`; `createWithJd` không chạy trong transaction (JD mồ côi nếu tạo campaign lỗi); `listQuestions` ghi hydrate ngoài transaction; `FileService.confirmOrgUpload`/`generatePresignedGet` chưa có caller.
+- **Lỗi có sẵn, không thuộc job 002 (chưa sửa):** bước write-back offline STT `ai-service/src/audit/rich_media/offline_transcription.py` `should_prefer_offline` cho phép bản offline ngắn hơn tới 40% ghi đè bản live, nên có thể mất một câu của ứng viên (thấy ở e2e en 2026-11-03: live 2 câu, offline 1 câu, `answer_text` chỉ còn câu sau).

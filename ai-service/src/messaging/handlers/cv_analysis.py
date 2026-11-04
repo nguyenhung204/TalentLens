@@ -24,6 +24,7 @@ from typing import Any
 
 from cv_analysis import jd_match_repository as repo
 from infrastructure.db_pool import pooled_connection
+from infrastructure.unit_of_work import unit_of_work
 from messaging.errors import PermanentMessageError, is_transient_error
 from messaging.outcomes import PENDING_OUTCOMES
 
@@ -45,9 +46,8 @@ def _publish(kafka_producer: Any, topic: str, payload: dict[str, Any], key: str)
 def _cache_structured_data(file_id: str, user_id: str, structured_data: dict[str, Any]) -> None:
     """Persist structured CV data (read later by JD-match requests)."""
     try:
-        with pooled_connection() as conn:
+        with pooled_connection() as conn, unit_of_work(conn):
             repo.upsert_structured_data(conn, file_id, user_id, json.dumps(structured_data))
-            conn.commit()
     except Exception as e:
         if is_transient_error(e):
             raise
@@ -165,7 +165,7 @@ def _lookup_campaign_jd_text(file_id: str) -> str | None:
 
 def _store_campaign_jd_match(user_id: str, file_id: str, result: Any) -> None:
     score = int(result.overall_score.score)
-    with pooled_connection() as conn:
+    with pooled_connection() as conn, unit_of_work(conn):
         repo.store_campaign_jd_match(
             conn,
             user_id=user_id,
@@ -177,7 +177,6 @@ def _store_campaign_jd_match(user_id: str, file_id: str, result: Any) -> None:
             rationale=f"JD fit score {score}/100 from campaign job description.",
             advance=score >= AUTO_MATCH_ADVANCE_SCORE,
         )
-        conn.commit()
 
 
 def _jd_match_completed_payload(
@@ -244,9 +243,8 @@ def _load_structured_data(file_id: str) -> dict[str, Any] | None:
 
 
 def _store_jd_match(user_id: str, file_id: str, mode: str, language: str, result: Any) -> None:
-    with pooled_connection() as conn:
+    with pooled_connection() as conn, unit_of_work(conn):
         repo.upsert_jd_match(conn, user_id, file_id, mode, json.dumps(asdict(result)), language)
-        conn.commit()
 
 
 RETRIES_EXHAUSTED_REASON = "transient_retries_exhausted"

@@ -13,6 +13,8 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from infrastructure.unit_of_work import unit_of_work
+
 from .job_repository import (  # noqa: F401 - CLAIM_ORDER_SQL re-exported for tests
     CLAIM_ORDER_SQL,
     claim_due_row,
@@ -45,8 +47,8 @@ class RichMediaJob:
 
 def ensure_schema(conn: Any) -> None:
     """Create the recovery ledger for both fresh and already-initialized DBs."""
-    create_job_schema(conn)
-    conn.commit()
+    with unit_of_work(conn):
+        create_job_schema(conn)
 
 
 def enqueue_job(
@@ -57,15 +59,15 @@ def enqueue_job(
     reset_ready: bool = False,
 ) -> None:
     """Durably request processing without disturbing an in-flight same revision."""
-    upsert_pending_job(conn, session_id, max(0, int(manifest_revision)), reset_ready)
-    conn.commit()
+    with unit_of_work(conn):
+        upsert_pending_job(conn, session_id, max(0, int(manifest_revision)), reset_ready)
 
 
 def claim_due_job(conn: Any) -> RichMediaJob | None:
     """Claim one due job with a bounded lease, safely across worker replicas."""
     token = str(uuid.uuid4())
-    row = claim_due_row(conn, token, LEASE_SECONDS)
-    conn.commit()
+    with unit_of_work(conn):
+        row = claim_due_row(conn, token, LEASE_SECONDS)
     if not row:
         return None
     return RichMediaJob(
@@ -78,8 +80,8 @@ def claim_due_job(conn: Any) -> RichMediaJob | None:
 
 def mark_ready(conn: Any, job: RichMediaJob) -> bool:
     """Finish only the revision/lease that was actually processed."""
-    updated = mark_job_ready(conn, job.session_id, job.manifest_revision, job.lease_token)
-    conn.commit()
+    with unit_of_work(conn):
+        updated = mark_job_ready(conn, job.session_id, job.manifest_revision, job.lease_token)
     return updated
 
 
@@ -95,17 +97,17 @@ def schedule_retry(conn: Any, job: RichMediaJob, error: str) -> bool:
         RETRY_MAX_SECONDS,
         RETRY_INITIAL_SECONDS * (2 ** min(next_attempt - 1, 16)),
     )
-    updated = release_job_lease(
-        conn,
-        status="failed" if exhausted else "retry_wait",
-        attempt_count=next_attempt,
-        delay_seconds=delay_seconds,
-        error=error[:4000],
-        session_id=job.session_id,
-        manifest_revision=job.manifest_revision,
-        lease_token=job.lease_token,
-    )
-    conn.commit()
+    with unit_of_work(conn):
+        updated = release_job_lease(
+            conn,
+            status="failed" if exhausted else "retry_wait",
+            attempt_count=next_attempt,
+            delay_seconds=delay_seconds,
+            error=error[:4000],
+            session_id=job.session_id,
+            manifest_revision=job.manifest_revision,
+            lease_token=job.lease_token,
+        )
     return updated
 
 

@@ -15,6 +15,7 @@ import threading
 import time
 from typing import Any, Callable
 
+from infrastructure.unit_of_work import unit_of_work
 from messaging.worker_heartbeat_repository import upsert_heartbeat
 
 logger = logging.getLogger(__name__)
@@ -24,8 +25,8 @@ HEARTBEAT_INTERVAL_SECONDS = float(os.environ.get("WORKER_HEARTBEAT_INTERVAL_SEC
 _ERROR_LOG_INTERVAL_SECONDS = 60.0
 
 def write_heartbeat(conn: Any, worker_name: str, host: str, meta: dict[str, Any]) -> None:
-    upsert_heartbeat(conn, worker_name, host, json.dumps(meta, default=str))
-    conn.commit()
+    with unit_of_work(conn):
+        upsert_heartbeat(conn, worker_name, host, json.dumps(meta, default=str))
 
 
 class WorkerHeartbeat:

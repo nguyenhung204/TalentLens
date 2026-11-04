@@ -7,6 +7,10 @@ import { OutboxModule } from '../outbox';
 import { MailModule } from '../mail/mail.module';
 import { InvitesController } from './invites.controller';
 import { InvitesService } from './invites.service';
+import { ClaimInviteUseCase } from './application/claim-invite.use-case';
+import { GenerateInviteUseCase } from './application/generate-invite.use-case';
+import { RevokeInviteUseCase } from './application/revoke-invite.use-case';
+import { VerifyInviteUseCase } from './application/verify-invite.use-case';
 
 @Module({
   imports: [
@@ -17,6 +21,12 @@ import { InvitesService } from './invites.service';
     MailModule,
   ],
   controllers: [InvitesController],
-  providers: [InvitesService],
+  providers: [
+    InvitesService,
+    GenerateInviteUseCase,
+    VerifyInviteUseCase,
+    ClaimInviteUseCase,
+    RevokeInviteUseCase,
+  ],
 })
 export class InvitesModule {}

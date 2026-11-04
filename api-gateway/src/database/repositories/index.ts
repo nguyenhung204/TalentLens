@@ -10,8 +10,8 @@ export { InterviewLifecycleRepository } from './interview-lifecycle.repository';
 export {
   AnswerSubmissionRepository,
   type AnswerSubmissionRow,
-  type WorkflowSubmissionStatus,
 } from './answer-submission.repository';
+export type { WorkflowSubmissionStatus } from '../../interviews/domain/workflow-events';
 export { MailRepository } from './mail.repository';
 export { MailAuthoringRepository } from './mail-authoring.repository';
 export { AuditLogRepository } from './audit-log.repository';

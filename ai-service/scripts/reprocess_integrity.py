@@ -5,8 +5,6 @@ from __future__ import annotations
 import logging
 import sys
 
-logging.basicConfig(level=logging.INFO)
-
 from audit.integrity.artifacts import wait_for_session_artifacts
 from audit.object_storage import minio_client_from_env
 from audit.integrity.worker import (
@@ -18,6 +16,7 @@ from audit.integrity.worker import (
 
 
 def main() -> int:
+    logging.basicConfig(level=logging.INFO)
     sid = sys.argv[1] if len(sys.argv) > 1 else ""
     if not sid:
         print("usage: reprocess_integrity.py <session_id>", file=sys.stderr)

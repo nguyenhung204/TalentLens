@@ -1,49 +1,53 @@
-import { Injectable, NotFoundException, Inject } from '@nestjs/common';
-import { Client as MinioClient } from 'minio';
-import { randomUUID } from 'crypto';
-import { MINIO_CLIENT, MINIO_PRESIGN_CLIENT } from './minio.provider';
+import { Inject, Injectable } from '@nestjs/common';
 import {
+  ConfirmUploadUseCase,
+  type OrgUploadParams,
+} from './application/confirm-upload.use-case';
+import { GetDownloadUrlUseCase } from './application/get-download-url.use-case';
+import { GetFileMetadataUseCase } from './application/get-file-metadata.use-case';
+import { OBJECT_STORE, type ObjectStorePort } from './application/ports';
+import { RequestUploadUrlUseCase } from './application/request-upload-url.use-case';
+import {
+  importBatchMinioPath,
+  importBatchObjectName,
+  orgCvMinioPath,
+  orgCvObjectName,
+  toObjectName,
+  userCvMinioPath,
+  userCvObjectName,
+} from './domain/storage-paths';
+import {
+  DownloadUrlResponse,
   FileMetadata,
   PresignedUrlResponse,
-  DownloadUrlResponse,
 } from './interfaces';
-import { CvRepository } from '../database';
 import {
   CV_UPLOAD_POLICY,
   UploadPolicy,
   UploadedObject,
-  verifyUploadedObject,
 } from './uploaded-object';
 
-const BUCKET_NAME = 'interview-platform';
-const PRESIGNED_URL_EXPIRY_SECONDS = 900; // 15 minutes
-
+/** Facade for callers (controller, cv, campaigns); only delegates. */
 @Injectable()
 export class FileService {
   constructor(
-    private readonly cvRepo: CvRepository,
-    @Inject(MINIO_CLIENT) private readonly minioClient: MinioClient,
-    @Inject(MINIO_PRESIGN_CLIENT)
-    private readonly presignClient: MinioClient,
+    private readonly requestUploadUrl: RequestUploadUrlUseCase,
+    private readonly confirmUploadUseCase: ConfirmUploadUseCase,
+    private readonly getDownloadUrl: GetDownloadUrlUseCase,
+    private readonly getFileMetadataUseCase: GetFileMetadataUseCase,
+    @Inject(OBJECT_STORE) private readonly store: ObjectStorePort,
   ) {}
 
-  /**
-   * Generate a structured MinIO path for a user's CV file.
-   * Convention: s3://interview-platform/users/{userId}/cvs/{fileId}.pdf
-   */
   generateMinioPath(userId: string, fileId: string): string {
-    return `users/${userId}/cvs/${fileId}.pdf`;
+    return userCvObjectName(userId, fileId);
   }
 
-  /**
-   * Org-scoped path for HR-imported candidate CVs.
-   */
   generateOrgCvPath(
     organizationId: string,
     candidateId: string,
     fileId: string,
   ): string {
-    return `orgs/${organizationId}/candidates/${candidateId}/cvs/${fileId}.pdf`;
+    return orgCvObjectName(organizationId, candidateId, fileId);
   }
 
   buildOrgCvMinioPath(
@@ -51,11 +55,7 @@ export class FileService {
     candidateId: string,
     fileId: string,
   ): string {
-    return `s3://${BUCKET_NAME}/${this.generateOrgCvPath(
-      organizationId,
-      candidateId,
-      fileId,
-    )}`;
+    return orgCvMinioPath(organizationId, candidateId, fileId);
   }
 
   generateImportBatchPath(
@@ -63,86 +63,37 @@ export class FileService {
     batchId: string,
     fileId: string,
   ): string {
-    return `orgs/${organizationId}/imports/${batchId}/${fileId}.pdf`;
+    return importBatchObjectName(organizationId, batchId, fileId);
   }
 
-  /**
-   * Generate the full S3-style path with bucket prefix.
-   */
   generateFullPath(userId: string, fileId: string): string {
-    return `s3://${BUCKET_NAME}/${this.generateMinioPath(userId, fileId)}`;
+    return userCvMinioPath(userId, fileId);
   }
 
-  /**
-   * Generate a true presigned PUT URL for uploading a CV (private bucket).
-   */
   async generateUploadUrl(userId: string): Promise<PresignedUrlResponse> {
-    const fileId = randomUUID();
-    const objectName = this.generateMinioPath(userId, fileId);
-
-    const signed = await this.presignClient.presignedPutObject(
-      BUCKET_NAME,
-      objectName,
-      PRESIGNED_URL_EXPIRY_SECONDS,
-    );
-
-    return {
-      upload_url: signed,
-      file_id: fileId,
-      minio_path: `s3://${BUCKET_NAME}/${objectName}`,
-      expires_in_seconds: PRESIGNED_URL_EXPIRY_SECONDS,
-    };
+    return this.requestUploadUrl.execute({ kind: 'user-cv', userId });
   }
 
-  /**
-   * Presigned PUT for org-owned candidate CV uploads.
-   */
   async generateOrgUploadUrl(
     organizationId: string,
     candidateId: string,
   ): Promise<PresignedUrlResponse> {
-    const fileId = randomUUID();
-    const objectName = this.generateOrgCvPath(
+    return this.requestUploadUrl.execute({
+      kind: 'org-cv',
       organizationId,
       candidateId,
-      fileId,
-    );
-
-    const signed = await this.presignClient.presignedPutObject(
-      BUCKET_NAME,
-      objectName,
-      PRESIGNED_URL_EXPIRY_SECONDS,
-    );
-
-    return {
-      upload_url: signed,
-      file_id: fileId,
-      minio_path: `s3://${BUCKET_NAME}/${objectName}`,
-      expires_in_seconds: PRESIGNED_URL_EXPIRY_SECONDS,
-    };
+    });
   }
 
   async generateImportBatchUploadUrl(
     organizationId: string,
     batchId: string,
   ): Promise<PresignedUrlResponse> {
-    const fileId = randomUUID();
-    const objectName = this.generateImportBatchPath(
+    return this.requestUploadUrl.execute({
+      kind: 'import-batch',
       organizationId,
       batchId,
-      fileId,
-    );
-    const signed = await this.presignClient.presignedPutObject(
-      BUCKET_NAME,
-      objectName,
-      PRESIGNED_URL_EXPIRY_SECONDS,
-    );
-    return {
-      upload_url: signed,
-      file_id: fileId,
-      minio_path: `s3://${BUCKET_NAME}/${objectName}`,
-      expires_in_seconds: PRESIGNED_URL_EXPIRY_SECONDS,
-    };
+    });
   }
 
   buildImportBatchMinioPath(
@@ -150,184 +101,49 @@ export class FileService {
     batchId: string,
     fileId: string,
   ): string {
-    const objectName = this.generateImportBatchPath(
-      organizationId,
-      batchId,
-      fileId,
-    );
-    return `s3://${BUCKET_NAME}/${objectName}`;
+    return importBatchMinioPath(organizationId, batchId, fileId);
   }
 
-  /**
-   * Generate a true presigned GET URL for downloading a CV file.
-   */
   async generateDownloadUrl(
     userId: string,
     fileId: string,
   ): Promise<DownloadUrlResponse> {
-    const row = await this.cvRepo.findByIdAndUser(fileId, userId);
-
-    if (!row) {
-      throw new NotFoundException('File metadata not found');
-    }
-
-    const metadata = row as unknown as FileMetadata;
-    const objectName = this.objectNameFromMetadata(metadata, userId, fileId);
-
-    try {
-      await this.minioClient.statObject(BUCKET_NAME, objectName);
-    } catch (error: unknown) {
-      const minioError = error as { code?: string };
-      if (minioError.code === 'NotFound') {
-        throw new NotFoundException('File does not exist in storage');
-      }
-      throw error;
-    }
-
-    const signed = await this.presignClient.presignedGetObject(
-      BUCKET_NAME,
-      objectName,
-      PRESIGNED_URL_EXPIRY_SECONDS,
-    );
-
-    return {
-      download_url: signed,
-      file_id: metadata.id,
-      minio_path: metadata.minio_path,
-      expires_in_seconds: PRESIGNED_URL_EXPIRY_SECONDS,
-    };
+    return this.getDownloadUrl.execute(userId, fileId);
   }
 
-  /**
-   * Presigned GET by object path (used by HR review / media).
-   */
   async generatePresignedGet(objectName: string): Promise<string> {
-    const signed = await this.presignClient.presignedGetObject(
-      BUCKET_NAME,
-      objectName,
-      PRESIGNED_URL_EXPIRY_SECONDS,
-    );
-    return signed;
+    return this.store.presignGet(objectName);
   }
 
-  private objectNameFromMetadata(
-    metadata: FileMetadata,
-    userId: string,
-    fileId: string,
-  ): string {
-    const path = metadata.minio_path ?? '';
-    if (path.startsWith(`s3://${BUCKET_NAME}/`)) {
-      return path.slice(`s3://${BUCKET_NAME}/`.length);
-    }
-    return this.generateMinioPath(userId, fileId);
-  }
-
-  /**
-   * Checks the object a browser PUT to a presigned URL: it must exist, be
-   * non-empty, within `policy.maxBytes` and of an allowed content type.
-   * Violations delete the object and throw 400. Returns the real size,
-   * which callers persist instead of the client-declared one.
-   */
   async verifyUpload(
     objectNameOrPath: string,
     policy: UploadPolicy = CV_UPLOAD_POLICY,
   ): Promise<UploadedObject> {
-    return verifyUploadedObject(
-      this.minioClient,
-      BUCKET_NAME,
-      this.toObjectName(objectNameOrPath),
-      policy,
-    );
+    return this.store.verify(toObjectName(objectNameOrPath), policy);
   }
 
-  /**
-   * Store file metadata in PostgreSQL after a successful upload.
-   * `_declaredSize` is the client's claim; the stored size comes from MinIO.
-   */
   async confirmUpload(
     userId: string,
     fileId: string,
     _declaredSize: number,
   ): Promise<FileMetadata> {
-    const minioPath = this.generateFullPath(userId, fileId);
-    const { size } = await this.verifyUpload(minioPath);
-
-    const row = await this.cvRepo.insertUserDocument({
-      id: fileId,
+    return this.confirmUploadUseCase.execute({
+      kind: 'user-cv',
       userId,
-      minioPath,
-      fileSize: size,
+      fileId,
+      declaredSize: _declaredSize,
     });
-
-    return row as unknown as FileMetadata;
   }
 
-  /**
-   * Confirm org-scoped CV upload with optional candidate linkage.
-   */
-  async confirmOrgUpload(params: {
-    fileId: string;
-    userId: string;
-    organizationId: string;
-    candidateId: string;
-    fileSize: number;
-    originalFilename?: string;
-  }): Promise<FileMetadata> {
-    const objectName = this.generateOrgCvPath(
-      params.organizationId,
-      params.candidateId,
-      params.fileId,
-    );
-    const minioPath = `s3://${BUCKET_NAME}/${objectName}`;
-    const { size } = await this.verifyUpload(objectName);
-
-    const row = await this.cvRepo.insertOrgScopedDocument({
-      id: params.fileId,
-      userId: params.userId,
-      organizationId: params.organizationId,
-      candidateId: params.candidateId,
-      minioPath,
-      originalFilename: params.originalFilename ?? null,
-      fileSize: size,
-    });
-
-    return row as unknown as FileMetadata;
+  async confirmOrgUpload(params: OrgUploadParams): Promise<FileMetadata> {
+    return this.confirmUploadUseCase.execute({ kind: 'org-cv', ...params });
   }
 
-  /**
-   * Delete object from MinIO (best-effort). Accepts either a bare object
-   * name or a full `s3://bucket/...` path as stored in cv_documents.
-   */
   async deleteObject(objectNameOrPath: string): Promise<void> {
-    const objectName = this.toObjectName(objectNameOrPath);
-    try {
-      await this.minioClient.removeObject(BUCKET_NAME, objectName);
-    } catch (error: unknown) {
-      const minioError = error as { code?: string };
-      if (minioError.code !== 'NotFound') {
-        throw error;
-      }
-    }
+    return this.store.remove(toObjectName(objectNameOrPath));
   }
 
-  /** Accepts a bare object name or a full `s3://bucket/...` path. */
-  private toObjectName(objectNameOrPath: string): string {
-    const prefix = `s3://${BUCKET_NAME}/`;
-    return objectNameOrPath.startsWith(prefix)
-      ? objectNameOrPath.slice(prefix.length)
-      : objectNameOrPath;
-  }
-
-  /**
-   * Retrieve file metadata by file ID and user ID.
-   */
   async getFileMetadata(userId: string, fileId: string): Promise<FileMetadata> {
-    const row = await this.cvRepo.findByIdAndUser(fileId, userId);
-
-    if (!row) {
-      throw new NotFoundException('File not found');
-    }
-
-    return row as unknown as FileMetadata;
+    return this.getFileMetadataUseCase.execute(userId, fileId);
   }
 }

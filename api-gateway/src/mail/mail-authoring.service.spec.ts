@@ -1,113 +1,90 @@
 import { MailAuthoringService } from './mail-authoring.service';
 
-describe('MailAuthoringService.attachCampaignMail', () => {
-  it('attaches a custom template without requiring a separate design selection', async () => {
-    const repository = {
-      getCampaignOrganization: jest
-        .fn()
-        .mockResolvedValue({ organization_id: 'org-1' }),
-      findCustomTemplate: jest.fn().mockResolvedValue({
-        id: 'template-1',
-        organization_id: 'org-1',
-        design_html_snapshot: '<html>{{content_body}}</html>',
-        source_design_version_id: null,
-        source_organization_design_id: null,
-      }),
-      attachCampaignMail: jest
-        .fn()
-        .mockResolvedValue({ campaign_id: 'campaign-1' }),
-      findReleasedDesign: jest.fn(),
-      findOrganizationDesign: jest.fn(),
-    };
-    const transaction = {
-      execute: jest.fn((callback: (client: unknown) => unknown) =>
-        callback({}),
-      ),
-    };
-    const service = new MailAuthoringService(
-      transaction as never,
-      repository as never,
-    );
+/** The facade only delegates; behaviour lives in application/authoring/*.use-case.spec.ts. */
+describe('MailAuthoringService facade delegation', () => {
+  const uc = (name: string) => ({
+    execute: jest.fn().mockResolvedValue(name),
+    adminDesigns: jest.fn().mockResolvedValue(`${name}:admin`),
+    current: jest.fn().mockResolvedValue(`${name}:current`),
+  });
+  const library = uc('library');
+  const designDraft = uc('designDraft');
+  const nextDraft = uc('nextDraft');
+  const draftUpdate = uc('draftUpdate');
+  const release = uc('release');
+  const organizationDesign = uc('organizationDesign');
+  const customTemplate = uc('customTemplate');
+  const customTemplateUpdate = uc('customTemplateUpdate');
+  const campaignMail = uc('campaignMail');
+  const service = new MailAuthoringService(
+    library as never,
+    designDraft as never,
+    nextDraft as never,
+    draftUpdate as never,
+    release as never,
+    organizationDesign as never,
+    customTemplate as never,
+    customTemplateUpdate as never,
+    campaignMail as never,
+  );
 
-    await service.attachCampaignMail('user-1', 'campaign-1', {
-      customTemplateId: 'template-1',
-      content: { subject: 'Subject', body: 'Body', language: 'en' },
+  it('delegates library and system design methods', async () => {
+    const draftInput = {
+      name: 'n',
+      language: 'en' as const,
+      html: '<div>{{content_body}}</div>',
+      style: 's',
+    };
+    await expect(service.listLibrary('u')).resolves.toBe('library');
+    await expect(service.listAdminDesigns()).resolves.toBe('library:admin');
+    await expect(service.createDesignDraft('u', draftInput)).resolves.toBe(
+      'designDraft',
+    );
+    await expect(service.createNextDraft('u', 'd')).resolves.toBe('nextDraft');
+    await expect(service.updateDesignDraft('v', { name: 'x' })).resolves.toBe(
+      'draftUpdate',
+    );
+    await expect(service.releaseDesign('v', 'admin')).resolves.toBe('release');
+    expect(library.execute).toHaveBeenCalledWith('u');
+    expect(designDraft.execute).toHaveBeenCalledWith('u', draftInput);
+    expect(nextDraft.execute).toHaveBeenCalledWith('u', 'd');
+    expect(draftUpdate.execute).toHaveBeenCalledWith('v', { name: 'x' });
+    expect(release.execute).toHaveBeenCalledWith('v', 'admin');
+  });
+
+  it('delegates organization design, custom template and campaign mail methods', async () => {
+    const content = { subject: 'S', body: 'B', language: 'en' as const };
+    const orgInput = {
+      organizationId: 'o',
+      name: 'n',
+      language: 'vi' as const,
+      html: '<div>{{content_body}}</div>',
+      style: 's',
+      source: 'CUSTOM' as const,
+    };
+    const tplInput = { organizationId: 'o', name: 'n', content, html: '' };
+    const attachInput = { content, designVersionId: 'dv' };
+    await expect(service.createOrganizationDesign('u', orgInput)).resolves.toBe(
+      'organizationDesign',
+    );
+    await expect(service.createCustomTemplate('u', tplInput)).resolves.toBe(
+      'customTemplate',
+    );
+    await expect(
+      service.updateCustomTemplate('u', 't', { name: 'x' }),
+    ).resolves.toBe('customTemplateUpdate');
+    await expect(
+      service.attachCampaignMail('u', 'c', attachInput),
+    ).resolves.toBe('campaignMail');
+    await expect(service.getCampaignMail('u', 'c')).resolves.toBe(
+      'campaignMail:current',
+    );
+    expect(organizationDesign.execute).toHaveBeenCalledWith('u', orgInput);
+    expect(customTemplate.execute).toHaveBeenCalledWith('u', tplInput);
+    expect(customTemplateUpdate.execute).toHaveBeenCalledWith('u', 't', {
+      name: 'x',
     });
-
-    expect(repository.findCustomTemplate).toHaveBeenCalledWith(
-      'user-1',
-      'template-1',
-    );
-    expect(repository.findReleasedDesign).not.toHaveBeenCalled();
-    expect(repository.findOrganizationDesign).not.toHaveBeenCalled();
-    expect(repository.attachCampaignMail).toHaveBeenCalledWith(
-      {},
-      {
-        campaignId: 'campaign-1',
-        userId: 'user-1',
-        html: '<html>{{content_body}}</html>',
-        content: { subject: 'Subject', body: 'Body', language: 'en' },
-        designVersionId: undefined,
-        organizationDesignId: undefined,
-        customTemplateId: 'template-1',
-      },
-    );
-  });
-});
-
-describe('MailAuthoringService.releaseDesign', () => {
-  it('audits the release inside the same transaction', async () => {
-    const client = { tag: 'tx-client' };
-    const released = {
-      id: 'version-1',
-      design_id: 'design-1',
-      design_name: 'Thanh lịch',
-      version_number: 2,
-      style: 'classic',
-      language: 'vi',
-    };
-    const repository = {
-      releaseVersion: jest.fn().mockResolvedValue(released),
-    };
-    const transaction = {
-      execute: jest.fn((callback: (c: unknown) => unknown) => callback(client)),
-    };
-    const audit = { record: jest.fn().mockResolvedValue(undefined) };
-    const service = new MailAuthoringService(
-      transaction as never,
-      repository as never,
-      audit as never,
-    );
-
-    await expect(service.releaseDesign('version-1', 'admin-1')).resolves.toBe(
-      released,
-    );
-    expect(audit.record).toHaveBeenCalledWith(
-      expect.objectContaining({
-        actorUserId: 'admin-1',
-        action: 'mail_design.release',
-        entityType: 'mail_design_version',
-        entityId: 'version-1',
-      }),
-      client,
-    );
-  });
-
-  it('does not audit a release that changed nothing', async () => {
-    const repository = { releaseVersion: jest.fn().mockResolvedValue(null) };
-    const transaction = {
-      execute: jest.fn((callback: (c: unknown) => unknown) => callback({})),
-    };
-    const audit = { record: jest.fn() };
-    const service = new MailAuthoringService(
-      transaction as never,
-      repository as never,
-      audit as never,
-    );
-
-    await expect(service.releaseDesign('version-1', 'admin-1')).rejects.toThrow(
-      'Only a draft mail design can be released',
-    );
-    expect(audit.record).not.toHaveBeenCalled();
+    expect(campaignMail.execute).toHaveBeenCalledWith('u', 'c', attachInput);
+    expect(campaignMail.current).toHaveBeenCalledWith('u', 'c');
   });
 });

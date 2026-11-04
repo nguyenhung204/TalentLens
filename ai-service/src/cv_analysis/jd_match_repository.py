@@ -1,8 +1,8 @@
 """SQL for CV structured-data cache and JD-match results.
 
-Every function takes an open connection owned by the caller; the caller keeps
-the transaction boundary (``conn.commit()``), exactly as the handlers did when
-the SQL was inline.
+Every function takes an open connection owned by the caller; callers wrap
+writes in ``infrastructure.unit_of_work`` (one commit per block, rollback on
+error) — no function here commits or rolls back.
 """
 
 from __future__ import annotations

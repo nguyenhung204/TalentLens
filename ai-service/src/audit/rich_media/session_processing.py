@@ -52,6 +52,7 @@ from .repository import (
     _fetch_media_chunks,
     _fetch_media_start_by_question,
     _persist_probed_chunk_timeline,
+    _rollback_quietly,
     _session_language,
     _session_stt_hotwords,
     _replace_chapters,
@@ -72,15 +73,8 @@ def _answer_timeline_starts(
 ) -> dict[int, int]:
     """Answer-WAV starts on the recording clock (real, else TTS-end estimate)."""
     answer_start_by_q = _fetch_answer_start_by_question(conn, session_id)
-    try:
-        question_tts_end_by_q = _fetch_question_tts_end_by_question(conn, session_id)
-    except Exception as exc:  # noqa: BLE001 — estimate only
-        logger.warning("Question TTS lookup failed session=%s: %s", session_id, exc)
-        try:
-            conn.rollback()
-        except Exception:  # noqa: BLE001
-            pass
-        question_tts_end_by_q = {}
+    # Tolerant read: the repository degrades to {} (estimate only) on failure.
+    question_tts_end_by_q = _fetch_question_tts_end_by_question(conn, session_id)
     return answer_starts_on_recording_clock(
         question_indices,
         answer_start_by_q=answer_start_by_q,
@@ -123,10 +117,7 @@ def _load_session_hotwords(conn, session_id: str) -> list[str]:
         return _session_stt_hotwords(conn, session_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("STT hotwords lookup failed session=%s: %s", session_id, exc)
-        try:
-            conn.rollback()
-        except Exception:  # noqa: BLE001
-            pass
+        _rollback_quietly(conn)
         return []
 
 

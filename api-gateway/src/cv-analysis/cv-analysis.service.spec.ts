@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { CvAnalysisService } from './cv-analysis.service';
+import { CV_ANALYSIS_USE_CASES } from './cv-analysis.module';
 import { OutboxService } from '../outbox/outbox.service';
 import { CvRepository, TransactionManager } from '../database';
 import { HrEventsGateway } from '../realtime/hr-events.gateway';
@@ -28,6 +29,7 @@ describe('CvAnalysisService JD match cache', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         CvAnalysisService,
+        ...CV_ANALYSIS_USE_CASES,
         { provide: TransactionManager, useValue: mockTx },
         { provide: CvRepository, useValue: mockCvRepo },
         { provide: OutboxService, useValue: mockOutboxService },

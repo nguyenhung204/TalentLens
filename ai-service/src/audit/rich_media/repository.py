@@ -5,12 +5,23 @@ SQL and schema compatibility live here; rendering and Kafka polling do not.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from infrastructure.connection_config import db_connect
 
 from .jobs import ensure_schema as ensure_job_schema
 from .timeline import label_chapter_speakers
+
+logger = logging.getLogger("rich_media_worker")
+
+
+def _rollback_quietly(conn: Any) -> None:
+    """Clear a failed transaction after a tolerant read; a rollback error is ignored."""
+    try:
+        conn.rollback()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _ensure_schema(conn) -> None:
@@ -306,21 +317,27 @@ def _fetch_question_tts_end_by_question(conn, session_id: str) -> dict[int, int]
 
     Soft turns (encourage/clarify…) share the index but come later, so the
     earliest clip per index is the question itself. Index 0 (greeting,
-    closing, non-bank ids) is skipped.
+    closing, non-bank ids) is skipped. Tolerant read: a lookup failure
+    degrades to ``{}`` (estimate only) after rolling back.
     """
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT question_index, start_ms, end_ms
-            FROM interview_media
-            WHERE session_id = %s
-              AND media_type = 'tts'
-              AND question_index > 0
-            ORDER BY start_ms ASC, created_at ASC
-            """,
-            (session_id,),
-        )
-        rows = cur.fetchall()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT question_index, start_ms, end_ms
+                FROM interview_media
+                WHERE session_id = %s
+                  AND media_type = 'tts'
+                  AND question_index > 0
+                ORDER BY start_ms ASC, created_at ASC
+                """,
+                (session_id,),
+            )
+            rows = cur.fetchall()
+    except Exception as exc:  # noqa: BLE001 — estimate only
+        logger.warning("Question TTS lookup failed session=%s: %s", session_id, exc)
+        _rollback_quietly(conn)
+        return {}
     ends: dict[int, int] = {}
     for qi, start_ms, end_ms in rows:
         qi_i = int(qi)

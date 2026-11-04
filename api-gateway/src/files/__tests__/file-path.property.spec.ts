@@ -16,7 +16,13 @@ describe('Property 18: File Storage Path Convention', () => {
 
   beforeEach(() => {
     // FileService path methods are pure — no DB or MinIO needed
-    fileService = new FileService(null as any, null as any, null as any);
+    fileService = new FileService(
+      null as any,
+      null as any,
+      null as any,
+      null as any,
+      null as any,
+    );
   });
 
   // --- Custom Arbitraries for userId/fileId pairs ---

@@ -46,10 +46,8 @@ export {
   RateLimitConfigRepository,
   HrEventAccessRepository,
 } from './repositories';
-export type {
-  AnswerSubmissionRow,
-  WorkflowSubmissionStatus,
-} from './repositories/answer-submission.repository';
+export type { AnswerSubmissionRow } from './repositories/answer-submission.repository';
+export type { WorkflowSubmissionStatus } from '../interviews/domain/workflow-events';
 export type {
   ExpiredMediaCursor,
   ExpiredMediaRow,
