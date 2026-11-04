@@ -22,6 +22,7 @@ function setup(previous: { revision: number; manifest: unknown } | null) {
     findLatestCompleteManifest: jest.fn().mockResolvedValue(previous),
     insertCompleteManifest: jest.fn().mockResolvedValue(undefined),
     requeueRichMediaJob: jest.fn().mockResolvedValue(undefined),
+    resetFailedRichMediaJob: jest.fn().mockResolvedValue(false),
   };
   const mediaRepo = {
     lockMediaManifestRevision: jest
@@ -76,8 +77,8 @@ describe('FinalizeManifestUseCase', () => {
     expect(uploads.listManifestReservations).not.toHaveBeenCalled();
   });
 
-  it('answers with the existing revision and writes nothing for the same verified set', async () => {
-    const { run, uploads, mediaRepo, lifecycle, outbox } = setup({
+  it('answers with the existing revision and writes no manifest/outbox for the same verified set', async () => {
+    const { run, uploads, mediaRepo, lifecycle, outbox, client } = setup({
       revision: 3,
       manifest: { chunks: [{ reservation_id: 'res-a' }] },
     });
@@ -92,5 +93,42 @@ describe('FinalizeManifestUseCase', () => {
     expect(lifecycle.markCampaignCompleted).not.toHaveBeenCalled();
     expect(uploads.requeueRichMediaJob).not.toHaveBeenCalled();
     expect(outbox.publishEvent).not.toHaveBeenCalled();
+    expect(uploads.resetFailedRichMediaJob).toHaveBeenCalledWith(
+      client,
+      SESSION_ID,
+      3,
+    );
+  });
+
+  it('re-finalize of the same set only resets a failed job of the existing revision, still returning that revision', async () => {
+    const { run, uploads, outbox } = setup({
+      revision: 2,
+      manifest: { chunks: [{ reservation_id: 'res-a' }] },
+    });
+    uploads.resetFailedRichMediaJob.mockResolvedValue(true);
+
+    await expect(run()).resolves.toEqual({
+      revision: 2,
+      chunk_count: 1,
+      is_complete: true,
+    });
+    expect(uploads.resetFailedRichMediaJob).toHaveBeenCalledTimes(1);
+    expect(uploads.insertCompleteManifest).not.toHaveBeenCalled();
+    expect(outbox.publishEvent).not.toHaveBeenCalled();
+  });
+
+  it('a different chunk set opens a new revision and does not use the failed-job reset', async () => {
+    const { run, uploads } = setup({
+      revision: 1,
+      manifest: { chunks: [{ reservation_id: 'other' }] },
+    });
+
+    await expect(run()).resolves.toMatchObject({ revision: 2 });
+    expect(uploads.requeueRichMediaJob).toHaveBeenCalledWith(
+      expect.anything(),
+      SESSION_ID,
+      2,
+    );
+    expect(uploads.resetFailedRichMediaJob).not.toHaveBeenCalled();
   });
 });

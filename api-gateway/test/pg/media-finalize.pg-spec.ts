@@ -187,55 +187,71 @@ describe('MediaUploadService.finalizeManifest on real PostgreSQL', () => {
     expect(session.rows[0].rev).toBe(1);
   });
 
-  it('an identical re-finalization leaves a failed job untouched; a NEW verified chunk makes revision 2 and resets the job to pending/attempt 0/no lease', async () => {
+  type JobRow = {
+    manifest_revision: number;
+    status: string;
+    attempt_count: number;
+    last_error: string | null;
+    lease_token: string | null;
+    lease_expires_at: Date | null;
+  };
+  const readJob = async (sessionId: string) =>
+    (
+      await ctx.db.query<JobRow>(
+        `SELECT manifest_revision, status, attempt_count, last_error, lease_token, lease_expires_at
+           FROM rich_media_jobs WHERE session_id = $1`,
+        [sessionId],
+      )
+    ).rows;
+  const setJob = (sessionId: string, status: string, leased: boolean) =>
+    ctx.db.query(
+      `UPDATE rich_media_jobs SET status = $2, attempt_count = 4,
+              last_error = 'boom',
+              next_attempt_at = NOW() + INTERVAL '1 hour',
+              lease_token = CASE WHEN $3 THEN gen_random_uuid() END,
+              lease_expires_at = CASE WHEN $3 THEN NOW() + INTERVAL '1 hour' END
+        WHERE session_id = $1`,
+      [sessionId, status, leased],
+    );
+
+  it('an identical re-finalization resets a failed job to pending (same revision, no new manifest/outbox); a NEW verified chunk makes revision 2 and resets the job', async () => {
     const s = await seedSession();
     await reserve(s.sessionId, 'video', 0);
     await service.finalizeManifest(s.userId, s.sessionId, dto);
-    await ctx.db.query(
-      `UPDATE rich_media_jobs SET status = 'failed', attempt_count = 4,
-              last_error = 'boom', lease_token = gen_random_uuid(),
-              lease_expires_at = NOW() + INTERVAL '1 hour'
-        WHERE session_id = $1`,
-      [s.sessionId],
-    );
-    const readJob = async () =>
-      (
-        await ctx.db.query<{
-          manifest_revision: number;
-          status: string;
-          attempt_count: number;
-          last_error: string | null;
-          lease_token: string | null;
-          lease_expires_at: Date | null;
-        }>(
-          `SELECT manifest_revision, status, attempt_count, last_error, lease_token, lease_expires_at
-             FROM rich_media_jobs WHERE session_id = $1`,
-          [s.sessionId],
-        )
-      ).rows;
+    await setJob(s.sessionId, 'failed', true);
 
-    // Same chunk set: no requeue (a failed job stays failed; admin requeue is
-    // the explicit path), no new manifest, no new outbox event.
     const again = await service.finalizeManifest(s.userId, s.sessionId, dto);
     expect(again.revision).toBe(1);
-    const untouched = await readJob();
-    expect(untouched).toHaveLength(1);
-    expect(untouched[0]).toMatchObject({
+    const reset = await readJob(s.sessionId);
+    expect(reset).toHaveLength(1);
+    expect(reset[0]).toMatchObject({
       manifest_revision: 1,
-      status: 'failed',
-      attempt_count: 4,
-      last_error: 'boom',
+      status: 'pending',
+      attempt_count: 0,
+      last_error: null,
+      lease_token: null,
+      lease_expires_at: null,
     });
-    expect(untouched[0].lease_token).not.toBeNull();
+    const due = await ctx.db.query(
+      `SELECT 1 FROM rich_media_jobs WHERE session_id = $1 AND next_attempt_at <= NOW()`,
+      [s.sessionId],
+    );
+    expect(due.rowCount).toBe(1);
     expect(await count(ctx.db, 'session_media_manifests')).toBe(1);
     expect(await count(ctx.db, 'outbox_events')).toBe(1);
+    const session = await ctx.db.query<{ rev: number }>(
+      `SELECT media_manifest_revision AS rev FROM interview_sessions WHERE id = $1`,
+      [s.sessionId],
+    );
+    expect(session.rows[0].rev).toBe(1);
 
     // A chunk verified after the first finalize changes the recording: new
     // revision, and the job is reset so the worker picks the new manifest up.
+    await setJob(s.sessionId, 'failed', true);
     await reserve(s.sessionId, 'video', 1);
     const next = await service.finalizeManifest(s.userId, s.sessionId, dto);
     expect(next).toEqual({ revision: 2, chunk_count: 2, is_complete: true });
-    expect(await readJob()).toEqual([
+    expect(await readJob(s.sessionId)).toEqual([
       {
         manifest_revision: 2,
         status: 'pending',
@@ -247,6 +263,66 @@ describe('MediaUploadService.finalizeManifest on real PostgreSQL', () => {
     ]);
     expect(await count(ctx.db, 'session_media_manifests')).toBe(2);
     expect(await count(ctx.db, 'outbox_events')).toBe(2);
+  });
+
+  it.each([
+    ['retry_wait', false],
+    ['processing', true],
+    ['pending', false],
+    ['ready', false],
+  ])(
+    're-finalize with the same chunks does not touch a %s job (leased=%s)',
+    async (status, leased) => {
+      const s = await seedSession();
+      await reserve(s.sessionId, 'video', 0);
+      await service.finalizeManifest(s.userId, s.sessionId, dto);
+      await setJob(s.sessionId, status, leased);
+      const before = await readJob(s.sessionId);
+
+      const again = await service.finalizeManifest(s.userId, s.sessionId, dto);
+
+      expect(again.revision).toBe(1);
+      expect(await readJob(s.sessionId)).toEqual(before);
+      expect(before[0]).toMatchObject({ status, attempt_count: 4 });
+      expect(await count(ctx.db, 'session_media_manifests')).toBe(1);
+      expect(await count(ctx.db, 'outbox_events')).toBe(1);
+    },
+  );
+
+  it('two parallel re-finalizations on a failed job reset it exactly once and both answer the same revision', async () => {
+    const s = await seedSession();
+    await reserve(s.sessionId, 'video', 0);
+    await service.finalizeManifest(s.userId, s.sessionId, dto);
+    await setJob(s.sessionId, 'failed', true);
+    const resets = jest.spyOn(
+      MediaUploadRepository.prototype,
+      'resetFailedRichMediaJob',
+    );
+
+    try {
+      const results = await Promise.all([
+        service.finalizeManifest(s.userId, s.sessionId, dto),
+        service.finalizeManifest(s.userId, s.sessionId, dto),
+      ]);
+
+      expect(results[0]).toEqual({
+        revision: 1,
+        chunk_count: 1,
+        is_complete: true,
+      });
+      expect(results[1]).toEqual(results[0]);
+      const outcomes = await Promise.all(
+        resets.mock.results.map((r) => r.value as Promise<boolean>),
+      );
+      expect(outcomes.filter(Boolean)).toHaveLength(1);
+    } finally {
+      resets.mockRestore();
+    }
+    expect(await readJob(s.sessionId)).toMatchObject([
+      { manifest_revision: 1, status: 'pending', attempt_count: 0 },
+    ]);
+    expect(await count(ctx.db, 'session_media_manifests')).toBe(1);
+    expect(await count(ctx.db, 'outbox_events')).toBe(1);
   });
 
   it('a late verified chunk after finalize makes revision 2 with chunk_count 2 and a second outbox event', async () => {

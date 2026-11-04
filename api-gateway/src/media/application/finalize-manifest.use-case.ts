@@ -62,7 +62,7 @@ export class FinalizeManifestUseCase {
 
       // Idempotent re-finalization: the same set of verified reservations is
       // the same recording, so answer with the existing revision and write
-      // nothing (no manifest, no job reset, no outbox event). A manifest whose
+      // no new manifest, revision or outbox event. A manifest whose
       // identity cannot be read (legacy rows) counts as different.
       const previous = await this.uploads.findLatestCompleteManifest(
         client,
@@ -75,6 +75,14 @@ export class FinalizeManifestUseCase {
           verifiedRows.map((row) => row.id),
         )
       ) {
+        // The only write: a `failed` job of this revision goes back to
+        // `pending` (same transaction, same session row lock), so a candidate
+        // retry does not wait for an admin. Other job states are untouched.
+        await this.uploads.resetFailedRichMediaJob(
+          client,
+          sessionId,
+          previous.revision,
+        );
         return {
           revision: previous.revision,
           chunk_count: verifiedRows.length,

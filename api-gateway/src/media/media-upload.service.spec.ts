@@ -345,6 +345,7 @@ describe('MediaUploadService.finalizeManifest idempotency', () => {
       findLatestCompleteManifest: jest.fn().mockResolvedValue(previous),
       insertCompleteManifest: jest.fn().mockResolvedValue(undefined),
       requeueRichMediaJob: jest.fn().mockResolvedValue(undefined),
+      resetFailedRichMediaJob: jest.fn().mockResolvedValue(false),
     };
     const mediaRepo = {
       lockMediaManifestRevision: jest.fn().mockResolvedValue({
