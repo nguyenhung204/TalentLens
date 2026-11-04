@@ -1,318 +1,144 @@
-import {
-  BadRequestException,
-  ForbiddenException,
-  Injectable,
-  Logger,
-  NotFoundException,
-} from '@nestjs/common';
-import { JDService } from '../job-descriptions/jd.service';
-import { CampaignRepository, PageQuery } from '../database';
+import { Injectable } from '@nestjs/common';
 import { CvImportService } from './cv-import.service';
 import { CampaignQuestionsService } from './campaign-questions.service';
 import { CampaignCandidatesService } from './campaign-candidates.service';
-import { HrEventsGateway } from '../realtime/hr-events.gateway';
 import {
-  AddCampaignCandidateDto,
-  AttachCampaignCvDto,
-  ConfirmCandidateCvUploadDto,
-  ConfirmImportCvUploadDto,
-  ConfirmImportDraftDto,
   CreateCampaignDto,
   CreateCampaignWithJdDto,
-  ReplaceCampaignQuestionsDto,
-  RequestCandidateCvUploadDto,
-  RequestImportCvUploadDto,
   UpdateCampaignDto,
 } from './dto';
 import { UpdateJobDescriptionDto } from '../job-descriptions/dto';
-import { CampaignRow } from '../database/repositories/campaign.repository';
-import { PaginatedResponse } from '../history/interfaces';
+import { CreateCampaignUseCase } from './application/create-campaign.use-case';
+import { GetCampaignJdUseCase } from './application/get-campaign-jd.use-case';
+import { UpdateCampaignJdUseCase } from './application/update-campaign-jd.use-case';
+import { ListCampaignsUseCase } from './application/list-campaigns.use-case';
+import { GetCampaignUseCase } from './application/get-campaign.use-case';
+import { UpdateCampaignUseCase } from './application/update-campaign.use-case';
+import { RemoveCampaignUseCase } from './application/remove-campaign.use-case';
+import { PublishCampaignUseCase } from './application/publish-campaign.use-case';
 
+/** Pass-through signatures are taken from the sub-service so they cannot drift. */
+type CandidateArgs<K extends keyof CampaignCandidatesService> = Parameters<
+  CampaignCandidatesService[K]
+>;
+type ImportArgs<K extends keyof CvImportService> = Parameters<
+  CvImportService[K]
+>;
+type QuestionArgs<K extends keyof CampaignQuestionsService> = Parameters<
+  CampaignQuestionsService[K]
+>;
+
+/** Facade kept for the controller: every method delegates to a use-case or a sub-service. */
 @Injectable()
 export class CampaignsService {
-  private readonly logger = new Logger(CampaignsService.name);
-
   constructor(
-    private readonly campaignRepo: CampaignRepository,
+    private readonly createCampaign: CreateCampaignUseCase,
+    private readonly getCampaignJd: GetCampaignJdUseCase,
+    private readonly updateCampaignJd: UpdateCampaignJdUseCase,
+    private readonly listCampaigns: ListCampaignsUseCase,
+    private readonly getCampaign: GetCampaignUseCase,
+    private readonly updateCampaign: UpdateCampaignUseCase,
+    private readonly removeCampaign: RemoveCampaignUseCase,
+    private readonly publishCampaign: PublishCampaignUseCase,
     private readonly cvImport: CvImportService,
     private readonly questions: CampaignQuestionsService,
     private readonly candidates: CampaignCandidatesService,
-    private readonly jdService: JDService,
-    private readonly hrEvents: HrEventsGateway,
   ) {}
 
-  private async assertMember(userId: string, orgId: string) {
-    if (!(await this.campaignRepo.isOrgMember(userId, orgId))) {
-      throw new ForbiddenException('Organization access denied');
-    }
+  // --- campaign use-cases ---
+  createWithJd(userId: string, dto: CreateCampaignWithJdDto) {
+    return this.createCampaign.executeWithJd(userId, dto);
   }
-
-  private async getScoped(userId: string, campaignId: string) {
-    const campaign = await this.campaignRepo.findScoped(userId, campaignId);
-    if (!campaign) throw new NotFoundException('Campaign not found');
-    return campaign;
+  create(userId: string, dto: CreateCampaignDto) {
+    return this.createCampaign.execute(userId, dto);
   }
-
-  async createWithJd(userId: string, dto: CreateCampaignWithJdDto) {
-    const jd = await this.jdService.createJobDescription(userId, {
-      title: dto.title,
-      description_text: dto.jd_text,
-    });
-    return this.create(userId, {
-      ...dto,
-      job_description_id: jd.id,
-    });
+  getJd(userId: string, campaignId: string) {
+    return this.getCampaignJd.execute(userId, campaignId);
   }
-
-  async create(userId: string, dto: CreateCampaignDto) {
-    await this.assertMember(userId, dto.organization_id);
-    return this.campaignRepo.create({
-      organizationId: dto.organization_id,
-      title: dto.title,
-      jobDescriptionId: dto.job_description_id,
-      languagePreference: dto.language_preference,
-      expiresAt: dto.expires_at,
-      screenRecordOptional: dto.screen_record_optional,
-      createdBy: userId,
-    });
+  updateJd(userId: string, campaignId: string, dto: UpdateJobDescriptionDto) {
+    return this.updateCampaignJd.execute(userId, campaignId, dto);
   }
-
-  async getJd(userId: string, campaignId: string) {
-    const campaign = await this.getScoped(userId, campaignId);
-    if (!campaign.job_description_id) {
-      throw new NotFoundException('No job description linked to this campaign');
-    }
-    return this.jdService.getJobDescription(campaign.job_description_id);
+  list(userId: string, orgId: string, page = 1, pageSize = 10) {
+    return this.listCampaigns.execute(userId, orgId, page, pageSize);
   }
-
-  async updateJd(
-    userId: string,
-    campaignId: string,
-    dto: UpdateJobDescriptionDto,
-  ) {
-    const campaign = await this.getScoped(userId, campaignId);
-    if (!campaign.job_description_id) {
-      throw new NotFoundException('No job description linked to this campaign');
-    }
-    return this.jdService.updateJobDescription(
-      userId,
-      campaign.job_description_id,
-      dto,
-    );
-  }
-
-  listQuestions(userId: string, campaignId: string) {
-    return this.questions.listQuestions(userId, campaignId);
-  }
-
-  replaceQuestions(
-    userId: string,
-    campaignId: string,
-    dto: ReplaceCampaignQuestionsDto,
-  ) {
-    return this.questions.replaceQuestions(userId, campaignId, dto);
-  }
-
-  recommendQuestions(userId: string, campaignId: string, limit = 20) {
-    return this.questions.recommendQuestions(userId, campaignId, limit);
-  }
-
-  proposeCustomQuestions(userId: string, campaignId: string) {
-    return this.questions.proposeCustomQuestions(userId, campaignId);
-  }
-
-  getAiQuestionProposalsStatus(userId: string, campaignId: string) {
-    return this.questions.getAiQuestionProposalsStatus(userId, campaignId);
-  }
-
-  async list(
-    userId: string,
-    orgId: string,
-    page: number = 1,
-    pageSize: number = 10,
-  ): Promise<PaginatedResponse<CampaignRow>> {
-    await this.assertMember(userId, orgId);
-    const { items, total } = await this.campaignRepo.findByOrg(
-      orgId,
-      page,
-      pageSize,
-    );
-    return {
-      items,
-      total,
-      page,
-      pageSize,
-      totalPages: Math.ceil(total / pageSize),
-    };
-  }
-
   get(userId: string, campaignId: string) {
-    return this.getScoped(userId, campaignId);
+    return this.getCampaign.execute(userId, campaignId);
+  }
+  update(userId: string, campaignId: string, dto: UpdateCampaignDto) {
+    return this.updateCampaign.execute(userId, campaignId, dto);
+  }
+  remove(userId: string, campaignId: string) {
+    return this.removeCampaign.execute(userId, campaignId);
+  }
+  publish(userId: string, campaignId: string) {
+    return this.publishCampaign.execute(userId, campaignId);
   }
 
-  async update(userId: string, campaignId: string, dto: UpdateCampaignDto) {
-    const campaign = await this.getScoped(userId, campaignId);
-    if (campaign.status !== 'draft') {
-      throw new BadRequestException('Only draft campaigns can be edited');
-    }
-    return this.campaignRepo.update(campaignId, {
-      title: dto.title ?? undefined,
-      job_description_id: dto.job_description_id ?? undefined,
-      language_preference: dto.language_preference ?? undefined,
-      expires_at: dto.expires_at ? new Date(dto.expires_at) : undefined,
-      screen_record_optional: dto.screen_record_optional ?? undefined,
-    });
+  // --- CampaignQuestionsService ---
+  listQuestions(...a: QuestionArgs<'listQuestions'>) {
+    return this.questions.listQuestions(...a);
   }
-
-  async remove(userId: string, campaignId: string) {
-    await this.getScoped(userId, campaignId);
-    if (await this.campaignRepo.hasActiveInvites(campaignId)) {
-      throw new BadRequestException(
-        'Cannot delete a campaign with an interview in progress',
-      );
-    }
-    await this.campaignRepo.delete(campaignId);
-    return { deleted: true };
+  replaceQuestions(...a: QuestionArgs<'replaceQuestions'>) {
+    return this.questions.replaceQuestions(...a);
   }
-
-  removeCandidate(userId: string, campaignId: string, candidateId: string) {
-    return this.candidates.removeCandidate(userId, campaignId, candidateId);
+  recommendQuestions(...a: QuestionArgs<'recommendQuestions'>) {
+    return this.questions.recommendQuestions(...a);
   }
-
-  async publish(userId: string, campaignId: string) {
-    const campaign = await this.getScoped(userId, campaignId);
-    if (campaign.status !== 'draft') {
-      throw new BadRequestException('Campaign is not a draft');
-    }
-
-    if (!(await this.campaignRepo.hasQuestions(campaignId))) {
-      throw new BadRequestException(
-        'Add at least one interview question before publishing',
-      );
-    }
-
-    if (await this.cvImport.hasPendingImports(campaignId)) {
-      throw new BadRequestException(
-        'Confirm or remove pending CV imports before publishing',
-      );
-    }
-
-    const result = await this.campaignRepo.publish(campaignId);
-    this.logger.log(`Campaign ${campaignId} published by ${userId}`);
-
-    // Emit real-time update to clients so they can invalidate queries
-    this.hrEvents.emitCampaignUpdated({
-      campaignId,
-      status: result.status,
-      updatedAt: result.created_at.toISOString(),
-      updatedBy: userId,
-    });
-
-    return result;
+  proposeCustomQuestions(...a: QuestionArgs<'proposeCustomQuestions'>) {
+    return this.questions.proposeCustomQuestions(...a);
   }
-
-  addCandidate(
-    userId: string,
-    campaignId: string,
-    dto: AddCampaignCandidateDto,
+  getAiQuestionProposalsStatus(
+    ...a: QuestionArgs<'getAiQuestionProposalsStatus'>
   ) {
-    return this.candidates.addCandidate(userId, campaignId, dto);
+    return this.questions.getAiQuestionProposalsStatus(...a);
   }
 
-  listCandidates(userId: string, campaignId: string, page: PageQuery = {}) {
-    return this.candidates.listCandidates(userId, campaignId, page);
+  // --- CampaignCandidatesService ---
+  addCandidate(...a: CandidateArgs<'addCandidate'>) {
+    return this.candidates.addCandidate(...a);
+  }
+  listCandidates(...a: CandidateArgs<'listCandidates'>) {
+    return this.candidates.listCandidates(...a);
+  }
+  removeCandidate(...a: CandidateArgs<'removeCandidate'>) {
+    return this.candidates.removeCandidate(...a);
+  }
+  attachCv(...a: CandidateArgs<'attachCv'>) {
+    return this.candidates.attachCv(...a);
+  }
+  removeCandidateCv(...a: CandidateArgs<'removeCandidateCv'>) {
+    return this.candidates.removeCandidateCv(...a);
+  }
+  requestCandidateCvUpload(...a: CandidateArgs<'requestCandidateCvUpload'>) {
+    return this.candidates.requestCandidateCvUpload(...a);
+  }
+  confirmCandidateCvUpload(...a: CandidateArgs<'confirmCandidateCvUpload'>) {
+    return this.candidates.confirmCandidateCvUpload(...a);
   }
 
-  attachCv(
-    userId: string,
-    campaignId: string,
-    candidateId: string,
-    dto: AttachCampaignCvDto,
-  ) {
-    return this.candidates.attachCv(userId, campaignId, candidateId, dto);
+  // --- CvImportService ---
+  createImportBatch(...a: ImportArgs<'createBatch'>) {
+    return this.cvImport.createBatch(...a);
   }
-
-  removeCandidateCv(userId: string, campaignId: string, candidateId: string) {
-    return this.candidates.removeCandidateCv(userId, campaignId, candidateId);
+  getImportBatch(...a: ImportArgs<'getBatch'>) {
+    return this.cvImport.getBatch(...a);
   }
-
-  requestCandidateCvUpload(
-    userId: string,
-    campaignId: string,
-    candidateId: string,
-    dto: RequestCandidateCvUploadDto,
-  ) {
-    return this.candidates.requestCandidateCvUpload(
-      userId,
-      campaignId,
-      candidateId,
-      dto,
-    );
+  listImportItems(...a: ImportArgs<'listItems'>) {
+    return this.cvImport.listItems(...a);
   }
-
-  confirmCandidateCvUpload(
-    userId: string,
-    campaignId: string,
-    candidateId: string,
-    dto: ConfirmCandidateCvUploadDto,
-  ) {
-    return this.candidates.confirmCandidateCvUpload(
-      userId,
-      campaignId,
-      candidateId,
-      dto,
-    );
+  requestImportUpload(...a: ImportArgs<'requestUploadUrl'>) {
+    return this.cvImport.requestUploadUrl(...a);
   }
-
-  createImportBatch(userId: string, campaignId: string) {
-    return this.cvImport.createBatch(userId, campaignId);
+  confirmImportUpload(...a: ImportArgs<'confirmUpload'>) {
+    return this.cvImport.confirmUpload(...a);
   }
-
-  getImportBatch(userId: string, campaignId: string, batchId: string) {
-    return this.cvImport.getBatch(userId, campaignId, batchId);
+  updateImportDraft(...a: ImportArgs<'updateDraft'>) {
+    return this.cvImport.updateDraft(...a);
   }
-
-  listImportItems(userId: string, campaignId: string) {
-    return this.cvImport.listItems(userId, campaignId);
+  confirmImportDraft(...a: ImportArgs<'confirmDraft'>) {
+    return this.cvImport.confirmDraft(...a);
   }
-
-  requestImportUpload(
-    userId: string,
-    campaignId: string,
-    batchId: string,
-    dto: RequestImportCvUploadDto,
-  ) {
-    return this.cvImport.requestUploadUrl(userId, campaignId, batchId, dto);
-  }
-
-  confirmImportUpload(
-    userId: string,
-    campaignId: string,
-    batchId: string,
-    dto: ConfirmImportCvUploadDto,
-  ) {
-    return this.cvImport.confirmUpload(userId, campaignId, batchId, dto);
-  }
-
-  updateImportDraft(
-    userId: string,
-    campaignId: string,
-    itemId: string,
-    dto: ConfirmImportDraftDto,
-  ) {
-    return this.cvImport.updateDraft(userId, campaignId, itemId, dto);
-  }
-
-  confirmImportDraft(
-    userId: string,
-    campaignId: string,
-    itemId: string,
-    dto: ConfirmImportDraftDto,
-  ) {
-    return this.cvImport.confirmDraft(userId, campaignId, itemId, dto);
-  }
-
-  removeImportItem(userId: string, campaignId: string, itemId: string) {
-    return this.cvImport.removeItem(userId, campaignId, itemId);
+  removeImportItem(...a: ImportArgs<'removeItem'>) {
+    return this.cvImport.removeItem(...a);
   }
 }
