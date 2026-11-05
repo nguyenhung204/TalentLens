@@ -50,7 +50,9 @@ def _token_set(text: str) -> set[str]:
     return {t for t in _TOKEN.split(normalize_transcript(text)) if len(t) > 1}
 
 
-def drops_live_sentence(live: str, replacement: str) -> bool:
+def drops_live_sentence(
+    live: str, replacement: str, min_coverage: float = _MIN_SENTENCE_COVERAGE
+) -> bool:
     """True when ``replacement`` would lose a sentence the candidate said live.
 
     Offline STT can miss speech, so a shorter offline text must never overwrite
@@ -61,27 +63,35 @@ def drops_live_sentence(live: str, replacement: str) -> bool:
     kept = _token_set(replacement)
     for sentence in _SENTENCE_BREAK.split(live or ""):
         tokens = _token_set(sentence)
-        if tokens and len(tokens & kept) / len(tokens) < _MIN_SENTENCE_COVERAGE:
+        if tokens and len(tokens & kept) / len(tokens) < min_coverage:
             return True
     return False
 
 
-def should_prefer_offline(live: str, offline: str) -> bool:
-    """Prefer full-WAV offline when non-empty and at least as informative as live."""
+_MARKETING = re.compile(r"\b(?:subscribe|video|like\s*(?:and|&)\s*share)\b", re.I)
+
+
+def offline_is_plausible(live: str, offline: str) -> bool:
+    """False for empty, marketing-hallucinated or unrelated offline text."""
     o = (offline or "").strip()
-    if not o or re.search(r"\b(?:subscribe|video|like\s*(?:and|&)\s*share)\b", o, re.I):
+    if not o or _MARKETING.search(o):
         return False
     live_text = (live or "").strip()
     if not live_text:
         return True
-    live_tokens = token_count(live_text)
     shared_tokens = set(filter(None, _TOKEN.split(normalize_transcript(o)))) & set(
         filter(None, _TOKEN.split(normalize_transcript(live_text)))
     )
-    if live_tokens >= 3 and not shared_tokens:
+    return not (token_count(live_text) >= 3 and not shared_tokens)
+
+
+def should_prefer_offline(live: str, offline: str) -> bool:
+    """Prefer full-WAV offline when plausible and it keeps every live sentence."""
+    if not offline_is_plausible(live, offline):
         return False
+    live_text = (live or "").strip()
     # Never trade a whole live sentence for a cleaner-looking offline text.
-    return not drops_live_sentence(live_text, o)
+    return not live_text or not drops_live_sentence(live_text, offline.strip())
 
 
 def write_back_answer_text(
@@ -103,7 +113,20 @@ def write_back_answer_text(
     candidate = offline
     source = "offline"
     confidence: float | None = None
-    if not should_prefer_offline(str(live_text), offline):
+    mode = "bounded_glossary_repair"
+    context = "\n".join(str(value or "") for value in (cv_data, jd_text, competencies))
+    from .transcript_merge import merge_transcripts
+
+    # First choice: reconcile both versions into one readable transcript. The
+    # merge is validated (no lost sentence, no invented word/number) or dropped.
+    decision = merge_transcripts(
+        live=str(live_text),
+        offline=offline,
+        question=str(question or ""),
+        candidate_name=str(candidate_name or ""),
+        cv_and_jd_context=context,
+    )
+    if not decision and not should_prefer_offline(str(live_text), offline):
         from .transcript_adjudication import adjudicate_transcript
 
         decision = adjudicate_transcript(
@@ -111,22 +134,23 @@ def write_back_answer_text(
             offline=offline,
             question=str(question or ""),
             candidate_name=str(candidate_name or ""),
-            cv_and_jd_context="\n".join(
-                str(value or "") for value in (cv_data, jd_text, competencies)
-            ),
+            cv_and_jd_context=context,
         )
-        if decision and decision.source in {"offline", "llm_adjudicated"}:
-            candidate, source, confidence = (
-                decision.text,
-                decision.source,
-                decision.confidence,
-            )
-        else:
+        if not decision or decision.source not in {"offline", "llm_adjudicated"}:
             candidate = ""
+            decision = None
+    if decision:
+        candidate, source, confidence, mode = (
+            decision.text,
+            decision.source,
+            decision.confidence,
+            decision.mode,
+        )
     # No candidate (offline or LLM-adjudicated) may replace the live answer when
     # it would lose a whole live sentence. Glossary repairs are one-for-one, so a
     # repaired live text keeps its sentences and passes.
-    if candidate and drops_live_sentence(str(live_text), candidate):
+    # (A semantic merge is validated on its own, tolerating garbled live words.)
+    if candidate and mode != "semantic_merge" and drops_live_sentence(str(live_text), candidate):
         logger.warning(
             "Offline write-back kept live transcript session=%s q=%s: candidate "
             "would drop a live sentence",
@@ -155,7 +179,7 @@ def write_back_answer_text(
     if confidence is not None:
         fb["transcript_adjudication"] = {
             "confidence": confidence,
-            "mode": "bounded_glossary_repair",
+            "mode": mode,
         }
     with unit_of_work(conn):
         update_answer_text(conn, qa_id, candidate, json.dumps(fb))

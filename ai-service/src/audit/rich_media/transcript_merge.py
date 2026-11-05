@@ -1,0 +1,135 @@
+"""Semantic merge of the live and offline ASR transcripts of one answer.
+
+Live streaming ASR and offline full-audio ASR each get parts of an answer
+wrong or miss them. An LLM may combine both into one readable transcript, but
+only inside a deterministic envelope: the merged text must keep every sentence
+either version had and may only use words found in the two versions or the
+interview glossary (plus near-spellings of them). Anything else is rejected and
+the caller falls back to choosing one of the two original texts.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from difflib import SequenceMatcher
+
+from .offline_transcription import (
+    _MARKETING,
+    _TOKEN,
+    drops_live_sentence,
+    normalize_transcript,
+    offline_is_plausible,
+    token_count,
+)
+from .transcript_adjudication import TranscriptDecision, _client
+
+_MIN_CONFIDENCE = 0.80
+# A word absent from both versions is accepted only as a spelling variant of one
+# that is present (e.g. "kubernetis" -> "kubernetes").
+_SPELLING_SIMILARITY = 0.8
+_MERGE_SENTENCE_COVERAGE = 0.5
+_MIN_AGREED_KEPT = 0.9
+_HAS_DIGIT = re.compile(r"\d")
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def _tokens(text: str) -> list[str]:
+    return [t for t in _TOKEN.split(normalize_transcript(text)) if len(t) > 1]
+
+
+def is_faithful_merge(live: str, offline: str, merged: str, glossary: str = "") -> bool:
+    """True when ``merged`` loses nothing from either version and invents nothing."""
+    merged = (merged or "").strip()
+    if not merged or _MARKETING.search(merged):
+        return False
+    # A sentence of either version must not vanish (garbled words inside it may
+    # be replaced, hence the lower bar than when choosing between two versions)...
+    if drops_live_sentence(live, merged, _MERGE_SENTENCE_COVERAGE) or drops_live_sentence(
+        offline, merged, _MERGE_SENTENCE_COVERAGE
+    ):
+        return False
+    # ...and every word both ASR passes agree on is reliable and must survive.
+    agreed = set(_tokens(live)) & set(_tokens(offline))
+    if agreed and len(agreed & set(_tokens(merged))) / len(agreed) < _MIN_AGREED_KEPT:
+        return False
+    if token_count(merged) > token_count(live) + token_count(offline):
+        return False
+    # Numbers (years, team sizes, versions) must come from a version, even one digit long.
+    if set(_NUMBER.findall(merged)) - set(_NUMBER.findall(live + " " + offline)):
+        return False
+    source = set(_tokens(live)) | set(_tokens(offline))
+    allowed = source | set(_tokens(glossary))
+    for token in _tokens(merged):
+        if token in allowed:
+            continue
+        if _HAS_DIGIT.search(token):
+            return False  # numbers (years, counts, versions) are never invented
+        if not any(
+            SequenceMatcher(None, token, known).ratio() >= _SPELLING_SIMILARITY
+            for known in source
+        ):
+            return False
+    return True
+
+
+def merge_transcripts(
+    *,
+    live: str,
+    offline: str,
+    question: str,
+    candidate_name: str,
+    cv_and_jd_context: str,
+) -> TranscriptDecision | None:
+    """Return one reconciled transcript, or None to keep the caller's fallback."""
+    if os.environ.get("RICH_MEDIA_LLM_MERGE", "true").lower() not in {"1", "true", "yes"}:
+        return None
+    live, offline = (live or "").strip(), (offline or "").strip()
+    if not live or not offline or _tokens(live) == _tokens(offline):
+        return None
+    if not offline_is_plausible(live, offline):
+        return None
+    client = _client()
+    if client is None:
+        return None
+
+    glossary = "\n".join(
+        part for part in (candidate_name, question, cv_and_jd_context[:1400]) if part
+    )
+    try:
+        raw = client.generate_json(
+            system_prompt=(
+                "You reconcile two automatic transcripts of ONE answer given by the same "
+                "interview candidate: LIVE (streaming ASR) and OFFLINE (full-audio ASR). "
+                "Produce the single most faithful, readable transcript. Rules: keep every "
+                "sentence that appears in either version (a sentence present in both is "
+                "kept once, in natural order); where the versions disagree, choose the "
+                "wording that makes sense for the question, or repair an obviously "
+                "misheard or garbled term using wording that appears in either version or "
+                "in the glossary; fix punctuation, casing and spacing. Never summarize, "
+                "paraphrase, translate, add information, answer the question, or invent "
+                "names, numbers or terms. Keep the candidate's language. Return JSON: "
+                "text, confidence (0..1)."
+            ),
+            user_prompt=(
+                f"QUESTION:\n{question[:600]}\n\nLIVE:\n{live[:2400]}\n\n"
+                f"OFFLINE:\n{offline[:2400]}\n\n"
+                f"GLOSSARY (prior only, not evidence):\n{glossary[:2200]}"
+            ),
+            temperature=0.0,
+            max_tokens=900,
+        )
+        text = str(raw.get("text", "")).strip()
+        confidence = float(raw.get("confidence", 0))
+    except Exception:
+        return None
+    if not _MIN_CONFIDENCE <= confidence <= 1.0:
+        return None
+    if not is_faithful_merge(live, offline, text, glossary):
+        return None
+    return TranscriptDecision(
+        text=text,
+        source="llm_adjudicated",
+        confidence=confidence,
+        mode="semantic_merge",
+    )

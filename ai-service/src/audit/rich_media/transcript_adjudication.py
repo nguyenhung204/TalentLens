@@ -21,6 +21,7 @@ class TranscriptDecision:
     text: str
     source: str
     confidence: float
+    mode: str = "bounded_glossary_repair"
 
 
 def _tokens(text: str) -> list[str]:

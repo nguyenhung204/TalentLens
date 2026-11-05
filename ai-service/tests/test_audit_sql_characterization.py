@@ -7,6 +7,7 @@ repositories keeps behaviour identical. No real database: a recording fake conn.
 from __future__ import annotations
 
 import json
+import pytest
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -112,6 +113,67 @@ def test_write_back_live_kept_when_adjudication_rejects():
     assert _kinds(conn) == ["SELECT", "UPDATE", "commit"]
     assert "'transcript_source', 'live_kept'" in conn.log[1][1]
     assert conn.log[1][2] == ("garbled", "qa-1")
+
+
+@pytest.fixture(autouse=True)
+def _no_llm_merge(monkeypatch):
+    """Write-back tests must never reach a real LLM."""
+    monkeypatch.setenv("RICH_MEDIA_LLM_MERGE", "false")
+    monkeypatch.setenv("RICH_MEDIA_LLM_ADJUDICATION", "false")
+
+
+LIVE_GARBLED = (
+    "I am the candidate for the software role. I built it with Kubernetis and "
+    "Pusker SQL databases."
+)
+OFFLINE_CLEAN = "I built it with Kubernetes and PostgreSQL databases."
+MERGED_OK = (
+    "I am the candidate for the software role. I built it with Kubernetes and "
+    "PostgreSQL databases."
+)
+
+
+def test_write_back_stores_the_semantic_merge_and_keeps_both_originals():
+    from audit.rich_media.transcript_adjudication import TranscriptDecision
+
+    conn = FakeConn(results=[[_row_for(LIVE_GARBLED)], []])
+    decision = TranscriptDecision(
+        text=MERGED_OK, source="llm_adjudicated", confidence=0.93, mode="semantic_merge"
+    )
+    with patch("audit.rich_media.transcript_merge.merge_transcripts", return_value=decision):
+        ok = off.write_back_answer_text(
+            conn, session_id="s1", question_index=1, offline_text=OFFLINE_CLEAN
+        )
+    assert ok is True
+    assert _kinds(conn) == ["SELECT", "UPDATE", "commit"]
+    params = conn.log[1][2]
+    assert params[0] == MERGED_OK
+    fb = json.loads(params[1])
+    assert fb["answer_text_live"] == LIVE_GARBLED
+    assert fb["answer_text_offline"] == OFFLINE_CLEAN
+    assert fb["transcript_source"] == "llm_adjudicated"
+    assert fb["transcript_adjudication"] == {"confidence": 0.93, "mode": "semantic_merge"}
+
+
+def test_write_back_falls_back_to_live_when_merge_unavailable_and_offline_drops_a_sentence():
+    conn = FakeConn(results=[[_row_for(LIVE_GARBLED)], []])
+    with patch("audit.rich_media.transcript_merge.merge_transcripts", return_value=None):
+        ok = off.write_back_answer_text(
+            conn, session_id="s1", question_index=1, offline_text=OFFLINE_CLEAN
+        )
+    assert ok is False
+    assert "'transcript_source', 'live_kept'" in conn.log[1][1]
+
+
+def test_write_back_falls_back_to_offline_when_merge_unavailable_and_offline_is_complete():
+    live = "I built a cache with redis for sessions"
+    conn = FakeConn(results=[[_row_for(live)], []])
+    with patch("audit.rich_media.transcript_merge.merge_transcripts", return_value=None):
+        ok = off.write_back_answer_text(
+            conn, session_id="s1", question_index=1, offline_text="I built a cache with Redis for user sessions"
+        )
+    assert ok is True
+    assert conn.log[1][2][0] == "I built a cache with Redis for user sessions"
 
 
 LIVE_TWO = (
