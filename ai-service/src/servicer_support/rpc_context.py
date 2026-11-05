@@ -8,7 +8,7 @@ from urllib.parse import unquote
 
 import grpc
 
-from cv_analysis.groq_client import llm_call_budget
+from cv_analysis.llm_client import llm_call_budget
 from interview.flow_manager import ConversationEntry
 
 logger = logging.getLogger(__name__)

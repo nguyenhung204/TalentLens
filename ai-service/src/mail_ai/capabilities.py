@@ -33,7 +33,7 @@ class MailDesignResult:
 class MailAICapabilities:
     """Small capability boundary over the project LLM client.
 
-    The adapter accepts the current client structurally, so changing Groq or
+    The adapter accepts the current client structurally, so changing the LLM provider or
     OpenAI remains an infrastructure decision and no Mail business rule calls
     a provider SDK directly.
     """

@@ -8,7 +8,7 @@ import uuid
 
 import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
-from cv_analysis.groq_client import GroqLLMClientError, remaining_llm_budget
+from cv_analysis.llm_client import LLMClientError, remaining_llm_budget
 
 from ..canary import context_budget_enabled_for_session
 from ..context_budget import (
@@ -325,7 +325,7 @@ class QuestionGenerationMixin:
                 expected_concepts=[],
             )
 
-        except GroqLLMClientError as e:
+        except LLMClientError as e:
             elapsed_ms = int((time.monotonic() - start_time) * 1000)
             raise LLMServiceError(
                 f"Question generation failed after {elapsed_ms}ms: {e}",

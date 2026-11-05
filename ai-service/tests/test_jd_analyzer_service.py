@@ -1,4 +1,4 @@
-"""Tests for the Groq-backed JD analyzer contract."""
+"""Tests for the OpenAI-backed JD analyzer contract."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from cv_analysis.groq_client import GroqLLMClientError
+from cv_analysis.llm_client import LLMClientError
+from cv_analysis.llm_client.settings import load_settings
 from extraction.jd_analyzer import (
-    DEFAULT_MODEL,
     JDAnalysisError,
     JDAnalysisResult,
     JDAnalyzerService,
@@ -41,11 +41,11 @@ SAMPLE_LLM_RESPONSE = {
 
 
 class TestJDAnalyzerServiceInit:
-    def test_default_init_uses_current_groq_client_contract(self):
+    def test_default_init_uses_heavy_openai_client(self):
         service = JDAnalyzerService()
         try:
             assert service._timeout == 20.0
-            assert service._llm_client._model == DEFAULT_MODEL
+            assert service._llm_client._model == load_settings().heavy_model
         finally:
             service.shutdown()
 
@@ -99,13 +99,13 @@ class TestJDAnalyzerServiceAnalyze:
             max_tokens=2048,
         )
 
-    def test_groq_error_is_wrapped_with_jd_id(self, service):
+    def test_llm_error_is_wrapped_with_jd_id(self, service):
         analyzer, llm = service
-        llm.generate_json.side_effect = GroqLLMClientError(
-            "Groq API timeout", model="test-model"
+        llm.generate_json.side_effect = LLMClientError(
+            "OpenAI API timeout", model="test-model"
         )
 
-        with pytest.raises(JDAnalysisError, match="Groq JD analysis failed") as exc_info:
+        with pytest.raises(JDAnalysisError, match="JD analysis failed") as exc_info:
             analyzer.analyze("my-jd-id", SAMPLE_JD_TEXT)
 
         assert exc_info.value.jd_id == "my-jd-id"
