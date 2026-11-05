@@ -85,7 +85,7 @@ def print_distribution(rows: list[dict[str, Any]]) -> None:
 def run_offline_leakage_gate(rows: list[dict[str, Any]]) -> int:
     """Deterministic: prove the meta composer never leaks answer content."""
     import generated_imports  # noqa: F401  # registers ai_service_pb2 before interview.*
-    from interview.turn_routing import compose_meta_spoken, meta_spoken_leaks_concepts
+    from interview.turn_routing.response_policy import compose_meta_spoken, meta_spoken_leaks_concepts
 
     meta_rows = [r for r in rows if r["expected_action"] == "meta"]
     leaks = 0
@@ -122,23 +122,19 @@ def run_offline_leakage_gate(rows: list[dict[str, Any]]) -> int:
 
 
 def _build_llm_client() -> Any:
-    """Best-effort construction of the same LLM client the service uses."""
-    from interview.application import LLMService  # noqa: F401
+    """Return None so ``LLMService`` wires its own client exactly as the service does.
 
-    try:
-        from interview.groq_client import build_default_llm_client  # type: ignore
-
-        return build_default_llm_client()
-    except Exception:  # noqa: BLE001
-        # Fall back: LLMService default constructor wires its own client.
-        return None
+    (The old body imported a client-builder module that no longer exists; the ImportError was
+    swallowed, so this always returned None anyway.)
+    """
+    return None
 
 
 def run_live_confusion(rows: list[dict[str, Any]]) -> int:
     import generated_imports  # noqa: F401  # must precede any interview/pb2 import
     import ai_service_pb2 as pb2
     from interview.application import LLMService
-    from interview.turn_routing import meta_spoken_leaks_concepts
+    from interview.turn_routing.response_policy import meta_spoken_leaks_concepts
 
     client = _build_llm_client()
     service = LLMService(llm_client=client) if client is not None else LLMService()
