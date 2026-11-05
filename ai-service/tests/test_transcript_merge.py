@@ -194,3 +194,72 @@ def test_accepts_a_sentence_with_many_garbled_words_repaired_from_offline():
     assert is_faithful_merge(
         live, offline, "I built it with Kubernetes and PostgreSQL databases.", ""
     )
+
+
+DROPPED_VI = (
+    "Tôi có 5 năm kinh nghiệm phát triển hệ thống backend với Node.js "
+    "và cơ sở dữ liệu PostgreSQL."
+)
+
+
+def _scripted(*payloads):
+    class Client:
+        prompts: list = []
+
+        def generate_json(self, **kwargs):
+            Client.prompts.append(kwargs["user_prompt"])
+            return payloads[min(len(Client.prompts), len(payloads)) - 1]
+
+    return Client()
+
+
+def _merge(monkeypatch, client):
+    monkeypatch.setenv("RICH_MEDIA_LLM_MERGE", "true")
+    monkeypatch.setattr(transcript_merge, "_client", lambda: client)
+    return merge_transcripts(
+        live=LIVE_VI,
+        offline=OFFLINE_VI,
+        question="q",
+        candidate_name="Ann",
+        cv_and_jd_context=GLOSSARY,
+    )
+
+
+def test_repair_round_accepts_complete_second_draft(monkeypatch):
+    client = _scripted(
+        {"text": DROPPED_VI, "confidence": 0.95}, {"text": MERGED_VI, "confidence": 0.93}
+    )
+    decision = _merge(monkeypatch, client)
+    assert decision is not None and decision.text == MERGED_VI
+    assert decision.confidence == 0.93
+    assert len(client.prompts) == 2
+    assert "Tôi là ứng viên tham gia phỏng vấn vị trí kỹ sư phần mềm." in client.prompts[1]
+    assert "dropped these sentences" in client.prompts[1]
+
+
+def test_repair_round_is_limited_to_one_and_still_validated(monkeypatch):
+    client = _scripted({"text": DROPPED_VI, "confidence": 0.95})
+    assert _merge(monkeypatch, client) is None
+    assert len(client.prompts) == 2
+    invented = MERGED_VI + " Tôi cũng từng quản lý ngân sách hàng triệu đô."
+    client = _scripted(
+        {"text": DROPPED_VI, "confidence": 0.95}, {"text": invented, "confidence": 0.95}
+    )
+    assert _merge(monkeypatch, client) is None
+    assert len(client.prompts) == 2
+
+
+def test_no_repair_round_when_draft_invents_content(monkeypatch):
+    invented = MERGED_VI.replace("5 năm", "7 năm")
+    client = _scripted({"text": invented, "confidence": 0.95}, {"text": MERGED_VI, "confidence": 0.95})
+    assert _merge(monkeypatch, client) is None
+    assert len(client.prompts) == 1
+
+
+def test_valid_first_draft_or_low_confidence_makes_single_call(monkeypatch):
+    client = _scripted({"text": MERGED_VI, "confidence": 0.9})
+    assert _merge(monkeypatch, client) is not None
+    assert len(client.prompts) == 1
+    client = _scripted({"text": DROPPED_VI, "confidence": 0.3})
+    assert _merge(monkeypatch, client) is None
+    assert len(client.prompts) == 1
