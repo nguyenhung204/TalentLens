@@ -203,7 +203,7 @@ class CVAnalysisService:
 
         # Agent 3: Interview questions (run once)
         interview_questions = self._call_interview_generator(
-            structured_data, skills_analysis
+            structured_data, skills_analysis, language_preference
         )
 
         # --- Job Match Analysis (language-independent) ---
@@ -317,6 +317,7 @@ class CVAnalysisService:
         self,
         structured_data: dict[str, list[str]],
         skills_analysis: SkillsAnalysisResult,
+        language: str = "en",
     ) -> list[InterviewQuestion]:
         """Agent 3: Generate personalized interview questions via dedicated LLM call.
 
@@ -330,6 +331,12 @@ class CVAnalysisService:
         if not well_evidenced and not unsupported:
             return []
 
+        question_language = (
+            "Write every question and follow-up in Vietnamese; keep technical terms "
+            "(languages, frameworks, tools) in English."
+            if language == "vi"
+            else "Write every question and follow-up in English."
+        )
         prompt = f"""Generate 5 technical interview questions for a candidate based on their CV analysis.
 
 WELL-EVIDENCED SKILLS (ask deeper questions):
@@ -346,6 +353,8 @@ Generate a JSON object with key "questions" containing an array of 5 questions. 
 - "target_skill": which skill this tests
 - "difficulty": "medium" or "hard"
 - "follow_up": a follow-up question to dig deeper
+
+{question_language}
 
 Rules:
 - 3 questions should target well-evidenced skills (test depth)

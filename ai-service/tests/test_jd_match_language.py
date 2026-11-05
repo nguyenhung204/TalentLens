@@ -52,3 +52,11 @@ def test_system_prompt_distinguishes_missing_vs_thin():
     schema = _svc()._get_response_schema()
     assert "matched|thin|missing_critical|missing_nice_to_have" in schema
     assert "Missing from CV entirely" in schema
+
+
+def test_system_prompt_has_score_anchors_in_both_languages():
+    for lang in ("vi", "en"):
+        prompt = _svc()._build_system_prompt(lang)
+        assert "12. Score anchors" in prompt
+        assert "skills_score = 100 x (matched + 0.5 x thin)" in prompt
+        assert "overall_score never above the mean" in prompt
