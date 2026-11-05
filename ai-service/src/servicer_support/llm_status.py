@@ -14,7 +14,7 @@ from typing import Iterator
 
 import grpc
 
-from cv_analysis.llm_client import FailureClassification, LLMClientError
+from cv_analysis.llm_client import FailureClassification, LLMClientError, fallback_enabled
 from interview.application.errors import LLMServiceError
 
 logger = logging.getLogger(__name__)
@@ -65,6 +65,9 @@ def llm_failures_as_grpc_status(
         code = grpc_status_for_llm_failure(exc)
         classification = llm_failure_classification(exc)
         label = classification.value if classification else "llm_error"
-        logger.warning("%s failed: status=%s classification=%s", operation, code.name, label)
+        logger.warning(
+            "%s failed: status=%s classification=%s fallback=%s",
+            operation, code.name, label, "enabled" if fallback_enabled() else "disabled",
+        )
         context.abort(code, f"{operation} unavailable ({label})")
         raise

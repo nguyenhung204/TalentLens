@@ -11,10 +11,13 @@ Split by responsibility:
   chain_state — chain bookkeeping / exhausted error
   settings — env configuration (models per role, base URL, lane helpers)
   request_params — per-model-family parameters + ParamOverrides
+  anthropic_chat — Claude Messages adapter (standby provider only)
+  fallback — hand-over rules OpenAI chain exhausted -> Claude
   client   — OpenAIChatClient (chain orchestration + transport)
   prompt_safety — delimiting untrusted text inside prompts
 """
 
+from .anthropic_chat import AnthropicChatClient
 from .budget import (
     LANE_BATCH,
     LANE_EVAL,
@@ -26,6 +29,7 @@ from .budget import (
 )
 from .client import OpenAIChatClient
 from .errors import FailureClassification, LLMClientError
+from .fallback import fallback_enabled
 from .health import ModelHealthRegistry, model_health_registry
 from .lanes import LaneRegistry, LaneSpec, lane_registry, provider_endpoint_key
 from .prompt_safety import UNTRUSTED_DATA_NOTICE, untrusted_block
@@ -33,6 +37,7 @@ from .request_params import ParamOverrides, param_overrides
 from .settings import LLMSettings, load_settings
 
 __all__ = [
+    "AnthropicChatClient",
     "LANE_BATCH",
     "LANE_EVAL",
     "LANE_LIVE",
@@ -47,6 +52,7 @@ __all__ = [
     "ModelHealthRegistry",
     "UNTRUSTED_DATA_NOTICE",
     "current_llm_budget",
+    "fallback_enabled",
     "lane_registry",
     "load_settings",
     "llm_call_budget",

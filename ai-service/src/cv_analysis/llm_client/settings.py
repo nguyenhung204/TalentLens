@@ -68,6 +68,53 @@ def api_key_from_env(environ: Environ | None = None) -> str:
     return env_str("OPENAI_API_KEY", "", environ)
 
 
+DEFAULT_FALLBACK_BASE_URL = "https://api.anthropic.com"
+# Provisional: Haiku for both roles (cheapest); Sonnet for heavy only if Haiku misses the quality gates.
+DEFAULT_FALLBACK_HEAVY_MODEL = "claude-haiku-5-5"
+DEFAULT_FALLBACK_FAST_MODEL = "claude-haiku-5-5"
+FALLBACK_PROVIDER_ANTHROPIC = "anthropic"
+_FALLBACK_OFF = ("", "none", "off", "false", "0", "disabled")
+
+
+def fallback_api_key_from_env(environ: Environ | None = None) -> str:
+    """Claude key: ``CLAUDE_API_KEY`` (alias ``ANTHROPIC_API_KEY``). Never log the result."""
+    return env_str("CLAUDE_API_KEY", "", environ) or env_str("ANTHROPIC_API_KEY", "", environ)
+
+
+@dataclass(frozen=True)
+class FallbackSettings:
+    """Optional standby provider used only when the OpenAI chain is exhausted."""
+
+    provider: str = ""  # "" = disabled
+    heavy_model: str = DEFAULT_FALLBACK_HEAVY_MODEL
+    fast_model: str = DEFAULT_FALLBACK_FAST_MODEL
+    base_url: str = DEFAULT_FALLBACK_BASE_URL
+    effort: str = "low"
+
+    @property
+    def enabled(self) -> bool:
+        return self.provider == FALLBACK_PROVIDER_ANTHROPIC
+
+
+def load_fallback_settings(environ: Environ | None = None) -> FallbackSettings:
+    """Resolve the fallback config. Disabled without a key (never an error)."""
+    source = environ if environ is not None else os.environ
+    if "LLM_FALLBACK_PROVIDER" in source:
+        provider = source["LLM_FALLBACK_PROVIDER"].strip().lower()
+        provider = "" if provider in _FALLBACK_OFF else provider
+    else:
+        provider = FALLBACK_PROVIDER_ANTHROPIC
+    if provider != FALLBACK_PROVIDER_ANTHROPIC or not fallback_api_key_from_env(environ):
+        provider = ""
+    return FallbackSettings(
+        provider=provider,
+        heavy_model=env_str("LLM_FALLBACK_HEAVY_MODEL", DEFAULT_FALLBACK_HEAVY_MODEL, environ),
+        fast_model=env_str("LLM_FALLBACK_FAST_MODEL", DEFAULT_FALLBACK_FAST_MODEL, environ),
+        base_url=env_str("ANTHROPIC_BASE_URL", DEFAULT_FALLBACK_BASE_URL, environ).rstrip("/"),
+        effort=env_str("LLM_FALLBACK_EFFORT", "low", environ).lower(),
+    )
+
+
 @dataclass(frozen=True)
 class LLMSettings:
     """Model roles and endpoint resolved from the environment."""

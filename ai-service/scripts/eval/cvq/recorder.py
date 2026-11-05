@@ -274,8 +274,9 @@ def _fill_from_body(record: dict[str, Any], response: Any) -> None:
     if record["status"] == 200:
         record["model_served"] = body.get("model")
         usage = body.get("usage") or {}
-        record["prompt_tokens"] = usage.get("prompt_tokens")
-        record["completion_tokens"] = usage.get("completion_tokens")
+        # OpenAI: prompt/completion_tokens; Anthropic Messages: input/output_tokens
+        record["prompt_tokens"] = usage.get("prompt_tokens", usage.get("input_tokens"))
+        record["completion_tokens"] = usage.get("completion_tokens", usage.get("output_tokens"))
         details = usage.get("completion_tokens_details") or {}
         record["reasoning_tokens"] = details.get("reasoning_tokens")
         return

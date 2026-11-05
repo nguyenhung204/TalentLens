@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 import random
 import time
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 import httpx
 
@@ -34,6 +34,7 @@ from .classification import (
     unsupported_param,
 )
 from .errors import FailureClassification, LLMClientError
+from .fallback import build_fallback_client, run_fallback_json
 from .health import ModelHealthRegistry, model_health_registry
 from .lanes import provider_endpoint_key
 from .parsing import extract_message, extract_usage, parse_json_content, parse_tool_message
@@ -45,6 +46,9 @@ from .request_params import (
     param_overrides,
 )
 from .settings import api_key_from_env, load_settings
+
+if TYPE_CHECKING:  # pragma: no cover
+    from .anthropic_chat import AnthropicChatClient
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +80,8 @@ class OpenAIChatClient:
         fast_model: str | None = None,
         reasoning_effort: str | None = None,
         reasoning_headroom: int = DEFAULT_REASONING_HEADROOM,
+        fallback_client: AnthropicChatClient | None = None,
+        use_fallback: bool = True,
     ) -> None:
         """Initialize the client; unset arguments come from the environment.
 
@@ -92,6 +98,10 @@ class OpenAIChatClient:
             fast_model: Model for cheap sub-steps (defaults to ``LLM_FAST_MODEL``).
             reasoning_effort: Force an effort on reasoning models ('' = per family).
             reasoning_headroom: Extra completion tokens for reasoning models.
+            fallback_client: Standby Claude client used only when the OpenAI chain is
+                exhausted (``generate_json`` only). Default: built from the environment
+                (``CLAUDE_API_KEY``, ``LLM_FALLBACK_*``); None when disabled/no key.
+            use_fallback: False disables the standby provider entirely (tests, harness).
         """
         settings = load_settings()
         self._api_key = (api_key or api_key_from_env()).strip()
@@ -112,6 +122,9 @@ class OpenAIChatClient:
         )
         self._reasoning_headroom = reasoning_headroom
         self._endpoint = provider_endpoint_key(self._base_url)
+        self._fallback = (
+            (fallback_client or build_fallback_client()) if use_fallback else None
+        )
 
         headers = {"Content-Type": "application/json"}
         if self._api_key:
@@ -148,6 +161,7 @@ class OpenAIChatClient:
             "base_url": self._base_url,
             "models": [self._model, *self._fallback_models],
             "has_key": bool(self._api_key),
+            "fallback": self._fallback.describe() if self._fallback is not None else None,
         }
 
     # -- Registry helpers ----------------------------------------------------
@@ -192,11 +206,21 @@ class OpenAIChatClient:
         def build(use_model: str) -> dict[str, Any]:
             return self._body(use_model, system, user_prompt, temperature, max_tokens, extra)
 
-        return self._run_chain(
-            "json", model, build,
-            lambda message, m: parse_json_content(message.get("content"), m),
-            prompt_chars=len(system) + len(user_prompt),
-        )
+        try:
+            return self._run_chain(
+                "json", model, build,
+                lambda message, m: parse_json_content(message.get("content"), m),
+                prompt_chars=len(system) + len(user_prompt),
+            )
+        except LLMClientError as exc:
+            if self._fallback is None:
+                raise
+            return run_fallback_json(
+                self._fallback, exc,
+                system_prompt=system_prompt, user_prompt=user_prompt,
+                temperature=temperature, max_tokens=max_tokens,
+                use_fast_model=model is not None and model == self.fast_model != self._model,
+            )
 
     def generate_tool_call(
         self,

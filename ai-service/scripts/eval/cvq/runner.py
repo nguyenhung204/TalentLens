@@ -30,6 +30,11 @@ SURFACES = ("S1", "S2", "S3", "S4", "S5")
 # Primary model of the recorded pre-migration baseline (used only to read those artifacts).
 BASELINE_PRIMARY_MODEL = "openai/gpt-oss-120b"
 HARNESS_VERSION = "1"
+# "openai" = production path with the Claude fallback switched OFF.
+# "anthropic" = Claude as the standby provider: OpenAI is given an invalid key so every call
+# fails with 401 (free) and hands over to Claude exactly as in a real OpenAI outage.
+PROVIDERS = ("openai", "anthropic")
+_FORCED_FALLBACK_OPENAI_KEY = "sk-forced-fallback-invalid"
 
 
 # -- client ----------------------------------------------------------------
@@ -37,8 +42,8 @@ def build_client(
     provider: str, heavy: str | None = None, fast: str | None = None, timeout: float = 120.0
 ) -> Any:
     """The production client (``create_llm_client(role="heavy")``) with optional model override."""
-    if provider != "openai":
-        raise ValueError(f"unsupported provider {provider!r}; only 'openai' remains")
+    if provider not in PROVIDERS:
+        raise ValueError(f"unsupported provider {provider!r}; expected one of {PROVIDERS}")
     from cv_analysis.llm_provider import create_llm_client
 
     if "role" not in inspect.signature(create_llm_client).parameters:
@@ -46,7 +51,7 @@ def build_client(
             "provider=openai needs the P1 client (create_llm_client(role=...))"
         )
     kwargs: dict[str, Any] = {"timeout": timeout}
-    if heavy:
+    if heavy and provider == "openai":
         kwargs["model"] = heavy
     return create_llm_client(role="heavy", **kwargs)  # type: ignore[call-arg]
 
@@ -56,8 +61,17 @@ def prepare_env(
 ) -> None:
     """Make the process environment match the provider under test (never prints values)."""
     os.environ["ANALYSIS_REPOSITORY_PERSIST"] = "false"
+    if provider == "anthropic":
+        os.environ["LLM_PROVIDER"] = "openai"
+        os.environ["LLM_FALLBACK_PROVIDER"] = "anthropic"
+        os.environ["OPENAI_API_KEY"] = _FORCED_FALLBACK_OPENAI_KEY
+        if heavy:
+            os.environ["LLM_FALLBACK_HEAVY_MODEL"] = heavy
+        if fast:
+            os.environ["LLM_FALLBACK_FAST_MODEL"] = fast
     if provider == "openai":
         os.environ["LLM_PROVIDER"] = "openai"  # an old .env may still say another provider
+        os.environ["LLM_FALLBACK_PROVIDER"] = ""  # never spend Claude money in an OpenAI run
         # S1 (extract_with_llm) and S4 build their own client from the environment, so the
         # model roles under test must be visible there too, not only on the shared client.
         if heavy:

@@ -143,12 +143,16 @@ migration `52-stt-device-options.sql` đổi `cuda` thành `auto` (giữ nguyên
 | `LLM_EVAL_MAX_CONCURRENT_CALLS` | `4` | Làn chấm điểm phỏng vấn |
 | `LLM_BATCH_MAX_CONCURRENT_CALLS` | `4` | Làn phân tích CV/JD theo lô |
 | `LLM_LIVE_ACQUIRE_TIMEOUT_SECONDS` / `LLM_EVAL_ACQUIRE_TIMEOUT_SECONDS` / `LLM_BATCH_ACQUIRE_TIMEOUT_SECONDS` | `3` / `120` / `300` | thời gian tối đa chờ một chỗ trong làn |
+| `CLAUDE_API_KEY` (alias `ANTHROPIC_API_KEY`) | rỗng (tuỳ chọn, compose KHÔNG bắt buộc) | ai-service, rich-media-worker; khoá nhà cung cấp dự phòng Claude, không bao giờ được log |
+| `LLM_FALLBACK_PROVIDER` | `anthropic` khi có khoá; rỗng/`off` = tắt | chỉ dùng khi chuỗi model OpenAI đã cạn |
+| `LLM_FALLBACK_HEAVY_MODEL` / `LLM_FALLBACK_FAST_MODEL` | `claude-haiku-5-5` / `claude-haiku-5-5` | model Claude cho vai trò heavy / fast (mặc định tạm theo số đo, xem `quality-report.md` job 003) |
+| `LLM_FALLBACK_EFFORT` | `low` | `output_config.effort` gửi cho Claude (bỏ tự động nếu model từ chối) |
 | `RICH_MEDIA_LLM_ADJUDICATION`, `RICH_MEDIA_LLM_MERGE` | `true` | rich-media-worker: bật adjudication / merge transcript bằng LLM (model mặc định `LLM_FAST_MODEL`) |
 
-LLM chỉ dùng OpenAI và cần một tài khoản OpenAI còn credit. Khi hết hạn mức
+LLM mặc định dùng OpenAI và cần một tài khoản OpenAI còn credit. Khi hết hạn mức
 (`insufficient_quota`), job phân tích CV được retry hoặc chuyển vào DLQ thay vì đánh
 dấu thất bại, còn phỏng vấn trực tiếp dùng đường dự phòng an toàn có sẵn (câu hỏi/điều
-hướng mặc định). `LLM_PROVIDER=local_ft` vẫn tồn tại cho model tự host. Chi tiết ở
+hướng mặc định). **Nhà cung cấp dự phòng Claude** (tuỳ chọn): khi chuỗi model OpenAI cạn vì `insufficient_quota`, 429 kéo dài, 5xx/timeout, đầu ra không hợp lệ hoặc khoá bị từ chối, `generate_json` gọi một lần Claude Messages API (`CLAUDE_API_KEY`); lời gọi OpenAI đã thành công thì không bao giờ chạm Claude. Làn phỏng vấn trực tiếp bỏ qua dự phòng khi ngân sách thời gian còn dưới 4 giây; `generate_tool_call` không có dự phòng. Nếu Claude cũng lỗi, lỗi OpenAI gốc được ném ra (vẫn retry/DLQ như trước). Log ghi `provider=anthropic model=... input_tokens=... output_tokens=...`, không ghi prompt hay khoá. `LLM_PROVIDER=local_ft` vẫn tồn tại cho model tự host. Chi tiết ở
 [tài liệu 13, mục 13.4](./13-pipeline-ai.md).
 
 ### Ngân sách ngữ cảnh và canary

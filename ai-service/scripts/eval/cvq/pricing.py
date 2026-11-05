@@ -28,6 +28,11 @@ PRICES: dict[str, tuple[str, str]] = {
     "gpt-5-mini": ("0.25", "2.00"),
     "gpt-5-nano": ("0.05", "0.40"),
     "gpt-5.1": ("1.25", "10.00"),
+    # Claude: from the claude-api skill model table cached 2026-10-06 (Haiku 5.5 price is for
+    # prompts up to 100K tokens; beyond that $0.50 / $2.50). Not fetched live.
+    "claude-haiku-5-5": ("0.10", "0.50"),
+    "claude-sonnet-5-5": ("2.00", "10.00"),
+    "claude-opus-5-5": ("4.00", "20.00"),
 }
 
 

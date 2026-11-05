@@ -170,6 +170,10 @@ def create_registry() -> ServiceRegistry:
         local_ft_model=cv_analysis_config.local_ft_model,
     )
 
+    describe = getattr(llm_client, "describe", None)
+    if callable(describe):  # never contains a key
+        logger.info("CV analysis LLM client: %s", describe())
+
     analysis_repository = AnalysisRepository()
     registry.register("analysis_repository", analysis_repository)
 

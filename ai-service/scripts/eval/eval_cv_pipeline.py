@@ -59,11 +59,13 @@ def cmd_run(args: argparse.Namespace) -> int:
         wanted = {x.strip() for x in args.only_pair.split(",")}
         pairs = [p for p in pairs if p["id"] in wanted]
     loaded = load_env_file(args.env_file)
-    key_var = "OPENAI_API_KEY"
+    key_var = "OPENAI_API_KEY" if args.provider == "openai" else "CLAUDE_API_KEY"
+    if args.provider == "anthropic" and not has_env(key_var):
+        key_var = "ANTHROPIC_API_KEY"
     if not has_env(key_var):
         print(f"{key_var} is not set (checked environment and --env-file)")
         return 2
-    relevant = ("OPENAI_", "LLM_", "INTERVIEW_LLM_", "RICH_MEDIA_", "CV_ANALYSIS_")
+    relevant = ("OPENAI_", "CLAUDE_", "ANTHROPIC_", "LLM_", "INTERVIEW_LLM_", "RICH_MEDIA_", "CV_ANALYSIS_")
     present = [
         n for n in loaded if n.startswith(relevant)
     ]  # names only; unrelated vars are not listed
@@ -148,7 +150,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="cmd", required=True)
     run = sub.add_parser("run", help="run the surfaces and record results")
     run.add_argument("--label", required=True)
-    run.add_argument("--provider", choices=("openai",), required=True)
+    run.add_argument("--provider", choices=("openai", "anthropic"), required=True)
     run.add_argument("--env-file", default=None)
     run.add_argument("--pairs", default=str(fixtures.DEFAULT_PAIRS))
     run.add_argument("--reps", type=int, default=3)

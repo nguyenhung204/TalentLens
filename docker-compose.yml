@@ -276,6 +276,12 @@ services:
       LLM_FAST_MODEL: ${LLM_FAST_MODEL:-gpt-4.1-mini}
       LLM_HEAVY_FALLBACK_MODELS: ${LLM_HEAVY_FALLBACK_MODELS:-gpt-4.1-mini,gpt-4o-mini}
       LLM_FAST_FALLBACK_MODELS: ${LLM_FAST_FALLBACK_MODELS:-gpt-4o-mini}
+      # Optional standby provider (Claude): used ONLY when the OpenAI chain is exhausted.
+      # No CLAUDE_API_KEY -> no standby, never a startup error.
+      CLAUDE_API_KEY: ${CLAUDE_API_KEY:-}
+      LLM_FALLBACK_PROVIDER: ${LLM_FALLBACK_PROVIDER:-anthropic}
+      LLM_FALLBACK_HEAVY_MODEL: ${LLM_FALLBACK_HEAVY_MODEL:-claude-haiku-5-5}
+      LLM_FALLBACK_FAST_MODEL: ${LLM_FALLBACK_FAST_MODEL:-claude-haiku-5-5}
       # Live interview LLM (gpt-4o-mini for low latency).
       INTERVIEW_LLM_MODEL: ${INTERVIEW_LLM_MODEL:-gpt-4o-mini}
       INTERVIEW_LLM_TIMEOUT: ${INTERVIEW_LLM_TIMEOUT:-12}
@@ -447,6 +453,12 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:?OPENAI_API_KEY is required — see .env.example}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
       LLM_FAST_MODEL: ${LLM_FAST_MODEL:-gpt-4.1-mini}
+      # Optional standby provider (Claude): used ONLY when the OpenAI chain is exhausted.
+      # No CLAUDE_API_KEY -> no standby, never a startup error.
+      CLAUDE_API_KEY: ${CLAUDE_API_KEY:-}
+      LLM_FALLBACK_PROVIDER: ${LLM_FALLBACK_PROVIDER:-anthropic}
+      LLM_FALLBACK_HEAVY_MODEL: ${LLM_FALLBACK_HEAVY_MODEL:-claude-haiku-5-5}
+      LLM_FALLBACK_FAST_MODEL: ${LLM_FALLBACK_FAST_MODEL:-claude-haiku-5-5}
       RICH_MEDIA_LLM_ADJUDICATION: ${RICH_MEDIA_LLM_ADJUDICATION:-true}
       RICH_MEDIA_LLM_MERGE: ${RICH_MEDIA_LLM_MERGE:-true}
       WHISPER_N_THREADS: "1"

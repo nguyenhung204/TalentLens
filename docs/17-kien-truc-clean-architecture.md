@@ -117,3 +117,4 @@ Job `003-openai-only-llm` đưa mọi lời gọi LLM về một nhà cung cấp
 - Đổi model hay prompt phải đo chất lượng trước: `python ai-service/scripts/eval/eval_cv_pipeline.py` (bộ đáp án vàng trong `ai-service/scripts/eval/cvq/`); chỉ đổi mặc định khi đạt ngưỡng của job 003.
 - Test mới dùng fake client (`generate_json`) hoặc `httpx.MockTransport`; không gọi LLM thật trong test.
 - `LLM_PROVIDER=local_ft` là đường duy nhất khác (model tự host); OpenAI là mặc định.
+- Ngoại lệ duy nhất cho "một nhà cung cấp": Claude làm DỰ PHÒNG (`llm_client/anthropic_chat.py` + `fallback.py`, khoá `CLAUDE_API_KEY`), chỉ chạm khi chuỗi OpenAI đã cạn và chỉ cho `generate_json`. Không dùng Claude làm đường chính, không thêm nhà cung cấp thứ ba; test bằng `httpx.MockTransport`; harness đo bằng `eval_cv_pipeline.py run --provider anthropic` (OpenAI bị ép lỗi 401 để dự phòng chạy thật).

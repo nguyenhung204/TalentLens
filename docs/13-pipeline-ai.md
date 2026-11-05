@@ -424,7 +424,10 @@ flowchart TD
 Khoá chỉ đọc từ `OPENAI_API_KEY`. Thiếu khoá: `server_bootstrap` ghi log ERROR (không
 dừng tiến trình) và các lời gọi LLM thất bại theo đường dự phòng an toàn. Hết hạn mức
 OpenAI (429 `insufficient_quota`) được phân loại `QUOTA_EXHAUSTED`: job CV được retry/DLQ,
-phỏng vấn trực tiếp dùng nhánh dự phòng tất định.
+phỏng vấn trực tiếp dùng nhánh dự phòng tất định. Nếu có `CLAUDE_API_KEY`, `generate_json`
+trước đó thử một lần Claude (`AnthropicChatClient`, `llm_client/fallback.py`) khi chuỗi model OpenAI cạn
+(quota, 429, 5xx/timeout, đầu ra sai, khoá bị từ chối); làn trực tiếp bỏ qua nếu ngân sách còn < 4s; hai bên
+cùng lỗi thì ném lỗi OpenAI gốc.
 
 **Timeout ở tầng LLMService**
 

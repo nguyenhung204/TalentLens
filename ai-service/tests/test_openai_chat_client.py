@@ -119,7 +119,7 @@ class TestInit:
     def test_describe_has_no_key(self) -> None:
         info = _client(fallback_models=["x"]).describe()
         assert info == {"provider": "openai", "base_url": "https://api.openai.com/v1",
-                        "models": ["gpt-4.1", "x"], "has_key": True}
+                        "models": ["gpt-4.1", "x"], "has_key": True, "fallback": None}
         assert FAKE_KEY not in json.dumps(info)
 
 
