@@ -45,3 +45,28 @@ def test_adjudication_rejects_invented_sentence(monkeypatch):
         candidate_name="Hung Nguyen",
         cv_and_jd_context="Full stack",
     ) is None
+
+
+def test_client_none_without_openai_key(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    transcript_adjudication._client.cache_clear()
+    try:
+        assert transcript_adjudication._client() is None
+    finally:
+        transcript_adjudication._client.cache_clear()
+
+
+def test_client_is_openai_fast_role_without_fallbacks(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-real")
+    monkeypatch.setenv("LLM_FAST_MODEL", "gpt-4o-mini")
+    monkeypatch.delenv("RICH_MEDIA_ADJUDICATION_MODEL", raising=False)
+    monkeypatch.setenv("RICH_MEDIA_ADJUDICATION_TIMEOUT", "7")
+    transcript_adjudication._client.cache_clear()
+    try:
+        client = transcript_adjudication._client()
+        assert client is not None
+        info = client.describe()
+        assert info["models"] == ["gpt-4o-mini"]
+        assert info["has_key"] is True
+    finally:
+        transcript_adjudication._client.cache_clear()

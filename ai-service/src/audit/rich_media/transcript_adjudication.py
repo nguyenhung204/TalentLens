@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import os
 import re
-import json
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from functools import lru_cache
 from typing import Any
 
-import requests
+from cv_analysis.llm_client.settings import api_key_from_env
+from cv_analysis.llm_provider import create_llm_client
 
 _TOKEN = re.compile(r"[\w+#.-]+", re.UNICODE)
 _MARKETING = re.compile(r"\b(?:subscribe|video|like\s*(?:and|&)\s*share)\b", re.I)
@@ -48,53 +48,15 @@ def _is_conservative_repair(base: str, proposed: str, glossary: str) -> bool:
 
 @lru_cache(maxsize=1)
 def _client() -> Any | None:
-    key = os.environ.get("GROQ_API_KEY", "").strip()
-    if not key:
+    """OpenAI fast-role client (``LLM_FAST_MODEL``); ``None`` without an API key."""
+    if not api_key_from_env():
         return None
-    return _GroqJSONClient(
-        api_key=key,
-        model=(
-            os.environ.get("RICH_MEDIA_ADJUDICATION_MODEL")
-            or os.environ.get("GROQ_MODEL")
-            or "openai/gpt-oss-20b"
-        ),
-        base_url=os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
+    return create_llm_client(
+        role="fast",
+        model=os.environ.get("RICH_MEDIA_ADJUDICATION_MODEL") or None,
         timeout=float(os.environ.get("RICH_MEDIA_ADJUDICATION_TIMEOUT", "12")),
+        fallback_models=[],
     )
-
-
-class _GroqJSONClient:
-    def __init__(self, *, api_key: str, model: str, base_url: str, timeout: float) -> None:
-        self._api_key, self._model = api_key, model
-        self._url = f"{base_url.rstrip('/')}/chat/completions"
-        self._timeout = timeout
-
-    def generate_json(
-        self,
-        *,
-        system_prompt: str,
-        user_prompt: str,
-        temperature: float,
-        max_tokens: int,
-    ) -> dict[str, Any]:
-        response = requests.post(
-            self._url,
-            headers={"Authorization": f"Bearer {self._api_key}"},
-            json={
-                "model": self._model,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "response_format": {"type": "json_object"},
-            },
-            timeout=self._timeout,
-        )
-        response.raise_for_status()
-        content = response.json()["choices"][0]["message"]["content"]
-        return json.loads(content)
 
 
 def adjudicate_transcript(

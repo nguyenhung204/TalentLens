@@ -144,7 +144,7 @@ def test_merge_is_skipped_when_disabled_unavailable_or_failing(monkeypatch):
     monkeypatch.setattr(transcript_merge, "_client", lambda: None)
     assert merge_transcripts(**kwargs) is None
     monkeypatch.setattr(
-        transcript_merge, "_client", lambda: _client(RuntimeError("groq down"))
+        transcript_merge, "_client", lambda: _client(RuntimeError("llm down"))
     )
     assert merge_transcripts(**kwargs) is None
 
