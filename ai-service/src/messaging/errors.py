@@ -16,11 +16,11 @@ rich-media worker images ship a minimal subset of ``src/``.
 
 from __future__ import annotations
 
-# FailureClassification values (cv_analysis.groq_client) that mean "try again
+# FailureClassification values (cv_analysis.llm_client) that mean "try again
 # later" rather than "this input is bad". Compared by value so the slim worker
 # images never need the LLM client package.
 TRANSIENT_LLM_CLASSIFICATIONS = frozenset(
-    {"rate_limit_exhausted", "transient_infra_error", "lane_saturated"}
+    {"rate_limit_exhausted", "quota_exhausted", "transient_infra_error", "lane_saturated"}
 )
 
 # Guard against pathological exception chains (``raise X from Y`` loops).

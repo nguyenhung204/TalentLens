@@ -1,7 +1,7 @@
-"""OpenAI-compatible LLM client: model chain, provider fallback, budgets, lanes.
+"""OpenAI LLM client: model chain, param adaptation, budgets, lanes.
 
 Split by responsibility:
-  errors   — FailureClassification / GroqLLMClientError
+  errors   — FailureClassification / LLMClientError
   health   — per-model cooldown + availability registry
   budget   — caller deadline / liveness / lane (context-local)
   lanes    — bounded semaphores per (provider endpoint, lane)
@@ -9,7 +9,9 @@ Split by responsibility:
   classification — HTTP/transport failure -> FailureClassification
   attempts — per-attempt budget checks + lane slot
   chain_state — chain bookkeeping / exhausted error
-  client   — GroqLLMClient (chain orchestration + transport)
+  settings — env configuration (models per role, base URL, lane helpers)
+  request_params — per-model-family parameters + ParamOverrides
+  client   — OpenAIChatClient (chain orchestration + transport)
   prompt_safety — delimiting untrusted text inside prompts
 """
 
@@ -22,19 +24,23 @@ from .budget import (
     llm_call_budget,
     remaining_llm_budget,
 )
-from .client import GroqLLMClient
-from .errors import FailureClassification, GroqLLMClientError
+from .client import OpenAIChatClient
+from .errors import FailureClassification, LLMClientError
 from .health import ModelHealthRegistry, model_health_registry
 from .lanes import LaneRegistry, LaneSpec, lane_registry, provider_endpoint_key
 from .prompt_safety import UNTRUSTED_DATA_NOTICE, untrusted_block
+from .request_params import ParamOverrides, param_overrides
+from .settings import LLMSettings, load_settings
 
 __all__ = [
     "LANE_BATCH",
     "LANE_EVAL",
     "LANE_LIVE",
     "FailureClassification",
-    "GroqLLMClient",
-    "GroqLLMClientError",
+    "LLMClientError",
+    "LLMSettings",
+    "OpenAIChatClient",
+    "ParamOverrides",
     "LLMCallBudget",
     "LaneRegistry",
     "LaneSpec",
@@ -42,8 +48,10 @@ __all__ = [
     "UNTRUSTED_DATA_NOTICE",
     "current_llm_budget",
     "lane_registry",
+    "load_settings",
     "llm_call_budget",
     "model_health_registry",
+    "param_overrides",
     "provider_endpoint_key",
     "remaining_llm_budget",
     "untrusted_block",

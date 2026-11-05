@@ -14,7 +14,7 @@ from typing import Iterator
 
 import grpc
 
-from cv_analysis.groq_client import FailureClassification, GroqLLMClientError
+from cv_analysis.llm_client import FailureClassification, LLMClientError
 from interview.application.errors import LLMServiceError
 
 logger = logging.getLogger(__name__)
@@ -23,18 +23,19 @@ _STATUS_BY_CLASSIFICATION: dict[FailureClassification, grpc.StatusCode] = {
     FailureClassification.BUDGET_EXHAUSTED: grpc.StatusCode.DEADLINE_EXCEEDED,
     FailureClassification.LANE_SATURATED: grpc.StatusCode.RESOURCE_EXHAUSTED,
     FailureClassification.RATE_LIMIT_EXHAUSTED: grpc.StatusCode.RESOURCE_EXHAUSTED,
+    FailureClassification.QUOTA_EXHAUSTED: grpc.StatusCode.RESOURCE_EXHAUSTED,
 }
 _DEFAULT_STATUS = grpc.StatusCode.UNAVAILABLE
 _MAX_CAUSE_DEPTH = 8
 
 
 def llm_failure_classification(exc: BaseException) -> FailureClassification | None:
-    """Classification of the first GroqLLMClientError in the exception chain."""
+    """Classification of the first LLMClientError in the exception chain."""
     current: BaseException | None = exc
     for _ in range(_MAX_CAUSE_DEPTH):
         if current is None:
             return None
-        if isinstance(current, GroqLLMClientError):
+        if isinstance(current, LLMClientError):
             return current.classification
         current = current.__cause__ or current.__context__
     return None
@@ -60,7 +61,7 @@ def llm_failures_as_grpc_status(
     """
     try:
         yield
-    except (LLMServiceError, GroqLLMClientError) as exc:
+    except (LLMServiceError, LLMClientError) as exc:
         code = grpc_status_for_llm_failure(exc)
         classification = llm_failure_classification(exc)
         label = classification.value if classification else "llm_error"

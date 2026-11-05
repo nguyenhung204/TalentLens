@@ -1,8 +1,8 @@
-"""ModelHealthRegistry and lane-semaphore unit tests (split from test_groq_llm_client)."""
+"""ModelHealthRegistry and lane-semaphore unit tests (split from test_openai_chat_client)."""
 
 from __future__ import annotations
 
-from cv_analysis.groq_client import ModelHealthRegistry
+from cv_analysis.llm_client import ModelHealthRegistry
 
 
 class TestHealthRegistry:
@@ -53,7 +53,7 @@ class TestConcurrentRequests:
         )
 
         registry = LaneRegistry({LANE_BATCH: LaneSpec(max_concurrent=2, acquire_timeout=1.0)})
-        endpoint = provider_endpoint_key("https://api.groq.com/openai/v1")
+        endpoint = provider_endpoint_key("https://llm-proxy.example.com/v1")
         semaphore = registry.semaphore(endpoint, LANE_BATCH)
 
         assert semaphore is registry.semaphore(endpoint, LANE_BATCH)

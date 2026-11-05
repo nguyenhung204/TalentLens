@@ -10,10 +10,10 @@ import pytest
 
 import ai_service_pb2 as pb2
 from ai_servicer import AIServiceServicer
-from cv_analysis.groq_client import (
+from cv_analysis.llm_client import (
     LANE_EVAL,
     FailureClassification,
-    GroqLLMClientError,
+    LLMClientError,
     current_llm_budget,
 )
 from infrastructure.service_registry import ServiceRegistry
@@ -41,8 +41,8 @@ def _context() -> MagicMock:
 
 def _wrapped(classification: FailureClassification | None) -> LLMServiceError:
     try:
-        raise GroqLLMClientError("boom", classification=classification)
-    except GroqLLMClientError as cause:
+        raise LLMClientError("boom", classification=classification)
+    except LLMClientError as cause:
         try:
             raise LLMServiceError("failed", operation="x") from cause
         except LLMServiceError as exc:

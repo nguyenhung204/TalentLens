@@ -7,7 +7,7 @@ import time
 
 from . import budget as _budget
 from .budget import current_llm_budget, remaining_llm_budget
-from .errors import FailureClassification, GroqLLMClientError
+from .errors import FailureClassification, LLMClientError
 from .lanes import acquire_lane_slot
 
 
@@ -22,7 +22,7 @@ def attempt_timeout(model: str, client_timeout: float) -> float | None:
     if budget is None:
         return None
     if budget.cancelled():
-        raise GroqLLMClientError(
+        raise LLMClientError(
             f"LLM call abandoned before model={model}: caller is no longer active",
             model=model,
             classification=FailureClassification.BUDGET_EXHAUSTED,
@@ -31,7 +31,7 @@ def attempt_timeout(model: str, client_timeout: float) -> float | None:
     if remaining is None:
         return None
     if remaining < _budget.MIN_ATTEMPT_SECONDS:
-        raise GroqLLMClientError(
+        raise LLMClientError(
             f"LLM budget exhausted before model={model} "
             f"(remaining={max(remaining, 0.0):.2f}s)",
             model=model,

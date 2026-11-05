@@ -3,8 +3,9 @@
 Each (provider endpoint, lane) pair owns its own semaphore, so:
   * live interview turns never queue behind scoring or CV/JD batch jobs;
   * interview scoring never queues behind a burst of CV analyzers;
-  * an OpenAI-backed interview client never consumes Groq slots (and the
-    other way round), because the endpoint is part of the key.
+  * clients pointed at different endpoints (e.g. an OpenAI proxy vs the
+    official API) never consume each other's slots, because the endpoint is
+    part of the key.
 Acquires are bounded: a saturated lane fails fast with LANE_SATURATED
 (callers already have deterministic fallbacks / Temporal retries) instead
 of blocking a gRPC worker forever.
@@ -12,30 +13,21 @@ of blocking a gRPC worker forever.
 
 from __future__ import annotations
 
-import os
 import threading
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
 from . import budget as _budget
-from .budget import LANE_BATCH, LANE_EVAL, LANE_LIVE, LLMCallBudget, env_float
-from .errors import FailureClassification, GroqLLMClientError
+from .budget import LANE_BATCH, LANE_EVAL, LANE_LIVE, LLMCallBudget
+from .errors import FailureClassification, LLMClientError
+from .settings import env_float, env_int
 
 DEFAULT_LIVE_MAX_CONCURRENT = 8
 DEFAULT_EVAL_MAX_CONCURRENT = 4
-DEFAULT_BATCH_MAX_CONCURRENT = 2
+DEFAULT_BATCH_MAX_CONCURRENT = 4
 DEFAULT_LIVE_ACQUIRE_TIMEOUT = 3.0
 DEFAULT_EVAL_ACQUIRE_TIMEOUT = 120.0
 DEFAULT_BATCH_ACQUIRE_TIMEOUT = 300.0
-
-
-def _env_int(name: str, default: int) -> int:
-    raw = os.environ.get(name, "").strip()
-    try:
-        value = int(raw) if raw else default
-    except ValueError:
-        return default
-    return value if value > 0 else default
 
 
 @dataclass(frozen=True)
@@ -45,20 +37,18 @@ class LaneSpec:
 
 
 def lane_specs_from_env() -> dict[str, LaneSpec]:
-    # GROQ_* names are kept for existing deployments; they size every
-    # provider's lane of that kind, not only Groq's.
     return {
         LANE_LIVE: LaneSpec(
-            _env_int("GROQ_LIVE_MAX_CONCURRENT_CALLS", DEFAULT_LIVE_MAX_CONCURRENT),
-            env_float("GROQ_LIVE_ACQUIRE_TIMEOUT_SECONDS", DEFAULT_LIVE_ACQUIRE_TIMEOUT),
+            env_int("LLM_LIVE_MAX_CONCURRENT_CALLS", DEFAULT_LIVE_MAX_CONCURRENT),
+            env_float("LLM_LIVE_ACQUIRE_TIMEOUT_SECONDS", DEFAULT_LIVE_ACQUIRE_TIMEOUT),
         ),
         LANE_EVAL: LaneSpec(
-            _env_int("LLM_EVAL_MAX_CONCURRENT_CALLS", DEFAULT_EVAL_MAX_CONCURRENT),
+            env_int("LLM_EVAL_MAX_CONCURRENT_CALLS", DEFAULT_EVAL_MAX_CONCURRENT),
             env_float("LLM_EVAL_ACQUIRE_TIMEOUT_SECONDS", DEFAULT_EVAL_ACQUIRE_TIMEOUT),
         ),
         LANE_BATCH: LaneSpec(
-            _env_int("GROQ_MAX_CONCURRENT_CALLS", DEFAULT_BATCH_MAX_CONCURRENT),
-            env_float("GROQ_BATCH_ACQUIRE_TIMEOUT_SECONDS", DEFAULT_BATCH_ACQUIRE_TIMEOUT),
+            env_int("LLM_BATCH_MAX_CONCURRENT_CALLS", DEFAULT_BATCH_MAX_CONCURRENT),
+            env_float("LLM_BATCH_ACQUIRE_TIMEOUT_SECONDS", DEFAULT_BATCH_ACQUIRE_TIMEOUT),
         ),
     }
 
@@ -117,7 +107,7 @@ def acquire_lane_slot(
     if remaining is not None:
         wait = max(0.0, min(wait, remaining - _budget.MIN_ATTEMPT_SECONDS))
     if not semaphore.acquire(timeout=wait):
-        raise GroqLLMClientError(
+        raise LLMClientError(
             f"LLM {lane} lane saturated (waited {wait:.1f}s) for model={model}",
             model=model,
             classification=FailureClassification.LANE_SATURATED,

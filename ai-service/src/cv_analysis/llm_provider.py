@@ -1,9 +1,9 @@
-"""LLM provider factory for CV analysis (Groq | local fine-tuned).
+"""LLM provider factory (OpenAI | local fine-tuned).
 
 Hybrid architecture:
   - RAG (ATSKnowledgeStore) supplies dynamic knowledge context in prompts
   - This module selects the generation backend:
-      LLM_PROVIDER=groq      → Groq cloud (default)
+      LLM_PROVIDER=openai    → OpenAI chat completions (default)
       LLM_PROVIDER=local_ft  → OpenAI-compatible local endpoint (vLLM/TGI/Ollama)
 
 Both backends expose generate_json(...) with the same signature so analyzers
@@ -15,11 +15,12 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Callable, Protocol, runtime_checkable
 
 import httpx
 
-from .groq_client import GroqLLMClient, GroqLLMClientError
+from .llm_client import LLMClientError, OpenAIChatClient
+from .llm_client.settings import ROLE_HEAVY, load_settings
 
 logger = logging.getLogger(__name__)
 
@@ -95,18 +96,18 @@ class LocalFTClient:
             response = self._client.post(url, json=payload)
             response.raise_for_status()
         except httpx.HTTPStatusError as e:
-            raise GroqLLMClientError(
+            raise LLMClientError(
                 f"Local FT API error: {e.response.status_code} - {e.response.text}",
                 model=use_model,
                 status_code=e.response.status_code,
             ) from e
         except httpx.TimeoutException as e:
-            raise GroqLLMClientError(
+            raise LLMClientError(
                 f"Local FT timeout after {self._timeout}s on model={use_model}",
                 model=use_model,
             ) from e
         except httpx.ConnectError as e:
-            raise GroqLLMClientError(
+            raise LLMClientError(
                 f"Local FT connection failed for model={use_model}: {e}",
                 model=use_model,
             ) from e
@@ -126,41 +127,70 @@ class LocalFTClient:
                     return json.loads(content[start : end + 1])
                 except json.JSONDecodeError:
                     pass
-        raise GroqLLMClientError(
+        raise LLMClientError(
             f"Failed to parse JSON from local FT response (model={model}): {content[:200]}",
             model=model,
         )
 
 
+_LEGACY_KWARGS_ADAPTER: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+
+
+def register_legacy_kwargs_adapter(adapter: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+    """Temporary hook (job 003 bridge): translate retired kwargs of create_llm_client."""
+    global _LEGACY_KWARGS_ADAPTER
+    _LEGACY_KWARGS_ADAPTER = adapter
+
+
 def create_llm_client(
     provider: str | None = None,
     *,
-    groq_api_key: str | None = None,
-    groq_model: str | None = None,
-    groq_base_url: str | None = None,
-    groq_fallback_models: list[str] | None = None,
+    role: str = ROLE_HEAVY,
+    api_key: str | None = None,
+    model: str | None = None,
+    base_url: str | None = None,
+    fallback_models: list[str] | None = None,
+    use_json_response_format: bool = True,
     timeout: float = 120.0,
     local_ft_base_url: str | None = None,
     local_ft_model: str | None = None,
+    **legacy: Any,
 ) -> LLMClient:
-    """Factory: return GroqLLMClient or LocalFTClient based on LLM_PROVIDER."""
-    name = (provider or os.environ.get("LLM_PROVIDER", "groq")).strip().lower()
+    """Factory: OpenAIChatClient (role heavy|fast|interview) or LocalFTClient.
+
+    Unset model / fallbacks / base URL come from ``llm_client.settings``
+    (``LLM_HEAVY_MODEL`` ... ``INTERVIEW_LLM_MODEL``); the client also exposes
+    ``fast_model`` for callers that need to force the cheap model.
+    """
+    if legacy:
+        if _LEGACY_KWARGS_ADAPTER is None:
+            raise TypeError(
+                f"create_llm_client() got unexpected keyword arguments: {sorted(legacy)}"
+            )
+        translated = _LEGACY_KWARGS_ADAPTER(legacy)
+        api_key = translated.get("api_key", api_key)
+        model = translated.get("model", model)
+        base_url = translated.get("base_url", base_url)
+        fallback_models = translated.get("fallback_models", fallback_models)
+    name = (provider or os.environ.get("LLM_PROVIDER", "openai")).strip().lower()
     if name in ("local_ft", "local", "ft", "finetuned"):
         return LocalFTClient(
             base_url=local_ft_base_url,
             model=local_ft_model,
             timeout=timeout,
         )
-    if name not in ("groq", ""):
-        logger.warning("Unknown LLM_PROVIDER=%s — falling back to groq", name)
+    if name not in ("openai", ""):
+        logger.warning("Unknown LLM_PROVIDER=%s - using openai", name)
 
-    kwargs: dict[str, Any] = {"timeout": timeout}
-    if groq_api_key is not None:
-        kwargs["api_key"] = groq_api_key
-    if groq_model is not None:
-        kwargs["model"] = groq_model
-    if groq_base_url is not None:
-        kwargs["base_url"] = groq_base_url
-    if groq_fallback_models is not None:
-        kwargs["fallback_models"] = groq_fallback_models
-    return GroqLLMClient(**kwargs)
+    settings = load_settings()
+    return OpenAIChatClient(
+        api_key=api_key,
+        model=model or settings.model_for(role),
+        base_url=base_url or settings.base_url,
+        timeout=timeout,
+        fallback_models=(
+            fallback_models if fallback_models is not None else settings.fallbacks_for(role)
+        ),
+        use_json_response_format=use_json_response_format,
+        fast_model=settings.fast_model,
+    )

@@ -2,7 +2,7 @@
 
 Every malformed shape (non-JSON body, missing ``choices``, ``content=None``,
 JSON that is not an object, broken tool arguments) raises a
-``GroqLLMClientError`` classified INVALID_RESPONSE so the model chain moves
+``LLMClientError`` classified INVALID_RESPONSE so the model chain moves
 on to the next model / provider instead of crashing with a raw
 KeyError / TypeError.
 """
@@ -14,14 +14,14 @@ from typing import Any
 
 import httpx
 
-from .errors import FailureClassification, GroqLLMClientError
+from .errors import FailureClassification, LLMClientError
 
 PARSE_ERROR_PREFIX = "Failed to parse"
 _PREVIEW_CHARS = 200
 
 
-def _invalid(message: str, model: str) -> GroqLLMClientError:
-    return GroqLLMClientError(
+def _invalid(message: str, model: str) -> LLMClientError:
+    return LLMClientError(
         message,
         model=model,
         classification=FailureClassification.INVALID_RESPONSE,
@@ -45,6 +45,28 @@ def extract_message(response: httpx.Response, model: str) -> dict[str, Any]:
     if not isinstance(message, dict):
         raise _invalid(f"{PARSE_ERROR_PREFIX} response from model={model}: no message", model)
     return message
+
+
+def extract_usage(response: httpx.Response) -> dict[str, int | None]:
+    """Token usage of a completion (all None when the body carries none)."""
+    usage: Any = None
+    try:
+        data = response.json()
+        usage = data.get("usage") if isinstance(data, dict) else None
+    except ValueError:
+        pass
+    usage = usage if isinstance(usage, dict) else {}
+    details = usage.get("completion_tokens_details")
+    details = details if isinstance(details, dict) else {}
+
+    def _count(value: Any) -> int | None:
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    return {
+        "prompt_tokens": _count(usage.get("prompt_tokens")),
+        "completion_tokens": _count(usage.get("completion_tokens")),
+        "reasoning_tokens": _count(details.get("reasoning_tokens")),
+    }
 
 
 def parse_json_content(content: Any, model: str) -> dict:
