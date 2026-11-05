@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from ..groq_client import GroqLLMClient
+from ..llm_provider import LLMClient
 from ..llm_client.prompt_safety import UNTRUSTED_DATA_NOTICE, untrusted_block
 from ..preprocessing.models import SectionContext
 from .models import SectionAnalysis, WeaknessItem, WeaknessCode
@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 async def analyze_experience_batch(
-    groq_client: GroqLLMClient,
+    llm_client: LLMClient,
     sections: list[SectionContext],
     target_role: str,
     language: str,
@@ -93,7 +93,7 @@ RULES:
     )
 
     try:
-        result = groq_client.generate_json(
+        result = llm_client.generate_json(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             temperature=0.4,

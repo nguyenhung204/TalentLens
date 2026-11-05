@@ -1,7 +1,7 @@
 """Integration tests for end-to-end CV analysis event flow.
 
 Tests the full pipeline: cv.processed event → CVAnalysisService → output events,
-using real components with only GroqLLMClient and AIKafkaProducer mocked.
+using real components with only OpenAIChatClient and AIKafkaProducer mocked.
 
 Validates: Requirements 12.1, 12.4, 12.5, 12.7, 12.9
 """
@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "generate
 from cv_analysis.repository import AnalysisRepository
 from cv_analysis.config import CVAnalysisConfig
 from cv_analysis.service import CVAnalysisService
-from cv_analysis.groq_client import GroqLLMClientError
+from cv_analysis.llm_client import LLMClientError
 from infrastructure.idempotent_store import IdempotentStore
 from messaging.consumer import AIKafkaConsumer
 
@@ -119,12 +119,12 @@ def _make_kafka_message(payload: dict, event_id: str, topic: str = "cv.processed
 @pytest.fixture
 def integration_setup():
     """Wire up real components with mocked LLM and producer."""
-    groq_client = MagicMock()
-    groq_client.generate_json.return_value = _valid_llm_response()
+    llm_client = MagicMock()
+    llm_client.generate_json.return_value = _valid_llm_response()
 
     repository = AnalysisRepository()
     config = CVAnalysisConfig()
-    service = CVAnalysisService(groq_client, repository, config)
+    service = CVAnalysisService(llm_client, repository, config)
 
     idempotent_store = IdempotentStore()
     producer = MagicMock()
@@ -242,10 +242,10 @@ class TestLLMDegradationEventFlow:
     def test_llm_error_publishes_degraded_completed_event(self, integration_setup):
         consumer, service, producer, idempotent_store, repository = integration_setup
 
-        # Make LLM client raise GroqLLMClientError on all calls
-        groq_client = service._groq_client
-        groq_client.generate_json.side_effect = GroqLLMClientError(
-            "Groq API error: 500 - Internal Server Error",
+        # Make LLM client raise LLMClientError on all calls
+        llm_client = service._llm_client
+        llm_client.generate_json.side_effect = LLMClientError(
+            "OpenAI API error: 500 - Internal Server Error",
             model="test-model",
             status_code=500,
         )
@@ -266,9 +266,9 @@ class TestLLMDegradationEventFlow:
     def test_degraded_completed_event_keeps_identity_and_metrics(self, integration_setup):
         consumer, service, producer, idempotent_store, repository = integration_setup
 
-        groq_client = service._groq_client
-        groq_client.generate_json.side_effect = GroqLLMClientError(
-            "Groq API timeout after 120s",
+        llm_client = service._llm_client
+        llm_client.generate_json.side_effect = LLMClientError(
+            "OpenAI API timeout after 120s",
             model="test-model",
             status_code=None,
         )

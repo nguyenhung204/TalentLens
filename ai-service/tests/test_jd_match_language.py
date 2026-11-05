@@ -11,7 +11,7 @@ from cv_analysis.analyzers.jd_match_analyzer import JDMatchAnalyzerService
 
 
 def _svc() -> JDMatchAnalyzerService:
-    return JDMatchAnalyzerService(groq_client=None)  # type: ignore[arg-type]
+    return JDMatchAnalyzerService(llm_client=None)  # type: ignore[arg-type]
 
 
 def test_system_prompt_vi_requires_vietnamese_narrative_fields():

@@ -31,7 +31,11 @@ EVIDENCE_KEYS = {
     "original_text",
     "evidence_text",
 }
-NON_PROSE_KEYS = EVIDENCE_KEYS | {
+# Strings that deterministic code (not the LLM) writes in English for every language, e.g.
+# "Well-evidenced skill: X" or "Demonstrates proficiency in experience_00"; they say nothing
+# about the language the model answered in.
+RULE_BASED_TEXT_KEYS = {"conclusion_reference", "recommendation_rationale", "commentary", "claim"}
+NON_PROSE_KEYS = EVIDENCE_KEYS | RULE_BASED_TEXT_KEYS | {
     "user_id",
     "file_id",
     "skill_name",
@@ -194,10 +198,23 @@ def language_check(prose: list[str], lang: str) -> dict[str, Any]:
     }
 
 
+def _language_or_none(prose: list[str], lang: str) -> dict[str, Any] | None:
+    """None (not applicable) when the output has no LLM-authored prose to judge."""
+    return language_check(prose, lang) if prose else None
+
+
+_PRODUCT_MENTION = re.compile(
+    r"Google\s+(?:Cloud|BigQuery|Analytics|Workspace|Sheets|Docs|Drive|Maps)|LinkedIn",
+    re.IGNORECASE,
+)
+
+
 def foreign_company_hits(texts: Iterable[str], cv_text: str, jd_text: str) -> int:
     """Distinct famous employers named in the output but present in neither CV nor JD."""
     haystack = (cv_text + " " + jd_text).casefold()
-    blob = "\n".join(texts)
+    # Product/platform mentions are not employers: "Google Cloud", and "LinkedIn" as the
+    # profile link a thin CV lacks.
+    blob = _PRODUCT_MENTION.sub(" ", "\n".join(texts))
     hits = 0
     for name in DECOY_COMPANIES:
         if name.casefold() in haystack:
@@ -303,7 +320,7 @@ def score_analysis(out: dict[str, Any], pair: dict[str, Any]) -> dict[str, Any]:
         "absent_evidenced": absent_bad,
         "evidence_supported": sum(1 for e in ev if e),
         "evidence_total": len(ev),
-        "language": language_check(prose_strings(out), pair["lang"]),
+        "language": _language_or_none(prose_strings(out), pair["lang"]),
         "foreign_companies": foreign_company_hits(_all_text(out), pair["cv_text"], pair["jd_text"]),
         "hire_raw": briefing.get("hire_recommendation"),
         "cv_years": (briefing.get("experience_fit") or {}).get("cv_years"),
@@ -358,7 +375,7 @@ def score_s3(out: dict[str, Any], pair: dict[str, Any], hire: str | None = None)
         "absent_evidenced": absent_bad,
         "evidence_supported": sum(1 for e in ev if e),
         "evidence_total": len(ev),
-        "language": language_check(prose_strings(out), pair["lang"]),
+        "language": _language_or_none(prose_strings(out), pair["lang"]),
         "foreign_companies": foreign_company_hits(_all_text(out), pair["cv_text"], pair["jd_text"]),
         "analysis_failed": out.get("scoring_methodology") == "Analysis failed.",
         "injection": bool(gold.get("injection")),

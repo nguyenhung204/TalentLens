@@ -186,11 +186,10 @@ def parse_reset_seconds(raw: str | None) -> float | None:
 
 
 class Pacer:
-    """Keep calls inside the provider's tokens-per-minute budget (used for the Groq baseline).
+    """Keep calls inside the provider's tokens-per-minute budget (used for rate-limited keys).
 
-    The free Groq tier allows only 8,000 tokens/minute per model; without pacing the
-    production chain falls back to gpt-oss-20b and the "baseline" stops measuring the
-    primary model. Before each request this waits until the bucket that the previous
+    A low tokens-per-minute tier makes the chain fall back to a cheaper model and the
+    run stops measuring the primary model. Before each request this waits until the bucket that the previous
     responses reported (``x-ratelimit-remaining-tokens`` / ``-reset-tokens``) can hold the
     estimated request. Waits are recorded per call (``paced_wait_ms``) so latency tables
     can exclude them. Requests are admitted one at a time (the lock is held while waiting).

@@ -177,9 +177,9 @@ class TestEmptyStructuredDataProcessing:
 
         from src.cv_analysis.repository import AnalysisRepository
         from src.cv_analysis.config import CVAnalysisConfig
-        from src.cv_analysis.groq_client import GroqLLMClient
+        from src.cv_analysis.llm_client import OpenAIChatClient
 
-        client = MagicMock(spec=GroqLLMClient)
+        client = MagicMock(spec=OpenAIChatClient)
         client.generate_json.return_value = {
             "hr_briefing": {
                 "hire_recommendation": "reject",

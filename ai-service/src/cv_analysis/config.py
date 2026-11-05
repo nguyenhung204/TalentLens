@@ -7,14 +7,15 @@ from dataclasses import dataclass
 class CVAnalysisConfig:
     """Configuration for CV analysis scoring weights and thresholds."""
 
-    # LLM provider: "groq" (default) or "local_ft" (OpenAI-compatible fine-tuned endpoint)
-    llm_provider: str = "groq"
+    # LLM provider: "openai" (default) or "local_ft" (OpenAI-compatible fine-tuned endpoint)
+    llm_provider: str = "openai"
 
-    # Groq API settings
-    groq_api_key: str = ""
-    groq_model: str = "openai/gpt-oss-120b"
-    groq_base_url: str = "https://api.groq.com/openai/v1"
-    groq_fallback_models: list[str] | None = None  # Defaults to GroqLLMClient.FREE_MODELS
+    # OpenAI settings. Empty / None = take the value from the LLM_* environment
+    # (see cv_analysis.llm_client.settings); the key is read from OPENAI_API_KEY.
+    llm_api_key: str = ""
+    llm_model: str = ""
+    llm_base_url: str = ""
+    llm_fallback_models: list[str] | None = None
 
     # Local fine-tuned model (vLLM / TGI / Ollama OpenAI shim)
     local_ft_base_url: str = "http://host.docker.internal:8000/v1"

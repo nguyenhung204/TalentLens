@@ -1,7 +1,7 @@
 """List prices (USD per 1M tokens) used only to ESTIMATE run cost (gate G10, --max-usd).
 
 Source/date: provider public list prices as recalled by the harness author on
-2026-11-05 (OpenAI API pricing page, Groq cloud pricing page). They were NOT fetched
+2026-11-05 (OpenAI API pricing page; third-party rows are for the recorded baseline). They were NOT fetched
 live; verify against the pages before quoting a cost figure outside this repo. Models
 missing from the table cost ``None`` ("unknown") rather than a guess.
 Costs are integer micro-USD (1 USD = 1_000_000) so sums never accumulate float error.

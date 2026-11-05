@@ -20,13 +20,13 @@ from src.cv_analysis.models import (
     SkillsAnalysisResult,
 )
 from src.cv_analysis.service import CVAnalysisService
-from src.cv_analysis.groq_client import GroqLLMClient
+from src.cv_analysis.llm_client import OpenAIChatClient
 
 
 @pytest.fixture
 def service():
     """Create a CVAnalysisService instance for testing."""
-    client = MagicMock(spec=GroqLLMClient)
+    client = MagicMock(spec=OpenAIChatClient)
     repo = AnalysisRepository()
     config = CVAnalysisConfig()
     return CVAnalysisService(client, repo, config)

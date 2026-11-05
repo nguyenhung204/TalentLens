@@ -13,7 +13,7 @@ import os
 import time
 from typing import Any, Awaitable, Callable
 
-from ..groq_client import GroqLLMClient
+from ..llm_provider import LLMClient
 from ..preprocessing import preprocess_cv
 from ..analyzers.summary_analyzer import analyze_summary
 from ..analyzers.experience_batch import analyze_experience_batch
@@ -45,7 +45,7 @@ async def _run_blocking_analyzer(
     The analyzers never await, so gathering them directly ran them one after
     another on the loop thread. Each gets its own worker thread + loop here,
     making the Stage-2 fan-out actually concurrent (bounded by ``semaphore``;
-    the Groq batch-lane semaphore still caps upstream concurrency).
+    the batch-lane semaphore still caps upstream concurrency).
     """
     def _call() -> Any:
         result = analyzer(*args, **kwargs)
@@ -79,14 +79,14 @@ class CVAnalysisServiceV2:
     Also provides pasted-JD matching via analyze_by_jd_text (CV vs actual JD text).
     """
 
-    def __init__(self, groq_client: GroqLLMClient) -> None:
-        self._groq_client = groq_client
+    def __init__(self, llm_client: LLMClient) -> None:
+        self._llm_client = llm_client
         self._knowledge_store = _load_knowledge_store()
         from ..skill_graph import SkillNormalizer
 
         self._skill_normalizer = SkillNormalizer()
         self._jd_match_analyzer = JDMatchAnalyzerService(
-            groq_client=groq_client,
+            llm_client=llm_client,
             knowledge_store=self._knowledge_store,
             skill_lookup=self._skill_normalizer,
         )
@@ -147,7 +147,7 @@ class CVAnalysisServiceV2:
                 _run_blocking_analyzer(
                     semaphore,
                     analyze_summary,
-                    self._groq_client,
+                    self._llm_client,
                     preprocessed.summary,
                     preprocessed.target_role,
                     len(preprocessed.experience_sections),
@@ -160,7 +160,7 @@ class CVAnalysisServiceV2:
                 _run_blocking_analyzer(
                     semaphore,
                     analyze_experience_batch,
-                    self._groq_client,
+                    self._llm_client,
                     preprocessed.experience_sections,
                     preprocessed.target_role,
                     language,
@@ -169,7 +169,7 @@ class CVAnalysisServiceV2:
                 _run_blocking_analyzer(
                     semaphore,
                     analyze_projects_batch,
-                    self._groq_client,
+                    self._llm_client,
                     preprocessed.project_sections,
                     preprocessed.target_role,
                     language,
@@ -178,7 +178,7 @@ class CVAnalysisServiceV2:
                 _run_blocking_analyzer(
                     semaphore,
                     evaluate_skills,
-                    self._groq_client,
+                    self._llm_client,
                     preprocessed.skills,
                     preprocessed.raw_experience_text,
                     preprocessed.raw_projects_text,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from ..groq_client import GroqLLMClient
+from ..llm_provider import LLMClient
 from ..llm_client.prompt_safety import UNTRUSTED_DATA_NOTICE, untrusted_block
 from ..rag import ATSKnowledgeStore
 from .models import SkillsResult, SkillClassification
@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 async def evaluate_skills(
-    groq_client: GroqLLMClient,
+    llm_client: LLMClient,
     skills: list[str],
     experience_text: str,
     projects_text: str,
@@ -98,7 +98,7 @@ PROJECTS TEXT:
 """
 
     try:
-        result = groq_client.generate_json(
+        result = llm_client.generate_json(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             temperature=0.2,

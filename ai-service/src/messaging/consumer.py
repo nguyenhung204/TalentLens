@@ -68,7 +68,7 @@ _ENV_RETRY_POLICY = retry_policy_from_env()
 MAX_HANDLER_ATTEMPTS = _ENV_RETRY_POLICY.max_attempts
 RETRY_BACKOFF_BASE_SECONDS = _ENV_RETRY_POLICY.backoff_base_seconds
 RETRY_BACKOFF_MAX_SECONDS = _ENV_RETRY_POLICY.backoff_max_seconds
-# CV analysis / JD match handlers make several LLM calls (minutes under Groq
+# CV analysis / JD match handlers make several LLM calls (minutes under provider
 # rate limits). Must exceed worst-case handler time + retry backoff or the
 # broker evicts the consumer mid-job and the record is redelivered elsewhere.
 MAX_POLL_INTERVAL_MS = int(os.environ.get("KAFKA_MAX_POLL_INTERVAL_MS", str(15 * 60 * 1000)))

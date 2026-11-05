@@ -7,10 +7,10 @@
 Examples (from ``ai-service``; the API key is read from the env file INSIDE the process
 and is never printed or written)::
 
-  python scripts/eval/eval_cv_pipeline.py run --label groq-baseline --provider groq \
+  python scripts/eval/eval_cv_pipeline.py run --label openai-final --provider openai \
       --env-file D:/ai-interview/.env --reps 3 --out <dir>
-  python scripts/eval/eval_cv_pipeline.py report --dir <dir> --label groq-baseline
-  python scripts/eval/eval_cv_pipeline.py compare --baseline <dir> --baseline-label groq-baseline \
+  python scripts/eval/eval_cv_pipeline.py report --dir <dir> --label openai-final
+  python scripts/eval/eval_cv_pipeline.py compare --baseline <dir> --baseline-label <baseline-label> \
       --candidate <dir2> --candidate-label openai-final --report <dir2>/compare.md
 """
 
@@ -59,15 +59,15 @@ def cmd_run(args: argparse.Namespace) -> int:
         wanted = {x.strip() for x in args.only_pair.split(",")}
         pairs = [p for p in pairs if p["id"] in wanted]
     loaded = load_env_file(args.env_file)
-    key_var = "GROQ_API_KEY" if args.provider == "groq" else "OPENAI_API_KEY"
+    key_var = "OPENAI_API_KEY"
     if not has_env(key_var):
         print(f"{key_var} is not set (checked environment and --env-file)")
         return 2
-    relevant = ("GROQ_", "OPENAI_", "LLM_", "INTERVIEW_LLM_", "RICH_MEDIA_", "CV_ANALYSIS_")
+    relevant = ("OPENAI_", "LLM_", "INTERVIEW_LLM_", "RICH_MEDIA_", "CV_ANALYSIS_")
     present = [
         n for n in loaded if n.startswith(relevant)
     ]  # names only; unrelated vars are not listed
-    prepare_env(args.provider)
+    prepare_env(args.provider, args.heavy_model, args.fast_model)
     from cv_analysis.llm_client import model_health_registry
 
     model_health_registry.reset()
@@ -101,7 +101,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         running_loop=args.running_loop,
         pace_tpm=args.pace_tpm
         if args.pace_tpm is not None
-        else (8000 if args.provider == "groq" else 0),
+        else 0,
     )
     close = getattr(client, "close", None)
     if callable(close):
@@ -148,7 +148,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="cmd", required=True)
     run = sub.add_parser("run", help="run the surfaces and record results")
     run.add_argument("--label", required=True)
-    run.add_argument("--provider", choices=("groq", "openai"), required=True)
+    run.add_argument("--provider", choices=("openai",), required=True)
     run.add_argument("--env-file", default=None)
     run.add_argument("--pairs", default=str(fixtures.DEFAULT_PAIRS))
     run.add_argument("--reps", type=int, default=3)
@@ -167,7 +167,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--pace-tpm",
         type=int,
         default=None,
-        help="pace calls to this tokens/minute budget (default 8000 for groq, off for openai; 0 = off)",
+        help="pace calls to this tokens/minute budget (default off)",
     )
     run.add_argument(
         "--running-loop",

@@ -3,7 +3,7 @@
 Failure contract (see :mod:`messaging.errors`):
 
 - invalid payload → :class:`PermanentMessageError` (dead-lettered now);
-- transient infrastructure / LLM failures (DB, Kafka, Groq 429 / timeout /
+- transient infrastructure / LLM failures (DB, Kafka, OpenAI 429 / timeout /
   lane saturated) → re-raised so the consumer retries, then dead-letters;
 - content failures (analysis cannot succeed for this CV) → ``*.failed`` event.
 
@@ -208,12 +208,12 @@ def _auto_match_campaign_jd(
 
     from cv_analysis.application import CVAnalysisServiceV2
 
-    groq_client = getattr(cv_analysis_service, "_groq_client", None)
-    if groq_client is None:
-        logger.warning("No groq client for auto JD match")
+    llm_client = getattr(cv_analysis_service, "_llm_client", None)
+    if llm_client is None:
+        logger.warning("No LLM client for auto JD match")
         return
 
-    v2_service = CVAnalysisServiceV2(groq_client)
+    v2_service = CVAnalysisServiceV2(llm_client)
     result = v2_service.analyze_by_jd_text_sync(structured_data, jd_text, AUTO_MATCH_LANGUAGE)
     _store_campaign_jd_match(user_id, file_id, result)
 
@@ -355,7 +355,7 @@ def handle_jd_match_requested(
 
     from cv_analysis.application import CVAnalysisServiceV2
 
-    v2_service = CVAnalysisServiceV2(cv_analysis_service._groq_client)
+    v2_service = CVAnalysisServiceV2(cv_analysis_service._llm_client)
     try:
         result = v2_service.analyze_by_jd_text_sync(structured_data, jd_text, language)
     except Exception as e:

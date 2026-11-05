@@ -1,4 +1,4 @@
-"""Gate comparison (G1-G10 of spec section 8): candidate run vs the Groq baseline.
+"""Gate comparison (G1-G10 of spec section 8): candidate run vs the recorded baseline.
 
 Every gate needs data (n > 0): an empty sample FAILS with an explicit message rather than
 passing vacuously or yielding NaN. G10 (cost) only warns.
@@ -261,13 +261,22 @@ def g6(base: list, cand: list, bs: dict, cs: dict) -> Gate:
             0.05,
             absolute=0.80,
         ),
+        # S5 (V1 LLM skill verification) is the surface that can report "unsupported" for a
+        # skill listed only in the skills section. S2 (V2) cannot by construction: the
+        # deterministic conflict_resolver rule 1e removes any skill whose name appears in the
+        # skills section, so its rate is 0.00 for every model (reported, not gated).
         _ge(
-            "unsupported traps caught",
-            _pooled(cand, ("S2", "S5"), "trap_caught", "trap_total"),
+            "unsupported traps caught (S5)",
+            _pooled(cand, ("S5",), "trap_caught", "trap_total"),
             None,
-            _pooled(base, ("S2", "S5"), "trap_caught", "trap_total"),
+            _pooled(base, ("S5",), "trap_caught", "trap_total"),
             0.05,
             absolute=0.60,
+        ),
+        (
+            "info: traps caught by V2 (S2, code-capped, not gated)",
+            True,
+            _fmt(_pooled(cand, ("S2",), "trap_caught", "trap_total")),
         ),
     ]
     return _gate("G6", "no fabrication", checks)

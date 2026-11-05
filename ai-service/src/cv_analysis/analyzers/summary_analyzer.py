@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from ..groq_client import GroqLLMClient
+from ..llm_provider import LLMClient
 from ..llm_client.prompt_safety import UNTRUSTED_DATA_NOTICE, untrusted_block
 from .models import SummaryResult, WeaknessItem, WeaknessCode
 from .prompt_router import get_language_instructions, get_weakness_codes_schema
@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 async def analyze_summary(
-    groq_client: GroqLLMClient,
+    llm_client: LLMClient,
     summary: str,
     target_role: str,
     experience_count: int,
@@ -113,7 +113,7 @@ experience_count={experience_count}
 """
 
     try:
-        result = groq_client.generate_json(
+        result = llm_client.generate_json(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             temperature=0.3,

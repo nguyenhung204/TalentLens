@@ -28,7 +28,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     load_env_file(args.env_file)
     print(
-        f"keys present: OPENAI_API_KEY={has_env('OPENAI_API_KEY')} GROQ_API_KEY={has_env('GROQ_API_KEY')}"
+        f"keys present: OPENAI_API_KEY={has_env('OPENAI_API_KEY')}"
     )
     import eval_route_turns
 

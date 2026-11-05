@@ -998,7 +998,7 @@ class TestAIKafkaConsumerCVAnalysis:
     ):
         """failureReason should reflect llm_error from service."""
         mock_cv_analysis_service.analyze_sync.side_effect = RuntimeError(
-            "HTTP 500 from Groq"
+            "HTTP 500 from OpenAI"
         )
         mock_cv_analysis_service.last_failure_reason = "llm_error"
 
@@ -1019,5 +1019,5 @@ class TestAIKafkaConsumerCVAnalysis:
         payload = call_kwargs["payload"]
         assert payload["userId"] == "user-le"
         assert payload["fileId"] == "file-le"
-        assert payload["error"] == "HTTP 500 from Groq"
+        assert payload["error"] == "HTTP 500 from OpenAI"
         assert payload["failureReason"] == "llm_error"

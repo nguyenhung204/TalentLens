@@ -9,7 +9,7 @@ from typing import Any
 
 from . import fixtures, metrics
 from .pricing import PRICE_DATE
-from .runner import GROQ_PRIMARY, SURFACES, load_rows
+from .runner import BASELINE_PRIMARY_MODEL, SURFACES, load_rows
 
 HEAVY_USD_PER_CV_SOFT_CAP = 0.30
 
@@ -178,12 +178,12 @@ def summarize(rows: list[dict[str, Any]], label: str) -> dict[str, Any]:
         Counter(str(c.get("limit_kind")) for c in all_calls if c["status"] == 429)
     )
     out["models_served"] = dict(served)
-    out["primary_share_all_calls"] = metrics.ratio(served.get(GROQ_PRIMARY, 0), ok_calls)
+    out["primary_share_all_calls"] = metrics.ratio(served.get(BASELINE_PRIMARY_MODEL, 0), ok_calls)
     out["explicit_fast_model_calls"] = len(explicit)
     # G0 share: calls that asked for the default (primary) model or fell back from it; excludes
     # the V1 agents that hard-code gpt-oss-20b on purpose (context_matcher, interview generator).
     out["primary_share"] = metrics.ratio(
-        sum(1 for c in chain_ok if c["model_served"] == GROQ_PRIMARY), len(chain_ok)
+        sum(1 for c in chain_ok if c["model_served"] == BASELINE_PRIMARY_MODEL), len(chain_ok)
     )
     per_cv = [
         sum(r["surfaces"][s].get("cost_micro_usd", 0) for s in ("S2", "S3") if s in r["surfaces"])
@@ -202,7 +202,7 @@ def _explicit_other_model_calls(rows: list[dict[str, Any]]) -> set[int]:
             seen: set[str | None] = set()
             for c in res["calls"]:
                 sha = c.get("prompt_sha")
-                if c.get("model_requested") != GROQ_PRIMARY and sha not in seen:
+                if c.get("model_requested") != BASELINE_PRIMARY_MODEL and sha not in seen:
                     explicit.add(id(c))
                 seen.add(sha)
     return explicit

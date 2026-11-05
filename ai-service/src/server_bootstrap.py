@@ -91,8 +91,8 @@ def create_registry() -> ServiceRegistry:
     # Initialize LLM Service
     from interview.application import LLMService
 
-    # Interview generation uses Groq Cloud (GROQ_API_KEY) with the free-model
-    # fallback chain in GroqLLMClient. No local Ollama dependency.
+    # Interview generation uses OpenAI (OPENAI_API_KEY) with the model chain of
+    # the interview role. No local Ollama dependency.
     llm_service = LLMService()
     registry.register("llm_service", llm_service)
 
@@ -144,29 +144,27 @@ def create_registry() -> ServiceRegistry:
 
     threading.Thread(target=_preload_rag, name="embeddings-preload", daemon=True).start()
 
-    # Initialize CV Analysis Service (hybrid: Groq or local fine-tuned LLM)
+    # Initialize CV Analysis Service (hybrid: OpenAI or local fine-tuned LLM)
     from cv_analysis.config import CVAnalysisConfig
     from cv_analysis.llm_provider import create_llm_client
     from cv_analysis.repository import AnalysisRepository
     from cv_analysis.application import CVAnalysisService
 
-    groq_api_key = os.environ.get("GROQ_API_KEY", "")
     cv_analysis_config = CVAnalysisConfig(
-        groq_api_key=groq_api_key,
-        llm_provider=os.environ.get("LLM_PROVIDER", "groq"),
+        llm_provider=os.environ.get("LLM_PROVIDER", "openai"),
         local_ft_base_url=os.environ.get(
             "LOCAL_FT_BASE_URL", "http://host.docker.internal:8000/v1"
         ),
         local_ft_model=os.environ.get("LOCAL_FT_MODEL", "cv-evaluator-lora"),
-        groq_model=os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b"),
     )
 
-    groq_client = create_llm_client(
+    llm_client = create_llm_client(
         provider=cv_analysis_config.llm_provider,
-        groq_api_key=groq_api_key,
-        groq_model=cv_analysis_config.groq_model,
-        groq_base_url=cv_analysis_config.groq_base_url,
-        groq_fallback_models=cv_analysis_config.groq_fallback_models,
+        role="heavy",
+        api_key=cv_analysis_config.llm_api_key or None,
+        model=cv_analysis_config.llm_model or None,
+        base_url=cv_analysis_config.llm_base_url or None,
+        fallback_models=cv_analysis_config.llm_fallback_models,
         timeout=cv_analysis_config.llm_timeout_seconds,
         local_ft_base_url=cv_analysis_config.local_ft_base_url,
         local_ft_model=cv_analysis_config.local_ft_model,
@@ -176,7 +174,7 @@ def create_registry() -> ServiceRegistry:
     registry.register("analysis_repository", analysis_repository)
 
     cv_analysis_service = CVAnalysisService(
-        groq_client=groq_client,
+        llm_client=llm_client,
         analysis_repository=analysis_repository,
         config=cv_analysis_config,
     )

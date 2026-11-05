@@ -20,10 +20,10 @@ from src.extraction.jd_analyzer import JDAnalysisResult
 
 def _make_service(config: CVAnalysisConfig | None = None) -> CVAnalysisService:
     """Create a CVAnalysisService with mocked dependencies for unit testing."""
-    groq_client = MagicMock()
+    llm_client = MagicMock()
     analysis_repository = MagicMock()
     cfg = config or CVAnalysisConfig()
-    return CVAnalysisService(groq_client, analysis_repository, cfg)
+    return CVAnalysisService(llm_client, analysis_repository, cfg)
 
 
 def _make_jd(

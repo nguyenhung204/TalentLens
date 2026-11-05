@@ -22,7 +22,7 @@ from src.cv_analysis.models import (
     QuantifiableAchievementResult,
 )
 from src.cv_analysis.service import CVAnalysisService
-from src.cv_analysis.groq_client import GroqLLMClientError
+from src.cv_analysis.llm_client import LLMClientError
 
 
 # --- Strategies ---
@@ -83,14 +83,14 @@ def structured_data_with_experience(draw: st.DrawFn) -> dict[str, list[str]]:
 
 def _make_service_with_failing_llm() -> CVAnalysisService:
     """Create a CVAnalysisService where the LLM client raises connection error."""
-    groq_client = MagicMock()
-    groq_client.generate_json.side_effect = GroqLLMClientError(
-        "Groq API connection failed for model=test: Connection refused",
+    llm_client = MagicMock()
+    llm_client.generate_json.side_effect = LLMClientError(
+        "OpenAI API connection failed for model=test: Connection refused",
         model="test-model",
     )
     analysis_repository = MagicMock()
     config = CVAnalysisConfig()
-    return CVAnalysisService(groq_client, analysis_repository, config)
+    return CVAnalysisService(llm_client, analysis_repository, config)
 
 
 def _analyze_with_llm_unavailable(

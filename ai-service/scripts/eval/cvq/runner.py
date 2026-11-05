@@ -27,7 +27,8 @@ from .pricing import PRICE_SOURCE, cost_micro_usd
 from .recorder import CallRecorder, Pacer, redact
 
 SURFACES = ("S1", "S2", "S3", "S4", "S5")
-GROQ_PRIMARY = "openai/gpt-oss-120b"
+# Primary model of the recorded pre-migration baseline (used only to read those artifacts).
+BASELINE_PRIMARY_MODEL = "openai/gpt-oss-120b"
 HARNESS_VERSION = "1"
 
 
@@ -35,16 +36,9 @@ HARNESS_VERSION = "1"
 def build_client(
     provider: str, heavy: str | None = None, fast: str | None = None, timeout: float = 120.0
 ) -> Any:
-    """Groq: the production Groq chain with the OpenAI fallback switched OFF (pure Groq)."""
-    if provider == "groq":
-        from cv_analysis.llm_client import GroqLLMClient
-
-        return GroqLLMClient(
-            api_key=os.environ.get("GROQ_API_KEY", ""),
-            openai_api_key="",
-            timeout=timeout,
-            **({"model": heavy} if heavy else {}),
-        )
+    """The production client (``create_llm_client(role="heavy")``) with optional model override."""
+    if provider != "openai":
+        raise ValueError(f"unsupported provider {provider!r}; only 'openai' remains")
     from cv_analysis.llm_provider import create_llm_client
 
     if "role" not in inspect.signature(create_llm_client).parameters:
@@ -57,14 +51,19 @@ def build_client(
     return create_llm_client(role="heavy", **kwargs)  # type: ignore[call-arg]
 
 
-def prepare_env(provider: str) -> None:
+def prepare_env(
+    provider: str, heavy: str | None = None, fast: str | None = None
+) -> None:
     """Make the process environment match the provider under test (never prints values)."""
     os.environ["ANALYSIS_REPOSITORY_PERSIST"] = "false"
-    if provider == "groq":
-        # extract_with_llm builds its own client from the environment: remove every OpenAI
-        # credential so the baseline is Groq only and cannot silently fall back.
-        for name in ("OPENAI_API_KEY", "INTERVIEW_LLM_API_KEY"):
-            os.environ.pop(name, None)
+    if provider == "openai":
+        os.environ["LLM_PROVIDER"] = "openai"  # an old .env may still say another provider
+        # S1 (extract_with_llm) and S4 build their own client from the environment, so the
+        # model roles under test must be visible there too, not only on the shared client.
+        if heavy:
+            os.environ["LLM_HEAVY_MODEL"] = heavy
+        if fast:
+            os.environ["LLM_FAST_MODEL"] = fast
 
 
 # -- surfaces ----------------------------------------------------------------
