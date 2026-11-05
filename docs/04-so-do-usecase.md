@@ -23,7 +23,7 @@
 | **Recruiter (HR)** | Chính | Nhân sự quản lý tuyển dụng | JWT có `roles` chứa `recruiter`, đồng thời là bản ghi trong `organization_members` |
 | **Organization Owner** | Chính | Chuyên biệt hoá của Recruiter, người tạo tổ chức | `organization_members.role = 'owner'` |
 | **System Admin** | Chính | Quản trị hệ thống | JWT có `roles` chứa `admin` |
-| **LLM Provider** | Phụ (hệ thống ngoài) | OpenAI hoặc Groq | Gọi HTTPS từ AI Service |
+| **LLM Provider** | Phụ (hệ thống ngoài) | OpenAI | Gọi HTTPS từ AI Service |
 | **Resend** | Phụ (hệ thống ngoài) | Nhà cung cấp gửi email transactional | HTTPS từ `MailDeliveryWorker`, webhook HMAC ngược lại `/mail/webhooks/resend` |
 | **Temporal Server** | Phụ (hệ thống ngoài) | Máy chủ điều phối workflow | gRPC từ Workflow Service |
 | **Scheduler** | Phụ (thời gian) | Kích hoạt tác vụ định kỳ | `RetentionService` (chu kỳ 24h), `AbandonedSessionReaperService` (chu kỳ 5 phút, `ABANDONED_SESSION_REAP_INTERVAL_MS`), `IdleSessionWatchdogService` (chu kỳ 30 giây, `IDLE_WATCHDOG_INTERVAL_MS`), `OutboxRelayWorker` (chu kỳ 2s, `OUTBOX_POLL_INTERVAL_MS`), `MailOutboxRelay` (chu kỳ 1s), `MailDeliveryWorker.recordHeartbeat` (chu kỳ 10s) |

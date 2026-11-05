@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -236,18 +235,12 @@ def cmd_run(args: argparse.Namespace) -> int:
         print("FIXTURE INVALID:\n  " + "\n  ".join(problems))
         return 2
     load_env_file(args.env_file)
-    key_var = "GROQ_API_KEY" if args.provider == "groq" else "OPENAI_API_KEY"
-    if not has_env(key_var):
-        print(f"{key_var} is not set")
+    if not has_env("OPENAI_API_KEY"):
+        print("OPENAI_API_KEY is not set")
         return 2
-    if args.provider == "groq":
-        # Mirror the rich-media-worker service in docker-compose (GROQ_MODEL default gpt-oss-120b).
-        for name in ("OPENAI_API_KEY", "INTERVIEW_LLM_API_KEY", "RICH_MEDIA_ADJUDICATION_MODEL"):
-            os.environ.pop(name, None)
-        os.environ.setdefault("GROQ_MODEL", "openai/gpt-oss-120b")
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
-    pace = args.pace_tpm if args.pace_tpm is not None else (8000 if args.provider == "groq" else 0)
+    pace = args.pace_tpm if args.pace_tpm is not None else 0
     rec = CallRecorder(Pacer(tpm_limit=pace) if pace > 0 else None)
     rec.install()
     rows: list[dict[str, Any]] = []
@@ -309,7 +302,6 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
     run = sub.add_parser("run")
     run.add_argument("--label", required=True)
-    run.add_argument("--provider", choices=("groq", "openai"), default="groq")
     run.add_argument("--env-file", default=None)
     run.add_argument("--pairs", default=str(DEFAULT_PAIRS))
     run.add_argument("--reps", type=int, default=3)
@@ -319,7 +311,7 @@ def main(argv: list[str] | None = None) -> int:
         "--pace-tpm",
         type=int,
         default=None,
-        help="tokens/minute pacing (default 8000 for groq, 0 = off)",
+        help="tokens/minute pacing (default 0 = off)",
     )
     run.set_defaults(func=cmd_run)
     cp = sub.add_parser("compare")

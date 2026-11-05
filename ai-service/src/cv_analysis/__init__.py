@@ -32,7 +32,6 @@ from .config import CVAnalysisConfig
 from .application import CVAnalysisService
 from .repository import AnalysisRepository
 from .rule_based import RuleBasedAnalyzers
-from .groq_client import GroqLLMClient, GroqLLMClientError
 from .llm_client import LLMClientError, OpenAIChatClient
 from .llm_provider import LLMClient, LocalFTClient, create_llm_client
 from .types import JDAnalysisResult
@@ -53,8 +52,6 @@ __all__ = [
     "EmploymentGap",
     "EvidenceReference",
     "FlaggedEntry",
-    "GroqLLMClient",
-    "GroqLLMClientError",
     "HrBriefing",
     "HrExperienceFit",
     "HrInterviewProbe",

@@ -46,7 +46,7 @@ flowchart TB
 
     subgraph EXT["Dịch vụ bên ngoài"]
         RESEND["Resend<br/>(SMTP API + webhook)"]
-        LLM["OpenAI / Groq<br/>(LLM)"]
+        LLM["OpenAI<br/>(LLM)"]
     end
 
     NEXT --> NEST
@@ -183,9 +183,9 @@ với `pywhispercpp` khi `sentence-transformers`/`torch` được nạp sau.
 
 | Mục đích | Nhà cung cấp | Model mặc định | Biến môi trường |
 |----------|--------------|----------------|-----------------|
-| Phỏng vấn trực tiếp (question, evaluate, summary, route) | OpenAI — được chọn khi `OPENAI_API_KEY` (hoặc `INTERVIEW_LLM_API_KEY`) bắt đầu bằng `sk-` | `gpt-4o-mini` | `INTERVIEW_LLM_BASE_URL` (mặc định `https://api.openai.com/v1`), `INTERVIEW_LLM_MODEL`, `INTERVIEW_LLM_TIMEOUT` (mặc định 12 giây — tổng ngân sách cho công việc LLM của một lượt trực tiếp), `INTERVIEW_LLM_LONG_TIMEOUT` (mặc định 180 giây cho tóm tắt/đánh giá) |
-| Phỏng vấn trực tiếp (phương án còn lại) | Groq | `openai/gpt-oss-120b` | `INTERVIEW_GROQ_MODEL`, `INTERVIEW_GROQ_FALLBACK_MODELS` (mặc định trong `docker-compose.yml`: `openai/gpt-oss-20b,qwen/qwen3.6-27b`) |
-| Phân tích CV | Groq (`LLM_PROVIDER=groq`) | `openai/gpt-oss-120b` (`GROQ_MODEL`) | `GROQ_API_KEY`; khi Groq gặp giới hạn TPM/tần suất (413/429) sẽ dùng OpenAI (`OPENAI_API_KEY`, tuỳ chọn `CV_ANALYSIS_OPENAI_MODEL`) làm phương án dự phòng |
+| Phỏng vấn trực tiếp (question, evaluate, summary, route) | OpenAI (nhà cung cấp LLM duy nhất; cần `OPENAI_API_KEY` và tài khoản còn credit) | `gpt-4o-mini` | `OPENAI_BASE_URL` (mặc định `https://api.openai.com/v1`), `INTERVIEW_LLM_MODEL`, `INTERVIEW_LLM_TIMEOUT` (mặc định 12 giây — tổng ngân sách cho công việc LLM của một lượt trực tiếp), `INTERVIEW_LLM_LONG_TIMEOUT` (mặc định 180 giây cho tóm tắt/đánh giá) |
+| Phân tích CV/JD, trích cấu trúc, technical reviewer (vai trò heavy) | OpenAI (`LLM_PROVIDER=openai`) | `gpt-4.1` (`LLM_HEAVY_MODEL`) | `OPENAI_API_KEY`; chuỗi dự phòng `LLM_HEAVY_FALLBACK_MODELS` (mặc định `gpt-4.1-mini,gpt-4o-mini`) |
+| Context matcher, sinh câu hỏi V1, adjudication/merge transcript (vai trò fast) | OpenAI | `gpt-4.1-mini` (`LLM_FAST_MODEL`) | `LLM_FAST_FALLBACK_MODELS` (mặc định `gpt-4o-mini`) |
 | Phân tích CV (tuỳ chọn) | Máy chủ fine-tune cục bộ | `cv-evaluator-lora` | `LOCAL_FT_BASE_URL` (mặc định `http://host.docker.internal:8000/v1`), `LOCAL_FT_MODEL` |
 
 Logic lựa chọn nằm ở hàm khởi tạo `LLMService` (`ai-service/src/interview/llm_service.py`)

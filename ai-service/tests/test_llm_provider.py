@@ -49,9 +49,7 @@ class TestCreateLLMClient:
     def test_unknown_provider_falls_back_to_openai(self) -> None:
         assert isinstance(create_llm_client(provider="whatever", api_key="k"), OpenAIChatClient)
 
-    def test_legacy_kwargs_bridge(self) -> None:
-        client = create_llm_client(groq_api_key="k", groq_model="m", groq_fallback_models=["x"])
-        assert (client._model, client._fallback_models) == ("m", ["x"])
+    def test_retired_kwargs_rejected(self) -> None:
         with pytest.raises(TypeError):
             create_llm_client(bogus=1)
 

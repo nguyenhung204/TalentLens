@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import Any, Callable, Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 import httpx
 
@@ -133,15 +133,6 @@ class LocalFTClient:
         )
 
 
-_LEGACY_KWARGS_ADAPTER: Callable[[dict[str, Any]], dict[str, Any]] | None = None
-
-
-def register_legacy_kwargs_adapter(adapter: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
-    """Temporary hook (job 003 bridge): translate retired kwargs of create_llm_client."""
-    global _LEGACY_KWARGS_ADAPTER
-    _LEGACY_KWARGS_ADAPTER = adapter
-
-
 def create_llm_client(
     provider: str | None = None,
     *,
@@ -154,7 +145,6 @@ def create_llm_client(
     timeout: float = 120.0,
     local_ft_base_url: str | None = None,
     local_ft_model: str | None = None,
-    **legacy: Any,
 ) -> LLMClient:
     """Factory: OpenAIChatClient (role heavy|fast|interview) or LocalFTClient.
 
@@ -162,16 +152,6 @@ def create_llm_client(
     (``LLM_HEAVY_MODEL`` ... ``INTERVIEW_LLM_MODEL``); the client also exposes
     ``fast_model`` for callers that need to force the cheap model.
     """
-    if legacy:
-        if _LEGACY_KWARGS_ADAPTER is None:
-            raise TypeError(
-                f"create_llm_client() got unexpected keyword arguments: {sorted(legacy)}"
-            )
-        translated = _LEGACY_KWARGS_ADAPTER(legacy)
-        api_key = translated.get("api_key", api_key)
-        model = translated.get("model", model)
-        base_url = translated.get("base_url", base_url)
-        fallback_models = translated.get("fallback_models", fallback_models)
     name = (provider or os.environ.get("LLM_PROVIDER", "openai")).strip().lower()
     if name in ("local_ft", "local", "ft", "finetuned"):
         return LocalFTClient(

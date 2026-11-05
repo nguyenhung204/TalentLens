@@ -78,7 +78,7 @@ flowchart LR
     end
 
     subgraph Hệ thống ngoài
-        LLM["LLM Provider<br/>OpenAI / Groq"]
+        LLM["LLM Provider<br/>OpenAI"]
         HF["Hugging Face Hub<br/>(tải model)"]
         RESEND["Resend<br/>(SMTP API)"]
     end

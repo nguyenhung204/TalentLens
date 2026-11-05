@@ -49,7 +49,6 @@ def test_default_init_is_openai_only_and_ignores_retired_env(monkeypatch) -> Non
     monkeypatch.setenv("INTERVIEW_LLM_FALLBACK_MODELS", "gpt-4.1-mini")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://example.invalid/v1")
     monkeypatch.setenv("INTERVIEW_LLM_TIMEOUT", "12")
-    monkeypatch.setenv("GROQ_API_KEY", "retired")
     monkeypatch.setenv("INTERVIEW_LLM_BASE_URL", "https://retired.invalid/v1")
 
     service = LLMService()

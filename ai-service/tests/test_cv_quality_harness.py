@@ -790,7 +790,7 @@ def test_transcript_summary_and_compare_handle_empty_and_pass(tmp_path, capsys):
 
 def test_route_turns_script_no_longer_imports_missing_module():
     text = (_EVAL / "eval_route_turns.py").read_text(encoding="utf-8")
-    assert "interview.groq_client" not in text and "import build_default_llm_client" not in text
+    assert "import build_default_llm_client" not in text
 
 
 def test_harness_files_stay_within_length_limit():

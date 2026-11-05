@@ -399,25 +399,32 @@ phải PCM thô — nhờ đó client có thể phát ngay câu đầu trong khi
 
 ## 13.4. Pipeline LLM — lựa chọn nhà cung cấp
 
-Logic trong hàm khởi tạo `LLMService`:
+OpenAI là nhà cung cấp LLM duy nhất. Mọi lời gọi đi qua một client duy nhất,
+`cv_analysis.llm_client.OpenAIChatClient`; mỗi nơi dùng chọn một **vai trò model**
+(đọc tập trung ở `cv_analysis/llm_client/settings.py`):
+
+| Vai trò | Biến chọn model (mặc định) | Dùng cho |
+|---------|----------------------------|----------|
+| heavy | `LLM_HEAVY_MODEL` (`gpt-4.1`) | CV, JD, trích cấu trúc, technical reviewer |
+| fast | `LLM_FAST_MODEL` (`gpt-4.1-mini`) | context matcher, sinh câu hỏi V1, adjudication/merge transcript |
+| interview | `INTERVIEW_LLM_MODEL` (`gpt-4o-mini`) | phỏng vấn trực tiếp, chấm điểm, tóm tắt, email |
+
+Chuỗi dự phòng (thử lần lượt khi 429/5xx/đầu ra không hợp lệ; chọn model họ khác để có
+hạn mức TPM riêng): heavy `LLM_HEAVY_FALLBACK_MODELS` (`gpt-4.1-mini,gpt-4o-mini`), fast
+`LLM_FAST_FALLBACK_MODELS` (`gpt-4o-mini`), interview `INTERVIEW_LLM_FALLBACK_MODELS` (rỗng).
 
 ```mermaid
 flowchart TD
-    START["LLMService.__init__"] --> KEY["openai_key = OPENAI_API_KEY<br/>hoặc INTERVIEW_LLM_API_KEY (đã trim)"]
-    KEY --> SK{"openai_key bắt đầu<br/>bằng 'sk-'?"}
-
-    SK -->|Có| OAI["provider = 'openai'<br/>base_url = INTERVIEW_LLM_BASE_URL<br/>(mặc định https://api.openai.com/v1)<br/>model = INTERVIEW_LLM_MODEL (mặc định gpt-4o-mini)<br/>fallback_models = [] (danh sách rỗng)<br/>use_json = True"]
-
-    SK -->|Không| GRQ["provider = 'groq'<br/>api_key = GROQ_API_KEY<br/>base_url = GROQ_BASE_URL<br/>(mặc định https://api.groq.com/openai/v1)<br/>model = INTERVIEW_GROQ_MODEL<br/>→ GROQ_MODEL → openai/gpt-oss-120b<br/>fallback_models = INTERVIEW_GROQ_FALLBACK_MODELS<br/>(nếu rỗng thì dùng chuỗi mặc định của GroqLLMClient)<br/>use_json = True"]
-
-    OAI --> TMO["live_timeout = INTERVIEW_LLM_TIMEOUT (mặc định 12s)<br/>timeout client = max(live_timeout,<br/>INTERVIEW_LLM_LONG_TIMEOUT, mặc định 180s)"]
-    GRQ --> TMO
-    TMO --> CLIENT["GroqLLMClient(api_key, model, base_url,<br/>timeout, fallback_models, use_json_response_format)"]
-    CLIENT --> LOG["Log: provider, model, base_url, timeout,<br/>fallback_count, has_key (bool — KHÔNG log khoá)"]
+    START["LLMService.__init__"] --> SET["load_settings(): OPENAI_BASE_URL<br/>(mặc định https://api.openai.com/v1),<br/>INTERVIEW_LLM_MODEL (mặc định gpt-4o-mini),<br/>INTERVIEW_LLM_FALLBACK_MODELS (mặc định rỗng)"]
+    SET --> TMO["live_timeout = INTERVIEW_LLM_TIMEOUT (mặc định 12s)<br/>timeout client = max(live_timeout,<br/>INTERVIEW_LLM_LONG_TIMEOUT, mặc định 180s)"]
+    TMO --> CLIENT["OpenAIChatClient(model, base_url, timeout,<br/>fallback_models, use_json_response_format)<br/>khoá = OPENAI_API_KEY (không log)"]
+    CLIENT --> LOG["Log: provider, model, base_url, timeout,<br/>fallback_count (KHÔNG log khoá)"]
 ```
 
-`GroqLLMClient` được dùng cho **cả hai** nhà cung cấp vì cả hai đều tương thích API
-OpenAI chat completions.
+Khoá chỉ đọc từ `OPENAI_API_KEY`. Thiếu khoá: `server_bootstrap` ghi log ERROR (không
+dừng tiến trình) và các lời gọi LLM thất bại theo đường dự phòng an toàn. Hết hạn mức
+OpenAI (429 `insufficient_quota`) được phân loại `QUOTA_EXHAUSTED`: job CV được retry/DLQ,
+phỏng vấn trực tiếp dùng nhánh dự phòng tất định.
 
 **Timeout ở tầng LLMService**
 
@@ -426,23 +433,20 @@ OpenAI chat completions.
 | `QUESTION_GENERATION_TIMEOUT` | 120.0 giây |
 | `ANSWER_EVALUATION_TIMEOUT` | 120.0 giây |
 | `SESSION_SUMMARY_TIMEOUT` | 180.0 giây (mặc định của `INTERVIEW_LLM_LONG_TIMEOUT`) |
-| `DEFAULT_INTERVIEW_LLM_TIMEOUT` | 12.0 giây — ngân sách tổng cho lượt sống (lời chào / câu hỏi / `RouteNextTurn`), gồm cả chuỗi model dự phòng, OpenAI fallback và sinh lại câu trùng; hết hạn thì nhánh dự phòng tất định của người gọi tiếp quản |
+| `DEFAULT_INTERVIEW_LLM_TIMEOUT` | 12.0 giây — ngân sách tổng cho lượt sống (lời chào / câu hỏi / `RouteNextTurn`), gồm cả chuỗi model dự phòng và sinh lại câu trùng; hết hạn thì nhánh dự phòng tất định của người gọi tiếp quản |
 | `DUPLICATE_REGEN_MIN_SECONDS` | 3.0 giây — chỉ sinh lại câu trùng khi ngân sách còn ≥ mức này |
 
 Chú thích ghi rõ ba hằng đầu đã được nâng lên so với yêu cầu gốc (10s / 15s / 20s)
 để phù hợp suy luận trên CPU; lượt sống bị chặn bởi ngân sách 12 giây qua `llm_call_budget` (làn `LANE_LIVE`).
 
-**Giới hạn đồng thời theo làn** (`cv_analysis/llm_client/lanes.py`): `GROQ_LIVE_MAX_CONCURRENT_CALLS` = 8 (lượt sống),
-`LLM_EVAL_MAX_CONCURRENT_CALLS` = 4 (chấm điểm), `GROQ_MAX_CONCURRENT_CALLS` = 2 (batch/CV).
+**Giới hạn đồng thời theo làn** (`cv_analysis/llm_client/lanes.py`): `LLM_LIVE_MAX_CONCURRENT_CALLS` = 8 (lượt sống),
+`LLM_EVAL_MAX_CONCURRENT_CALLS` = 4 (chấm điểm), `LLM_BATCH_MAX_CONCURRENT_CALLS` = 4 (batch/CV); thời gian chờ chỗ
+`LLM_{LIVE,EVAL,BATCH}_ACQUIRE_TIMEOUT_SECONDS` = 3 / 120 / 300 giây.
 
-**Danh sách model dự phòng Groq mặc định** (mặc định trong `docker-compose.yml`):
-`openai/gpt-oss-20b`, `qwen/qwen3.6-27b`. Khi `INTERVIEW_GROQ_FALLBACK_MODELS` rỗng,
-`GroqLLMClient` dùng chuỗi mặc định nội bộ của nó.
-
-**Phân tích CV dùng client riêng** — `create_llm_client` với `CVAnalysisConfig`:
-`LLM_PROVIDER` (mặc định `groq`), `GROQ_MODEL` (mặc định `openai/gpt-oss-120b`), hoặc
-máy chủ fine-tune cục bộ qua `LOCAL_FT_BASE_URL` (mã mặc định `http://127.0.0.1:8000/v1`; `docker-compose` có thể đặt
-`host.docker.internal`), `LOCAL_FT_MODEL` (mặc định `cv-evaluator-lora`) và `LOCAL_FT_API_KEY` (mặc định `EMPTY`). `CV_ANALYSIS_OPENAI_MODEL` cho phép chọn model OpenAI riêng cho phân tích CV.
+**Phân tích CV** dùng `create_llm_client(role="heavy")` với `CVAnalysisConfig`: `LLM_PROVIDER` (mặc định `openai`; `local_ft` cho
+model tự host), hoặc máy chủ fine-tune cục bộ qua `LOCAL_FT_BASE_URL` (mã mặc định `http://127.0.0.1:8000/v1`; `docker-compose` có thể đặt
+`host.docker.internal`), `LOCAL_FT_MODEL` (mặc định `cv-evaluator-lora`) và `LOCAL_FT_API_KEY` (mặc định `EMPTY`). Họ model suy luận (`gpt-5*`, `o*`)
+được client tự xử lý tham số (`LLM_REASONING_EFFORT` ghi đè).
 
 ## 13.5. Sinh câu hỏi
 
@@ -493,7 +497,7 @@ flowchart TD
     DUP -->|Không| RECORD["record_main_question(accepted_duplicate)<br/>Log 'context_budget.generate_question'<br/>kèm bucket và tokens ước lượng"]
     ACCEPT --> RECORD
     RECORD --> RET["QuestionResponse {<br/>question_id: UUID mới,<br/>question_text (hoặc 'Tell me about your relevant experience.'),<br/>topic (mặc định 'general'),<br/>difficulty_level (mặc định 'medium') }"]
-    CALL -.->|GroqLLMClientError| ERR["Ném LLMServiceError<br/>operation='generate_question'"]
+    CALL -.->|LLMClientError| ERR["Ném LLMServiceError<br/>operation='generate_question'"]
 ```
 
 **Hướng dẫn thích ứng theo độ dài câu trả lời** (`_get_adaptive_instruction`):
@@ -624,7 +628,7 @@ flowchart TD
 
     RAISE --> CATCH1
     VALIDATE -.->|ValidationError| CATCH1["Ghi warn 'RouteNextTurn fallback to next'<br/>return route_next_turn_fallback(lang, 'fallback:{exc}', request)"]
-    TOOLCALL -.->|GroqLLMClientError / TypeError / ValueError / KeyError| CATCH1
+    TOOLCALL -.->|LLMClientError / TypeError / ValueError / KeyError| CATCH1
     TOOLCALL -.->|"Exception khác"| CATCH2["logger.exception<br/>return route_next_turn_fallback(lang, 'unexpected:{exc}')"]
 ```
 
@@ -686,7 +690,7 @@ flowchart TD
     HR -->|Không| SEM
     FLAG --> SEM["_parse_semantic_match(model.semantic_match.model_dump())"]
     SEM --> RET["EvaluationResponse { score, strengths, weaknesses,<br/>improvement_suggestions, follow_up_suggestion,<br/>answer_summary, expected_answer_fit, semantic_match }"]
-    DRAFT -.->|GroqLLMClientError| E1["Ném LLMServiceError operation='evaluate_answer'"]
+    DRAFT -.->|LLMClientError| E1["Ném LLMServiceError operation='evaluate_answer'"]
     LOOP -.->|"Exception khác (pydantic, ...)"| E2["Ném LLMServiceError operation='evaluate_answer'"]
 ```
 
@@ -1077,7 +1081,7 @@ tục làm việc với bản nháp cục bộ — nguyên tắc *fail-soft, kh�
 Cả ba RPC đều do `ai-service/src/mail_ai/capabilities.py` cài đặt, gọi xuống
 `JsonProvider` — một lớp trừu tượng mỏng trên `llm_client`. Lớp này chấp nhận bất kỳ
 client nào có phương thức `generate_json(system_prompt, user_prompt, temperature,
-max_tokens)`, nhờ đó việc chuyển giữa Groq và OpenAI không ảnh hưởng đến logic
+max_tokens)`, nhờ đó việc đổi model hay nhà cung cấp không ảnh hưởng đến logic
 nghiệp vụ.
 
 ### Tám action biên tập nội dung
@@ -1153,7 +1157,7 @@ phỏng vấn trực tuyến sang soạn thảo email.
 ### Fallback khi provider không khả dụng
 
 `MailAICapabilities` chấp nhận `provider: JsonProvider | None`. Khi provider là
-`None` (ví dụ chưa cấu hình `GROQ_API_KEY` / `OPENAI_API_KEY`), `generate_content`
+`None` (ví dụ chưa cấu hình `OPENAI_API_KEY`), `generate_content`
 trả về nguyên `subject` và `body` đầu vào, còn `generate_design` trả về một khung
 HTML tối thiểu với nút CTA bằng tiếng Việt hoặc tiếng Anh tuỳ `language`. Điều này
 giữ cho tính năng *không bao giờ sập* dù thiếu khoá LLM, đồng thời vẫn tuân thủ
@@ -1190,18 +1194,17 @@ bảng dưới chỉ gồm biến môi trường mà mã `ai-service/src` còn �
 | DB | `DB_CONNECT_TIMEOUT` / `DB_POOL_MAX_CONNECTIONS` | `5` giây / `8` |
 | Trạng thái | `IDEMPOTENT_STORE_BACKEND` | `postgres` |
 | Trạng thái | `AI_SESSION_STATE_MAX_ENTRIES` / `AI_SESSION_STATE_TTL_SECONDS` | `5000` / `43200` (12 giờ) |
-| LLM (phỏng vấn) | `OPENAI_API_KEY` / `INTERVIEW_LLM_API_KEY` | — (khoá bắt đầu `sk-` chọn OpenAI) |
-| LLM (phỏng vấn) | `INTERVIEW_LLM_BASE_URL` | `https://api.openai.com/v1` |
+| LLM | `OPENAI_API_KEY` | — (bắt buộc; không log) |
+| LLM | `OPENAI_BASE_URL` | `https://api.openai.com/v1` |
+| LLM | `LLM_HEAVY_MODEL` / `LLM_FAST_MODEL` | `gpt-4.1` / `gpt-4.1-mini` |
+| LLM | `LLM_HEAVY_FALLBACK_MODELS` / `LLM_FAST_FALLBACK_MODELS` | `gpt-4.1-mini,gpt-4o-mini` / `gpt-4o-mini` |
 | LLM (phỏng vấn) | `INTERVIEW_LLM_MODEL` | `gpt-4o-mini` |
+| LLM (phỏng vấn) | `INTERVIEW_LLM_FALLBACK_MODELS` | rỗng |
 | LLM (phỏng vấn) | `INTERVIEW_LLM_TIMEOUT` | `12` giây (ngân sách lượt sống) |
 | LLM (phỏng vấn) | `INTERVIEW_LLM_LONG_TIMEOUT` | `180` giây (client dùng cho chấm điểm/tóm tắt) |
-| LLM (Groq) | `GROQ_API_KEY` | — |
-| LLM (Groq) | `GROQ_BASE_URL` | `https://api.groq.com/openai/v1` |
-| LLM (Groq) | `GROQ_MODEL` | `openai/gpt-oss-120b` |
-| LLM (Groq) | `INTERVIEW_GROQ_MODEL` | `openai/gpt-oss-120b` |
-| LLM (Groq) | `INTERVIEW_GROQ_FALLBACK_MODELS` | rỗng trong mã (dùng chuỗi mặc định của client); `openai/gpt-oss-20b,qwen/qwen3.6-27b` (compose) |
-| LLM (làn đồng thời) | `GROQ_LIVE_MAX_CONCURRENT_CALLS` / `LLM_EVAL_MAX_CONCURRENT_CALLS` / `GROQ_MAX_CONCURRENT_CALLS` | `8` / `4` / `2` |
-| LLM (CV) | `LLM_PROVIDER` | `groq` |
+| LLM (làn đồng thời) | `LLM_LIVE_MAX_CONCURRENT_CALLS` / `LLM_EVAL_MAX_CONCURRENT_CALLS` / `LLM_BATCH_MAX_CONCURRENT_CALLS` | `8` / `4` / `4` |
+| LLM (làn đồng thời) | `LLM_LIVE_ACQUIRE_TIMEOUT_SECONDS` / `LLM_EVAL_...` / `LLM_BATCH_...` | `3` / `120` / `300` |
+| LLM (CV) | `LLM_PROVIDER` | `openai` (hoặc `local_ft`) |
 | LLM (CV) | `LOCAL_FT_BASE_URL` | `http://127.0.0.1:8000/v1` (mã) |
 | LLM (CV) | `LOCAL_FT_MODEL` / `LOCAL_FT_API_KEY` | `cv-evaluator-lora` / `EMPTY` |
 | LLM (CV) | `CV_ANALYSIS_MAX_PARALLEL` / `CV_ANALYSIS_OPENAI_MODEL` | `4` / rỗng |
