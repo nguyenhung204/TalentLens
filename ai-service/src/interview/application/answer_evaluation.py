@@ -8,7 +8,7 @@ from typing import Any
 
 import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
-from cv_analysis.groq_client import GroqLLMClientError
+from cv_analysis.llm_client import LLMClientError
 
 from ..evaluation.critic import run_evaluation_loop, run_summary_loop
 from ..evaluation.prompts import (
@@ -138,7 +138,7 @@ class AnswerEvaluationMixin:
                 semantic_match=semantic_match,
             )
 
-        except GroqLLMClientError as e:
+        except LLMClientError as e:
             elapsed_ms = int((time.monotonic() - start_time) * 1000)
             raise LLMServiceError(
                 f"Answer evaluation failed after {elapsed_ms}ms: {e}",
@@ -259,7 +259,7 @@ class AnswerEvaluationMixin:
                 recommendations=recommendations,
             )
 
-        except GroqLLMClientError as e:
+        except LLMClientError as e:
             elapsed_ms = int((time.monotonic() - start_time) * 1000)
             raise LLMServiceError(
                 f"Session summary generation failed after {elapsed_ms}ms: {e}",

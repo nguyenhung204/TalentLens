@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from ..groq_client import GroqLLMClient
+from ..llm_provider import LLMClient
 from ..rag import ATSKnowledgeStore
 
 from .jd_match_enrichment import enrich_deterministic
@@ -214,11 +214,11 @@ class JDMatchAnalyzerService:
 
     def __init__(
         self,
-        groq_client: GroqLLMClient,
+        llm_client: LLMClient,
         knowledge_store: ATSKnowledgeStore | None = None,
         skill_lookup: "SkillLookup | None" = None,
     ) -> None:
-        self._groq_client = groq_client
+        self._llm_client = llm_client
         self._knowledge_store = knowledge_store
         self._skill_lookup = skill_lookup
 
@@ -245,7 +245,7 @@ class JDMatchAnalyzerService:
             language=language,
         )
 
-        raw = self._groq_client.generate_json(
+        raw = self._llm_client.generate_json(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             temperature=0.15,
@@ -287,7 +287,7 @@ class JDMatchAnalyzerService:
         system_prompt = JD_EXTRACT_SYSTEM_PROMPT
         user_prompt = build_jd_extract_user_prompt(jd_text)
 
-        result = self._groq_client.generate_json(
+        result = self._llm_client.generate_json(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             temperature=0.1,

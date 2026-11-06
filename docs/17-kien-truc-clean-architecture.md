@@ -107,3 +107,14 @@ Những điểm dưới đây được chấp nhận có chủ đích hoặc là
 - **Test PG** (api-gateway và Go) cần Docker (`npm run pg:up`), không chạy trong jest/`go test` mặc định. Test frontend dùng TZ cố định `Asia/Ho_Chi_Minh` (xem `frontend/vitest.config.ts`).
 - **Hành vi lạ giữ nguyên có chủ đích (chưa sửa, cần ticket riêng):** `campaigns.publish` phát `updatedAt` lấy từ `created_at`; `createWithJd` không chạy trong transaction (JD mồ côi nếu tạo campaign lỗi); `listQuestions` ghi hydrate ngoài transaction; `FileService.confirmOrgUpload`/`generatePresignedGet` chưa có caller.
 - **Write-back transcript offline không được làm mất câu của ứng viên** (đã sửa 2026-11-04): `ai-service/src/audit/rich_media/offline_transcription.py` dùng `drops_live_sentence` cho cả `should_prefer_offline` và chốt chặn trong `write_back_answer_text` (kể cả khi LLM adjudicator chọn bản offline). Bản thay thế bị từ chối khi một câu của live còn dưới 70% từ trong nó; khi đó giữ nguyên bản live và lưu bản offline ở `feedback.answer_text_offline` (`transcript_source = live_kept`). Sửa từ chữ cũ cho phép offline ngắn hơn tới 40% ghi đè live (e2e en 2026-11-03: live 2 câu, offline 1 câu, `answer_text` chỉ còn câu sau). Đánh đổi: bản offline sạch hơn nhưng thiếu một câu sẽ không được dùng.
+
+## 8. Client LLM duy nhất
+
+Job `003-openai-only-llm` đưa mọi lời gọi LLM về một nhà cung cấp (OpenAI) và một client.
+
+- Chỉ `ai-service/src/cv_analysis/llm_client` (`OpenAIChatClient`, dựng qua `create_llm_client(role=...)`) được gọi LLM. Không dùng `requests`/`httpx` rời, không thêm client thứ hai, không đọc `os.environ` rải rác cho tên model: biến môi trường LLM đọc tập trung ở `llm_client/settings.py` (vai trò `heavy` / `fast` / `interview` và chuỗi dự phòng của từng vai trò).
+- Khoá chỉ lấy từ `OPENAI_API_KEY`, không đặt trong `LLMSettings`, không xuất hiện trong repr, log hay artifact đo.
+- Đổi model hay prompt phải đo chất lượng trước: `python ai-service/scripts/eval/eval_cv_pipeline.py` (bộ đáp án vàng trong `ai-service/scripts/eval/cvq/`); chỉ đổi mặc định khi đạt ngưỡng của job 003.
+- Test mới dùng fake client (`generate_json`) hoặc `httpx.MockTransport`; không gọi LLM thật trong test.
+- `LLM_PROVIDER=local_ft` là đường duy nhất khác (model tự host); OpenAI là mặc định.
+- Ngoại lệ duy nhất cho "một nhà cung cấp": Claude làm DỰ PHÒNG (`llm_client/anthropic_chat.py` + `fallback.py`, khoá `CLAUDE_API_KEY`), chỉ chạm khi chuỗi OpenAI đã cạn và chỉ cho `generate_json`. Không dùng Claude làm đường chính, không thêm nhà cung cấp thứ ba; test bằng `httpx.MockTransport`; harness đo bằng `eval_cv_pipeline.py run --provider anthropic` (OpenAI bị ép lỗi 401 để dự phòng chạy thật).

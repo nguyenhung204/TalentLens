@@ -3,7 +3,7 @@
 These sit at the *seam* (``cv_analysis.llm_provider.LLMClient``), not at the
 HTTP transport. The previous generation of tests patched ``httpx`` on
 ``LLMService._client`` — one layer too deep — so when the service moved from
-Ollama to Groq/OpenAI the doubles kept silently accepting the old constructor
+Ollama to OpenAI the doubles kept silently accepting the old constructor
 and ~40 tests rotted without anyone noticing. Doubling at the seam means a
 signature change breaks the tests the same day it lands.
 """

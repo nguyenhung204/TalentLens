@@ -49,10 +49,10 @@ def _extract_non_technical_prose(text: str, technical_terms: list[str]) -> str:
 
 def _make_service(config: CVAnalysisConfig | None = None) -> CVAnalysisService:
     """Create a CVAnalysisService with mocked dependencies for unit testing."""
-    groq_client = MagicMock()
+    llm_client = MagicMock()
     analysis_repository = MagicMock()
     cfg = config or CVAnalysisConfig()
-    return CVAnalysisService(groq_client, analysis_repository, cfg)
+    return CVAnalysisService(llm_client, analysis_repository, cfg)
 
 
 def _analyze(
@@ -267,8 +267,8 @@ class TestPropertyBilingualOutputCorrectness:
         service = _make_service()
         vi_llm_result = _make_vietnamese_llm_result(tech_terms)
 
-        # Mock the Groq client to return Vietnamese content
-        service._groq_client.generate_json.return_value = vi_llm_result
+        # Mock the LLM client to return Vietnamese content
+        service._llm_client.generate_json.return_value = vi_llm_result
 
         result = _analyze(
             service,
@@ -320,7 +320,7 @@ class TestPropertyBilingualOutputCorrectness:
         en_llm_result = _make_english_llm_result(tech_terms)
 
         # Mock: English for both calls (en first, vi second in analyze_sync)
-        service._groq_client.generate_json.return_value = en_llm_result
+        service._llm_client.generate_json.return_value = en_llm_result
 
         result = _analyze(
             service,
@@ -368,7 +368,7 @@ class TestPropertyBilingualOutputCorrectness:
         service = _make_service()
         vi_llm_result = _make_vietnamese_llm_result(tech_terms)
 
-        service._groq_client.generate_json.return_value = vi_llm_result
+        service._llm_client.generate_json.return_value = vi_llm_result
 
         result = _analyze(
             service,
@@ -414,7 +414,7 @@ class TestPropertyBilingualOutputCorrectness:
         service = _make_service()
         en_llm_result = _make_english_llm_result(tech_terms)
 
-        service._groq_client.generate_json.return_value = en_llm_result
+        service._llm_client.generate_json.return_value = en_llm_result
 
         result = _analyze(
             service,

@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
 
-from cv_analysis.groq_client import GroqLLMClientError
+from cv_analysis.llm_client import LLMClientError
 from interview.application.errors import LLMServiceError
 from interview.evaluation.session import evaluate_session, max_tokens_for
 
@@ -300,7 +300,7 @@ def test_expected_answer_is_not_truncated_and_kept_with_concepts():
 
 
 def test_truncated_json_retries_once_with_larger_budget():
-    parse_error = GroqLLMClientError("Failed to parse JSON from model=m: {\"per_q", model="m")
+    parse_error = LLMClientError("Failed to parse JSON from model=m: {\"per_q", model="m")
     llm = ScriptedLLM(parse_error, draft(pq(1, 7, ("I send an idempotency key", 1))))
     resp = evaluate_session(llm, request(turn(1, "Retry safety?", EN_Q1)))
     assert resp.per_question[0].score == 7.0
@@ -315,7 +315,7 @@ def test_second_unusable_draft_raises_for_per_question_fallback():
 
 
 def test_transport_error_is_not_retried():
-    llm = ScriptedLLM(GroqLLMClientError("rate limited", model="m", status_code=429))
+    llm = ScriptedLLM(LLMClientError("rate limited", model="m", status_code=429))
     with pytest.raises(LLMServiceError):
         evaluate_session(llm, request(turn(1, "Retry safety?", EN_Q1)))
     assert len(llm.calls) == 1
@@ -335,7 +335,7 @@ def test_contradicting_summary_is_rewritten_from_computed_scores():
 def test_summary_rewrite_failure_falls_back_to_template():
     llm = ScriptedLLM(
         draft(pq(1, 3, ("Em dùng message queue", 1)), summary="Ứng viên xuất sắc."),
-        GroqLLMClientError("boom", model="m"),
+        LLMClientError("boom", model="m"),
     )
     resp = evaluate_session(llm, request(turn(1, "Nhất quán dữ liệu?", VI_Q1), language="vi"))
     assert resp.summary_text.startswith("Điểm tổng 3.0/10")

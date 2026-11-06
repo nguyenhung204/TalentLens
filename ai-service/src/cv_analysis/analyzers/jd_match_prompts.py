@@ -73,6 +73,7 @@ CRITICAL RULES:
 9. Internal numeric scores may exist in JSON for analytics, but narrative fields must stand alone without referring to scores
 10. Prefer interview probes and verification steps over candidate rewrite coaching
 11. Schema angle-bracket examples below are structural only — do not copy their English prose into the output
+12. Score anchors (0-100), so the numbers agree with skill_details: skills_score = 100 x (matched + 0.5 x thin) / number of required skills; keyword_score = 100 x share of the JD's required-skill keywords that appear on the CV; experience_score below 70 when the CV's years/seniority fall short of the JD level; overall_score never above the mean of the three sub-scores
 
 Return ONLY a valid JSON object matching the schema exactly.
 

@@ -41,7 +41,7 @@ DEFAULT_TTL_SECONDS = 3600
 # redelivered or replayed event is still recognised.
 DEFAULT_DURABLE_TTL_SECONDS = 7 * 24 * 3600
 
-# Claim lease: must exceed the slowest handler (CV analysis under Groq rate
+# Claim lease: must exceed the slowest handler (CV analysis under provider rate
 # limits, bounded by the consumer's 15-minute max poll interval) so a live
 # claim is never taken over mid-run; a crashed worker's claim frees after it.
 DEFAULT_CLAIM_LEASE_SECONDS = 20 * 60

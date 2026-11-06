@@ -268,17 +268,30 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required — see .env.example}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required — see .env.example}
       MINIO_BUCKET: interview-platform
-      GROQ_API_KEY: ${GROQ_API_KEY}
-      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
-      # Live interview LLM — OpenAI ChatGPT (gpt-4o-mini for low latency).
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      INTERVIEW_LLM_BASE_URL: ${INTERVIEW_LLM_BASE_URL:-https://api.openai.com/v1}
+      # LLM: OpenAI is the only hosted provider (needs an account with credit).
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?OPENAI_API_KEY is required — see .env.example}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      LLM_PROVIDER: ${LLM_PROVIDER:-openai}
+      LLM_HEAVY_MODEL: ${LLM_HEAVY_MODEL:-gpt-4.1}
+      LLM_FAST_MODEL: ${LLM_FAST_MODEL:-gpt-4.1-mini}
+      LLM_HEAVY_FALLBACK_MODELS: ${LLM_HEAVY_FALLBACK_MODELS:-gpt-4.1-mini,gpt-4o-mini}
+      LLM_FAST_FALLBACK_MODELS: ${LLM_FAST_FALLBACK_MODELS:-gpt-4o-mini}
+      # Optional standby provider (Claude): used ONLY when the OpenAI chain is exhausted.
+      # No CLAUDE_API_KEY -> no standby, never a startup error.
+      CLAUDE_API_KEY: ${CLAUDE_API_KEY:-}
+      LLM_FALLBACK_PROVIDER: ${LLM_FALLBACK_PROVIDER:-anthropic}
+      LLM_FALLBACK_HEAVY_MODEL: ${LLM_FALLBACK_HEAVY_MODEL:-claude-haiku-5-5}
+      LLM_FALLBACK_FAST_MODEL: ${LLM_FALLBACK_FAST_MODEL:-claude-haiku-5-5}
+      # Live interview LLM (gpt-4o-mini for low latency).
       INTERVIEW_LLM_MODEL: ${INTERVIEW_LLM_MODEL:-gpt-4o-mini}
       INTERVIEW_LLM_TIMEOUT: ${INTERVIEW_LLM_TIMEOUT:-12}
+      LLM_LIVE_MAX_CONCURRENT_CALLS: ${LLM_LIVE_MAX_CONCURRENT_CALLS:-8}
+      LLM_EVAL_MAX_CONCURRENT_CALLS: ${LLM_EVAL_MAX_CONCURRENT_CALLS:-4}
+      LLM_BATCH_MAX_CONCURRENT_CALLS: ${LLM_BATCH_MAX_CONCURRENT_CALLS:-4}
+      LLM_LIVE_ACQUIRE_TIMEOUT_SECONDS: ${LLM_LIVE_ACQUIRE_TIMEOUT_SECONDS:-3}
+      LLM_EVAL_ACQUIRE_TIMEOUT_SECONDS: ${LLM_EVAL_ACQUIRE_TIMEOUT_SECONDS:-120}
+      LLM_BATCH_ACQUIRE_TIMEOUT_SECONDS: ${LLM_BATCH_ACQUIRE_TIMEOUT_SECONDS:-300}
       GRPC_MAX_WORKERS: ${GRPC_MAX_WORKERS:-64}
-      INTERVIEW_GROQ_MODEL: ${INTERVIEW_GROQ_MODEL:-openai/gpt-oss-120b}
-      INTERVIEW_GROQ_FALLBACK_MODELS: ${INTERVIEW_GROQ_FALLBACK_MODELS:-openai/gpt-oss-20b,qwen/qwen3.6-27b}
-      LLM_PROVIDER: groq
       DB_HOST: postgres
       DB_PORT: "5432"
       DB_NAME: interview_platform
@@ -437,9 +450,17 @@ services:
       RICH_MEDIA_WHISPER_DEVICE: ${RICH_MEDIA_WHISPER_DEVICE:-auto}
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
-      GROQ_API_KEY: ${GROQ_API_KEY}
-      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
-      RICH_MEDIA_LLM_ADJUDICATION: "true"
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?OPENAI_API_KEY is required — see .env.example}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      LLM_FAST_MODEL: ${LLM_FAST_MODEL:-gpt-4.1-mini}
+      # Optional standby provider (Claude): used ONLY when the OpenAI chain is exhausted.
+      # No CLAUDE_API_KEY -> no standby, never a startup error.
+      CLAUDE_API_KEY: ${CLAUDE_API_KEY:-}
+      LLM_FALLBACK_PROVIDER: ${LLM_FALLBACK_PROVIDER:-anthropic}
+      LLM_FALLBACK_HEAVY_MODEL: ${LLM_FALLBACK_HEAVY_MODEL:-claude-haiku-5-5}
+      LLM_FALLBACK_FAST_MODEL: ${LLM_FALLBACK_FAST_MODEL:-claude-haiku-5-5}
+      RICH_MEDIA_LLM_ADJUDICATION: ${RICH_MEDIA_LLM_ADJUDICATION:-true}
+      RICH_MEDIA_LLM_MERGE: ${RICH_MEDIA_LLM_MERGE:-true}
       WHISPER_N_THREADS: "1"
       OMP_NUM_THREADS: "1"
       RICH_MEDIA_LATCH_SEC: ${RICH_MEDIA_LATCH_SEC:-8}

@@ -27,7 +27,7 @@ from audio.recording import (
     iter_stream_audio,
 )
 from mail_ai import MailAICapabilities
-from cv_analysis.groq_client import LANE_EVAL, LANE_LIVE
+from cv_analysis.llm_client import LANE_EVAL, LANE_LIVE
 from servicer_support.llm_status import llm_failures_as_grpc_status
 from servicer_support.mail_rpcs import MailRpcsMixin
 from servicer_support.rpc_context import (

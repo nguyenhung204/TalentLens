@@ -15,7 +15,7 @@ from ..models import (
     SkillsAnalysisResult,
 )
 from ..types import JDAnalysisResult
-from ..groq_client import GroqLLMClient
+from ..llm_provider import LLMClient
 from ..rule_based import RuleBasedAnalyzers
 from ..agents.context_matcher import ContextMatcher
 from ..agents.technical_reviewer import TechnicalReviewer
@@ -32,19 +32,19 @@ class CVAnalysisService:
 
     def __init__(
         self,
-        groq_client: GroqLLMClient,
+        llm_client: LLMClient,
         analysis_repository: AnalysisRepository,
         config: CVAnalysisConfig,
     ) -> None:
-        self._groq_client = groq_client
+        self._llm_client = llm_client
         self._analysis_repository = analysis_repository
         self._config = config
         self._last_failure_reason: str | None = None
 
         # Agents
         self._skill_normalizer = SkillNormalizer()
-        self._context_matcher = ContextMatcher(groq_client, self._skill_normalizer)
-        self._technical_reviewer = TechnicalReviewer(groq_client, config)
+        self._context_matcher = ContextMatcher(llm_client, self._skill_normalizer)
+        self._technical_reviewer = TechnicalReviewer(llm_client, config)
         self._result_builder = ResultBuilder(config)
         self._validator = ResultValidator()
         self._job_match_analyzer = JobMatchAnalyzer(config)
@@ -99,7 +99,7 @@ class CVAnalysisService:
         # Use V2 pipeline
         try:
             from .section_analysis_service import CVAnalysisServiceV2
-            v2 = CVAnalysisServiceV2(self._groq_client)
+            v2 = CVAnalysisServiceV2(self._llm_client)
             result = v2.analyze_sync(
                 user_id=user_id,
                 file_id=file_id,
@@ -203,7 +203,7 @@ class CVAnalysisService:
 
         # Agent 3: Interview questions (run once)
         interview_questions = self._call_interview_generator(
-            structured_data, skills_analysis
+            structured_data, skills_analysis, language_preference
         )
 
         # --- Job Match Analysis (language-independent) ---
@@ -317,11 +317,12 @@ class CVAnalysisService:
         self,
         structured_data: dict[str, list[str]],
         skills_analysis: SkillsAnalysisResult,
+        language: str = "en",
     ) -> list[InterviewQuestion]:
         """Agent 3: Generate personalized interview questions via dedicated LLM call.
 
         Uses skill analysis to focus questions on well-evidenced skills and
-        probe unsupported claims. Model: openai/gpt-oss-20b (fast).
+        probe unsupported claims. Model: fast role.
         """
         well_evidenced = [a.skill_name for a in skills_analysis.well_evidenced[:8]]
         unsupported = [a.skill_name for a in skills_analysis.unsupported[:5]]
@@ -330,6 +331,12 @@ class CVAnalysisService:
         if not well_evidenced and not unsupported:
             return []
 
+        question_language = (
+            "Write every question and follow-up in Vietnamese; keep technical terms "
+            "(languages, frameworks, tools) in English."
+            if language == "vi"
+            else "Write every question and follow-up in English."
+        )
         prompt = f"""Generate 5 technical interview questions for a candidate based on their CV analysis.
 
 WELL-EVIDENCED SKILLS (ask deeper questions):
@@ -347,6 +354,8 @@ Generate a JSON object with key "questions" containing an array of 5 questions. 
 - "difficulty": "medium" or "hard"
 - "follow_up": a follow-up question to dig deeper
 
+{question_language}
+
 Rules:
 - 3 questions should target well-evidenced skills (test depth)
 - 2 questions should target unsupported skills (verify claims)
@@ -358,11 +367,11 @@ Return ONLY the JSON object."""
         try:
             from ..models import InterviewQuestion as IQ
 
-            result = self._groq_client.generate_json(
+            result = self._llm_client.generate_json(
                 system_prompt="You are a senior technical interviewer. Generate specific, probing interview questions based on CV analysis.",
                 user_prompt=prompt,
                 temperature=0.5,
-                model="openai/gpt-oss-20b",
+                model=getattr(self._llm_client, "fast_model", None),
             )
 
             raw_questions = []

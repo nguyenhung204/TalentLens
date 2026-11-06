@@ -16,9 +16,9 @@ _V2 = "cv_analysis.application.section_analysis_service.CVAnalysisServiceV2"
 
 def _service(repository: MagicMock) -> CVAnalysisService:
     return CVAnalysisService(
-        groq_client=MagicMock(),
+        llm_client=MagicMock(),
         analysis_repository=repository,
-        config=CVAnalysisConfig(groq_api_key="test-key"),
+        config=CVAnalysisConfig(llm_api_key="test-key"),
     )
 
 

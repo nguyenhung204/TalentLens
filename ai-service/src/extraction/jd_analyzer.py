@@ -1,4 +1,4 @@
-"""JDAnalyzerService - Job Description analysis using Groq Cloud.
+"""JDAnalyzerService - Job Description analysis using the OpenAI client.
 
 Extracts competencies, required skills, experience level, and key responsibilities
 from a job description text using structured LLM output.
@@ -12,7 +12,6 @@ Requirements validated: 7.3, 7.4, 7.5
 from __future__ import annotations
 
 import logging
-import os
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -24,8 +23,6 @@ logger = logging.getLogger(__name__)
 
 # Maximum allowed processing time in seconds (Requirement 7.5)
 MAX_PROCESSING_TIME_SECONDS = 20.0
-
-DEFAULT_MODEL = "openai/gpt-oss-120b"
 
 # System prompt for structured JD extraction
 SYSTEM_PROMPT = """You are an expert HR analyst. Given a job description, extract and return a JSON object with the following fields:
@@ -55,28 +52,23 @@ class JDAnalysisResult:
 
 
 class JDAnalyzerService:
-    """Analyzes job descriptions using Groq structured output."""
+    """Analyzes job descriptions using structured LLM output."""
 
     def __init__(
         self,
         llm_client: LLMClient | None = None,
         timeout: float = MAX_PROCESSING_TIME_SECONDS,
     ) -> None:
-        from cv_analysis.groq_client import GroqLLMClient
+        from cv_analysis.llm_client.settings import ROLE_HEAVY, load_settings
+        from cv_analysis.llm_provider import create_llm_client
 
-        model = os.environ.get("GROQ_MODEL", DEFAULT_MODEL)
         self._timeout = timeout
-        self._llm_client = llm_client or GroqLLMClient(
-            api_key=os.environ.get("GROQ_API_KEY", ""),
-            model=model,
-            base_url=os.environ.get(
-                "GROQ_BASE_URL", "https://api.groq.com/openai/v1"
-            ),
-            timeout=timeout,
+        self._llm_client = llm_client or create_llm_client(
+            "openai", role=ROLE_HEAVY, timeout=timeout
         )
         logger.info(
-            "JDAnalyzerService initialized with Groq: model=%s, timeout=%ss",
-            model,
+            "JDAnalyzerService initialized: model=%s, timeout=%ss",
+            load_settings().heavy_model,
             self._timeout,
         )
 
@@ -93,7 +85,7 @@ class JDAnalyzerService:
         Raises:
             JDAnalysisError: If the analysis fails (timeout, LLM error, parse error).
         """
-        from cv_analysis.groq_client import GroqLLMClientError
+        from cv_analysis.llm_client import LLMClientError
 
         start_time = time.monotonic()
 
@@ -130,10 +122,10 @@ class JDAnalyzerService:
             )
             return result
 
-        except GroqLLMClientError as e:
+        except LLMClientError as e:
             processing_time_ms = int((time.monotonic() - start_time) * 1000)
             raise JDAnalysisError(
-                f"Groq JD analysis failed after {processing_time_ms}ms: {e}",
+                f"JD analysis failed after {processing_time_ms}ms: {e}",
                 jd_id=jd_id,
             ) from e
 
@@ -180,7 +172,7 @@ class JDAnalyzerService:
         return result
 
     def shutdown(self) -> None:
-        """Close the owned Groq HTTP client when supported."""
+        """Close the owned LLM HTTP client when supported."""
         close = getattr(self._llm_client, "close", None)
         if callable(close):
             close()

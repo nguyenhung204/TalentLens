@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 import psycopg2
 import pytest
 
-from cv_analysis.groq_client import FailureClassification, GroqLLMClientError
+from cv_analysis.llm_client import FailureClassification, LLMClientError
 from extraction.cv_extractor import CVSourceUnavailableError
 from messaging.errors import PermanentMessageError
 from messaging.handlers.cv_analysis import (
@@ -76,10 +76,10 @@ def test_db_outage_while_caching_is_retryable():
 def test_llm_rate_limit_is_raised_not_published_as_failed():
     producer = MagicMock()
     service = _service()
-    service.analyze_sync.side_effect = GroqLLMClientError(
+    service.analyze_sync.side_effect = LLMClientError(
         "429", classification=FailureClassification.RATE_LIMIT_EXHAUSTED
     )
-    with pytest.raises(GroqLLMClientError):
+    with pytest.raises(LLMClientError):
         handle_cv_processed_for_analysis(
             CV_PAYLOAD, "evt-3", cv_analysis_service=service, kafka_producer=producer
         )
@@ -126,7 +126,7 @@ def test_invalid_cv_processed_payload_is_permanent():
 
 def test_jd_match_db_write_failure_retries_only_the_write():
     service = _service()
-    service._groq_client = MagicMock()
+    service._llm_client = MagicMock()
     result = SimpleNamespace(
         overall_score=SimpleNamespace(score=70),
         skills_score=SimpleNamespace(score=60),

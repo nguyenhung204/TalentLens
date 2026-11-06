@@ -139,7 +139,7 @@ class SessionSummaryModel(BaseModel):
 
         ``performance_rating`` is a Literal, so an LLM answering "very good"
         used to raise ValidationError out of run_summary_loop. Nothing caught
-        it — generate_session_summary only handles GroqLLMClientError — so the
+        it — generate_session_summary only handles LLMClientError — so the
         Temporal activity failed, retried the same bad input three times, and
         the workflow lost the whole session summary.
 

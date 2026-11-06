@@ -125,7 +125,7 @@ sequenceDiagram
     participant RW as OutboxRelayWorker
     participant K as Kafka
     participant AI as ai-service
-    participant LLM as Groq API
+    participant LLM as OpenAI API
 
     U->>FE: Chọn tệp CV (PDF)
     FE->>GW: POST /cv/upload-url { filename, file_size }
@@ -198,7 +198,7 @@ sequenceDiagram
     participant K as Kafka
     participant AI as ai-service
     participant V2 as CVAnalysisServiceV2
-    participant LLM as Groq API
+    participant LLM as OpenAI API
 
     HR->>GW: POST /cv/{fileId}/match/by-jd { jdText }
     GW->>PG: SELECT user_id FROM cv_documents WHERE id = $1

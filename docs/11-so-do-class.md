@@ -1619,7 +1619,7 @@ classDiagram
     }
 
     class CVAnalysisService {
-        -_groq_client GroqLLMClient
+        -_llm_client OpenAIChatClient
         -_analysis_repository AnalysisRepository
         -_config CVAnalysisConfig
         +last_failure_reason str
@@ -1875,10 +1875,10 @@ classDiagram
     class CVAnalysisConfig {
         <<dataclass>>
         +llm_provider str
-        +groq_api_key str
-        +groq_model str
-        +groq_base_url str
-        +groq_fallback_models list
+        +llm_api_key str
+        +llm_model str
+        +llm_base_url str
+        +llm_fallback_models list
         +local_ft_base_url str
         +local_ft_model str
         +jm_skills_weight float
@@ -1896,7 +1896,7 @@ classDiagram
 
     class LLMProvider {
         <<module>>
-        +create_llm_client(provider, groq_api_key, groq_model, groq_base_url, groq_fallback_models, timeout, local_ft_base_url, local_ft_model) LLMClient
+        +create_llm_client(provider, role, api_key, model, base_url, fallback_models, timeout, local_ft_base_url, local_ft_model) LLMClient
     }
 
     class LLMClient {
@@ -1904,7 +1904,7 @@ classDiagram
         +generate_json(system_prompt, user_prompt, temperature, model, max_tokens) dict
     }
 
-    class GroqLLMClient {
+    class OpenAIChatClient {
         -_api_key str
         -_model str
         -_base_url str
@@ -1923,7 +1923,7 @@ classDiagram
         +generate_json(...) dict
     }
 
-    class GroqLLMClientError {
+    class LLMClientError {
         <<Exception>>
     }
 
@@ -2026,11 +2026,11 @@ classDiagram
     }
 
     LLMProvider ..> LLMClient
-    GroqLLMClient ..|> LLMClient
+    OpenAIChatClient ..|> LLMClient
     LocalFTClient ..|> LLMClient
-    GroqLLMClient ..> GroqLLMClientError
+    OpenAIChatClient ..> LLMClientError
     CVAnalysisService --> CVAnalysisConfig
-    CVAnalysisService --> GroqLLMClient
+    CVAnalysisService --> OpenAIChatClient
     CVAnalysisService --> AnalysisRepository
     CVAnalysisService --> RuleBasedAnalyzers
     CVAnalysisService --> SkillNormalizer
@@ -2040,7 +2040,7 @@ classDiagram
     CVAnalysisService --> ResultBuilder
     CVAnalysisService --> ResultValidator
     CVAnalysisService ..> CVAnalysisServiceV2
-    CVAnalysisServiceV2 --> GroqLLMClient
+    CVAnalysisServiceV2 --> OpenAIChatClient
     CVAnalysisServiceV2 --> ATSKnowledgeStore
     CVAnalysisServiceV2 --> SkillNormalizer
     CVAnalysisServiceV2 --> JDMatchAnalyzerService

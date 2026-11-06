@@ -17,8 +17,7 @@ flowchart TB
 
     SYS[["AI Interview Platform<br/>(TalentLens)"]]
 
-    OPENAI[/"OpenAI API<br/>gpt-4o-mini"/]
-    GROQ[/"Groq Cloud API<br/>openai/gpt-oss-120b"/]
+    OPENAI[/"OpenAI API<br/>gpt-4.1 · gpt-4.1-mini · gpt-4o-mini"/]
     HFHUB[/"Hugging Face Hub<br/>tải trọng số model"/]
     RESEND[/"Resend<br/>SMTP API + webhook"/]
 
@@ -26,8 +25,7 @@ flowchart TB
     CAND -->|"Nhận link mời qua email,<br/>phỏng vấn bằng giọng nói"| SYS
     ADMIN -->|"Kho câu hỏi hệ thống,<br/>phát hành mail design,<br/>giám sát hàng đợi mail"| SYS
 
-    SYS -->|"Sinh câu hỏi, điều hướng lượt,<br/>chấm điểm, tóm tắt, soạn email"| OPENAI
-    SYS -->|"Phân tích CV, đối sánh JD,<br/>LLM dự phòng"| GROQ
+    SYS -->|"Phân tích CV, đối sánh JD, sinh câu hỏi,<br/>điều hướng lượt, chấm điểm, tóm tắt, soạn email"| OPENAI
     SYS -->|"Whisper GGML, VieNeu,<br/>Piper, MiniLM, ECAPA"| HFHUB
     SYS -->|"Gửi email giao dịch"| RESEND
     RESEND -->|"Webhook delivered/bounced/<br/>complained (HMAC)"| SYS
@@ -343,7 +341,7 @@ flowchart TB
         RAG["rag/<br/>knowledge_store · onnx_embeddings · build_index"]
         SG["skill_graph/"]
         HB["hr_briefing.py · job_match.py"]
-        LLC["llm_client/<br/>chuỗi dự phòng Groq → OpenAI"]
+        LLC["llm_client/<br/>client OpenAI duy nhất<br/>chuỗi model dự phòng"]
         REPO["repository.py"]
     end
 
@@ -424,7 +422,7 @@ flowchart TB
 
 Module `mail_ai` là một biên ứng dụng (application boundary) nhỏ nằm giữa
 `AIServiceServicer` và `LLMService`: nó định nghĩa một `JsonProvider` protocol để có
-thể thay đổi Groq hay OpenAI mà không chạm vào business rule, đồng thời áp đặt các
+thể thay đổi model/nhà cung cấp mà không chạm vào business rule, đồng thời áp đặt các
 ràng buộc kích thước (`MAX_PROMPT`, `MAX_SUBJECT`, `MAX_BODY`, `MAX_CONTEXT`) và xác
 thực đầu ra JSON trước khi trả về gRPC. Khi LLM không khả dụng, capability trả về
 một mẫu dự phòng (`_fallback_design`) có đủ biến `{{content_body}}` và
@@ -612,7 +610,7 @@ loạt CV mà không cần refresh trang.
 | **Event Sourcing (một phần)** | Event history của Temporal | Checkpoint ngầm sau mỗi activity, replay khi worker restart |
 | **Dead-letter queue** | `<topic>.dlq`, `event_dead_letters`, `DlqArchiverConsumer` | Cô lập message lỗi vĩnh viễn, cho Admin phát lại ở `/admin/ops/dead-letters` |
 | **Backpressure / Flow control** | `AudioFlowController` (Gateway) ↔ `FlowController` (AI) | Tín hiệu `READY`/`WAIT`, đệm và báo mất dữ liệu |
-| **Circuit-breaker mềm / Fallback** | `RouteNextTurn` fallback về `next`, TTS VieNeu → Piper, LLM OpenAI → Groq | Buổi phỏng vấn không bị treo khi thành phần AI lỗi |
+| **Circuit-breaker mềm / Fallback** | `RouteNextTurn` fallback về `next`, TTS VieNeu → Piper, LLM model chính → chuỗi model OpenAI dự phòng | Buổi phỏng vấn không bị treo khi thành phần AI lỗi |
 | **Presigned URL / Direct-to-storage** | `files`, `cv`, `media` | Tải tệp lớn không đi qua API Gateway |
 | **Snapshot** | `invites.questions_snapshot` | Cho phép HR sửa câu hỏi campaign sau khi đã gửi thư mời |
 | **Sidecar worker tách CPU** | `integrity-worker`, `rich-media-worker` | Không tranh CPU với STT/TTS trực tuyến |

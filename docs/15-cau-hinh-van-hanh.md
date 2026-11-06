@@ -16,7 +16,7 @@ Nguồn: `.env.example`, `docker-compose.yml`, `docker-compose.gpu.yml`, `Makefi
 | Hạng mục | Yêu cầu |
 |----------|---------|
 | Docker | Docker Compose v2 (dùng cú pháp `docker compose`) |
-| Khoá LLM | `GROQ_API_KEY` (phân tích CV) và/hoặc `OPENAI_API_KEY` (phỏng vấn trực tiếp) |
+| Khoá LLM | `OPENAI_API_KEY` (bắt buộc; tài khoản OpenAI còn credit) |
 | Bí mật hạ tầng (bắt buộc) | `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `INTERNAL_API_TOKEN` — compose dùng `${VAR:?}` nên dừng ngay và nêu tên biến nếu thiếu |
 | GPU NVIDIA | **Khuyến nghị cho STT trực tuyến**: `ai-service` nạp whisper.cpp theo cài đặt Admin `stt.device` (mặc định `auto` = CUDA nếu thấy GPU, ngược lại CPU; đặt `cuda` mà không có GPU thì báo lỗi, không tự lùi về CPU); `docker-compose.yml` đã khai báo `gpus: all`. Cần NVIDIA + `nvidia-container-toolkit` trên Linux, hoặc Docker Desktop + WSL2 trên Windows. Không có GPU thì chạy `auto`/`cpu` (chậm hơn) hoặc bật `stt.stub` (chế độ phát triển, transcript giả) |
 | Ổ đĩa | Trọng số model (Whisper GGML, VieNeu, Piper, MiniLM, ECAPA) tải vào `./data/` |
@@ -24,7 +24,7 @@ Nguồn: `.env.example`, `docker-compose.yml`, `docker-compose.gpu.yml`, `Makefi
 ### Trình tự
 
 1. Sao chép `.env.example` thành `.env`, điền năm bí mật hạ tầng bắt buộc (xem bảng trên) và
-   khoá API (`GROQ_API_KEY`, `OPENAI_API_KEY`).
+   khoá API (`OPENAI_API_KEY`).
    Nếu cần gửi email thật, điền thêm `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, và đổi
    `PUBLIC_APP_URL` thành URL công khai của frontend.
 2. Chạy `docker compose up -d`. Job `db-migrations` chạy trước các service ứng dụng
@@ -127,23 +127,33 @@ migration `52-stt-device-options.sql` đổi `cuda` thành `auto` (giữ nguyên
 
 | Biến | Mặc định `.env.example` | Dùng ở |
 |------|-------------------------|--------|
-| `GROQ_API_KEY` | rỗng | Phân tích CV, job theo lô |
-| `OPENAI_API_KEY` | rỗng | Phỏng vấn trực tiếp (`RouteNextTurn`, sinh câu hỏi, chấm điểm, tóm tắt) |
-| `INTERVIEW_LLM_BASE_URL` | `https://api.openai.com/v1` | ai-service |
-| `INTERVIEW_LLM_MODEL` | `gpt-4o-mini` | ai-service |
-| `INTERVIEW_LLM_TIMEOUT` | `12` (giây; tổng ngân sách cho công việc LLM của một lượt trực tiếp: chuỗi model + retry + fallback) | ai-service |
+| `OPENAI_API_KEY` | rỗng (bắt buộc: compose dừng nếu thiếu) | ai-service, rich-media-worker; khoá LLM duy nhất, chỉ đọc từ biến này, không bao giờ được log |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | ai-service, rich-media-worker (thay `INTERVIEW_LLM_BASE_URL`) |
+| `LLM_PROVIDER` | `openai` | `openai` hoặc `local_ft` (model tự host, xem `LOCAL_FT_*`) |
+| `LLM_HEAVY_MODEL` | `gpt-4.1` | CV, JD, trích cấu trúc, technical reviewer |
+| `LLM_FAST_MODEL` | `gpt-4.1-mini` | context matcher, sinh câu hỏi V1, adjudication/merge (cả rich-media-worker) |
+| `LLM_HEAVY_FALLBACK_MODELS` | `gpt-4.1-mini,gpt-4o-mini` | chuỗi dự phòng khi 429/5xx/đầu ra sai |
+| `LLM_FAST_FALLBACK_MODELS` | `gpt-4o-mini` | chuỗi dự phòng vai trò fast |
+| `INTERVIEW_LLM_MODEL` | `gpt-4o-mini` | phỏng vấn trực tiếp, chấm điểm, email |
+| `INTERVIEW_LLM_FALLBACK_MODELS` | rỗng | tuỳ chọn, chuỗi dự phòng phỏng vấn |
+| `INTERVIEW_LLM_TIMEOUT` | `12` (giây; tổng ngân sách cho công việc LLM của một lượt trực tiếp: chuỗi model + retry) | ai-service |
 | `INTERVIEW_LLM_LONG_TIMEOUT` | `180` (trong mã; cho tóm tắt/đánh giá) | ai-service |
-| `LLM_PROVIDER` | `groq` | Phân tích CV |
-| `GROQ_MODEL` | `openai/gpt-oss-120b` (mặc định trong compose; bị comment trong `.env.example`) | ai-service, rich-media-worker |
-| `INTERVIEW_GROQ_MODEL` | `openai/gpt-oss-120b` (mặc định trong compose) | ai-service |
-| `INTERVIEW_GROQ_FALLBACK_MODELS` | `openai/gpt-oss-20b,qwen/qwen3.6-27b` (compose) | ai-service |
-| `CV_ANALYSIS_OPENAI_MODEL` | bị comment; mặc định `INTERVIEW_LLM_MODEL` | Dự phòng OpenAI khi Groq chạm 413/429 |
-| `LLM_EVAL_MAX_CONCURRENT_CALLS` | `4` (trong mã; bị comment) | Làn chấm điểm phỏng vấn |
-| `GROQ_MAX_CONCURRENT_CALLS` | `2` (trong mã; bị comment) | Làn phân tích CV/JD theo lô |
-| `GROQ_LIVE_MAX_CONCURRENT_CALLS` | `8` (trong mã; bị comment) | Làn sinh câu hỏi trực tiếp |
+| `LLM_REASONING_EFFORT` | rỗng (tự chọn theo họ model) | chỉ khi dùng họ gpt-5/o |
+| `LLM_LIVE_MAX_CONCURRENT_CALLS` | `8` | Làn sinh câu hỏi trực tiếp |
+| `LLM_EVAL_MAX_CONCURRENT_CALLS` | `4` | Làn chấm điểm phỏng vấn |
+| `LLM_BATCH_MAX_CONCURRENT_CALLS` | `4` | Làn phân tích CV/JD theo lô |
+| `LLM_LIVE_ACQUIRE_TIMEOUT_SECONDS` / `LLM_EVAL_ACQUIRE_TIMEOUT_SECONDS` / `LLM_BATCH_ACQUIRE_TIMEOUT_SECONDS` | `3` / `120` / `300` | thời gian tối đa chờ một chỗ trong làn |
+| `CLAUDE_API_KEY` (alias `ANTHROPIC_API_KEY`) | rỗng (tuỳ chọn, compose KHÔNG bắt buộc) | ai-service, rich-media-worker; khoá nhà cung cấp dự phòng Claude, không bao giờ được log |
+| `LLM_FALLBACK_PROVIDER` | `anthropic` khi có khoá; rỗng/`off` = tắt | chỉ dùng khi chuỗi model OpenAI đã cạn |
+| `LLM_FALLBACK_HEAVY_MODEL` / `LLM_FALLBACK_FAST_MODEL` | `claude-haiku-5-5` / `claude-haiku-5-5` | model Claude cho vai trò heavy / fast (mặc định tạm theo số đo, xem `quality-report.md` job 003) |
+| `LLM_FALLBACK_EFFORT` | `low` | `output_config.effort` gửi cho Claude (bỏ tự động nếu model từ chối) |
+| `RICH_MEDIA_LLM_ADJUDICATION`, `RICH_MEDIA_LLM_MERGE` | `true` | rich-media-worker: bật adjudication / merge transcript bằng LLM (model mặc định `LLM_FAST_MODEL`) |
 
-Cơ chế chọn nhà cung cấp: nếu `OPENAI_API_KEY` bắt đầu bằng `sk-` thì dùng OpenAI, ngược
-lại dùng Groq. Chi tiết ở [tài liệu 13, mục 13.4](./13-pipeline-ai.md).
+LLM mặc định dùng OpenAI và cần một tài khoản OpenAI còn credit. Khi hết hạn mức
+(`insufficient_quota`), job phân tích CV được retry hoặc chuyển vào DLQ thay vì đánh
+dấu thất bại, còn phỏng vấn trực tiếp dùng đường dự phòng an toàn có sẵn (câu hỏi/điều
+hướng mặc định). **Nhà cung cấp dự phòng Claude** (tuỳ chọn): khi chuỗi model OpenAI cạn vì `insufficient_quota`, 429 kéo dài, 5xx/timeout, đầu ra không hợp lệ hoặc khoá bị từ chối, `generate_json` gọi một lần Claude Messages API (`CLAUDE_API_KEY`); lời gọi OpenAI đã thành công thì không bao giờ chạm Claude. Làn phỏng vấn trực tiếp bỏ qua dự phòng khi ngân sách thời gian còn dưới 4 giây; `generate_tool_call` không có dự phòng. Nếu Claude cũng lỗi, lỗi OpenAI gốc được ném ra (vẫn retry/DLQ như trước). Log ghi `provider=anthropic model=... input_tokens=... output_tokens=...`, không ghi prompt hay khoá. `LLM_PROVIDER=local_ft` vẫn tồn tại cho model tự host. Chi tiết ở
+[tài liệu 13, mục 13.4](./13-pipeline-ai.md).
 
 ### Ngân sách ngữ cảnh và canary
 

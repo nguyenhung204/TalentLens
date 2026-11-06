@@ -2,20 +2,19 @@
 
 from __future__ import annotations
 
-import os
 from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
 
 import ai_service_pb2 as pb2
-from cv_analysis.groq_client import (
+from cv_analysis.llm_client import (
     LANE_BATCH,
     LANE_EVAL,
     LANE_LIVE,
     FailureClassification,
-    GroqLLMClient,
-    GroqLLMClientError,
+    LLMClientError,
+    OpenAIChatClient,
     llm_call_budget,
 )
 from cv_analysis.llm_client.lanes import (
@@ -26,19 +25,19 @@ from cv_analysis.llm_client.lanes import (
     provider_endpoint_key,
 )
 
-GROQ_URL = "https://api.groq.com/openai/v1"
 OPENAI_URL = "https://api.openai.com/v1"
-GROQ_ENDPOINT = provider_endpoint_key(GROQ_URL)
+PROXY_URL = "https://llm-proxy.example.com/v1"
+OPENAI_ENDPOINT = provider_endpoint_key(OPENAI_URL)
 
 
-def _response(status: int = 200, *, json_body=None, text: str | None = None, url: str = GROQ_URL):
+def _response(status: int = 200, *, json_body=None, text: str | None = None, url: str = OPENAI_URL):
     request = httpx.Request("POST", f"{url}/chat/completions")
     if text is not None:
         return httpx.Response(status, text=text, request=request)
     return httpx.Response(status, json=json_body, request=request)
 
 
-def _ok(content: str = '{"ok": true}', url: str = GROQ_URL):
+def _ok(content: str = '{"ok": true}', url: str = OPENAI_URL):
     return _response(json_body={"choices": [{"message": {"content": content}}]}, url=url)
 
 
@@ -51,10 +50,10 @@ def _drain(semaphore) -> int:
 
 @pytest.fixture(autouse=True)
 def _isolated_state():
-    GroqLLMClient.reset_health_registry()
+    OpenAIChatClient.reset_health_registry()
     lane_registry.configure(lane_specs_from_env())
     yield
-    GroqLLMClient.reset_health_registry()
+    OpenAIChatClient.reset_health_registry()
     lane_registry.configure(lane_specs_from_env())
 
 
@@ -62,16 +61,16 @@ def _isolated_state():
 
 
 def test_default_lane_sizes(monkeypatch):
-    for name in ("GROQ_MAX_CONCURRENT_CALLS", "LLM_EVAL_MAX_CONCURRENT_CALLS"):
+    for name in ("LLM_BATCH_MAX_CONCURRENT_CALLS", "LLM_EVAL_MAX_CONCURRENT_CALLS"):
         monkeypatch.delenv(name, raising=False)
     specs = lane_specs_from_env()
     assert specs[LANE_EVAL].max_concurrent == DEFAULT_EVAL_MAX_CONCURRENT == 4
-    assert specs[LANE_BATCH].max_concurrent == DEFAULT_BATCH_MAX_CONCURRENT == 2
+    assert specs[LANE_BATCH].max_concurrent == DEFAULT_BATCH_MAX_CONCURRENT == 4
 
 
 def test_lane_sizes_come_from_env(monkeypatch):
     monkeypatch.setenv("LLM_EVAL_MAX_CONCURRENT_CALLS", "6")
-    monkeypatch.setenv("GROQ_MAX_CONCURRENT_CALLS", "1")
+    monkeypatch.setenv("LLM_BATCH_MAX_CONCURRENT_CALLS", "1")
     specs = lane_specs_from_env()
     assert specs[LANE_EVAL].max_concurrent == 6
     assert specs[LANE_BATCH].max_concurrent == 1
@@ -79,8 +78,8 @@ def test_lane_sizes_come_from_env(monkeypatch):
 
 def test_eval_lane_not_blocked_by_saturated_cv_batch_lane():
     """Four parallel CV analyzers holding every batch slot must not queue scoring."""
-    client = GroqLLMClient(api_key="k", model="m", fallback_models=[], openai_api_key="")
-    batch = lane_registry.semaphore(GROQ_ENDPOINT, LANE_BATCH)
+    client = OpenAIChatClient(api_key="k", model="m", fallback_models=[])
+    batch = lane_registry.semaphore(OPENAI_ENDPOINT, LANE_BATCH)
     taken = _drain(batch)
     try:
         with patch.object(client._client, "post", return_value=_ok()) as post:
@@ -92,22 +91,22 @@ def test_eval_lane_not_blocked_by_saturated_cv_batch_lane():
             batch.release()
 
 
-def test_openai_primary_uses_its_own_endpoint_lanes():
-    """An OpenAI-backed interview client never waits on Groq's semaphores."""
-    groq_live = lane_registry.semaphore(GROQ_ENDPOINT, LANE_LIVE)
-    taken = _drain(groq_live)
-    client = GroqLLMClient(
-        api_key="sk-primary", model="gpt-4o-mini", base_url=OPENAI_URL,
-        fallback_models=[], openai_api_key="",
+def test_other_endpoint_uses_its_own_lanes():
+    """A client on another endpoint never waits on the official API's semaphores."""
+    official_live = lane_registry.semaphore(OPENAI_ENDPOINT, LANE_LIVE)
+    taken = _drain(official_live)
+    client = OpenAIChatClient(
+        api_key="sk-primary", model="gpt-4o-mini", base_url=PROXY_URL,
+        fallback_models=[],
     )
     try:
-        with patch.object(client._client, "post", return_value=_ok(url=OPENAI_URL)) as post:
+        with patch.object(client._client, "post", return_value=_ok(url=PROXY_URL)) as post:
             with llm_call_budget(5.0, lane=LANE_LIVE):
                 assert client.generate_json("sys", "user") == {"ok": True}
         post.assert_called_once()
     finally:
         for _ in range(taken):
-            groq_live.release()
+            official_live.release()
 
 
 # ── Nested budgets keep the outer caller's liveness and lane ────────────────
@@ -133,7 +132,7 @@ def test_cancelled_rpc_stops_live_llm_service_before_next_model(monkeypatch):
 
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("INTERVIEW_LLM_API_KEY", raising=False)
-    client = GroqLLMClient(api_key="k", model="m", fallback_models=["m2"], openai_api_key="")
+    client = OpenAIChatClient(api_key="k", model="m", fallback_models=["m2"])
     service = LLMService(llm_client=client)
     context = MagicMock()
     context.time_remaining.return_value = 20.0
@@ -169,23 +168,23 @@ def test_cancelled_rpc_stops_live_llm_service_before_next_model(monkeypatch):
     ids=["content-none", "no-choices", "empty-choices", "json-list", "non-json", "body-list"],
 )
 def test_malformed_response_falls_back_to_next_model(bad):
-    client = GroqLLMClient(api_key="k", model="m1", fallback_models=["m2"], openai_api_key="")
+    client = OpenAIChatClient(api_key="k", model="m1", fallback_models=["m2"])
     with patch.object(client._client, "post", side_effect=[bad, _ok('{"v": 2}')]) as post:
         assert client.generate_json("sys", "user") == {"v": 2}
     assert post.call_count == 2
 
 
 def test_malformed_response_on_last_model_is_parse_error():
-    client = GroqLLMClient(api_key="k", model="m1", fallback_models=[], openai_api_key="")
+    client = OpenAIChatClient(api_key="k", model="m1", fallback_models=[])
     bad = _response(json_body={"choices": [{"message": {"content": None}}]})
     with patch.object(client._client, "post", return_value=bad):
-        with pytest.raises(GroqLLMClientError, match="parse") as exc_info:
+        with pytest.raises(LLMClientError, match="parse") as exc_info:
             client.generate_json("sys", "user")
     assert exc_info.value.classification == FailureClassification.INVALID_RESPONSE
 
 
 def test_tool_call_without_choices_falls_back():
-    client = GroqLLMClient(api_key="k", model="m1", fallback_models=["m2"], openai_api_key="")
+    client = OpenAIChatClient(api_key="k", model="m1", fallback_models=["m2"])
     tool_ok = _response(json_body={"choices": [{"message": {"tool_calls": [
         {"function": {"name": "clarify", "arguments": '{"spoken_text": "hi"}'}}
     ]}}]})
@@ -194,39 +193,27 @@ def test_tool_call_without_choices_falls_back():
     assert result == {"name": "clarify", "arguments": {"spoken_text": "hi"}}
 
 
-# ── OpenAI primary must not "fall back" to the same OpenAI endpoint ────────
+# ── OpenAI never calls itself a second time ───────────────────────────────
 
 
-def test_openai_primary_does_not_call_same_endpoint_twice():
-    client = GroqLLMClient(
-        api_key="sk-primary", model="gpt-4o-mini", base_url=OPENAI_URL,
-        fallback_models=[], openai_api_key="sk-primary", openai_base_url=OPENAI_URL,
+def test_openai_does_not_call_same_endpoint_twice_across_models():
+    client = OpenAIChatClient(
+        api_key="sk-primary", model="gpt-4o-mini", base_url=OPENAI_URL, fallback_models=[],
     )
-    with patch.object(client._client, "post", return_value=_response(503, text="down", url=OPENAI_URL)) as post:
-        with pytest.raises(GroqLLMClientError):
-            client.generate_json("sys", "user")
-    assert post.call_count == 1
+    with patch("cv_analysis.llm_client.client.sleep_within_budget"):
+        with patch.object(client._client, "post", return_value=_response(401, text="no", url=OPENAI_URL)) as post:
+            with pytest.raises(LLMClientError):
+                client.generate_json("sys", "user")
+    assert post.call_count == 1  # auth failure: no retry, no provider fallback
 
 
-def test_llm_service_openai_provider_has_no_duplicate_fallback(monkeypatch):
+def test_llm_service_default_client_is_the_openai_client(monkeypatch):
     from interview.application.service import LLMService
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-live")
     monkeypatch.delenv("INTERVIEW_LLM_BASE_URL", raising=False)
     service = LLMService()
     try:
-        assert service._llm_client._openai_api_key == ""
+        assert not hasattr(service._llm_client, "_openai_api_key")
     finally:
         service.shutdown()
-
-
-def test_groq_primary_still_falls_back_to_openai():
-    client = GroqLLMClient(
-        api_key="g", model="m1", fallback_models=[], openai_api_key="sk-x",
-        openai_base_url=OPENAI_URL,
-    )
-    responses = [_response(503, text="down"), _ok('{"via": "openai"}', url=OPENAI_URL)]
-    with patch.object(client._client, "post", side_effect=responses) as post:
-        assert client.generate_json("sys", "user") == {"via": "openai"}
-    assert post.call_count == 2
-    assert os.path.basename(post.call_args_list[1].args[0]) == "completions"

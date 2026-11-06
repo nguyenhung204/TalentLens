@@ -2,7 +2,7 @@
 
 Doubles live at the LLMClient seam (see tests/fakes.py), not at the HTTP
 transport. The previous version of this file patched httpx on
-``LLMService._client``; when the service moved from Ollama to Groq/OpenAI the
+``LLMService._client``; when the service moved from Ollama to OpenAI the
 patch target disappeared and ~37 tests in this file broke silently.
 
 Validates Requirements: 4.5, 4.8, 14.1, 14.2, 14.3, 14.4
@@ -16,7 +16,7 @@ import pytest
 # Add src path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from cv_analysis.groq_client import GroqLLMClientError  # noqa: E402
+from cv_analysis.llm_client import LLMClientError  # noqa: E402
 from interview.llm_service import (  # noqa: E402
     LLMService,
     LLMServiceError,
@@ -253,14 +253,14 @@ class TestGenerateQuestion:
     def test_question_generation_client_error_raises_service_error(
         self, service, fake, question_request
     ):
-        fake.queue(GroqLLMClientError("Groq API timeout"))
+        fake.queue(LLMClientError("OpenAI API timeout"))
         with pytest.raises(LLMServiceError, match="Question generation failed"):
             service.generate_question(question_request)
 
     def test_question_generation_error_includes_session_id(
         self, service, fake, question_request
     ):
-        fake.queue(GroqLLMClientError("Groq API timeout"))
+        fake.queue(LLMClientError("OpenAI API timeout"))
         with pytest.raises(LLMServiceError) as exc_info:
             service.generate_question(question_request)
 
@@ -415,14 +415,14 @@ class TestEvaluateAnswer:
     def test_evaluation_client_error_raises_service_error(
         self, service, fake, evaluation_request
     ):
-        fake.queue(GroqLLMClientError("Groq API timeout"))
+        fake.queue(LLMClientError("OpenAI API timeout"))
         with pytest.raises(LLMServiceError, match="Answer evaluation failed"):
             service.evaluate_answer(evaluation_request)
 
     def test_evaluation_error_includes_metadata(
         self, service, fake, evaluation_request
     ):
-        fake.queue(GroqLLMClientError("Groq API timeout"))
+        fake.queue(LLMClientError("OpenAI API timeout"))
         with pytest.raises(LLMServiceError) as exc_info:
             service.evaluate_answer(evaluation_request)
 
@@ -532,7 +532,7 @@ class TestGenerateSessionSummary:
     def test_summary_client_error_raises_service_error(
         self, service, fake, summary_request
     ):
-        fake.queue(GroqLLMClientError("Groq API timeout"))
+        fake.queue(LLMClientError("OpenAI API timeout"))
         with pytest.raises(
             LLMServiceError, match="Session summary generation failed"
         ):

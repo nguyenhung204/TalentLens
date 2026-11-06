@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import logging
 
-from ..groq_client import GroqLLMClient, GroqLLMClientError
+from ..llm_client import LLMClientError
+from ..llm_provider import LLMClient
 from ..config import CVAnalysisConfig
 
 logger = logging.getLogger(__name__)
@@ -13,8 +14,8 @@ logger = logging.getLogger(__name__)
 class TechnicalReviewer:
     """Agent 2: Technical review with role-based persona."""
 
-    def __init__(self, groq_client: GroqLLMClient, config: CVAnalysisConfig) -> None:
-        self._groq_client = groq_client
+    def __init__(self, llm_client: LLMClient, config: CVAnalysisConfig) -> None:
+        self._llm_client = llm_client
         self._config = config
         self._last_failure_reason: str | None = None
 
@@ -46,13 +47,13 @@ class TechnicalReviewer:
 
         for attempt in range(max_attempts):
             try:
-                result = self._groq_client.generate_json(
+                result = self._llm_client.generate_json(
                     system_prompt=system_prompt,
                     user_prompt=user_prompt,
                     temperature=0.6,
                 )
                 return result
-            except GroqLLMClientError as e:
+            except LLMClientError as e:
                 failure_reason = self._classify_llm_failure(e)
 
                 if failure_reason == "llm_connection_refused":
@@ -297,8 +298,8 @@ Provide your analysis as the specified JSON structure."""
             "skill_verification": {},
         }
 
-    def _classify_llm_failure(self, error: GroqLLMClientError) -> str:
-        """Classify a GroqLLMClientError into a failure reason string."""
+    def _classify_llm_failure(self, error: LLMClientError) -> str:
+        """Classify a LLMClientError into a failure reason string."""
         error_message = str(error).lower()
 
         if error.status_code == 429:

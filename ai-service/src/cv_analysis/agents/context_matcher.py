@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from ..groq_client import GroqLLMClient
+from ..llm_provider import LLMClient
 from ..skill_graph import SkillNormalizer
 
 logger = logging.getLogger(__name__)
@@ -13,14 +13,14 @@ logger = logging.getLogger(__name__)
 class ContextMatcher:
     """Agent 1: Semantic skill verification."""
 
-    def __init__(self, groq_client: GroqLLMClient, normalizer: SkillNormalizer | None = None) -> None:
-        self._groq_client = groq_client
+    def __init__(self, llm_client: LLMClient, normalizer: SkillNormalizer | None = None) -> None:
+        self._llm_client = llm_client
         self._normalizer = normalizer or SkillNormalizer()
 
     def verify_skills(self, structured_data: dict[str, list[str]]) -> list[dict]:
         """Verify each skill against experience/projects via LLM.
 
-        Uses openai/gpt-oss-20b for fast structured matching.
+        Uses the fast-role model for structured matching.
         """
         skills = structured_data.get("skills", [])
         experience = structured_data.get("experience", [])
@@ -57,11 +57,11 @@ IMPORTANT: Consider semantic equivalence:
 Return ONLY a JSON array. No explanation outside JSON."""
 
         try:
-            result = self._groq_client.generate_json(
+            result = self._llm_client.generate_json(
                 system_prompt="You are a precise technical skill verifier for IT resumes. Return only valid JSON array.",
                 user_prompt=prompt,
                 temperature=0.2,
-                model="openai/gpt-oss-20b",
+                model=getattr(self._llm_client, "fast_model", None),
             )
             if isinstance(result, list):
                 return result

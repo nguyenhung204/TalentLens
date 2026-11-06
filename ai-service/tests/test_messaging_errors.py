@@ -6,7 +6,7 @@ import psycopg2
 import pytest
 from psycopg2.pool import PoolError
 
-from cv_analysis.groq_client import FailureClassification, GroqLLMClientError
+from cv_analysis.llm_client import FailureClassification, LLMClientError
 from messaging.errors import (
     TRANSIENT_LLM_CLASSIFICATIONS,
     PermanentMessageError,
@@ -29,7 +29,7 @@ def test_transient_llm_values_track_the_client_enum():
     ],
 )
 def test_retryable_llm_failures_are_transient(classification):
-    assert is_transient_error(GroqLLMClientError("x", classification=classification))
+    assert is_transient_error(LLMClientError("x", classification=classification))
 
 
 @pytest.mark.parametrize(
@@ -37,7 +37,7 @@ def test_retryable_llm_failures_are_transient(classification):
     [FailureClassification.CLIENT_ERROR, FailureClassification.INVALID_RESPONSE, None],
 )
 def test_content_llm_failures_are_not_transient(classification):
-    assert not is_transient_error(GroqLLMClientError("x", classification=classification))
+    assert not is_transient_error(LLMClientError("x", classification=classification))
 
 
 @pytest.mark.parametrize(

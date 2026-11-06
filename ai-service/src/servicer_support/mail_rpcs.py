@@ -10,7 +10,7 @@ import grpc
 import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
 
-from cv_analysis.groq_client import LANE_BATCH
+from cv_analysis.llm_client import LANE_BATCH
 from .rpc_context import rpc_cancelled as _rpc_cancelled
 from .rpc_context import rpc_llm_budget as _rpc_llm_budget
 

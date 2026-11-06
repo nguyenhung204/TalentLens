@@ -8,7 +8,7 @@ from typing import Any, Callable
 
 import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
-from cv_analysis.groq_client import GroqLLMClientError
+from cv_analysis.llm_client import LLMClientError
 from cv_analysis.llm_client.prompt_safety import untrusted_block
 from pydantic import ValidationError
 
@@ -390,7 +390,7 @@ def execute_route_next_turn(
         )
         attach_follow_up(response, candidate, validated.concepts_covered_delta)
         return attach_overlap_hits(response, validated.overlap_hits)
-    except (ValidationError, GroqLLMClientError, TypeError, ValueError, KeyError) as exc:
+    except (ValidationError, LLMClientError, TypeError, ValueError, KeyError) as exc:
         logger.warning(
             "RouteNextTurn fallback to next: session_id=%s error=%s",
             request.session_id,

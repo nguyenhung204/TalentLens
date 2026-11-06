@@ -10,10 +10,10 @@ Usage:
   python scripts/eval/eval_cv_evaluator.py \\
     --jsonl src/cv_analysis/rag/data/cv_fine_tuning_data.val.jsonl
 
-  # Evaluate live provider (groq or local_ft)
+  # Evaluate live provider (openai or local_ft)
   python scripts/eval/eval_cv_evaluator.py \\
     --jsonl src/cv_analysis/rag/data/cv_fine_tuning_data.val.jsonl \\
-    --live --provider groq --limit 20
+    --live --provider openai --limit 20
 """
 
 from __future__ import annotations
@@ -198,7 +198,7 @@ def main() -> None:
         default="src/cv_analysis/rag/data/cv_fine_tuning_data.val.jsonl",
     )
     parser.add_argument("--live", action="store_true")
-    parser.add_argument("--provider", default="groq", choices=["groq", "local_ft"])
+    parser.add_argument("--provider", default="openai", choices=["openai", "local_ft"])
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()

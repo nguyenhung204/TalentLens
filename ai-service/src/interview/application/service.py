@@ -1,6 +1,6 @@
 """LLMService - LLM-based question generation, answer evaluation, and session summary.
 
-Uses the Groq Cloud API with a free-tier model fallback chain to:
+Uses the OpenAI chat completions API (single client, optional model fallback chain) to:
 - Generate contextually relevant interview questions based on job description + CV data
 - Evaluate candidate answers with structured feedback (score, strengths, weaknesses, improvements)
 - Generate session summaries with overall performance ratings
@@ -27,7 +27,8 @@ import os
 
 import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
-from cv_analysis.groq_client import LANE_LIVE, GroqLLMClient, llm_call_budget
+from cv_analysis.llm_client import LANE_LIVE, OpenAIChatClient, llm_call_budget
+from cv_analysis.llm_client.settings import load_settings
 from cv_analysis.llm_provider import LLMClient
 from ..evaluation.prompts import (
     ANSWER_EVALUATION_SYSTEM_PROMPT,
@@ -115,10 +116,6 @@ def _env_seconds(name: str, default: float) -> float:
         return default
     return value if value > 0 else default
 
-# Default Groq free-tier model. GroqLLMClient automatically tries its
-# FREE_MODELS chain on rate limits or unavailable models.
-DEFAULT_MODEL = "openai/gpt-oss-120b"
-
 
 class LLMService(QuestionGenerationMixin, AnswerEvaluationMixin):
     """Interview generation service (OpenAI chat completions).
@@ -131,41 +128,6 @@ class LLMService(QuestionGenerationMixin, AnswerEvaluationMixin):
         self,
         llm_client: LLMClient | None = None,
     ) -> None:
-        # Live interview → OpenAI. CV analysis keeps Groq separately.
-        openai_key = (
-            os.environ.get("OPENAI_API_KEY", "").strip()
-            or os.environ.get("INTERVIEW_LLM_API_KEY", "").strip()
-        )
-        if openai_key.startswith("sk-"):
-            interview_key = openai_key
-            interview_base = (
-                os.environ.get("INTERVIEW_LLM_BASE_URL", "").strip()
-                or "https://api.openai.com/v1"
-            )
-            model = (
-                os.environ.get("INTERVIEW_LLM_MODEL", "").strip() or "gpt-4o-mini"
-            )
-            fallback_models: list[str] | None = []
-            use_json = True
-            provider = "openai"
-        else:
-            interview_key = os.environ.get("GROQ_API_KEY", "")
-            interview_base = os.environ.get(
-                "GROQ_BASE_URL", "https://api.groq.com/openai/v1"
-            )
-            model = os.environ.get(
-                "INTERVIEW_GROQ_MODEL",
-                os.environ.get("GROQ_MODEL", DEFAULT_MODEL),
-            )
-            fallback_env = os.environ.get("INTERVIEW_GROQ_FALLBACK_MODELS", "")
-            fallback_models = (
-                [item.strip() for item in fallback_env.split(",") if item.strip()]
-                if fallback_env
-                else None
-            )
-            use_json = True
-            provider = "groq"
-
         # Per-request client timeout is the long (summary/eval) bound; live
         # calls are additionally capped by ``self._live_timeout`` via
         # llm_call_budget so a slow provider can never stall a live turn.
@@ -177,24 +139,27 @@ class LLMService(QuestionGenerationMixin, AnswerEvaluationMixin):
             _env_seconds("INTERVIEW_LLM_LONG_TIMEOUT", SESSION_SUMMARY_TIMEOUT),
         )
 
-        self._llm_client = llm_client or GroqLLMClient(
-            api_key=interview_key,
-            model=model,
-            base_url=interview_base,
+        if llm_client is not None:
+            self._llm_client = llm_client
+            return
+        settings = load_settings()
+        # Live interview always talks to OpenAI (LLM_PROVIDER does not apply).
+        self._llm_client = OpenAIChatClient(
+            model=settings.interview_model,
+            base_url=settings.base_url,
             timeout=timeout,
-            fallback_models=fallback_models,
-            use_json_response_format=use_json,
+            fallback_models=list(settings.interview_fallback_models),
+            use_json_response_format=True,
+            fast_model=settings.fast_model,
         )
         logger.info(
-            "LLMService initialized: provider=%s model=%s base_url=%s "
-            "timeout=%.0fs live_timeout=%.0fs fallback_count=%s has_key=%s",
-            provider,
-            model,
-            interview_base,
+            "LLMService initialized: provider=openai model=%s base_url=%s "
+            "timeout=%.0fs live_timeout=%.0fs fallback_count=%d",
+            settings.interview_model,
+            settings.base_url,
             timeout,
             self._live_timeout,
-            len(fallback_models) if fallback_models is not None else "default",
-            bool(interview_key),
+            len(settings.interview_fallback_models),
         )
 
     @property
@@ -239,7 +204,7 @@ class LLMService(QuestionGenerationMixin, AnswerEvaluationMixin):
         return route_next_turn_fallback(language, reason=reason)
 
     def shutdown(self) -> None:
-        """Close the owned Groq HTTP client when supported."""
+        """Close the owned LLM HTTP client when supported."""
         close = getattr(self._llm_client, "close", None)
         if callable(close):
             close()

@@ -15,7 +15,7 @@ from typing import Any, Callable
 import generated_imports  # noqa: F401
 import ai_service_pb2 as pb2
 
-from cv_analysis.groq_client import GroqLLMClientError
+from cv_analysis.llm_client import LLMClientError
 from cv_analysis.llm_client.parsing import PARSE_ERROR_PREFIX
 from cv_analysis.llm_client.prompt_safety import UNTRUSTED_DATA_NOTICE
 
@@ -71,7 +71,7 @@ def max_tokens_for(question_count: int) -> int:
     return max(MAX_TOKENS_FLOOR, min(MAX_TOKENS_CEILING, budget))
 
 
-def _is_parse_failure(error: GroqLLMClientError) -> bool:
+def _is_parse_failure(error: LLMClientError) -> bool:
     return PARSE_ERROR_PREFIX in str(error)
 
 
@@ -101,7 +101,7 @@ def _generate_draft(
                 temperature=EVALUATION_TEMPERATURE,
                 max_tokens=budget,
             )
-        except GroqLLMClientError as error:
+        except LLMClientError as error:
             if not _is_parse_failure(error):
                 raise LLMServiceError(
                     f"Session evaluation failed: {error}",
@@ -170,7 +170,7 @@ def _consistent_summary(
             temperature=EVALUATION_TEMPERATURE,
             max_tokens=SUMMARY_WRITER_MAX_TOKENS,
         )
-    except GroqLLMClientError as error:
+    except LLMClientError as error:
         logger.warning("Summary rewrite failed; using template summary: %s", error)
         rewritten = {}
     if isinstance(rewritten, dict):

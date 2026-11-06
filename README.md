@@ -52,7 +52,7 @@ Hệ thống được thiết kế theo kiến trúc microservices phân tán, g
    - Python 3.11+ (`requires-python >= 3.11`, image dùng 3.11), gRPC server (`src/server.py`) cùng hai worker nền `integrity-worker` và `rich-media-worker`.
    - STT trực tuyến: `whisper.cpp` (`large-v3-turbo-q5_0`) tích hợp Silero VAD ONNX (torch-free).
    - TTS tự nhiên: VieNeu v3.3.0 Turbo (ONNX int8/fp32) hỗ trợ tiếng Việt và tiếng Anh song ngữ; dự phòng bằng Piper TTS.
-   - LLM: Điều phối lượt phỏng vấn và sinh câu hỏi thời gian thực qua OpenAI/Groq; phân tích CV nâng cao với MiniLM ONNX RAG và Skill Graph.
+   - LLM: Điều phối lượt phỏng vấn và sinh câu hỏi thời gian thực qua OpenAI (nhà cung cấp LLM duy nhất, cần tài khoản còn credit); phân tích CV nâng cao với MiniLM ONNX RAG và Skill Graph.
 
 ---
 
@@ -76,8 +76,7 @@ cp .env.example .env
 ```
 
 Cập nhật các khoá API cần thiết trong `.env`:
-- `GROQ_API_KEY`: Dùng cho trích xuất & phân tích CV.
-- `OPENAI_API_KEY`: Dùng cho điều hướng phỏng vấn thời gian thực (`RouteNextTurn`).
+- `OPENAI_API_KEY`: Khoá LLM duy nhất (bắt buộc; compose không khởi động ai-service nếu thiếu). Dùng cho phân tích CV/JD và phỏng vấn thời gian thực. Tài khoản OpenAI cần còn credit; model từng vai trò chỉnh bằng `LLM_HEAVY_MODEL`, `LLM_FAST_MODEL`, `INTERVIEW_LLM_MODEL` (xem `docs/15`).
 - `RESEND_API_KEY` & `RESEND_WEBHOOK_SECRET`: Dùng cho gửi email mời phỏng vấn.
 
 Đặt mật khẩu hạ tầng (bắt buộc — compose dừng ngay với thông báo nêu tên biến nếu thiếu, không có giá trị mặc định):

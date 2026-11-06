@@ -8,13 +8,13 @@ from src.cv_analysis.repository import AnalysisRepository
 from src.cv_analysis.config import CVAnalysisConfig
 from src.cv_analysis.models import AnalysisResult
 from src.cv_analysis.service import CVAnalysisService
-from src.cv_analysis.groq_client import GroqLLMClient, GroqLLMClientError
+from src.cv_analysis.llm_client import LLMClientError, OpenAIChatClient
 
 
 @pytest.fixture
-def mock_groq_client():
-    """Create a mock GroqLLMClient that returns a realistic LLM response."""
-    client = MagicMock(spec=GroqLLMClient)
+def mock_llm_client():
+    """Create a mock OpenAIChatClient that returns a realistic LLM response."""
+    client = MagicMock(spec=OpenAIChatClient)
     client.generate_json.return_value = {
         "hr_briefing": {
             "hire_recommendation": "interview",
@@ -105,9 +105,9 @@ def repository():
 
 
 @pytest.fixture
-def service(mock_groq_client, repository, config):
+def service(mock_llm_client, repository, config):
     return CVAnalysisService(
-        groq_client=mock_groq_client,
+        llm_client=mock_llm_client,
         analysis_repository=repository,
         config=config,
     )
@@ -252,8 +252,8 @@ class TestLLMFallback:
 
     def test_returns_partial_result_on_llm_failure(self, repository, config):
         """When LLM fails, rule-based results are still returned."""
-        client = MagicMock(spec=GroqLLMClient)
-        client.generate_json.side_effect = GroqLLMClientError("Connection refused")
+        client = MagicMock(spec=OpenAIChatClient)
+        client.generate_json.side_effect = LLMClientError("Connection refused")
 
         service = CVAnalysisService(client, repository, config)
         result = service._analyze_sync_v1(
@@ -273,8 +273,8 @@ class TestLLMFallback:
 
     def test_fallback_provides_minimum_probes(self, repository, config):
         """Fallback still provides at least one interview probe."""
-        client = MagicMock(spec=GroqLLMClient)
-        client.generate_json.side_effect = GroqLLMClientError("Timeout")
+        client = MagicMock(spec=OpenAIChatClient)
+        client.generate_json.side_effect = LLMClientError("Timeout")
 
         service = CVAnalysisService(client, repository, config)
         result = service._analyze_sync_v1(
@@ -319,9 +319,9 @@ class TestLLMRetryHandling:
 
     def test_retries_once_on_timeout_then_returns_fallback(self, repository, config):
         """Timeout triggers one retry. On second failure, returns fallback."""
-        client = MagicMock(spec=GroqLLMClient)
-        client.generate_json.side_effect = GroqLLMClientError(
-            "Groq API timeout after 120s on model=llama", model="llama"
+        client = MagicMock(spec=OpenAIChatClient)
+        client.generate_json.side_effect = LLMClientError(
+            "OpenAI API timeout after 120s on model=llama", model="llama"
         )
 
         service = CVAnalysisService(client, repository, config)
@@ -338,9 +338,9 @@ class TestLLMRetryHandling:
 
     def test_retries_once_on_http_error_then_returns_fallback(self, repository, config):
         """HTTP error (non-429) triggers one retry. On second failure, returns fallback."""
-        client = MagicMock(spec=GroqLLMClient)
-        client.generate_json.side_effect = GroqLLMClientError(
-            "Groq API error: 500 - Internal Server Error",
+        client = MagicMock(spec=OpenAIChatClient)
+        client.generate_json.side_effect = LLMClientError(
+            "OpenAI API error: 500 - Internal Server Error",
             model="llama",
             status_code=500,
         )
@@ -358,9 +358,9 @@ class TestLLMRetryHandling:
 
     def test_connection_refused_skips_retry_returns_partial(self, repository, config):
         """Connection refused skips retry and returns partial result immediately."""
-        client = MagicMock(spec=GroqLLMClient)
-        client.generate_json.side_effect = GroqLLMClientError(
-            "Groq API connection failed for model=llama: Connection refused",
+        client = MagicMock(spec=OpenAIChatClient)
+        client.generate_json.side_effect = LLMClientError(
+            "OpenAI API connection failed for model=llama: Connection refused",
             model="llama",
         )
 
@@ -382,8 +382,8 @@ class TestLLMRetryHandling:
 
     def test_rate_limit_all_models_exhausted_sets_failure_reason(self, repository, config):
         """When all models are rate limited (429), sets llm_rate_limit failure reason."""
-        client = MagicMock(spec=GroqLLMClient)
-        client.generate_json.side_effect = GroqLLMClientError(
+        client = MagicMock(spec=OpenAIChatClient)
+        client.generate_json.side_effect = LLMClientError(
             "All models rate limited (429). Tried: [model1, model2]",
             model="model2",
             status_code=429,
@@ -401,9 +401,9 @@ class TestLLMRetryHandling:
 
     def test_json_parse_error_retries_once(self, repository, config):
         """Unparseable JSON response triggers one retry."""
-        client = MagicMock(spec=GroqLLMClient)
-        client.generate_json.side_effect = GroqLLMClientError(
-            "Failed to parse JSON from Groq response (model=llama): invalid",
+        client = MagicMock(spec=OpenAIChatClient)
+        client.generate_json.side_effect = LLMClientError(
+            "Failed to parse JSON from OpenAI response (model=llama): invalid",
             model="llama",
         )
 
@@ -421,7 +421,7 @@ class TestLLMRetryHandling:
 
     def test_succeeds_on_retry_after_first_timeout(self, repository, config):
         """If retry succeeds, returns normal result without failure flag."""
-        client = MagicMock(spec=GroqLLMClient)
+        client = MagicMock(spec=OpenAIChatClient)
         # First call fails, second succeeds (for each language)
         good_response = {
             "hr_briefing": {
@@ -442,8 +442,8 @@ class TestLLMRetryHandling:
             "competency_profile": {"primary_domain": None, "secondary_domains": [], "insufficient_evidence": True},
             "evidence_references": [],
         }
-        timeout_error = GroqLLMClientError(
-            "Groq API timeout after 120s", model="llama"
+        timeout_error = LLMClientError(
+            "OpenAI API timeout after 120s", model="llama"
         )
         # Pattern: fail, succeed, fail, succeed (2 languages Ă— 2 attempts)
         client.generate_json.side_effect = [
@@ -464,9 +464,9 @@ class TestLLMRetryHandling:
 
     def test_failure_reason_reset_between_calls(self, repository, config):
         """last_failure_reason is reset on each new analyze_sync call."""
-        client = MagicMock(spec=GroqLLMClient)
-        client.generate_json.side_effect = GroqLLMClientError(
-            "Groq API timeout after 120s", model="llama"
+        client = MagicMock(spec=OpenAIChatClient)
+        client.generate_json.side_effect = LLMClientError(
+            "OpenAI API timeout after 120s", model="llama"
         )
 
         service = CVAnalysisService(client, repository, config)
@@ -797,25 +797,25 @@ class TestJobMatchAnalysis:
 class TestDualLanguageGeneration:
     """Tests for dual-language generation (task 6.2)."""
 
-    def test_calls_llm_twice_for_v2_stage2_analyzers(self, mock_groq_client, repository, config):
+    def test_calls_llm_twice_for_v2_stage2_analyzers(self, mock_llm_client, repository, config):
         """analyze_sync (V2 pipeline) calls Stage 2 analyzers: summary + skills evaluator.
 
         Experience/projects batch analyzers are skipped (0 calls) when there are no
         experience/project sections. ATS scoring was removed, dropping the call count
         from 3 to 2 for this skills-only input.
         """
-        service = CVAnalysisService(mock_groq_client, repository, config)
+        service = CVAnalysisService(mock_llm_client, repository, config)
         service.analyze_sync(
             user_id="user-1",
             file_id="file-1",
             structured_data={"skills": ["Python"]},
         )
 
-        assert mock_groq_client.generate_json.call_count == 2
+        assert mock_llm_client.generate_json.call_count == 2
 
-    def test_stores_both_language_slots_in_repository(self, mock_groq_client, repository, config):
+    def test_stores_both_language_slots_in_repository(self, mock_llm_client, repository, config):
         """Both language slots are populated in the repository (same result for now)."""
-        service = CVAnalysisService(mock_groq_client, repository, config)
+        service = CVAnalysisService(mock_llm_client, repository, config)
         service.analyze_sync(
             user_id="user-1",
             file_id="file-1",
@@ -887,9 +887,9 @@ class TestDualLanguageGeneration:
         assert "ALL output in English" in prompt_en
         assert "Vietnamese" not in prompt_en
 
-    def test_both_versions_have_same_rule_based_results(self, mock_groq_client, repository, config):
+    def test_both_versions_have_same_rule_based_results(self, mock_llm_client, repository, config):
         """Rule-based results (completeness, quantifiable) are identical in both versions."""
-        service = CVAnalysisService(mock_groq_client, repository, config)
+        service = CVAnalysisService(mock_llm_client, repository, config)
         service.analyze_sync(
             user_id="user-1",
             file_id="file-1",
@@ -907,9 +907,9 @@ class TestDualLanguageGeneration:
         assert result_en.quantifiable_achievement == result_vi.quantifiable_achievement
         assert result_en.analysis_confidence == result_vi.analysis_confidence
 
-    def test_repository_exists_after_analysis(self, mock_groq_client, repository, config):
+    def test_repository_exists_after_analysis(self, mock_llm_client, repository, config):
         """Repository reports existence after analysis completes."""
-        service = CVAnalysisService(mock_groq_client, repository, config)
+        service = CVAnalysisService(mock_llm_client, repository, config)
         service.analyze_sync(
             user_id="user-1",
             file_id="file-1",

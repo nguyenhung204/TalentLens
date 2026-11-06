@@ -7,6 +7,9 @@ import re
 
 logger = logging.getLogger(__name__)
 
+# Measured in job 003 (quality-report.md): json_object mode for the S1 extraction call.
+USE_JSON_RESPONSE_FORMAT = True
+
 # Section header patterns for identifying CV structure
 SKILLS_HEADERS = re.compile(
     r"^(?:skills?|technical\s+skills?|core\s+competenc(?:ies|y)|"
@@ -59,7 +62,7 @@ ALL_SECTION_HEADERS = re.compile(
 def extract_structured_data(text: str) -> dict[str, list[str]]:
     """Extract structured sections from CV text using LLM.
 
-    Uses Groq LLM to intelligently parse CV text into structured sections,
+    Uses an LLM to intelligently parse CV text into structured sections,
     handling various formats and layouts that regex cannot reliably match.
 
     Falls back to regex-based extraction if LLM is unavailable.
@@ -72,32 +75,21 @@ def extract_structured_data(text: str) -> dict[str, list[str]]:
 
 
 def extract_with_llm(text: str) -> dict[str, list[str]]:
-    """Use Groq LLM (via GroqLLMClient) to extract structured CV data.
+    """Use the OpenAI heavy-role client to extract structured CV data.
 
-    Uses the shared GroqLLMClient so the full fallback chain (gpt-oss-120b →
-    gpt-oss-20b → qwen3.6-27b → OpenAI gpt-4o-mini) applies automatically,
-    instead of a single-shot httpx call that fails silently on 400/429.
+    Goes through the shared ``create_llm_client`` so the model chain, retries and
+    the call budget of ``cv_analysis.llm_client`` apply, instead of a single-shot
+    httpx call that fails silently on 400/429.
     """
-    import os
+    from cv_analysis.llm_client.settings import api_key_from_env
+    from cv_analysis.llm_provider import create_llm_client
 
-    from cv_analysis.groq_client import GroqLLMClient
+    if not api_key_from_env():
+        raise RuntimeError("OPENAI_API_KEY not set")
 
-    api_key = os.environ.get("GROQ_API_KEY", "")
-    if not api_key:
-        raise RuntimeError("GROQ_API_KEY not set")
-
-    openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
-
-    # Disable strict json_object mode for CV extraction: Vietnamese Unicode
-    # and certain CV layouts cause Groq to return an empty generation when
-    # json_object is enforced (json_validate_failed / failed_generation: "").
-    # The GroqLLMClient already extracts the JSON block from free-form text
-    # via _parse_json_content, so this is safe and more robust.
-    client = GroqLLMClient(
-        api_key=api_key,
-        openai_api_key=openai_key if openai_key.startswith("sk-") else None,
-        use_json_response_format=False,
-    )
+    # json_object mode stays on (the client adds the word "json" when missing);
+    # parse_json_content still extracts a JSON block from free-form text.
+    client = create_llm_client(role="heavy", use_json_response_format=USE_JSON_RESPONSE_FORMAT)
 
     system_prompt = """You are a CV/resume parser. Extract structured data from the provided CV text.
 Return a JSON object with these keys, each containing a list of strings:
