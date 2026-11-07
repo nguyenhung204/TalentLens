@@ -12,6 +12,7 @@ from cv_analysis.llm_client import LLMClientError, remaining_llm_budget
 
 from ..canary import context_budget_enabled_for_session
 from ..context_budget import (
+    sanitize_concepts,
     build_covered_topics_hint,
     build_keyword_context,
     duplicate_question_guard_enabled,
@@ -322,7 +323,7 @@ class QuestionGenerationMixin:
                 or "Tell me about your relevant experience.",
                 topic=parsed.get("topic", "general"),
                 difficulty_level=parsed.get("difficulty_level", "medium"),
-                expected_concepts=[],
+                expected_concepts=sanitize_concepts(parsed.get("expected_concepts")),
             )
 
         except LLMClientError as e:

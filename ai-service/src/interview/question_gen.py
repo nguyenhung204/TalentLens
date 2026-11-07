@@ -41,6 +41,7 @@ Return ONLY valid JSON with the following fields:
 - "question_text": the interview question (clear, specific, and relevant to the role)
 - "topic": the topic area being assessed (e.g., "system design", "algorithms", "leadership")
 - "difficulty_level": one of "easy", "medium", "hard"
+- "expected_concepts": array of 3-5 short key concepts (each at most 5 words, same language as the question) that a strong answer should cover
 
 The question should:
 - Be relevant to both the job requirements and the candidate's background

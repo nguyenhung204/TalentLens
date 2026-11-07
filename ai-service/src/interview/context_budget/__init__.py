@@ -9,7 +9,7 @@ Split into focused modules; every previously public name is re-exported here so
 
 from __future__ import annotations
 
-from .concepts import extract_expected_concepts
+from .concepts import extract_expected_concepts, sanitize_concepts
 from .grounding import scrub_ungrounded_proper_nouns
 from .metrics import (
     DUPLICATE_ACCEPTED_ALERT_RATIO,
@@ -59,6 +59,7 @@ __all__ = [
     "enforce_single_question",
     "estimate_prompt_tokens",
     "extract_expected_concepts",
+    "sanitize_concepts",
     "format_history_block",
     "is_duplicate_question",
     "keywords_from_cv_json",

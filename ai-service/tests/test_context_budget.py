@@ -218,3 +218,31 @@ def test_extract_expected_concepts_keeps_comma_inside_parens():
     assert any("read replica" in c.lower() for c in concepts)
     # Should not explode "theo location" as a top-level sibling of Partitioning wrongly
     assert len(concepts) >= 2
+
+
+def test_extract_expected_concepts_prose_rubric_yields_short_heads():
+    from interview.context_budget import extract_expected_concepts
+
+    concepts = extract_expected_concepts(
+        "Extension functions allow you to add new methods to existing classes "
+        "without inheritance. For example: fun String.isPhone(): Boolean"
+    )
+    assert concepts == ["Extension functions"]
+
+    concepts = extract_expected_concepts(
+        "The candidate should articulate: (1) Specific context and technical "
+        "challenge with Kotlin; (2) Trade-off analysis among architectural "
+        "alternatives; (3) Measurable outcome (latency, throughput)."
+    )
+    assert len(concepts) == 3
+    assert all(len(c) <= 40 for c in concepts)
+    assert not any("candidate" in c.lower() for c in concepts)
+
+
+def test_sanitize_concepts_validates_llm_or_hr_input():
+    from interview.context_budget import sanitize_concepts
+
+    assert sanitize_concepts(None) == []
+    assert sanitize_concepts("Coroutines") == ["Coroutines"]
+    got = sanitize_concepts(["Coroutines", "coroutines", " ", 5, None, "a", "x" * 80])
+    assert got == ["Coroutines"]
