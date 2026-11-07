@@ -334,7 +334,7 @@ export class InterviewQARepository extends BaseRepository {
       `INSERT INTO interview_qa (
          session_id, question_index, question_text, answer_text, score, feedback,
          answer_summary, expected_answer_fit, semantic_match, expected_concepts
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb)
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, COALESCE($10::jsonb, '[]'::jsonb))
        ON CONFLICT (session_id, question_index) DO UPDATE SET
          score = EXCLUDED.score,
          feedback = COALESCE(interview_qa.feedback, '{}'::jsonb) || EXCLUDED.feedback,
@@ -343,7 +343,7 @@ export class InterviewQARepository extends BaseRepository {
          answer_summary = COALESCE(EXCLUDED.answer_summary, interview_qa.answer_summary),
          expected_answer_fit = COALESCE(EXCLUDED.expected_answer_fit, interview_qa.expected_answer_fit),
          semantic_match = COALESCE(EXCLUDED.semantic_match, interview_qa.semantic_match),
-         expected_concepts = COALESCE(EXCLUDED.expected_concepts, interview_qa.expected_concepts)`,
+         expected_concepts = CASE WHEN EXCLUDED.expected_concepts = '[]'::jsonb THEN interview_qa.expected_concepts ELSE EXCLUDED.expected_concepts END`,
       [
         input.sessionId,
         input.questionIndex,
