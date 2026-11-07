@@ -267,10 +267,35 @@ export function AnswerRow({
             </div>
           )}
 
+          {detail.evidence.length > 0 && (
+            <div>
+              <Eyebrow>{t('review.evidence')}</Eyebrow>
+              <ul className="mt-1.5 space-y-1.5" data-testid="answer-evidence">
+                {detail.evidence.map((quote) => (
+                  <li
+                    key={quote}
+                    className="border-l-2 border-border pl-3 text-[12.5px] italic leading-snug text-muted"
+                  >
+                    “{quote}”
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {detail.hrNotes && (
             <div>
               <Eyebrow>{t('review.hrNotes')}</Eyebrow>
               <p className="mt-1.5 text-muted">{detail.hrNotes}</p>
+            </div>
+          )}
+
+          {detail.followUp && (
+            <div>
+              <Eyebrow>{t('review.followUp')}</Eyebrow>
+              <p className="mt-1.5 text-[13px] text-foreground" data-testid="answer-follow-up">
+                {detail.followUp}
+              </p>
             </div>
           )}
 

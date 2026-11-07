@@ -64,7 +64,7 @@ Candidate: Mình dùng connection pool để giới hạn số kết nối, đ�
 Example C — Vietnamese, average answer:
 [Q3] Main question: Bạn debug memory leak trong service Node.js thế nào?
 Candidate: Em thường restart lại pod, rồi xem log, nếu vẫn bị thì tăng RAM lên.
--> {"question_index": 3, "score": 4, "evidence": [{"quote": "Em thường restart lại pod, rồi xem log", "source_question_index": 3}], "expected_answer_fit": "weak_match", "semantic_match": {"matched_concepts": [], "missing_concepts": ["heap snapshot", "profiling"], "hr_notes": "Mô tả cách giảm triệu chứng, chưa nêu cách tìm nguyên nhân (heap snapshot, profiler)."}}
+-> {"question_index": 3, "score": 4, "evidence": [{"quote": "Em thường restart lại pod, rồi xem log", "source_question_index": 3}], "expected_answer_fit": "weak_match", "semantic_match": {"matched_concepts": [], "missing_concepts": ["heap snapshot", "profiling"], "hr_notes": "Mô tả cách giảm triệu chứng, chưa nêu cách tìm nguyên nhân (heap snapshot, profiler)."}, "strengths": ["Biết kiểm tra log trước khi can thiệp"], "weaknesses": ["Chưa nêu cách tìm vùng nhớ bị giữ lại (heap snapshot / profiler); restart chỉ che triệu chứng"], "improvement_suggestions": ["Bổ sung cách chụp heap snapshot và so sánh theo thời gian để tìm đối tượng bị rò rỉ"], "follow_up_suggestion": "Nếu service restart xong vài giờ lại đầy RAM, bạn lấy heap snapshot ở đâu và đọc nó thế nào?"}
 
 Example D — Vietnamese, answer completed in a later question:
 [Q1] Main question: Bạn đảm bảo dữ liệu nhất quán giữa các service thế nào?

@@ -26,6 +26,11 @@ from .quote_alignment import normalize_quote, quote_found_in
 from .session_prompts import TurnView
 
 REVIEW_FLAG = "[needs_human_review]"
+# Line markers carried inside SemanticMatch.hr_notes (the proto has no evidence /
+# follow-up fields). The report (lib/report-model/transcript.ts) splits them out.
+EVIDENCE_MARK = "[evidence]"
+FOLLOW_UP_MARK = "[follow_up]"
+MAX_EVIDENCE_QUOTES = 3
 QUOTE_NOTE_MAX_CHARS = 140
 # Unanswered and answered questions weigh the same: the question bank carries
 # no per-question weight today. Change here (not in the prompt) if it ever does.
@@ -63,6 +68,25 @@ class VerifiedQuestion:
     @property
     def needs_review(self) -> bool:
         return bool(self.review_reasons)
+
+    @property
+    def detail_lines(self) -> list[str]:
+        """Verified evidence quotes and the follow-up question, as marker lines."""
+        lines: list[str] = []
+        seen: set[str] = set()
+        for quote, source in self.valid_quotes:
+            key = normalize_quote(quote)
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            where = f" (Q{source})" if source and source != self.view.index else ""
+            lines.append(f"{EVIDENCE_MARK} {_short(quote)}{where}")
+            if len(lines) >= MAX_EVIDENCE_QUOTES:
+                break
+        follow_up = " ".join(self.draft.follow_up_suggestion.split())
+        if follow_up:
+            lines.append(f"{FOLLOW_UP_MARK} {follow_up}")
+        return lines
 
 
 @dataclass
@@ -211,6 +235,9 @@ def verify_questions(
             draft.expected_answer_fit = "no_match"
         elif score > 0 and not result.valid_quotes:
             result.review_reasons.append(text["no_evidence"])
+        # "strong_match" with rubric points still missing contradicts itself.
+        if draft.expected_answer_fit == "strong_match" and draft.semantic_match.missing_concepts:
+            draft.expected_answer_fit = "partial_match"
         if dropped:
             result.notes.append(text["dropped_quotes"].format(count=dropped))
 

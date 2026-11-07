@@ -194,6 +194,7 @@ def _consistent_summary(
 def _per_question_pb(q: VerifiedQuestion) -> pb2.PerQuestionEval:
     draft = q.draft
     notes = [draft.semantic_match.hr_notes.strip()] if draft.semantic_match.hr_notes.strip() else []
+    notes.extend(q.detail_lines)
     notes.extend(q.notes)
     notes.extend(q.review_reasons)
     answer_summary = draft.answer_summary.strip()

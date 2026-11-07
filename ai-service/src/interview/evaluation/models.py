@@ -231,6 +231,7 @@ class PerQuestionDraftModel(BaseModel):
     strengths: list[str] = Field(default_factory=list)
     weaknesses: list[str] = Field(default_factory=list)
     improvement_suggestions: list[str] = Field(default_factory=list)
+    follow_up_suggestion: str = ""
     needs_human_review: bool = False
     review_reason: str = ""
 
@@ -259,7 +260,7 @@ class PerQuestionDraftModel(BaseModel):
                 out.append(item)
         return out
 
-    @field_validator("answer_summary", "review_reason", mode="before")
+    @field_validator("answer_summary", "review_reason", "follow_up_suggestion", mode="before")
     @classmethod
     def coerce_text_fields(cls, v: Any) -> str:
         return _as_str(v)

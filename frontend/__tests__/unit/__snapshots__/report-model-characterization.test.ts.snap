@@ -61,6 +61,7 @@ exports[`report-model public surface > exports exactly the same names > export-n
   "scoreTone",
   "securityAlerts",
   "sortAuditEntries",
+  "splitHrNotes",
   "stripReviewFlag",
   "summaryNeedsReview",
   "telemetryRows",
@@ -86,6 +87,8 @@ exports[`report-model public surface > summary, coverage, answer detail, series 
       "tone": "fair",
     },
   ],
+  "evidence": [],
+  "followUp": "",
   "hrNotes": "hr",
   "matched": [
     "m",
@@ -100,6 +103,8 @@ exports[`report-model public surface > summary, coverage, answer detail, series 
 exports[`report-model public surface > summary, coverage, answer detail, series > answer-detail-empty 1`] = `
 {
   "criteria": [],
+  "evidence": [],
+  "followUp": "",
   "hrNotes": "",
   "matched": [],
   "missing": [],

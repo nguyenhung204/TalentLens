@@ -13,6 +13,7 @@ from typing import Any
 
 from cv_analysis.llm_client.prompt_safety import untrusted_block
 
+from ..context_budget import extract_expected_concepts
 from ..prompts.evaluation_fewshot import SESSION_FEWSHOT_BLOCK
 
 EXPECTED_ANSWER_PROMPT_MAX_CHARS = 1200
@@ -26,7 +27,7 @@ EVALUATION_LANGUAGE_INSTRUCTIONS = {
     "vi": (
         "Write every narrative field (summary_text, strengths, areas_for_improvement, "
         "recommendations, answer_summary, hr_notes, weaknesses, improvement_suggestions, "
-        "review_reason) in Vietnamese. Technical terms and rubric concept names may stay "
+        "follow_up_suggestion, review_reason) in Vietnamese. Technical terms and rubric concept names may stay "
         "in English (e.g. Docker, REST API, idempotency). EXCEPTION: every quote must be "
         "copied VERBATIM in the candidate's original language — Vietnamese, English or "
         "mixed. Never translate or paraphrase a quote."
@@ -34,7 +35,7 @@ EVALUATION_LANGUAGE_INSTRUCTIONS = {
     "en": (
         "Write every narrative field (summary_text, strengths, areas_for_improvement, "
         "recommendations, answer_summary, hr_notes, weaknesses, improvement_suggestions, "
-        "review_reason) in English. EXCEPTION: every quote must be copied VERBATIM in "
+        "follow_up_suggestion, review_reason) in English. EXCEPTION: every quote must be copied VERBATIM in "
         "the candidate's original language — English, Vietnamese or mixed. Never "
         "translate or paraphrase a quote."
     ),
@@ -70,6 +71,21 @@ FAIRNESS (Vietnamese / English)
   score because of recognition errors. If the decisive content of a question sits inside such a span, set
   needs_human_review = true and say why in review_reason.
 
+DEPTH AND SPECIFICITY (per question — this is what HR reads)
+- The rubric's expected answer is the authority. "expected concepts" are short hints and may be
+  fragments; name matched/missing concepts by the rubric point they stand for, in short noun phrases.
+- matched_concepts: ONLY rubric points the candidate actually demonstrated (backed by an evidence quote).
+  missing_concepts: every rubric point NOT demonstrated, or only named without substance. If the answer is
+  partial, shallow or vague, missing_concepts MUST NOT be empty; if nothing is missing, the fit is
+  "strong_match" and the score is 7+.
+- strengths: what exactly the candidate got right, tied to something they said (paraphrase or short quote).
+- weaknesses: the exact point that is absent, wrong or vague (e.g. "does not explain that null safety is
+  checked at compile time"), never a bare "lacked depth" / "could elaborate more".
+- improvement_suggestions: concrete things to add or fix (a missing concept, an example, a comparison).
+- follow_up_suggestion: ONE specific interviewer question that probes the biggest gap for that question
+  (empty string only when the answer was complete).
+- evidence: 1-3 EXACT quotes that justify the score, the best one first.
+
 HR WRITING STYLE
 - Professional, specific and evidence-based; balance strengths with areas to improve.
 - Describe the answer, not the person. Avoid judgemental words ("weak candidate", "lazy", "kém cỏi").
@@ -89,6 +105,7 @@ Return ONLY valid JSON:
     "expected_answer_fit": "strong_match"|"partial_match"|"weak_match"|"no_match",
     "semantic_match": {{"matched_concepts": [str], "missing_concepts": [str], "hr_notes": str}},
     "strengths": [str], "weaknesses": [str], "improvement_suggestions": [str],
+    "follow_up_suggestion": str,
     "needs_human_review": bool, "review_reason": str
   }}]
 }}
@@ -182,6 +199,10 @@ def turn_views(turns: list[Any]) -> list[TurnView]:
             ],
             corrected=bool(getattr(turn, "answer_corrected", False)),
         )
+        if not view.expected_concepts and view.expected_answer:
+            # Rubric hints were never stored (or came out empty): derive them
+            # from the expected answer so the evaluator always has a checklist.
+            view.expected_concepts = extract_expected_concepts(view.expected_answer)
         if idx in views:
             # Duplicate index: keep the richer one (a caller bug, not fatal).
             if len(view.answer_text) <= len(views[idx].answer_text):

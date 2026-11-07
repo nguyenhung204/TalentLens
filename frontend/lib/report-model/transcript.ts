@@ -21,6 +21,10 @@ export interface AnswerDetail {
   matched: string[];
   missing: string[];
   hrNotes: string;
+  /** Verbatim candidate quotes the score rests on (verified server-side). */
+  evidence: string[];
+  /** Suggested interviewer question that probes the biggest gap. */
+  followUp: string;
   /**
    * The stored evaluation has no weighted rubric dimensions, so the criterion
    * list is the evaluator's own strengths / weaknesses / suggestions rather
@@ -28,6 +32,36 @@ export interface AnswerDetail {
    */
   criteria: AnswerCriterion[];
   reviewReason: string;
+}
+
+const EVIDENCE_MARK = '[evidence]';
+const FOLLOW_UP_MARK = '[follow_up]';
+
+/**
+ * The evaluator carries evidence quotes and the follow-up question as marker
+ * lines inside semantic_match.hr_notes (the stored schema has no field for
+ * them). Split them out; the remaining lines are the plain HR notes.
+ */
+export function splitHrNotes(raw: string): {
+  notes: string;
+  evidence: string[];
+  followUp: string;
+} {
+  const evidence: string[] = [];
+  const notes: string[] = [];
+  let followUp = '';
+  for (const line of raw.split(/\r?\n/)) {
+    const text = line.trim();
+    if (text.startsWith(EVIDENCE_MARK)) {
+      const quote = text.slice(EVIDENCE_MARK.length).trim();
+      if (quote) evidence.push(quote);
+    } else if (text.startsWith(FOLLOW_UP_MARK)) {
+      followUp = text.slice(FOLLOW_UP_MARK.length).trim() || followUp;
+    } else if (text) {
+      notes.push(text);
+    }
+  }
+  return { notes: notes.join('\n'), evidence, followUp };
 }
 
 export function readAnswerDetail(qa: QAEntry): AnswerDetail {
@@ -48,19 +82,21 @@ export function readAnswerDetail(qa: QAEntry): AnswerDetail {
     ),
   ];
 
+  const parsed = splitHrNotes(stripReviewFlag(String(semantic.hr_notes ?? '')));
+  const followUp =
+    parsed.followUp ||
+    String(feedback.follow_up_suggestion ?? feedback.followUpSuggestion ?? '').trim();
+
   const reviewReason = stripReviewFlag(
-    String(
-      feedback.critic_notes ??
-        semantic.hr_notes ??
-        feedback.follow_up_suggestion ??
-        '',
-    ),
+    String(feedback.critic_notes ?? (parsed.notes || followUp)),
   );
 
   return {
     matched: readList(semantic.matched_concepts),
     missing: readList(semantic.missing_concepts),
-    hrNotes: stripReviewFlag(String(semantic.hr_notes ?? '')),
+    hrNotes: parsed.notes,
+    evidence: parsed.evidence,
+    followUp,
     criteria,
     reviewReason,
   };
