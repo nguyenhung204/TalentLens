@@ -89,7 +89,7 @@ function run(tracker: FaceEpisodeTracker, sample: { numFaces: number; gazeDeviat
 }
 
 describe('FaceEpisodeTracker', () => {
-  it('face_missing after 5 s with an evidence snapshot request', () => {
+  it('face_missing after 3 s with an evidence snapshot request', () => {
     const { sink, begun } = fakeSink();
     const evidence = vi.fn();
     const tracker = new FaceEpisodeTracker({
@@ -97,9 +97,9 @@ describe('FaceEpisodeTracker', () => {
       getQuestionIndex: () => 2,
       onEvidenceNeeded: evidence,
     });
-    run(tracker, { numFaces: 0 }, 0, 4_750);
+    run(tracker, { numFaces: 0 }, 0, 2_750);
     expect(begun).toEqual([]);
-    run(tracker, { numFaces: 0 }, 5_000, 5_000);
+    run(tracker, { numFaces: 0 }, 3_000, 3_000);
     expect(begun).toEqual([{ id: 'e1', type: 'face_missing', at: 0 }]);
     expect(evidence).toHaveBeenCalledWith('face_missing', 'e1');
   });
@@ -112,7 +112,7 @@ describe('FaceEpisodeTracker', () => {
     expect(tracker.isOpen('face_missing')).toBe(false);
   });
 
-  it('multiple_faces after 2 s, looking_away after 3 s', () => {
+  it('multiple_faces after 1.5 s, looking_away after 3 s', () => {
     const { sink, begun } = fakeSink();
     const tracker = new FaceEpisodeTracker({ getSink: () => sink, getQuestionIndex: () => 0 });
     run(tracker, { numFaces: 2 }, 0, 2_000);

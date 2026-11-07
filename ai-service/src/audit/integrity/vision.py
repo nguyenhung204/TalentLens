@@ -40,6 +40,8 @@ def _aggregate_vision(signals: list[tuple]) -> dict[str, Any]:
     looking_away_ms_max = 0
     multiple_faces_max = 0
     face_missing_max = 0
+    multiple_faces_ms_max: int | None = None
+    face_missing_ms_max: int | None = None
     for row in ordered:
         signal_type, value_json = row[0], row[1]
         val = _normalize_signal_value(value_json)
@@ -64,11 +66,30 @@ def _aggregate_vision(signals: list[tuple]) -> dict[str, Any]:
                 face_missing_max = max(face_missing_max, int(val["count"]))
             except (TypeError, ValueError):
                 pass
+        elif st == "multiple_faces_ms" and "ms" in val:
+            try:
+                multiple_faces_ms_max = max(multiple_faces_ms_max or 0, int(val["ms"]))
+            except (TypeError, ValueError):
+                pass
+        elif st == "face_missing_ms" and "ms" in val:
+            try:
+                face_missing_ms_max = max(face_missing_ms_max or 0, int(val["ms"]))
+            except (TypeError, ValueError):
+                pass
 
     ratio = (
         round(face_ratio_latest, 4) if face_ratio_latest is not None else None
     )
+    # Time counted per sample, not gated by episode thresholds: it explains a
+    # ratio below 100% even when no episode was long enough to be reported.
+    # Absent for sessions recorded before these signals existed.
+    extra: dict[str, Any] = {}
+    if multiple_faces_ms_max is not None:
+        extra["multiple_faces_ms"] = multiple_faces_ms_max
+    if face_missing_ms_max is not None:
+        extra["face_missing_ms"] = face_missing_ms_max
     return {
+        **extra,
         "face_present_ratio": ratio,
         # No telemetry (vision off / WASM failed) is unknown, not perfect.
         "face_in_frame_ratio": ratio,

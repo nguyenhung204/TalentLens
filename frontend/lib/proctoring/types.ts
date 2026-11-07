@@ -41,8 +41,8 @@ export const PROCTOR_SEVERITY: Record<ProctorEventType, ProctorSeverity> = {
 
 /** Minimum continuous duration before an episode is reported (decision #6). */
 export const PROCTOR_MIN_DURATION_MS = {
-  face_missing: 5_000,
-  multiple_faces: 2_000,
+  face_missing: 3_000,
+  multiple_faces: 1_500,
   looking_away: 3_000,
   low_light: 5_000,
   window_blur: 2_000,

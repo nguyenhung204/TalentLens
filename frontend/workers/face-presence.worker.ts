@@ -84,7 +84,13 @@ async function initLandmarker(wasmBase?: string, modelPath?: string) {
             outputFaceBlendshapes: false,
             outputFacialTransformationMatrixes: true,
             runningMode: 'IMAGE',
-            numFaces: 2,
+            // A second person who is half out of frame or turned sideways scores
+            // well below the 0.5 defaults; a false positive only costs the
+            // reviewer a look, a miss hides a second person for minutes.
+            minFaceDetectionConfidence: 0.3,
+            minFacePresenceConfidence: 0.3,
+            minTrackingConfidence: 0.3,
+            numFaces: 4,
           });
           const ready: WorkerOutMessage = { type: 'READY' };
           self.postMessage(ready);

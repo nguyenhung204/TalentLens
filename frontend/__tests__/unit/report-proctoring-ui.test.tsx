@@ -96,6 +96,31 @@ describe('TabProctor fixes', () => {
     expect(screen.getAllByText('40%').length).toBeGreaterThan(0);
   });
 
+  it('counts server second-voice answers next to a 100% whole-answer consistency', () => {
+    const second = normalizeProctoringEvents([
+      { id: 's1', source: 'server', type: 'second_voice', severity: 'critical', startedAtMs: 1_000, durationMs: 4_000, questionIndex: 1 },
+      { id: 's2', source: 'server', type: 'second_voice', severity: 'critical', startedAtMs: 9_000, durationMs: 2_000, questionIndex: 1 },
+      { id: 's3', source: 'server', type: 'second_voice', severity: 'critical', startedAtMs: 20_000, durationMs: 3_000, questionIndex: 3 },
+    ]);
+    render(
+      <TabProctor
+        t={t}
+        locale="en"
+        technicalReport={null}
+        integrityReport={{
+          ...integrity,
+          voice_biometrics: { status: 'COMPLETED', overall_consistency_score: 1, mismatched_turns_count: 0 },
+        } as unknown as IntegrityReport}
+        interruptEvents={[]}
+        technicalEvents={[]}
+        proctoringEvents={second}
+      />,
+    );
+    const row = (label: string) => screen.getByText(label).parentElement?.textContent ?? '';
+    expect(row('T:review.signalSecondVoice')).toContain('3');
+    expect(row('T:review.signalVoiceMismatch')).toContain('2');
+  });
+
   it('fills face/camera/fullscreen cells without a technical report', () => {
     const stats = proctorStats(
       null,

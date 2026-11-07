@@ -22,7 +22,8 @@ import {
 import type { ProctorEventSink } from '@/lib/proctoring/types';
 
 const SAMPLE_INTERVAL_MS = 250; // ~4 FPS
-const DETECTION_MAX_WIDTH = 320;
+// A second face further back is only a few dozen pixels wide at 320 px.
+const DETECTION_MAX_WIDTH = 640;
 const DEBOUNCE_MS = 2500;
 const FLUSH_SIGNALS_MS = 30_000;
 
@@ -52,6 +53,9 @@ export interface FacePresenceTelemetry {
   lookingAwayMs: number;
   multipleFacesEvents: number;
   faceMissingEvents: number;
+  /** Time with 2+ / 0 faces in frame, counted per sample (not gated by episode thresholds). */
+  multipleFacesMs: number;
+  faceMissingMs: number;
 }
 
 interface UseFacePresenceOptions {
@@ -81,6 +85,8 @@ export function useFacePresence({
     lookingAwayMs: 0,
     multipleFacesEvents: 0,
     faceMissingEvents: 0,
+    multipleFacesMs: 0,
+    faceMissingMs: 0,
   });
   const multipleSinceRef = useRef<number | null>(null);
   const missingSinceRef = useRef<number | null>(null);
@@ -180,6 +186,14 @@ export function useFacePresence({
             signal_type: 'face_missing_events',
             value_json: { count: t.faceMissingEvents },
           },
+          {
+            signal_type: 'multiple_faces_ms',
+            value_json: { ms: t.multipleFacesMs },
+          },
+          {
+            signal_type: 'face_missing_ms',
+            value_json: { ms: t.faceMissingMs },
+          },
         ];
       for (const body of payloads) {
         try {
@@ -201,6 +215,8 @@ export function useFacePresence({
       const t = telemetryRef.current;
       t.totalSamples += 1;
       if (numFaces >= 1) t.facePresentSamples += 1;
+      if (numFaces > 1) t.multipleFacesMs += SAMPLE_INTERVAL_MS;
+      if (numFaces === 0 && !isTooDark(lastLuma)) t.faceMissingMs += SAMPLE_INTERVAL_MS;
 
       if (numFaces > 1) {
         if (multipleSinceRef.current == null) multipleSinceRef.current = now;

@@ -46,6 +46,8 @@ const VISION_FIELDS: SignalField[] = [
   { key: 'face_in_frame_ratio', labelKey: 'review.signalFaceInFrame', kind: 'percent' },
   { key: 'face_missing_events', labelKey: 'review.signalFaceMissing', kind: 'count' },
   { key: 'multiple_faces_events', labelKey: 'review.signalMultipleFaces', kind: 'count' },
+  { key: 'face_missing_ms', labelKey: 'review.signalFaceMissingTime', kind: 'duration' },
+  { key: 'multiple_faces_ms', labelKey: 'review.signalMultipleFacesTime', kind: 'duration' },
 ];
 const VOICE_FIELDS: SignalField[] = [
   { key: 'status', labelKey: 'review.signalVoiceCheck', kind: 'voiceStatus' },
@@ -124,7 +126,7 @@ export function TabProctor({
             }
             t={t}
           />
-          <SignalPanel title={t('review.voiceObservations')} rows={signalRows(integrityReport.voice_biometrics, VOICE_FIELDS, t)} t={t} />
+          <SignalPanel title={t('review.voiceObservations')} rows={voiceRows(integrityReport.voice_biometrics, proctoringEvents, t)} t={t} />
           <SignalPanel title={t('review.answerObservations')} rows={signalRows(integrityReport.behavioral_cadence, CADENCE_FIELDS, t)} t={t} />
         </div>
       ) : (
@@ -229,6 +231,27 @@ function signalRows(source: Record<string, unknown> | null, fields: SignalField[
     if (value == null) return [];
     return [{ label: t(field.labelKey), value: signalValue(value, field.kind, t) }];
   });
+}
+
+/**
+ * The consistency score compares whole answers, so another voice inside an
+ * otherwise matching answer leaves it at 100%. The server's sliding
+ * second-voice scan is a separate signal: show it here and count its answers
+ * as needing review, or the panel contradicts the timeline above it.
+ */
+function voiceRows(source: Record<string, unknown> | null, events: ProctoringEvent[], t: TFunction) {
+  const rows = signalRows(source, VOICE_FIELDS, t);
+  const second = events.filter((e) => e.type === 'second_voice');
+  if (second.length === 0) return rows;
+  const answers = new Set(second.map((e) => e.questionIndex ?? `e:${e.id}`)).size;
+  const mismatchLabel = t('review.signalVoiceMismatch');
+  const merged = Math.max(answers, toNumber(source?.mismatched_turns_count) ?? 0);
+  const withoutMismatch = rows.filter((r) => r.label !== mismatchLabel);
+  return [
+    ...withoutMismatch,
+    { label: mismatchLabel, value: String(merged) },
+    { label: t('review.signalSecondVoice'), value: String(second.length) },
+  ];
 }
 
 function signalValue(value: unknown, kind: SignalKind, t: TFunction): string {

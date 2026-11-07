@@ -73,6 +73,8 @@ const TELEMETRY_LABELS: Record<string, string> = {
   looking_away_ms: 'Looking away',
   multiple_faces_events: 'Multiple faces detected',
   face_missing_events: 'Face missing events',
+  face_missing_ms: 'Time without a face',
+  multiple_faces_ms: 'Time with more than one face',
   status: 'Status',
   overall_consistency_score: 'Speaker consistency',
   mismatched_turns_count: 'Mismatched turns',
