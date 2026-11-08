@@ -44,6 +44,18 @@ async function optionalResource<T>(
   }
 }
 
+/** Session status only, for the report page's "why is there no report yet" state. */
+export async function getReportSessionStatus(
+  sessionId: string,
+): Promise<string | null> {
+  try {
+    const detail = await getInterviewHistory(sessionId);
+    return detail.status ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function getInterviewHistory(sessionId: string): Promise<SessionDetail> {
   return apiJson(
     `/history/${sessionPath(sessionId)}`,
@@ -267,4 +279,25 @@ export function requestReEvaluation(sessionId: string): Promise<ReEvaluationStar
     { method: 'POST' },
     'Failed to start re-evaluation',
   );
+}
+
+/** Translates AI-written report text into `target` (cached server-side). */
+export async function translateReportTexts(
+  texts: string[],
+  target: 'en' | 'vi',
+): Promise<string[]> {
+  const out: string[] = [];
+  for (let i = 0; i < texts.length; i += 150) {
+    const res = await apiJson<{ texts: string[] }>(
+      '/reports/translate',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target_language: target, texts: texts.slice(i, i + 150) }),
+      },
+      'Failed to translate report',
+    );
+    out.push(...res.texts);
+  }
+  return out;
 }

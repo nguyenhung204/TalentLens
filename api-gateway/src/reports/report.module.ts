@@ -7,6 +7,7 @@ import { ReportAccessService } from './report-access.service';
 import { ReportDecisionService } from './report-decision.service';
 import { ReportReEvaluationService } from './report-reevaluation.service';
 import { ReportService } from './report.service';
+import { ReportTranslationService } from './report-translation.service';
 import { TranscriptCorrectionService } from './transcript-correction.service';
 
 @Module({
@@ -18,6 +19,7 @@ import { TranscriptCorrectionService } from './transcript-correction.service';
     TranscriptCorrectionService,
     ReportDecisionService,
     ReportReEvaluationService,
+    ReportTranslationService,
     RolesGuard,
   ],
 })

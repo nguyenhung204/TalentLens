@@ -30,6 +30,8 @@ from mail_ai import MailAICapabilities
 from cv_analysis.llm_client import LANE_EVAL, LANE_LIVE
 from servicer_support.llm_status import llm_failures_as_grpc_status
 from servicer_support.mail_rpcs import MailRpcsMixin
+from servicer_support.translate_rpcs import TranslateRpcsMixin
+from report_translation import ReportTranslator
 from servicer_support.rpc_context import (
     DEFAULT_HAS_CV,
     DEFAULT_INTERVIEW_PHASE,
@@ -80,7 +82,7 @@ __all__ = [
 ]
 
 
-class AIServiceServicer(MailRpcsMixin, pb2_grpc.AIServiceServicer):
+class AIServiceServicer(MailRpcsMixin, TranslateRpcsMixin, pb2_grpc.AIServiceServicer):
     """gRPC servicer implementing all AI Service RPC methods.
 
     Extracts bilingual interview flow metadata (language_preference,
@@ -96,6 +98,9 @@ class AIServiceServicer(MailRpcsMixin, pb2_grpc.AIServiceServicer):
         # The existing interview LLM client is adapted at the boundary; no Mail
         # capability reaches into a provider SDK or persistence layer.
         self._mail_ai = MailAICapabilities(
+            getattr(llm_service, "_llm_client", None) if llm_service is not None else None
+        )
+        self._report_translator = ReportTranslator(
             getattr(llm_service, "_llm_client", None) if llm_service is not None else None
         )
         self._flow_manager = InterviewFlowManager()

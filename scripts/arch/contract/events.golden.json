@@ -1,5 +1,5 @@
 {
-  "protoHash": "00715e388e6ab78aee739f21c83661fbc318434df8a54ceb59572eb30b099f5a",
+  "protoHash": "fc6750655a2509b2f803f6d1839af1e9370d182b1a9264f52d703aa00369c849",
   "kafkaOrQueueNames": {
     "api-gateway": [
       "audio.assembled",

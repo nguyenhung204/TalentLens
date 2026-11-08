@@ -18,7 +18,11 @@ import { Role } from '../auth/roles/role.enum';
 import { Roles } from '../auth/roles/roles.decorator';
 import { RolesGuard } from '../auth/roles/roles.guard';
 import { isPlatformAdmin } from './admin-report-access';
-import { CorrectTranscriptDto, SetDecisionDto } from './dto';
+import {
+  CorrectTranscriptDto,
+  SetDecisionDto,
+  TranslateReportTextsDto,
+} from './dto';
 import { ReportDecisionService } from './report-decision.service';
 import { ReportReEvaluationService } from './report-reevaluation.service';
 import {
@@ -26,6 +30,7 @@ import {
   ReportService,
   type IntegrityTagFilter,
 } from './report.service';
+import { ReportTranslationService } from './report-translation.service';
 import { TranscriptCorrectionService } from './transcript-correction.service';
 
 @Controller('reports')
@@ -36,6 +41,7 @@ export class ReportController {
     private readonly corrections: TranscriptCorrectionService,
     private readonly reEvaluation: ReportReEvaluationService,
     private readonly decisions: ReportDecisionService,
+    private readonly translation: ReportTranslationService,
   ) {}
 
   @Get()
@@ -51,6 +57,16 @@ export class ReportController {
       offset: offset === undefined ? undefined : Number(offset),
       integrityTag: parseIntegrityTag(integrityTag),
     });
+  }
+
+  /** Translates AI-written report text into the viewer's language (cached). */
+  @Post('translate')
+  @HttpCode(200)
+  @Roles(Role.Recruiter, Role.Admin)
+  async translate(@Body() dto: TranslateReportTextsDto) {
+    return {
+      texts: await this.translation.translate(dto.target_language, dto.texts),
+    };
   }
 
   @Get(':sessionId/audit')

@@ -86,6 +86,10 @@ func (m *mockAIServiceClient) GenerateMailDesign(ctx context.Context, in *pb.Mai
 	return &pb.MailDesignResponse{}, nil
 }
 
+func (m *mockAIServiceClient) TranslateTexts(ctx context.Context, in *pb.TranslateTextsRequest, opts ...grpc.CallOption) (*pb.TranslateTextsResponse, error) {
+	return &pb.TranslateTextsResponse{}, nil
+}
+
 func TestGenerateQuestion_Success(t *testing.T) {
 	mock := &mockAIServiceClient{
 		generateQuestionFunc: func(ctx context.Context, in *pb.QuestionRequest, opts ...grpc.CallOption) (*pb.QuestionResponse, error) {

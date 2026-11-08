@@ -513,3 +513,17 @@ class SessionEvaluationResponse(_message.Message):
     coverage: _containers.RepeatedCompositeFieldContainer[CoverageItem]
     per_question: _containers.RepeatedCompositeFieldContainer[PerQuestionEval]
     def __init__(self, overall_score: _Optional[float] = ..., performance_rating: _Optional[str] = ..., summary_text: _Optional[str] = ..., strengths: _Optional[_Iterable[str]] = ..., areas_for_improvement: _Optional[_Iterable[str]] = ..., recommendations: _Optional[_Iterable[str]] = ..., coverage: _Optional[_Iterable[_Union[CoverageItem, _Mapping]]] = ..., per_question: _Optional[_Iterable[_Union[PerQuestionEval, _Mapping]]] = ...) -> None: ...
+
+class TranslateTextsRequest(_message.Message):
+    __slots__ = ("target_language", "texts")
+    TARGET_LANGUAGE_FIELD_NUMBER: _ClassVar[int]
+    TEXTS_FIELD_NUMBER: _ClassVar[int]
+    target_language: str
+    texts: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, target_language: _Optional[str] = ..., texts: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class TranslateTextsResponse(_message.Message):
+    __slots__ = ("texts",)
+    TEXTS_FIELD_NUMBER: _ClassVar[int]
+    texts: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, texts: _Optional[_Iterable[str]] = ...) -> None: ...

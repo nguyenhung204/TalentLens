@@ -116,10 +116,12 @@ def upsert_pending_job(
 def claim_due_row(conn: Any, token: str, lease_seconds: int) -> tuple | None:
     """Lock one due job and lease it to ``token``; None when nothing is due.
 
-    The caller commits (also when this returns None, to end the BEGIN).
+    The caller commits (also when this returns None, to end the implicit
+    transaction). psycopg2 opens that transaction on the first statement; an
+    explicit ``BEGIN`` only made PostgreSQL log "already a transaction in
+    progress" on every poll.
     """
     with conn.cursor() as cur:
-        cur.execute("BEGIN")
         cur.execute(
             """
             SELECT session_id, manifest_revision, attempt_count

@@ -10,7 +10,7 @@ import { TransactionManager } from '../../src/database/transaction.manager';
  * in `_test`). The dev database (`interview-postgres`, port 5432) can never be
  * reached from here.
  */
-export const PG_TEST_PORT = 55432;
+export const PG_TEST_PORT = Number(process.env.PG_TEST_PORT ?? 55432);
 export const DEFAULT_PG_TEST_URL = `postgres://test:test@127.0.0.1:${PG_TEST_PORT}/interview_test`;
 
 export function resolvePgTestUrl(raw?: string): string {

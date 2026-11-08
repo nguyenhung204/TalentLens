@@ -74,10 +74,11 @@ def test_fresh_pending_job_is_claimed_before_overdue_retries():
 
 
 def test_claim_query_uses_fresh_first_order_and_skip_locked():
-    conn = _Conn(rows=[None, ("s-1", 2, 0)])
+    conn = _Conn(rows=[("s-1", 2, 0)])
     job = jobs.claim_due_job(conn)
     assert job is not None and job.session_id == "s-1"
-    select_sql = conn.executed[1][0]
+    assert all(sql.strip().upper() != "BEGIN" for sql, _ in conn.executed)
+    select_sql = conn.executed[0][0]
     assert CLAIM_ORDER_SQL in select_sql
     assert "FOR UPDATE SKIP LOCKED" in select_sql
 

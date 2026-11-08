@@ -1,7 +1,12 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { getReportDecision, listReports, setReportDecision } from '@/features/reports/api';
+import {
+  getReportDecision,
+  getReportSessionStatus,
+  listReports,
+  setReportDecision,
+} from '@/features/reports/api';
 import type { HrDecisionValue } from '@/features/reports/types';
 
 export const reportKeys = {
@@ -31,5 +36,15 @@ export function useSetReportDecision(sessionId: string) {
       // The queue shows the decision too.
       void queryClient.invalidateQueries({ queryKey: reportKeys.all, exact: true });
     },
+  });
+}
+
+/** Polled while a report is not listed yet, so the page flips to the report when it is ready. */
+export function useReportSessionStatusQuery(sessionId: string | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: ['reports', 'session-status', sessionId ?? ''] as const,
+    queryFn: () => getReportSessionStatus(sessionId as string),
+    enabled: !!sessionId && enabled,
+    refetchInterval: 8000,
   });
 }

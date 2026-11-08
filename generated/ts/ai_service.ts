@@ -396,6 +396,18 @@ export interface SessionEvaluationResponse {
   perQuestion: PerQuestionEval[];
 }
 
+export interface TranslateTextsRequest {
+  /** "en" | "vi" */
+  targetLanguage: string;
+  /** order is preserved in the response */
+  texts: string[];
+}
+
+export interface TranslateTextsResponse {
+  /** same length and order as the request */
+  texts: string[];
+}
+
 function createBaseInvitationEmailDraftRequest(): InvitationEmailDraftRequest {
   return {
     inviteId: "",
@@ -3363,6 +3375,91 @@ export const SessionEvaluationResponse: MessageFns<SessionEvaluationResponse> = 
   },
 };
 
+function createBaseTranslateTextsRequest(): TranslateTextsRequest {
+  return { targetLanguage: "", texts: [] };
+}
+
+export const TranslateTextsRequest: MessageFns<TranslateTextsRequest> = {
+  encode(message: TranslateTextsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.targetLanguage !== "") {
+      writer.uint32(10).string(message.targetLanguage);
+    }
+    for (const v of message.texts) {
+      writer.uint32(18).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TranslateTextsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseTranslateTextsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.targetLanguage = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.texts.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+};
+
+function createBaseTranslateTextsResponse(): TranslateTextsResponse {
+  return { texts: [] };
+}
+
+export const TranslateTextsResponse: MessageFns<TranslateTextsResponse> = {
+  encode(message: TranslateTextsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.texts) {
+      writer.uint32(10).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TranslateTextsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseTranslateTextsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.texts.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+};
+
 /**
  * AIService provides AI-powered capabilities for the interview platform.
  * Handles question generation, answer evaluation, audio streaming, TTS, and session summaries.
@@ -3433,6 +3530,13 @@ export interface AIServiceClient {
   generateMailContent(request: MailContentRequest, metadata: Metadata, ...rest: any): Observable<MailContentResponse>;
 
   generateMailDesign(request: MailDesignRequest, metadata: Metadata, ...rest: any): Observable<MailDesignResponse>;
+
+  /**
+   * Translates AI-written report text into the viewer's language. Pure
+   * translation: no scoring, no rewording; the API gateway owns auth + cache.
+   */
+
+  translateTexts(request: TranslateTextsRequest, metadata: Metadata, ...rest: any): Observable<TranslateTextsResponse>;
 }
 
 /**
@@ -3525,6 +3629,17 @@ export interface AIServiceController {
     metadata: Metadata,
     ...rest: any
   ): Promise<MailDesignResponse> | Observable<MailDesignResponse> | MailDesignResponse;
+
+  /**
+   * Translates AI-written report text into the viewer's language. Pure
+   * translation: no scoring, no rewording; the API gateway owns auth + cache.
+   */
+
+  translateTexts(
+    request: TranslateTextsRequest,
+    metadata: Metadata,
+    ...rest: any
+  ): Promise<TranslateTextsResponse> | Observable<TranslateTextsResponse> | TranslateTextsResponse;
 }
 
 export function AIServiceControllerMethods() {
@@ -3539,6 +3654,7 @@ export function AIServiceControllerMethods() {
       "generateInvitationEmailDrafts",
       "generateMailContent",
       "generateMailDesign",
+      "translateTexts",
     ];
     for (const method of grpcMethods) {
       const descriptor: any = Reflect.getOwnPropertyDescriptor(constructor.prototype, method);
@@ -3681,6 +3797,21 @@ export const AIServiceService = {
     responseSerialize: (value: MailDesignResponse): Buffer => Buffer.from(MailDesignResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): MailDesignResponse => MailDesignResponse.decode(value),
   },
+  /**
+   * Translates AI-written report text into the viewer's language. Pure
+   * translation: no scoring, no rewording; the API gateway owns auth + cache.
+   */
+  translateTexts: {
+    path: "/ai_service.AIService/TranslateTexts" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: TranslateTextsRequest): Buffer =>
+      Buffer.from(TranslateTextsRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): TranslateTextsRequest => TranslateTextsRequest.decode(value),
+    responseSerialize: (value: TranslateTextsResponse): Buffer =>
+      Buffer.from(TranslateTextsResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): TranslateTextsResponse => TranslateTextsResponse.decode(value),
+  },
 } as const;
 
 export interface AIServiceServer extends UntypedServiceImplementation {
@@ -3718,6 +3849,11 @@ export interface AIServiceServer extends UntypedServiceImplementation {
    */
   generateMailContent: handleUnaryCall<MailContentRequest, MailContentResponse>;
   generateMailDesign: handleUnaryCall<MailDesignRequest, MailDesignResponse>;
+  /**
+   * Translates AI-written report text into the viewer's language. Pure
+   * translation: no scoring, no rewording; the API gateway owns auth + cache.
+   */
+  translateTexts: handleUnaryCall<TranslateTextsRequest, TranslateTextsResponse>;
 }
 
 function longToNumber(int64: { toString(): string }): number {

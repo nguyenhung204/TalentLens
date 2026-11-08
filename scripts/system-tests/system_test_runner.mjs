@@ -781,8 +781,18 @@ async function run() {
       });
     }
 
-    // Bước 2: Dùng session đã hoàn tất và ready trong ORG-A (cad66268-d827-42c8-acd8-18a402b86d63)
-    const completedSessionId = 'cad66268-d827-42c8-acd8-18a402b86d63';
+    // Bước 2: Dùng một session đã hoàn tất và ready của ORG-A (lấy từ danh sách report,
+    // không hard-code ID: DB sạch không có session cũ).
+    const readyReport = Array.isArray(repList.data)
+      ? repList.data.find((r) => r.report_status === 'ready')
+      : null;
+    const completedSessionId = readyReport?.session_id;
+    if (!completedSessionId) {
+      record('TC-09', 2, 'Xem audit trail completed session', 'BLOCKED', { reports: repList.data?.length ?? 0 }, 'ACC-HR-A chưa có report ready (chạy e2e_full_flow trước)');
+      record('TC-09', 3, 'Tải dữ liệu bản in báo cáo', 'BLOCKED', {}, 'ACC-HR-A chưa có report ready');
+      record('TC-09', 4, 'ACC-HR-B không truy cập report của ORG-A', 'BLOCKED', {}, 'ACC-HR-A chưa có report ready');
+      throw new Error('__tc09_no_ready_report__');
+    }
     const auditRes = await hrAClient.get(`/reports/${completedSessionId}/audit`);
     if (auditRes.status === 200 && Array.isArray(auditRes.data?.entries)) {
       record('TC-09', 2, 'ACC-HR-A xem audit trail của completed ready session thành công', 'PASS', {
@@ -811,7 +821,7 @@ async function run() {
       record('TC-09', 4, 'ACC-HR-B truy cập audit của ORG-A', 'FAIL', { status: crossAudit.status });
     }
   } catch (err) {
-    record('TC-09', 0, 'Exception during TC-09', 'FAIL', { error: err.message });
+    if (err.message !== '__tc09_no_ready_report__') record('TC-09', 0, 'Exception during TC-09', 'FAIL', { error: err.message });
   }
 
   // =========================================================================

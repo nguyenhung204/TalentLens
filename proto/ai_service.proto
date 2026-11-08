@@ -38,6 +38,10 @@ service AIService {
   // owns authorization, persistence, and campaign mutation.
   rpc GenerateMailContent(MailContentRequest) returns (MailContentResponse);
   rpc GenerateMailDesign(MailDesignRequest) returns (MailDesignResponse);
+
+  // Translates AI-written report text into the viewer's language. Pure
+  // translation: no scoring, no rewording; the API gateway owns auth + cache.
+  rpc TranslateTexts(TranslateTextsRequest) returns (TranslateTextsResponse);
 }
 
 message InvitationEmailDraftRequest {
@@ -374,4 +378,13 @@ message SessionEvaluationResponse {
   repeated string recommendations = 6;
   repeated CoverageItem coverage = 7;
   repeated PerQuestionEval per_question = 8;
+}
+
+message TranslateTextsRequest {
+  string target_language = 1;  // "en" | "vi"
+  repeated string texts = 2;   // order is preserved in the response
+}
+
+message TranslateTextsResponse {
+  repeated string texts = 1;  // same length and order as the request
 }
