@@ -30,6 +30,7 @@ import { deriveTurnPhase, orbStateForPhase } from '@/lib/interview/turn-state-ma
 import { InterviewPausedOverlay } from './interview-paused-overlay';
 import { forfeitReasons, IDLE_REASON } from '@/lib/interview/forfeit-reason';
 import { AudioResumePrompt } from './audio-resume-prompt';
+import { useThinkingFiller } from '@/hooks/interview-room/use-thinking-filler';
 import { RoomStage } from './room-stage';
 import { RoomTopBar } from './room-top-bar';
 import { showToast } from './toast-stack';
@@ -181,6 +182,12 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const isProcessing = useInterviewSessionStore((s) => s.isProcessing);
   const isConcluding = useInterviewSessionStore((s) => s.isConcluding);
   const isGreeting = currentQuestion?.topic === 'greeting';
+  // Spoken backchannel while the router works (no effect on the TTS lifecycle).
+  useThinkingFiller({
+    processing: isProcessing && !isConcluding,
+    interviewerText: currentQuestion?.questionText,
+    enabled: roomGate === 'active' && !isGreeting,
+  });
 
   const { readyEnabled, readySent, handleReady } = useGreetingReady({
     isGreeting,
