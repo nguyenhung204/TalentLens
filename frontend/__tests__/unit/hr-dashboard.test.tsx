@@ -105,7 +105,8 @@ afterEach(() => {
 describe('HR dashboard', () => {
   it('AC7.1: reads only /hr/stats (+ the campaign picker), no fan-out, no /mail', async () => {
     renderPage();
-    await screen.findByRole('heading', { name: 'Phễu ứng viên' });
+    // First test of the file pays recharts' cold import: give it more than the 1 s default.
+    await screen.findByRole('heading', { name: 'Phễu ứng viên' }, { timeout: 10_000 });
     expect(hrApi.getHrStats).toHaveBeenCalledTimes(1);
     expect(hrApi.listHrCandidates).not.toHaveBeenCalled();
     expect(hrApi.listHrMail).not.toHaveBeenCalled();
