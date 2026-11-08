@@ -5,16 +5,20 @@ import { ArrowRight } from '@phosphor-icons/react';
 import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { formatDateTime } from '@/components/admin/admin-ui';
+import { formatNumber } from '@/components/admin/charts/format';
 import type { OpsStatus } from '@/features/admin/types';
 import { useI18n } from '@/lib/i18n';
 
 const RICH_MEDIA_STATES = ['pending', 'processing', 'retry_wait', 'failed'] as const;
 
 function Counter({ label, value }: { label: string; value: number | string }) {
+  const { locale } = useI18n();
   return (
     <div>
       <dt className="text-[12px] text-muted">{label}</dt>
-      <dd className="text-[20px] font-semibold tabular-nums">{value}</dd>
+      <dd className="text-[20px] font-semibold tabular-nums">
+        {typeof value === 'number' ? formatNumber(value, locale) : value}
+      </dd>
     </div>
   );
 }

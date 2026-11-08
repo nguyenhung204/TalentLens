@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { ErrorBanner, formatDateTime } from '@/components/admin/admin-ui';
 import type { AdminOrganizationView } from '@/features/admin/users-types';
 import { useAdminOrganizations } from '@/hooks/admin/use-admin-orgs';
+import { adminErrorText } from '@/components/admin/people/admin-error-text';
 import { useI18n } from '@/lib/i18n';
 
 const SEARCH_DEBOUNCE_MS = 300;
@@ -81,26 +82,28 @@ export function OrgsTableSection() {
       />
       {isError && (
         <ErrorBanner
-          message={error instanceof Error ? error.message : t('adminConsole.orgs.loadError')}
+          message={adminErrorText(t, error, 'adminConsole.orgs.loadError')}
           onRetry={() => void refetch()}
         />
       )}
-      <DataTable
-        columns={columns}
-        data={data?.items ?? []}
-        isLoading={isLoading}
-        emptyMessage={t('adminConsole.orgs.empty')}
-        manualPagination
-        pageSize={pageSize}
-        pageIndex={pageIndex}
-        pageCount={Math.max(1, data?.totalPages ?? 1)}
-        totalItems={data?.total ?? 0}
-        onPageChange={setPageIndex}
-        onPageSizeChange={(size) => {
-          setPageSize(size);
-          setPageIndex(0);
-        }}
-      />
+      {!(isError && !data) && (
+        <DataTable
+          columns={columns}
+          data={data?.items ?? []}
+          isLoading={isLoading}
+          emptyMessage={isError ? adminErrorText(t, error, 'adminConsole.orgs.loadError') : t('adminConsole.orgs.empty')}
+          manualPagination
+          pageSize={pageSize}
+          pageIndex={pageIndex}
+          pageCount={Math.max(1, data?.totalPages ?? 1)}
+          totalItems={data?.total ?? 0}
+          onPageChange={setPageIndex}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setPageIndex(0);
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -3,6 +3,7 @@ import React from 'react';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/lib/i18n';
+import { ApiRequestError } from '@/lib/api-client';
 
 const listAdminOrganizations = vi.fn();
 const getAdminOrganization = vi.fn();
@@ -90,10 +91,26 @@ describe('Admin organizations pages (AC5.*)', () => {
     await waitFor(() => expect(listAdminOrganizationMembers).toHaveBeenCalledWith(ORG, { page: 1, pageSize: 20 }));
   });
 
-  it('an unknown organization shows an error instead of a blank page', async () => {
-    getAdminOrganization.mockRejectedValue(new Error('Organization not found'));
-    listAdminOrganizationMembers.mockRejectedValue(new Error('Organization not found'));
-    renderWith(<OrganizationDetailPage />);
-    expect((await screen.findAllByRole('alert')).length).toBeGreaterThan(0);
+  it.each([404, 400])(
+    'an unknown or malformed organization id (%i) shows one "not found" state, no retry',
+    async (status) => {
+      getAdminOrganization.mockRejectedValue(new ApiRequestError('Organization not found', status));
+      listAdminOrganizationMembers.mockRejectedValue(new ApiRequestError('Organization not found', status));
+      renderWith(<OrganizationDetailPage />);
+      expect(await screen.findByText('Không tìm thấy tổ chức')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Thử lại' })).toBeNull();
+      expect(screen.queryByText('Organization not found')).toBeNull();
+      expect(screen.queryByRole('table')).toBeNull();
+      expect(getAdminOrganization).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('a list error never shows the "no organizations" empty message (error != empty)', async () => {
+    listAdminOrganizations.mockRejectedValue(new Error('Internal server error'));
+    renderWith(<OrganizationsPage />);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByText('Internal server error')).toBeNull();
+    expect(screen.queryByText('Không có tổ chức phù hợp')).toBeNull();
+    expect(screen.queryByRole('table')).toBeNull();
   });
 });

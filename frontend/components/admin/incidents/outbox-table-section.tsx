@@ -9,6 +9,7 @@ import { ErrorBanner, formatDateTime } from '@/components/admin/admin-ui';
 import type { OutboxItem, OutboxListStatus } from '@/features/admin/outbox-api';
 import { useOutboxList } from '@/hooks/admin/use-outbox';
 import { cn } from '@/lib/cn';
+import { adminErrorText } from '@/components/admin/people/admin-error-text';
 import { useI18n } from '@/lib/i18n';
 import { OutboxDrawer } from './outbox-drawer';
 import { useConfirmedOutboxRetry } from './outbox-retry';
@@ -110,24 +111,26 @@ export function OutboxTableSection() {
         />
       </div>
       {isError && (
-        <ErrorBanner message={error instanceof Error ? error.message : t('adminConsole.outbox.loadError')} onRetry={() => void refetch()} />
+        <ErrorBanner message={adminErrorText(t, error, 'adminConsole.outbox.loadError')} onRetry={() => void refetch()} />
       )}
-      <DataTable
-        columns={columns}
-        data={data?.items ?? []}
-        isLoading={isLoading}
-        emptyMessage={t(`adminConsole.outbox.empty.${status}`)}
-        manualPagination
-        pageSize={pageSize}
-        pageIndex={pageIndex}
-        pageCount={Math.max(1, data?.totalPages ?? 1)}
-        totalItems={data?.total ?? 0}
-        onPageChange={setPageIndex}
-        onPageSizeChange={(size) => {
-          setPageSize(size);
-          setPageIndex(0);
-        }}
-      />
+      {!(isError && !data) && (
+        <DataTable
+          columns={columns}
+          data={data?.items ?? []}
+          isLoading={isLoading}
+          emptyMessage={isError ? adminErrorText(t, error, 'adminConsole.outbox.loadError') : t(`adminConsole.outbox.empty.${status}`)}
+          manualPagination
+          pageSize={pageSize}
+          pageIndex={pageIndex}
+          pageCount={Math.max(1, data?.totalPages ?? 1)}
+          totalItems={data?.total ?? 0}
+          onPageChange={setPageIndex}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setPageIndex(0);
+          }}
+        />
+      )}
       <OutboxDrawer id={openId} onClose={() => setOpenId(null)} />
     </div>
   );

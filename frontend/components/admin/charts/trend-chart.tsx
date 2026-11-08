@@ -13,7 +13,7 @@ import {
 } from 'recharts';
 import type { TrendBucket, TrendUnit } from '@/features/admin/trend-types';
 import { useI18n } from '@/lib/i18n';
-import { formatBucketFull, formatBucketTick, formatNumber } from './format';
+import { formatBucketFull, formatBucketTick, formatCompact, formatNumber } from './format';
 
 export interface TrendSeries {
   key: string;
@@ -108,6 +108,7 @@ export function TrendChart({
   unit: TrendUnit;
   height?: number;
 }) {
+  const { locale } = useI18n();
   const plotHeight = Math.max(80, height - 28);
   return (
     <div className="flex h-full flex-col gap-2">
@@ -125,6 +126,7 @@ export function TrendChart({
           />
           <YAxis
             allowDecimals={series.some((s) => (s.digits ?? 0) > 0)}
+            tickFormatter={(v: number) => formatCompact(v, locale)}
             tick={{ fontSize: 11, fill: 'var(--color-muted)' }}
             tickLine={false}
             axisLine={false}

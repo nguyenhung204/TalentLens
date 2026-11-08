@@ -23,7 +23,7 @@ export function RateLimitsSection() {
   if (isError || !data) {
     return (
       <ErrorBanner
-        message={error instanceof Error ? error.message : t('adminConsole.rateLimits.loadError')}
+        message={adminErrorText(t, error, 'adminConsole.rateLimits.loadError')}
         onRetry={() => void refetch()}
       />
     );

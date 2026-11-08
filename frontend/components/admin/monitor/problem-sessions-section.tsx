@@ -13,6 +13,7 @@ import { reEvaluateSession, retrySessionStep } from '@/features/admin/api';
 import type { ProblemSession, SessionRetryStep } from '@/features/admin/types';
 import { useProblemSessions } from '@/hooks/admin/use-problem-sessions';
 import { ApiRequestError } from '@/lib/api-client';
+import { adminErrorText } from '@/components/admin/people/admin-error-text';
 import { useI18n } from '@/lib/i18n';
 
 /** Paged problem-session table with the per-row retry actions. */
@@ -154,23 +155,25 @@ export function ProblemSessionsSection({
     <div className="space-y-3">
       {isError && (
         <ErrorBanner
-          message={error instanceof Error ? error.message : t('admin.sessions.loadError')}
+          message={adminErrorText(t, error, 'admin.sessions.loadError')}
           onRetry={() => void refetch()}
         />
       )}
-      <DataTable
-        columns={columns}
-        data={data?.items ?? []}
-        isLoading={isLoading}
-        emptyMessage={t('admin.sessions.empty')}
-        manualPagination
-        pageSize={pageSize}
-        pageIndex={pageIndex}
-        pageCount={Math.max(1, data?.totalPages ?? 1)}
-        totalItems={data?.total ?? 0}
-        onPageChange={onPageChange}
-        onPageSizeChange={onPageSizeChange}
-      />
+      {!(isError && !data) && (
+        <DataTable
+          columns={columns}
+          data={data?.items ?? []}
+          isLoading={isLoading}
+          emptyMessage={isError ? adminErrorText(t, error, 'admin.sessions.loadError') : t('admin.sessions.empty')}
+          manualPagination
+          pageSize={pageSize}
+          pageIndex={pageIndex}
+          pageCount={Math.max(1, data?.totalPages ?? 1)}
+          totalItems={data?.total ?? 0}
+          onPageChange={onPageChange}
+          onPageSizeChange={onPageSizeChange}
+        />
+      )}
     </div>
   );
 }

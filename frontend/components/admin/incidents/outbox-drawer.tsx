@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ErrorBanner, JsonBlock, formatDateTime } from '@/components/admin/admin-ui';
 import { useOutboxEvent } from '@/hooks/admin/use-outbox';
+import { adminErrorText } from '@/components/admin/people/admin-error-text';
 import { useI18n } from '@/lib/i18n';
 import { useConfirmedOutboxRetry } from './outbox-retry';
 
@@ -27,10 +28,10 @@ export function OutboxDrawer({ id, onClose }: Props) {
   return (
     <RightDrawer open={Boolean(id)} onOpenChange={(open) => !open && onClose()}>
       <RightDrawerContent title={t('adminConsole.outbox.detailTitle')} description={detail?.topic}>
-        <div className="flex-1 space-y-4 overflow-y-auto p-5 text-[13px]">
+        <div className="space-y-4 text-[13px]">
           {isError && (
             <ErrorBanner
-              message={error instanceof Error ? error.message : t('adminConsole.outbox.loadError')}
+              message={adminErrorText(t, error, 'adminConsole.outbox.loadError')}
               onRetry={() => void refetch()}
             />
           )}
@@ -67,7 +68,10 @@ export function OutboxDrawer({ id, onClose }: Props) {
                   <>
                     <dt className="text-muted">{t('adminConsole.outbox.deadLetter')}</dt>
                     <dd>
-                      <Link href="/admin/incidents/dead-letters?status=open" className="text-accent hover:underline">
+                      <Link
+                        href={`/admin/incidents/dead-letters?id=${encodeURIComponent(detail.openDeadLetterId)}`}
+                        className="text-accent hover:underline"
+                      >
                         {t('adminConsole.outbox.deadLetterOpen')}
                       </Link>
                     </dd>
@@ -81,14 +85,14 @@ export function OutboxDrawer({ id, onClose }: Props) {
               </section>
             </>
           )}
+          {detail?.status === 'failed' && (
+            <div className="sticky bottom-0 -mx-5 -mb-5 flex justify-end gap-2 border-t border-border bg-surface px-5 py-4">
+              <Button loading={pendingId === detail.id} onClick={() => void onRetry()}>
+                {t('adminConsole.outbox.retry')}
+              </Button>
+            </div>
+          )}
         </div>
-        {detail?.status === 'failed' && (
-          <div className="flex shrink-0 justify-end gap-2 border-t border-border p-4">
-            <Button loading={pendingId === detail.id} onClick={() => void onRetry()}>
-              {t('adminConsole.outbox.retry')}
-            </Button>
-          </div>
-        )}
       </RightDrawerContent>
     </RightDrawer>
   );

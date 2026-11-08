@@ -42,7 +42,7 @@ export function UserDetailDrawer({ id, onClose }: { id: string | null; onClose: 
               <dd className="text-foreground">{formatDateTime(user.createdAt, locale)}</dd>
             </dl>
             {user.disabledAt && (
-              <p role="status" className="rounded-md bg-destructive-subtle px-3 py-2 text-destructive">
+              <p role="status" className="break-words rounded-md bg-destructive-subtle px-3 py-2 text-destructive">
                 {t('adminConsole.users.lockedInfo', {
                   time: formatDateTime(user.disabledAt, locale),
                   reason: user.disabledReason ?? '-',
@@ -57,8 +57,8 @@ export function UserDetailDrawer({ id, onClose }: { id: string | null; onClose: 
               ) : (
                 <ul className="space-y-1">
                   {user.organizations.map((org) => (
-                    <li key={org.id} className="flex items-center gap-2">
-                      <span className="text-foreground">{org.name}</span>
+                    <li key={org.id} className="flex min-w-0 items-center gap-2">
+                      <span className="min-w-0 break-words text-foreground">{org.name}</span>
                       <Badge variant="neutral">{org.role}</Badge>
                     </li>
                   ))}
@@ -82,21 +82,25 @@ function RoleSwitches({ user }: { user: AdminUserView }) {
 
   async function toggle(role: (typeof MANAGED_ROLES)[number]) {
     const next: RoleChange = { ...current, [role]: !current[role] };
-    const label = MANAGED_ROLES.filter((r) => next[r])
-      .map((r) => t(`adminConsole.users.role.${r}`))
-      .join(', ');
+    // Say exactly what changes: grant or remove which role, for whom.
+    const action = next[role] ? 'grant' : 'revoke';
+    const params = { role: t(`adminConsole.users.role.${role}`), email: user.email };
     const ok = await confirmModal({
-      title: t('adminConsole.users.rolesConfirmTitle'),
-      description: t('adminConsole.users.rolesConfirmBody', { email: user.email, roles: label || '-' }),
-      confirmText: t('adminConsole.users.rolesSave'),
+      title: t(`adminConsole.users.role.${action}Title`, params),
+      description: t(`adminConsole.users.role.${action}Body`, params),
+      confirmText: t(`adminConsole.users.role.${action}Confirm`),
       cancelText: t('admin.common.cancel'),
-      variant: 'primary',
+      variant: action === 'revoke' ? 'destructive' : 'primary',
     });
     if (!ok) return;
     setBusy(true);
     try {
-      await changeUserRoles(user.id, next);
-      showToast(t('adminConsole.users.rolesSaved'), 'success');
+      const result = await changeUserRoles(user.id, next);
+      const deferred = result.sessionRevocation === 'deferred';
+      showToast(
+        t(deferred ? 'adminConsole.users.rolesSavedDeferred' : 'adminConsole.users.rolesSaved'),
+        deferred ? 'info' : 'success',
+      );
       await queryClient.invalidateQueries({ queryKey: ADMIN_USERS_KEY });
     } catch (e) {
       showToast(adminErrorText(t, e, 'adminConsole.users.actionError'), 'error');

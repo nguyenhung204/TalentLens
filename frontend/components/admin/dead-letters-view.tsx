@@ -25,8 +25,11 @@ const STATUS_VARIANT: Record<DeadLetterStatus, 'warning' | 'success' | 'neutral'
   discarded: 'neutral',
 };
 
-/** "Hàng đợi lỗi": filter/search/paginate, multi-select replay, detail drawer. */
-export function DeadLettersView() {
+/**
+ * "Hàng đợi lỗi": filter/search/paginate, multi-select replay, detail drawer.
+ * `initialOpenId` opens one dead letter's drawer (deep link `?id=`).
+ */
+export function DeadLettersView({ initialOpenId = null }: { initialOpenId?: string | null } = {}) {
   const { t, locale } = useI18n();
   const [filter, setFilter] = useState<DeadLetterFilter>({ status: 'open', offset: 0, limit: DLQ_PAGE_SIZE });
   const [search, setSearch] = useState('');
@@ -35,7 +38,7 @@ export function DeadLettersView() {
   const [failedFilter, setFailedFilter] = useState<DeadLetterFilter | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(initialOpenId);
   const [batchBusy, setBatchBusy] = useState(false);
 
   // State is written only in promise callbacks, never synchronously in the

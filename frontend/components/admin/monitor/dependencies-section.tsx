@@ -34,12 +34,13 @@ export function DependenciesSection({
       ) : !status ? (
         <p className="text-[13px] text-muted">{t('adminConsole.common.unavailable')}</p>
       ) : (
-        <table className="w-full text-left text-[13px]">
+        <div className="overflow-x-auto">
+        <table className="w-full table-fixed text-left text-[13px]">
           <thead className="text-[11px] uppercase text-muted">
             <tr>
-              <th className="py-1.5 pr-4">{t('adminConsole.infra.name')}</th>
-              <th className="py-1.5 pr-4">{t('adminConsole.infra.state')}</th>
-              <th className="py-1.5 pr-4 text-right">{t('adminConsole.infra.latency')}</th>
+              <th className="w-32 py-1.5 pr-4">{t('adminConsole.infra.name')}</th>
+              <th className="w-28 py-1.5 pr-4">{t('adminConsole.infra.state')}</th>
+              <th className="w-24 py-1.5 pr-4 text-right">{t('adminConsole.infra.latency')}</th>
               <th className="py-1.5">{t('adminConsole.infra.error')}</th>
             </tr>
           </thead>
@@ -56,14 +57,17 @@ export function DependenciesSection({
                   <td className="py-1.5 pr-4 text-right tabular-nums">
                     {typeof dep?.latencyMs === 'number' ? `${formatNumber(dep.latencyMs, locale)} ms` : '-'}
                   </td>
-                  <td className="max-w-xs truncate py-1.5 text-[12px] text-muted" title={dep?.error}>
-                    {dep?.error ?? ''}
+                  <td className="py-1.5 text-[12px] text-muted">
+                    <div className="truncate" title={dep?.error}>
+                      {dep?.error ?? ''}
+                    </div>
                   </td>
                 </tr>
               );
             })}
           </tbody>
         </table>
+        </div>
       )}
     </Card>
   );

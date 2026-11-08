@@ -23,6 +23,7 @@ export function WorkersSection() {
       ) : data.items.length === 0 ? (
         <p className="text-[13px] text-muted">{t('adminConsole.infra.noWorkers')}</p>
       ) : (
+        <div className="overflow-x-auto">
         <table className="w-full text-left text-[13px]">
           <thead className="text-[11px] uppercase text-muted">
             <tr>
@@ -36,21 +37,30 @@ export function WorkersSection() {
           <tbody>
             {data.items.map((w) => (
               <tr key={`${w.kind}:${w.name}`} className="border-t border-border/60">
-                <td className="py-1.5 pr-4 font-mono text-[12px]">{w.name}</td>
+                <td className="py-1.5 pr-4 font-mono text-[12px]">
+                  <div className="max-w-[14rem] truncate" title={w.name}>
+                    {w.name}
+                  </div>
+                </td>
                 <td className="py-1.5 pr-4 text-muted">{t(`adminConsole.workerKind.${w.kind}`)}</td>
                 <td className="py-1.5 pr-4">
                   <Badge variant={STATE_VARIANT[w.status]}>{t(`adminConsole.state.${w.status}`)}</Badge>
                 </td>
-                <td className="py-1.5 pr-4 text-muted">
+                <td className="whitespace-nowrap py-1.5 pr-4 text-muted">
                   {w.lastSeenAt
                     ? `${formatDateTime(w.lastSeenAt, locale)} · ${t('adminConsole.infra.ageSeconds', { seconds: w.ageSeconds ?? 0 })}`
                     : '-'}
                 </td>
-                <td className="py-1.5 font-mono text-[12px] text-muted">{w.host ?? '-'}</td>
+                <td className="py-1.5 font-mono text-[12px] text-muted">
+                  <div className="max-w-[12rem] truncate" title={w.host ?? undefined}>
+                    {w.host ?? '-'}
+                  </div>
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </Card>
   );

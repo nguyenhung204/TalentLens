@@ -143,7 +143,7 @@ export function buildStatusCards(status: OpsStatus): StatusCard[] {
     summaryKey: 'admin.status.outbox.summary',
     summaryParams: { pending: status.outbox.pending, failed: status.outbox.failed },
     hintKey: outboxLevel === 'ok' || outboxLevel === 'unknown' ? undefined : 'admin.status.outbox.hint',
-    href: status.outbox.failed > 0 ? '/admin/incidents/dead-letters' : undefined,
+    href: outboxLevel === 'warn' || outboxLevel === 'error' ? '/admin/incidents/outbox' : undefined,
   });
 
   const { active, capacity } = status.liveSessions;

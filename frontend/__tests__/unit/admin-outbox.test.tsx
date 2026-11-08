@@ -124,4 +124,13 @@ describe('Admin outbox page (AC7.1, AC7.3)', () => {
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Outbox' })).toBeTruthy();
   });
+
+  it('a list error never shows "no failed events" (error != empty)', async () => {
+    listOutbox.mockRejectedValue(new Error('Internal server error'));
+    renderPage();
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByText('Không có sự kiện lỗi')).toBeNull();
+    expect(screen.queryByText('Internal server error')).toBeNull();
+    expect(screen.queryByRole('table')).toBeNull();
+  });
 });

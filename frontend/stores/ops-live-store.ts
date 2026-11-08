@@ -63,7 +63,18 @@ export function sampleFromStatus(status: OpsStatus): LiveSample {
   };
 }
 
-/** Pure: a gap sample for a failed poll. */
+/**
+ * Pure: server-minus-client clock offset of a successful poll (0 when the
+ * snapshot time is unusable). Error samples are placed on the server clock
+ * with it, so successes and gaps share one time axis.
+ */
+export function clockOffsetMs(status: OpsStatus, receivedAtClientMs: number): number {
+  const server = Date.parse(status.collectedAt);
+  if (!Number.isFinite(server) || !Number.isFinite(receivedAtClientMs)) return 0;
+  return server - receivedAtClientMs;
+}
+
+/** Pure: a gap sample for a failed poll (`t` already on the sample clock). */
 export function errorSample(t: number): LiveSample {
   return {
     t,
@@ -94,13 +105,18 @@ export function appendSample(samples: LiveSample[], sample: LiveSample): LiveSam
 
 interface OpsLiveState {
   samples: LiveSample[];
+  /** Server − client clock (ms) from the last successful poll; 0 before any. */
+  clockOffsetMs: number;
   append: (sample: LiveSample) => void;
+  setClockOffset: (offsetMs: number) => void;
   reset: () => void;
 }
 
 /** Survives SPA navigation between monitor pages; lost on reload (by design). */
 export const useOpsLiveStore = create<OpsLiveState>((set) => ({
   samples: [],
+  clockOffsetMs: 0,
   append: (sample) => set((state) => ({ samples: appendSample(state.samples, sample) })),
-  reset: () => set({ samples: [] }),
+  setClockOffset: (offsetMs) => set({ clockOffsetMs: offsetMs }),
+  reset: () => set({ samples: [], clockOffsetMs: 0 }),
 }));

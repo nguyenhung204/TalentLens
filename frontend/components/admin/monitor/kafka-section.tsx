@@ -3,7 +3,7 @@
 import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { LiveChart } from '@/components/admin/charts/live-chart';
-import { seriesColor } from '@/components/admin/charts/format';
+import { formatNumber, seriesColor } from '@/components/admin/charts/format';
 import type { OpsStatus } from '@/features/admin/types';
 import { useOpsLiveSamples } from '@/hooks/admin/use-ops-live-buffer';
 import { useI18n } from '@/lib/i18n';
@@ -16,7 +16,7 @@ export function KafkaSection({
   status: OpsStatus | undefined;
   isLoading: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const samples = useOpsLiveSamples();
   const kafka = status?.kafka;
   return (
@@ -43,7 +43,7 @@ export function KafkaSection({
                 {kafka.groups.map((g) => (
                   <tr key={g.groupId} className="border-t border-border/60">
                     <td className="py-1.5 pr-4 font-mono text-[12px]">{g.groupId}</td>
-                    <td className="py-1.5 pr-4 text-right tabular-nums">{g.totalLag}</td>
+                    <td className="py-1.5 pr-4 text-right tabular-nums">{formatNumber(g.totalLag, locale)}</td>
                     <td className="py-1.5 font-mono text-[12px] text-muted">{g.topics[0]?.topic ?? '-'}</td>
                   </tr>
                 ))}

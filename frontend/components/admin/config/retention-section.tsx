@@ -6,6 +6,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ErrorBanner, formatDateTime } from '@/components/admin/admin-ui';
 import type { RetentionStatus } from '@/features/admin/config-api';
 import { useRetentionStatus } from '@/hooks/admin/use-retention';
+import { adminErrorText } from '@/components/admin/people/admin-error-text';
 import { useI18n } from '@/lib/i18n';
 
 const RUN_VARIANT = { running: 'warning', succeeded: 'success', failed: 'destructive' } as const;
@@ -28,7 +29,7 @@ export function RetentionSection() {
   if (isError || !data) {
     return (
       <ErrorBanner
-        message={error instanceof Error ? error.message : t('adminConsole.retention.loadError')}
+        message={adminErrorText(t, error, 'adminConsole.retention.loadError')}
         onRetry={() => void refetch()}
       />
     );
@@ -86,7 +87,7 @@ function LastRunCard({ status }: { status: RetentionStatus }) {
         <p className="text-[13px] text-muted">{t('adminConsole.retention.never')}</p>
       )}
       {run?.error && (
-        <p role="alert" className="rounded-md bg-destructive-subtle px-3 py-2 text-[12px] text-destructive">
+        <p role="alert" className="break-words rounded-md bg-destructive-subtle px-3 py-2 text-[12px] text-destructive">
           {run.error}
         </p>
       )}

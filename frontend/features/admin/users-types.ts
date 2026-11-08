@@ -44,6 +44,7 @@ export type AdminErrorCode =
   | 'NOT_FAILED'
   | 'INVALID_LIMIT'
   | 'PAGE_TOO_DEEP'
+  | 'QUERY_TIMEOUT'
   | 'TREND_TIMEOUT'
   | 'TREND_UNAVAILABLE';
 

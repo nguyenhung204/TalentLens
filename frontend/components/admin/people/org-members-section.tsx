@@ -5,10 +5,12 @@ import { useState } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { DataTable } from '@/components/data-table';
 import { Badge } from '@/components/ui/badge';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ErrorBanner, formatDateTime } from '@/components/admin/admin-ui';
 import type { AdminOrganizationMember } from '@/features/admin/users-types';
-import { useAdminOrganization, useAdminOrganizationMembers } from '@/hooks/admin/use-admin-orgs';
+import { isNotFoundError, useAdminOrganization, useAdminOrganizationMembers } from '@/hooks/admin/use-admin-orgs';
+import { adminErrorText } from '@/components/admin/people/admin-error-text';
 import { useI18n } from '@/lib/i18n';
 
 const DEFAULT_PAGE_SIZE = 20;
@@ -23,10 +25,23 @@ export function OrgSummarySection({ id }: { id: string }) {
   const { t, locale } = useI18n();
   const { data: org, isLoading, isError, error, refetch } = useAdminOrganization(id);
   if (isLoading) return <Skeleton className="h-20 w-full" />;
+  // Unknown or malformed id: a plain "not found", no useless retry button.
+  if (isError && isNotFoundError(error)) {
+    return (
+      <EmptyState
+        title={t('adminConsole.orgs.notFound')}
+        action={
+          <Link href="/admin/people/organizations" className="text-[13px] font-medium text-accent hover:underline">
+            {t('adminConsole.orgs.back')}
+          </Link>
+        }
+      />
+    );
+  }
   if (isError || !org) {
     return (
       <ErrorBanner
-        message={error instanceof Error ? error.message : t('adminConsole.orgs.loadError')}
+        message={adminErrorText(t, error, 'adminConsole.orgs.loadError')}
         onRetry={() => void refetch()}
       />
     );
@@ -64,6 +79,9 @@ export function OrgMembersSection({ id }: { id: string }) {
     page: pageIndex + 1,
     pageSize,
   });
+
+  // The summary above already says "not found"; do not repeat it here.
+  if (isError && isNotFoundError(error)) return null;
 
   const columns: ColumnDef<AdminOrganizationMember, unknown>[] = [
     {
@@ -113,26 +131,28 @@ export function OrgMembersSection({ id }: { id: string }) {
       <h2 className="text-[15px] font-semibold text-foreground">{t('adminConsole.orgs.members')}</h2>
       {isError && (
         <ErrorBanner
-          message={error instanceof Error ? error.message : t('adminConsole.orgs.loadError')}
+          message={adminErrorText(t, error, 'adminConsole.orgs.loadError')}
           onRetry={() => void refetch()}
         />
       )}
-      <DataTable
-        columns={columns}
-        data={data?.items ?? []}
-        isLoading={isLoading}
-        emptyMessage={t('adminConsole.orgs.noMembers')}
-        manualPagination
-        pageSize={pageSize}
-        pageIndex={pageIndex}
-        pageCount={Math.max(1, data?.totalPages ?? 1)}
-        totalItems={data?.total ?? 0}
-        onPageChange={setPageIndex}
-        onPageSizeChange={(size) => {
-          setPageSize(size);
-          setPageIndex(0);
-        }}
-      />
+      {!(isError && !data) && (
+        <DataTable
+          columns={columns}
+          data={data?.items ?? []}
+          isLoading={isLoading}
+          emptyMessage={isError ? adminErrorText(t, error, 'adminConsole.orgs.loadError') : t('adminConsole.orgs.noMembers')}
+          manualPagination
+          pageSize={pageSize}
+          pageIndex={pageIndex}
+          pageCount={Math.max(1, data?.totalPages ?? 1)}
+          totalItems={data?.total ?? 0}
+          onPageChange={setPageIndex}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setPageIndex(0);
+          }}
+        />
+      )}
     </section>
   );
 }

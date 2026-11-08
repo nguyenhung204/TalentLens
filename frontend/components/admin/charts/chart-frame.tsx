@@ -5,7 +5,7 @@ import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useI18n } from '@/lib/i18n';
 
-export type ChartState = 'loading' | 'error' | 'empty' | 'collecting' | 'ready';
+export type ChartState = 'loading' | 'error' | 'empty' | 'collecting' | 'noSignal' | 'ready';
 
 /**
  * Card around one chart: title, its own loading / error / empty / collecting
@@ -36,7 +36,9 @@ export function ChartFrame({
       ? t('adminConsole.chart.empty')
       : state === 'collecting'
         ? t('adminConsole.chart.collecting')
-        : null;
+        : state === 'noSignal'
+          ? t('adminConsole.chart.noLiveData')
+          : null;
 
   return (
     <Card className="space-y-3" data-chart-state={state}>

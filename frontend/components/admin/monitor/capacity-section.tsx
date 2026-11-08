@@ -3,7 +3,7 @@
 import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { LiveChart } from '@/components/admin/charts/live-chart';
-import { formatRatio, seriesColor } from '@/components/admin/charts/format';
+import { formatNumber, formatRatio, seriesColor } from '@/components/admin/charts/format';
 import type { OpsStatus } from '@/features/admin/types';
 import { useOpsLiveSamples } from '@/hooks/admin/use-ops-live-buffer';
 import { LIVE_LATENCY_KEYS } from '@/stores/ops-live-store';
@@ -17,7 +17,7 @@ export function CapacitySection({
   status: OpsStatus | undefined;
   isLoading: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const samples = useOpsLiveSamples();
   const live = status?.liveSessions;
   return (
@@ -32,12 +32,12 @@ export function CapacitySection({
           <dl className="flex flex-wrap gap-6 text-[13px]">
             <div>
               <dt className="text-muted">{t('adminConsole.infra.liveActive')}</dt>
-              <dd className="text-[20px] font-semibold tabular-nums">{live.active}</dd>
+              <dd className="text-[20px] font-semibold tabular-nums">{formatNumber(live.active, locale)}</dd>
             </div>
             <div>
               <dt className="text-muted">{t('adminConsole.infra.liveCapacity')}</dt>
               <dd className="text-[20px] font-semibold tabular-nums">
-                {live.capacity > 0 ? live.capacity : t('adminConsole.infra.unlimited')}
+                {live.capacity > 0 ? formatNumber(live.capacity, locale) : t('adminConsole.infra.unlimited')}
               </dd>
             </div>
             <div>

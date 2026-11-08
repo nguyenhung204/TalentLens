@@ -12,7 +12,7 @@ import {
 import type { LiveSample } from '@/stores/ops-live-store';
 import { useI18n } from '@/lib/i18n';
 import { ChartFrame } from './chart-frame';
-import { formatClock, formatNumber } from './format';
+import { formatClock, formatCompact, formatNumber, isFiniteNumber } from './format';
 import { SeriesLegend } from './trend-chart';
 
 export interface LiveSeries {
@@ -78,7 +78,9 @@ export function LiveChart({
     return row;
   });
   const plotHeight = Math.max(80, height - 28);
-  const state = samples.length < LIVE_MIN_POINTS ? 'collecting' : 'ready';
+  // Every poll so far failed (all null): say so instead of an empty frame.
+  const anyValue = rows.some((row) => series.some((s) => isFiniteNumber(row[s.key])));
+  const state = samples.length < LIVE_MIN_POINTS ? 'collecting' : anyValue ? 'ready' : 'noSignal';
 
   return (
     <ChartFrame title={title} state={state} height={height}>
@@ -100,6 +102,7 @@ export function LiveChart({
             />
             <YAxis
               allowDecimals={false}
+              tickFormatter={(v: number) => formatCompact(v, locale)}
               tick={{ fontSize: 11, fill: 'var(--color-muted)' }}
               tickLine={false}
               axisLine={false}

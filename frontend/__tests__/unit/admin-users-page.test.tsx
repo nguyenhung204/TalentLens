@@ -19,7 +19,8 @@ vi.mock('@/features/admin/users-api', () => ({
 }));
 const showToast = vi.fn();
 vi.mock('@/components/toast-stack', () => ({ showToast: (...a: unknown[]) => showToast(...a) }));
-vi.mock('@/components/confirm-dialog', () => ({ confirmModal: vi.fn(async () => true) }));
+const confirmModal = vi.fn(async (...args: unknown[]) => args.length >= 0);
+vi.mock('@/components/confirm-dialog', () => ({ confirmModal: (...a: unknown[]) => confirmModal(...a) }));
 const replace = vi.fn();
 const searchParams = new URLSearchParams();
 vi.mock('next/navigation', () => ({
@@ -133,5 +134,36 @@ describe('Admin users page (AC4.9)', () => {
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/admin/people/users?q=ann', { scroll: false }), {
       timeout: 1000,
     });
+  });
+
+  it('role confirm says what is removed and for whom; a deferred revocation is reported', async () => {
+    getAdminUser.mockResolvedValue(other);
+    changeUserRoles.mockResolvedValue({ user: { ...other, roles: [] }, sessionRevocation: 'deferred' });
+    renderPage();
+    const row = (await inTable(`lock-${OTHER}`)).closest('tr') as HTMLElement;
+    fireEvent.click(within(row).getByRole('button', { name: 'Chi tiết' }));
+    const drawer = await screen.findByRole('dialog');
+    fireEvent.click(await within(drawer).findByRole('switch', { name: 'Quản trị viên' }));
+    await waitFor(() =>
+      expect(confirmModal).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Bỏ quyền Quản trị viên?',
+          description: expect.stringContaining('boss@corp.vn'),
+          variant: 'destructive',
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(showToast).toHaveBeenCalledWith('Đã đổi vai trò; phiên hiện tại hết hạn trong ≤ 15 phút', 'info'),
+    );
+  });
+
+  it('a list error never shows "no matching users" (error != empty)', async () => {
+    listAdminUsers.mockRejectedValue(new Error('Internal server error'));
+    renderPage();
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByText('Không có người dùng phù hợp')).toBeNull();
+    expect(screen.queryByText('Internal server error')).toBeNull();
+    expect(screen.queryByRole('table')).toBeNull();
   });
 });

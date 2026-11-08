@@ -100,4 +100,19 @@ describe('Sessions page: server-side paging (AC3.6)', () => {
       expect(listProblemSessions).toHaveBeenLastCalledWith({ status: 'media_failed', page: 1, pageSize: 20 }),
     );
   });
+
+  it('a list error never shows the "nothing to handle" empty message (error != empty)', async () => {
+    listProblemSessions.mockRejectedValue(new Error('Internal server error'));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <I18nProvider forcedLocale="vi">
+          <SessionsPage />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    expect((await screen.findAllByRole('alert')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('Không có phiên nào cần xử lý 🎉')).toBeNull();
+    expect(screen.queryByText('Internal server error')).toBeNull();
+  });
 });

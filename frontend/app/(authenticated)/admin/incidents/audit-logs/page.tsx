@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { RightDrawer, RightDrawerContent } from '@/components/ui/right-drawer';
 import { DataTable } from '@/components/data-table';
-import { ErrorBanner, JsonBlock, PageHeader, enumLabel, formatDateTime } from '@/components/admin/admin-ui';
+import { ErrorBanner, JsonBlock, PageHeader, formatDateTime } from '@/components/admin/admin-ui';
+import { auditLabel } from '@/features/admin/audit-labels';
 import type { AuditLogItem, AuditLogPageQuery } from '@/features/admin/types';
 import { useAuditLogsPage } from '@/hooks/admin/use-audit-logs-page';
 import { ApiRequestError } from '@/lib/api-client';
@@ -41,6 +42,13 @@ export default function AdminAuditLogsPage() {
   const rangeInvalid = Boolean(form.from && form.to && form.from > form.to);
   // 400 here means the page is past the newest 10 000 rows (PAGE_TOO_DEEP).
   const tooDeep = error instanceof ApiRequestError && error.status === 400;
+  // 503 = the count/page hit the 5 s statement timeout (QUERY_TIMEOUT).
+  const timedOut = error instanceof ApiRequestError && error.status === 503;
+  const auditError = tooDeep
+    ? t('adminConsole.audit.tooDeep')
+    : timedOut
+      ? t('adminConsole.error.QUERY_TIMEOUT')
+      : t('admin.audit.loadError');
 
   const columns: ColumnDef<AuditLogItem, unknown>[] = [
     {
@@ -57,7 +65,7 @@ export default function AdminAuditLogsPage() {
       id: 'action',
       header: t('admin.audit.action'),
       cell: ({ row }) => (
-        <span title={row.original.action}>{enumLabel(t, 'admin.audit.actionLabel', row.original.action)}</span>
+        <span title={row.original.action}>{auditLabel(t, 'action', row.original.action)}</span>
       ),
     },
     {
@@ -65,7 +73,7 @@ export default function AdminAuditLogsPage() {
       header: t('admin.audit.entity'),
       cell: ({ row }) => (
         <span className="text-muted" title={row.original.entityType}>
-          {enumLabel(t, 'admin.audit.entityLabel', row.original.entityType)}
+          {auditLabel(t, 'entity', row.original.entityType)}
         </span>
       ),
     },
@@ -134,33 +142,35 @@ export default function AdminAuditLogsPage() {
 
       {isError && (
         <ErrorBanner
-          message={tooDeep ? t('adminConsole.audit.tooDeep') : error instanceof Error ? error.message : t('admin.audit.loadError')}
-          onRetry={tooDeep ? undefined : () => void refetch()}
+          message={auditError}
+          onRetry={tooDeep || timedOut ? undefined : () => void refetch()}
         />
       )}
 
-      <DataTable
-        columns={columns}
-        data={data?.items ?? []}
-        isLoading={isLoading}
-        emptyMessage={t('admin.audit.empty')}
-        onRowClick={setSelected}
-        manualPagination
-        pageSize={pageSize}
-        pageIndex={pageIndex}
-        pageCount={Math.max(1, data?.totalPages ?? 1)}
-        totalItems={data?.total ?? 0}
-        onPageChange={setPageIndex}
-        onPageSizeChange={(size) => {
-          setPageSize(size);
-          setPageIndex(0);
-        }}
-      />
+      {!(isError && !data) && (
+        <DataTable
+          columns={columns}
+          data={data?.items ?? []}
+          isLoading={isLoading}
+          emptyMessage={isError ? auditError : t('admin.audit.empty')}
+          onRowClick={setSelected}
+          manualPagination
+          pageSize={pageSize}
+          pageIndex={pageIndex}
+          pageCount={Math.max(1, data?.totalPages ?? 1)}
+          totalItems={data?.total ?? 0}
+          onPageChange={setPageIndex}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setPageIndex(0);
+          }}
+        />
+      )}
 
       <RightDrawer open={Boolean(selected)} onOpenChange={(open) => !open && setSelected(null)}>
         <RightDrawerContent
           title={t('admin.audit.detail')}
-          description={selected ? enumLabel(t, 'admin.audit.actionLabel', selected.action) : undefined}
+          description={selected ? auditLabel(t, 'action', selected.action) : undefined}
         >
           {selected && (
             <div className="flex-1 space-y-3 overflow-y-auto p-5 text-[13px]">
@@ -171,11 +181,11 @@ export default function AdminAuditLogsPage() {
                 <dd>{selected.actorEmail ?? t('admin.audit.system')}</dd>
                 <dt className="text-muted">{t('admin.audit.action')}</dt>
                 <dd className="break-all">
-                  {enumLabel(t, 'admin.audit.actionLabel', selected.action)}{' '}
+                  {auditLabel(t, 'action', selected.action)}{' '}
                   <code className="font-mono text-[11px] text-muted">{selected.action}</code>
                 </dd>
                 <dt className="text-muted">{t('admin.audit.entity')}</dt>
-                <dd className="break-all">{enumLabel(t, 'admin.audit.entityLabel', selected.entityType)}{selected.entityId ? ` · ${selected.entityId}` : ''}</dd>
+                <dd className="break-all">{auditLabel(t, 'entity', selected.entityType)}{selected.entityId ? ` · ${selected.entityId}` : ''}</dd>
               </dl>
               <JsonBlock value={selected.payload} />
             </div>

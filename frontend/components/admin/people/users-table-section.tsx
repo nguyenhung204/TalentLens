@@ -207,22 +207,24 @@ export function UsersTableSection({ onOpen }: { onOpen: (id: string) => void }) 
           onRetry={() => void refetch()}
         />
       )}
-      <DataTable
-        columns={columns}
-        data={data?.items ?? []}
-        isLoading={isLoading}
-        emptyMessage={t('adminConsole.users.empty')}
-        manualPagination
-        pageSize={pageSize}
-        pageIndex={params.page - 1}
-        pageCount={Math.max(1, data?.totalPages ?? 1)}
-        totalItems={data?.total ?? 0}
-        onPageChange={(index) => setParams({ page: index + 1 })}
-        onPageSizeChange={(size) => {
-          setPageSize(size);
-          setParams({ page: 1 });
-        }}
-      />
+      {!(isError && !data) && (
+        <DataTable
+          columns={columns}
+          data={data?.items ?? []}
+          isLoading={isLoading}
+          emptyMessage={isError ? adminErrorText(t, error, 'adminConsole.users.loadError') : t('adminConsole.users.empty')}
+          manualPagination
+          pageSize={pageSize}
+          pageIndex={params.page - 1}
+          pageCount={Math.max(1, data?.totalPages ?? 1)}
+          totalItems={data?.total ?? 0}
+          onPageChange={(index) => setParams({ page: index + 1 })}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setParams({ page: 1 });
+          }}
+        />
+      )}
       <LockUserDialog user={locking} onClose={() => setLocking(null)} onLocked={refresh} />
     </div>
   );

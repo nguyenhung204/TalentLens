@@ -32,6 +32,15 @@ export function formatNumber(
   });
 }
 
+/** Short axis label for big numbers: 1,2 Tr (vi) / 1.2M (en); `` for non-finite. */
+export function formatCompact(value: unknown, locale: string): string {
+  if (!isFiniteNumber(value)) return '';
+  return value.toLocaleString(locale === 'vi' ? 'vi-VN' : 'en-GB', {
+    notation: 'compact',
+    maximumFractionDigits: 1,
+  });
+}
+
 /** Ratio as a percentage; a zero/absent denominator gives `-`, never NaN. */
 export function formatRatio(
   numerator: number | null | undefined,

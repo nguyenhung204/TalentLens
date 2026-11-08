@@ -28,7 +28,10 @@ export function getAdminUser(id: string): Promise<AdminUserView> {
   return adminJson(userPath(id), undefined, 'Không tải được người dùng');
 }
 
-export function changeUserRoles(id: string, change: RoleChange): Promise<{ user: AdminUserView }> {
+export function changeUserRoles(
+  id: string,
+  change: RoleChange,
+): Promise<{ user: AdminUserView; sessionRevocation?: SessionRevocation }> {
   return adminJson(
     `${userPath(id)}/roles`,
     { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify(change) },
