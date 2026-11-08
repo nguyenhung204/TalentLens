@@ -88,7 +88,15 @@ export default function LoginPage() {
         );
       }
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : t('login.error'));
+      // 403 after a correct password: the account was locked by an admin.
+      const disabled = err instanceof Error && err.message === 'Account disabled';
+      setFormError(
+        disabled
+          ? t('adminConsole.login.disabled')
+          : err instanceof Error
+            ? err.message
+            : t('login.error'),
+      );
     }
   }
 
