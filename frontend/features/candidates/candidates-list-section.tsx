@@ -1,6 +1,8 @@
 'use client';
 
 import { useSyncExternalStore } from 'react';
+import Link from 'next/link';
+import { UsersThree } from '@phosphor-icons/react';
 import { useI18n } from '@/lib/i18n';
 import { useOrgStore } from '@/stores/org-store';
 import { useHrCandidatesQuery } from '@/features/hr-views/queries';
@@ -8,11 +10,15 @@ import { ListToolbar } from '@/components/hr/list-toolbar';
 import { FitFilter } from '@/components/hr/fit-filter';
 import { ServerTable } from '@/components/hr/server-table';
 import { CampaignGroupList } from '@/components/hr/campaign-group-list';
+import { ListEmpty } from '@/components/hr/list-state';
+import { Button } from '@/components/ui/button';
+import { EmptyState } from '@/components/ui/empty-state';
 import {
   CANDIDATE_SORTS,
   CANDIDATE_STAGES,
   GROUP_PAGE_SIZE,
   groupRowsQuery,
+  hasActiveFilters,
   type ListUrlState,
 } from '@/lib/hr-list-params';
 import { useCandidateColumns } from './candidate-columns';
@@ -48,6 +54,18 @@ function CandidatesGroupTable({ state, campaignId, page, onPageChange, origin }:
   );
 }
 
+/** First run: no candidate anywhere yet. */
+function CandidatesEmpty() {
+  const { t } = useI18n();
+  return (
+    <EmptyState
+      icon={<UsersThree size={28} />}
+      title={t('candidates.empty')}
+      action={<Button asChild><Link href="/jobs">{t('campaigns.title')}</Link></Button>}
+    />
+  );
+}
+
 /** Candidates across the org: server pages, URL filters, grouped by campaign by default. */
 export function CandidatesListSection() {
   const { t } = useI18n();
@@ -77,6 +95,7 @@ export function CandidatesListSection() {
           state={state}
           set={set}
           onClearFilters={clearFilters}
+          empty={<CandidatesEmpty />}
           renderTable={(campaignId, page, onPageChange) => (
             <CandidatesGroupTable state={state} campaignId={campaignId} page={page} onPageChange={onPageChange} origin={origin} />
           )}
@@ -90,6 +109,7 @@ export function CandidatesListSection() {
           onPageChange={(page) => set({ page }, { resetPage: false })}
           onPageSizeChange={(pageSize) => set({ pageSize })}
           emptyMessage={t('candidates.noMatch')}
+          empty={<ListEmpty filtered={hasActiveFilters(state)} onClear={clearFilters} empty={<CandidatesEmpty />} />}
         />
       )}
     </div>

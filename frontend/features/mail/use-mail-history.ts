@@ -7,7 +7,7 @@ import { resendMail } from '@/features/mail/api';
 import { getMailDelivery } from '@/features/hr-views/api';
 import { hrKeys, useHrMailQuery } from '@/features/hr-views/queries';
 import type { HrMailRow } from '@/features/hr-views/types';
-import { usePageClamp, useListUrlState } from '@/hooks/use-list-url-state';
+import { settledTotalPages, usePageClamp, useListUrlState } from '@/hooks/use-list-url-state';
 import { mailQuery } from '@/lib/hr-list-params';
 
 /** Delivery history refreshes on its own while the tab is open. */
@@ -23,7 +23,7 @@ export function useMailHistory() {
   const queryClient = useQueryClient();
   const { state, set } = useListUrlState();
   const query = useHrMailQuery(currentOrgId, mailQuery(state), { refetchInterval: MAIL_HISTORY_REFRESH_MS });
-  usePageClamp(state.page, query.data?.totalPages, set);
+  usePageClamp(state.page, settledTotalPages(query), set);
 
   const [previewId, setPreviewId] = useState<string | null>(null);
   const preview = useQuery({

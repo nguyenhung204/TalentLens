@@ -12,7 +12,7 @@ vi.mock('next/navigation', () => ({
   usePathname: () => nav.state.pathname,
 }));
 
-import { usePageClamp, useListUrlState } from '@/hooks/use-list-url-state';
+import { settledTotalPages, usePageClamp, useListUrlState } from '@/hooks/use-list-url-state';
 
 afterEach(() => {
   nav.router.push.mockReset();
@@ -62,5 +62,13 @@ describe('usePageClamp', () => {
     renderHook(() => usePageClamp(2, 2, set));
     renderHook(() => usePageClamp(2, undefined, set));
     expect(set).not.toHaveBeenCalled();
+  });
+});
+
+describe('settledTotalPages', () => {
+  it("ignores the previous filter's page while it is only a placeholder", () => {
+    expect(settledTotalPages({ data: { totalPages: 2 }, isPlaceholderData: true })).toBeUndefined();
+    expect(settledTotalPages({ data: { totalPages: 2 }, isPlaceholderData: false })).toBe(2);
+    expect(settledTotalPages({ data: undefined, isPlaceholderData: false })).toBeUndefined();
   });
 });

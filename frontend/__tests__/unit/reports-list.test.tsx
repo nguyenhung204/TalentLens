@@ -63,8 +63,9 @@ function renderPage() {
 beforeEach(() => {
   useOrgStore.setState({ currentOrgId: 'org-1' });
   hrApi.listCampaignGroups.mockResolvedValue(paged([0, 1, 2, 3].map(group), 4));
-  hrApi.listHrReports.mockResolvedValue(paged([report()], 12));
-  hrApi.getHrStats.mockResolvedValue({ todo: { reports_undecided: 50 } });
+  // pageSize 1 is the chip count (decision=none), the rest are table pages.
+  hrApi.listHrReports.mockImplementation(async (_org: string, q: { pageSize?: number }) =>
+    (q.pageSize === 1 ? paged([report()], 50, 1) : paged([report()], 12)));
 });
 afterEach(() => {
   vi.clearAllMocks();
@@ -75,8 +76,9 @@ describe('reports list', () => {
   it('AC4.4: grouped by default; 3 groups open, 10 rows each with their own pager', async () => {
     renderPage();
     await screen.findByText('Chiến dịch 4');
-    expect(screen.getAllByText('12/80')).toHaveLength(4);
-    await waitFor(() => expect(hrApi.listHrReports).toHaveBeenCalledTimes(3));
+    expect(screen.getAllByText('12 khớp / 80')).toHaveLength(4);
+    const tablePages = () => hrApi.listHrReports.mock.calls.filter(([, q]) => q.pageSize === 10);
+    await waitFor(() => expect(tablePages()).toHaveLength(3));
     for (const id of ids.slice(0, 3)) {
       expect(hrApi.listHrReports).toHaveBeenCalledWith('org-1', expect.objectContaining({ campaign_id: id, page: 1, pageSize: 10 }));
     }
@@ -91,9 +93,11 @@ describe('reports list', () => {
     await waitFor(() => expect(hrApi.listHrReports).toHaveBeenCalledWith('org-1', expect.objectContaining({ campaign_id: ids[3] })));
   });
 
-  it('undecided chip shows the stats count and filters with decision=none', async () => {
+  it('undecided chip shows the list total (pageSize 1), not /hr/stats, and filters with decision=none', async () => {
     renderPage();
     const chip = await screen.findByRole('button', { name: 'Chưa quyết định (50)' });
+    expect(hrApi.listHrReports).toHaveBeenCalledWith('org-1', expect.objectContaining({ decision: 'none', page: 1, pageSize: 1 }));
+    expect(hrApi.getHrStats).not.toHaveBeenCalled();
     fireEvent.click(chip);
     expect(nav.router.push).toHaveBeenCalledWith('/reports?decision=none&page=1', { scroll: false });
   });
@@ -104,7 +108,34 @@ describe('reports list', () => {
     await screen.findAllByText('Lê C');
     expect(hrApi.listHrReports).toHaveBeenCalledWith('org-1', expect.objectContaining({ campaign_id: ids[0], decision: 'none', pageSize: 20 }));
     expect(within(screen.getByRole('table')).getByText('Phù hợp')).toBeInTheDocument();
-    expect(hrApi.getHrStats).toHaveBeenCalledWith('org-1', expect.objectContaining({ campaign_id: ids[0] }));
+    expect(hrApi.listHrReports).toHaveBeenCalledWith(
+      'org-1', expect.objectContaining({ campaign_id: ids[0], decision: 'none', pageSize: 1 }),
+    );
+    expect(hrApi.getHrStats).not.toHaveBeenCalled();
     expect(screen.queryByText('Đang xử lý')).toBeNull();
+  });
+
+  it('B1: org without any report → the reports empty state, no "Xoá lọc"', async () => {
+    hrApi.listCampaignGroups.mockResolvedValue(paged([], 0));
+    renderPage();
+    await screen.findByText('Chưa có báo cáo');
+    expect(screen.getByText('Báo cáo được tạo sau khi ứng viên hoàn thành buổi phỏng vấn.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Xoá lọc' })).toBeNull();
+  });
+
+  it('B1: a red-flag filter with no group → "Xoá lọc" clears it', async () => {
+    hrApi.listCampaignGroups.mockResolvedValue(paged([], 0));
+    nav.state.search = 'tag=RED&reeval=true';
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Xoá lọc' }));
+    const [href] = nav.router.push.mock.calls.at(-1) as [string];
+    expect(href).toBe('/reports?page=1');
+  });
+
+  it('B2: no organization → "no org" empty state instead of a skeleton', async () => {
+    useOrgStore.setState({ currentOrgId: null });
+    renderPage();
+    await screen.findByText('Chưa có tổ chức. Tạo workspace từ trang Chiến dịch.');
+    expect(hrApi.listCampaignGroups).not.toHaveBeenCalled();
   });
 });

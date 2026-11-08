@@ -17,6 +17,8 @@ import type {
 
 export const DEFAULT_PAGE_SIZE = 20;
 export const MAX_PAGE_SIZE = 100;
+/** Same page cap as the gateway (`MAX_PAGE`). */
+export const MAX_PAGE = 100_000;
 export const GROUP_PAGE_SIZE = 10;
 
 export const FIT_FILTERS: readonly FitFilter[] = ['low', 'partial', 'good', 'strong', 'none'];
@@ -92,7 +94,7 @@ export function parseListUrl(params: ReadableParams, options: ParseOptions = {})
   return {
     campaign,
     q: (params.get('q') ?? '').trim().slice(0, 100),
-    page: positiveInt(params.get('page'), 1),
+    page: positiveInt(params.get('page'), 1, MAX_PAGE),
     pageSize: positiveInt(params.get('pageSize'), DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE),
     view,
     fit: parseFitCsv(params.get('fit')),

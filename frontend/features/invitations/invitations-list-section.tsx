@@ -3,6 +3,7 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import type { ColumnDef } from '@tanstack/react-table';
+import { EnvelopeSimple } from '@phosphor-icons/react';
 import { useI18n } from '@/lib/i18n';
 import { useOrgStore } from '@/stores/org-store';
 import { useHrCandidatesQuery } from '@/features/hr-views/queries';
@@ -11,11 +12,13 @@ import { ListToolbar } from '@/components/hr/list-toolbar';
 import { FilterChip } from '@/components/hr/filter-chip';
 import { ServerTable } from '@/components/hr/server-table';
 import { CampaignGroupList } from '@/components/hr/campaign-group-list';
+import { ListEmpty } from '@/components/hr/list-state';
+import { EmptyState } from '@/components/ui/empty-state';
 import { InviteStateBadge } from '@/components/hr/invite-state-badge';
 import { MailStatusBadge } from '@/components/hr/mail-status-badge';
 import { InvitationRowActions } from '@/components/invitation-row-actions';
 import { CampaignLinkCell, CandidateCell } from '@/features/candidates/candidate-columns';
-import { CANDIDATE_SORTS, GROUP_PAGE_SIZE, groupRowsQuery, type ListUrlState } from '@/lib/hr-list-params';
+import { CANDIDATE_SORTS, GROUP_PAGE_SIZE, groupRowsQuery, hasActiveFilters, type ListUrlState } from '@/lib/hr-list-params';
 import { useInvitationsList } from './use-invitations-list';
 
 const INVITE_CHIPS: InviteFilter[] = ['none', 'pending', 'expiring', 'in_progress', 'completed', 'expired', 'revoked'];
@@ -106,6 +109,18 @@ function InvitationsGroupTable({ state, campaignId, page, onPageChange, highligh
   );
 }
 
+/** First run: no candidate to invite yet (the page header already links to "Thêm ứng viên"). */
+function InvitationsEmpty() {
+  const { t } = useI18n();
+  return (
+    <EmptyState
+      icon={<EnvelopeSimple size={28} />}
+      title={t('mail.invitation.emptyTitle')}
+      description={t('mail.invitation.emptyDescription')}
+    />
+  );
+}
+
 /** Invitations: invite-state chips, server pages, grouped by campaign by default. */
 export function InvitationsListSection({ highlight }: { highlight: string | null }) {
   const { t } = useI18n();
@@ -141,6 +156,7 @@ export function InvitationsListSection({ highlight }: { highlight: string | null
           state={state}
           set={set}
           onClearFilters={clearFilters}
+          empty={<InvitationsEmpty />}
           renderTable={(campaignId, page, onPageChange) => (
             <InvitationsGroupTable
               state={state}
@@ -160,6 +176,7 @@ export function InvitationsListSection({ highlight }: { highlight: string | null
           onPageChange={(page) => set({ page }, { resetPage: false })}
           onPageSizeChange={(pageSize) => set({ pageSize })}
           emptyMessage={t('hrViews.list.noMatch')}
+          empty={<ListEmpty filtered={hasActiveFilters(state)} onClear={clearFilters} empty={<InvitationsEmpty />} />}
         />
       )}
     </div>

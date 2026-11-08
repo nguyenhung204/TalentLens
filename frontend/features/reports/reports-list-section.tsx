@@ -1,15 +1,18 @@
 'use client';
 
 import { useCallback } from 'react';
+import { FileText } from '@phosphor-icons/react';
 import { useI18n } from '@/lib/i18n';
 import { useOrgStore } from '@/stores/org-store';
-import { useHrReportsQuery, useHrStatsQuery } from '@/features/hr-views/queries';
+import { useHrReportCount, useHrReportsQuery } from '@/features/hr-views/queries';
 import { ListToolbar } from '@/components/hr/list-toolbar';
 import { FitFilter } from '@/components/hr/fit-filter';
 import { FilterChip } from '@/components/hr/filter-chip';
 import { ServerTable } from '@/components/hr/server-table';
 import { CampaignGroupList } from '@/components/hr/campaign-group-list';
-import { usePageClamp, useListUrlState } from '@/hooks/use-list-url-state';
+import { ListEmpty } from '@/components/hr/list-state';
+import { EmptyState } from '@/components/ui/empty-state';
+import { settledTotalPages, usePageClamp, useListUrlState } from '@/hooks/use-list-url-state';
 import {
   DECISION_FILTERS,
   FILTER_KEYS,
@@ -17,6 +20,7 @@ import {
   INTEGRITY_TAGS,
   REPORT_SORTS,
   groupRowsQuery,
+  hasActiveFilters,
   reportQuery,
   type ListUrlState,
 } from '@/lib/hr-list-params';
@@ -44,15 +48,21 @@ function ReportsGroupTable({ state, campaignId, page, onPageChange }: {
   );
 }
 
+/** First run: no report in the organization yet. */
+function ReportsEmpty() {
+  const { t } = useI18n();
+  return <EmptyState icon={<FileText size={34} />} title={t('reports.emptyTitle')} description={t('reports.emptyDescription')} />;
+}
+
 /** Reports: quick chips, URL filters, grouped by campaign unless one is chosen. */
 export function ReportsListSection() {
   const { t } = useI18n();
   const { currentOrgId } = useOrgStore();
   const { state, set } = useListUrlState({ defaultView: 'group', sorts: REPORT_SORTS });
   const query = useHrReportsQuery(currentOrgId, reportQuery(state), { enabled: state.view === 'list' });
-  usePageClamp(state.page, state.view === 'list' ? query.data?.totalPages : undefined, set);
-  const stats = useHrStatsQuery(currentOrgId, state.campaign);
-  const undecided = stats.data?.todo.reports_undecided;
+  usePageClamp(state.page, state.view === 'list' ? settledTotalPages(query) : undefined, set);
+  // Same number as the dashboard card (invariant I3), from the list total.
+  const undecided = useHrReportCount(currentOrgId, { campaign_id: state.campaign || undefined, decision: 'none' });
   const columns = useReportColumns();
   const clearFilters = useCallback(() => set(Object.fromEntries(FILTER_KEYS.map((key) => [key, null]))), [set]);
   const noChip = !state.decision && !state.tag && !state.reeval;
@@ -109,6 +119,7 @@ export function ReportsListSection() {
           state={state}
           set={set}
           onClearFilters={clearFilters}
+          empty={<ReportsEmpty />}
           renderTable={(campaignId, page, onPageChange) => (
             <ReportsGroupTable state={state} campaignId={campaignId} page={page} onPageChange={onPageChange} />
           )}
@@ -122,6 +133,7 @@ export function ReportsListSection() {
           onPageChange={(page) => set({ page }, { resetPage: false })}
           onPageSizeChange={(pageSize) => set({ pageSize })}
           emptyMessage={t('reports.emptySearch')}
+          empty={<ListEmpty filtered={hasActiveFilters(state)} onClear={clearFilters} empty={<ReportsEmpty />} />}
         />
       )}
     </div>

@@ -125,10 +125,96 @@ describe('candidates list (server pages)', () => {
     ], 1, 1, 10));
     hrApi.listHrCandidates.mockResolvedValue(page([row()], 15, 1, 10));
     renderPage();
-    await screen.findByText('15/400');
+    await screen.findByText('15 khớp / 400');
     expect(hrApi.listCampaignGroups).toHaveBeenCalledWith('org-1', 'candidates', expect.objectContaining({ page: 1, pageSize: 10 }));
     await waitFor(() => expect(hrApi.listHrCandidates).toHaveBeenCalledWith(
       'org-1', expect.objectContaining({ campaign_id: A1, page: 1, pageSize: 10 }),
     ));
+  });
+
+  it('B1: no filter and no group → the first-run empty state, no "Xoá lọc"', async () => {
+    renderPage();
+    await screen.findByText('Chưa có ứng viên. Thêm bên dưới hoặc import CV từ chiến dịch.');
+    expect(screen.getByRole('link', { name: 'Chiến dịch' })).toHaveAttribute('href', '/jobs');
+    expect(screen.queryByText('Không có kết quả với bộ lọc này')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Xoá lọc' })).toBeNull();
+  });
+
+  it('B1: a real filter with no group → "Xoá lọc" removes every filter', async () => {
+    nav.state.search = 'stage=reported&fit=strong&q=zzz&page=2';
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Xoá lọc' }));
+    const [href] = nav.router.push.mock.calls.at(-1) as [string];
+    const next = new URLSearchParams(href.split('?')[1]);
+    for (const key of ['stage', 'fit', 'q']) expect(next.has(key)).toBe(false);
+    expect(next.get('page')).toBe('1');
+  });
+
+  it('B1: list view of a campaign with no candidate and no filter → first-run empty state', async () => {
+    nav.state.search = `campaign=${A1}`;
+    hrApi.listHrCandidates.mockResolvedValue(page([], 0));
+    renderPage();
+    await screen.findByText('Chưa có ứng viên. Thêm bên dưới hoặc import CV từ chiến dịch.');
+    expect(screen.queryByRole('button', { name: 'Xoá lọc' })).toBeNull();
+  });
+
+  it('B2: no organization → "no org" empty state, no endless skeleton, no request', async () => {
+    useOrgStore.setState({ currentOrgId: null });
+    renderPage();
+    await screen.findByText('Chưa có tổ chức. Tạo workspace từ trang Chiến dịch.');
+    expect(document.querySelector('.animate-pulse')).toBeNull();
+    expect(hrApi.listCampaignGroups).not.toHaveBeenCalled();
+  });
+
+  it('B2: no organization in list view → same empty state', async () => {
+    useOrgStore.setState({ currentOrgId: null });
+    nav.state.search = `campaign=${A1}`;
+    renderPage();
+    await screen.findByText('Chưa có tổ chức. Tạo workspace từ trang Chiến dịch.');
+    expect(hrApi.listHrCandidates).not.toHaveBeenCalled();
+  });
+
+  it('changing the filter dims the previous rows with a loading sign until the new page arrives', async () => {
+    nav.state.search = `campaign=${A1}`;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const ui = () => (
+      <QueryClientProvider client={client}>
+        <I18nProvider forcedLocale="vi"><CandidatesPage /></I18nProvider>
+      </QueryClientProvider>
+    );
+    const view = render(ui());
+    await screen.findAllByText('Nguyễn Văn A');
+    expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+
+    let release: (value: unknown) => void = () => undefined;
+    hrApi.listHrCandidates.mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+    // Back to a deep page of another filter: the previous page (2 pages) is the placeholder.
+    nav.state.search = `campaign=${A1}&fit=strong&page=5`;
+    view.rerender(ui());
+    await waitFor(() => expect(document.querySelector('[aria-busy="true"]')).not.toBeNull());
+    expect(screen.getAllByText('Nguyễn Văn A').length).toBeGreaterThan(0);
+    // The placeholder's totalPages must not clamp page 5 away.
+    expect(nav.router.replace).not.toHaveBeenCalled();
+
+    act(() => release(page([row({ full_name: 'Trần B' })], 200, 5)));
+    await screen.findAllByText('Trần B');
+    expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+    expect(nav.router.replace).not.toHaveBeenCalled();
+  });
+
+  it('a failed refresh keeps the rows and shows a small banner', async () => {
+    nav.state.search = `campaign=${A1}`;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <I18nProvider forcedLocale="vi"><CandidatesPage /></I18nProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findAllByText('Nguyễn Văn A');
+    hrApi.listHrCandidates.mockRejectedValue(new Error('Gateway Timeout'));
+    await act(async () => { await client.refetchQueries(); });
+    await screen.findByText('Không cập nhật được dữ liệu mới.');
+    expect(screen.getAllByText('Nguyễn Văn A').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Gateway Timeout')).toBeNull();
   });
 });

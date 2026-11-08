@@ -4,7 +4,9 @@ import {
   candidateQuery,
   groupQuery,
   groupRowsQuery,
+  hasActiveFilters,
   mailQuery,
+  MAX_PAGE,
   parseFitCsv,
   parseListUrl,
   reportQuery,
@@ -115,5 +117,20 @@ describe('safePercent', () => {
     expect(safePercent(0, 0)).toBe(0);
     expect(safePercent(1, 3)).toBe(33);
     expect(safePercent(130, 300)).toBe(43);
+  });
+});
+
+describe('page cap and active filters', () => {
+  it("caps a huge page at the gateway's MAX_PAGE", () => {
+    expect(parseListUrl(new URLSearchParams('page=99999999999999999999')).page).toBe(MAX_PAGE);
+    expect(parseListUrl(new URLSearchParams(`page=${MAX_PAGE}`)).page).toBe(MAX_PAGE);
+  });
+
+  it('hasActiveFilters: campaign/view/page/sort are not filters; q, fit, stage, invite… are', () => {
+    const base = parseListUrl(new URLSearchParams('campaign=11111111-2222-4333-8444-555555555555&view=list&page=3&sort=name'));
+    expect(hasActiveFilters(base)).toBe(false);
+    for (const qs of ['q=an', 'fit=strong', 'stage=reported', 'invite=none', 'decision=none', 'tag=RED', 'reeval=true', 'status=problem']) {
+      expect(hasActiveFilters(parseListUrl(new URLSearchParams(qs)))).toBe(true);
+    }
   });
 });

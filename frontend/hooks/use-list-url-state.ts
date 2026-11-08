@@ -49,6 +49,18 @@ export function useListUrlState(options: ParseOptions = {}) {
 }
 
 /**
+ * `totalPages` of the page the URL asks for, or undefined while react-query
+ * still shows the previous filter's page as a placeholder (clamping on that
+ * would send Back to the wrong page).
+ */
+export function settledTotalPages(query: {
+  data?: { totalPages: number };
+  isPlaceholderData: boolean;
+}): number | undefined {
+  return query.isPlaceholderData ? undefined : query.data?.totalPages;
+}
+
+/**
  * When the data shrinks under the current page (rows removed, filter changed
  * elsewhere), jump to the last page that exists instead of an empty table.
  */

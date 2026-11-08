@@ -79,6 +79,21 @@ export function useCampaignGroupsQuery(
   });
 }
 
+/**
+ * One count for a chip or a card: the `total` of the list it opens with
+ * pageSize 1 (cheap, and equal to that list by construction). Undefined while
+ * loading, so the label never shows a stale or zero number.
+ */
+export function useHrCandidateCount(orgId: string | null | undefined, filter: HrQuery): number | undefined {
+  const query = useHrCandidatesQuery(orgId, { ...filter, page: 1, pageSize: 1 });
+  return query.isPlaceholderData ? undefined : query.data?.total;
+}
+
+export function useHrReportCount(orgId: string | null | undefined, filter: HrQuery): number | undefined {
+  const query = useHrReportsQuery(orgId, { ...filter, page: 1, pageSize: 1 });
+  return query.isPlaceholderData ? undefined : query.data?.total;
+}
+
 /** The viewer's IANA zone, so the trend buckets follow their calendar day. */
 export function viewerTimeZone(): string {
   try {
