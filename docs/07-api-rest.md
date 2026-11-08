@@ -222,8 +222,12 @@ cookie khỏi request.
 | 140 | GET | `/mail/:id` | `recruiter` | 200 |
 | 141 | POST | `/mail/:id/resend` | `recruiter` | 201 |
 | 142 | POST | `/mail/webhooks/resend` | `@Public` (HMAC) | 201 |
+| 143 | GET | `/hr/candidates` | `recruiter` | 200 |
+| 144 | GET | `/hr/reports` | `recruiter` | 200 |
+| 145 | GET | `/hr/mail` | `recruiter` | 200 |
+| 146 | GET | `/hr/campaign-groups` | `recruiter` | 200 |
 
-**Tổng: 142 endpoint REST.**
+**Tổng: 146 endpoint REST.**
 
 Lưu ý về quyền: `RolesGuard` mở rộng vai trò theo `ROLE_HIERARCHY` nên người dùng `admin` cũng qua được các route yêu cầu `recruiter` hoặc `candidate`; cột "Quyền" ghi vai trò khai báo trên route. Các POST không có `@HttpCode` trả mặc định `201`.
 
@@ -1011,3 +1015,31 @@ Ngoài ra còn các kiểm tra theo miền nghiệp vụ:
 | `MailAiService` | 10 lần sinh nội dung và 5 lần sinh thiết kế / 600 giây mỗi user |
 | `AudioFlowController` | Backpressure `READY`/`WAIT` cho luồng audio |
 | `MailDeliveryWorker` | BullMQ rate limiter — `MAIL_RATE_LIMIT_MAX` (mặc định 2) mỗi `MAIL_RATE_LIMIT_DURATION_MS` (mặc định 1000 ms) cho queue `mail` |
+
+## 7.22. Nhóm HR views (`/hr`)
+
+Controller: `api-gateway/src/hr-views/hr-views.controller.ts` (`@Roles(Recruiter)`, admin qua được nhờ hierarchy nhưng vẫn phải là thành viên tổ chức).
+Read model đứng riêng: join `campaign_candidates` + `invites` + `interview_sessions` + báo cáo + `email_deliveries`, SQL ở `HrCandidateQueryRepository`, `HrReportQueryRepository`, `HrMailQueryRepository`, mảnh SQL dùng chung ở `database/repositories/hr-sql-fragments.ts`.
+Các endpoint cũ (`GET /reports`, `GET /mail`, `GET /campaigns*`) giữ nguyên shape và ngữ nghĩa.
+
+**Tham số chung**
+- `organization_id` (UUID, bắt buộc). Không phải thành viên → `403` `Organization access denied`, kiểm trước mọi truy vấn.
+- `campaign_id?` (UUID). Chiến dịch của tổ chức khác → trang rỗng `total = 0` (không `404`).
+- `q?` (≤ 100 ký tự, tìm theo tên/email, `%` `_` `\` được hiểu theo nghĩa đen).
+- `page?`, `pageSize?` (chuỗi số). Server kẹp `page ≥ 1`, `pageSize` 1..100 (mặc định 1/20). `page` vượt cuối → `items = []`, `total` vẫn đúng.
+- Tham số lạ → `400` (ValidationPipe `forbidNonWhitelisted`). Giá trị lọc ngoài danh sách cho phép bị bỏ qua (về mặc định), không `500`.
+- `fit` dạng CSV: `low,partial,good,strong,none` (`none` = chưa có buổi phỏng vấn hoàn tất).
+- Phản hồi danh sách: `{ items, total, page, pageSize, totalPages }`. Mọi `ORDER BY` kết thúc bằng khoá duy nhất nên hai trang liền nhau không trùng, không sót.
+- Mọi điều kiện thời gian dùng một mốc `now` duy nhất cho mỗi request (không dùng `NOW()` của SQL).
+- Độ phù hợp trả dạng band `fit_band` (`low` < 5 ≤ `partial` < 7 ≤ `good` < 8 ≤ `strong`, `null` = chưa phỏng vấn), không trả điểm thô.
+
+| Endpoint | Tham số riêng | Một dòng là |
+|----------|---------------|-------------|
+| `GET /hr/candidates` | `stage` (`all`/`invited`/`started`/`interviewed`/`reported`, lũy tiến), `invite` (`none`/`pending`/`expiring`/`in_progress`/`completed`/`expired`/`revoked`/`sendable`), `mailed` (`all`/`not_mailed`/`mailed`/`expiring`, chỉ có nghĩa với `invite=sendable`), `fit`, `sort` (`recent`/`name`/`fit`/`expiry`) | Một `campaign_candidates`: thông tin ứng viên, chiến dịch (`campaign_status`, `campaign_expires_at`), CV, lời mời mới nhất (`invite_state` hiệu lực), mail gần nhất, session hoàn tất mới nhất, `fit_band`, `report_ready`, `hr_decision` |
+| `GET /hr/reports` | `integrityTag` (`GREEN`/`YELLOW`/`RED`/`NONE`), `decision` (`none`/`shortlist`/`hold`/`reject`), `reeval=true`, `fit`, `sort` (`recent`/`fit`/`name`) | Một session đạt điều kiện báo cáo sẵn sàng (cùng điều kiện với `GET /reports`). Như `ReportListItem` nhưng **không** có `overall_score`, thêm `fit_band`, `campaign_status` |
+| `GET /hr/mail` | `status` (một trạng thái mail hoặc `problem`) | Một `email_deliveries` của **đúng** tổ chức (khác `GET /mail` vốn gộp mọi tổ chức của người gọi), không có `body`/`html_body` (lấy qua `GET /mail/:id`), thêm `candidate_name`, `campaign_title`. Sắp xếp mới nhất trước |
+| `GET /hr/campaign-groups` | `scope` (`candidates`/`reports`, bắt buộc) + bộ lọc của scope đó (không nhận `campaign_id`, `sort`); `pageSize` mặc định 10, tối đa 50 | Header nhóm `{ campaign_id, title, status, expires_at, matching, total }`: `matching` = số dòng qua bộ lọc, `total` = số dòng của chiến dịch khi không lọc. Chỉ có nhóm `matching > 0`. Thứ tự: `published` trước, rồi `created_at` giảm dần, rồi `id`. `total` của phản hồi = số nhóm |
+
+**Trạng thái lời mời hiệu lực (`invite_state`)** trên lời mời mới nhất của cặp (chiến dịch, ứng viên): không có → `none`; `REVOKED` → `revoked`; `COMPLETED` → `completed`; `IN_PROGRESS` → `in_progress`; `EXPIRED` hoặc `PENDING` đã quá `expires_at` → `expired`; còn lại `pending`. `expiring` = `pending` và hết hạn trong ≤ 48 giờ. `sendable` = `pending` + chiến dịch `published` chưa hết hạn + có email. `mailed` = lời mời đã có delivery `QUEUED`/`PROCESSING`/`RETRY_WAIT`/`SENT`/`DELIVERED`.
+
+**Mail lỗi (`status=problem`)**: delivery `FAILED`/`BOUNCED`/`COMPLAINED` mà cùng lời mời chưa có delivery mới hơn ngoài nhóm lỗi (đã gửi lại thành công thì không còn là việc cần làm).

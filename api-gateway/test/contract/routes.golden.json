@@ -932,6 +932,66 @@
     "throttle": null
   },
   {
+    "file": "hr-views/hr-views.controller.ts",
+    "controller": "HrViewsController",
+    "handler": "campaignGroups",
+    "method": "GET",
+    "path": "/hr/campaign-groups",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "hr-views/hr-views.controller.ts",
+    "controller": "HrViewsController",
+    "handler": "candidates",
+    "method": "GET",
+    "path": "/hr/candidates",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "hr-views/hr-views.controller.ts",
+    "controller": "HrViewsController",
+    "handler": "mail",
+    "method": "GET",
+    "path": "/hr/mail",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "hr-views/hr-views.controller.ts",
+    "controller": "HrViewsController",
+    "handler": "reports",
+    "method": "GET",
+    "path": "/hr/reports",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
     "file": "interviews/interview.controller.ts",
     "controller": "InterviewController",
     "handler": "createSession",

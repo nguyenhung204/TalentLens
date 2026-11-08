@@ -42,3 +42,6 @@ export { MailDeliveryRepository } from './mail-delivery.repository';
 export { MailOutboxRepository } from './mail-outbox.repository';
 export { RateLimitConfigRepository } from './rate-limit-config.repository';
 export { HrEventAccessRepository } from './hr-event-access.repository';
+export { HrCandidateQueryRepository } from './hr-candidate-query.repository';
+export { HrReportQueryRepository } from './hr-report-query.repository';
+export { HrMailQueryRepository } from './hr-mail-query.repository';

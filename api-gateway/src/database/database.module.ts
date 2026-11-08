@@ -42,6 +42,9 @@ import { MailDeliveryRepository } from './repositories/mail-delivery.repository'
 import { MailOutboxRepository } from './repositories/mail-outbox.repository';
 import { RateLimitConfigRepository } from './repositories/rate-limit-config.repository';
 import { HrEventAccessRepository } from './repositories/hr-event-access.repository';
+import { HrCandidateQueryRepository } from './repositories/hr-candidate-query.repository';
+import { HrReportQueryRepository } from './repositories/hr-report-query.repository';
+import { HrMailQueryRepository } from './repositories/hr-mail-query.repository';
 
 const REPOSITORIES = [
   SessionRepository,
@@ -84,6 +87,9 @@ const REPOSITORIES = [
   MailOutboxRepository,
   RateLimitConfigRepository,
   HrEventAccessRepository,
+  HrCandidateQueryRepository,
+  HrReportQueryRepository,
+  HrMailQueryRepository,
 ];
 
 /**

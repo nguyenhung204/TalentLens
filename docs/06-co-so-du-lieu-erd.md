@@ -5,8 +5,8 @@
 > trúc, vừa lý giải các quyết định lược đồ có ảnh hưởng đến độ tin cậy, tính bất biến
 > của dữ liệu, và khả năng vận hành độc lập giữa các thành phần.*
 
-Nguồn: 52 tệp SQL trong `docker/init-db/` (`00-temporal-db.sql` đến
-`53-rate-limit-defaults.sql`; không có tệp số 29, 35, 38 và số 22 có hai tệp), chạy tuần tự theo tên tệp bởi entrypoint của
+Nguồn: 54 tệp SQL trong `docker/init-db/` (`00-temporal-db.sql` đến
+`56-hr-campaign-views-indexes.sql`; không có tệp số 29, 35, 38, 55 và số 22 có hai tệp), chạy tuần tự theo tên tệp bởi entrypoint của
 PostgreSQL khi volume còn rỗng, và bởi job `db-migrations` (`docker/run-migrations.sh`) khi nâng cấp volume đã có. Migration **không dùng công cụ ORM**, mỗi tệp là một bước cộng dồn, có
 `CREATE TABLE IF NOT EXISTS` hoặc `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` để đảm bảo
 idempotent.
@@ -551,6 +551,7 @@ erDiagram
 | `campaign_questions` | `idx_campaign_questions_order (campaign_id, sort_order)` **UNIQUE** | Migration 04 — chống hai câu cùng thứ tự |
 | `invites` | `token` **UNIQUE** + `idx_invites_token` | Tra cứu bằng token |
 | `invites` | `idx_invites_campaign_candidate (campaign_id, candidate_id)` | Migration 13 |
+| `invites` | `idx_invites_campaign_candidate_created (campaign_id, candidate_id, created_at DESC)` | Migration 56 — lời mời mới nhất của (chiến dịch, ứng viên) cho danh sách `/hr/*` |
 | `question_bank_items` | `CHECK ((scope = 'system' AND organization_id IS NULL) OR (scope = 'organization' AND organization_id IS NOT NULL))` | Câu hỏi hệ thống không thuộc tổ chức nào; câu hỏi tổ chức bắt buộc có `organization_id` (migration 13) |
 
 **Trạng thái `cv_import_items.status`** — 8 giá trị: `pending_upload`, `uploaded`,
@@ -651,6 +652,7 @@ Ngoài ra migration `17-interview-workflow-recovery.sql` bổ sung trạng thái
 | `interview_sessions` | `idx_interview_sessions_live_activity (status, last_activity_at) WHERE status IN ('interviewing', 'paused')` | Migration 47 — job dọn phiên bị bỏ dở (`AbandonedSessionReaperService`) quét hai trạng thái đang chạy |
 | `interview_sessions` | `idx_interview_sessions_idle_scan (last_input_at) WHERE status = 'interviewing'` | Migration 51 — `IdleSessionWatchdogService` quét phiên đang phỏng vấn nhưng im lặng quá luật 3 phút |
 | `interview_sessions` | `idx_interview_sessions_starting_recovery (created_at) WHERE status = 'starting'` | Migration 17 — đối soát khởi động workflow |
+| `interview_sessions` | `idx_interview_sessions_campaign_candidate_completed (campaign_id, candidate_id, completed_at DESC) WHERE status = 'completed'` | Migration 56 — session hoàn tất mới nhất của (chiến dịch, ứng viên): band, funnel |
 
 **Bảng `consents` và cơ chế Authoritative Consent Persistence**:
 Bảng `consents` được tạo trong migration `03` và lưu trữ sự đồng ý pháp lý của ứng viên:
@@ -1277,6 +1279,7 @@ erDiagram
 | `campaign_mails` | `PRIMARY KEY (campaign_id)` | Một campaign có tối đa 1 cấu hình mail (gắn liền theo 1:1) |
 | `mail_custom_templates` | `idx_mail_custom_templates_scope (organization_id, updated_at DESC)` | Truy vấn template tùy chỉnh theo tổ chức |
 | `email_deliveries` | `idx_email_deliveries_org_created`, `idx_email_deliveries_filter (organization_id, status, created_at DESC)`, `idx_email_deliveries_invite (invite_id, created_at DESC)` | Danh sách/lọc lịch sử gửi theo tổ chức, trạng thái, thư mời (migration 26) |
+| `email_deliveries` | `idx_email_deliveries_org_campaign_created (organization_id, campaign_id, created_at DESC)` | Migration 56 — `GET /hr/mail` lọc theo chiến dịch trong tổ chức |
 | `mail_design_versions` | Partial index `idx_mail_design_versions_released (status, released_at DESC) WHERE status = 'RELEASED'` | Tra cứu bản đã phát hành |
 | `organization_mail_designs` | `idx_organization_mail_designs_scope (organization_id, created_at DESC)` | Danh sách thiết kế theo tổ chức |
 | `system_mail_templates` | `idx_system_mail_templates_language (language, released_at DESC)` | Tra cứu template hệ thống theo ngôn ngữ |
@@ -1352,6 +1355,7 @@ sống. Worker (`MailDeliveryWorker`, chạy khi `MAIL_WORKER_PROCESS=true`) ups
 | `51-session-last-input.sql` | `interview_sessions.last_input_at` + `idx_interview_sessions_idle_scan` (luật ngắt kết nối sau 3 phút không có đầu vào) |
 | `52-stt-device-options.sql` | `platform_settings` khoá `stt.device`: đổi seed `cuda` thành `auto` (giữ nguyên nếu đã là `cpu`), thêm đủ tuỳ chọn `auto`/`cuda`/`cpu` và nhãn/mô tả tiếng Việt (chỉ `UPDATE`) |
 | `53-rate-limit-defaults.sql` | `rate_limit_config`: thêm cột `http_method VARCHAR(10)` (NULL = mọi method) và `exempt BOOLEAN NOT NULL DEFAULT FALSE` (dòng allowlist); xoá dòng trùng rồi tạo unique index `uq_rate_limit_config_pattern_method` trên `(endpoint_pattern, COALESCE(http_method, ''))`; seed 9 dòng mặc định (`ON CONFLICT DO NOTHING`) |
+| `56-hr-campaign-views-indexes.sql` | Index cho read model HR (`/hr/*`): `idx_invites_campaign_candidate_created (campaign_id, candidate_id, created_at DESC)`, `idx_email_deliveries_org_campaign_created (organization_id, campaign_id, created_at DESC)`, `idx_interview_sessions_campaign_candidate_completed (campaign_id, candidate_id, completed_at DESC) WHERE status = 'completed'` |
 
 **Đặc điểm migration** — Từ tệp `02` trở đi, mọi câu lệnh dùng `CREATE TABLE IF NOT EXISTS`,
 `ADD COLUMN IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, `DROP CONSTRAINT IF EXISTS` —
