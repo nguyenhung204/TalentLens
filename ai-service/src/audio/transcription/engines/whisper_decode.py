@@ -287,6 +287,14 @@ class WhisperDecodeMixin:
                     audio_s,
                     result[:200],
                 )
+                if rejected_dbg:
+                    # A dropped segment inside an accepted utterance loses the
+                    # candidate's words silently — always say why.
+                    logger.info(
+                        "Whisper dropped %d of %d segment(s) (%.1fs audio, final=%s): %s",
+                        len(rejected_dbg), len(segment_list), audio_s, is_final,
+                        "; ".join(rejected_dbg[:4]),
+                    )
             elif segment_list:
                 logger.info(
                     "Whisper returned %d segment(s) but none accepted (%.1fs audio): %s",
