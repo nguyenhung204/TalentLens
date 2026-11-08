@@ -5,6 +5,7 @@ import type {
   BulkAudienceCounts,
   BulkAudienceFilter,
   BulkAudienceSampleRow,
+  BulkAudienceScopeValue,
   CampaignInOrgRow,
 } from '../types/hr-views.types';
 import {
@@ -14,10 +15,19 @@ import {
   CANDIDATE_FROM,
   CANDIDATE_ORG_SCOPE_SQL,
   HAS_EMAIL_SQL,
+  INVITE_EXPIRING_SQL,
   INVITE_MAILED_SQL,
   INVITE_PENDING_SQL,
   INVITE_SENDABLE_SQL,
 } from './hr-sql-fragments';
+
+/** Scope part of the in-transaction re-check (same predicates as the list's `mailed`). */
+const SCOPE_RECHECK_SQL: Record<BulkAudienceScopeValue, string> = {
+  all: '',
+  not_mailed: ` AND NOT ${INVITE_MAILED_SQL}`,
+  mailed: ` AND ${INVITE_MAILED_SQL}`,
+  expiring: ` AND ${INVITE_EXPIRING_SQL}`,
+};
 
 /**
  * Who a campaign-wide invitation mail would reach. The eligible predicate is
@@ -91,19 +101,31 @@ export class BulkAudienceRepository extends BaseRepository {
     return result.rows.map((r) => r.invite_id);
   }
 
-  /** Re-check inside the send transaction: pending, unexpired, open campaign, has email. */
+  /**
+   * Re-check inside the send transaction: pending, unexpired, open campaign,
+   * has email, still in `scope`. The invite row is locked first (FOR UPDATE)
+   * so a concurrent send of the same invite waits for this one to commit; the
+   * check runs as a separate statement, so after the wait it sees the other
+   * transaction's delivery (READ COMMITTED takes a new snapshot per statement).
+   */
   async isSendable(
     client: PoolClient,
     inviteId: string,
     now: Date,
+    scope: BulkAudienceScopeValue = 'all',
   ): Promise<boolean> {
+    await this.queryWith(
+      client,
+      'SELECT id FROM invites WHERE id = $1 FOR UPDATE',
+      [inviteId],
+    );
     const row = await this.queryOneWith<{ ok: boolean }>(
       client,
       `SELECT TRUE AS ok
        FROM invites inv
        JOIN campaigns c ON c.id = inv.campaign_id
        JOIN candidates cand ON cand.id = inv.candidate_id
-       WHERE inv.id = $1 AND ${INVITE_SENDABLE_SQL}`,
+       WHERE inv.id = $1 AND ${INVITE_SENDABLE_SQL}${SCOPE_RECHECK_SQL[scope]}`,
       [inviteId, now],
     );
     return row?.ok === true;

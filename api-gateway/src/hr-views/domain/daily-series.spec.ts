@@ -17,6 +17,20 @@ describe('daily-series', () => {
     expect(resolveTimeZone('A'.repeat(65))).toBe(DEFAULT_TIME_ZONE);
   });
 
+  it('resolveTimeZone returns the input unchanged (no ICU renaming)', () => {
+    expect(resolveTimeZone('Asia/Ho_Chi_Minh')).toBe('Asia/Ho_Chi_Minh');
+    expect(resolveTimeZone('America/Argentina/Buenos_Aires')).toBe(
+      'America/Argentina/Buenos_Aires',
+    );
+    expect(resolveTimeZone('Etc/GMT+7')).toBe('Etc/GMT+7');
+  });
+
+  it('resolveTimeZone refuses offsets (PostgreSQL reads their sign the other way)', () => {
+    for (const tz of ['+07:00', '-05:00', '+0700', 'GMT+7', 'UTC+07:00']) {
+      expect(resolveTimeZone(tz)).toBe(DEFAULT_TIME_ZONE);
+    }
+  });
+
   it('localDate follows the zone, not UTC', () => {
     const late = new Date('2026-11-07T18:30:00Z'); // 01:30 on the 8th in +07
     expect(localDate(late, 'Asia/Ho_Chi_Minh')).toBe('2026-11-08');

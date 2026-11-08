@@ -43,6 +43,19 @@ export class BulkSendInvitationEmailsUseCase {
     for (const inviteId of command.inviteIds) {
       try {
         const result = await this.tx.execute(async (client) => {
+          // First statement of the transaction: it locks the invite row, so
+          // two overlapping by-filter sends of one invite run one after the other.
+          if (
+            command.requireSendable &&
+            !(await this.audience?.isSendable(
+              client,
+              inviteId,
+              new Date(),
+              command.requireSendable,
+            ))
+          ) {
+            throw new BadRequestException('Invite is no longer sendable');
+          }
           const invite = await this.composer.requireInvite(
             client,
             inviteId,
@@ -54,12 +67,6 @@ export class BulkSendInvitationEmailsUseCase {
             invite.organization_id !== command.organizationId
           ) {
             throw new NotFoundException('Invite not found or access denied');
-          }
-          if (
-            command.requireSendable &&
-            !(await this.audience?.isSendable(client, inviteId, new Date()))
-          ) {
-            throw new BadRequestException('Invite is no longer sendable');
           }
           if (!invite.email) {
             throw new BadRequestException('Candidate email is missing');

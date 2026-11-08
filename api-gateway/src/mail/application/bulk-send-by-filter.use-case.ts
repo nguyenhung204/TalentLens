@@ -67,7 +67,7 @@ export class BulkSendByFilterUseCase {
       designHtml: command.designHtml,
       language: command.language,
       organizationId: command.organizationId,
-      requireSendable: true,
+      requireSendable: filter.mailed,
     });
     return { ...result, skipped_stale: decision.skippedStale };
   }

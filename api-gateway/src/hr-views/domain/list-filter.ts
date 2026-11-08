@@ -54,6 +54,8 @@ export type MailStatusFilter = (typeof MAIL_STATUS_FILTERS)[number];
 export const DEFAULT_PAGE_SIZE = 20;
 export const MAX_PAGE_SIZE = 100;
 export const MAX_QUERY_LENGTH = 100;
+/** Highest page served; past the data it is just an empty page, never an OFFSET overflow. */
+export const MAX_PAGE = 100_000;
 
 export interface PageRequest {
   page: number;
@@ -68,14 +70,14 @@ function toInt(raw: string | number | undefined | null): number | null {
   return Number.isFinite(value) ? Math.trunc(value) : null;
 }
 
-/** `page >= 1`, `1 <= pageSize <= max`; non-numbers fall back to the defaults. */
+/** `1 <= page <= MAX_PAGE`, `1 <= pageSize <= max`; non-numbers fall back to the defaults. */
 export function clampPage(
   rawPage: string | number | undefined | null,
   rawPageSize: string | number | undefined | null,
   defaults: { pageSize?: number; maxPageSize?: number } = {},
 ): PageRequest {
   const max = defaults.maxPageSize ?? MAX_PAGE_SIZE;
-  const page = Math.max(1, toInt(rawPage) ?? 1);
+  const page = Math.min(MAX_PAGE, Math.max(1, toInt(rawPage) ?? 1));
   const size = toInt(rawPageSize) ?? defaults.pageSize ?? DEFAULT_PAGE_SIZE;
   const pageSize = Math.min(max, Math.max(1, size));
   return { page, pageSize, limit: pageSize, offset: (page - 1) * pageSize };

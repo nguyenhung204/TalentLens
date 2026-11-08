@@ -1,5 +1,6 @@
 import {
   clampPage,
+  MAX_PAGE,
   normalizeQuery,
   parseCandidateFilter,
   parseCsv,
@@ -10,6 +11,15 @@ import {
 } from './list-filter';
 
 describe('clampPage', () => {
+  it('caps page so a huge page number is an empty page, not an OFFSET overflow', () => {
+    const huge = clampPage('99999999999999999999999', '100');
+    expect(huge.page).toBe(MAX_PAGE);
+    expect(Number.isSafeInteger(huge.offset)).toBe(true);
+    expect(String(huge.offset)).not.toMatch(/e/);
+    expect(clampPage('1000000000000000000', '20').page).toBe(MAX_PAGE);
+    expect(clampPage(String(MAX_PAGE), '20').page).toBe(MAX_PAGE);
+  });
+
   it('defaults to page 1 / pageSize 20', () => {
     expect(clampPage(undefined, undefined)).toEqual({
       page: 1,

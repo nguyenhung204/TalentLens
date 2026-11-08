@@ -79,7 +79,7 @@ describe('BulkSendByFilterUseCase', () => {
         inviteIds: ids(100),
         subject: 'S',
         organizationId: ORG,
-        requireSendable: true,
+        requireSendable: 'not_mailed',
       }),
     );
     expect(result).toMatchObject({ succeeded: 100, skipped_stale: 0 });

@@ -238,12 +238,13 @@ describe('BulkSendInvitationEmailsUseCase', () => {
       actorUserId: 'u',
       inviteIds: ['inv-1'],
       organizationId: 'org-1',
-      requireSendable: true,
+      requireSendable: 'not_mailed',
     });
     expect(audience.isSendable).toHaveBeenCalledWith(
       tx.client,
       'inv-1',
       expect.any(Date),
+      'not_mailed',
     );
     expect(result.details[0]).toMatchObject({
       status: 'FAILED',

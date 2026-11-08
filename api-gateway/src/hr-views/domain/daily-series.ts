@@ -3,15 +3,37 @@
 export const DEFAULT_TIME_ZONE = 'Asia/Ho_Chi_Minh';
 export const TREND_DAYS = 14;
 
-/** A valid IANA zone (canonical form) or the default; never throws. */
+/**
+ * Region names only ("Area/Location", or UTC/GMT). Offsets such as "+07:00"
+ * are refused: Intl reads them as UTC+7 while PostgreSQL's POSIX rule reads
+ * them as UTC-7, so day buckets would disagree with their labels.
+ */
+const IANA_NAME = /^[A-Za-z][A-Za-z_-]*(?:\/[A-Za-z0-9_+-]+){1,2}$/;
+
+/** The zone as given when it is a valid IANA name, else the default; never throws. */
 export function resolveTimeZone(tz: string | null | undefined): string {
   if (!tz || tz.length > 64) return DEFAULT_TIME_ZONE;
+  if (tz !== 'UTC' && tz !== 'GMT' && !IANA_NAME.test(tz))
+    return DEFAULT_TIME_ZONE;
   try {
-    return new Intl.DateTimeFormat('en-US', { timeZone: tz }).resolvedOptions()
-      .timeZone;
+    // Validates only; the input is returned unchanged (ICU would rename
+    // Asia/Ho_Chi_Minh to Asia/Saigon).
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return tz;
   } catch {
     return DEFAULT_TIME_ZONE;
   }
+}
+
+/** PostgreSQL "time zone not recognized" (invalid_parameter_value). */
+export function isUnknownTimeZoneError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const { code, message } = error as { code?: unknown; message?: unknown };
+  return (
+    code === '22023' &&
+    typeof message === 'string' &&
+    /time zone/i.test(message)
+  );
 }
 
 /** `YYYY-MM-DD` of `now` in `tz`. */

@@ -25,8 +25,8 @@ export interface BulkSendInvitationEmailsCommand {
   language?: 'vi' | 'en';
   /** When set, an invite of another organization fails as not found. */
   organizationId?: string;
-  /** Re-check pending / unexpired / open campaign inside each send transaction. */
-  requireSendable?: boolean;
+  /** Lock and re-check each invite (pending, open campaign, this mailed scope) inside its send transaction. */
+  requireSendable?: 'all' | 'not_mailed' | 'mailed' | 'expiring';
 }
 export interface PreviewMailCommand {
   actorUserId: string;

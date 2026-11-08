@@ -120,4 +120,46 @@ describe('GetHrStatsUseCase', () => {
     expect(from).toBe(result.trend[0].date);
     expect(to).toBe(result.trend[13].date);
   });
+  it('a zone PostgreSQL does not know falls back to the default, not a 500', async () => {
+    const { useCase, stats } = build();
+    stats.dailyCompleted.mockImplementation(
+      (_o: string, _c: string, tz: string) =>
+        tz === 'Europe/Paris'
+          ? Promise.reject(
+              Object.assign(
+                new Error('time zone "Europe/Paris" not recognized'),
+                {
+                  code: '22023',
+                },
+              ),
+            )
+          : Promise.resolve([]),
+    );
+    const result = await useCase.execute({
+      userId: 'u',
+      organizationId: ORG,
+      tz: 'Europe/Paris',
+    });
+    expect(result.timezone).toBe('Asia/Ho_Chi_Minh');
+    expect(result.trend).toHaveLength(14);
+    expect(stats.dailyCompleted).toHaveBeenCalledTimes(2);
+  });
+
+  it('other database errors are not swallowed', async () => {
+    const { useCase, stats } = build();
+    stats.dailyCompleted.mockRejectedValue(new Error('connection lost'));
+    await expect(
+      useCase.execute({ userId: 'u', organizationId: ORG, tz: 'Europe/Paris' }),
+    ).rejects.toThrow('connection lost');
+  });
+
+  it('keeps the zone name the client sent', async () => {
+    const { useCase } = build();
+    const result = await useCase.execute({
+      userId: 'u',
+      organizationId: ORG,
+      tz: 'Asia/Ho_Chi_Minh',
+    });
+    expect(result.timezone).toBe('Asia/Ho_Chi_Minh');
+  });
 });

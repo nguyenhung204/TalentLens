@@ -8,6 +8,8 @@ import {
 } from '../../database';
 import { assertOrgMember } from '../../campaigns/application/scoped-campaign';
 import {
+  DEFAULT_TIME_ZONE,
+  isUnknownTimeZoneError,
   lastNDays,
   resolveTimeZone,
   TREND_DAYS,
@@ -38,8 +40,6 @@ export class GetHrStatsUseCase {
     const organizationId = command.organizationId;
     await assertOrgMember(this.campaigns, command.userId, organizationId);
     const now = new Date();
-    const timezone = resolveTimeZone(command.tz);
-    const days = lastNDays(now, timezone, TREND_DAYS);
     const campaignId = command.campaignId ?? null;
 
     const [
@@ -51,7 +51,7 @@ export class GetHrStatsUseCase {
       cvByCampaign,
       openCampaigns,
       campaigns,
-      daily,
+      trend,
     ] = await Promise.all([
       this.candidates.countStages(organizationId, campaignId, now),
       this.candidates.count({
@@ -84,18 +84,12 @@ export class GetHrStatsUseCase {
         now,
         DASHBOARD_CAMPAIGN_LIMIT,
       ),
-      this.stats.dailyCompleted(
-        organizationId,
-        campaignId,
-        timezone,
-        days[0],
-        days[days.length - 1],
-      ),
+      this.trend(organizationId, campaignId, now, resolveTimeZone(command.tz)),
     ]);
 
     return {
       generated_at: now.toISOString(),
-      timezone,
+      timezone: trend.timezone,
       campaign_id: campaignId,
       funnel,
       todo: {
@@ -107,7 +101,43 @@ export class GetHrStatsUseCase {
       },
       open_campaigns: openCampaigns,
       campaigns,
-      trend: zeroFill(daily, days),
+      trend: trend.days,
     };
+  }
+
+  /**
+   * 14 zero-filled days in `tz`. A zone Intl knows but PostgreSQL's tzdata
+   * does not falls back to the default zone instead of failing the request.
+   */
+  private async trend(
+    organizationId: string,
+    campaignId: string | null,
+    now: Date,
+    tz: string,
+  ): Promise<{ timezone: string; days: HrStatsResponse['trend'] }> {
+    try {
+      return await this.trendIn(organizationId, campaignId, now, tz);
+    } catch (error) {
+      if (tz === DEFAULT_TIME_ZONE || !isUnknownTimeZoneError(error))
+        throw error;
+      return this.trendIn(organizationId, campaignId, now, DEFAULT_TIME_ZONE);
+    }
+  }
+
+  private async trendIn(
+    organizationId: string,
+    campaignId: string | null,
+    now: Date,
+    timezone: string,
+  ): Promise<{ timezone: string; days: HrStatsResponse['trend'] }> {
+    const days = lastNDays(now, timezone, TREND_DAYS);
+    const daily = await this.stats.dailyCompleted(
+      organizationId,
+      campaignId,
+      timezone,
+      days[0],
+      days[days.length - 1],
+    );
+    return { timezone, days: zeroFill(daily, days) };
   }
 }
