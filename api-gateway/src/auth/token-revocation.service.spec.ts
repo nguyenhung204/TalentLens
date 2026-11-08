@@ -14,13 +14,35 @@ const REDIS_NOW_MS = 1_800_000_000_250;
 
 function setup() {
   const store = new Map<string, string>();
+  /** Fake Redis clock (ms) honouring `EX`, so marker expiry can be tested. */
+  const clock = { now: REDIS_NOW_MS };
+  const expiresAt = new Map<string, number>();
+  const live = (key: string) =>
+    (expiresAt.get(key) ?? Infinity) > clock.now ? store.get(key) : undefined;
   const redis = {
-    get: jest.fn((key: string) => Promise.resolve(store.get(key) ?? null)),
-    set: jest.fn((key: string, value: string) => {
+    get: jest.fn((key: string) => Promise.resolve(live(key) ?? null)),
+    set: jest.fn((key: string, value: string, _ex?: string, ttl?: number) => {
       store.set(key, value);
+      if (ttl) expiresAt.set(key, clock.now + ttl * 1000);
       return Promise.resolve('OK');
     }),
-    time: jest.fn(() => Promise.resolve(['1800000000', '250000'])),
+    time: jest.fn(() =>
+      Promise.resolve([
+        String(Math.floor(clock.now / 1000)),
+        String((clock.now % 1000) * 1000),
+      ]),
+    ),
+    // Mirrors RELEASE_SKEW_SCRIPT: lower the marker only when it is later.
+    eval: jest.fn(
+      (_script: string, _n: number, key: string, now: string, ttl: string) => {
+        const v = live(key);
+        if (v !== undefined && Number(v) > Number(now)) {
+          store.set(key, now);
+          expiresAt.set(key, clock.now + Number(ttl) * 1000);
+        }
+        return Promise.resolve(v ?? null);
+      },
+    ),
   };
   const jwt = { accessTtlSeconds: 900 };
   const refreshTokens = { revokeAll: jest.fn().mockResolvedValue(undefined) };
@@ -39,7 +61,7 @@ function setup() {
       waits.push(ms);
       return Promise.resolve();
     });
-  return { service, redis, refreshTokens, store, waits };
+  return { service, redis, refreshTokens, store, waits, clock };
 }
 
 const token = (extra: Partial<JwtPayload>): JwtPayload => ({
@@ -59,7 +81,7 @@ describe('TokenRevocationService', () => {
   afterEach(() => jest.restoreAllMocks());
 
   describe('revoke', () => {
-    it('lock: drops refresh tokens and stores Redis TIME + 5 s for one access TTL', async () => {
+    it('lock: drops refresh tokens and stores Redis TIME + 5 s past the longest token lifetime', async () => {
       const { service, redis, refreshTokens, store } = setup();
       await expect(service.revoke(USER, { lock: true })).resolves.toBe('done');
       expect(refreshTokens.revokeAll).toHaveBeenCalledWith(USER);
@@ -70,8 +92,52 @@ describe('TokenRevocationService', () => {
         `${REVOKED_AT_KEY_PREFIX}${USER}`,
         expect.any(String),
         'EX',
-        960,
+        2 * 60 * 60 + 60,
       );
+    });
+
+    it('a scoped (2 h) token signed before the lock is still rejected at accessTtl + 61 s (B3)', async () => {
+      const { service, clock } = setup();
+      await service.revoke(USER, { lock: true });
+      const scoped = token({
+        iat_ms: REDIS_NOW_MS - 1_000,
+        session_id: 's-1',
+      } as Partial<JwtPayload>);
+      clock.now += (900 + 61) * 1000;
+      await expect(service.isRevoked(scoped)).resolves.toBe(true);
+      // ...and the marker outlives the scoped token itself.
+      clock.now = REDIS_NOW_MS - 1_000 + 2 * 60 * 60 * 1000;
+      await expect(service.isRevoked(scoped)).resolves.toBe(true);
+    });
+  });
+
+  describe('releaseLockSkew (unlock)', () => {
+    it('lets a login right after the unlock through; pre-lock tokens stay revoked', async () => {
+      const { service, clock } = setup();
+      await service.revoke(USER, { lock: true });
+      clock.now += 1_000; // unlock 1 s after the lock, inside the 5 s skew
+      await service.releaseLockSkew(USER);
+      const freshLogin = token({ iat_ms: clock.now + 1 });
+      await expect(service.isRevoked(freshLogin)).resolves.toBe(false);
+      await expect(
+        service.isRevoked(token({ iat_ms: REDIS_NOW_MS - 1 })),
+      ).resolves.toBe(true);
+    });
+
+    it('never raises a marker that is already in the past', async () => {
+      const { service, store, clock } = setup();
+      await service.revoke(USER, { lock: false });
+      clock.now += 10_000;
+      await service.releaseLockSkew(USER);
+      expect(store.get(`${REVOKED_AT_KEY_PREFIX}${USER}`)).toBe(
+        String(REDIS_NOW_MS),
+      );
+    });
+
+    it('swallows a Redis failure (unlock still succeeds)', async () => {
+      const { service, redis } = setup();
+      redis.eval.mockRejectedValueOnce(new Error('down'));
+      await expect(service.releaseLockSkew(USER)).resolves.toBeUndefined();
     });
 
     it('role change: keeps refresh tokens and stores Redis TIME without margin', async () => {

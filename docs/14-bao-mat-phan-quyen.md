@@ -123,8 +123,12 @@ Admin khóa/mở tài khoản và đổi role qua `/admin/users` (tài liệu 07
 
 **Mốc thu hồi** — `TokenRevocationService` (`auth/token-revocation.service.ts`) ghi khoá Redis
 `auth:revoked_at:<userId>` = thời điểm lấy từ lệnh Redis `TIME` (một nguồn đồng hồ cho mọi replica), TTL =
-`JWT_ACCESS_EXPIRY_SECONDS + 60`. Khi **khóa**, mốc được cộng thêm 5 giây (biên lệch đồng hồ; sau khi khóa không còn
-token mới hợp lệ nên biên này vô hại). Khi **đổi role**, mốc không có biên để refresh ngay sau đó không bị chặn.
+`max(JWT_ACCESS_EXPIRY_SECONDS, SCOPED_SESSION_TTL_SECONDS) + 60` (`auth/token-lifetimes.ts`): mốc phải sống lâu hơn
+mọi access token gateway ký, kể cả token phiên phỏng vấn 2 giờ do claim invite cấp (token này mang đủ `roles` của
+user). Khi **khóa**, mốc được cộng thêm 5 giây (biên lệch đồng hồ; sau khi khóa không còn
+token mới hợp lệ nên biên này vô hại). Khi **mở khóa**, mốc còn nằm trong tương lai được kéo về Redis `TIME` hiện tại
+(Lua GET+SET nguyên tử) để đăng nhập ngay sau khi mở khóa không bị chặn; token cấp trước lúc khóa vẫn bị từ chối.
+Khi **đổi role**, mốc không có biên để refresh ngay sau đó không bị chặn.
 `JwtStrategy.validate` so `(iat_ms ?? iat × 1000) ≤ revoked_at` → `401 Session revoked`. Token cấp trước khi có
 `iat_ms` quy về `iat × 1000`, luôn sớm hơn mọi mốc sau deploy.
 
@@ -133,13 +137,16 @@ token mới hợp lệ nên biên này vô hại). Khi **đổi role**, mốc kh
 - Đọc mốc lỗi → **fail-open** (cho qua), log `warn` tối đa 1 lần mỗi 60 giây. Lý do: Redis chết thì refresh và rate
   limit cũng đã hỏng; fail-closed sẽ `401` toàn hệ thống. Rủi ro bị chặn trên bởi TTL access token.
 - Ghi mốc lỗi sau khi DB đã commit → thử lại 3 lần (100/300/900 ms); vẫn lỗi thì API trả `200` kèm
-  `sessionRevocation: 'deferred'`. Đăng nhập và refresh đã bị chặn bằng DB nên thời gian lộ còn tối đa
-  `JWT_ACCESS_EXPIRY_SECONDS` (15 phút); UI báo rõ.
+  `sessionRevocation: 'deferred'` (khóa và đổi role đều trả field này). Đăng nhập và refresh đã bị chặn bằng DB nên
+  thời gian lộ còn tối đa `JWT_ACCESS_EXPIRY_SECONDS` (15 phút) với access token thường, tối đa 2 giờ nếu user đang
+  giữ token phiên phỏng vấn; UI báo rõ.
 
 **Không bao giờ hết admin** — Mọi thao tác có thể giảm số admin đang hoạt động (bỏ role admin, khóa admin) chạy
 trong transaction với `SELECT id FROM users WHERE 'admin' = ANY(roles) AND disabled_at IS NULL ORDER BY id FOR UPDATE`
 rồi mới kiểm số lượng, nên hai admin hạ quyền lẫn nhau cùng lúc thì đúng một bên nhận `409 LAST_ADMIN`.
 Admin không tự bỏ admin hay tự khóa mình (`409 SELF_TARGET`). Role `candidate` không bao giờ bị thêm/bỏ qua API admin.
+Khóa, mở khóa và đổi role đều kiểm lại trong cùng khóa rằng **người thao tác** vẫn là admin đang hoạt động
+(`403` nếu không), để admin vừa bị khóa mà token cũ còn sống (Redis lỗi, `deferred`) không tự mở khóa mình được.
 
 **Rủi ro còn lại**
 
@@ -147,7 +154,8 @@ Admin không tự bỏ admin hay tự khóa mình (`409 SELF_TARGET`). Role `can
   có `iat_ms ≤ revoked_at` và bị `401` thêm một lần (frontend có thể đẩy về login). Giảm thiểu: các container dùng
   chung đồng hồ host.
 - Socket phỏng vấn của ứng viên (namespace realtime, token phạm vi phiên do invite cấp) không bị ngắt khi khóa tài khoản.
-- Menu frontend cập nhật theo role mới sau khi tải lại trang (quyền phía server đổi ngay ở request kế tiếp).
+- Menu frontend cập nhật theo role mới ngay sau lần refresh trong suốt (`api-client` báo `SessionUser` mới cho auth
+  store), không cần tải lại trang.
 
 ### Cookie
 

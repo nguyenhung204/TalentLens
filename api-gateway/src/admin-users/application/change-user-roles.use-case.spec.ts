@@ -116,4 +116,49 @@ describe('ChangeUserRolesUseCase (flow 4.2)', () => {
     });
     expect(f.users.setRoles).toHaveBeenCalledWith(f.client, ADMIN_B, []);
   });
+
+  it('returns the revocation outcome; deferred is reported like lock', async () => {
+    const f = setup();
+    f.users.findForUpdate.mockResolvedValue({
+      id: USER_U,
+      roles: ['candidate'],
+      disabled_at: null,
+    });
+    f.revocation.revoke.mockResolvedValue('deferred');
+    const result = await f.useCase.execute(ADMIN_A, USER_U, {
+      admin: false,
+      recruiter: true,
+    });
+    expect(result.sessionRevocation).toBe('deferred');
+  });
+
+  it('no-op change carries no sessionRevocation', async () => {
+    const f = setup();
+    f.users.findForUpdate.mockResolvedValue({
+      id: USER_U,
+      roles: ['candidate', 'recruiter'],
+      disabled_at: null,
+    });
+    const result = await f.useCase.execute(ADMIN_A, USER_U, {
+      admin: false,
+      recruiter: true,
+    });
+    expect(result.sessionRevocation).toBeUndefined();
+  });
+
+  it('an actor demoted a moment ago gets 403 and writes nothing', async () => {
+    const f = setup();
+    f.users.lockActiveAdmins.mockResolvedValue([ADMIN_B]);
+    f.users.findForUpdate.mockResolvedValue({
+      id: USER_U,
+      roles: ['candidate'],
+      disabled_at: null,
+    });
+    await expect(
+      f.useCase.execute(ADMIN_A, USER_U, { admin: true, recruiter: true }),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(f.users.setRoles).not.toHaveBeenCalled();
+    expect(f.audit.record).not.toHaveBeenCalled();
+    expect(f.revocation.revoke).not.toHaveBeenCalled();
+  });
 });

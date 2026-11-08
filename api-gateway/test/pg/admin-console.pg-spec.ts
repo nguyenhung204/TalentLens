@@ -22,7 +22,7 @@ describe('admin users console SQL (job 005 P4)', () => {
   let ctx: PgContext;
   let fx: Fixtures;
   let repo: AdminUserRepository;
-  let revocation: { revoke: jest.Mock };
+  let revocation: { revoke: jest.Mock; releaseLockSkew: jest.Mock };
   let roles: ChangeUserRolesUseCase;
   let lock: LockUserUseCase;
   let unlock: UnlockUserUseCase;
@@ -46,7 +46,10 @@ describe('admin users console SQL (job 005 P4)', () => {
     repo = new AdminUserRepository(ctx.db);
     const audit = new AdminAuditService(new AuditLogRepository(ctx.db));
     const getUser = new GetUserUseCase(repo);
-    revocation = { revoke: jest.fn().mockResolvedValue('done') };
+    revocation = {
+      revoke: jest.fn().mockResolvedValue('done'),
+      releaseLockSkew: jest.fn().mockResolvedValue(undefined),
+    };
     roles = new ChangeUserRolesUseCase(
       ctx.tx,
       repo,
@@ -62,7 +65,13 @@ describe('admin users console SQL (job 005 P4)', () => {
       getUser,
       { disconnectUser: jest.fn() } as never,
     );
-    unlock = new UnlockUserUseCase(ctx.tx, repo, audit, getUser);
+    unlock = new UnlockUserUseCase(
+      ctx.tx,
+      repo,
+      audit,
+      getUser,
+      revocation as never,
+    );
   });
   afterEach(restoreSeedAdmin);
 
@@ -164,6 +173,7 @@ describe('admin users console SQL (job 005 P4)', () => {
     await unlock.execute(a.id, u.id);
     await unlock.execute(a.id, u.id);
     expect(await audits('admin_user.unlock', u.id)).toBe(1);
+    expect(revocation.releaseLockSkew).toHaveBeenCalledTimes(1);
     const view = await new GetUserUseCase(repo).execute(u.id);
     expect(view.disabledAt).toBeNull();
   });

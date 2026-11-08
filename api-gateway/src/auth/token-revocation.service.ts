@@ -4,6 +4,7 @@ import { REDIS_CLIENT } from '../common/redis/redis.provider';
 import type { JwtPayload } from './interfaces/index';
 import { JwtService } from './jwt.service';
 import { RefreshTokenStore } from './refresh-token.store';
+import { revocationMarkerTtlSeconds } from './token-lifetimes';
 
 export const REVOKED_AT_KEY_PREFIX = 'auth:revoked_at:';
 /**
@@ -18,11 +19,19 @@ const READ_WARN_INTERVAL_MS = 60_000;
 
 export type SessionRevocation = 'done' | 'deferred';
 
+/** Lowers the marker to ARGV[1] only when it is later (atomic GET+SET). */
+const RELEASE_SKEW_SCRIPT = `local v = redis.call('GET', KEYS[1])
+if v and tonumber(v) > tonumber(ARGV[1]) then
+  redis.call('SET', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[2]))
+end
+return v`;
+
 /**
  * Server-side session revocation (job 005, D2).
  *
  * `revoke` stores `auth:revoked_at:<userId>` = Redis `TIME` in ms (one clock
- * for every replica; +5 s on lock) for one access-token lifetime; on lock it
+ * for every replica; +5 s on lock) for the longest access-token lifetime the
+ * gateway signs (incl. the 2 h scoped invite token) + 60 s; on lock it
  * also drops every refresh token. `isRevoked` rejects any access token whose
  * issue time is at or before that marker.
  *
@@ -79,6 +88,34 @@ export class TokenRevocationService {
     return issuedAtMs(payload) <= revokedAt;
   }
 
+  /**
+   * After an unlock: pulls a marker still in the future (the +5 s lock skew)
+   * back to Redis now, so a login right after the unlock is not rejected.
+   * Tokens issued before the lock stay revoked. Best effort: a Redis error
+   * only delays that first login by up to 5 s.
+   */
+  async releaseLockSkew(userId: string): Promise<void> {
+    try {
+      const nowMs = await this.redisNowMs();
+      await this.redis.eval(
+        RELEASE_SKEW_SCRIPT,
+        1,
+        `${REVOKED_AT_KEY_PREFIX}${userId}`,
+        String(nowMs),
+        String(this.markerTtlSeconds),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `could not release the lock skew of user ${userId}: ${errorText(error)}`,
+      );
+    }
+  }
+
+  /** Lifetime of the `auth:revoked_at` marker (B3: covers scoped tokens). */
+  get markerTtlSeconds(): number {
+    return revocationMarkerTtlSeconds(this.jwt.accessTtlSeconds);
+  }
+
   /** Overridable in tests (no real sleeping). */
   protected wait(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -86,15 +123,19 @@ export class TokenRevocationService {
 
   private async writeRevocation(userId: string, lock: boolean): Promise<void> {
     if (lock) await this.refreshTokens.revokeAll(userId);
-    const [seconds, micros] = await this.redis.time();
-    const nowMs = Number(seconds) * 1000 + Math.floor(Number(micros) / 1000);
+    const nowMs = await this.redisNowMs();
     const revokedAt = nowMs + (lock ? LOCK_SKEW_MS : 0);
     await this.redis.set(
       `${REVOKED_AT_KEY_PREFIX}${userId}`,
       String(revokedAt),
       'EX',
-      this.jwt.accessTtlSeconds + 60,
+      this.markerTtlSeconds,
     );
+  }
+
+  private async redisNowMs(): Promise<number> {
+    const [seconds, micros] = await this.redis.time();
+    return Number(seconds) * 1000 + Math.floor(Number(micros) / 1000);
   }
 
   private warnReadFailure(error: unknown): void {

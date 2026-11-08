@@ -1,4 +1,8 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import type {
   AdminUserLockRow,
   AdminUserRepository,
@@ -19,9 +23,8 @@ export function assertNotSelf(actorId: string, targetId: string): void {
 
 /**
  * Locks the set of active admins (always first, in id order) and then the
- * target row, inside the caller's transaction. Every operation that can
- * lower the active-admin count goes through here, so two of them can never
- * race the count to zero (I4).
+ * target row, inside the caller's transaction. Every admin write on a user
+ * goes through here, so two of them can never race the count to zero (I4).
  */
 export async function lockAdminsAndTarget(
   repo: AdminUserRepository,
@@ -32,6 +35,21 @@ export async function lockAdminsAndTarget(
   const target = await repo.findForUpdate(client, userId);
   if (!target) throw new NotFoundException('User not found');
   return { activeAdmins, target };
+}
+
+/**
+ * The actor must still be in the locked active-admin set before any write:
+ * an admin locked or demoted a moment ago (whose old token may survive a
+ * deferred revocation) gets 403. Checked after the I4 checks so a lost race
+ * between two admins still reports LAST_ADMIN.
+ */
+export function assertActorActive(
+  activeAdmins: readonly string[],
+  actorId: string,
+): void {
+  if (!activeAdmins.includes(actorId)) {
+    throw new ForbiddenException('Your admin access is no longer active');
+  }
 }
 
 /** I4: refuses to take the last active admin out of service. */

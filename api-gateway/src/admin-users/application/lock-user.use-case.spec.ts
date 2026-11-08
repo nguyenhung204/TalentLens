@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import {
   ADMIN_A,
   ADMIN_B,
@@ -26,6 +26,7 @@ function setup() {
     f.users as never,
     f.audit as never,
     getUser,
+    f.revocation as never,
   );
   return { ...f, lock, unlock };
 }
@@ -157,8 +158,9 @@ describe('UnlockUserUseCase', () => {
       disabled_at: new Date(),
     });
     await f.unlock.execute(ADMIN_A, USER_U);
-    expect(f.users.lockActiveAdmins).not.toHaveBeenCalled();
+    expect(f.users.lockActiveAdmins).toHaveBeenCalledWith(f.client);
     expect(f.users.setDisabled).toHaveBeenCalledWith(f.client, USER_U, null);
+    expect(f.revocation.releaseLockSkew).toHaveBeenCalledWith(USER_U);
     expect(f.audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'admin_user.unlock',
@@ -178,6 +180,7 @@ describe('UnlockUserUseCase', () => {
     await f.unlock.execute(ADMIN_A, USER_U);
     expect(f.users.setDisabled).not.toHaveBeenCalled();
     expect(f.audit.record).not.toHaveBeenCalled();
+    expect(f.revocation.releaseLockSkew).not.toHaveBeenCalled();
   });
 
   it('answers 404 for an unknown user', async () => {
@@ -186,5 +189,39 @@ describe('UnlockUserUseCase', () => {
     await expect(f.unlock.execute(ADMIN_A, USER_U)).rejects.toThrow(
       NotFoundException,
     );
+  });
+
+  it('refuses an actor no longer in the locked active-admin set (403, no write)', async () => {
+    const f = setup();
+    f.users.lockActiveAdmins.mockResolvedValue([ADMIN_B]);
+    f.users.findForUpdate.mockResolvedValue({
+      id: ADMIN_A,
+      roles: ['admin'],
+      disabled_at: new Date(),
+    });
+    await expect(f.unlock.execute(ADMIN_A, ADMIN_A)).rejects.toThrow(
+      ForbiddenException,
+    );
+    expect(f.users.setDisabled).not.toHaveBeenCalled();
+    expect(f.audit.record).not.toHaveBeenCalled();
+    expect(f.revocation.releaseLockSkew).not.toHaveBeenCalled();
+  });
+});
+
+describe('actor re-check under the active-admin lock', () => {
+  it('lock: an actor locked a moment ago gets 403 and writes nothing', async () => {
+    const f = setup();
+    f.users.lockActiveAdmins.mockResolvedValue([ADMIN_B, USER_U]);
+    f.users.findForUpdate.mockResolvedValue({
+      id: USER_U,
+      roles: ['recruiter'],
+      disabled_at: null,
+    });
+    await expect(f.lock.execute(ADMIN_A, USER_U, 'spam')).rejects.toThrow(
+      ForbiddenException,
+    );
+    expect(f.users.setDisabled).not.toHaveBeenCalled();
+    expect(f.audit.record).not.toHaveBeenCalled();
+    expect(f.revocation.revoke).not.toHaveBeenCalled();
   });
 });

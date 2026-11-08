@@ -11,6 +11,7 @@ import {
   AUDIT_USER_LOCK,
 } from '../domain/admin-users-rules';
 import {
+  assertActorActive,
   assertNotLastAdmin,
   assertNotSelf,
   lockAdminsAndTarget,
@@ -54,6 +55,7 @@ export class LockUserUseCase {
       );
       if (target.disabled_at) return;
       assertNotLastAdmin(activeAdmins, target.id);
+      assertActorActive(activeAdmins, actorId);
       await this.users.setDisabled(client, userId, {
         by: actorId,
         reason: text,

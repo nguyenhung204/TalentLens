@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { AdminUserRepository, TransactionManager } from '../../database';
 import { AdminAuditService } from '../../admin-ops/admin-audit.service';
-import { TokenRevocationService } from '../../auth/token-revocation.service';
+import {
+  SessionRevocation,
+  TokenRevocationService,
+} from '../../auth/token-revocation.service';
 import {
   AUDIT_ENTITY_USER,
   AUDIT_USER_ROLES,
@@ -13,6 +16,7 @@ import {
   sameRoles,
 } from '../domain/role-change';
 import {
+  assertActorActive,
   assertNotLastAdmin,
   assertNotSelf,
   lockAdminsAndTarget,
@@ -40,7 +44,7 @@ export class ChangeUserRolesUseCase {
     actorId: string,
     userId: string,
     change: RoleChange,
-  ): Promise<{ user: AdminUserView }> {
+  ): Promise<{ user: AdminUserView; sessionRevocation?: SessionRevocation }> {
     if (!change.admin) assertNotSelf(actorId, userId);
 
     const changed = await this.tx.execute(async (client) => {
@@ -54,6 +58,7 @@ export class ChangeUserRolesUseCase {
       if (isAdmin(target.roles) && !isAdmin(after)) {
         assertNotLastAdmin(activeAdmins, target.id);
       }
+      assertActorActive(activeAdmins, actorId);
       await this.users.setRoles(client, userId, after);
       await this.audit.record(
         {
@@ -68,7 +73,9 @@ export class ChangeUserRolesUseCase {
       return true;
     });
 
-    if (changed) await this.revocation.revoke(userId, { lock: false });
-    return { user: await this.getUser.execute(userId) };
+    const sessionRevocation = changed
+      ? await this.revocation.revoke(userId, { lock: false })
+      : undefined;
+    return { user: await this.getUser.execute(userId), sessionRevocation };
   }
 }

@@ -35,7 +35,10 @@ export function fakes() {
     setDisabled: jest.fn().mockResolvedValue(undefined),
   };
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
-  const revocation = { revoke: jest.fn().mockResolvedValue('done') };
+  const revocation = {
+    revoke: jest.fn().mockResolvedValue('done'),
+    releaseLockSkew: jest.fn().mockResolvedValue(undefined),
+  };
   const sockets = { disconnectUser: jest.fn() };
   return { client, tx, users, audit, revocation, sockets };
 }
