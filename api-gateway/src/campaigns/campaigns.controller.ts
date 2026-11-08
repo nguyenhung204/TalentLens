@@ -32,6 +32,20 @@ import {
   UpdateCampaignDto,
 } from './dto';
 
+/** Upper bound for `pageSize` on the campaign list (frontend fetches whole lists). */
+export const CAMPAIGN_LIST_MAX_PAGE_SIZE = 500;
+
+function clampInt(
+  raw: string | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  const value = raw ? parseInt(raw, 10) : NaN;
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+}
+
 @Controller('campaigns')
 @UseGuards(RolesGuard)
 @Roles(Role.Recruiter)
@@ -58,8 +72,8 @@ export class CampaignsController {
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
   ) {
-    const pageNum = page ? parseInt(page, 10) : 1;
-    const limit = pageSize ? parseInt(pageSize, 10) : 10;
+    const pageNum = clampInt(page, 1, 1, Number.MAX_SAFE_INTEGER);
+    const limit = clampInt(pageSize, 10, 1, CAMPAIGN_LIST_MAX_PAGE_SIZE);
     return this.campaigns.list(user.sub, orgId, pageNum, limit);
   }
 

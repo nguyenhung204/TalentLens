@@ -13,10 +13,19 @@ export const campaignKeys = {
 };
 
 /** List campaigns for an organization. Disabled until one is selected. */
+/**
+ * Campaigns fetched for an organization list/dropdown. The pages (jobs table,
+ * candidate/invitation/mail pickers, dashboard) paginate and search on the
+ * client, so they need the whole list: with the old default of 10 only the 10
+ * newest campaigns were ever reachable and there was no way to page further.
+ * Matches the gateway cap (CAMPAIGN_LIST_MAX_PAGE_SIZE).
+ */
+export const CAMPAIGN_LIST_FETCH_SIZE = 500;
+
 export function useCampaignsQuery(
   organizationId: string | null | undefined,
   page: number = 1,
-  pageSize: number = 10,
+  pageSize: number = CAMPAIGN_LIST_FETCH_SIZE,
 ) {
   return useQuery({
     queryKey: campaignKeys.list(organizationId ?? '', page, pageSize),
