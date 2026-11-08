@@ -11,10 +11,10 @@ import {
 import { Injectable, Logger } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
 import { CREDENTIALED_CORS } from '../common/cors-origins';
-import { ACCESS_TOKEN_COOKIE, parseCookieHeader } from '../auth/auth-cookies';
 import { JwtService } from '../auth/jwt.service';
 import { TokenRevocationService } from '../auth/token-revocation.service';
 import { HrEventAccessService } from './hr-event-access.service';
+import { extractHandshakeToken } from './hr-handshake-token';
 
 /**
  * Payload contracts shared with the frontend (`frontend/stores/ws-store.ts`).
@@ -53,6 +53,8 @@ export interface InviteCreatedPayload {
   createdAt: string;
 }
 
+type HandshakeVerdict = { error: string } | { sub: string; roles: string[] };
+
 /**
  * HR Events Gateway — namespace `/events`.
  *
@@ -87,39 +89,57 @@ export class HrEventsGateway
     private readonly tokenRevocation: TokenRevocationService,
   ) {}
 
-  afterInit(): void {
+  /**
+   * The revocation lookup is async (Redis), so it runs in a socket.io
+   * middleware: middlewares finish before the CONNECT packet is sent, hence a
+   * `subscribe.*` emitted in the client's `connect` handler always finds the
+   * socket authenticated. Nest does not await `handleConnection`.
+   */
+  afterInit(server?: Pick<Server, 'use'>): void {
+    server?.use?.((socket, next) => {
+      void this.resolveHandshake(socket).then(() => next());
+    });
     this.logger.log('HR Events Gateway initialized (namespace /events)');
   }
 
-  async handleConnection(client: Socket): Promise<void> {
+  /** Verifies the handshake token once and stores the verdict on the socket. */
+  async resolveHandshake(client: Socket): Promise<void> {
+    let verdict: HandshakeVerdict;
     try {
-      const token = this.extractToken(client);
-      if (!token) return this.reject(client, 'Authentication required');
-      const payload = this.jwtService.verify(token);
-      if (!payload) return this.reject(client, 'Invalid or expired token');
-      if (await this.tokenRevocation.isRevoked(payload)) {
-        return this.reject(client, 'Session revoked');
-      }
-
-      // Only recruiter/admin surfaces use this namespace; candidates have the
-      // /interview namespace. Reject early to keep rooms clean.
-      const roles: string[] = payload.roles ?? [];
-      const isHr = roles.includes('admin') || roles.includes('recruiter');
-      if (!isHr) return this.reject(client, 'Not authorized for HR events');
-
-      client.data.userId = payload.sub;
-      client.data.roles = roles;
-      client.join(`user:${payload.sub}`);
-      client.emit('hr:connected', { userId: payload.sub });
-      this.logger.log(
-        `HR events client ${client.id} connected (userId: ${payload.sub})`,
-      );
+      const token = extractHandshakeToken(client);
+      const payload = token ? this.jwtService.verify(token) : null;
+      if (!token) verdict = { error: 'Authentication required' };
+      else if (!payload) verdict = { error: 'Invalid or expired token' };
+      else if (await this.tokenRevocation.isRevoked(payload)) {
+        verdict = { error: 'Session revoked' };
+      } else verdict = { sub: payload.sub, roles: payload.roles ?? [] };
     } catch (error) {
       this.logger.error(
         `HR events connection error: ${error instanceof Error ? error.message : 'unknown'}`,
       );
-      this.reject(client, 'Connection failed');
+      verdict = { error: 'Connection failed' };
     }
+    client.data.handshake = verdict;
+  }
+
+  handleConnection(client: Socket): void {
+    const verdict = client.data?.handshake as HandshakeVerdict | undefined;
+    if (!verdict) return this.reject(client, 'Connection failed');
+    if ('error' in verdict) return this.reject(client, verdict.error);
+
+    // Only recruiter/admin surfaces use this namespace; candidates have the
+    // /interview namespace. Reject early to keep rooms clean.
+    const roles = verdict.roles;
+    const isHr = roles.includes('admin') || roles.includes('recruiter');
+    if (!isHr) return this.reject(client, 'Not authorized for HR events');
+
+    client.data.userId = verdict.sub;
+    client.data.roles = roles;
+    client.join(`user:${verdict.sub}`);
+    client.emit('hr:connected', { userId: verdict.sub });
+    this.logger.log(
+      `HR events client ${client.id} connected (userId: ${verdict.sub})`,
+    );
   }
 
   handleDisconnect(client: Socket): void {
@@ -271,20 +291,5 @@ export class HrEventsGateway
     this.logger.warn(`HR events client ${client.id} rejected: ${message}`);
     client.emit('hr:error', { message });
     client.disconnect(true);
-  }
-
-  private extractToken(client: Socket): string | null {
-    const cookieToken = parseCookieHeader(client.handshake.headers?.cookie)[
-      ACCESS_TOKEN_COOKIE
-    ];
-    if (cookieToken) return cookieToken;
-    const authToken = client.handshake.auth?.token;
-    if (typeof authToken === 'string' && authToken) return authToken;
-    const header = client.handshake.headers?.authorization;
-    if (typeof header === 'string') {
-      const [scheme, token] = header.split(' ');
-      if (scheme === 'Bearer' && token) return token;
-    }
-    return null;
   }
 }
