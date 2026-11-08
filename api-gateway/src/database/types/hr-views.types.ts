@@ -182,3 +182,42 @@ export interface DailyCompletedRow {
   date: string;
   completed: number;
 }
+
+export type BulkAudienceScopeValue =
+  | 'not_mailed'
+  | 'mailed'
+  | 'expiring'
+  | 'all';
+
+export interface BulkAudienceFilter {
+  organizationId: string;
+  campaignId: string;
+  mailed: BulkAudienceScopeValue;
+  q: string | null;
+  now: Date;
+}
+
+export interface BulkAudienceCounts {
+  eligible: number;
+  no_invite: number;
+  not_pending: number;
+  expired: number;
+  revoked: number;
+  /** Sendable invites that already got the mail (any scope). */
+  mailed: number;
+  missing_email: number;
+  campaign_closed: number;
+}
+
+export interface BulkAudienceSampleRow {
+  candidate_id: string;
+  full_name: string;
+  email: string;
+  invite_id: string;
+}
+
+export interface CampaignInOrgRow {
+  id: string;
+  status: string;
+  expires_at: Date | null;
+}

@@ -162,6 +162,12 @@ function pushValue(values: unknown[], value: unknown): string {
   return `$${values.length}`;
 }
 
+/** Name or `column` contains `q` literally (wildcards escaped). */
+function searchSql(q: string, column: string, values: unknown[]): string {
+  const p = pushValue(values, `%${escapeLike(q)}%`);
+  return `(cand.full_name ILIKE ${p} ESCAPE '\\' OR ${column} ILIKE ${p} ESCAPE '\\')`;
+}
+
 function fitCondition(
   fit: FitFilterValue[],
   bandSql: string,
@@ -225,12 +231,7 @@ export function buildCandidateWhere(
     values,
   );
   if (fit) where.push(fit);
-  if (filter.q) {
-    const p = pushValue(values, `%${escapeLike(filter.q)}%`);
-    where.push(
-      `(cand.full_name ILIKE ${p} ESCAPE '\\' OR cand.email ILIKE ${p} ESCAPE '\\')`,
-    );
-  }
+  if (filter.q) where.push(searchSql(filter.q, 'cand.email', values));
   return where;
 }
 
@@ -259,12 +260,7 @@ export function buildReportWhere(
     values,
   );
   if (fit) where.push(fit);
-  if (filter.q) {
-    const p = pushValue(values, `%${escapeLike(filter.q)}%`);
-    where.push(
-      `(cand.full_name ILIKE ${p} ESCAPE '\\' OR cand.email ILIKE ${p} ESCAPE '\\')`,
-    );
-  }
+  if (filter.q) where.push(searchSql(filter.q, 'cand.email', values));
   return where;
 }
 
@@ -281,12 +277,7 @@ export function buildMailWhere(
   if (filter.campaignId) {
     where.push(`d.campaign_id = ${pushValue(values, filter.campaignId)}`);
   }
-  if (filter.q) {
-    const p = pushValue(values, `%${escapeLike(filter.q)}%`);
-    where.push(
-      `(cand.full_name ILIKE ${p} ESCAPE '\\' OR d.recipient ILIKE ${p} ESCAPE '\\')`,
-    );
-  }
+  if (filter.q) where.push(searchSql(filter.q, 'd.recipient', values));
   return where;
 }
 

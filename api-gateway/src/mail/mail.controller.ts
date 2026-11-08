@@ -252,6 +252,7 @@ export class MailController {
       body: dto.body,
       designHtml: dto.design_html,
       language: dto.language,
+      organizationId: dto.organization_id,
     });
   }
 

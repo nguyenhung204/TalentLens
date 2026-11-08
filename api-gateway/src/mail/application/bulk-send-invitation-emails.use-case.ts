@@ -1,5 +1,11 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { TransactionManager } from '../../database';
+import { BulkAudienceRepository } from '../../database/repositories/bulk-audience.repository';
 import { MailAuthoringRepository } from '../../database/repositories/mail-authoring.repository';
 import { BullMQProducerService } from '../../bullmq';
 import { InvitationComposer } from './invitation-composer';
@@ -25,6 +31,7 @@ export class BulkSendInvitationEmailsUseCase {
     private readonly composer: InvitationComposer,
     @Inject(BullMQProducerService)
     private readonly producer: MailQueueProducer,
+    private readonly audience?: BulkAudienceRepository,
   ) {}
 
   async execute(
@@ -41,6 +48,19 @@ export class BulkSendInvitationEmailsUseCase {
             inviteId,
             command.actorUserId,
           );
+          // Confused deputy: a member of two orgs must not mail org B from org A.
+          if (
+            command.organizationId &&
+            invite.organization_id !== command.organizationId
+          ) {
+            throw new NotFoundException('Invite not found or access denied');
+          }
+          if (
+            command.requireSendable &&
+            !(await this.audience?.isSendable(client, inviteId, new Date()))
+          ) {
+            throw new BadRequestException('Invite is no longer sendable');
+          }
           if (!invite.email) {
             throw new BadRequestException('Candidate email is missing');
           }

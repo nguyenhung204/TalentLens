@@ -17,7 +17,6 @@ import { Fixtures } from './setup';
  *   391..393 completed at 23:30 +07 two local days ago, the rest 20 days ago
  * CV import in A1: 4 failed + 3 needs_review items.
  * Candidate 1 of A1 has an emoji name; candidate 1 of A2 has a `%` in its name.
- *
  * Org B: 1 published campaign, 5 candidates (1 completed with a report,
  * 4 pending expiring invites, 1 failed mail). User B is only a member of B.
  */
@@ -45,9 +44,7 @@ export function localLateEvening(now: Date, daysAgo: number): Date {
   return new Date(`${ymd}T23:30:00+07:00`);
 }
 
-function at(now: Date, offsetMs: number): Date {
-  return new Date(now.getTime() + offsetMs);
-}
+const at = (now: Date, ms: number) => new Date(now.getTime() + ms);
 
 async function insertCampaignCandidates(
   db: DatabaseService,

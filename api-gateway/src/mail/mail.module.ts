@@ -3,6 +3,7 @@ import { AuthModule } from '../auth/auth.module';
 import { BullMQModule } from '../bullmq';
 import { GrpcClientModule } from '../grpc-client';
 import { MailController } from './mail.controller';
+import { MailBulkController } from './mail-bulk.controller';
 import { MailService } from './mail.service';
 import { MailWebhookService } from './mail-webhook.service';
 import { MailQueueAdminService } from './mail-queue-admin.service';
@@ -18,6 +19,8 @@ import { BulkSendInvitationEmailsUseCase } from './application/bulk-send-invitat
 import { PreviewMailUseCase } from './application/preview-mail.use-case';
 import { ListMailDeliveriesUseCase } from './application/list-mail-deliveries.use-case';
 import { ResendMailUseCase } from './application/resend-mail.use-case';
+import { ResolveBulkAudienceUseCase } from './application/resolve-bulk-audience.use-case';
+import { BulkSendByFilterUseCase } from './application/bulk-send-by-filter.use-case';
 import { DesignResolver } from './application/authoring/design-resolver';
 import { ListMailLibraryUseCase } from './application/authoring/list-mail-library.use-case';
 import { CreateDesignDraftUseCase } from './application/authoring/create-design-draft.use-case';
@@ -37,6 +40,8 @@ const MAIL_USE_CASES = [
   PreviewMailUseCase,
   ListMailDeliveriesUseCase,
   ResendMailUseCase,
+  ResolveBulkAudienceUseCase,
+  BulkSendByFilterUseCase,
 ];
 
 const MAIL_AUTHORING_USE_CASES = [
@@ -54,7 +59,7 @@ const MAIL_AUTHORING_USE_CASES = [
 
 @Module({
   imports: [AuthModule, BullMQModule, GrpcClientModule],
-  controllers: [MailController],
+  controllers: [MailController, MailBulkController],
   providers: [
     MailService,
     MailWebhookService,

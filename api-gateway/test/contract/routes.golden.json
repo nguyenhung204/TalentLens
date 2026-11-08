@@ -1272,6 +1272,48 @@
     "throttle": null
   },
   {
+    "file": "mail/mail-bulk.controller.ts",
+    "controller": "MailBulkController",
+    "handler": "audience",
+    "method": "POST",
+    "path": "/mail/bulk-send/audience",
+    "guards": [
+      "RolesGuard",
+      "RouteThrottleGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": {
+      "name": "mail-bulk-audience",
+      "limit": 60,
+      "windowSeconds": 60,
+      "by": "user"
+    }
+  },
+  {
+    "file": "mail/mail-bulk.controller.ts",
+    "controller": "MailBulkController",
+    "handler": "byFilter",
+    "method": "POST",
+    "path": "/mail/bulk-send/by-filter",
+    "guards": [
+      "RolesGuard",
+      "RouteThrottleGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": {
+      "name": "mail-bulk-send-filter",
+      "limit": 10,
+      "windowSeconds": 60,
+      "by": "user"
+    }
+  },
+  {
     "file": "mail/mail.controller.ts",
     "controller": "MailController",
     "handler": "adminDesigns",

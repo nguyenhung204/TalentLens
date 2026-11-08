@@ -188,4 +188,67 @@ describe('BulkSendInvitationEmailsUseCase', () => {
     expect(stored.body).toContain('Request body');
     expect(stored.body).not.toContain('Snap body');
   });
+
+  it('organizationId: an invite of another organization fails, others still queue', async () => {
+    const fixture = mailRepo();
+    fixture.repo.findInviteDetails.mockImplementation((id: string) =>
+      Promise.resolve(
+        id === 'inv-b'
+          ? { ...INVITE, invite_id: 'inv-b', organization_id: 'org-b' }
+          : INVITE,
+      ),
+    );
+    const { useCase } = build({ repo: fixture.repo });
+    const result = await useCase.execute({
+      actorUserId: 'u',
+      inviteIds: ['inv-1', 'inv-b'],
+      organizationId: 'org-1',
+    });
+    expect(result).toMatchObject({ total: 2, succeeded: 1, failed: 1 });
+    expect(result.details[1]).toEqual({
+      invite_id: 'inv-b',
+      status: 'FAILED',
+      error: 'Invite not found or access denied',
+    });
+    expect(fixture.repo.upsertDelivery).toHaveBeenCalledTimes(1);
+  });
+
+  it('without organizationId the legacy behaviour is unchanged', async () => {
+    const fixture = mailRepo({ ...INVITE, organization_id: 'org-b' });
+    const { useCase } = build({ repo: fixture.repo });
+    const result = await useCase.execute({
+      actorUserId: 'u',
+      inviteIds: ['inv-1'],
+    });
+    expect(result.succeeded).toBe(1);
+  });
+
+  it('requireSendable re-checks each invite inside its transaction', async () => {
+    const tx = txWith();
+    const fixture = mailRepo();
+    const audience = { isSendable: jest.fn().mockResolvedValue(false) };
+    const useCase = new BulkSendInvitationEmailsUseCase(
+      tx as never,
+      { findCampaignMail: jest.fn().mockResolvedValue(null) } as never,
+      composerWith(tx, fixture.repo),
+      { enqueue: jest.fn() } as never,
+      audience as never,
+    );
+    const result = await useCase.execute({
+      actorUserId: 'u',
+      inviteIds: ['inv-1'],
+      organizationId: 'org-1',
+      requireSendable: true,
+    });
+    expect(audience.isSendable).toHaveBeenCalledWith(
+      tx.client,
+      'inv-1',
+      expect.any(Date),
+    );
+    expect(result.details[0]).toMatchObject({
+      status: 'FAILED',
+      error: 'Invite is no longer sendable',
+    });
+    expect(fixture.repo.upsertDelivery).not.toHaveBeenCalled();
+  });
 });

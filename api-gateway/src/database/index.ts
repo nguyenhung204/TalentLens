@@ -50,6 +50,7 @@ export {
   HrReportQueryRepository,
   HrMailQueryRepository,
   HrStatsRepository,
+  BulkAudienceRepository,
 } from './repositories';
 export type { AnswerSubmissionRow } from './repositories/answer-submission.repository';
 export type { WorkflowSubmissionStatus } from '../interviews/domain/workflow-events';

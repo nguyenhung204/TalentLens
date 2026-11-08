@@ -227,8 +227,10 @@ cookie khỏi request.
 | 145 | GET | `/hr/mail` | `recruiter` | 200 |
 | 146 | GET | `/hr/campaign-groups` | `recruiter` | 200 |
 | 147 | GET | `/hr/stats` | `recruiter` | 200 |
+| 148 | POST | `/mail/bulk-send/audience` | `recruiter` | 200 |
+| 149 | POST | `/mail/bulk-send/by-filter` | `recruiter` | 200 |
 
-**Tổng: 147 endpoint REST.**
+**Tổng: 149 endpoint REST.**
 
 Lưu ý về quyền: `RolesGuard` mở rộng vai trò theo `ROLE_HIERARCHY` nên người dùng `admin` cũng qua được các route yêu cầu `recruiter` hoặc `candidate`; cột "Quyền" ghi vai trò khai báo trên route. Các POST không có `@HttpCode` trả mặc định `201`.
 
@@ -926,10 +928,20 @@ sequenceDiagram
 | `GET /mail/ai/quota` | — | Hạn mức AI còn lại của người gọi: `{ content: { limit, used, remaining, windowSeconds }, design: {…} }` |
 | `POST /mail/ai/content-v2` | `GenerateMailContentDto` | Sinh/cải tiến nội dung bằng AI; `action` ∈ `generate`, `rewrite`, `shorten`, `expand`, `professional`, `friendly`, `improve_cta`, `custom` (8 action). Hạn mức `10` lần / 600 giây |
 | `POST /mail/ai/design` | `GenerateMailDesignDto` (`organization_id`, `prompt`, `name`, `language`) | Sinh HTML email bằng AI từ prompt. Hạn mức `5` lần / 600 giây |
-| `POST /mail/bulk-send` | `BulkSendInvitationEmailDto`: `invite_ids[]` (UUID v4), `subject?`, `body?`, `design_html?`, `language?` | Xếp hàng gửi nhiều thư mời; `mail-bulk-send` 10 / 60 giây theo user |
+| `POST /mail/bulk-send` | `BulkSendInvitationEmailDto`: `invite_ids[]` (UUID v4, 1..500 phần tử, không trùng), `organization_id?` (UUID), `subject?`, `body?`, `design_html?`, `language?` | Xếp hàng gửi nhiều thư mời (chọn tay); `mail-bulk-send` 10 / 60 giây theo user. **Thay đổi:** payload > 500 id hoặc có id trùng giờ bị `400`. Có `organization_id` thì lời mời thuộc tổ chức khác thành mục `FAILED` `Invite not found or access denied` (không gửi), các mục khác vẫn `QUEUED`; không có thì giữ hành vi cũ |
+| `POST /mail/bulk-send/audience` | `BulkAudienceDto`: `organization_id`, `campaign_id`, `mailed?` (`not_mailed` mặc định / `mailed` / `expiring` / `all`), `q?` (≤ 100) | `200`. Xem trước người nhận theo chiến dịch (xem mục 7.22); `mail-bulk-audience` 60 / 60 giây |
+| `POST /mail/bulk-send/by-filter` | `BulkSendByFilterDto`: như audience + `expected_count` (số nguyên 1..500) + `subject?`, `body?`, `design_html?`, `language?` | `200`. Gửi cho mọi người khớp bộ lọc, trả `BulkSendResult` + `skipped_stale`; `mail-bulk-send-filter` 10 / 60 giây |
 | `POST /mail/preview` | `PreviewMailDto`: `invite_id?`, `subject?`, `body?`, `design_html?`, `language?` | `200`. Trả HTML + text do cùng bộ render dùng khi gửi thật (dùng dữ liệu mẫu khi không có `invite_id`); `mail-preview` 120 / 60 giây |
 | `GET /mail/:id` | — | Chi tiết một bản ghi gửi |
 | `POST /mail/:id/resend` | — | Gửi lại email `BOUNCED`/`FAILED` (trạng thái khác → `400` "Only bounced or failed mail can be resent"); tạo delivery mới với idempotency key `{key cũ}:resend:{timestamp}`; `mail-resend` 20 / 60 giây |
+
+### Gửi thư mời theo chiến dịch (`MailBulkController`)
+
+Controller riêng `api-gateway/src/mail/mail-bulk.controller.ts` (`@Roles(Recruiter)`). Cả hai route kiểm thành viên tổ chức (`403`), rồi chiến dịch phải thuộc tổ chức (`404` `Campaign not found`).
+
+- **Người nhận đủ điều kiện** = ứng viên của chiến dịch có lời mời mới nhất `PENDING` chưa hết hạn, chiến dịch `published` chưa hết hạn, có email, và theo `mailed`: `not_mailed` (chưa có delivery thành công/đang gửi), `mailed` (nhắc lại), `expiring` (hết hạn ≤ 48 giờ), `all`. Đúng bằng `total` của `GET /hr/candidates?campaign_id=X&invite=sendable&mailed=<scope>&q=…`. Không lọc theo fit band (band chỉ có sau phỏng vấn) và không tự tạo lời mời mới.
+- `POST /mail/bulk-send/audience` → `{ campaign_id, eligible, max: 500, skipped: { no_invite, not_pending, expired, revoked, already_mailed, missing_email, campaign_closed }, sample: [{ candidate_id, full_name, email, invite_id }] }` (`sample` ≤ 5; `already_mailed` chỉ khác 0 ở phạm vi `not_mailed`).
+- `POST /mail/bulk-send/by-filter`: server tính lại danh sách (tối đa 501). Hơn 500 → `400` `Audience exceeds 500 recipients`. Nhiều hơn `expected_count` → `409` `Audience changed` (không gửi cho người HR chưa thấy). Ít hơn hoặc bằng → gửi phần còn lại, `skipped_stale = expected_count - số đã tính`. Mỗi lời mời được kiểm lại tổ chức và trạng thái (còn `PENDING`, chưa hết hạn, chiến dịch còn mở) trong transaction gửi; hỏng thì thành mục `FAILED`. Gửi lại y hệt sau khi đã xếp hàng → 0 người (`skipped_stale` = số cũ), không tạo delivery mới.
 
 ### Endpoint cho Admin
 
@@ -1002,7 +1014,7 @@ Bộ mặc định được seed (`ON CONFLICT DO NOTHING`, nên sửa tay các 
 | `/campaigns/*/questions/ai-propose` | `POST` | 10 / 60 giây |
 | `/mail/ai/*` | `POST` | 20 / 60 giây |
 
-Các route đã có `@RouteThrottle` (auth, invites, `mail/bulk-send`, `mail/preview`, `mail/:id/resend`) không được seed ở đây; chúng vẫn chịu thêm dòng catch-all `/*`
+Các route đã có `@RouteThrottle` (auth, invites, `mail/bulk-send`, `mail/bulk-send/audience`, `mail/bulk-send/by-filter`, `mail/preview`, `mail/:id/resend`) không được seed ở đây; chúng vẫn chịu thêm dòng catch-all `/*`
 (600 / 60 giây theo user hoặc IP) trừ khi nằm trong danh sách không bị giới hạn ở trên.
 
 Ngoài ra còn các kiểm tra theo miền nghiệp vụ:
