@@ -11,6 +11,7 @@ export type ProctoringSeverity = 'info' | 'warning' | 'critical';
 
 export const PROCTORING_EVENT_TYPES = [
   'face_missing',
+  'face_unrecognized',
   'multiple_faces',
   'looking_away',
   'low_light',

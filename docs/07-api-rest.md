@@ -725,7 +725,7 @@ Chú thích trong DTO nêu ví dụ hợp lệ: `face_in_frame_ratio`, `silence_
 | `POST .../reserve-chunk` | `{ reservation_id, upload_url, minio_path, object_key, content_type, max_bytes, expires_in_seconds: 900 }` |
 | `POST .../verify-chunk` | `{ verified: true, byte_size }` |
 | `POST .../finalize-manifest` | `{ revision, chunk_count, is_complete: true }` |
-| `POST .../proctor-events` | `200` `{ accepted, dropped, captureFlags[] }` — lô `ProctorEventsBatchDto` (`events` tối đa 50, `recordingStartedAt?`); mỗi sự kiện có `clientEventId` (idempotent), `type` (`face_missing`, `multiple_faces`, `looking_away`, `low_light`, `tab_hidden`, `window_blur`, `fullscreen_exit`, `mic_muted`, `mic_ended`, `camera_ended`, `screen_ended`, `copy_paste`, `low_input_level`, `capture_flag`), `severity`, `startedAtMs`, `occurredAt`…; trần `150` dòng / 10 giây / session (vượt → `429`) và `2000` sự kiện / session |
+| `POST .../proctor-events` | `200` `{ accepted, dropped, captureFlags[] }` — lô `ProctorEventsBatchDto` (`events` tối đa 50, `recordingStartedAt?`); mỗi sự kiện có `clientEventId` (idempotent), `type` (`face_missing`, `face_unrecognized`, `multiple_faces`, `looking_away`, `low_light`, `tab_hidden`, `window_blur`, `fullscreen_exit`, `mic_muted`, `mic_ended`, `camera_ended`, `screen_ended`, `copy_paste`, `low_input_level`, `capture_flag`), `severity`, `startedAtMs`, `occurredAt`…; trần `150` dòng / 10 giây / session (vượt → `429`) và `2000` sự kiện / session |
 | `GET .../sessions/:sessionId` | Gói review đầy đủ (xem bên dưới) |
 
 **Cấu trúc phản hồi `GET /media/sessions/:sessionId`**
