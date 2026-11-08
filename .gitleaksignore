@@ -1,0 +1,9 @@
+# Reviewed gitleaks findings that are NOT secrets (fingerprint = commit:file:rule:line).
+# Add a line here only after checking the value is a fixture or public; never for a real key.
+
+# Fixture invite token for the PostgreSQL integration test ('tok-pg-claim-0001').
+34931c8b4acb2d82e0876bd1f9d13e11fa134a88:api-gateway/test/pg/invites.pg-spec.ts:generic-api-key:22
+# Sample JWT (payload sub=1234567890) used to test PII redaction.
+6555c6904096bbd6cbbd96ca3c3b43b34fce82fb:api-gateway/src/admin-ops/pii-redaction.spec.ts:jwt:29
+# Public CircleCI badge token from the NestJS starter README (historic commit).
+6207e7b67cd7070056b8af65e77b49e2b4e80aea:api-gateway/README.md:generic-api-key:5

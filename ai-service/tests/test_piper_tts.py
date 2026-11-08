@@ -241,7 +241,11 @@ class TestProviderRouting:
         def _lazy(self):
             self._vieneu = fake
 
-        with patch.object(TTSService, "_try_init_vieneu_lazy", _lazy):
+        # Piper is mocked out too: where its voices are installed (CI) the
+        # service would otherwise report "hybrid" instead of "vieneu".
+        with patch.object(TTSService, "_try_init_vieneu_lazy", _lazy), patch.object(
+            TTSService, "_try_init_piper", return_value=None
+        ):
             service = TTSService()
             assert service.provider == "vieneu"
 
