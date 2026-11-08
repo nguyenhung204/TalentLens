@@ -26,7 +26,7 @@ class TranslateRpcsMixin:
     ) -> pb2.TranslateTextsResponse:
         """Translate texts one-to-one; never returns a different item count."""
         try:
-            with _rpc_llm_budget(context, lane=LANE_BATCH):
+            with _rpc_llm_budget(context, lane=LANE_BATCH, tag="TranslateTexts"):
                 texts = self._report_translator.translate(
                     list(request.texts), request.target_language
                 )

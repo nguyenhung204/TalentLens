@@ -581,3 +581,26 @@ def test_extract_usage_cached_tokens_absent_is_none() -> None:
     assert extract_usage(_ok())["cached_tokens"] is None
     bad = {"prompt_tokens": 5, "prompt_tokens_details": {"cached_tokens": True}}
     assert extract_usage(_ok(usage=bad))["cached_tokens"] is None
+
+
+def test_success_is_recorded_in_usage_scope_with_cost(caplog) -> None:
+    from cv_analysis.llm_client import llm_usage_scope, reset_usage_totals, usage_totals
+
+    reset_usage_totals()
+    client = _client()  # primary model gpt-4.1: 2.00 in / 0.50 cached / 8.00 out per 1M
+    usage = {
+        "prompt_tokens": 1000,
+        "completion_tokens": 100,
+        "prompt_tokens_details": {"cached_tokens": 500},
+    }
+    with caplog.at_level(logging.INFO, logger="cv_analysis.llm_client.client"):
+        with llm_usage_scope("RouteNextTurn", session_id="s-1") as scope:
+            with patch.object(client._client, "post", side_effect=_raising([_ok(usage=usage)])):
+                client.generate_json("system", "user")
+    expected = (500 * 2.00 + 500 * 0.50 + 100 * 8.00) / 1_000_000
+    assert scope.totals.calls == 1
+    assert scope.totals.cost_usd == pytest.approx(expected)
+    assert usage_totals()["gpt-4.1"]["calls"] == 1
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    assert f"cost_usd={expected:.6f} tag=RouteNextTurn" in text
+    reset_usage_totals()

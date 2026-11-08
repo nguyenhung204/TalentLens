@@ -28,7 +28,7 @@ class MailRpcsMixin:
         """Return three editable invitation-email drafts and never send mail."""
         language = request.language if request.language in ("en", "vi") else "en"
         if request.invite_id == "mail-content-assist":
-            with _rpc_llm_budget(context, lane=LANE_BATCH):
+            with _rpc_llm_budget(context, lane=LANE_BATCH, tag="GenerateInvitationEmailDrafts"):
                 return self._generate_mail_content_assistance(request, language)
         fallback = self._invitation_email_fallbacks(request, language)
         llm_service = self._registry.llm_service
@@ -53,7 +53,7 @@ class MailRpcsMixin:
             }
         )
         try:
-            with _rpc_llm_budget(context, lane=LANE_BATCH):
+            with _rpc_llm_budget(context, lane=LANE_BATCH, tag="GenerateInvitationEmailDrafts"):
                 payload = llm_service._llm_client.generate_json(
                     system_prompt=system_prompt,
                     user_prompt=user_prompt,
@@ -134,7 +134,7 @@ class MailRpcsMixin:
     ) -> pb2.MailContentResponse:
         """Generate a proposal only. Failed calls never return blank content."""
         try:
-            with _rpc_llm_budget(context, lane=LANE_BATCH):
+            with _rpc_llm_budget(context, lane=LANE_BATCH, tag="GenerateMailContent"):
                 result = self._mail_ai.generate_content(
                     action=request.action,
                     instruction=request.instruction,
@@ -164,7 +164,7 @@ class MailRpcsMixin:
     ) -> pb2.MailDesignResponse:
         """Generate validated layout markup; organization scoping happens upstream."""
         try:
-            with _rpc_llm_budget(context, lane=LANE_BATCH):
+            with _rpc_llm_budget(context, lane=LANE_BATCH, tag="GenerateMailDesign"):
                 result = self._mail_ai.generate_design(
                     prompt=request.prompt, language=request.language
                 )

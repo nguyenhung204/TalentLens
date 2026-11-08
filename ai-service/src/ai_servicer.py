@@ -174,7 +174,7 @@ class AIServiceServicer(MailRpcsMixin, TranslateRpcsMixin, pb2_grpc.AIServiceSer
         if getattr(request, "is_greeting", False):
             if llm_service is not None and not _rpc_cancelled(context):
                 with llm_failures_as_grpc_status(context, "GenerateQuestion"):
-                    with _rpc_llm_budget(context, lane=LANE_LIVE):
+                    with _rpc_llm_budget(context, lane=LANE_LIVE, tag="GenerateQuestion", req=request):
                         return llm_service.generate_greeting(
                             request,
                             language_preference=language_preference,
@@ -229,7 +229,7 @@ class AIServiceServicer(MailRpcsMixin, TranslateRpcsMixin, pb2_grpc.AIServiceSer
 
         if llm_service is not None:
             with llm_failures_as_grpc_status(context, "GenerateQuestion"):
-                with _rpc_llm_budget(context, lane=LANE_LIVE):
+                with _rpc_llm_budget(context, lane=LANE_LIVE, tag="GenerateQuestion", req=request):
                     return llm_service.generate_question(
                         request,
                         language_preference=language_preference,
@@ -263,7 +263,7 @@ class AIServiceServicer(MailRpcsMixin, TranslateRpcsMixin, pb2_grpc.AIServiceSer
         llm_service = self._registry.llm_service
         if llm_service is not None:
             with llm_failures_as_grpc_status(context, "EvaluateAnswer"):
-                with _rpc_llm_budget(context, lane=LANE_EVAL):
+                with _rpc_llm_budget(context, lane=LANE_EVAL, tag="EvaluateAnswer", req=request):
                     return llm_service.evaluate_answer(
                         request,
                         language_preference=language_preference,
@@ -295,7 +295,7 @@ class AIServiceServicer(MailRpcsMixin, TranslateRpcsMixin, pb2_grpc.AIServiceSer
         if llm_service is not None:
             scripted_nudge = self._consume_last_turn_scripted(request.session_id)
             with llm_failures_as_grpc_status(context, "RouteNextTurn"):
-                with _rpc_llm_budget(context, lane=LANE_LIVE):
+                with _rpc_llm_budget(context, lane=LANE_LIVE, tag="RouteNextTurn", req=request):
                     return llm_service.route_next_turn(
                         request,
                         scripted_reading_nudge=scripted_nudge,
@@ -444,7 +444,7 @@ class AIServiceServicer(MailRpcsMixin, TranslateRpcsMixin, pb2_grpc.AIServiceSer
         llm_service = self._registry.llm_service
         if llm_service is not None:
             with llm_failures_as_grpc_status(context, "EvaluateSession"):
-                with _rpc_llm_budget(context, lane=LANE_EVAL):
+                with _rpc_llm_budget(context, lane=LANE_EVAL, tag="EvaluateSession", req=request):
                     return llm_service.evaluate_session(
                         request,
                         language_preference=language_preference,
@@ -474,7 +474,7 @@ class AIServiceServicer(MailRpcsMixin, TranslateRpcsMixin, pb2_grpc.AIServiceSer
         llm_service = self._registry.llm_service
         if llm_service is not None:
             with llm_failures_as_grpc_status(context, "GenerateSessionSummary"):
-                with _rpc_llm_budget(context, lane=LANE_EVAL):
+                with _rpc_llm_budget(context, lane=LANE_EVAL, tag="GenerateSessionSummary", req=request):
                     response = llm_service.generate_session_summary(
                         request,
                         language_preference=language_preference,
