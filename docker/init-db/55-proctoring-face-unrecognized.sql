@@ -2,7 +2,7 @@
 -- the face (covered by a hand, turned away, backlit). Info only: it is not
 -- the candidate leaving, which stays face_missing.
 -- Idempotent: drops whatever CHECK guards proctoring_events.type and re-adds it.
-BEGIN;
+-- run-migrations.sh already wraps each file in one transaction.
 
 DO $$
 DECLARE r record;
@@ -26,5 +26,3 @@ ALTER TABLE proctoring_events
     'mic_muted', 'mic_ended', 'camera_ended', 'screen_ended',
     'copy_paste', 'low_input_level', 'second_voice', 'capture_flag'
   ));
-
-COMMIT;
