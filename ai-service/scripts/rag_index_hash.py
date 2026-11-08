@@ -16,12 +16,16 @@ def iter_rag_markdowns(data_dir: Path | None = None) -> list[Path]:
 
 
 def compute_rag_content_hash(data_dir: Path | None = None) -> str:
-    """Stable hash of all RAG knowledge markdown files."""
+    """Stable hash of all RAG knowledge markdown files.
+
+    Line endings are normalised to LF so a Windows checkout (core.autocrlf)
+    and the Linux CI runner compute the same digest.
+    """
     h = hashlib.sha256()
     for path in iter_rag_markdowns(data_dir):
         h.update(path.name.encode("utf-8"))
         h.update(b"\0")
-        h.update(path.read_bytes())
+        h.update(path.read_bytes().replace(b"\r\n", b"\n"))
         h.update(b"\0")
     return h.hexdigest()
 
