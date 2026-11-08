@@ -124,5 +124,6 @@ export function e2eInit(arg) {
       catch (e) { E.errors.push(`MediaRecorder.start(${this.mimeType}): ${e.name}: ${e.message}`); throw e; }
     };
   }
-  try { localStorage.setItem('locale', 'en'); } catch {}
+  // UI locale is set by e2e_run from E2E_LANG (an 'en' override here used to
+  // win, so the vi run looked for Vietnamese labels on an English UI).
 }

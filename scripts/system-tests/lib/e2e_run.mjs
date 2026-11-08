@@ -44,6 +44,29 @@ export async function runBrowser(name, presetSetup = null) {
   }
   await context.addInitScript((l) => { try { localStorage.setItem('locale', l); } catch { /* storage blocked */ } }, LANG);
   await context.addInitScript(e2eInit, { cfg, pcmB64: answerPcm.toString('base64') });
+  const rawMic = process.env.E2E_RAW_MIC || '';
+  if (rawMic) {
+    // '1' = AEC+NS+AGC off; or a comma list of: aec, ns, agc
+    const off = rawMic === '1' ? ['aec', 'ns', 'agc'] : rawMic.split(',');
+    // Experiment switch: disable the browser's speech processing (AEC/NS/AGC)
+    // on every getUserMedia audio request, to compare ASR against the default.
+    await context.addInitScript((offList) => {
+      const md = navigator.mediaDevices;
+      if (!md?.getUserMedia) return;
+      const orig = md.getUserMedia.bind(md);
+      md.getUserMedia = (c) => {
+        if (c && c.audio) {
+          const a = typeof c.audio === 'object' ? { ...c.audio } : {};
+          if (offList.includes('aec')) a.echoCancellation = false;
+          if (offList.includes('ns')) a.noiseSuppression = false;
+          if (offList.includes('agc')) a.autoGainControl = false;
+          c = { ...c, audio: a };
+        }
+        return orig(c);
+      };
+    }, off);
+    R.notes.push(`E2E_RAW_MIC: disabled ${off.join('+')}`);
+  }
   const page = await context.newPage();
 
   // ---- event capture

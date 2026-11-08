@@ -4,7 +4,7 @@
  */
 
 import { ApiClient } from './load_bench_utils.mjs';
-import { GATEWAY, sleep, truncate } from './e2e_config.mjs';
+import { GATEWAY, LANG, sleep, truncate } from './e2e_config.mjs';
 
 /** Same client, but paths are resolved against E2E_GATEWAY instead of BASE_URL. */
 export class GatewayClient extends ApiClient {
@@ -29,19 +29,25 @@ export async function setupInvite(tag) {
   const camp = await hr.post('/campaigns/with-jd', {
     organization_id: orgId,
     title: `E2E Browser ${tag} ${ts}`,
-    language_preference: 'en',
+    language_preference: LANG,
     jd_text: 'Backend software engineer building Node.js microservices with PostgreSQL, Kafka and Docker.',
   });
   if (!camp.data?.id) throw new Error(`campaign failed ${JSON.stringify(camp.data)}`);
   const campaignId = camp.data.id;
-  const qs = [
-    'Please introduce your background as a software engineer.',
-    'Describe a backend system you designed and the trade-offs you made.',
-    'How do you debug a slow PostgreSQL query in production?',
-  ];
+  const qs = LANG === 'vi'
+    ? [
+      'Bạn hãy giới thiệu về kinh nghiệm làm kỹ sư phần mềm của mình.',
+      'Hãy mô tả một hệ thống backend bạn đã thiết kế và các đánh đổi bạn đã chọn.',
+      'Bạn xử lý một truy vấn PostgreSQL chậm trên production như thế nào?',
+    ]
+    : [
+      'Please introduce your background as a software engineer.',
+      'Describe a backend system you designed and the trade-offs you made.',
+      'How do you debug a slow PostgreSQL query in production?',
+    ];
   const q = await hr.put(`/campaigns/${campaignId}/questions`, {
     questions: qs.map((text, i) => ({
-      question_text: text, expected_answer: 'Concrete engineering experience.', language: 'en', source: 'hr', sort_order: i,
+      question_text: text, expected_answer: 'Concrete engineering experience.', language: LANG, source: 'hr', sort_order: i,
     })),
   });
   if (!q.ok) throw new Error(`questions failed ${JSON.stringify(q.data)}`);
