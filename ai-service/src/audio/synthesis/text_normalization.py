@@ -15,6 +15,8 @@ import re
 
 from infrastructure.settings import cfg
 
+from .vi_syllable import could_be_vietnamese_syllable, has_no_vowel
+
 # CamelCase / PascalCase glued Latin runs (TalentsLens, GitHubActions, …).
 _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 # Standalone Latin words / acronyms inside Vietnamese sentences. The lookarounds
@@ -179,9 +181,17 @@ def _load_lexicon() -> dict[str, str]:
 
 
 def _normalize_latin_token(token: str, lexicon: dict[str, str]) -> str:
+    if not token.isupper() and could_be_vietnamese_syllable(token):
+        # Unaccented Vietnamese ("ai", "Anh", "hai"): never rewrite it — the
+        # bilingual G2P reads it; no lexicon entry may turn it into English.
+        return token
     if token in lexicon:
         return lexicon[token]
     lowered = token.lower()
+    if token.islower() and has_no_vowel(token) and len(token) <= 5:
+        # Lowercase acronym (cv, hr, sql, dns): no vowel, so not a Vietnamese
+        # syllable nor a pronounceable English word — spell it out.
+        return " ".join(token.upper())
     for key, value in lexicon.items():
         # All-caps keys are acronyms and match only as written: lowercase or
         # TitleCase "ai"/"Ai" is the Vietnamese word "who", not "A I".

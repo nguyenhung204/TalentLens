@@ -111,3 +111,33 @@ def test_em_dash_pauses_opt_in(monkeypatch):
         cfg, "get", lambda k, d="": "true" if k == "tts.em_dash_pauses" else real_get(k, d)
     )
     assert "—" in normalize_mixed_language_text("Cảm ơn bạn. Chúng ta bắt đầu nhé!")
+
+
+def test_unaccented_vietnamese_is_never_rewritten_even_by_admin_lexicon(monkeypatch):
+    from infrastructure.settings import cfg
+
+    real_get = cfg.get
+    monkeypatch.setattr(
+        cfg,
+        "get",
+        lambda k, d="": '{"Hai": "H A I", "anh": "Anh English"}'
+        if k == "tts.pronunciation_lexicon"
+        else real_get(k, d),
+    )
+    out = normalize_mixed_language_text("Hai bạn và anh ấy đã dùng Docker.")
+    assert out.startswith("Hai bạn và anh ấy")
+    assert "Docker" in out
+
+
+def test_lowercase_acronyms_are_spelled_without_a_lexicon_entry():
+    out = normalize_mixed_language_text("Gửi cv cho hr, dùng sql và dns.")
+    assert "C V" in out and "H R" in out and "S Q L" in out and "D N S" in out
+
+
+def test_syllable_checker_separates_vietnamese_and_english():
+    from audio.synthesis.vi_syllable import could_be_vietnamese_syllable as v
+
+    for word in "ai anh hai nguoi khong nghieng truong quyen chuyen".split():
+        assert v(word), word
+    for word in "docker review cv sql react node api kafka github stream".split():
+        assert not v(word), word
