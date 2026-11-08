@@ -6,7 +6,36 @@ import ai_service_pb2 as pb2
 from interview.llm_service import GREETING_FALLBACK, LLMService
 
 
-def test_greeting_uses_injected_llm_client() -> None:
+def test_greeting_defaults_to_template_without_llm() -> None:
+    client = MagicMock()
+    service = LLMService(llm_client=client)
+
+    result = service.generate_greeting(
+        pb2.QuestionRequest(session_id="session-1", is_greeting=True),
+        language_preference="vi",
+    )
+
+    assert result.question_text == GREETING_FALLBACK["vi"]
+    assert result.topic == "greeting"
+    client.generate_json.assert_not_called()
+
+
+def test_llm_greeting_rejected_when_wrong_language(monkeypatch) -> None:
+    monkeypatch.setenv("INTERVIEW_GREETING_MODE", "llm")
+    client = MagicMock()
+    client.generate_json.return_value = {"question_text": "Welcome to the interview, nice to meet you."}
+    service = LLMService(llm_client=client)
+
+    result = service.generate_greeting(
+        pb2.QuestionRequest(session_id="session-1", is_greeting=True),
+        language_preference="vi",
+    )
+
+    assert result.question_text == GREETING_FALLBACK["vi"]
+
+
+def test_greeting_uses_injected_llm_client(monkeypatch) -> None:
+    monkeypatch.setenv("INTERVIEW_GREETING_MODE", "llm")
     client = MagicMock()
     client.generate_json.return_value = {
         "question_text": "Welcome to your personalized interview.",
@@ -29,7 +58,8 @@ def test_greeting_uses_injected_llm_client() -> None:
     client.generate_json.assert_called_once()
 
 
-def test_greeting_uses_static_fallback_after_llm_chain_failure() -> None:
+def test_greeting_uses_static_fallback_after_llm_chain_failure(monkeypatch) -> None:
+    monkeypatch.setenv("INTERVIEW_GREETING_MODE", "llm")
     client = MagicMock()
     client.generate_json.side_effect = RuntimeError("all OpenAI models unavailable")
     service = LLMService(llm_client=client)

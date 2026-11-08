@@ -74,7 +74,7 @@ DEFAULT_STYLE_VI = "tu_nhien"
 # Constants sourced from platform_settings at runtime via cfg.
 # These module-level names are read once at class-instantiation; VieNeuTTSEngine
 # reads live values from cfg directly in _infer_kwargs so hot-reloads take effect.
-_SHORT_UTTERANCE_CHARS = 800
+_SHORT_UTTERANCE_CHARS = 220  # longer text: per sentence (generative TTS drifts on long passes)
 _TARGET_PEAK = DEFAULT_TARGET_PEAK
 
 # True-stream pack targets — not exposed in admin UI (infrastructure tuning).

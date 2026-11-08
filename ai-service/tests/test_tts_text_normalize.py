@@ -79,3 +79,35 @@ def test_phrase_pauses_skip_already_dashed():
 
     src = "Cảm ơn. — Câu tiếp."
     assert insert_phrase_pauses(src) == src
+
+
+def test_vietnamese_ai_word_is_not_an_acronym():
+    out = normalize_mixed_language_text("Hôm nay ai sẽ phỏng vấn? Ai là người phụ trách?")
+    assert "A I" not in out
+    assert "ai sẽ" in out and "Ai là" in out
+    # The real acronym is still spelled out.
+    assert "trợ lý A I" in normalize_mixed_language_text("Tôi là trợ lý AI.")
+
+
+def test_ascii_runs_inside_vietnamese_words_are_untouched():
+    src = "Người phỏng vấn trợ giúp bạn trình bày."
+    assert normalize_mixed_language_text(src) == src
+
+
+def test_trailing_period_does_not_break_lexicon_lookup():
+    assert normalize_mixed_language_text("Gọi qua gRPC.") == "Gọi qua G R P C."
+
+
+def test_no_em_dash_by_default():
+    out = normalize_mixed_language_text("Cảm ơn bạn. Chúng ta bắt đầu nhé!")
+    assert "—" not in out
+
+
+def test_em_dash_pauses_opt_in(monkeypatch):
+    from infrastructure.settings import cfg
+
+    real_get = cfg.get
+    monkeypatch.setattr(
+        cfg, "get", lambda k, d="": "true" if k == "tts.em_dash_pauses" else real_get(k, d)
+    )
+    assert "—" in normalize_mixed_language_text("Cảm ơn bạn. Chúng ta bắt đầu nhé!")

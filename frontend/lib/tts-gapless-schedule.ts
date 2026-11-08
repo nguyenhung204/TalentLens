@@ -21,11 +21,13 @@ export function nextScheduledEnd(
 /**
  * Adaptive jitter buffer for streamed TTS. Start at the base prebuffer; each
  * underrun (playback drained while the stream was still open) grows the target
- * so the re-prime absorbs more jitter. The player resets the target to the
- * base for every new stream so one bad sentence does not delay the next.
+ * so the re-prime absorbs more jitter. The learned target carries over to the
+ * next stream of the session and only decays after clean streams: on a TTS
+ * host slower than real time every utterance would otherwise stall again
+ * mid-sentence (heard as "khựng"), while a fast host stays at the base.
  */
 export const TTS_PREBUFFER_BASE_SEC = 0.6;
-export const TTS_PREBUFFER_MAX_SEC = 1.5;
+export const TTS_PREBUFFER_MAX_SEC = 3.0;
 export const TTS_PREBUFFER_UNDERRUN_STEP_SEC = 0.3;
 export const TTS_PREBUFFER_DECAY_STEP_SEC = 0.1;
 

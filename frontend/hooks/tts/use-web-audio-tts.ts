@@ -128,7 +128,7 @@ export function useWebAudioTts({
     primedRef.current = false;
     primeDeadlineRef.current = 0;
     holdUntilRef.current = 0;
-    prebufferTargetRef.current = TTS_PREBUFFER_BASE_SEC;
+    // prebufferTargetRef is kept: it is learned per session (see endStream).
     lastScheduledAtRef.current = 0;
     metricsRef.current = {
       chunks: 0,
@@ -443,9 +443,13 @@ export function useWebAudioTts({
       maxGapMs: metrics.maxGapMs,
       prebufferTargetSec: prebufferTargetRef.current,
     });
-    // A re-prime grows the target for this stream only; the next one starts
-    // from the base again (stop() also resets it on barge-in).
-    prebufferTargetRef.current = TTS_PREBUFFER_BASE_SEC;
+    // Keep what this stream taught us; relax it only after a clean stream.
+    if (metrics.underruns === 0) {
+      prebufferTargetRef.current = adaptPrebufferTarget(
+        prebufferTargetRef.current,
+        'clean_stream',
+      );
+    }
     if (pendingPcmRef.current.length > 0) return;
     if (activeSourcesRef.current.length === 0) {
       stop();

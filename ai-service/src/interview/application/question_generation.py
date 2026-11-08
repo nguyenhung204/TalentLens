@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 import uuid
 
@@ -37,9 +38,19 @@ from ..question_gen import (
     QUESTION_GENERATION_SYSTEM_PROMPT,
     QUESTION_GENERATION_USER_TEMPLATE,
 )
+from ..turn_routing.response_policy import validate_spoken_language
 from .errors import LLMServiceError
 
 logger = logging.getLogger(__name__)
+
+# "template" (default): speak the reviewed fixed greeting — no LLM call, no risk of
+# odd phrasing, ~1-2 s faster session start. "llm": personalised, with guards.
+GREETING_MODE_ENV = "INTERVIEW_GREETING_MODE"
+GREETING_MAX_WORDS = 110
+
+
+def greeting_mode() -> str:
+    return "llm" if os.environ.get(GREETING_MODE_ENV, "").strip().lower() == "llm" else "template"
 
 # Skip the optional duplicate-question regen when less than this remains.
 DUPLICATE_REGEN_MIN_SECONDS = 3.0
@@ -67,6 +78,16 @@ class QuestionGenerationMixin:
     ) -> pb2.QuestionResponse:
         start_time = time.monotonic()
         lang = language_preference if language_preference in ("en", "vi") else "en"
+        if greeting_mode() == "template":
+            logger.info(
+                "Greeting from template: session_id=%s language=%s", request.session_id, lang
+            )
+            return pb2.QuestionResponse(
+                question_id=str(uuid.uuid4()),
+                question_text=GREETING_FALLBACK[lang],
+                topic="greeting",
+                difficulty_level="none",
+            )
         jd_snippet = (request.job_description_text or "").strip()
         if context_budget_enabled_for_session(request.session_id or ""):
             jd_snippet = build_keyword_context(jd_text=jd_snippet)[:400]
@@ -93,6 +114,15 @@ class QuestionGenerationMixin:
             )
             text = parsed.get("question_text") or GREETING_FALLBACK[lang]
             if not isinstance(text, str) or not text.strip():
+                text = GREETING_FALLBACK[lang]
+            elif len(text.split()) > GREETING_MAX_WORDS or not validate_spoken_language(
+                text, lang
+            ):
+                # Never speak a rambling or wrong-language greeting.
+                logger.warning(
+                    "Greeting rejected (words=%d lang=%s); using template",
+                    len(text.split()), lang,
+                )
                 text = GREETING_FALLBACK[lang]
 
             elapsed_ms = int((time.monotonic() - start_time) * 1000)

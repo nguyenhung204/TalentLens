@@ -101,7 +101,7 @@ Role / job context (for personalization only — do NOT ask about it):
 GREETING_FALLBACK = {
     "en": (
         "Hello, and welcome to your TalentLens interview! I'm the TalentLens interview "
-        "assistant, and I'll ask you a few questions, one at a time — just answer out "
+        "assistant, and I'll ask you a few questions, one at a time. Just answer out "
         "loud in your own words, in English or Vietnamese. There's no single perfect "
         "answer. To hear a question again, just say \"repeat the question\"; if you "
         "need a moment, just say \"let me think\". When you're ready, please click "
@@ -109,7 +109,7 @@ GREETING_FALLBACK = {
     ),
     "vi": (
         "Xin chào, rất vui được gặp bạn trong buổi phỏng vấn trên TalentLens! Tôi là "
-        "trợ lý phỏng vấn của TalentLens, tôi sẽ hỏi bạn vài câu, từng câu một — bạn "
+        "trợ lý phỏng vấn của TalentLens, tôi sẽ hỏi bạn vài câu, lần lượt từng câu. Bạn "
         "chỉ cần trả lời tự nhiên, bằng tiếng Việt hay tiếng Anh đều được. Không có câu "
         "trả lời đúng tuyệt đối đâu. Muốn nghe lại câu hỏi, bạn cứ nói \"nhắc lại câu "
         "hỏi\"; cần thêm chút thời gian, bạn cứ nói \"cho tôi suy nghĩ chút\". Khi sẵn "

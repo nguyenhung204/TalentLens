@@ -175,7 +175,7 @@ describe('useWebAudioTts adaptive jitter buffer', () => {
     expect(firstFade.gain.cancelScheduledValues).toHaveBeenCalled();
   });
 
-  it('resets a grown prebuffer target for the next stream', () => {
+  it('carries a grown prebuffer target into the next stream of the session', () => {
     const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => undefined);
     const { result } = renderTts();
     act(() => {
@@ -197,8 +197,8 @@ describe('useWebAudioTts adaptive jitter buffer', () => {
     expect(logged.prebufferTargetSec).toBeGreaterThan(TTS_PREBUFFER_BASE_SEC);
     infoSpy.mockRestore();
 
-    // Next stream (beginStream -> stop): 0.7 s satisfies the base target
-    // again; before the fix the grown 0.9 s target carried over.
+    // Next stream (beginStream -> stop): the learned 0.9 s target is kept, so
+    // 0.7 s is not enough yet — a slow TTS host must not stall every utterance.
     act(() => {
       result.current.api.stop();
     });
@@ -210,7 +210,11 @@ describe('useWebAudioTts adaptive jitter buffer', () => {
       result.current.api.enqueue(packet(0.7), 1);
       vi.advanceTimersByTime(TTS_FIRST_PACK_HOLD_SEC * 1000);
     });
-    expect(fakeContext.sources.length).toBe(before + 1);
+    expect(fakeContext.sources.length).toBe(before);
+    act(() => {
+      result.current.api.enqueue(packet(0.3), 1);
+    });
+    expect(fakeContext.sources.length).toBe(before + 2);
   });
 
   it('re-primes with a larger buffer after an underrun instead of trickling packets', () => {

@@ -17,8 +17,10 @@ from infrastructure.settings import cfg
 
 # CamelCase / PascalCase glued Latin runs (TalentsLens, GitHubActions, …).
 _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
-# Standalone Latin words / acronyms inside Vietnamese sentences.
-_LATIN_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9+.#/_-]*")
+# Standalone Latin words / acronyms inside Vietnamese sentences. The lookarounds
+# reject ASCII runs glued to any other letter, so the "ng" of "người" or the
+# "tr" of "trợ" (Vietnamese letters with diacritics are not ASCII) are left alone.
+_LATIN_TOKEN = re.compile(r"(?<![^\W\d_])[A-Za-z][A-Za-z0-9+.#/_-]*(?![^\W\d_])")
 
 _DEFAULT_LEXICON: dict[str, str] = {
     # ── Product / Brand names ────────────────────────────────────────────────
@@ -181,6 +183,10 @@ def _normalize_latin_token(token: str, lexicon: dict[str, str]) -> str:
         return lexicon[token]
     lowered = token.lower()
     for key, value in lexicon.items():
+        # All-caps keys are acronyms and match only as written: lowercase or
+        # TitleCase "ai"/"Ai" is the Vietnamese word "who", not "A I".
+        if key.isupper() or any(c.isdigit() for c in key):
+            continue
         if key.lower() == lowered:
             return value
     if token.isupper() and len(token) <= 5:
@@ -223,7 +229,14 @@ def normalize_mixed_language_text(text: str) -> str:
     lexicon = _load_lexicon()
 
     def repl(match: re.Match[str]) -> str:
-        return _normalize_latin_token(match.group(0), lexicon)
+        # Sentence punctuation glued to the token ("gRPC.") is not part of it.
+        token = match.group(0)
+        core = token.rstrip("./_-")
+        return _normalize_latin_token(core, lexicon) + token[len(core):]
 
     normalized = _LATIN_TOKEN.sub(repl, text)
-    return insert_phrase_pauses(normalized)
+    # Em-dash beats are opt-in: a generative TTS (VieNeu) can voice "—" as an odd
+    # sound or a stall mid-utterance. Sentence punctuation already gives a pause.
+    if cfg.get("tts.em_dash_pauses", "false").strip().lower() in ("1", "true", "yes"):
+        return insert_phrase_pauses(normalized)
+    return normalized
