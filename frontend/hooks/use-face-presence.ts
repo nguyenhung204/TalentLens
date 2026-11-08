@@ -10,7 +10,7 @@ import { showToast } from '@/components/toast-stack';
 import { recordInterviewSignal } from '@/features/interviews/api';
 import type { CaptureFlag } from '@/lib/browser-capabilities';
 import { uploadProctorSnapshot } from '@/lib/proctoring/api';
-import { FaceEpisodeTracker } from '@/lib/proctoring/face-episodes';
+import { FaceEpisodeTracker, isAbsent } from '@/lib/proctoring/face-episodes';
 import {
   captureSnapshotJpeg,
   grabDetectionFrame,
@@ -53,7 +53,7 @@ export interface FacePresenceTelemetry {
   lookingAwayMs: number;
   multipleFacesEvents: number;
   faceMissingEvents: number;
-  /** Time with 2+ / 0 faces in frame, counted per sample (not gated by episode thresholds). */
+  /** Time with 2+ faces / nobody in frame, counted per sample (not gated by episode thresholds). */
   multipleFacesMs: number;
   faceMissingMs: number;
 }
@@ -209,14 +209,15 @@ export function useFacePresence({
       }
     };
 
-    const onResult = (numFaces: number, isGazeDeviated: boolean) => {
+    const onResult = (numFaces: number, isGazeDeviated: boolean, personPresent: boolean | null) => {
       const now = Date.now();
-      episodes.sample({ numFaces, gazeDeviated: isGazeDeviated, dark: isTooDark(lastLuma) }, now);
+      const sample = { numFaces, gazeDeviated: isGazeDeviated, dark: isTooDark(lastLuma), personPresent };
+      episodes.sample(sample, now);
       const t = telemetryRef.current;
       t.totalSamples += 1;
       if (numFaces >= 1) t.facePresentSamples += 1;
       if (numFaces > 1) t.multipleFacesMs += SAMPLE_INTERVAL_MS;
-      if (numFaces === 0 && !isTooDark(lastLuma)) t.faceMissingMs += SAMPLE_INTERVAL_MS;
+      if (isAbsent(sample)) t.faceMissingMs += SAMPLE_INTERVAL_MS;
 
       if (numFaces > 1) {
         if (multipleSinceRef.current == null) multipleSinceRef.current = now;
@@ -232,7 +233,8 @@ export function useFacePresence({
       if (numFaces === 0) {
         if (missingSinceRef.current == null) missingSinceRef.current = now;
         else if (now - missingSinceRef.current >= DEBOUNCE_MS) {
-          t.faceMissingEvents += 1;
+          // The nudge fits both cases; only real absence counts as a missing event.
+          if (isAbsent(sample)) t.faceMissingEvents += 1;
           softToast('framing', copy.framing);
           missingSinceRef.current = now;
         }
@@ -295,6 +297,7 @@ export function useFacePresence({
         onResult(
           Number(msg.payload.numFaces ?? 0),
           Boolean(msg.payload.isGazeDeviated),
+          typeof msg.payload.personPresent === 'boolean' ? msg.payload.personPresent : null,
         );
       }
     };

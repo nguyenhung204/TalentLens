@@ -36,6 +36,24 @@ export class ApiRequestError extends Error {
 /** In-flight refresh, shared so parallel 401s trigger only one rotation. */
 let refreshInFlight: Promise<SessionUser | null> | null = null;
 
+type SessionListener = (user: SessionUser) => void;
+const sessionListeners = new Set<SessionListener>();
+
+/**
+ * Called with the user of every successful silent refresh (e.g. new roles
+ * after an admin changed them), so the auth store can follow without this
+ * module importing it. Returns the unsubscribe function.
+ */
+export function onSessionRefreshed(listener: SessionListener): () => void {
+  sessionListeners.add(listener);
+  return () => sessionListeners.delete(listener);
+}
+
+/** sessionStorage key read by the login page to explain why it was opened. */
+export const LOGIN_NOTICE_KEY = 'login_notice';
+/** The access token was revoked server-side (account locked) and refresh failed. */
+export const LOGIN_NOTICE_REVOKED = 'session_revoked';
+
 function request(path: string, options?: RequestInit): Promise<Response> {
   return fetch(`${getApiBaseUrl()}${path}`, { ...options, credentials: CREDENTIALS });
 }
@@ -102,6 +120,12 @@ async function rotateAcrossTabs(): Promise<SessionUser | null> {
  */
 export function refreshSession(): Promise<SessionUser | null> {
   refreshInFlight ??= rotateAcrossTabs()
+    .then((user) => {
+      if (user) {
+        for (const listener of sessionListeners) listener(user);
+      }
+      return user;
+    })
     .catch(() => null)
     .finally(() => {
       refreshInFlight = null;
@@ -134,11 +158,12 @@ export async function endSession(): Promise<void> {
   }
 }
 
-export function redirectToLogin(): void {
+export function redirectToLogin(notice?: string): void {
   if (typeof window === 'undefined') {
     return;
   }
   sessionStorage.setItem('redirect_after_login', window.location.pathname);
+  if (notice) sessionStorage.setItem(LOGIN_NOTICE_KEY, notice);
   window.location.href = '/login';
 }
 
@@ -158,11 +183,21 @@ export async function apiFetch(
   }
 
   if (!(await refreshSession())) {
-    redirectToLogin();
+    redirectToLogin((await isRevokedSession(response)) ? LOGIN_NOTICE_REVOKED : undefined);
     return response;
   }
 
   return request(path, options);
+}
+
+/** True when a 401 says the gateway revoked the session (e.g. account locked). */
+async function isRevokedSession(response: Response): Promise<boolean> {
+  try {
+    const body = (await response.clone().json()) as { message?: unknown } | null;
+    return body?.message === 'Session revoked';
+  } catch {
+    return false;
+  }
 }
 
 function messageFromErrorPayload(payload: unknown): string | null {

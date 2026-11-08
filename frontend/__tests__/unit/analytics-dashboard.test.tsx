@@ -1,17 +1,17 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-// Mock next/navigation
 const mockReplace = vi.fn();
+let search = '';
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ replace: mockReplace }),
+  useRouter: () => ({ replace: mockReplace, push: vi.fn() }),
   usePathname: () => '/admin/analytics',
+  useSearchParams: () => new URLSearchParams(search),
 }));
 
-// Configurable auth store mock
 let mockUser: { email: string; roles: string[] } | null = null;
-
 vi.mock('@/stores/auth-store', () => ({
   useAuthStore: (selector?: (state: unknown) => unknown) => {
     const state = { isAuthenticated: !!mockUser, isLoading: false, user: mockUser };
@@ -19,242 +19,129 @@ vi.mock('@/stores/auth-store', () => ({
   },
 }));
 
-// Configurable analytics store mock
-let mockMetrics: unknown = null;
-let mockIsLoading = false;
-let mockError: string | null = null;
-let mockFilters = { periodStart: '2024-01-01', periodEnd: '2024-01-31' };
-const mockFetchAnalytics = vi.fn();
-const mockSetFilters = vi.fn();
-
-vi.mock('@/stores/analytics-store', () => ({
-  useAnalyticsStore: () => ({
-    get metrics() { return mockMetrics; },
-    get isLoading() { return mockIsLoading; },
-    get error() { return mockError; },
-    get filters() { return mockFilters; },
-    fetchAnalytics: mockFetchAnalytics,
-    setFilters: mockSetFilters,
-  }),
+const getTrend = vi.fn();
+vi.mock('@/features/admin/trends-api', () => ({
+  getTrend: (metric: string, range: string) => getTrend(metric, range),
 }));
 
 import { I18nProvider } from '@/lib/i18n';
 import AnalyticsPage from '@/app/(authenticated)/admin/analytics/page';
 
+beforeAll(() => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+    width: 600, height: 200, top: 0, left: 0, right: 600, bottom: 200, x: 0, y: 0, toJSON: () => ({}),
+  } as DOMRect);
+});
+
+const DAYS = ['2026-11-06T00:00:00+07:00', '2026-11-07T00:00:00+07:00', '2026-11-08T00:00:00+07:00'];
+
+/** AC3.7 fixture: 3 days, 10 / 0 / 5 completed, score 7.0 / null / 8.0. */
+function fixture(metric: string, range: string) {
+  if (metric === 'sessions') {
+    return {
+      metric, range, unit: 'day', timezone: 'Asia/Ho_Chi_Minh', series: ['created', 'completed', 'failed'],
+      buckets: DAYS.map((t, i) => ({ t, created: [20, 0, 10][i], completed: [10, 0, 5][i], failed: 0 })),
+    };
+  }
+  return {
+    metric, range, unit: 'day', timezone: 'Asia/Ho_Chi_Minh', series: ['completed', 'avgDurationSec', 'avgScore'],
+    buckets: DAYS.map((t, i) => ({
+      t,
+      completed: [10, 0, 5][i],
+      avgDurationSec: [600, null, 300][i],
+      avgScore: [7.0, null, 8.0][i],
+    })),
+  };
+}
+
 function renderAnalytics() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <I18nProvider>
-      <AnalyticsPage />
-    </I18nProvider>
+    <QueryClientProvider client={client}>
+      <I18nProvider forcedLocale="vi">
+        <AnalyticsPage />
+      </I18nProvider>
+    </QueryClientProvider>,
   );
 }
 
-describe('AnalyticsPage', () => {
+describe('AnalyticsPage (real time series)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    search = '';
     mockUser = { email: 'admin@example.com', roles: ['admin'] };
-    mockMetrics = null;
-    mockIsLoading = false;
-    mockError = null;
-    mockFilters = { periodStart: '2024-01-01', periodEnd: '2024-01-31' };
+    getTrend.mockImplementation(async (m: string, r: string) => fixture(m, r));
   });
 
-  afterEach(() => {
-    cleanup();
+  it('does not run its own role check or redirect', () => {
+    mockUser = { email: 'user@example.com', roles: ['candidate'] };
+    renderAnalytics();
+    expect(mockReplace).not.toHaveBeenCalled();
   });
 
-  // --- Access control lives in the admin layout (AdminGuard) ---
-
-  describe('access control', () => {
-    it('does not run its own role check or redirect', () => {
-      mockUser = { email: 'user@example.com', roles: ['candidate'] };
-      renderAnalytics();
-      expect(mockReplace).not.toHaveBeenCalled();
-    });
-
-    it('admin layout redirects non-admin users and hides the page', async () => {
-      mockUser = { email: 'user@example.com', roles: ['recruiter'] };
-      const { default: AdminLayout } = await import('@/app/(authenticated)/admin/layout');
-      render(
-        <I18nProvider>
-          <AdminLayout>
-            <p>secret</p>
-          </AdminLayout>
-        </I18nProvider>,
-      );
-      expect(mockReplace).toHaveBeenCalledWith('/jobs');
-      expect(screen.queryByText('secret')).not.toBeInTheDocument();
-    });
+  it('admin layout redirects non-admin users and hides the page', async () => {
+    mockUser = { email: 'user@example.com', roles: ['recruiter'] };
+    const { default: AdminLayout } = await import('@/app/(authenticated)/admin/layout');
+    render(
+      <I18nProvider>
+        <AdminLayout>
+          <p>secret</p>
+        </AdminLayout>
+      </I18nProvider>,
+    );
+    expect(mockReplace).toHaveBeenCalledWith('/jobs');
+    expect(screen.queryByText('secret')).not.toBeInTheDocument();
   });
 
-  // --- Admin can view page ---
-
-  describe('admin view', () => {
-    it('renders the page title for admin users', () => {
-      renderAnalytics();
-
-      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Analytics');
-    });
-
-    it('calls fetchAnalytics on mount for admin users', () => {
-      renderAnalytics();
-
-      expect(mockFetchAnalytics).toHaveBeenCalled();
-    });
+  it('weights the KPI averages by completed sessions (AC3.7)', async () => {
+    const { container } = renderAnalytics();
+    await waitFor(() => expect(screen.getByTestId('kpi-score')).toHaveTextContent('7,3 / 10'));
+    expect(screen.getByTestId('kpi-total')).toHaveTextContent('30');
+    expect(screen.getByTestId('kpi-completed')).toHaveTextContent('15');
+    expect(screen.getByTestId('kpi-rate')).toHaveTextContent('50%');
+    // (600*10 + 300*5) / 15 = 500 s
+    expect(screen.getByTestId('kpi-duration')).toHaveTextContent('8 phút 20 giây');
+    expect(container.innerHTML).not.toMatch(/NaN|Infinity/);
   });
 
-  // --- Metrics cards display ---
+  it('the score chart skips the day without a score (3 buckets, 2 dots)', async () => {
+    const { container } = renderAnalytics();
+    await waitFor(() => expect(container.querySelectorAll('[data-chart-state="ready"]').length).toBe(4));
+    const frames = [...container.querySelectorAll('[data-chart-state="ready"]')];
+    const scoreFrame = frames.find((f) => f.querySelector('h3')?.textContent === 'Điểm TB');
+    expect(scoreFrame).toBeDefined();
+    expect(scoreFrame!.querySelectorAll('.recharts-line-dot').length).toBe(2);
+  });
 
-  describe('metrics cards', () => {
-    it('displays all four metric cards with correct values', () => {
-      mockMetrics = {
-        totalSessions: 150,
-        completedSessions: 120,
-        averageScore: 7.9,
-        averageDuration: 1830,
+  it('shows "-" instead of NaN when there are no sessions', async () => {
+    getTrend.mockImplementation(async (m: string, r: string) => {
+      const f = fixture(m, r);
+      return {
+        ...f,
+        buckets: f.buckets.map((b) => ({ t: b.t, created: 0, completed: 0, failed: 0, avgDurationSec: null, avgScore: null })),
       };
-      renderAnalytics();
-
-      expect(screen.getByText('150')).toBeInTheDocument();
-      expect(screen.getByText('120')).toBeInTheDocument();
-      expect(screen.getByText('7.9 / 10')).toBeInTheDocument();
-      expect(screen.getByText('30m 30s')).toBeInTheDocument();
-
-      // Check labels
-      expect(screen.getByText('Total Sessions')).toBeInTheDocument();
-      expect(screen.getByText('Completed Sessions')).toBeInTheDocument();
-      expect(screen.getByText('Average Score')).toBeInTheDocument();
-      expect(screen.getByText('Average Duration')).toBeInTheDocument();
     });
-
-    it('formats duration correctly for values under a minute', () => {
-      mockMetrics = {
-        totalSessions: 5,
-        completedSessions: 3,
-        averageScore: 9.0,
-        averageDuration: 45,
-      };
-      renderAnalytics();
-
-      expect(screen.getByText('0m 45s')).toBeInTheDocument();
-    });
-
-    it('displays dash for null averageScore', () => {
-      mockMetrics = {
-        totalSessions: 10,
-        completedSessions: 0,
-        averageScore: null,
-        averageDuration: 0,
-      };
-      renderAnalytics();
-
-      // Empty-value placeholder uses a plain hyphen, not an em-dash
-      // (Section 9.G / Pre-Flight zero-em-dash rule).
-      expect(screen.getByText('-')).toBeInTheDocument();
-    });
+    const { container } = renderAnalytics();
+    await waitFor(() => expect(screen.getByTestId('kpi-total')).toHaveTextContent('0'));
+    expect(screen.getByTestId('kpi-rate')).toHaveTextContent('-');
+    expect(screen.getByTestId('kpi-score')).toHaveTextContent('-');
+    expect(container.innerHTML).not.toMatch(/NaN|Infinity/);
   });
 
-  // --- Time-range filter controls ---
-
-  describe('filter controls', () => {
-    it('displays start and end date inputs, without the no-op granularity control', () => {
-      renderAnalytics();
-
-      expect(screen.getByLabelText('Start Date')).toBeInTheDocument();
-      expect(screen.getByLabelText('End Date')).toBeInTheDocument();
-      expect(screen.queryByLabelText('Granularity')).not.toBeInTheDocument();
-    });
-
-    it('flags an inverted date range inline', () => {
-      mockFilters = { periodStart: '2024-02-10', periodEnd: '2024-02-01' };
-      renderAnalytics();
-
-      expect(screen.getByRole('alert')).toHaveTextContent('Start date must be on or before the end date');
-    });
-
-    it('displays current filter values', () => {
-      renderAnalytics();
-
-      const startInput = screen.getByLabelText('Start Date') as HTMLInputElement;
-      const endInput = screen.getByLabelText('End Date') as HTMLInputElement;
-
-      expect(startInput.value).toBe('2024-01-01');
-      expect(endInput.value).toBe('2024-01-31');
-    });
-
-    it('calls setFilters when start date changes', () => {
-      renderAnalytics();
-
-      const startInput = screen.getByLabelText('Start Date');
-      fireEvent.change(startInput, { target: { value: '2024-02-01' } });
-
-      expect(mockSetFilters).toHaveBeenCalledWith({ periodStart: '2024-02-01' });
-    });
-
-    it('calls setFilters when end date changes', () => {
-      renderAnalytics();
-
-      const endInput = screen.getByLabelText('End Date');
-      fireEvent.change(endInput, { target: { value: '2024-02-28' } });
-
-      expect(mockSetFilters).toHaveBeenCalledWith({ periodEnd: '2024-02-28' });
-    });
-  });
-
-  // --- Loading skeletons ---
-
-  describe('loading skeletons', () => {
-    it('displays loading skeletons when isLoading is true', () => {
-      mockIsLoading = true;
-      renderAnalytics();
-
-      // Each of the 4 metric cards renders two skeleton shapes (value + label)
-      // via the shared Skeleton primitive, which pulses per-shape rather than
-      // the whole card as one block.
-      const skeletons = document.querySelectorAll('.animate-pulse');
-      expect(skeletons.length).toBe(8);
-    });
-
-    it('does not display metrics cards while loading', () => {
-      mockIsLoading = true;
-      mockMetrics = {
-        totalSessions: 100,
-        completedSessions: 80,
-        averageScore: 7.5,
-        averageDuration: 1200,
-      };
-      renderAnalytics();
-
-      // Even with metrics in state, the loading skeleton should be shown instead
-      expect(screen.queryByText('100')).not.toBeInTheDocument();
-      expect(screen.queryByText('Total Sessions')).not.toBeInTheDocument();
-    });
-
-    it('shows metrics cards after loading completes', () => {
-      mockIsLoading = false;
-      mockMetrics = {
-        totalSessions: 42,
-        completedSessions: 30,
-        averageScore: 8.8,
-        averageDuration: 900,
-      };
-      renderAnalytics();
-
-      expect(screen.getByText('42')).toBeInTheDocument();
-      expect(screen.getByText('30')).toBeInTheDocument();
-      expect(screen.getByText('8.8 / 10')).toBeInTheDocument();
-      expect(screen.getByText('15m 0s')).toBeInTheDocument();
-    });
-  });
-
-  // --- Error display ---
-
-  describe('error handling', () => {
-    it('displays error alert when error is present', () => {
-      mockError = 'Failed to fetch analytics';
-      renderAnalytics();
-
-      expect(screen.getByRole('alert')).toHaveTextContent('Failed to fetch analytics');
-    });
+  it('?range=30d is used for the queries and survives reloads (AC3.8)', async () => {
+    search = 'range=30d';
+    renderAnalytics();
+    await waitFor(() => expect(getTrend).toHaveBeenCalledWith('quality', '30d'));
+    expect(getTrend).toHaveBeenCalledWith('sessions', '30d');
+    screen.getByRole('button', { name: '7 ngày' }).click();
+    expect(mockReplace).toHaveBeenCalledWith('/admin/analytics?range=7d', { scroll: false });
   });
 });

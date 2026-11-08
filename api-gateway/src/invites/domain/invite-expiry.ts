@@ -1,5 +1,5 @@
-/** Lifetime of the scoped interview JWT issued on claim. */
-export const SCOPED_SESSION_TTL_SECONDS = 2 * 60 * 60; // 2 hours
+/** Lifetime of the scoped interview JWT issued on claim (owned by auth/, which revocation also reads). */
+export { SCOPED_SESSION_TTL_SECONDS } from '../../auth/token-lifetimes';
 
 /** Default invite lifetime when HR does not request an explicit expiry. */
 export const DEFAULT_INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;

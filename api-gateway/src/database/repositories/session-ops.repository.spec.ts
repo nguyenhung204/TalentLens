@@ -26,29 +26,56 @@ describe('SessionOpsRepository', () => {
   });
 
   it('lists problem sessions, degrading transcript_dirty to FALSE without the table', async () => {
-    query.mockResolvedValue({ rows: [{ id: 's1' }] });
+    query.mockResolvedValue({ rows: [{ id: 's1', total_count: 1 }] });
     const base = {
       statuses: ['evaluation_failed'],
       completedStatuses: ['completed'],
       integrityGraceMinutes: 15,
       lookbackDays: 30,
-      limit: 201,
+      limit: 20,
+      offset: 40,
     };
 
-    await repository.listProblemSessions({
-      ...base,
-      hasTranscriptCorrections: false,
-    });
+    await expect(
+      repository.listProblemSessions({
+        ...base,
+        hasTranscriptCorrections: false,
+      }),
+    ).resolves.toEqual({ rows: [{ id: 's1', total_count: 1 }], total: 1 });
     const [sql, params] = query.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('WITH base');
     expect(sql).toContain('FALSE AS transcript_dirty');
-    expect(params).toEqual([['evaluation_failed'], ['completed'], 15, 30, 201]);
+    expect(sql).toContain('COUNT(*)::int AS total_count FROM filtered');
+    expect(sql).toContain('LIMIT $5 OFFSET $6');
+    expect(params).toEqual([
+      ['evaluation_failed'],
+      ['completed'],
+      15,
+      30,
+      20,
+      40,
+    ]);
 
     await repository.listProblemSessions({
       ...base,
       hasTranscriptCorrections: true,
     });
     expect(query.mock.calls[1][0]).toContain('FROM transcript_corrections tc');
+  });
+
+  it('a page past the end keeps the total and drops the NULL padding row', async () => {
+    query.mockResolvedValue({ rows: [{ id: null, total_count: 230 }] });
+    await expect(
+      repository.listProblemSessions({
+        statuses: ['completed'],
+        completedStatuses: ['completed'],
+        integrityGraceMinutes: 15,
+        lookbackDays: 30,
+        limit: 20,
+        offset: 240,
+        hasTranscriptCorrections: false,
+      }),
+    ).resolves.toEqual({ rows: [], total: 230 });
   });
 
   it('re-arms a rich-media job and inserts a missing one idempotently', async () => {

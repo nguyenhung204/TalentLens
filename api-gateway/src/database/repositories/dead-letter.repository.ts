@@ -251,4 +251,17 @@ export class DeadLetterRepository extends BaseRepository {
     );
     return result.rows;
   }
+
+  /** Open (unresolved) dead letter parked for one source event, if any. */
+  async findOpenBySourceEvent(
+    source: string,
+    eventId: string,
+  ): Promise<{ id: string } | null> {
+    return this.queryOne<{ id: string }>(
+      `SELECT id FROM event_dead_letters
+        WHERE source = $1 AND event_id = $2 AND resolution IS NULL
+        LIMIT 1`,
+      [source, eventId],
+    );
+  }
 }

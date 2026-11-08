@@ -1179,7 +1179,7 @@ hợp lý; vượt mức đó bị coi là giả mạo hoặc spam.
 
 **Bằng chứng giám sát theo đoạn (`POST proctor-events`, `ProctoringEventsService.ingest`)** — Client gửi lô tối đa
 **50** sự kiện (`recordingStartedAt` tuỳ chọn; epoch đầu tiên thắng). Mỗi sự kiện idempotent theo
-`clientEventId` (UPSERT `proctoring_events`, migration `43`), loại thuộc `face_missing`, `multiple_faces`,
+`clientEventId` (UPSERT `proctoring_events`, migration `43`), loại thuộc `face_missing`, `face_unrecognized`, `multiple_faces`,
 `looking_away`, `low_light`, `tab_hidden`, `window_blur`, `fullscreen_exit`, `mic_muted`, `mic_ended`, `camera_ended`,
 `screen_ended`, `copy_paste`, `low_input_level`, `second_voice`, `capture_flag`. **Mức nghiêm trọng do server
 quyết định theo loại** (`PROCTOR_EVENT_SEVERITY`, ví dụ `multiple_faces` và `second_voice` là `critical`), bất kể client

@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  HttpException,
   Inject,
   Injectable,
   Logger,
@@ -16,6 +17,7 @@ import {
 import { KAFKA_PRODUCER } from '../../outbox';
 import { withTimeout } from '../../common/async-utils';
 import { AdminAuditService } from '../admin-audit.service';
+import { adminError } from '../admin-errors';
 import { replayHeaders, replayValue, toSummary } from '../dead-letter.policy';
 import type { DeadLetterRow, DeadLetterSummary } from '../dead-letter.types';
 import {
@@ -29,6 +31,16 @@ import { findDeadLetter } from './dead-letter-lookup';
 import { lockAndRun } from './locked-dead-letter';
 
 const REPLAY_PUBLISH_TIMEOUT_MS = 10_000;
+
+/**
+ * Options of a replay started from the outbox retry (E5): the dead letter
+ * must still be open and the outbox row still `failed` once locked, else 409
+ * NOT_FAILED. Without it a second admin racing the first would fall through
+ * to a direct Kafka publish (duplicate message + second audit).
+ */
+export interface ReplayOptions {
+  requireFailedOutbox?: boolean;
+}
 
 /**
  * Replay one parked event to its original topic.
@@ -60,6 +72,7 @@ export class ReplayDeadLetterUseCase {
     id: string,
     actorUserId: string,
     batch = false,
+    options: ReplayOptions = {},
   ): Promise<DeadLetterSummary> {
     const preview = await findDeadLetter(this.deadLetters, id);
     if (isDiscarded(preview)) {
@@ -79,7 +92,13 @@ export class ReplayDeadLetterUseCase {
             'Dead letter was discarded and cannot be replayed',
           );
         }
-        const via = await this.republish(client, row, actorUserId);
+        if (options.requireFailedOutbox && row.resolution) throw notFailed();
+        const via = await this.republish(
+          client,
+          row,
+          actorUserId,
+          options.requireFailedOutbox === true,
+        );
         const updatedRow = await this.deadLetters.markReplayed(
           client,
           id,
@@ -121,6 +140,7 @@ export class ReplayDeadLetterUseCase {
     client: TxClient,
     row: DeadLetterRow,
     actorUserId: string,
+    requireFailedOutbox: boolean,
   ): Promise<'outbox' | 'kafka'> {
     if (isReplayableViaOutbox(row)) {
       const reset = await this.outboxEvents.resetFailedToPending(
@@ -128,6 +148,7 @@ export class ReplayDeadLetterUseCase {
         row.event_id,
       );
       if (reset > 0) return 'outbox';
+      if (requireFailedOutbox) throw notFailed();
     }
     if (!this.producer) {
       throw new ServiceUnavailableException('Kafka producer unavailable');
@@ -152,4 +173,13 @@ export class ReplayDeadLetterUseCase {
     }
     return 'kafka';
   }
+}
+
+/** 409 NOT_FAILED: another admin already retried this outbox event. */
+function notFailed(): HttpException {
+  return adminError(
+    ConflictException,
+    'NOT_FAILED',
+    'Outbox event is not failed',
+  );
 }

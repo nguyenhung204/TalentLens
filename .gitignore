@@ -82,6 +82,7 @@ data/minilm-onnx/**
 
 # MediaPipe Face Landmarker (download via scripts/download-face-landmarker.sh)
 frontend/public/models/*.task
+frontend/public/models/*.tflite
 !frontend/public/models/.gitkeep
 frontend/public/models/wasm/**
 !frontend/public/models/wasm/.gitkeep

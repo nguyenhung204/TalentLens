@@ -4,7 +4,7 @@
  * Main thread sends ImageBitmap frames at 3–5 FPS; worker returns counts/gaze.
  */
 
-import { FilesetResolver, FaceLandmarker } from '@mediapipe/tasks-vision';
+import { FilesetResolver, FaceLandmarker, ObjectDetector } from '@mediapipe/tasks-vision';
 import {
   LOOKING_AWAY_MAX_PITCH_DEG,
   LOOKING_AWAY_MAX_YAW_DEG,
@@ -29,6 +29,11 @@ type WorkerOutMessage =
       payload: {
         requestId: number;
         numFaces: number;
+        /**
+         * Only checked when no face was found: is a person still in frame
+         * (face covered, turned away, backlit)? null = person detector unavailable.
+         */
+        personPresent: boolean | null;
         isGazeDeviated: boolean;
         yaw?: number;
         pitch?: number;
@@ -37,12 +42,19 @@ type WorkerOutMessage =
     };
 
 let faceLandmarker: FaceLandmarker | null = null;
+let personDetector: ObjectDetector | null = null;
 let isInitializing = false;
 
 const DEFAULT_WASM = '/models/wasm';
 const CDN_WASM =
   'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm';
 const DEFAULT_MODEL = '/models/face_landmarker.task';
+const PERSON_MODELS = [
+  '/models/efficientdet_lite0.tflite',
+  'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite',
+];
+/** COCO "person" scores of a seated candidate with a hidden face sit well above this. */
+const PERSON_MIN_SCORE = 0.4;
 /** GPU first; WebGL can be missing or blocked (Safari workers, old GPUs), so retry on CPU. */
 const DELEGATES = ['GPU', 'CPU'] as const;
 
@@ -56,6 +68,34 @@ function yawPitchFromMatrix(
   const clamped = Math.max(-1, Math.min(1, -m9));
   const pitch = Math.asin(clamped) * (180 / Math.PI);
   return { yaw, pitch };
+}
+
+/**
+ * Optional second model: tells "nobody in front of the camera" apart from
+ * "someone there whose face the landmarker cannot read". Failure is not fatal;
+ * results then carry personPresent = null and absence is reported as before.
+ */
+async function initPersonDetector(
+  filesetResolver: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>,
+  delegate: (typeof DELEGATES)[number],
+): Promise<ObjectDetector | null> {
+  for (const modelAssetPath of PERSON_MODELS) {
+    // Same delegate as the landmarker first; it is known to work here.
+    for (const d of delegate === 'GPU' ? DELEGATES : (['CPU'] as const)) {
+      try {
+        return await ObjectDetector.createFromOptions(filesetResolver, {
+          baseOptions: { modelAssetPath, delegate: d },
+          runningMode: 'IMAGE',
+          categoryAllowlist: ['person'],
+          scoreThreshold: PERSON_MIN_SCORE,
+          maxResults: 1,
+        });
+      } catch {
+        // next delegate / model source
+      }
+    }
+  }
+  return null;
 }
 
 async function initLandmarker(wasmBase?: string, modelPath?: string) {
@@ -92,6 +132,7 @@ async function initLandmarker(wasmBase?: string, modelPath?: string) {
             minTrackingConfidence: 0.3,
             numFaces: 4,
           });
+          personDetector = await initPersonDetector(filesetResolver, delegate);
           const ready: WorkerOutMessage = { type: 'READY' };
           self.postMessage(ready);
           return;
@@ -131,6 +172,14 @@ self.onmessage = async (event: MessageEvent<WorkerInMessage>) => {
     try {
       const result = faceLandmarker.detect(frame);
       const numFaces = result.faceLandmarks?.length ?? 0;
+      let personPresent: boolean | null = null;
+      if (numFaces === 0 && personDetector) {
+        try {
+          personPresent = (personDetector.detect(frame).detections?.length ?? 0) > 0;
+        } catch {
+          personPresent = null;
+        }
+      }
       let isGazeDeviated = false;
       let pose: { yaw: number; pitch: number } | null = null;
 
@@ -150,6 +199,7 @@ self.onmessage = async (event: MessageEvent<WorkerInMessage>) => {
         payload: {
           requestId: data.requestId,
           numFaces,
+          personPresent,
           isGazeDeviated,
           ...(pose ? { yaw: Math.round(pose.yaw), pitch: Math.round(pose.pitch) } : {}),
           timestamp: data.timestamp ?? Date.now(),

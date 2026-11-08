@@ -1,5 +1,50 @@
 [
   {
+    "file": "admin-config/admin-rate-limits.controller.ts",
+    "controller": "AdminRateLimitsController",
+    "handler": "list",
+    "method": "GET",
+    "path": "/admin/rate-limits/",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-config/admin-rate-limits.controller.ts",
+    "controller": "AdminRateLimitsController",
+    "handler": "update",
+    "method": "PATCH",
+    "path": "/admin/rate-limits/:id",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-config/admin-retention.controller.ts",
+    "controller": "AdminRetentionController",
+    "handler": "status",
+    "method": "GET",
+    "path": "/admin/retention/",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
     "file": "admin-ops/admin-ops.controller.ts",
     "controller": "AdminOpsController",
     "handler": "auditLogs",
@@ -125,6 +170,201 @@
     "handler": "retrySession",
     "method": "POST",
     "path": "/admin/ops/sessions/:id/retry",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-ops/admin-outbox.controller.ts",
+    "controller": "AdminOutboxController",
+    "handler": "outbox",
+    "method": "GET",
+    "path": "/admin/ops/outbox",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-ops/admin-outbox.controller.ts",
+    "controller": "AdminOutboxController",
+    "handler": "outboxDetail",
+    "method": "GET",
+    "path": "/admin/ops/outbox/:id",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-ops/admin-outbox.controller.ts",
+    "controller": "AdminOutboxController",
+    "handler": "retry",
+    "method": "POST",
+    "path": "/admin/ops/outbox/:id/retry",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-ops/admin-outbox.controller.ts",
+    "controller": "AdminOutboxController",
+    "handler": "workers",
+    "method": "GET",
+    "path": "/admin/ops/workers",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-ops/admin-trends.controller.ts",
+    "controller": "AdminTrendsController",
+    "handler": "trend",
+    "method": "GET",
+    "path": "/admin/ops/trends/:metric",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-users/admin-organizations.controller.ts",
+    "controller": "AdminOrganizationsController",
+    "handler": "detail",
+    "method": "GET",
+    "path": "/admin/organizations/:id",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-users/admin-organizations.controller.ts",
+    "controller": "AdminOrganizationsController",
+    "handler": "list",
+    "method": "GET",
+    "path": "/admin/organizations/",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-users/admin-organizations.controller.ts",
+    "controller": "AdminOrganizationsController",
+    "handler": "members",
+    "method": "GET",
+    "path": "/admin/organizations/:id/members",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-users/admin-users.controller.ts",
+    "controller": "AdminUsersController",
+    "handler": "detail",
+    "method": "GET",
+    "path": "/admin/users/:id",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-users/admin-users.controller.ts",
+    "controller": "AdminUsersController",
+    "handler": "list",
+    "method": "GET",
+    "path": "/admin/users/",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-users/admin-users.controller.ts",
+    "controller": "AdminUsersController",
+    "handler": "lock",
+    "method": "POST",
+    "path": "/admin/users/:id/lock",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-users/admin-users.controller.ts",
+    "controller": "AdminUsersController",
+    "handler": "roles",
+    "method": "PUT",
+    "path": "/admin/users/:id/roles",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-users/admin-users.controller.ts",
+    "controller": "AdminUsersController",
+    "handler": "unlock",
+    "method": "POST",
+    "path": "/admin/users/:id/unlock",
     "guards": [
       "RolesGuard"
     ],

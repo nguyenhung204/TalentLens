@@ -12,6 +12,28 @@ export type OutboxWriteClient = PoolClient;
 /** An outbox row claimed by a relay, carrying the lease that guards its outcome. */
 export type ClaimedOutboxEvent = OutboxEvent & { lease_token: string };
 
+/** Admin outbox list row (no payload; error message cut to 500 chars). */
+export interface OutboxAdminRow {
+  id: string;
+  topic: string;
+  event_type: string;
+  aggregate_type: string;
+  aggregate_id: string;
+  status: OutboxEvent['status'];
+  retry_count: number;
+  error_message: string | null;
+  created_at: Date;
+  next_attempt_at: Date | null;
+}
+
+export interface OutboxAdminFilter {
+  status: 'pending' | 'failed';
+  topic?: string;
+}
+
+const ADMIN_COLUMNS = `id, topic, event_type, aggregate_type, aggregate_id, status,
+  retry_count, LEFT(error_message, 500) AS error_message, created_at, next_attempt_at`;
+
 export interface OutboxBacklog {
   pending: string;
   failed: string;
@@ -141,5 +163,41 @@ export class OutboxEventRepository extends BaseRepository {
        WHERE status IN ('pending', 'failed')`,
     );
     return result.rows[0];
+  }
+
+  /** Admin console list (E3): newest first, total kept past the last page. */
+  async listAdmin(
+    filter: OutboxAdminFilter,
+    page: { limit: number; offset: number },
+  ): Promise<{ rows: OutboxAdminRow[]; total: number }> {
+    const result = await this.query<
+      Partial<OutboxAdminRow> & { total: number }
+    >(
+      `WITH filtered AS (
+         SELECT ${ADMIN_COLUMNS} FROM outbox_events
+          WHERE status = $1 AND ($2::text IS NULL OR topic = $2))
+       SELECT f.*, t.total
+         FROM (SELECT COUNT(*)::int AS total FROM filtered) t
+         LEFT JOIN LATERAL (
+           SELECT * FROM filtered ORDER BY created_at DESC, id DESC
+            LIMIT $3 OFFSET $4
+         ) f ON TRUE
+        ORDER BY f.created_at DESC, f.id DESC`,
+      [filter.status, filter.topic ?? null, page.limit, page.offset],
+    );
+    const total = Number(result.rows[0]?.total ?? 0);
+    // A page past the end yields one all-NULL row that still carries `total`.
+    const rows = result.rows.filter((row) => row.id) as OutboxAdminRow[];
+    return { rows, total };
+  }
+
+  /** Admin console detail (E4): list columns + payload (caller redacts). */
+  findAdminById(
+    id: string,
+  ): Promise<(OutboxAdminRow & { payload: unknown }) | null> {
+    return this.queryOne<OutboxAdminRow & { payload: unknown }>(
+      `SELECT ${ADMIN_COLUMNS}, payload FROM outbox_events WHERE id = $1`,
+      [id],
+    );
   }
 }

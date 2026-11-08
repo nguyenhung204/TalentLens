@@ -39,6 +39,9 @@ function fakeDatabase(rows: MediaRow[], { lockGranted = true } = {}) {
         .slice(0, limit);
       return { rows: page.map((row) => ({ ...row })), rowCount: page.length };
     }
+    if (sql.includes('maintenance_job_runs')) {
+      return { rows: [], rowCount: 1 };
+    }
     if (sql.startsWith('DELETE FROM interview_media')) {
       const index = table.findIndex((row) => row.id === params[0]);
       if (index >= 0) table.splice(index, 1);
@@ -178,7 +181,13 @@ describe('RetentionService.purgeExpiredMedia', () => {
 
   it('releases the lock and the connection even when the purge throws', async () => {
     const { db, lockClient } = fakeDatabase(mediaRows(1));
-    db.query.mockRejectedValueOnce(new Error('statement timeout'));
+    const select = db.query.getMockImplementation()!;
+    db.query.mockImplementation(async (sql: string, params: unknown[]) => {
+      if (sql.includes('FROM interview_media AS media')) {
+        throw new Error('statement timeout');
+      }
+      return select(sql, params);
+    });
     const minio = { removeObject: jest.fn() };
 
     await expect(makeService(db, minio, 2).purgeExpiredMedia()).rejects.toThrow(

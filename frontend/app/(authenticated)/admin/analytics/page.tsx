@@ -1,167 +1,137 @@
 'use client';
 
-import { useEffect } from 'react';
-import { useI18n, type TFunction } from '@/lib/i18n';
-import { useAnalyticsStore } from '@/stores/analytics-store';
-import { Button } from '@/components/ui/button';
+import { Suspense } from 'react';
 import { Card } from '@/components/ui/card';
-import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ErrorBanner, PageHeader } from '@/components/admin/admin-ui';
-
-/**
- * Shown for an average that has no data (no completed session in range).
- * Plain hyphen, per the zero-em-dash UI rule.
- */
-const NO_DATA = '-';
+import { ChartFrame, type ChartState } from '@/components/admin/charts/chart-frame';
+import { NO_VALUE, formatNumber, isAllEmpty, seriesColor } from '@/components/admin/charts/format';
+import { RangeSelect } from '@/components/admin/charts/range-select';
+import { TrendCard } from '@/components/admin/charts/trend-card';
+import { TrendChart } from '@/components/admin/charts/trend-chart';
+import { completionRateBuckets, computeAnalyticsKpis } from '@/features/admin/analytics-kpis';
+import { useRangeParam } from '@/hooks/admin/use-range-param';
+import { useTrend } from '@/hooks/admin/use-trend';
+import { useI18n, type TFunction } from '@/lib/i18n';
 
 /** Localized duration, e.g. "3 phút 5 giây" / "3m 5s". */
-function formatDuration(seconds: number | null | undefined, t: TFunction): string {
-  if (seconds == null || !Number.isFinite(seconds)) return NO_DATA;
+function formatDuration(seconds: number | null, t: TFunction): string {
+  if (seconds === null || !Number.isFinite(seconds)) return NO_VALUE;
   const total = Math.max(0, Math.round(seconds));
-  const mins = Math.floor(total / 60);
-  const secs = total % 60;
-  return t('admin.analytics.duration', { minutes: mins, seconds: secs });
+  return t('admin.analytics.duration', { minutes: Math.floor(total / 60), seconds: total % 60 });
 }
 
 /** Access is enforced once by the admin layout (AdminGuard); no per-page check. */
 export default function AnalyticsPage() {
-  const { t } = useI18n();
-  const { metrics, isLoading, error, filters, fetchAnalytics, setFilters } =
-    useAnalyticsStore();
-  const rangeValid = Boolean(
-    filters.periodStart && filters.periodEnd && filters.periodStart <= filters.periodEnd,
+  return (
+    <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+      <Analytics />
+    </Suspense>
   );
+}
 
-  useEffect(() => {
-    void fetchAnalytics();
-  }, [fetchAnalytics]);
+function Analytics() {
+  const { t, locale } = useI18n();
+  const [range, setRange] = useRangeParam();
+  const sessions = useTrend('sessions', range);
+  const quality = useTrend('quality', range);
+  const loading = sessions.isLoading || quality.isLoading;
+  const failed = sessions.isError || quality.isError;
+  const kpis =
+    sessions.data && quality.data
+      ? computeAnalyticsKpis(sessions.data.buckets, quality.data.buckets)
+      : null;
+  const rateBuckets = sessions.data ? completionRateBuckets(sessions.data.buckets) : [];
+  const rateState: ChartState = sessions.isLoading
+    ? 'loading'
+    : sessions.isError || !sessions.data
+      ? 'error'
+      : isAllEmpty(rateBuckets, ['rate'])
+        ? 'empty'
+        : 'ready';
+
+  const tiles = [
+    { key: 'total', label: t('analytics.totalSessions'), value: kpis ? formatNumber(kpis.totalSessions, locale) : NO_VALUE },
+    { key: 'completed', label: t('analytics.completedSessions'), value: kpis ? formatNumber(kpis.completedSessions, locale) : NO_VALUE },
+    {
+      key: 'rate',
+      label: t('adminConsole.analytics.completionRate'),
+      value: kpis?.completionRate != null ? `${Math.round(kpis.completionRate * 100)}%` : NO_VALUE,
+    },
+    { key: 'duration', label: t('analytics.avgDuration'), value: formatDuration(kpis?.avgDurationSec ?? null, t) },
+    {
+      key: 'score',
+      label: t('analytics.avgScore'),
+      value: kpis?.avgScore != null ? `${formatNumber(kpis.avgScore, locale, 1)} / 10` : NO_VALUE,
+    },
+  ];
 
   return (
     <div className="space-y-5">
       <PageHeader
         title={t('analytics.title')}
-        subtitle={t('admin.analytics.subtitle')}
-        actions={
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={!rangeValid}
-            loading={isLoading}
-            onClick={() => void fetchAnalytics()}
-          >
-            {t('admin.common.refresh')}
-          </Button>
-        }
+        subtitle={t('adminConsole.analytics.subtitle')}
+        actions={<RangeSelect value={range} onChange={setRange} />}
       />
-
-      {error && <ErrorBanner message={error} onRetry={() => void fetchAnalytics()} />}
-
-      <Card>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="space-y-1">
-            <label
-              htmlFor="analytics-period-start"
-              className="block text-[12px] font-medium uppercase tracking-wide text-muted"
-            >
-              {t('analytics.periodStart')}
-            </label>
-            <input
-              id="analytics-period-start"
-              type="date"
-              value={filters.periodStart}
-              max={filters.periodEnd || undefined}
-              aria-invalid={!rangeValid || undefined}
-              aria-describedby={!rangeValid ? 'analytics-range-error' : undefined}
-              onChange={(e) => setFilters({ periodStart: e.target.value })}
-              className="field-control"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label
-              htmlFor="analytics-period-end"
-              className="block text-[12px] font-medium uppercase tracking-wide text-muted"
-            >
-              {t('analytics.periodEnd')}
-            </label>
-            <input
-              id="analytics-period-end"
-              type="date"
-              value={filters.periodEnd}
-              min={filters.periodStart || undefined}
-              aria-invalid={!rangeValid || undefined}
-              aria-describedby={!rangeValid ? 'analytics-range-error' : undefined}
-              onChange={(e) => setFilters({ periodEnd: e.target.value })}
-              className="field-control"
-            />
-          </div>
-        </div>
-        {!rangeValid && (
-          <p id="analytics-range-error" role="alert" className="mt-3 text-[12px] text-destructive">
-            {t('admin.common.rangeInvalid')}
-          </p>
-        )}
-      </Card>
-
-      {isLoading ? (
-        <MetricsSkeletons />
-      ) : (
-        metrics && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <MetricCard
-                label={t('analytics.totalSessions')}
-                value={String(metrics.totalSessions)}
-              />
-              <MetricCard
-                label={t('analytics.completedSessions')}
-                value={String(metrics.completedSessions)}
-              />
-              <MetricCard
-                label={t('analytics.avgScore')}
-                value={
-                  metrics.averageScore != null && Number.isFinite(metrics.averageScore)
-                    ? `${metrics.averageScore.toFixed(1)} / 10`
-                    : NO_DATA
-                }
-              />
-              <MetricCard
-                label={t('analytics.avgDuration')}
-                value={formatDuration(metrics.averageDuration, t)}
-              />
-            </div>
-            {metrics.totalSessions === 0 && (
-              <EmptyState
-                title={t('admin.analytics.empty')}
-                description={t('admin.analytics.emptyHint')}
-              />
-            )}
-          </div>
-        )
+      {failed && (
+        <ErrorBanner
+          message={t('admin.analytics.loadError')}
+          onRetry={() => {
+            void sessions.refetch();
+            void quality.refetch();
+          }}
+        />
       )}
-    </div>
-  );
-}
-
-function MetricCard({ label, value }: { label: string; value: string }) {
-  return (
-    <Card className="flex flex-col items-center justify-center text-center">
-      <span className="text-[28px] font-semibold tabular-nums text-accent">{value}</span>
-      <span className="mt-2 text-[13px] text-muted">{label}</span>
-    </Card>
-  );
-}
-
-function MetricsSkeletons() {
-  return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      {Array.from({ length: 4 }).map((_, i) => (
-        <Card key={i} className="flex flex-col items-center justify-center gap-2">
-          <Skeleton className="h-9 w-20" />
-          <Skeleton className="h-4 w-28" />
-        </Card>
-      ))}
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+        {tiles.map((tile) => (
+          <Card key={tile.key} data-testid={`kpi-${tile.key}`} className="flex flex-col gap-1">
+            <span className="text-[12px] text-muted">{tile.label}</span>
+            {loading ? (
+              <Skeleton className="h-7 w-20" />
+            ) : (
+              <span className="text-[24px] font-semibold tabular-nums text-foreground">{tile.value}</span>
+            )}
+          </Card>
+        ))}
+      </div>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <TrendCard
+          metric="sessions"
+          range={range}
+          title={t('adminConsole.analytics.sessionsPerDay')}
+          series={[
+            { key: 'created', labelKey: 'adminConsole.series.created', color: seriesColor(0), kind: 'bar' },
+            { key: 'completed', labelKey: 'adminConsole.series.completed', color: seriesColor(1), kind: 'bar' },
+          ]}
+        />
+        <ChartFrame
+          title={t('adminConsole.analytics.completionPerDay')}
+          state={rateState}
+          onRetry={() => void sessions.refetch()}
+          height={220}
+        >
+          {sessions.data && (
+            <TrendChart
+              data={rateBuckets}
+              unit={sessions.data.unit}
+              height={220}
+              series={[{ key: 'rate', labelKey: 'adminConsole.series.ratePercent', color: seriesColor(0), kind: 'line', digits: 1 }]}
+            />
+          )}
+        </ChartFrame>
+        <TrendCard
+          metric="quality"
+          range={range}
+          title={t('adminConsole.analytics.durationPerDay')}
+          series={[{ key: 'avgDurationSec', labelKey: 'adminConsole.series.avgDurationSec', color: seriesColor(0), kind: 'line' }]}
+        />
+        <TrendCard
+          metric="quality"
+          range={range}
+          title={t('adminConsole.analytics.scorePerDay')}
+          series={[{ key: 'avgScore', labelKey: 'adminConsole.series.avgScore', color: seriesColor(0), kind: 'line', digits: 1 }]}
+        />
+      </div>
     </div>
   );
 }

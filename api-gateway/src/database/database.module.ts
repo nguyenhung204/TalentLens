@@ -47,6 +47,10 @@ import { HrReportQueryRepository } from './repositories/hr-report-query.reposito
 import { HrMailQueryRepository } from './repositories/hr-mail-query.repository';
 import { HrStatsRepository } from './repositories/hr-stats.repository';
 import { BulkAudienceRepository } from './repositories/bulk-audience.repository';
+import { OpsTrendRepository } from './repositories/ops-trend.repository';
+import { OpsTrendEventsRepository } from './repositories/ops-trend-events.repository';
+import { AdminUserRepository } from './repositories/admin-user.repository';
+import { AdminOrganizationRepository } from './repositories/admin-organization.repository';
 
 const REPOSITORIES = [
   SessionRepository,
@@ -94,6 +98,10 @@ const REPOSITORIES = [
   HrMailQueryRepository,
   HrStatsRepository,
   BulkAudienceRepository,
+  OpsTrendRepository,
+  OpsTrendEventsRepository,
+  AdminUserRepository,
+  AdminOrganizationRepository,
 ];
 
 /**

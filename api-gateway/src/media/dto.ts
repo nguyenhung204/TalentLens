@@ -82,6 +82,7 @@ export class ReserveMediaChunkDto {
 /** Event types a browser may report (second_voice is server-only). */
 export const CLIENT_PROCTOR_EVENT_TYPES = [
   'face_missing',
+  'face_unrecognized',
   'multiple_faces',
   'looking_away',
   'low_light',

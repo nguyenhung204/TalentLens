@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   UnauthorizedException,
@@ -128,6 +129,13 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
+    // Only after a correct password, so the lock state never helps probing.
+    if (user.disabled_at) {
+      throw new ForbiddenException('Account disabled');
+    }
+
+    void this.userRepo.touchLastLogin?.(user.id)?.catch(() => null);
+
     if (user.roles.includes('candidate')) {
       void this.userRepo
         .linkCandidateByEmail?.(user.id, user.email)
@@ -152,6 +160,11 @@ export class AuthService {
 
     if (!user) {
       throw new UnauthorizedException('User not found');
+    }
+
+    if (user.disabled_at) {
+      await this.refreshTokenStore.revokeAll(user.id);
+      throw new UnauthorizedException('Account disabled');
     }
 
     return this.issueSession(user);

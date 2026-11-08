@@ -3,7 +3,6 @@
 import type { ElementType } from 'react';
 import {
   House,
-  Buildings,
   Briefcase,
   Question,
   UsersThree,
@@ -44,14 +43,14 @@ export const NAV_ITEMS: NavItem[] = [
   { href: '/reports', labelKey: 'nav.reports', icon: FileText, hrOnly: true },
   { href: '/settings', labelKey: 'nav.settings', icon: SlidersHorizontal, hrOnly: true },
   { href: '/candidate', labelKey: 'nav.home', icon: House, candidateOnly: true },
-  // Admin: operations first (the post-login landing page), then data and config.
-  // The full grouped admin menu lives in components/admin/admin-nav.tsx.
-  { href: '/admin/system', labelKey: 'admin.nav.system', icon: Pulse, adminOnly: true },
-  { href: '/admin/sessions', labelKey: 'admin.nav.sessions', icon: WarningCircle, adminOnly: true },
+  // Admin: one entry per console group (URL prefix). The group's own tabs
+  // live in components/admin/admin-nav.tsx (features/admin/nav-groups.ts).
+  { href: '/admin/monitor', labelKey: 'adminConsole.nav.monitor', icon: Pulse, adminOnly: true },
+  { href: '/admin/incidents', labelKey: 'adminConsole.nav.incidents', icon: WarningCircle, adminOnly: true },
+  { href: '/admin/people', labelKey: 'adminConsole.nav.people', icon: UsersThree, adminOnly: true },
+  { href: '/admin/config', labelKey: 'adminConsole.nav.config', icon: SlidersHorizontal, adminOnly: true },
+  { href: '/admin/analytics', labelKey: 'adminConsole.nav.analytics', icon: ChartBar, adminOnly: true },
   { href: '/question-bank', labelKey: 'nav.questionBank', icon: Question, adminOnly: true },
-  { href: '/admin/analytics', labelKey: 'nav.analytics', icon: ChartBar, adminOnly: true },
-  { href: '/admin/settings', labelKey: 'nav.platformSettings', icon: Buildings, adminOnly: true },
-  { href: '/admin/mail-designs', labelKey: 'nav.mailDesigns', icon: EnvelopeSimple, adminOnly: true },
 ];
 
 /** Resolves NAV_ITEMS against the current user's role, identically for Sidebar and MobileDrawer. */

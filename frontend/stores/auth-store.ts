@@ -3,6 +3,7 @@ import {
   apiFetch,
   endSession,
   fetchSession,
+  onSessionRefreshed,
 } from '@/lib/api-client';
 import type {
   AuthUser,
@@ -176,3 +177,14 @@ export const useAuthStore = create<AuthStore>((set) => ({
     return restoreSessionInFlight;
   },
 }));
+
+// A silent refresh (401 -> refresh -> retry) may carry new roles after an
+// admin changed them: follow it so the navigation updates without a reload.
+// Guarded: test doubles of the api-client module may omit this export.
+try {
+  onSessionRefreshed((user) => {
+    useAuthStore.setState({ isAuthenticated: true, user: toAuthUser(user) });
+  });
+} catch {
+  // No refresh notifications: the nav then follows on the next session restore.
+}

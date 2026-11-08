@@ -31,11 +31,11 @@ describe('HealthController', () => {
       controller as unknown as { dependencies: DependencyCheckerService }
     ).dependencies;
     jest.spyOn(checker, 'check').mockResolvedValue({
-      postgres: { status: 'up' },
-      redis: { status: 'up' },
-      kafka: { status: 'down', error: 'broker unavailable' },
-      temporal: { status: 'up' },
-      ai: { status: 'up' },
+      postgres: { status: 'up', latencyMs: 1 },
+      redis: { status: 'up', latencyMs: 1 },
+      kafka: { status: 'down', error: 'broker unavailable', latencyMs: 5 },
+      temporal: { status: 'up', latencyMs: 1 },
+      ai: { status: 'up', latencyMs: 1 },
     });
     const response = { status: jest.fn() } as any;
 

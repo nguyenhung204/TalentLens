@@ -5,6 +5,7 @@
 
 export type ProctorEventType =
   | 'face_missing'
+  | 'face_unrecognized'
   | 'multiple_faces'
   | 'looking_away'
   | 'low_light'
@@ -24,6 +25,7 @@ export type ProctorSeverity = 'info' | 'warning' | 'critical';
 /** Contract decision #6. */
 export const PROCTOR_SEVERITY: Record<ProctorEventType, ProctorSeverity> = {
   face_missing: 'warning',
+  face_unrecognized: 'info',
   multiple_faces: 'critical',
   looking_away: 'warning',
   low_light: 'info',
@@ -42,6 +44,7 @@ export const PROCTOR_SEVERITY: Record<ProctorEventType, ProctorSeverity> = {
 /** Minimum continuous duration before an episode is reported (decision #6). */
 export const PROCTOR_MIN_DURATION_MS = {
   face_missing: 3_000,
+  face_unrecognized: 3_000,
   multiple_faces: 1_500,
   looking_away: 3_000,
   low_light: 5_000,

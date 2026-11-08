@@ -222,15 +222,31 @@ cookie khỏi request.
 | 140 | GET | `/mail/:id` | `recruiter` | 200 |
 | 141 | POST | `/mail/:id/resend` | `recruiter` | 201 |
 | 142 | POST | `/mail/webhooks/resend` | `@Public` (HMAC) | 201 |
-| 143 | GET | `/hr/candidates` | `recruiter` | 200 |
-| 144 | GET | `/hr/reports` | `recruiter` | 200 |
-| 145 | GET | `/hr/mail` | `recruiter` | 200 |
-| 146 | GET | `/hr/campaign-groups` | `recruiter` | 200 |
-| 147 | GET | `/hr/stats` | `recruiter` | 200 |
-| 148 | POST | `/mail/bulk-send/audience` | `recruiter` | 200 |
-| 149 | POST | `/mail/bulk-send/by-filter` | `recruiter` | 200 |
+| 143 | GET | `/admin/ops/trends/:metric` | `admin` | 200 |
+| 144 | GET | `/admin/ops/workers` | `admin` | 200 |
+| 145 | GET | `/admin/ops/outbox` | `admin` | 200 |
+| 146 | GET | `/admin/ops/outbox/:id` | `admin` | 200 |
+| 147 | POST | `/admin/ops/outbox/:id/retry` | `admin` | 200 |
+| 148 | GET | `/admin/users` | `admin` | 200 |
+| 149 | GET | `/admin/users/:id` | `admin` | 200 |
+| 150 | PUT | `/admin/users/:id/roles` | `admin` | 200 |
+| 151 | POST | `/admin/users/:id/lock` | `admin` | 200 |
+| 152 | POST | `/admin/users/:id/unlock` | `admin` | 200 |
+| 153 | GET | `/admin/organizations` | `admin` | 200 |
+| 154 | GET | `/admin/organizations/:id` | `admin` | 200 |
+| 155 | GET | `/admin/organizations/:id/members` | `admin` | 200 |
+| 156 | GET | `/admin/rate-limits` | `admin` | 200 |
+| 157 | PATCH | `/admin/rate-limits/:id` | `admin` | 200 |
+| 158 | GET | `/admin/retention` | `admin` | 200 |
+| 159 | GET | `/hr/candidates` | `recruiter` | 200 |
+| 160 | GET | `/hr/reports` | `recruiter` | 200 |
+| 161 | GET | `/hr/mail` | `recruiter` | 200 |
+| 162 | GET | `/hr/campaign-groups` | `recruiter` | 200 |
+| 163 | GET | `/hr/stats` | `recruiter` | 200 |
+| 164 | POST | `/mail/bulk-send/audience` | `recruiter` | 200 |
+| 165 | POST | `/mail/bulk-send/by-filter` | `recruiter` | 200 |
 
-**Tổng: 149 endpoint REST.**
+**Tổng: 165 endpoint REST.**
 
 Lưu ý về quyền: `RolesGuard` mở rộng vai trò theo `ROLE_HIERARCHY` nên người dùng `admin` cũng qua được các route yêu cầu `recruiter` hoặc `candidate`; cột "Quyền" ghi vai trò khai báo trên route. Các POST không có `@HttpCode` trả mặc định `201`.
 
@@ -732,7 +748,7 @@ Chú thích trong DTO nêu ví dụ hợp lệ: `face_in_frame_ratio`, `silence_
 | `POST .../reserve-chunk` | `{ reservation_id, upload_url, minio_path, object_key, content_type, max_bytes, expires_in_seconds: 900 }` |
 | `POST .../verify-chunk` | `{ verified: true, byte_size }` |
 | `POST .../finalize-manifest` | `{ revision, chunk_count, is_complete: true }` |
-| `POST .../proctor-events` | `200` `{ accepted, dropped, captureFlags[] }` — lô `ProctorEventsBatchDto` (`events` tối đa 50, `recordingStartedAt?`); mỗi sự kiện có `clientEventId` (idempotent), `type` (`face_missing`, `multiple_faces`, `looking_away`, `low_light`, `tab_hidden`, `window_blur`, `fullscreen_exit`, `mic_muted`, `mic_ended`, `camera_ended`, `screen_ended`, `copy_paste`, `low_input_level`, `capture_flag`), `severity`, `startedAtMs`, `occurredAt`…; trần `150` dòng / 10 giây / session (vượt → `429`) và `2000` sự kiện / session |
+| `POST .../proctor-events` | `200` `{ accepted, dropped, captureFlags[] }` — lô `ProctorEventsBatchDto` (`events` tối đa 50, `recordingStartedAt?`); mỗi sự kiện có `clientEventId` (idempotent), `type` (`face_missing`, `face_unrecognized`, `multiple_faces`, `looking_away`, `low_light`, `tab_hidden`, `window_blur`, `fullscreen_exit`, `mic_muted`, `mic_ended`, `camera_ended`, `screen_ended`, `copy_paste`, `low_input_level`, `capture_flag`), `severity`, `startedAtMs`, `occurredAt`…; trần `150` dòng / 10 giây / session (vượt → `429`) và `2000` sự kiện / session |
 | `GET .../sessions/:sessionId` | Gói review đầy đủ (xem bên dưới) |
 
 **Cấu trúc phản hồi `GET /media/sessions/:sessionId`**
@@ -856,19 +872,53 @@ nghiệp vụ ở [tài liệu 05, F-H5](./05-dac-ta-chuc-nang.md) và [tài li�
 
 ## 7.19. Nhóm Vận hành quản trị (`/admin/ops`)
 
-`AdminOpsController` (`@UseGuards(RolesGuard)` + `@Roles(Role.Admin)` cấp class) phục vụ trang quản trị vận hành.
+`AdminOpsController`, `AdminTrendsController` và `AdminOutboxController` (đều `@UseGuards(RolesGuard)` + `@Roles(Role.Admin)` cấp class) phục vụ console quản trị (`/admin/monitor`, `/admin/incidents`).
+
+**Quy ước chung cho các danh sách mới của console** (job 005): trả `{ items, total, page, pageSize, totalPages }`, `page` bắt đầu từ 1 (tối đa 10 000, lớn hơn → `400`), `pageSize` mặc định 20, tối đa 100; `page` vượt `totalPages` trả `items: []` kèm `total` đúng. Lỗi nghiệp vụ trả `{ statusCode, message, code }` với `code` ∈ `SELF_TARGET`, `LAST_ADMIN`, `NOT_FAILED`, `INVALID_LIMIT`, `PAGE_TOO_DEEP`, `QUERY_TIMEOUT`, `TREND_TIMEOUT`, `TREND_UNAVAILABLE` (frontend dịch theo `code`). Khóa, mở khóa và đổi role trả `403` nếu chính người thao tác không còn là admin đang hoạt động.
 
 | Endpoint | Body / Query | Ghi chú |
 |----------|--------------|---------|
-| `GET /admin/ops/status` | — | Ảnh chụp "Tổng quan hệ thống": phụ thuộc, lag Kafka, phòng live (`active`/`capacity`/`mode`), rich media, outbox, dead letter, mail, `pipeline24h` (`evaluating`, `evaluationFailed`, `integrityMissing`), heartbeat worker. Mỗi phần thu thập độc lập; phần lỗi được liệt kê trong `errors[]` thay vì làm hỏng cả trang |
+| `GET /admin/ops/status` | — | Ảnh chụp "Tổng quan hệ thống": phụ thuộc, lag Kafka, phòng live (`active`/`capacity`/`mode`), rich media, outbox, dead letter, mail, `pipeline24h` (`evaluating`, `evaluationFailed`, `integrityMissing`), heartbeat worker. Mỗi phần thu thập độc lập; phần lỗi được liệt kê trong `errors[]` thay vì làm hỏng cả trang. Mỗi phụ thuộc có `latencyMs`; mỗi probe có timeout 2000 ms (quá hạn → `status: 'down'`, `error: 'timeout'`) |
+| `GET /admin/ops/trends/:metric` | `metric` ∈ `sessions`, `quality`, `mail`, `dead-letters`, `outbox`, `admin-actions`; `range` ∈ `24h`/`7d`/`30d`/`90d` (mặc định `7d`); giá trị khác → `400` | `{ metric, range, unit, timezone: 'Asia/Ho_Chi_Minh', series[], buckets: [{ t: '2026-11-08T00:00:00+07:00', <series>: number \| null }] }`. Đúng N bucket liên tục theo giờ VN (24h → 24 giờ; 7d/30d/90d → 7/30/90 ngày), zero-fill, bucket cuối là giờ/ngày hiện tại. Mỗi metric một SQL cố định, `statement_timeout` 5 s (quá hạn → `503 TREND_TIMEOUT`, lỗi DB khác → `503 TREND_UNAVAILABLE`), cache 60 s theo replica (không cache lỗi) |
+| `GET /admin/ops/workers` | — | `{ items: [{ name, kind: 'heartbeat' \| 'mail' \| 'probe', host, lastSeenAt, ageSeconds, status: 'up' \| 'down' \| 'unknown', meta }] }` từ `worker_heartbeats`, `mail_worker_heartbeats` (quá 60 s → `down`, tuổi tính bằng `NOW()` của Postgres) và probe ai-service / workflow-service |
+| `GET /admin/ops/outbox` | `status` ∈ `pending`/`failed` (mặc định `failed`), `topic?` (khớp chính xác), `page`, `pageSize` | Danh sách phân trang, mới nhất trước: `{ id, topic, eventType, aggregateType, aggregateId, status, retryCount, errorMessage (≤ 500 ký tự, đã che PII), createdAt, nextAttemptAt }`; **không** trả `payload` |
+| `GET /admin/ops/outbox/:id` | `:id` UUID | Một dòng như trên + `payload` (qua `redactPii`) + `openDeadLetterId` (dead letter `source = 'api-gateway.outbox'` còn mở, nếu có); không có → `404` |
+| `POST /admin/ops/outbox/:id/retry` | — | Dòng phải `failed` (khác → `409 NOT_FAILED`, không có → `404`). Có dead letter mở → ủy quyền `ReplayDeadLetterUseCase` (reset outbox, đánh dấu DLQ `replayed`, audit `dead_letter.replay`), trả `{ id, status: 'pending', via: 'dead_letter' }`; không có → reset trong transaction kèm audit `outbox.retry`, trả `via: 'direct'`. Hai admin retry cùng lúc: người sau nhận `409` |
 | `GET /admin/ops/dead-letters` | `DeadLetterListQueryDto`: `topic`, `source`, `status` (`open`/`replayed`/`discarded`/`all`), `q`, `limit` (1–100), `offset` | Danh sách sự kiện dead-letter (đã che PII) |
 | `GET /admin/ops/dead-letters/:id` | `:id` UUID | Chi tiết một dead letter |
 | `POST /admin/ops/dead-letters/replay-batch` | `{ ids[] }` (1–100 UUID) | `200` `{ results[] }` |
 | `POST /admin/ops/dead-letters/:id/replay` | — | Phát lại một dead letter |
 | `POST /admin/ops/dead-letters/:id/discard` | `{ note }` (3–1000 ký tự) | Bỏ qua kèm ghi chú |
-| `GET /admin/ops/audit-logs` | `AuditLogQueryDto`: `actor`, `action`, `entityType`, `entityId`, `from`, `to`, `cursor`, `limit` (1–200) | Audit log toàn hệ thống, phân trang theo cursor |
-| `GET /admin/ops/sessions` | query `status` ∈ `awaiting_media`, `completed`, `evaluating`, `evaluation_failed`, `media_failed`, `system_failed` (không truyền = tất cả; giá trị khác → `400`) | Phiên có vấn đề sau phỏng vấn |
+| `GET /admin/ops/audit-logs` | `AuditLogQueryDto`: `actor`, `action`, `entityType`, `entityId`, `from`, `to`, `cursor`, `limit` (1–200); thêm `page`, `pageSize` (1–100) | Audit log toàn hệ thống. Không có `page` → phân trang theo cursor `{ items, nextCursor }` như cũ. Có `page` → danh sách phân trang số; chỉ xem được 10 000 dòng đầu (`page × pageSize > 10000` → `400 PAGE_TOO_DEEP`, nên lọc theo khoảng ngày); count/trang quá 5 giây → `503 QUERY_TIMEOUT` |
+| `GET /admin/ops/sessions` | query `status` ∈ `awaiting_media`, `completed`, `evaluating`, `evaluation_failed`, `media_failed`, `system_failed` (không truyền = tất cả; giá trị khác → `400`), `days` (1–90, mặc định 30), `page`, `pageSize` | Phiên có vấn đề sau phỏng vấn, phân trang phía server (đã bỏ trần 200 dòng và các trường `limit`/`capped`) |
 | `POST /admin/ops/sessions/:id/retry` | `{ step }` với `step` ∈ `rich_media`, `integrity` | Chạy lại một bước hậu xử lý |
+
+### Người dùng và tổ chức (`/admin/users`, `/admin/organizations`)
+
+`AdminUsersController`, `AdminOrganizationsController` (module `admin-users`, `RolesGuard` + `@Roles(Role.Admin)` cấp class). `:id` không phải UUID → `400`.
+
+| Endpoint | Body / Query | Ghi chú |
+|----------|--------------|---------|
+| `GET /admin/users` | `page`, `pageSize`, `q?` (≤ 100 ký tự, tìm email / họ tên, `%`/`_` được escape), `role?` ∈ `admin`/`recruiter`/`candidate`, `status?` ∈ `active`/`disabled` | Danh sách `AdminUserView { id, email, fullName, roles, disabledAt, disabledReason, lastLoginAt, createdAt, organizations: [{ id, name, role }] (tối đa 3), organizationCount }` |
+| `GET /admin/users/:id` | — | Một `AdminUserView`; không có → `404` |
+| `PUT /admin/users/:id/roles` | `{ admin: boolean, recruiter: boolean }` | Chỉ thêm/bỏ `admin` và `recruiter`, không bao giờ đụng `candidate`. Tự bỏ admin → `409 SELF_TARGET`; bỏ admin hoạt động cuối cùng → `409 LAST_ADMIN`. Thành công: audit `admin_user.roles_change` (`{ before, after }`) cùng transaction, rồi thu hồi access token của user (giữ refresh: request kế tiếp bị `401`, frontend refresh và nhận roles mới). Trả `{ user, sessionRevocation: 'done' \| 'deferred' }`. Không đổi gì → `200`, không audit, không có `sessionRevocation` |
+| `POST /admin/users/:id/lock` | `{ reason }` (3–500 ký tự) | Khóa tài khoản: tự khóa → `409 SELF_TARGET`; khóa admin hoạt động cuối → `409 LAST_ADMIN`; đã khóa → `200` không ghi audit lần nữa. Thành công: audit `admin_user.lock`, thu hồi mọi refresh token + access token, ngắt socket HR. Trả `{ user, sessionRevocation: 'done' \| 'deferred' }` (`deferred` khi Redis lỗi: phiên cũ hết hạn trong ≤ 15 phút) |
+| `POST /admin/users/:id/unlock` | — | Mở khóa, audit `admin_user.unlock`; đã mở → `200` không audit. Mốc thu hồi còn biên 5 giây được kéo về hiện tại để đăng nhập ngay sau khi mở khóa không bị chặn |
+| `GET /admin/organizations` | `page`, `pageSize`, `q?` | `{ id, name, slug, emailDomain, createdAt, memberCount, campaignCount, sessionCount, lastSessionAt }` (chỉ đọc) |
+| `GET /admin/organizations/:id` | — | Một tổ chức như trên; không có → `404` |
+| `GET /admin/organizations/:id/members` | `page`, `pageSize` | `{ userId, email, fullName, orgRole, roles, disabledAt, lastLoginAt, joinedAt }`; tổ chức không có → `404` |
+
+Mọi thao tác ghi chạy dưới khóa `SELECT ... FOR UPDATE ORDER BY id` trên tập admin đang hoạt động, nên hai admin hạ quyền lẫn nhau cùng lúc không thể làm hệ thống hết admin (chi tiết ở tài liệu 14).
+
+### Cấu hình (`/admin/rate-limits`, `/admin/retention`)
+
+`AdminRateLimitsController`, `AdminRetentionController` (module `admin-config`, `RolesGuard` + `@Roles(Role.Admin)` cấp class).
+
+| Endpoint | Body / Query | Ghi chú |
+|----------|--------------|---------|
+| `GET /admin/rate-limits` | — | `{ items: [{ id, endpointPattern, httpMethod, maxRequests, windowSeconds, exempt, isCatchAll }], reloadIntervalSeconds: 60, builtInExempt: string[] }`; dòng catch-all `/*` đứng đầu |
+| `PATCH /admin/rate-limits/:id` | `{ maxRequests?, windowSeconds?, exempt? }` | Chỉ sửa giới hạn (không tạo/xoá dòng, không sửa pattern/method). `maxRequests` nguyên 1–100000, `windowSeconds` nguyên 1–86400; dòng `/*` phải cho ít nhất 1 request/giây (`maxRequests ≥ windowSeconds`) và không được `exempt`; body rỗng cũng bị từ chối. Sai → `400 INVALID_LIMIT`; không có → `404`. Thành công: khóa dòng, cập nhật + audit `rate_limit.update` (`{ before, after, endpointPattern, httpMethod }`) cùng transaction, replica hiện tại nạp lại ngay, replica khác trong ≤ 60 giây. Ghi đè sau thắng (last write wins) |
+| `GET /admin/retention` | — | `{ policy: { enabled, defaultDays, batchSize, maxBatchesPerRun, intervalHours: 24 }, lastRun: { status, host, startedAt, finishedAt, summary: { scanned, removed, failed, skipped }, error } \| null, nextRunEstimate, expiredBacklog, expiredBacklogCapped }`. `policy` đọc từ env (cùng hàm với job); `nextRunEstimate` = `finishedAt + 24h` (chỉ ước tính); `expiredBacklog` đếm tối đa 10 000 |
 
 ## 7.20. Nhóm Email (`/mail`)
 
@@ -995,7 +1045,8 @@ Redis lỗi thì **fail open** (cho qua); `ROUTE_THROTTLE_DISABLED=true` tắt h
 
 - **Khớp pattern**: so với *route template* của Express (ví dụ `/cv/:fileId/analyze`, không phải URL thực), `*` là ký tự đại diện, các ký tự regex khác được escape; bỏ query string và dấu `/` cuối.
 - **Chọn dòng áp dụng** (xác định, không phụ thuộc thứ tự): phần literal dài nhất thắng, rồi dòng có `http_method` cụ thể hơn dòng áp dụng mọi method (`NULL`), rồi ít `*` hơn, cuối cùng theo `id`. Dòng `exempt = true` là allowlist (khớp thì không bị giới hạn).
-- **Không bao giờ bị giới hạn** (danh sách cứng trong `RateLimitService`): `/health*`, `/metrics`, `/socket.io*`, `/internal/*`, `/auth/refresh`, `/interviews/*`, `/media/*`.
+- **Không bao giờ bị giới hạn** (danh sách cứng trong `RateLimitService`): `/health*`, `/metrics`, `/socket.io*`, `/internal/*`, `/auth/refresh`, `/auth/login`, `/admin/rate-limits*`, `/interviews/*`, `/media/*`. Hai mục `/auth/login` và `/admin/rate-limits*` bảo đảm một giới hạn sai không thể khóa admin khỏi việc sửa lại (`/auth/login` vẫn có `@RouteThrottle` riêng).
+- **Sửa qua console**: `PATCH /admin/rate-limits/:id` (mục 7.19) chỉ sửa `max_requests`, `window_seconds`, `exempt` trong biên an toàn và ghi audit.
 - **Khoá đếm**: theo user (`sub` trong JWT); request ẩn danh (route public) dùng `ip:<hop đầu của X-Forwarded-For>` chứ không bị bỏ qua. Sorted set Redis `rate_limit:{id}:{METHOD:}{pattern}` (có tiền tố `METHOD:` khi dòng gắn method), `EXPIRE` = cửa sổ + 1 giây.
 - **Nạp cấu hình**: lúc khởi động rồi **mỗi 60 giây** (sửa bảng có hiệu lực không cần khởi động lại); nếu nạp lỗi thì giữ bộ cấu hình tốt gần nhất; nếu chưa áp dụng migration 53 (thiếu cột) thì lùi về câu truy vấn cũ không có `http_method`/`exempt`.
 - **Fail open**: lỗi Redis hoặc lỗi trong guard đều cho request đi qua. `ROUTE_THROTTLE_DISABLED=true` tắt cả `RateLimitGuard` lẫn `RouteThrottleGuard`.

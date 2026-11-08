@@ -8,6 +8,7 @@ export type ProctoringEventSource = 'client' | 'server';
 export type ProctoringSeverity = 'info' | 'warning' | 'critical';
 export type ProctoringEventType =
   | 'face_missing'
+  | 'face_unrecognized'
   | 'multiple_faces'
   | 'looking_away'
   | 'low_light'
@@ -59,6 +60,7 @@ export const PROCTOR_EVENT_SEVERITY: Record<
   ProctoringSeverity
 > = {
   face_missing: 'warning',
+  face_unrecognized: 'info',
   multiple_faces: 'critical',
   looking_away: 'warning',
   low_light: 'info',

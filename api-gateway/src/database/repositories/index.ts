@@ -47,3 +47,7 @@ export { HrReportQueryRepository } from './hr-report-query.repository';
 export { HrMailQueryRepository } from './hr-mail-query.repository';
 export { HrStatsRepository } from './hr-stats.repository';
 export { BulkAudienceRepository } from './bulk-audience.repository';
+export { OpsTrendRepository } from './ops-trend.repository';
+export { OpsTrendEventsRepository } from './ops-trend-events.repository';
+export { AdminUserRepository } from './admin-user.repository';
+export { AdminOrganizationRepository } from './admin-organization.repository';

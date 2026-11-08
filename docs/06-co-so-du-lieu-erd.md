@@ -5,8 +5,8 @@
 > trúc, vừa lý giải các quyết định lược đồ có ảnh hưởng đến độ tin cậy, tính bất biến
 > của dữ liệu, và khả năng vận hành độc lập giữa các thành phần.*
 
-Nguồn: 54 tệp SQL trong `docker/init-db/` (`00-temporal-db.sql` đến
-`56-hr-campaign-views-indexes.sql`; không có tệp số 29, 35, 38, 55 và số 22 có hai tệp), chạy tuần tự theo tên tệp bởi entrypoint của
+Nguồn: 56 tệp SQL trong `docker/init-db/` (`00-temporal-db.sql` đến
+`57-admin-console.sql`; không có tệp số 29, 35, 38 và số 22 có hai tệp), chạy tuần tự theo tên tệp bởi entrypoint của
 PostgreSQL khi volume còn rỗng, và bởi job `db-migrations` (`docker/run-migrations.sh`) khi nâng cấp volume đã có. Migration **không dùng công cụ ORM**, mỗi tệp là một bước cộng dồn, có
 `CREATE TABLE IF NOT EXISTS` hoặc `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` để đảm bảo
 idempotent.
@@ -893,7 +893,7 @@ erDiagram
 | `proctoring_events` | `UNIQUE (session_id, client_event_id)` (migration 43) |
 | `evaluation_runs` | Partial unique index `ux_evaluation_runs_session_running (session_id) WHERE status = 'running'` — mỗi phiên chỉ có tối đa một lượt chấm lại đang chạy (migration 44) |
 
-**`proctoring_events.type`** — 15 giá trị (CHECK ở migration 43): `face_missing`, `multiple_faces`, `looking_away`, `low_light`, `tab_hidden`, `window_blur`, `fullscreen_exit`, `mic_muted`, `mic_ended`, `camera_ended`, `screen_ended`, `copy_paste`, `low_input_level`, `second_voice`, `capture_flag`. Đây là bằng chứng cho người duyệt, không phải phán quyết tự động. Index: `idx_proctoring_events_session_start (session_id, started_at_ms)` và `idx_proctoring_events_session_created (session_id, created_at)`.
+**`proctoring_events.type`** — 16 giá trị (CHECK ở migration 43, thay ở migration 55): `face_missing` (không có ai trong khung hình), `face_unrecognized` (có người nhưng không đọc được khuôn mặt, chỉ `info`), `multiple_faces`, `looking_away`, `low_light`, `tab_hidden`, `window_blur`, `fullscreen_exit`, `mic_muted`, `mic_ended`, `camera_ended`, `screen_ended`, `copy_paste`, `low_input_level`, `second_voice`, `capture_flag`. Đây là bằng chứng cho người duyệt, không phải phán quyết tự động. Index: `idx_proctoring_events_session_start (session_id, started_at_ms)` và `idx_proctoring_events_session_created (session_id, created_at)`.
 
 **`transcript_corrections`** — nhật ký chỉnh sửa transcript chỉ-thêm (append-only) của HR: mỗi lần sửa thêm một hàng giữ `previous_text` (hàng đầu của một câu là bản STT gốc); index `idx_transcript_corrections_session (session_id, question_index, corrected_at)`. Cột tương ứng `interview_qa.answer_text_corrected_at/by` và `interview_sessions.transcript_corrected_at`.
 

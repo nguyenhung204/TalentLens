@@ -61,7 +61,7 @@ Nếu gửi thư thất bại, token bị thu hồi và chỉ ghi log lỗi.
 | Thuật toán | `RS256` (RSA-SHA256), khoá 2048 bit |
 | Nơi lưu | Cookie httpOnly `access_token`, path `/` |
 | TTL | `JWT_ACCESS_EXPIRY_SECONDS`, mặc định **900 giây** |
-| Payload | `sub`, `email`, `roles`, `iat`, `exp` (+ `session_id`, `campaign_id`, `candidate_id`, `invite_id` với token phạm vi session) |
+| Payload | `sub`, `email`, `roles`, `iat`, `iat_ms` (mili giây, để so với mốc thu hồi), `exp` (+ `session_id`, `campaign_id`, `candidate_id`, `invite_id` với token phạm vi session) |
 | Thứ tự lấy khoá | Tệp (`JWT_*_KEY_PATH`; đặt mà tệp không tồn tại thì dừng, không lùi sang nguồn khác) → biến môi trường (`JWT_*_KEY`) → sinh mới lúc khởi động (chỉ dev) |
 | Cài đặt | Tự viết bằng `crypto` của Node.js |
 
@@ -106,6 +106,56 @@ duyệt phát lại token đã chết.
 `assertTrustedCookieOrigin`: khi `COOKIE_SAMESITE=none`, request có `Origin` (hoặc `Referer`)
 ngoài allowlist `CORS_ORIGINS`, hoặc không có cả hai, bị từ chối `403` (chống CSRF); với `lax` /
 `strict` trình duyệt đã chặn POST chéo site nên bước này bỏ qua.
+
+### Khóa tài khoản và thu hồi phiên
+
+Admin khóa/mở tài khoản và đổi role qua `/admin/users` (tài liệu 07, mục 7.19). Trạng thái khóa nằm ở cột
+`users.disabled_at` / `disabled_by` / `disabled_reason` (migration `57-admin-console.sql`); lịch sử nằm trong audit.
+
+| Tình huống | Hành vi |
+|------------|---------|
+| User bị khóa đăng nhập | Mật khẩu đúng nhưng `disabled_at` khác null → `403 { message: 'Account disabled' }`. Chỉ trả **sau khi** mật khẩu đúng, nên không mở thêm đường dò email |
+| User bị khóa refresh | `401` và `revokeAll` mọi refresh token còn lại |
+| Access token cũ của user bị khóa | `401` ở request kế tiếp (thường ≤ 1 giây) nhờ mốc thu hồi Redis bên dưới |
+| Socket HR (`/events`) đang mở | Bị ngắt: `server.in('user:<id>').disconnectSockets(true)` (chạy xuyên pod nhờ `RedisIoAdapter`); handshake mới cũng kiểm mốc thu hồi |
+| Đổi role | Chỉ thu hồi access token, **giữ** refresh: request kế tiếp `401`, frontend refresh và nhận token mang roles mới, không phải đăng nhập lại |
+| Đăng nhập thành công | Cập nhật `users.last_login_at` (lỗi ghi bị bỏ qua, không chặn đăng nhập) |
+
+**Mốc thu hồi** — `TokenRevocationService` (`auth/token-revocation.service.ts`) ghi khoá Redis
+`auth:revoked_at:<userId>` = thời điểm lấy từ lệnh Redis `TIME` (một nguồn đồng hồ cho mọi replica), TTL =
+`max(JWT_ACCESS_EXPIRY_SECONDS, SCOPED_SESSION_TTL_SECONDS) + 60` (`auth/token-lifetimes.ts`): mốc phải sống lâu hơn
+mọi access token gateway ký, kể cả token phiên phỏng vấn 2 giờ do claim invite cấp (token này mang đủ `roles` của
+user). Khi **khóa**, mốc được cộng thêm 5 giây (biên lệch đồng hồ; sau khi khóa không còn
+token mới hợp lệ nên biên này vô hại). Khi **mở khóa**, mốc còn nằm trong tương lai được kéo về Redis `TIME` hiện tại
+(Lua GET+SET nguyên tử) để đăng nhập ngay sau khi mở khóa không bị chặn; token cấp trước lúc khóa vẫn bị từ chối.
+Khi **đổi role**, mốc không có biên để refresh ngay sau đó không bị chặn.
+`JwtStrategy.validate` so `(iat_ms ?? iat × 1000) ≤ revoked_at` → `401 Session revoked`. Token cấp trước khi có
+`iat_ms` quy về `iat × 1000`, luôn sớm hơn mọi mốc sau deploy.
+
+**Khi Redis lỗi**
+
+- Đọc mốc lỗi → **fail-open** (cho qua), log `warn` tối đa 1 lần mỗi 60 giây. Lý do: Redis chết thì refresh và rate
+  limit cũng đã hỏng; fail-closed sẽ `401` toàn hệ thống. Rủi ro bị chặn trên bởi TTL access token.
+- Ghi mốc lỗi sau khi DB đã commit → thử lại 3 lần (100/300/900 ms); vẫn lỗi thì API trả `200` kèm
+  `sessionRevocation: 'deferred'` (khóa và đổi role đều trả field này). Đăng nhập và refresh đã bị chặn bằng DB nên
+  thời gian lộ còn tối đa `JWT_ACCESS_EXPIRY_SECONDS` (15 phút) với access token thường, tối đa 2 giờ nếu user đang
+  giữ token phiên phỏng vấn; UI báo rõ.
+
+**Không bao giờ hết admin** — Mọi thao tác có thể giảm số admin đang hoạt động (bỏ role admin, khóa admin) chạy
+trong transaction với `SELECT id FROM users WHERE 'admin' = ANY(roles) AND disabled_at IS NULL ORDER BY id FOR UPDATE`
+rồi mới kiểm số lượng, nên hai admin hạ quyền lẫn nhau cùng lúc thì đúng một bên nhận `409 LAST_ADMIN`.
+Admin không tự bỏ admin hay tự khóa mình (`409 SELF_TARGET`). Role `candidate` không bao giờ bị thêm/bỏ qua API admin.
+Khóa, mở khóa và đổi role đều kiểm lại trong cùng khóa rằng **người thao tác** vẫn là admin đang hoạt động
+(`403` nếu không), để admin vừa bị khóa mà token cũ còn sống (Redis lỗi, `deferred`) không tự mở khóa mình được.
+
+**Rủi ro còn lại**
+
+- Đổi role không có biên lệch giờ: nếu đồng hồ gateway chậm hơn Redis vài giây, token refresh ngay sau đổi role có thể
+  có `iat_ms ≤ revoked_at` và bị `401` thêm một lần (frontend có thể đẩy về login). Giảm thiểu: các container dùng
+  chung đồng hồ host.
+- Socket phỏng vấn của ứng viên (namespace realtime, token phạm vi phiên do invite cấp) không bị ngắt khi khóa tài khoản.
+- Menu frontend cập nhật theo role mới ngay sau lần refresh trong suốt (`api-client` báo `SessionUser` mới cho auth
+  store), không cần tải lại trang.
 
 ### Cookie
 
@@ -429,7 +479,9 @@ Không tìm thấy nội suy chuỗi trực tiếp vào câu SQL trong mã ngu�
    Migration `53-rate-limit-defaults.sql` seed mặc định: catch-all `/*` 600/60 giây và các POST tốn kém/dễ bị lạm dụng
    (`/cv/upload-url`, `/cv/confirm-upload` 30; `/cv/*/analyze` 20; `/cv/*/match/*` 30; `/files/*` 60; `/campaigns/with-jd` 20;
    `/campaigns/*/questions/ai-propose` 10; `/mail/ai/*` 20, đều mỗi 60 giây). Danh sách cứng không bao giờ bị giới hạn:
-   `/health*`, `/metrics`, `/socket.io*`, `/internal/*`, `/auth/refresh`, `/interviews/*`, `/media/*`. Vượt ngưỡng → `429`
+   `/health*`, `/metrics`, `/socket.io*`, `/internal/*`, `/auth/refresh`, `/auth/login`, `/admin/rate-limits*`, `/interviews/*`, `/media/*`
+   (hai mục giữa bảo đảm sửa sai giới hạn không thể khóa admin khỏi hệ thống). Admin sửa giới hạn qua
+   `PATCH /admin/rate-limits/:id` trong biên an toàn (dòng `/*` ≥ 1 request/giây, không được miễn), có audit. Vượt ngưỡng → `429`
    `{ statusCode, code: 'RATE_LIMITED', message, retryAfter }` kèm `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining`.
    Lỗi Redis/DB → fail-open; `ROUTE_THROTTLE_DISABLED=true` cũng tắt guard này. Chi tiết ở tài liệu 07, mục 7.21.
 2. **`@RouteThrottle`** (`RouteThrottleGuard`, gắn theo route) — cửa sổ cố định trên Redis, khoá
@@ -566,6 +618,7 @@ Tệp này nằm ở `docker/seed/` và chỉ được `docker/run-migrations.sh
 | Bật/tắt | `RETENTION_JOB_ENABLED` (mặc định `true`) |
 | Chạy an toàn nhiều replica | Advisory lock Postgres `retention:interview_media_purge`; replica khác bỏ qua |
 | Phân lô | `RETENTION_BATCH_SIZE` (mặc định 100, tối đa 500), tối đa 100 lô mỗi lần chạy, phân trang keyset theo `(created_at, id)` |
+| Lần chạy gần nhất | Replica giữ lock ghi `maintenance_job_runs` (`job_name = 'media_purge'`, `running` → `succeeded` kèm `summary` / `failed` kèm `error`); ghi lỗi không làm hỏng purge. Admin xem ở `GET /admin/retention` (chỉ đọc; chính sách vẫn qua env, không có nút chạy tay) |
 
 **Khoảng trống cần lưu ý** — Phạm vi xoá chỉ gồm `interview_media`; các đối tượng sau
 **không** được xoá tự động:
@@ -671,6 +724,9 @@ Bảng `audit_logs` hiện được ghi bởi nhiều nơi:
 | `session_abandoned_timeout` | `AbandonedSessionReaperService` | `actor_user_id` rỗng |
 | `settings.bulk_update` | `SettingsService` qua `AdminAuditService` | Thay đổi cấu hình runtime |
 | `dead_letter.replay` / `dead_letter.discard`, `session.retry.rich_media` / `session.retry.integrity` | `DeadLettersService`, `SessionOpsService` | Thao tác trang vận hành `/admin/ops` |
+| `admin_user.lock` / `admin_user.unlock` / `admin_user.roles_change` | `LockUserUseCase`, `UnlockUserUseCase`, `ChangeUserRolesUseCase` | `entity_type = 'user'`, `entity_id` = user; payload `{ reason }` hoặc `{ before, after }`; cùng transaction với thay đổi, bị `409` hay lặp lại thì không ghi |
+| `rate_limit.update` | `UpdateRateLimitUseCase` | `entity_type = 'rate_limit_config'`; payload `{ before, after, endpointPattern, httpMethod }` |
+| `outbox.retry` | `RetryOutboxEventUseCase` | `entity_type = 'outbox_event'`; payload `{ topic, eventType, retryCountBefore }`; khi event còn dead letter mở thì ghi `dead_letter.replay` thay vì mục này |
 | (do workflow đặt) | `WriteAuditLog` activity trong workflow-service | Ghi idempotent theo `idempotency_key` `<workflowId>:<runId>` |
 
 `AdminAuditService` che PII trong `payload` khi ghi và khi đọc; bản ghi được Admin xem qua

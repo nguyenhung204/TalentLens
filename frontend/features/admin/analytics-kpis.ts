@@ -1,0 +1,57 @@
+import type { TrendBucket } from './trend-types';
+
+export interface AnalyticsKpis {
+  totalSessions: number;
+  completedSessions: number;
+  /** completed / created over the range; null when nothing was created. */
+  completionRate: number | null;
+  /** Weighted by completed sessions per bucket; null without completed sessions. */
+  avgDurationSec: number | null;
+  avgScore: number | null;
+}
+
+function num(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+/** Average of per-bucket averages, weighted by each bucket's completed count. */
+function weightedAverage(buckets: TrendBucket[], key: string): number | null {
+  let weight = 0;
+  let sum = 0;
+  for (const b of buckets) {
+    const avg = num(b[key]);
+    const n = num(b.completed) ?? 0;
+    if (avg === null || n <= 0) continue;
+    sum += avg * n;
+    weight += n;
+  }
+  return weight > 0 ? sum / weight : null;
+}
+
+/**
+ * Pure: KPI tiles from the `sessions` and `quality` trend buckets of the same
+ * range. Never returns NaN/Infinity: empty denominators give null.
+ */
+export function computeAnalyticsKpis(
+  sessions: TrendBucket[],
+  quality: TrendBucket[],
+): AnalyticsKpis {
+  const totalSessions = sessions.reduce((sum, b) => sum + (num(b.created) ?? 0), 0);
+  const completedSessions = quality.reduce((sum, b) => sum + (num(b.completed) ?? 0), 0);
+  return {
+    totalSessions,
+    completedSessions,
+    completionRate: totalSessions > 0 ? completedSessions / totalSessions : null,
+    avgDurationSec: weightedAverage(quality, 'avgDurationSec'),
+    avgScore: weightedAverage(quality, 'avgScore'),
+  };
+}
+
+/** Per-bucket completion rate (%) for the chart; null where nothing was created. */
+export function completionRateBuckets(sessions: TrendBucket[]): TrendBucket[] {
+  return sessions.map((b) => {
+    const created = num(b.created) ?? 0;
+    const completed = num(b.completed) ?? 0;
+    return { t: b.t, rate: created > 0 ? Math.round((completed / created) * 1000) / 10 : null };
+  });
+}

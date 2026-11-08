@@ -45,7 +45,10 @@ export function heartbeatState(row: WorkerHeartbeatRow | undefined): {
 
 export interface OpsStatus {
   collectedAt: string;
-  dependencies: Record<string, { status: ProbeState; error?: string }>;
+  dependencies: Record<
+    string,
+    { status: ProbeState; error?: string; latencyMs: number }
+  >;
   workers: Record<
     string,
     { status: ProbeState; detail?: string; lastSeenAt?: string }

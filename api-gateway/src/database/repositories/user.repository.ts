@@ -7,6 +7,9 @@ export interface UserRow {
   email: string;
   password_hash: string;
   roles: string[];
+  /** Account lock (migration 57); null = active. */
+  disabled_at?: Date | null;
+  last_login_at?: Date | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -45,9 +48,16 @@ export class UserRepository extends BaseRepository {
 
   async findById(userId: string): Promise<UserRow | null> {
     return this.queryOne<UserRow>(
-      'SELECT id, email, roles FROM users WHERE id = $1',
+      'SELECT id, email, roles, disabled_at FROM users WHERE id = $1',
       [userId],
     );
+  }
+
+  /** Best-effort login stamp (callers ignore failures). */
+  async touchLastLogin(userId: string): Promise<void> {
+    await this.query('UPDATE users SET last_login_at = NOW() WHERE id = $1', [
+      userId,
+    ]);
   }
 
   async findEmailById(userId: string): Promise<string | null> {

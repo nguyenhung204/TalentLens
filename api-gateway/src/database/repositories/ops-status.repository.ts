@@ -8,6 +8,10 @@ export interface WorkerHeartbeatRow {
   age_seconds: number | string;
 }
 
+export interface WorkerHeartbeatDetailRow extends WorkerHeartbeatRow {
+  meta: unknown;
+}
+
 export interface PipelineCountsRow {
   evaluating: string;
   evaluation_failed: string;
@@ -27,6 +31,29 @@ export class OpsStatusRepository extends BaseRepository {
        FROM worker_heartbeats
        WHERE worker_name = ANY($1::text[])`,
       [workerNames],
+    );
+    return result.rows;
+  }
+
+  /** Every worker_heartbeats row (admin workers list), age from PostgreSQL. */
+  async listAllWorkerHeartbeats(): Promise<WorkerHeartbeatDetailRow[]> {
+    const result = await this.query<WorkerHeartbeatDetailRow>(
+      `SELECT worker_name, host, last_seen_at, meta,
+              EXTRACT(EPOCH FROM (NOW() - last_seen_at))::float8 AS age_seconds
+       FROM worker_heartbeats
+       ORDER BY worker_name`,
+    );
+    return result.rows;
+  }
+
+  /** Every mail_worker_heartbeats row, mapped onto the same shape. */
+  async listMailWorkerHeartbeats(): Promise<WorkerHeartbeatDetailRow[]> {
+    const result = await this.query<WorkerHeartbeatDetailRow>(
+      `SELECT worker_id AS worker_name, NULL::text AS host, last_seen_at,
+              metadata AS meta,
+              EXTRACT(EPOCH FROM (NOW() - last_seen_at))::float8 AS age_seconds
+       FROM mail_worker_heartbeats
+       ORDER BY worker_id`,
     );
     return result.rows;
   }
