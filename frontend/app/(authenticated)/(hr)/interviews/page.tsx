@@ -19,7 +19,7 @@ import { CampaignLinkCell, CandidateCell } from '@/features/candidates/candidate
 import { useHrCandidateCount, useHrCandidatesQuery } from '@/features/hr-views/queries';
 import type { HrCandidateRow } from '@/features/hr-views/types';
 import { settledTotalPages, usePageClamp, useListUrlState } from '@/hooks/use-list-url-state';
-import { CANDIDATE_SORTS, candidateQuery, hasActiveFilters } from '@/lib/hr-list-params';
+import { CANDIDATE_SORTS, FILTER_KEYS, candidateQuery, hasActiveFilters } from '@/lib/hr-list-params';
 
 function sessionStatusBadgeVariant(status: string | null): BadgeVariant {
   if (status === 'completed') return 'success';
@@ -133,7 +133,7 @@ function InterviewsPageInner() {
         empty={
           <ListEmpty
             filtered={hasActiveFilters(state)}
-            onClear={() => set({ q: null })}
+            onClear={() => set(Object.fromEntries(FILTER_KEYS.map((key) => [key, null])))}
             empty={
               <EmptyState
                 icon={<VideoCamera size={28} />}
