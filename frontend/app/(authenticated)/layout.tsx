@@ -60,7 +60,7 @@ export default function AuthenticatedLayout({
               className={`mx-auto w-full ${
                 isCandidate
                   ? 'max-w-4xl px-4 py-8 sm:px-6'
-                  : 'max-w-[1280px] px-7 py-7 lg:px-8 lg:py-8'
+                  : 'px-[5%] py-7 lg:py-8'
               }`}
             >
               {children}
