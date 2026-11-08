@@ -250,7 +250,9 @@ export function localizeShellStrings(
   let out = shell.replaceAll(
     /(<a\b[^>]*href\s*=\s*["']?\{\{interview_url\}\}[^>]*>)\s*([^<]*?)\s*(<\/a>)/gi,
     (match, open: string, text: string, close: string) =>
-      SHELL_CTA_LABELS.includes(text) ? `${open}${escapeHtml(label)}${close}` : match,
+      SHELL_CTA_LABELS.includes(text)
+        ? `${open}${escapeHtml(label)}${close}`
+        : match,
   );
   for (const [other, line] of Object.entries(SHELL_EXPIRY_LINES)) {
     if (other !== lang) out = out.replaceAll(line, SHELL_EXPIRY_LINES[lang]);

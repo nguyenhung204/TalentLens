@@ -74,7 +74,7 @@ describe('HTTP error contract (frozen): campaigns + interview session lookups', 
     sessionRepo = new SessionRepository(db);
     const noop = {} as never;
     const campaigns = new CampaignsService(
-      new CreateCampaignUseCase(campaignRepo, noop),
+      new CreateCampaignUseCase(campaignRepo, noop, noop),
       new GetCampaignJdUseCase(campaignRepo, noop),
       new UpdateCampaignJdUseCase(campaignRepo, noop),
       new ListCampaignsUseCase(campaignRepo),
