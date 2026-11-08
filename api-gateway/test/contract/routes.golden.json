@@ -165,6 +165,81 @@
     "throttle": null
   },
   {
+    "file": "admin-users/admin-users.controller.ts",
+    "controller": "AdminUsersController",
+    "handler": "detail",
+    "method": "GET",
+    "path": "/admin/users/:id",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-users/admin-users.controller.ts",
+    "controller": "AdminUsersController",
+    "handler": "list",
+    "method": "GET",
+    "path": "/admin/users/",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-users/admin-users.controller.ts",
+    "controller": "AdminUsersController",
+    "handler": "lock",
+    "method": "POST",
+    "path": "/admin/users/:id/lock",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-users/admin-users.controller.ts",
+    "controller": "AdminUsersController",
+    "handler": "roles",
+    "method": "PUT",
+    "path": "/admin/users/:id/roles",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-users/admin-users.controller.ts",
+    "controller": "AdminUsersController",
+    "handler": "unlock",
+    "method": "POST",
+    "path": "/admin/users/:id/unlock",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
     "file": "analytics/analytics.controller.ts",
     "controller": "AnalyticsController",
     "handler": "getAnalytics",

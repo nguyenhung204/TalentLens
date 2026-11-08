@@ -44,6 +44,7 @@ import { RateLimitConfigRepository } from './repositories/rate-limit-config.repo
 import { HrEventAccessRepository } from './repositories/hr-event-access.repository';
 import { OpsTrendRepository } from './repositories/ops-trend.repository';
 import { OpsTrendEventsRepository } from './repositories/ops-trend-events.repository';
+import { AdminUserRepository } from './repositories/admin-user.repository';
 
 const REPOSITORIES = [
   SessionRepository,
@@ -88,6 +89,7 @@ const REPOSITORIES = [
   HrEventAccessRepository,
   OpsTrendRepository,
   OpsTrendEventsRepository,
+  AdminUserRepository,
 ];
 
 /**

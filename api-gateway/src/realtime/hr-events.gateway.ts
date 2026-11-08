@@ -13,6 +13,7 @@ import { Server, Socket } from 'socket.io';
 import { CREDENTIALED_CORS } from '../common/cors-origins';
 import { ACCESS_TOKEN_COOKIE, parseCookieHeader } from '../auth/auth-cookies';
 import { JwtService } from '../auth/jwt.service';
+import { TokenRevocationService } from '../auth/token-revocation.service';
 import { HrEventAccessService } from './hr-event-access.service';
 
 /**
@@ -83,18 +84,22 @@ export class HrEventsGateway
   constructor(
     private readonly jwtService: JwtService,
     private readonly access: HrEventAccessService,
+    private readonly tokenRevocation: TokenRevocationService,
   ) {}
 
   afterInit(): void {
     this.logger.log('HR Events Gateway initialized (namespace /events)');
   }
 
-  handleConnection(client: Socket): void {
+  async handleConnection(client: Socket): Promise<void> {
     try {
       const token = this.extractToken(client);
       if (!token) return this.reject(client, 'Authentication required');
       const payload = this.jwtService.verify(token);
       if (!payload) return this.reject(client, 'Invalid or expired token');
+      if (await this.tokenRevocation.isRevoked(payload)) {
+        return this.reject(client, 'Session revoked');
+      }
 
       // Only recruiter/admin surfaces use this namespace; candidates have the
       // /interview namespace. Reject early to keep rooms clean.
@@ -119,6 +124,15 @@ export class HrEventsGateway
 
   handleDisconnect(client: Socket): void {
     this.logger.debug(`HR events client ${client.id} disconnected`);
+  }
+
+  /**
+   * Drops every HR socket of a user on every pod (Redis adapter), e.g. after
+   * the account is locked. The client's reconnect then fails the handshake.
+   */
+  disconnectUser(userId: string): void {
+    if (!this.server) return;
+    this.server.in(`user:${userId}`).disconnectSockets(true);
   }
 
   // ── Room subscriptions ──────────────────────────────────────────────────

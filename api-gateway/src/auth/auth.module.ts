@@ -7,6 +7,7 @@ import { AuthController } from './auth.controller';
 import { JwtService } from './jwt.service';
 import { RefreshTokenStore } from './refresh-token.store';
 import { PasswordResetTokenStore } from './password-reset-token.store';
+import { TokenRevocationService } from './token-revocation.service';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 
@@ -21,12 +22,13 @@ import { JwtAuthGuard } from './guards/jwt-auth.guard';
     JwtService,
     RefreshTokenStore,
     PasswordResetTokenStore,
+    TokenRevocationService,
     JwtStrategy,
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,
     },
   ],
-  exports: [AuthService, JwtService, RefreshTokenStore],
+  exports: [AuthService, JwtService, RefreshTokenStore, TokenRevocationService],
 })
 export class AuthModule {}

@@ -48,6 +48,7 @@ export {
   HrEventAccessRepository,
   OpsTrendRepository,
   OpsTrendEventsRepository,
+  AdminUserRepository,
 } from './repositories';
 export type {
   TrendQueryParams,
