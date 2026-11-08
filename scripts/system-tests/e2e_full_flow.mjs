@@ -150,8 +150,9 @@ async function phaseHr() {
   check('hr.candidates.page_lists_new_candidate', (await page.getByText(email).count()) > 0);
   await shot(page, 'hr_8b_candidates_search');
 
-  // ---- invitation: create link, then send the email
-  await page.goto(`${FRONTEND}/invitations`, { waitUntil: 'networkidle' });
+  // ---- invitation: one primary button per row + a ⋯ menu (Create link & email / Send invitation / Resend)
+  const invitationsUrl = `${FRONTEND}/invitations?campaign=${state.campaignId}`;
+  await page.goto(invitationsUrl, { waitUntil: 'networkidle' });
   const row0 = page.locator('tr', { hasText: email }).first();
   await row0.waitFor({ timeout: 20000 });
   const mailWizard = async () => {
@@ -172,26 +173,42 @@ async function phaseHr() {
     await page.getByRole('button', { name: re('Attach mail') }).click();
     await page.waitForTimeout(2500);
     check('hr.mail.template_attached', !page.url().includes('/mail/new'), page.url());
-    await page.goto(FRONTEND + '/invitations', { waitUntil: 'networkidle' });
+    await page.goto(invitationsUrl, { waitUntil: 'networkidle' });
   };
-  const createLink = row0.getByRole('button', { name: re('Create link') });
-  if (await createLink.count()) {
-    await createLink.click();
+  const createSend = row0.getByRole('button', { name: re('Create link & email') });
+  if (await createSend.count()) {
+    await createSend.click();
     await page.waitForTimeout(2000);
+    // No mail template yet: the link is created, then the wizard opens to attach one.
     if (page.url().includes('/mail/new')) await mailWizard();
-    const rowAfter = page.locator('tr', { hasText: email }).first();
-    if (await rowAfter.getByRole('button', { name: re('Create link') }).count()) await rowAfter.getByRole('button', { name: re('Create link') }).click();
-    await rowAfter.getByRole('button', { name: re('Send invitation') }).waitFor({ timeout: 20000 });
   }
-  await shot(page, 'hr_9_link_created');
   const row = page.locator('tr', { hasText: email }).first();
-  const href = await row.getByRole('link', { name: re('Open link') }).getAttribute('href').catch(() => null);
+  await row.waitFor({ timeout: 20000 });
+  await shot(page, 'hr_9_link_created');
+  // The link sits in the ⋯ menu now; "Open link" opens it in a new tab.
+  await row.getByRole('button', { name: re('More actions') }).click();
+  const [popup] = await Promise.all([
+    page.context().waitForEvent('page', { timeout: 15000 }).catch(() => null),
+    page.getByRole('menuitem', { name: re('Open link') }).click(),
+  ]);
+  let href = null;
+  if (popup) {
+    await popup.waitForLoadState('domcontentloaded').catch(() => {});
+    href = popup.url();
+    await popup.close();
+  }
   state.inviteHref = href;
   state.token = href?.match(/\/i\/([^/?#]+)/)?.[1] ?? null;
   check('hr.invite.link_created', !!state.token, href);
-  await row.getByRole('button', { name: re('Send invitation') }).click();
-  await page.waitForTimeout(2000);
-  if (page.url().includes('/mail/new')) await mailWizard();
+  const sendInvite = row.getByRole('button', { name: re('Send invitation') });
+  if (await sendInvite.count()) {
+    await sendInvite.click();
+    await page.waitForTimeout(2000);
+    if (page.url().includes('/mail/new')) await mailWizard();
+  } else {
+    // "Create link & email" already queued the mail (the campaign had a template): the primary is now "Resend".
+    note('Invitation mail was queued by "Create link & email"');
+  }
   await shot(page, 'hr_10_send_clicked');
   const dlg = page.getByRole('dialog');
   if (await dlg.count()) {
