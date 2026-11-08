@@ -13,15 +13,6 @@ export interface CampaignCandidate {
   cv_filename: string | null;
 }
 
-/** Candidate enriched with its campaign context for organization-wide lists. */
-export interface AggregatedCandidate extends CampaignCandidate {
-  key: string;
-  campaign_id: string;
-  campaign_title: string;
-  campaign_status: string;
-  campaign_expires_at: string | null;
-}
-
 export interface CreateCampaignCandidateInput {
   email: string;
   full_name: string;

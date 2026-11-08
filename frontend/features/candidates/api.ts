@@ -1,7 +1,5 @@
 import { apiJson, apiRequest } from '@/lib/api-client';
-import { listCampaigns } from '@/features/campaigns/api';
 import type {
-  AggregatedCandidate,
   CandidateCvUploadInput,
   CampaignCandidate,
   CandidateCvUploadTarget,
@@ -97,34 +95,6 @@ export async function listAllCampaignCandidates(
     `Campaign ${campaignId}: stopped after ${MAX_CANDIDATE_PAGES} candidate pages`,
   );
   return rows;
-}
-
-export async function listAggregatedCandidates(
-  organizationId: string,
-): Promise<AggregatedCandidate[]> {
-  const campaignsResponse = await listCampaigns(organizationId);
-  const items = Array.isArray(campaignsResponse)
-    ? campaignsResponse
-    : (campaignsResponse?.items ?? []);
-  const candidateLists = await Promise.all(
-    items.map(async (campaign) => {
-      try {
-        const candidates = await listAllCampaignCandidates(campaign.id);
-        return candidates.map((candidate) => ({
-          ...candidate,
-          key: `${campaign.id}:${candidate.candidate_id}`,
-          campaign_id: campaign.id,
-          campaign_title: campaign.title,
-          campaign_status: campaign.status,
-          campaign_expires_at: campaign.expires_at,
-        }));
-      } catch {
-        // An inaccessible campaign must not hide candidates from other campaigns.
-        return [];
-      }
-    }),
-  );
-  return candidateLists.flat();
 }
 
 export function removeCampaignCandidate(

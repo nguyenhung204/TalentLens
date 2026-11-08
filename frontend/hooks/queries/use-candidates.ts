@@ -1,11 +1,10 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   createCampaignCandidate,
   deleteCampaignCandidateCv,
   generateCandidateInvite,
-  listAggregatedCandidates,
   removeCampaignCandidate,
   revokeCandidateInvite,
   uploadCampaignCandidateCv,
@@ -13,27 +12,17 @@ import {
 import { hrKeys } from '@/features/hr-views/queries';
 import type {
   AddCandidateInput,
-  AggregatedCandidate,
   CandidateCvUploadInput,
   GenerateCandidateInviteInput,
 } from '@/features/candidates/types';
 
 /** The (campaign, candidate) pair a row mutation acts on. */
-type CandidateRef = Pick<AggregatedCandidate, 'campaign_id' | 'candidate_id'>;
+type CandidateRef = { campaign_id: string; candidate_id: string };
 
 export const candidateKeys = {
   all: ['candidates'] as const,
   list: (orgId: string) => ['candidates', 'list', orgId] as const,
 };
-
-/** All candidates aggregated across the org's campaigns. */
-export function useCandidatesQuery(orgId: string | null | undefined) {
-  return useQuery({
-    queryKey: candidateKeys.list(orgId ?? ''),
-    queryFn: () => listAggregatedCandidates(orgId as string),
-    enabled: Boolean(orgId),
-  });
-}
 
 function invalidateCandidates(
   queryClient: ReturnType<typeof useQueryClient>,
