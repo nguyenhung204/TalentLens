@@ -268,7 +268,11 @@ def run_live_confusion(
                 leaks += 1
                 print(f"  LIVE-LEAK {row['id']}: {resp.spoken_text!r}")
             mark = "OK" if pred == exp else ("OK~" if acceptable(row, pred) else "MISS")
-            print(f"  {row['id']:>7} exp={exp:<9} pred={pred:<9} {mark}")
+            detail = ""
+            if pred != exp:
+                topic = resp.follow_up.topic if resp.HasField("follow_up") else ""
+                detail = f"  reason={resp.reason!r} topic={topic!r}"
+            print(f"  {row['id']:>7} exp={exp:<9} pred={pred:<9} {mark}{detail}")
 
     _print_report(confusion, per_class_total)
 

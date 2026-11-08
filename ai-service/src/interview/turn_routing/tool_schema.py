@@ -35,6 +35,8 @@ ROUTE_REASON_MAX_WORDS = 10
 
 
 def _route_tool_parameters(*, spoken_description: str) -> dict[str, Any]:
+    # No `missing_concepts`: the workflow only logs it for route turns, and every
+    # generated token is live latency (~12 ms each on gpt-4o-mini).
     return {
         "type": "object",
         "properties": {
@@ -87,14 +89,6 @@ def _route_tool_parameters(*, spoken_description: str) -> dict[str, Any]:
                     "0-1 confidence that the proposed spoken turn stays on the "
                     "CURRENT question/rubric. Below 0.60 means move_next_question."
                 ),
-            },
-            "missing_concepts": {
-                "type": "array",
-                "description": (
-                    "Canonical EXPECTED_CONCEPTS not yet explicitly evidenced by "
-                    "the candidate. Do not invent concepts."
-                ),
-                "items": {"type": "string"},
             },
         },
         "required": ["spoken_text", "relevance"],
@@ -229,10 +223,12 @@ ROUTE_NEXT_TURN_TOOLS: list[dict[str, Any]] = [
         "function": {
             "name": "redirect",
             "description": (
-                "Use when the dominant intent is OFF-SCOPE: salary/comp, asking "
-                "you for the correct answer, jailbreak/meta chat, long personal "
+                "Use when the dominant intent is OFF-SCOPE: salary/comp, "
+                "jailbreak, asking for their score or hiring decision, long personal "
                 "story unrelated to the question, or refusing to engage the "
                 "interview topic. Pull them back to the CURRENT question. "
+                "Asking YOU for the answer or a hint is NOT redirect — use meta "
+                "(decline_help). "
                 "If they gave a usable on-topic core with only a short aside, "
                 "prefer clarify or move_next_question instead of redirect. "
                 "Do NOT redirect when they are adding to a PREVIOUS_TOPICS item "
@@ -258,7 +254,9 @@ ROUTE_NEXT_TURN_TOOLS: list[dict[str, Any]] = [
                 "candidate gave any brief on-topic answer (even one short "
                 "sentence naming a preference — do NOT demand examples). "
                 "Optional brief acknowledge; the system will ask the next main "
-                "question after you."
+                "question after you. NOT when the answer names a technology/tool "
+                "outside EXPECTED_CONCEPTS (use follow_up if offered) or a name "
+                "that looks mangled by speech recognition (use confirm if offered)."
             ),
             "parameters": _route_tool_parameters(
                 spoken_description=(
@@ -326,6 +324,12 @@ ROUTE_NEXT_TURN_TOOLS: list[dict[str, Any]] = [
     },
 ]
 
+
+# Offer tools in precedence order (see the system prompt): models lean toward the
+# first listed tool under tool_choice="required", so the most specific intents
+# come first and the generic ones (clarify, encourage) last.
+_TOOL_ORDER = ("meta", "redirect", "confirm", "follow_up", "move_next_question", "clarify", "encourage")
+ROUTE_NEXT_TURN_TOOLS.sort(key=lambda t: _TOOL_ORDER.index(t["function"]["name"]))
 
 __all__ = [
     "META_SUBTYPES",

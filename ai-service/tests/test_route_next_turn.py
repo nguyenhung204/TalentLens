@@ -32,20 +32,64 @@ def _request(**overrides):
 def test_route_next_turn_uses_tool_call() -> None:
     client = MagicMock()
     client.generate_tool_call.return_value = {
-        "name": "encourage",
+        "name": "clarify",
         "arguments": {
-            "spoken_text": "Take your time — what comes to mind?",
-            "reason": "silent",
+            "spoken_text": "Which part of that project did you own yourself?",
+            "reason": "thin",
         },
     }
     service = LLMService(llm_client=client)
 
-    result = service.route_next_turn(_request())
+    result = service.route_next_turn(_request(answer_text="I worked on a payments project."))
 
-    assert result.action == "encourage"
-    assert "time" in result.spoken_text.lower()
+    assert result.action == "clarify"
+    assert "project" in result.spoken_text.lower()
     client.generate_tool_call.assert_called_once()
     assert client.generate_json.call_count == 0
+    # A real answer is never offered the encourage tool (model over-picked it).
+    tools = client.generate_tool_call.call_args.kwargs["tools"]
+    assert "encourage" not in {t["function"]["name"] for t in tools}
+
+
+def test_silent_turn_is_encouraged_without_llm() -> None:
+    client = MagicMock()
+    service = LLMService(llm_client=client)
+
+    result = service.route_next_turn(_request(answer_text="  uh, um... "))
+
+    assert result.action == "encourage"
+    assert result.reason == "fast_path:near_empty"
+    assert result.spoken_text
+    client.generate_tool_call.assert_not_called()
+    client.generate_json.assert_not_called()
+
+
+def test_silent_again_after_encourage_moves_on_without_llm() -> None:
+    client = MagicMock()
+    service = LLMService(llm_client=client)
+
+    result = service.route_next_turn(_request(answer_text="", encourage_count=1))
+
+    assert result.action == "next"
+    assert result.spoken_text in ROUTE_BRIDGE_POOL_NEXT["en"]
+    client.generate_tool_call.assert_not_called()
+
+
+def test_silent_turn_with_partial_context_still_asks_llm() -> None:
+    client = MagicMock()
+    client.generate_tool_call.return_value = {
+        "name": "encourage",
+        "arguments": {"spoken_text": "I heard something about React, go on?"},
+    }
+    service = LLMService(llm_client=client)
+
+    result = service.route_next_turn(
+        _request(answer_text="", conversational_context="I used React for")
+    )
+
+    assert result.action == "encourage"
+    tools = client.generate_tool_call.call_args.kwargs["tools"]
+    assert "encourage" in {t["function"]["name"] for t in tools}
 
 
 def test_route_next_turn_labels_partial_context_as_unverified() -> None:
@@ -137,7 +181,7 @@ def test_route_next_turn_unknown_tool_falls_back() -> None:
     }
     service = LLMService(llm_client=client)
 
-    result = service.route_next_turn(_request())
+    result = service.route_next_turn(_request(answer_text="Not sure."))
 
     # Router error + no substantive answer yet → repeat the question (R4-I),
     # never silently skip it.
@@ -190,7 +234,7 @@ def test_route_next_turn_legacy_json_when_no_tool_api() -> None:
     }
     service = LLMService(llm_client=client)
 
-    result = service.route_next_turn(_request(answer_text="ok"))
+    result = service.route_next_turn(_request(answer_text="maybe Redis"))
 
     assert result.action == "clarify"
     client.generate_json.assert_called_once()
@@ -298,13 +342,15 @@ def test_route_tools_distinguish_clarify_and_redirect() -> None:
     assert "salary" in by_name["redirect"].lower()
     assert "on-topic" in by_name["redirect"].lower() or "OFF-SCOPE" in by_name["redirect"]
     assert "PREVIOUS_TOPICS" in by_name["redirect"] or "overlap" in by_name["redirect"].lower()
-    params = ROUTE_NEXT_TURN_TOOLS[0]["function"]["parameters"]["properties"]
+    clarify = next(t for t in ROUTE_NEXT_TURN_TOOLS if t["function"]["name"] == "clarify")
+    params = clarify["function"]["parameters"]["properties"]
     assert "overlap_hits" in params
     # Every route action can report evidence, but only for canonical concepts
     # the candidate explicitly said. Temporal remains the final policy owner.
     assert "concepts_covered_delta" in params
     assert "relevance" in params
-    assert "missing_concepts" in params
+    # Route turns no longer ask for missing_concepts (only logged; costs latency).
+    assert "missing_concepts" not in params
     assert "follow_up" in by_name
     assert "confirm" in by_name
     assert "sibling" in by_name["follow_up"].lower() or "explicit" in by_name["follow_up"].lower()
@@ -631,3 +677,12 @@ def test_route_prompt_ends_with_candidate_answer() -> None:
     assert prompt.index("Golang") < prompt.index("Current question:")
     assert prompt.index("Encourage count") < prompt.index("UNIQUE-ANSWER-MARKER")
     assert "Candidate answer" in prompt.split("Context provenance:")[-1]
+
+
+def test_route_tools_are_offered_in_precedence_order() -> None:
+    from interview.llm_service import ROUTE_NEXT_TURN_TOOLS
+
+    names = [t["function"]["name"] for t in ROUTE_NEXT_TURN_TOOLS]
+    assert names == [
+        "meta", "redirect", "confirm", "follow_up", "move_next_question", "clarify", "encourage",
+    ]

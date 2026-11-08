@@ -25,7 +25,7 @@ from cvq.recorder import CallRecorder  # noqa: E402
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env-file", default=None)
-    args = parser.parse_args(argv)
+    args, passthrough = parser.parse_known_args(argv)
     load_env_file(args.env_file)
     print(
         f"keys present: OPENAI_API_KEY={has_env('OPENAI_API_KEY')}"
@@ -35,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     rec = CallRecorder()
     rec.install()
     try:
-        code = eval_route_turns.main(["--live"])
+        code = eval_route_turns.main(["--live", *passthrough])
     finally:
         rec.uninstall()
     calls, _ = rec.harvest()

@@ -1,26 +1,44 @@
 {
   "date": "2026-11-08",
-  "golden_commit": "336e52c",
   "model": "gpt-4o-mini-2024-07-18",
   "n": 44,
-  "accuracy": 0.636,
-  "lenient_accuracy": 0.705,
+  "accuracy": 0.864,
+  "accuracy_runs": [
+    0.886,
+    0.864
+  ],
+  "lenient_accuracy": 0.909,
   "content_leaks": 0,
   "f1": {
-    "clarify": 0.44,
-    "confirm": 0.0,
-    "encourage": 0.53,
-    "follow_up": 0.0,
-    "meta": 0.82,
-    "next": 0.78,
+    "clarify": 0.73,
+    "confirm": 0.8,
+    "encourage": 1.0,
+    "follow_up": 0.4,
+    "meta": 1.0,
+    "next": 0.8,
     "redirect": 0.91
   },
   "known_weaknesses": [
-    "encourage over-predicted: 4 meta, 3 confirm (ASR-mangled names), 2 thin clarify rows routed to encourage",
-    "follow_up 0/4: two -> next, one -> clarify, one confirmed pending topic -> confirm"
+    "follow_up 1/4: gpt-4o-mini moves on when the rubric is covered even if a new tool is named",
+    "rt-036 (ASR-mangled RabbitMQ/Kafka) flips confirm/next between runs"
   ],
-  "latency_s_p50": 1.28,
-  "latency_s_p95": 2.07,
-  "cost_usd": 0.0208,
-  "cached_prompt_ratio": 0.888
+  "llm_calls": 39,
+  "fast_path_turns": 5,
+  "latency_s_p50": 1.27,
+  "latency_s_p95": 2.34,
+  "openai_tiny_call_floor_s": 0.58,
+  "cost_usd": 0.0183,
+  "previous": {
+    "accuracy": 0.636,
+    "date": "2026-11-08",
+    "note": "before fast path / tool gating / precedence"
+  },
+  "rejected": {
+    "gpt-4.1-mini": {
+      "accuracy": 0.75,
+      "latency_s_p50": 0.99,
+      "latency_s_p95": 1.4,
+      "cost_usd": 0.0324
+    }
+  }
 }

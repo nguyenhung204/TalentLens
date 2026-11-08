@@ -25,6 +25,13 @@ from ..context_budget import (
 )
 from ..question_gen import LANGUAGE_SYSTEM_INSTRUCTIONS
 from .contracts import RouteNextTurnResult, TopicCandidateModel
+from .fast_path import (
+    effective_max_follow_up_depth,
+    fast_path_route,
+    named_terms_hint,
+    near_empty_answer,
+    tools_for_answer,
+)
 from .prompts import ROUTE_BRIDGE_POOL_NEXT
 from .response_policy import (
     apply_follow_up_validation,
@@ -115,6 +122,14 @@ def execute_route_next_turn(
             spoken_text=ROUTE_REDIRECT_BARRIER_SPOKEN[lang],
             reason="consecutive_redirect_cap",
         )
+
+    fast = fast_path_route(request, lang)
+    if fast is not None:
+        logger.info(
+            "RouteNextTurn fast path: session_id=%s action=%s reason=%s",
+            request.session_id, fast.action, fast.reason,
+        )
+        return fast
 
     history_lines: list[Any] = []
     for turn in request.conversation_history:
@@ -231,11 +246,14 @@ def execute_route_next_turn(
         clarify_count=int(request.clarify_count or 0),
         consecutive_redirects=redirect_hint,
         follow_up_depth=int(getattr(request, "follow_up_depth", 0) or 0),
-        max_follow_up_depth=int(getattr(request, "max_follow_up_depth", 0) or 0),
+        max_follow_up_depth=effective_max_follow_up_depth(request),
         explored_topics=", ".join(explored) if explored else "(none)",
         concepts_covered=", ".join(covered) if covered else "(none)",
         pending_confirm_topic=pending_confirm_topic or "(none)",
         expected_concepts=expected_concepts_str,
+        named_terms=named_terms_hint(
+            answer_text, request.current_question_text or "", concepts
+        ),
         previous_topics=previous_topics_block,
         history=untrusted_block("HISTORY", history_block),
         job_description=untrusted_block("JOB_KEYWORDS", jd_kw),
@@ -248,8 +266,8 @@ def execute_route_next_turn(
             tool_result = generate_tool_call(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
-                tools=ROUTE_NEXT_TURN_TOOLS,
-                temperature=0.2,
+                tools=tools_for_answer(near_empty_answer(answer_text), request),
+                temperature=0.0,
                 max_tokens=320,
                 tool_choice="required",
             )
@@ -283,7 +301,7 @@ def execute_route_next_turn(
             parsed = llm_client.generate_json(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
-                temperature=0.2,
+                temperature=0.0,
                 max_tokens=220,
             )
             if isinstance(parsed, dict):
@@ -314,6 +332,14 @@ def execute_route_next_turn(
             answer_text,
             skip_evidence=bool(pending_confirm_topic),
         )
+        if action != original_action:
+            logger.info(
+                "RouteNextTurn %s downgraded to %s: session_id=%s topic=%r evidence=%r "
+                "explicit=%s confidence=%s",
+                original_action, action, request.session_id,
+                getattr(raw_follow, "topic", None), getattr(raw_follow, "evidence", None),
+                getattr(raw_follow, "is_explicit", None), getattr(raw_follow, "confidence", None),
+            )
         parsed["action"] = action
         parsed["follow_up"] = candidate
         if action == "next" and original_action in ("follow_up", "confirm"):

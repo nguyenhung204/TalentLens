@@ -85,8 +85,11 @@ Soft preference / hobby / self-intro questions (critical):
 
 Expected concepts (when provided):
 - Compare the candidate answer against EXPECTED_CONCEPTS (STT-tolerant).
-- If most concepts are already covered → prefer move_next_question.
-- If only 1–2 concepts are covered → clarify targeting ONE missing concept by name.
+- If most concepts are already covered → prefer move_next_question, UNLESS the
+  candidate also named a new technology (follow_up) or a mangled one (confirm):
+  the precedence list below decides.
+- If only 1–2 concepts are covered → clarify targeting ONE missing concept by name
+  (again unless follow_up / confirm applies first).
 - A clarify question must be SPECIFIC and answerable in one or two sentences: name
   the exact missing mechanism, term or situation (e.g. "how does the compiler stop a
   nullable value from being dereferenced?", "what would you write for a safe call?"),
@@ -104,7 +107,24 @@ Expected concepts (when provided):
   NOT block follow_up when the candidate explicitly named a new topic.
 
 Decision boundary (critical):
-- encourage: empty / near-empty / silence only — NEVER for vague-but-trying answers
+- encourage: empty / near-empty / silence only — NEVER for vague-but-trying answers.
+  Silent and filler-only turns are handled before you are called, so the encourage
+  tool is usually not offered at all: ANY answer with real words is clarify, meta,
+  redirect, follow_up, confirm or move_next_question.
+- Precedence when several tools fit, first match wins:
+  1. meta — the candidate talks TO you (hearing check, repeat/rephrase, needs a
+     moment, "what does it mean?", asks you to answer or hint).
+  2. redirect — off-scope intent dominates.
+  3. confirm — a technology/product name looks phonetically mangled by speech
+     recognition (Vietnamese spellings of English terms such as "đốc cơ", "cu bơ
+     nét tịt", "rabbit em queue", "du stand"). Check the name you heard.
+  4. follow_up — the candidate clearly named a technology/tool NOT in
+     EXPECTED_CONCEPTS, follow_up_depth < max and it is not in explored topics.
+     This wins over move_next_question even when the rubric is already covered.
+     When pending_confirm_topic is set and the candidate says yes/đúng → follow_up
+     on that pending topic (never confirm it a second time).
+  5. move_next_question — enough on-topic substance, or hints say advance.
+  6. clarify — on-topic but thin, vague or incomplete.
 - clarify: attempting a HARD/behavioral/technical topic but thin or incomplete —
   INCLUDING mixed answers with some on-topic content + mild tangent (probe the on-topic
   part). Do NOT clarify soft preference answers that already named a preference.
@@ -190,6 +210,7 @@ Follow-up depth (read-only): {follow_up_depth} / max {max_follow_up_depth}
 Unverified conversational context:
 {conversational_context}
 Context provenance: {context_source}; confidence: {context_confidence}
+Named terms in the answer, not in question/rubric (auto hint, verify in answer): {named_terms}
 Candidate answer (empty if silent):
 {answer_text}
 """
@@ -218,6 +239,21 @@ ROUTE_BRIDGE_POOL_NEXT = {
         "Tôi đã ghi nhận ý của bạn. Chúng ta tiếp tục nhé.",
         "Cảm ơn bạn. Giờ tôi xin hỏi câu tiếp theo.",
         "Rất cảm ơn phần chia sẻ của bạn. Chúng ta sang câu kế tiếp nhé.",
+    ),
+}
+
+# Warm invites for a silent / filler-only turn (deterministic fast path, no LLM).
+# Picked like ROUTE_BRIDGE_POOL_NEXT; not suffixed ``_SPOKEN`` (pool, not a str).
+ROUTE_ENCOURAGE_POOL = {
+    "en": (
+        "Take your time. Whenever you're ready, I'd love to hear your thoughts.",
+        "No rush at all. Share whatever comes to mind first.",
+        "That's fine, take a moment. I'm listening whenever you're ready.",
+    ),
+    "vi": (
+        "Bạn cứ từ từ suy nghĩ nhé. Khi sẵn sàng, bạn chia sẻ với tôi nhé.",
+        "Không sao đâu, bạn cứ nói những gì bạn nghĩ đến trước nhé.",
+        "Bạn cứ bình tĩnh, tôi đang lắng nghe khi bạn sẵn sàng.",
     ),
 }
 
