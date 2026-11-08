@@ -47,7 +47,9 @@ export class RetryOutboxEventUseCase {
       id,
     );
     if (open) {
-      await this.replayDeadLetter.execute(open.id, actorUserId);
+      await this.replayDeadLetter.execute(open.id, actorUserId, false, {
+        requireFailedOutbox: true,
+      });
       return { id, status: 'pending', via: 'dead_letter' };
     }
     await this.tx.execute(async (client) => {

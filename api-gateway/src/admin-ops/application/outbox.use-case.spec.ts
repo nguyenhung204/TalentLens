@@ -60,7 +60,9 @@ describe('RetryOutboxEventUseCase (E5, AC7.2)', () => {
       'api-gateway.outbox',
       ID,
     );
-    expect(f.replay.execute).toHaveBeenCalledWith(DLQ, 'actor');
+    expect(f.replay.execute).toHaveBeenCalledWith(DLQ, 'actor', false, {
+      requireFailedOutbox: true,
+    });
     expect(f.outboxEvents.resetFailedToPending).not.toHaveBeenCalled();
     expect(f.audit.record).not.toHaveBeenCalled();
   });

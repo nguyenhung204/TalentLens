@@ -74,4 +74,24 @@ describe('ListAuditPageUseCase (AC2.7)', () => {
       page: 200,
     });
   });
+
+  it('maps a statement timeout (57014) to 503 QUERY_TIMEOUT', async () => {
+    const { useCase, auditLogs } = setup();
+    auditLogs.searchPage.mockRejectedValue(
+      Object.assign(new Error('canceling statement'), { code: '57014' }),
+    );
+    await expect(
+      useCase.execute({ page: 1, pageSize: 50 }),
+    ).rejects.toMatchObject({
+      status: 503,
+      response: expect.objectContaining({ code: 'QUERY_TIMEOUT' }),
+    });
+  });
+
+  it('lets other database errors through unchanged', async () => {
+    const { useCase, auditLogs } = setup();
+    const boom = Object.assign(new Error('boom'), { code: '08006' });
+    auditLogs.searchPage.mockRejectedValue(boom);
+    await expect(useCase.execute({ page: 1, pageSize: 50 })).rejects.toBe(boom);
+  });
 });

@@ -15,6 +15,7 @@ import {
   MinLength,
 } from 'class-validator';
 import { MAX_BATCH_REPLAY } from './dead-letter.types';
+import { ADMIN_PAGE_MAX } from './domain/page';
 import {
   OUTBOX_LIST_STATUSES,
   type OutboxListStatus,
@@ -59,7 +60,12 @@ export class AuditLogQueryDto {
   @IsOptional() @IsString() @MaxLength(200) cursor?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
   /** Numbered-page mode (E7): present -> Paginated response, absent -> cursor mode. */
-  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(ADMIN_PAGE_MAX)
+  page?: number;
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -74,7 +80,12 @@ export class SessionRetryDto {
 
 /** `page`/`pageSize` of every new server-paged admin list (pages start at 1). */
 export class AdminPageQueryDto {
-  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(ADMIN_PAGE_MAX)
+  page?: number;
   @IsOptional()
   @Type(() => Number)
   @IsInt()

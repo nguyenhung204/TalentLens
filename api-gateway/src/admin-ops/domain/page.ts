@@ -4,6 +4,11 @@
  */
 export const ADMIN_PAGE_SIZE_DEFAULT = 20;
 export const ADMIN_PAGE_SIZE_MAX = 100;
+/**
+ * Highest `page` a list accepts (DTO `@Max` -> 400). Without it a huge page
+ * overflows the SQL OFFSET (bigint) and the list answers 500.
+ */
+export const ADMIN_PAGE_MAX = 10_000;
 
 export interface AdminPageRequest {
   page: number;
