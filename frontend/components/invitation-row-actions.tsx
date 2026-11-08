@@ -93,6 +93,17 @@ export function InvitationRowActions({ row, origin }: { row: HrCandidateRow; ori
     }
   }
 
+  /** The mail already went out: re-sending reaches the candidate again, so ask first. */
+  async function resend(inviteId: string) {
+    const ok = await confirmModal({
+      title: t('hrViews.invites.resendConfirm', { name: row.full_name || row.email }),
+      description: t('hrViews.invites.resendHint'),
+      confirmText: t('mail.delivery.resend'),
+      cancelText: t('common.cancel'),
+    });
+    if (ok) await sendFlow(inviteId);
+  }
+
   async function revoke() {
     if (!row.invite_token) return;
     const ok = await confirmModal({
@@ -114,7 +125,12 @@ export function InvitationRowActions({ row, origin }: { row: HrCandidateRow; ori
   function runMenu(item: InvitationMenuItem) {
     if (item === 'open_link' && inviteUrl) window.open(inviteUrl, '_blank', 'noopener');
     if (item === 'copy_link' && inviteUrl) {
-      void navigator.clipboard.writeText(inviteUrl).then(() => showToast(t('candidates.linkCopied'), 'success'));
+      Promise.resolve()
+        .then(() => navigator.clipboard.writeText(inviteUrl))
+        .then(
+          () => showToast(t('candidates.linkCopied'), 'success'),
+          () => showToast(t('hrViews.invites.copyFailed'), 'error'),
+        );
     }
     if (item === 'view_mail') router.push(mailHistoryHref(row));
     if (item === 'revoke') void revoke();
@@ -144,7 +160,9 @@ export function InvitationRowActions({ row, origin }: { row: HrCandidateRow; ori
         variant="secondary"
         loading={busy}
         disabled={busy || (!isCreate && !row.invite_id)}
-        onClick={() => void (isCreate ? createAndSend() : sendFlow(row.invite_id as string))}
+        onClick={() => void (isCreate
+          ? createAndSend()
+          : action === 'resend' ? resend(row.invite_id as string) : sendFlow(row.invite_id as string))}
       >
         {t(PRIMARY_LABEL[action])}
       </Button>

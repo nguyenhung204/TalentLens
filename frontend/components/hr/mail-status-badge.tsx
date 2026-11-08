@@ -3,16 +3,12 @@
 import { useI18n } from '@/lib/i18n';
 import { Badge, type BadgeVariant } from '@/components/ui/badge';
 
-const STATUS_KEY: Record<string, string> = {
-  QUEUED: 'mail.delivery.queued',
-  PROCESSING: 'mail.delivery.processing',
-  RETRY_WAIT: 'mail.delivery.retry',
-  SENT: 'mail.delivery.delivered',
-  DELIVERED: 'mail.delivery.delivered',
-  BOUNCED: 'mail.delivery.bounced',
-  COMPLAINED: 'mail.delivery.complained',
-  FAILED: 'mail.delivery.failed',
-};
+/** Same labels as the status filter of the mail history (`hrViews.mail.status.*`). */
+const KNOWN_STATUSES = new Set(['QUEUED', 'PROCESSING', 'RETRY_WAIT', 'SENT', 'DELIVERED', 'BOUNCED', 'COMPLAINED', 'FAILED']);
+
+export function mailStatusLabelKey(status: string): string | null {
+  return KNOWN_STATUSES.has(status) ? `hrViews.mail.status.${status}` : null;
+}
 
 export function mailStatusVariant(status: string): BadgeVariant {
   if (status === 'SENT' || status === 'DELIVERED') return 'success';
@@ -23,6 +19,6 @@ export function mailStatusVariant(status: string): BadgeVariant {
 /** Delivery status pill; unknown statuses show the raw value. */
 export function MailStatusBadge({ status }: { status: string }) {
   const { t } = useI18n();
-  const key = STATUS_KEY[status];
+  const key = mailStatusLabelKey(status);
   return <Badge variant={mailStatusVariant(status)}>{key ? t(key) : status}</Badge>;
 }

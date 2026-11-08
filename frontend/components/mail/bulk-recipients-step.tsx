@@ -8,6 +8,7 @@ import { useOrgStore } from '@/stores/org-store';
 import { useCampaignsQuery } from '@/hooks/queries/use-campaigns';
 import { statusLabel } from '@/features/campaigns/status';
 import { ManualPicker } from '@/features/mail/bulk/manual-picker';
+import { errorMessageKey } from '@/components/hr/list-state';
 import type { BulkAudienceState } from '@/features/mail/bulk/use-bulk-audience';
 import {
   BULK_MAX_RECIPIENTS,
@@ -110,9 +111,11 @@ export function BulkRecipientsStep({ state, onNext }: { state: BulkAudienceState
                   mode === value ? 'border-accent bg-accent text-accent-foreground' : 'border-border text-muted hover:text-foreground'
                 }`}
               >
-                {value === 'filter'
-                  ? t('hrViews.bulk.mode.filter', { count: audience?.eligible ?? 0 })
-                  : t('hrViews.bulk.mode.manual')}
+                {value === 'manual'
+                  ? t('hrViews.bulk.mode.manual')
+                  : audience && !audienceQuery.isFetching
+                    ? t('hrViews.bulk.mode.filter', { count: audience.eligible })
+                    : t('hrViews.bulk.mode.filterPlain')}
               </button>
             ))}
           </div>
@@ -121,7 +124,9 @@ export function BulkRecipientsStep({ state, onNext }: { state: BulkAudienceState
             <div className="rounded-lg border border-border bg-surface p-4 text-[13px]" aria-live="polite">
               {audienceQuery.isError ? (
                 <div className="flex items-center justify-between gap-2 text-muted">
-                  <span>{audienceQuery.error instanceof Error ? audienceQuery.error.message : t('hrViews.bulk.loadError')}</span>
+                  <span title={audienceQuery.error instanceof Error ? audienceQuery.error.message : undefined}>
+                    {t(errorMessageKey(audienceQuery.error, 'hrViews.bulk.loadError'))}
+                  </span>
                   <Button size="xs" variant="secondary" onClick={() => void audienceQuery.refetch()}>{t('common.retry')}</Button>
                 </div>
               ) : !audience ? (

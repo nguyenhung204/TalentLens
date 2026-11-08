@@ -111,6 +111,7 @@ describe('bulk-send drawer by campaign', () => {
       organization_id: 'org-1', campaign_id: A1, mailed: 'not_mailed', expected_count: 100,
     });
     expect(await screen.findByText('Gửi tới 101 người')).toBeInTheDocument();
+    expect(screen.getByText('Số người đã đổi: 100 → 101')).toBeInTheDocument();
     expect(toast.showToast).toHaveBeenCalledWith(expect.stringMatching(/thay đổi/), 'warning');
     expect(screen.queryByRole('button', { name: /Hoàn tất/ })).toBeNull();
 
@@ -153,5 +154,51 @@ describe('bulk-send drawer by campaign', () => {
     await waitFor(() => expect(mailApi.bulkSendMail).toHaveBeenCalledTimes(1));
     expect(mailApi.bulkSendMail.mock.calls[0][0]).toMatchObject({ invite_ids: ['i-1', 'i-3'], organization_id: 'org-1' });
     expect(bulkApi.bulkSendByFilter).not.toHaveBeenCalled();
+  });
+
+  it('after a 409 the send button stays locked until the new count has arrived', async () => {
+    bulkApi.bulkSendByFilter.mockRejectedValueOnce(new ApiRequestError('Audience changed', 409));
+    renderDrawer();
+    await screen.findByText('Sẽ gửi 100 người');
+    await goToConfirm();
+    let release: (value: unknown) => void = () => undefined;
+    bulkApi.previewBulkAudience.mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: /Gửi hàng loạt \(100/ }));
+    await waitFor(() => expect(bulkApi.bulkSendByFilter).toHaveBeenCalledTimes(1));
+    // Still the old number on screen: a double click must not send it again.
+    await waitFor(() => expect(screen.getByRole('button', { name: /Gửi hàng loạt/ })).toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: /Gửi hàng loạt/ }));
+    expect(bulkApi.bulkSendByFilter).toHaveBeenCalledTimes(1);
+    release(audience(101));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Gửi hàng loạt \(101/ })).toBeEnabled());
+  });
+
+  it('the "all matching" mode shows no "(0)" while the count loads', async () => {
+    let release: (value: unknown) => void = () => undefined;
+    bulkApi.previewBulkAudience.mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+    renderDrawer();
+    const mode = await screen.findByRole('radio', { name: 'Tất cả theo bộ lọc' });
+    expect(mode).toHaveTextContent('Tất cả theo bộ lọc');
+    expect(screen.queryByRole('radio', { name: /\(0\)/ })).toBeNull();
+    release(audience(100));
+    expect(await screen.findByRole('radio', { name: 'Tất cả theo bộ lọc (100)' })).toBeInTheDocument();
+  });
+
+  it('send errors are short sentences by status, never raw/English server text', async () => {
+    bulkApi.bulkSendByFilter.mockRejectedValueOnce(new ApiRequestError('ThrottlerException: Too Many Requests', 429));
+    renderDrawer();
+    await screen.findByText('Sẽ gửi 100 người');
+    await goToConfirm();
+    fireEvent.click(screen.getByRole('button', { name: /Gửi hàng loạt \(100/ }));
+    await waitFor(() => expect(toast.showToast).toHaveBeenCalledWith('Thao tác quá nhanh. Thử lại sau 1 phút.', 'error'));
+
+    bulkApi.bulkSendByFilter.mockRejectedValueOnce(new ApiRequestError('Audience exceeds 500 recipients', 400));
+    fireEvent.click(screen.getByRole('button', { name: /Gửi hàng loạt \(100/ }));
+    await waitFor(() => expect(toast.showToast).toHaveBeenCalledWith('Tối đa 500 người/lần. Hãy thu hẹp phạm vi.', 'error'));
+
+    bulkApi.bulkSendByFilter.mockRejectedValueOnce(new Error('socket hang up'));
+    fireEvent.click(screen.getByRole('button', { name: /Gửi hàng loạt \(100/ }));
+    await waitFor(() => expect(toast.showToast).toHaveBeenCalledWith('Gửi không thành công. Thử lại.', 'error'));
+    expect(toast.showToast).not.toHaveBeenCalledWith(expect.stringMatching(/Bulk send failed|Too Many/), 'error');
   });
 });

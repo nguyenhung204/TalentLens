@@ -80,8 +80,9 @@ function renderPage() {
 
 beforeEach(() => {
   useOrgStore.setState({ currentOrgId: 'org-1', fetchOrgs: vi.fn().mockResolvedValue(undefined) });
-  hrApi.listHrCandidates.mockResolvedValue(paged(ROWS));
-  hrApi.getHrStats.mockResolvedValue({ todo: { invites_expiring_48h: 15 } });
+  // pageSize 1 is the "Sắp hết hạn (N)" chip count, the rest are table pages.
+  hrApi.listHrCandidates.mockImplementation(async (_org: string, q: { pageSize?: number }) =>
+    (q.pageSize === 1 ? paged([ROWS[0]], 15) : paged(ROWS)));
   hrApi.listCampaignGroups.mockResolvedValue(paged([]));
 });
 afterEach(() => {
@@ -90,13 +91,16 @@ afterEach(() => {
 });
 
 describe('invitations list', () => {
-  it('AC5.3: invite=expiring + campaign filters the server list; the chip shows the stats count', async () => {
+  it('AC5.3: invite=expiring + campaign filters the server list; the chip shows the list total', async () => {
     nav.state.search = `invite=expiring&campaign=${A1}`;
     renderPage();
     await screen.findAllByText('Trần B');
     expect(hrApi.listHrCandidates).toHaveBeenCalledWith('org-1', expect.objectContaining({ campaign_id: A1, invite: 'expiring' }));
-    expect(hrApi.getHrStats).toHaveBeenCalledWith('org-1', expect.objectContaining({ campaign_id: A1 }));
-    expect(screen.getByRole('button', { name: 'Sắp hết hạn (15)', pressed: true })).toBeInTheDocument();
+    expect(hrApi.listHrCandidates).toHaveBeenCalledWith(
+      'org-1', expect.objectContaining({ campaign_id: A1, invite: 'expiring', page: 1, pageSize: 1 }),
+    );
+    expect(hrApi.getHrStats).not.toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: 'Sắp hết hạn (15)', pressed: true })).toBeInTheDocument();
   });
 
   it('AC5.1: each row has at most one visible button and a ⋯ slot', async () => {
@@ -132,9 +136,72 @@ describe('invitations list', () => {
     await waitFor(() => expect(hrApi.listHrCandidates.mock.calls.length).toBeGreaterThan(calls));
   });
 
-  it('defaults to the grouped view without a campaign', async () => {
+  it('defaults to the grouped view without a campaign (B1: empty org → first-run state)', async () => {
+    renderPage();
+    await screen.findByText('Chưa có lời mời');
+    expect(screen.getByText('Tạo link phỏng vấn từ hồ sơ ứng viên khi vị trí đã sẵn sàng.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Xoá lọc' })).toBeNull();
+    expect(hrApi.listCampaignGroups).toHaveBeenCalledWith('org-1', 'candidates', expect.objectContaining({ pageSize: 10 }));
+  });
+
+  it('B1: an invite filter with no group → "Không có kết quả" + a working "Xoá lọc"', async () => {
+    nav.state.search = 'invite=revoked';
     renderPage();
     await screen.findByText('Không có kết quả với bộ lọc này');
-    expect(hrApi.listCampaignGroups).toHaveBeenCalledWith('org-1', 'candidates', expect.objectContaining({ pageSize: 10 }));
+    fireEvent.click(screen.getByRole('button', { name: 'Xoá lọc' }));
+    expect(nav.router.push).toHaveBeenLastCalledWith('/invitations?page=1', { scroll: false });
+  });
+
+  it('"Gửi lại" on an invitation that was already mailed asks before sending', async () => {
+    nav.state.search = `campaign=${A1}`;
+    mailApi.getCampaignMailSnapshot.mockResolvedValue({ content_snapshot: { subject: 'S', body: 'B' } });
+    candidatesApi.sendInvitationEmail.mockResolvedValue({});
+    const answers: boolean[] = [false, true];
+    const onConfirm = (event: Event) => {
+      const detail = (event as CustomEvent<{ title: string; resolve: (ok: boolean) => void }>).detail;
+      expect(detail.title).toBe('Gửi lại lời mời cho Trần B?');
+      detail.resolve(answers.shift() ?? false);
+    };
+    window.addEventListener('interview:confirm', onConfirm);
+    try {
+      renderPage();
+      await screen.findAllByText('Trần B');
+      const resend = within(screen.getByRole('table')).getByRole('button', { name: 'Gửi lại' });
+      fireEvent.click(resend);
+      await waitFor(() => expect(answers).toHaveLength(1));
+      expect(candidatesApi.sendInvitationEmail).not.toHaveBeenCalled();
+      fireEvent.click(resend);
+      await waitFor(() => expect(candidatesApi.sendInvitationEmail).toHaveBeenCalledWith('inv-2', { subject: 'S', body: 'B' }));
+    } finally {
+      window.removeEventListener('interview:confirm', onConfirm);
+    }
+  });
+
+  it('B2: no organization → "no org" empty state', async () => {
+    useOrgStore.setState({ currentOrgId: null });
+    renderPage();
+    await screen.findByText('Chưa có tổ chức. Tạo workspace từ trang Chiến dịch.');
+    expect(hrApi.listHrCandidates).not.toHaveBeenCalled();
+  });
+
+  it('"Sao chép link" that the browser refuses says so', async () => {
+    nav.state.search = `campaign=${A1}`;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+    });
+    const toasts: string[] = [];
+    const onToast = (event: Event) => toasts.push(String((event as CustomEvent<{ message: unknown }>).detail.message));
+    window.addEventListener('interview:toast', onToast);
+    try {
+      renderPage();
+      await screen.findAllByText('Trần B');
+      const pending = screen.getByRole('table').querySelectorAll('[data-row-actions]')[1] as HTMLElement;
+      fireEvent.keyDown(within(pending).getByRole('button', { name: 'Thao tác khác' }), { key: 'Enter' });
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Sao chép link mời' }));
+      await waitFor(() => expect(toasts).toContain('Không sao chép được link'));
+    } finally {
+      window.removeEventListener('interview:toast', onToast);
+    }
   });
 });

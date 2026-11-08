@@ -112,4 +112,67 @@ describe('mail history', () => {
     expect(await screen.findByTestId('mail-preview')).toHaveTextContent('Nội dung thư');
     expect(hrApi.getMailDelivery).toHaveBeenCalledWith('d-1');
   });
+
+  it('a preview that fails to load shows an error and a retry, not "Đang tải…" forever', async () => {
+    hrApi.getMailDelivery.mockRejectedValueOnce(new Error('Not Found'));
+    hrApi.getMailDelivery.mockResolvedValueOnce({ ...delivery(), body: 'Nội dung thư', html_body: null });
+    renderSection();
+    await screen.findAllByText('Trần B');
+    fireEvent.click(within(screen.getByRole('table')).getByRole('button', { name: 'Nguyễn Văn A' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Không tải được dữ liệu.');
+    fireEvent.click(within(alert).getByRole('button', { name: 'Thử lại' }));
+    expect(await screen.findByTestId('mail-preview')).toHaveTextContent('Nội dung thư');
+  });
+
+  it('filtered and empty → "no match" + clear; status=problem → "no failed mail"; unfiltered → "no mail yet"', async () => {
+    hrApi.listHrMail.mockResolvedValue(paged([]));
+    nav.state.search = 'status=problem';
+    const first = renderSection();
+    await screen.findByText('Không có mail lỗi');
+    fireEvent.click(screen.getByRole('button', { name: 'Xoá lọc' }));
+    expect(nav.router.push).toHaveBeenLastCalledWith('/mail?page=1', { scroll: false });
+    first.unmount();
+
+    nav.state.search = `campaign=${A1}&q=zzz`;
+    const second = renderSection();
+    await screen.findByText('Không có mail khớp bộ lọc');
+    second.unmount();
+
+    nav.state.search = '';
+    renderSection();
+    await screen.findByText('Chưa có email');
+    expect(screen.queryByRole('button', { name: 'Xoá lọc' })).toBeNull();
+  });
+
+  it('badge and status filter use the same labels (SENT = "Đã gửi", DELIVERED = "Đã nhận")', async () => {
+    hrApi.listHrMail.mockResolvedValue(paged([
+      delivery({ id: 'd-5', status: 'SENT', candidate_name: 'Sent One' }),
+      delivery({ id: 'd-6', status: 'DELIVERED', candidate_name: 'Delivered One' }),
+    ]));
+    renderSection();
+    await screen.findAllByText('Sent One');
+    const table = within(screen.getByRole('table'));
+    expect(table.getByText('Đã gửi')).toBeInTheDocument();
+    expect(table.getByText('Đã nhận')).toBeInTheDocument();
+    const filter = screen.getByRole('combobox', { name: 'Trạng thái' });
+    expect(within(filter).getByRole('option', { name: 'Đã gửi' })).toHaveValue('SENT');
+    expect(within(filter).getByRole('option', { name: 'Đã nhận' })).toHaveValue('DELIVERED');
+  });
+
+  it('a failed resend shows a short sentence, not the raw server text', async () => {
+    const { ApiRequestError } = await import('@/lib/api-client');
+    mailApi.resendMail.mockRejectedValue(new ApiRequestError('ThrottlerException: Too Many Requests', 429));
+    const toasts: string[] = [];
+    const onToast = (event: Event) => toasts.push(String((event as CustomEvent<{ message: unknown }>).detail.message));
+    window.addEventListener('interview:toast', onToast);
+    try {
+      renderSection();
+      await screen.findAllByText('Trần B');
+      fireEvent.click(within(screen.getByRole('table')).getByRole('button', { name: /Gửi lại/ }));
+      await waitFor(() => expect(toasts).toEqual(['Thao tác quá nhanh. Thử lại sau 1 phút.']));
+    } finally {
+      window.removeEventListener('interview:toast', onToast);
+    }
+  });
 });

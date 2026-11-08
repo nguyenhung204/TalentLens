@@ -2,18 +2,20 @@
 
 import { useMemo } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
-import { ArrowClockwise } from '@phosphor-icons/react';
+import { ArrowClockwise, EnvelopeSimple } from '@phosphor-icons/react';
 import { useI18n } from '@/lib/i18n';
 import { showToast } from '@/components/toast-stack';
 import { Button } from '@/components/ui/button';
+import { EmptyState } from '@/components/ui/empty-state';
 import { MailPreview } from '@/components/mail-preview';
 import { RightDrawer, RightDrawerContent } from '@/components/ui/right-drawer';
 import { RowActionCell } from '@/components/row-action-cell';
 import { ListToolbar } from '@/components/hr/list-toolbar';
 import { ServerTable } from '@/components/hr/server-table';
 import { MailStatusBadge } from '@/components/hr/mail-status-badge';
+import { errorMessageKey, FilteredEmpty, ListError } from '@/components/hr/list-state';
 import type { HrMailRow } from '@/features/hr-views/types';
-import { MAIL_STATUS_FILTERS } from '@/lib/hr-list-params';
+import { FILTER_KEYS, hasActiveFilters, MAIL_STATUS_FILTERS } from '@/lib/hr-list-params';
 import { useMailHistory } from './use-mail-history';
 
 const RESENDABLE = new Set(['FAILED', 'BOUNCED']);
@@ -28,7 +30,7 @@ export function MailHistorySection() {
       try {
         await resend(row);
       } catch (error) {
-        showToast(error instanceof Error ? error.message : t('mail.delivery.failed'), 'error');
+        showToast(t(errorMessageKey(error, 'hrViews.err.sendFailed')), 'error');
       }
     }
     return [
@@ -90,6 +92,8 @@ export function MailHistorySection() {
   }, [t, locale, openPreview, resend, resendingId]);
 
   const detail = preview?.data;
+  const filtered = hasActiveFilters(state) || Boolean(state.campaign);
+  const clearFilters = () => set({ campaign: null, ...Object.fromEntries(FILTER_KEYS.map((key) => [key, null])) });
 
   return (
     <div className="space-y-4">
@@ -115,12 +119,22 @@ export function MailHistorySection() {
         onPageChange={(page) => set({ page }, { resetPage: false })}
         onPageSizeChange={(pageSize) => set({ pageSize })}
         emptyMessage={t('mail.noMail')}
+        empty={filtered ? (
+          <FilteredEmpty
+            title={state.status === 'problem' ? t('hrViews.mail.noProblem') : t('hrViews.mail.noMatch')}
+            onClear={clearFilters}
+          />
+        ) : (
+          <EmptyState icon={<EnvelopeSimple size={28} />} title={t('mail.noMail')} />
+        )}
       />
 
       <RightDrawer open={Boolean(preview)} onOpenChange={(open) => { if (!open) closePreview(); }}>
         <RightDrawerContent title={detail?.subject ?? ''} description={detail?.recipient ?? ''}>
           {detail ? (
             <MailPreview subject={detail.subject} body={detail.body} recipient={detail.recipient} renderedHtml={detail.html_body} />
+          ) : preview?.isError ? (
+            <div className="py-6"><ListError error={preview.error} onRetry={() => void preview.refetch()} /></div>
           ) : (
             <p className="py-8 text-center text-[13px] text-muted">{t('mail.delivery.loading')}</p>
           )}

@@ -5,12 +5,13 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ApiRequestError } from '@/lib/api-client';
 import { useI18n } from '@/lib/i18n';
 import { showToast } from '@/components/toast-stack';
+import { errorMessageKey } from '@/components/hr/list-state';
 import { bulkSendMail } from '@/features/mail/api';
 import { hrKeys } from '@/features/hr-views/queries';
 import { bulkSendByFilter } from './api';
 import type { BulkAudienceState } from './use-bulk-audience';
 import type { BulkTemplateState } from './template-step';
-import type { BulkSendByFilterResult } from './types';
+import { BULK_MAX_RECIPIENTS, type BulkSendByFilterResult } from './types';
 
 export type BulkSendOutcome = 'sent' | 'changed' | 'failed';
 
@@ -24,6 +25,10 @@ export function useBulkSend(orgId: string | null | undefined, recipients: BulkAu
   const queryClient = useQueryClient();
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState<BulkSendByFilterResult | null>(null);
+  /** Last 409: the count HR had confirmed and when the server refused it. */
+  const [changed, setChanged] = useState<{ from: number; at: number } | null>(null);
+  // Sending stays locked until an audience fetched after the 409 is on screen.
+  const awaitingFresh = changed !== null && recipients.audienceQuery.dataUpdatedAt <= changed.at;
 
   async function send(template: BulkTemplateState): Promise<BulkSendOutcome> {
     if (!orgId || recipients.recipientCount === 0 || recipients.overCap) return 'failed';
@@ -54,6 +59,7 @@ export function useBulkSend(orgId: string | null | undefined, recipients: BulkAu
               skipped_stale: 0,
             };
       setResult(res);
+      setChanged(null);
       void queryClient.invalidateQueries({ queryKey: hrKeys.all });
       if (res.succeeded > 0) {
         showToast(
@@ -66,16 +72,27 @@ export function useBulkSend(orgId: string | null | undefined, recipients: BulkAu
       return 'sent';
     } catch (err) {
       if (err instanceof ApiRequestError && err.status === 409) {
+        setChanged({ from: recipients.recipientCount, at: Date.now() });
         showToast(t('hrViews.bulk.changed'), 'warning');
         await recipients.audienceQuery.refetch();
         return 'changed';
       }
-      showToast(err instanceof Error ? err.message : 'Bulk send failed', 'error');
+      const overCap = err instanceof ApiRequestError && err.status === 400 && /exceeds/i.test(err.message);
+      showToast(
+        overCap ? t('hrViews.bulk.overCap', { max: BULK_MAX_RECIPIENTS }) : t(errorMessageKey(err, 'hrViews.err.sendFailed')),
+        'error',
+      );
       return 'failed';
     } finally {
       setSending(false);
     }
   }
 
-  return { send, sending, result, setResult };
+  /** Forget the result and any 409 notice (drawer reopened). */
+  function reset() {
+    setResult(null);
+    setChanged(null);
+  }
+
+  return { send, sending, result, reset, changed, awaitingFresh };
 }

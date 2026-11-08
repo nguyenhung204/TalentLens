@@ -46,7 +46,7 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
     if (open) {
       setStep('candidates');
       setPreviewIndex(0);
-      sender.setResult(null);
+      sender.reset();
     }
   }
 
@@ -126,6 +126,11 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
                     <Warning size={14} /> {t('hrViews.bulk.overCap', { max: BULK_MAX_RECIPIENTS })}
                   </p>
                 )}
+                {sender.changed && !sender.awaitingFresh && sender.changed.from !== count && (
+                  <p className="mt-1 font-semibold" role="alert">
+                    {t('hrViews.bulk.countChanged', { from: sender.changed.from, to: count })}
+                  </p>
+                )}
                 <p className="mt-1 text-[12px] text-amber-800">{t('mailBulk.idempotencyNote')}</p>
               </div>
 
@@ -135,7 +140,9 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
                 </Button>
                 <Button
                   loading={sender.sending}
-                  disabled={blocked || (recipients.mode === 'filter' && recipients.audienceQuery.isFetching)}
+                  disabled={
+                    blocked || sender.awaitingFresh || (recipients.mode === 'filter' && recipients.audienceQuery.isFetching)
+                  }
                   onClick={() => void handleSend()}
                   className="bg-teal-600 font-medium text-white hover:bg-teal-700"
                 >
