@@ -102,7 +102,7 @@ describe('TokenRevocationService', () => {
       const scoped = token({
         iat_ms: REDIS_NOW_MS - 1_000,
         session_id: 's-1',
-      } as Partial<JwtPayload>);
+      });
       clock.now += (900 + 61) * 1000;
       await expect(service.isRevoked(scoped)).resolves.toBe(true);
       // ...and the marker outlives the scoped token itself.

@@ -28,7 +28,7 @@ describe('admin list `page` upper bound', () => {
     page: string,
   ): Promise<string[]> {
     const errors = await validate(
-      plainToInstance(Dto as never, { page, pageSize: '100' }) as object,
+      plainToInstance(Dto as never, { page, pageSize: '100' }),
     );
     return errors.map((e) => e.property);
   }
