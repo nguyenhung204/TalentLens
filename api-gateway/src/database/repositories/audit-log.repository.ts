@@ -1,6 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { BaseRepository } from '../base.repository';
+import {
+  AUDIT_COLUMNS,
+  auditWhere,
+  type AdminAuditFilter,
+} from './audit-log-filter';
+
+export type { AdminAuditFilter };
 
 export interface AuditTrailRow {
   actor: string;
@@ -74,6 +81,11 @@ export interface SystemSessionAuditInput {
   sessionId: string;
   payload: Record<string, unknown>;
 }
+
+type AdminAuditCountedRow = Omit<AdminAuditRow, 'id'> & {
+  id: string | null;
+  total_count: number;
+};
 
 /**
  * Persistence boundary for audit_logs rows about interview sessions.
@@ -216,31 +228,7 @@ export class AuditLogRepository extends BaseRepository {
 
   /** Keyset-paged (created_at DESC, id DESC) browse of the audit log. */
   async search(filter: AdminAuditSearch): Promise<AdminAuditRow[]> {
-    const where: string[] = [];
-    const values: unknown[] = [];
-    const add = (clause: (p: string) => string, value: unknown) => {
-      values.push(value);
-      where.push(clause(`$${values.length}`));
-    };
-
-    if (filter.actorUserId) {
-      add((p) => `a.actor_user_id = ${p}::uuid`, filter.actorUserId);
-    } else if (filter.actorEmailPattern) {
-      add((p) => `u.email ILIKE ${p}`, filter.actorEmailPattern);
-    }
-    if (filter.actionPattern) {
-      add((p) => `a.action ILIKE ${p}`, filter.actionPattern);
-    }
-    if (filter.entityType) {
-      add((p) => `a.entity_type = ${p}`, filter.entityType);
-    }
-    if (filter.entityId) {
-      add((p) => `a.entity_id = ${p}::uuid`, filter.entityId);
-    }
-    if (filter.from) {
-      add((p) => `a.created_at >= ${p}::timestamptz`, filter.from);
-    }
-    if (filter.to) add((p) => `a.created_at < ${p}::timestamptz`, filter.to);
+    const { where, values } = auditWhere(filter);
     if (filter.cursor) {
       values.push(filter.cursor.createdAt, filter.cursor.id);
       where.push(
@@ -248,12 +236,8 @@ export class AuditLogRepository extends BaseRepository {
       );
     }
     values.push(filter.limit);
-
     const result = await this.query<AdminAuditRow>(
-      `SELECT a.id, a.created_at,
-              to_char(a.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_ts,
-              a.actor_user_id, u.email AS actor_email,
-              a.action, a.entity_type, a.entity_id, a.organization_id, a.payload
+      `SELECT ${AUDIT_COLUMNS}
        FROM audit_logs a
        LEFT JOIN users u ON u.id = a.actor_user_id
        ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
@@ -262,5 +246,46 @@ export class AuditLogRepository extends BaseRepository {
       values,
     );
     return result.rows;
+  }
+
+  /**
+   * Numbered page + exact total, bounded by a statement timeout on the
+   * caller's transaction. A page past the end still returns the total.
+   */
+  async searchPage(
+    client: PoolClient,
+    filter: AdminAuditFilter,
+    page: { limit: number; offset: number; timeoutMs: number },
+  ): Promise<{ rows: AdminAuditRow[]; total: number }> {
+    await this.queryWith(
+      client,
+      `SELECT set_config('statement_timeout', $1, true)`,
+      [String(Math.floor(page.timeoutMs))],
+    );
+    const { where, values } = auditWhere(filter);
+    values.push(page.limit, page.offset);
+    const result = await this.queryWith<AdminAuditCountedRow>(
+      client,
+      `WITH filtered AS (
+         SELECT ${AUDIT_COLUMNS}
+         FROM audit_logs a
+         LEFT JOIN users u ON u.id = a.actor_user_id
+         ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+       )
+       SELECT p.*, t.total_count
+       FROM (SELECT COUNT(*)::int AS total_count FROM filtered) t
+       LEFT JOIN LATERAL (
+         SELECT * FROM filtered ORDER BY created_at DESC, id DESC
+         LIMIT $${values.length - 1} OFFSET $${values.length}
+       ) p ON TRUE
+       ORDER BY p.created_at DESC, p.id DESC`,
+      values,
+    );
+    const total = Number(result.rows[0]?.total_count ?? 0);
+    // Rows keep their total_count column; callers map fields explicitly.
+    const rows = result.rows.filter(
+      (row): row is AdminAuditCountedRow & { id: string } => row.id !== null,
+    );
+    return { rows, total };
   }
 }

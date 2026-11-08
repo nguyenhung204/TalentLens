@@ -27,8 +27,15 @@ export interface ProblemSessionQuery {
   integrityGraceMinutes: number;
   lookbackDays: number;
   limit: number;
+  offset: number;
   /** Whether transcript_corrections exists in this database. */
   hasTranscriptCorrections: boolean;
+}
+
+export interface ProblemSessionPageRows {
+  rows: ProblemSessionRow[];
+  /** Matching sessions over the whole lookback window (not just this page). */
+  total: number;
 }
 
 export interface RichMediaJobLock {
@@ -49,7 +56,7 @@ export class SessionOpsRepository extends BaseRepository {
 
   async listProblemSessions(
     query: ProblemSessionQuery,
-  ): Promise<ProblemSessionRow[]> {
+  ): Promise<ProblemSessionPageRows> {
     const transcriptDirty = query.hasTranscriptCorrections
       ? `EXISTS (
            SELECT 1 FROM transcript_corrections tc
@@ -58,7 +65,11 @@ export class SessionOpsRepository extends BaseRepository {
          )`
       : 'FALSE';
 
-    const result = await this.query<ProblemSessionRow>(
+    // The count side is LEFT JOINed to the page so a page past the end still
+    // returns one row carrying the total (with a NULL id, filtered below).
+    const result = await this.query<
+      Omit<ProblemSessionRow, 'id'> & { id: string | null; total_count: number }
+    >(
       `WITH base AS (
          SELECT s.id, s.status, s.completed_at, s.created_at,
                 cand.full_name AS candidate_name,
@@ -88,23 +99,37 @@ export class SessionOpsRepository extends BaseRepository {
          WHERE s.status = ANY($1::text[])
            AND s.created_at > NOW() - ($4 * INTERVAL '1 day')
        )
-       SELECT * FROM base
-       WHERE rich_media_status = 'failed'
-          OR (NOT has_integrity AND integrity_due)
-          OR status = 'evaluation_failed'
-          OR evaluation_status = 'failed'
-          OR transcript_dirty
-       ORDER BY COALESCE(completed_at, created_at) DESC
-       LIMIT $5`,
+       , filtered AS (
+         SELECT * FROM base
+         WHERE rich_media_status = 'failed'
+            OR (NOT has_integrity AND integrity_due)
+            OR status = 'evaluation_failed'
+            OR evaluation_status = 'failed'
+            OR transcript_dirty
+       )
+       SELECT p.*, t.total_count
+       FROM (SELECT COUNT(*)::int AS total_count FROM filtered) t
+       LEFT JOIN LATERAL (
+         SELECT * FROM filtered
+         ORDER BY COALESCE(completed_at, created_at) DESC, id DESC
+         LIMIT $5 OFFSET $6
+       ) p ON TRUE
+       ORDER BY COALESCE(p.completed_at, p.created_at) DESC, p.id DESC`,
       [
         query.statuses,
         query.completedStatuses,
         query.integrityGraceMinutes,
         query.lookbackDays,
         query.limit,
+        query.offset,
       ],
     );
-    return result.rows;
+    const total = Number(result.rows[0]?.total_count ?? 0);
+    // Rows keep their total_count column; the service maps fields explicitly.
+    const rows = result.rows.filter(
+      (row): row is typeof row & ProblemSessionRow => row.id !== null,
+    );
+    return { rows, total };
   }
 
   /** Manifest revision of a session, or null when the session does not exist. */

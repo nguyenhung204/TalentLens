@@ -15,6 +15,12 @@ import {
   MinLength,
 } from 'class-validator';
 import { MAX_BATCH_REPLAY } from './dead-letter.types';
+import {
+  TREND_METRICS,
+  TREND_RANGES,
+  type TrendMetric,
+  type TrendRange,
+} from './domain/trend-window';
 
 export class DeadLetterListQueryDto {
   @IsOptional() @IsString() @MaxLength(255) topic?: string;
@@ -48,8 +54,40 @@ export class AuditLogQueryDto {
   @IsOptional() @IsISO8601() to?: string;
   @IsOptional() @IsString() @MaxLength(200) cursor?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
+  /** Numbered-page mode (E7): present -> Paginated response, absent -> cursor mode. */
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  pageSize?: number;
 }
 
 export class SessionRetryDto {
   @IsIn(['rich_media', 'integrity']) step!: 'rich_media' | 'integrity';
+}
+
+/** `page`/`pageSize` of every new server-paged admin list (pages start at 1). */
+export class AdminPageQueryDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  pageSize?: number;
+}
+
+export class ProblemSessionQueryDto extends AdminPageQueryDto {
+  @IsOptional() @IsString() @MaxLength(64) status?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(90) days?: number;
+}
+
+export class TrendParamsDto {
+  @IsIn(TREND_METRICS) metric!: TrendMetric;
+}
+
+export class TrendQueryDto {
+  @IsOptional() @IsIn(TREND_RANGES) range?: TrendRange;
 }

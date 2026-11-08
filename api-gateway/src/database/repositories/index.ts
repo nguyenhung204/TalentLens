@@ -42,3 +42,5 @@ export { MailDeliveryRepository } from './mail-delivery.repository';
 export { MailOutboxRepository } from './mail-outbox.repository';
 export { RateLimitConfigRepository } from './rate-limit-config.repository';
 export { HrEventAccessRepository } from './hr-event-access.repository';
+export { OpsTrendRepository } from './ops-trend.repository';
+export { OpsTrendEventsRepository } from './ops-trend-events.repository';

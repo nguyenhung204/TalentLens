@@ -46,7 +46,13 @@ export {
   MailOutboxRepository,
   RateLimitConfigRepository,
   HrEventAccessRepository,
+  OpsTrendRepository,
+  OpsTrendEventsRepository,
 } from './repositories';
+export type {
+  TrendQueryParams,
+  TrendRow,
+} from './repositories/ops-trend.repository';
 export type { AnswerSubmissionRow } from './repositories/answer-submission.repository';
 export type { WorkflowSubmissionStatus } from '../interviews/domain/workflow-events';
 export type {

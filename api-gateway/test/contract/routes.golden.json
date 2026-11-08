@@ -135,6 +135,36 @@
     "throttle": null
   },
   {
+    "file": "admin-ops/admin-outbox.controller.ts",
+    "controller": "AdminOutboxController",
+    "handler": "workers",
+    "method": "GET",
+    "path": "/admin/ops/workers",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-ops/admin-trends.controller.ts",
+    "controller": "AdminTrendsController",
+    "handler": "trend",
+    "method": "GET",
+    "path": "/admin/ops/trends/:metric",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
     "file": "analytics/analytics.controller.ts",
     "controller": "AnalyticsController",
     "handler": "getAnalytics",
