@@ -252,4 +252,41 @@ describe('BulkSendInvitationEmailsUseCase', () => {
     });
     expect(fixture.repo.upsertDelivery).not.toHaveBeenCalled();
   });
+
+  it('requireSendable locks first: the re-check runs before the invite is read FOR SHARE', async () => {
+    const tx = txWith();
+    const fixture = mailRepo();
+    const order: string[] = [];
+    const audience = {
+      isSendable: jest.fn().mockImplementation(() => {
+        order.push('isSendable');
+        return Promise.resolve(false);
+      }),
+    };
+    const composer = composerWith(tx, fixture.repo);
+    const requireInvite = jest
+      .spyOn(composer, 'requireInvite')
+      .mockImplementation(() => {
+        order.push('requireInvite');
+        return Promise.reject(new Error('must not be reached'));
+      });
+    const useCase = new BulkSendInvitationEmailsUseCase(
+      tx as never,
+      { findCampaignMail: jest.fn().mockResolvedValue(null) } as never,
+      composer,
+      { enqueue: jest.fn() } as never,
+      audience as never,
+    );
+    const result = await useCase.execute({
+      actorUserId: 'u',
+      inviteIds: ['inv-1'],
+      organizationId: 'org-1',
+      requireSendable: 'not_mailed',
+    });
+    expect(order).toEqual(['isSendable']);
+    expect(requireInvite).not.toHaveBeenCalled();
+    expect(result.details[0]).toMatchObject({
+      error: 'Invite is no longer sendable',
+    });
+  });
 });

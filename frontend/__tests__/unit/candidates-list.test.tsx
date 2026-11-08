@@ -217,4 +217,57 @@ describe('candidates list (server pages)', () => {
     expect(screen.getAllByText('Nguyễn Văn A').length).toBeGreaterThan(0);
     expect(screen.queryByText('Gateway Timeout')).toBeNull();
   });
+
+  function statefulRender() {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const ui = () => (
+      <QueryClientProvider client={client}>
+        <I18nProvider forcedLocale="vi"><CandidatesPage /></I18nProvider>
+      </QueryClientProvider>
+    );
+    const view = render(ui());
+    return { rerender: () => view.rerender(ui()) };
+  }
+
+  it('the new filter fails while the old rows are a placeholder → error frame, old rows gone', async () => {
+    nav.state.search = `campaign=${A1}`;
+    const view = statefulRender();
+    await screen.findAllByText('Nguyễn Văn A');
+    hrApi.listHrCandidates.mockRejectedValue(new Error('Gateway Timeout'));
+    nav.state.search = `campaign=${A1}&fit=strong`;
+    view.rerender();
+    await screen.findByRole('alert');
+    expect(screen.getByRole('button', { name: 'Thử lại' })).toBeInTheDocument();
+    expect(screen.queryByText('Nguyễn Văn A')).toBeNull();
+    expect(screen.queryByText('Không cập nhật được dữ liệu mới.')).toBeNull();
+  });
+
+  it('list view: an empty previous page is not judged with the new filters while the new page loads', async () => {
+    nav.state.search = `campaign=${A1}`;
+    hrApi.listHrCandidates.mockResolvedValue(page([], 0));
+    const view = statefulRender();
+    await screen.findByText('Chưa có ứng viên. Thêm bên dưới hoặc import CV từ chiến dịch.');
+    let release: (value: unknown) => void = () => undefined;
+    hrApi.listHrCandidates.mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+    nav.state.search = `campaign=${A1}&fit=strong`;
+    view.rerender();
+    await waitFor(() => expect(document.querySelector('[aria-busy="true"]')).not.toBeNull());
+    expect(screen.queryByRole('button', { name: 'Xoá lọc' })).toBeNull();
+    expect(screen.queryByText('Không có kết quả với bộ lọc này')).toBeNull();
+    act(() => release(page([], 0)));
+    await screen.findByRole('button', { name: 'Xoá lọc' });
+  });
+
+  it('group view: zero groups of the old filter are not judged with the new filters while loading', async () => {
+    const view = statefulRender();
+    await screen.findByText('Chưa có ứng viên. Thêm bên dưới hoặc import CV từ chiến dịch.');
+    let release: (value: unknown) => void = () => undefined;
+    hrApi.listCampaignGroups.mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+    nav.state.search = 'stage=reported';
+    view.rerender();
+    await waitFor(() => expect(document.querySelector('[aria-busy="true"]')).not.toBeNull());
+    expect(screen.queryByRole('button', { name: 'Xoá lọc' })).toBeNull();
+    act(() => release(page([], 0)));
+    await screen.findByRole('button', { name: 'Xoá lọc' });
+  });
 });

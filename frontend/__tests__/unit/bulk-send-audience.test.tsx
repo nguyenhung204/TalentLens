@@ -173,6 +173,23 @@ describe('bulk-send drawer by campaign', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /Gửi hàng loạt \(101/ })).toBeEnabled());
   });
 
+  it('after a 409 whose recount fails, sending stays locked (old number never re-sent)', async () => {
+    bulkApi.bulkSendByFilter.mockRejectedValueOnce(new ApiRequestError('Audience changed', 409));
+    renderDrawer();
+    await screen.findByText('Sẽ gửi 100 người');
+    await goToConfirm();
+    bulkApi.previewBulkAudience.mockRejectedValue(new ApiRequestError('Bad Gateway', 502));
+    fireEvent.click(screen.getByRole('button', { name: /Gửi hàng loạt \(100/ }));
+    await waitFor(() => expect(bulkApi.previewBulkAudience).toHaveBeenCalledTimes(2));
+    // Recount settled with an error: nothing is fetching any more, data is still the stale 100.
+    await waitFor(() => expect(toast.showToast).toHaveBeenCalledWith(expect.stringMatching(/thay đổi/), 'warning'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const button = screen.getByRole('button', { name: /Gửi hàng loạt/ });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(bulkApi.bulkSendByFilter).toHaveBeenCalledTimes(1);
+  });
+
   it('the "all matching" mode shows no "(0)" while the count loads', async () => {
     let release: (value: unknown) => void = () => undefined;
     bulkApi.previewBulkAudience.mockImplementation(() => new Promise((resolve) => { release = resolve; }));

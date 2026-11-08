@@ -1,5 +1,6 @@
 import {
   DEFAULT_TIME_ZONE,
+  isUnknownTimeZoneError,
   lastNDays,
   localDate,
   resolveTimeZone,
@@ -29,6 +30,23 @@ describe('daily-series', () => {
     for (const tz of ['+07:00', '-05:00', '+0700', 'GMT+7', 'UTC+07:00']) {
       expect(resolveTimeZone(tz)).toBe(DEFAULT_TIME_ZONE);
     }
+  });
+
+  it('isUnknownTimeZoneError needs both the PG code and a time zone message', () => {
+    const pg = (code: string, message: string) =>
+      Object.assign(new Error(message), { code });
+    expect(
+      isUnknownTimeZoneError(pg('22023', 'time zone "X/Y" not recognized')),
+    ).toBe(true);
+    // Same SQLSTATE, other cause: must not be retried as a zone problem.
+    expect(
+      isUnknownTimeZoneError(pg('22023', 'invalid value for parameter')),
+    ).toBe(false);
+    expect(isUnknownTimeZoneError(pg('42P01', 'time zone table missing'))).toBe(
+      false,
+    );
+    expect(isUnknownTimeZoneError(null)).toBe(false);
+    expect(isUnknownTimeZoneError('time zone')).toBe(false);
   });
 
   it('localDate follows the zone, not UTC', () => {

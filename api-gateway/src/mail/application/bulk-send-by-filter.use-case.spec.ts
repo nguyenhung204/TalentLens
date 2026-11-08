@@ -85,6 +85,16 @@ describe('BulkSendByFilterUseCase', () => {
     expect(result).toMatchObject({ succeeded: 100, skipped_stale: 0 });
   });
 
+  it('the in-transaction re-check uses the scope HR confirmed, not a fixed one', async () => {
+    for (const mailed of ['mailed', 'expiring', 'all'] as const) {
+      const { useCase, bulkSend } = build(ids(100));
+      await useCase.execute({ ...command, mailed });
+      expect(bulkSend.execute).toHaveBeenCalledWith(
+        expect.objectContaining({ requireSendable: mailed }),
+      );
+    }
+  });
+
   it('fewer than expected: sends the rest and reports skipped_stale', async () => {
     const { useCase } = build(ids(97));
     await expect(useCase.execute(command)).resolves.toMatchObject({
