@@ -16,6 +16,10 @@ import {
 } from 'class-validator';
 import { MAX_BATCH_REPLAY } from './dead-letter.types';
 import {
+  OUTBOX_LIST_STATUSES,
+  type OutboxListStatus,
+} from './domain/outbox-rules';
+import {
   TREND_METRICS,
   TREND_RANGES,
   type TrendMetric,
@@ -77,6 +81,13 @@ export class AdminPageQueryDto {
   @Min(1)
   @Max(100)
   pageSize?: number;
+}
+
+export class OutboxListQueryDto extends AdminPageQueryDto {
+  @IsOptional()
+  @IsIn(OUTBOX_LIST_STATUSES)
+  status?: OutboxListStatus;
+  @IsOptional() @IsString() @MaxLength(255) topic?: string;
 }
 
 export class ProblemSessionQueryDto extends AdminPageQueryDto {

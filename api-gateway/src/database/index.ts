@@ -64,4 +64,8 @@ export type {
   MaintenanceRunFinish,
 } from './repositories/retention.repository';
 export type { RateLimitConfigPatch } from './repositories/rate-limit-config.repository';
-export type { ClaimedOutboxEvent } from './repositories/outbox-event.repository';
+export type {
+  ClaimedOutboxEvent,
+  OutboxAdminFilter,
+  OutboxAdminRow,
+} from './repositories/outbox-event.repository';

@@ -182,6 +182,51 @@
   {
     "file": "admin-ops/admin-outbox.controller.ts",
     "controller": "AdminOutboxController",
+    "handler": "outbox",
+    "method": "GET",
+    "path": "/admin/ops/outbox",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-ops/admin-outbox.controller.ts",
+    "controller": "AdminOutboxController",
+    "handler": "outboxDetail",
+    "method": "GET",
+    "path": "/admin/ops/outbox/:id",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-ops/admin-outbox.controller.ts",
+    "controller": "AdminOutboxController",
+    "handler": "retry",
+    "method": "POST",
+    "path": "/admin/ops/outbox/:id/retry",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-ops/admin-outbox.controller.ts",
+    "controller": "AdminOutboxController",
     "handler": "workers",
     "method": "GET",
     "path": "/admin/ops/workers",
