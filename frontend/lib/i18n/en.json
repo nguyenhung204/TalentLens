@@ -2044,5 +2044,21 @@
   "adminConsole.users.actionError": "Action failed",
   "adminConsole.error.SELF_TARGET": "You cannot change your own account",
   "adminConsole.error.LAST_ADMIN": "At least one admin must remain",
-  "adminConsole.login.disabled": "This account is locked. Contact an administrator."
+  "adminConsole.login.disabled": "This account is locked. Contact an administrator.",
+  "adminConsole.orgs.title": "Organizations",
+  "adminConsole.orgs.subtitle": "Size and members (read-only)",
+  "adminConsole.orgs.search": "Search name, slug or domain",
+  "adminConsole.orgs.empty": "No matching organizations",
+  "adminConsole.orgs.loadError": "Could not load organizations",
+  "adminConsole.orgs.col.name": "Organization",
+  "adminConsole.orgs.col.members": "Members",
+  "adminConsole.orgs.col.campaigns": "Campaigns",
+  "adminConsole.orgs.col.sessions": "Sessions",
+  "adminConsole.orgs.col.lastSession": "Last session",
+  "adminConsole.orgs.col.createdAt": "Created",
+  "adminConsole.orgs.col.orgRole": "Org role",
+  "adminConsole.orgs.col.joinedAt": "Joined",
+  "adminConsole.orgs.members": "Members",
+  "adminConsole.orgs.noMembers": "No members",
+  "adminConsole.orgs.back": "← Organizations"
 }

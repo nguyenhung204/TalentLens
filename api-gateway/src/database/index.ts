@@ -49,6 +49,7 @@ export {
   OpsTrendRepository,
   OpsTrendEventsRepository,
   AdminUserRepository,
+  AdminOrganizationRepository,
 } from './repositories';
 export type {
   TrendQueryParams,

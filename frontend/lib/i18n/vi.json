@@ -2044,5 +2044,21 @@
   "adminConsole.users.actionError": "Thao tác thất bại",
   "adminConsole.error.SELF_TARGET": "Không thể thao tác trên tài khoản của bạn",
   "adminConsole.error.LAST_ADMIN": "Phải còn ít nhất 1 quản trị viên",
-  "adminConsole.login.disabled": "Tài khoản đã bị khóa. Liên hệ quản trị viên."
+  "adminConsole.login.disabled": "Tài khoản đã bị khóa. Liên hệ quản trị viên.",
+  "adminConsole.orgs.title": "Tổ chức",
+  "adminConsole.orgs.subtitle": "Quy mô và thành viên (chỉ xem)",
+  "adminConsole.orgs.search": "Tìm tên, slug hoặc tên miền",
+  "adminConsole.orgs.empty": "Không có tổ chức phù hợp",
+  "adminConsole.orgs.loadError": "Không tải được tổ chức",
+  "adminConsole.orgs.col.name": "Tổ chức",
+  "adminConsole.orgs.col.members": "Thành viên",
+  "adminConsole.orgs.col.campaigns": "Chiến dịch",
+  "adminConsole.orgs.col.sessions": "Phiên",
+  "adminConsole.orgs.col.lastSession": "Phiên gần nhất",
+  "adminConsole.orgs.col.createdAt": "Tạo lúc",
+  "adminConsole.orgs.col.orgRole": "Vai trò trong tổ chức",
+  "adminConsole.orgs.col.joinedAt": "Tham gia",
+  "adminConsole.orgs.members": "Thành viên",
+  "adminConsole.orgs.noMembers": "Chưa có thành viên",
+  "adminConsole.orgs.back": "← Tổ chức"
 }

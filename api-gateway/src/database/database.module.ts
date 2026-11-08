@@ -45,6 +45,7 @@ import { HrEventAccessRepository } from './repositories/hr-event-access.reposito
 import { OpsTrendRepository } from './repositories/ops-trend.repository';
 import { OpsTrendEventsRepository } from './repositories/ops-trend-events.repository';
 import { AdminUserRepository } from './repositories/admin-user.repository';
+import { AdminOrganizationRepository } from './repositories/admin-organization.repository';
 
 const REPOSITORIES = [
   SessionRepository,
@@ -90,6 +91,7 @@ const REPOSITORIES = [
   OpsTrendRepository,
   OpsTrendEventsRepository,
   AdminUserRepository,
+  AdminOrganizationRepository,
 ];
 
 /**

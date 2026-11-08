@@ -45,3 +45,4 @@ export { HrEventAccessRepository } from './hr-event-access.repository';
 export { OpsTrendRepository } from './ops-trend.repository';
 export { OpsTrendEventsRepository } from './ops-trend-events.repository';
 export { AdminUserRepository } from './admin-user.repository';
+export { AdminOrganizationRepository } from './admin-organization.repository';

@@ -46,3 +46,28 @@ export type AdminErrorCode =
   | 'PAGE_TOO_DEEP'
   | 'TREND_TIMEOUT'
   | 'TREND_UNAVAILABLE';
+
+/** `/admin/organizations` row (E14/E15). */
+export interface AdminOrganizationView {
+  id: string;
+  name: string;
+  slug: string;
+  emailDomain: string | null;
+  createdAt: string;
+  memberCount: number;
+  campaignCount: number;
+  sessionCount: number;
+  lastSessionAt: string | null;
+}
+
+/** `/admin/organizations/:id/members` row (E16). */
+export interface AdminOrganizationMember {
+  userId: string;
+  email: string;
+  fullName: string | null;
+  orgRole: string;
+  roles: string[];
+  disabledAt: string | null;
+  lastLoginAt: string | null;
+  joinedAt: string;
+}
