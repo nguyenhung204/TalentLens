@@ -146,11 +146,12 @@ describe('admin config SQL (job 005 P6)', () => {
       const user = await fx.user('cand@x.dev');
       const jd = await fx.jobDescription(user.id);
       const session = await fx.session(user.id, jd, 'completed');
-      for (const age of [100, 100, 100, 5]) {
+      // (session_id, minio_path) is unique: one object path per row.
+      for (const [i, age] of [100, 100, 100, 5].entries()) {
         await ctx.db.query(
           `INSERT INTO interview_media (session_id, media_type, minio_path, created_at)
-           VALUES ($1, 'audio', 's3://interview-platform/x', NOW() - ($2 || ' days')::interval)`,
-          [session, age],
+           VALUES ($1, 'audio', $3, NOW() - ($2 || ' days')::interval)`,
+          [session, age, `s3://interview-platform/x-${i}`],
         );
       }
       expect(await retention.countExpiredCapped(90, 10_000)).toBe(3);
