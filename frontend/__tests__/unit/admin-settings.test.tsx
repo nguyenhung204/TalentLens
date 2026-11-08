@@ -9,7 +9,7 @@ const api = vi.hoisted(() => ({
 vi.mock('@/features/settings/api', () => api);
 
 import { I18nProvider } from '@/lib/i18n';
-import AdminSettingsPage from '@/app/(authenticated)/admin/settings/page';
+import AdminSettingsPage from '@/app/(authenticated)/admin/config/settings/page';
 import { validateSettingValue } from '@/features/settings/validation';
 import type { PlatformSetting } from '@/features/settings/types';
 
