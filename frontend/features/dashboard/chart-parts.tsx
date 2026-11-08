@@ -25,6 +25,23 @@ export const BAND_FILL: Record<FitLevel, string> = {
 
 export const AXIS_TICK = { fill: 'var(--dash-axis)', fontSize: 11 };
 
+/** Longest axis label, in graphemes (an emoji or a letter with its accents counts as one). */
+export const AXIS_LABEL_MAX = 24;
+
+/** Cuts a label to `max` graphemes with "…"; the full text stays in the tooltip and the sr-only table. */
+export function truncateLabel(text: string, max = AXIS_LABEL_MAX): string {
+  const graphemes = typeof Intl.Segmenter === 'function'
+    ? Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (s) => s.segment)
+    : Array.from(text);
+  if (graphemes.length <= max) return text;
+  return `${graphemes.slice(0, max - 1).join('').trimEnd()}…`;
+}
+
+/** Large counts as "12K" so value labels fit next to the longest bar. */
+export function compactNumber(value: number, locale: string): string {
+  return value < 10_000 ? String(value) : new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+}
+
 /** Hover card: values in text ink, the colored swatch carries identity. */
 export function TooltipBox({ title, rows }: { title: ReactNode; rows: Array<{ label: string; value: ReactNode; color?: string }> }) {
   return (

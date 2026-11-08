@@ -4,9 +4,26 @@ import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recha
 import { useI18n } from '@/lib/i18n';
 import { FIT_LEVELS } from '@/lib/report-model/fit';
 import type { HrStats } from '@/features/hr-views/types';
-import { AXIS_TICK, BAND_FILL, CHART_VARS, SrTable, TooltipBox } from './chart-parts';
+import { AXIS_TICK, BAND_FILL, CHART_VARS, SrTable, TooltipBox, truncateLabel } from './chart-parts';
 
 const ROW_HEIGHT = 36;
+const AXIS_WIDTH = 160;
+
+/**
+ * Campaign name on the category axis: one line, cut to a fixed number of
+ * graphemes with "…", left-aligned in the axis area. Recharts' default tick
+ * wraps by words and right-aligns, so a long name overlapped the next row and
+ * a long word without spaces lost its beginning past the SVG edge.
+ */
+export function CampaignTick({ x = 0, y = 0, payload }: { x?: number; y?: number; payload?: { value?: unknown } }) {
+  const full = String(payload?.value ?? '');
+  return (
+    <text x={x - AXIS_WIDTH + 8} y={y} dy={4} textAnchor="start" fill={AXIS_TICK.fill} fontSize={AXIS_TICK.fontSize}>
+      <title>{full}</title>
+      {truncateLabel(full)}
+    </text>
+  );
+}
 
 /**
  * Fit band mix per open campaign: one stacked horizontal bar per campaign,
@@ -41,7 +58,15 @@ export function FitDistributionChart({ campaigns }: { campaigns: HrStats['campai
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data} layout="vertical" margin={{ top: 0, right: 16, bottom: 0, left: 0 }} barCategoryGap={8}>
             <XAxis type="number" hide allowDecimals={false} />
-            <YAxis type="category" dataKey="title" width={160} tick={AXIS_TICK} axisLine={false} tickLine={false} />
+            <YAxis
+              type="category"
+              dataKey="title"
+              width={AXIS_WIDTH}
+              tick={<CampaignTick />}
+              tickFormatter={(value: string) => truncateLabel(value)}
+              axisLine={false}
+              tickLine={false}
+            />
             <Tooltip
               cursor={{ fill: 'var(--dash-grid)', opacity: 0.4 }}
               content={({ active, payload }) => {

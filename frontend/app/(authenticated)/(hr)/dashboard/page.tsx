@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { EmptyState } from '@/components/ui/empty-state';
 import { CampaignFilter } from '@/components/hr/campaign-filter';
-import { ListError } from '@/components/hr/list-state';
+import { ListError, NoOrgEmpty, RefreshError } from '@/components/hr/list-state';
 import { useHrDashboard } from '@/features/dashboard/use-hr-dashboard';
 import { TodoCards } from '@/features/dashboard/todo-cards';
 import { FunnelChart } from '@/features/dashboard/funnel-chart';
@@ -59,14 +59,16 @@ function DashboardInner() {
         </div>
       </header>
 
-      {noCampaigns ? (
+      {!currentOrgId ? (
+        <NoOrgEmpty />
+      ) : noCampaigns ? (
         <EmptyState
           icon={<Briefcase size={28} />}
           title={t('hrViews.dash.emptyTitle')}
           description={t('dashboard.noActive')}
           action={createButton}
         />
-      ) : statsQuery.isError ? (
+      ) : statsQuery.isError && !stats ? (
         <ListError error={statsQuery.error} onRetry={() => void statsQuery.refetch()} />
       ) : !stats ? (
         <div className="space-y-4" aria-busy="true">
@@ -75,6 +77,7 @@ function DashboardInner() {
         </div>
       ) : (
         <>
+          {statsQuery.isError && <RefreshError error={statsQuery.error} onRetry={() => void statsQuery.refetch()} />}
           <TodoCards todo={stats.todo} campaignId={campaignId} />
           <section className="grid grid-cols-2 gap-5">
             <FunnelChart funnel={stats.funnel} campaignId={campaignId} />

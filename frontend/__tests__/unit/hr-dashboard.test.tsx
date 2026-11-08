@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const nav = vi.hoisted(() => ({
@@ -49,6 +49,7 @@ import { funnelSteps, funnelHref } from '@/features/dashboard/funnel-chart';
 import { todoCards } from '@/features/dashboard/todo-cards';
 import { daysLeft } from '@/features/dashboard/campaign-progress';
 import { shortDay } from '@/features/dashboard/trend-chart';
+import { compactNumber, truncateLabel } from '@/features/dashboard/chart-parts';
 import type { HrStats } from '@/features/hr-views/types';
 
 const A1 = '11111111-2222-4333-8444-555555555555';
@@ -145,7 +146,9 @@ describe('HR dashboard', () => {
   it('AC7.3: every chart has an aria-label and a table: 5 funnel rows, 14 days, 1 band row per open campaign', async () => {
     renderPage();
     await screen.findByRole('heading', { name: 'Phễu ứng viên' });
-    for (const name of ['Phễu ứng viên', 'Phỏng vấn xong 14 ngày', 'Độ phù hợp theo chiến dịch']) {
+    // The funnel is a group: its bars are links, which an img would hide.
+    expect(screen.getByRole('group', { name: 'Phễu ứng viên' })).toBeInTheDocument();
+    for (const name of ['Phỏng vấn xong 14 ngày', 'Độ phù hợp theo chiến dịch']) {
       expect(screen.getByRole('img', { name })).toBeInTheDocument();
     }
     const rows = (caption: string) =>
@@ -184,5 +187,71 @@ describe('HR dashboard', () => {
     renderPage();
     expect(await screen.findByText('Chưa có chiến dịch')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'Phễu ứng viên' })).toBeNull());
+  });
+
+  it('funnel bars are focusable links: Enter and Space open the candidate list', async () => {
+    nav.state.search = `campaign=${A1}`;
+    renderPage();
+    const funnel = await screen.findByRole('group', { name: 'Phễu ứng viên' });
+    const bars = within(funnel).getAllByRole('link');
+    expect(bars).toHaveLength(5);
+    expect(bars[3]).toHaveAttribute('tabindex', '0');
+    expect(bars[3]).toHaveAccessibleName('Xem danh sách: Đã phỏng vấn (100 · 77%)');
+    fireEvent.keyDown(bars[3], { key: 'Enter' });
+    expect(nav.router.push).toHaveBeenLastCalledWith(`/candidates?campaign=${A1}&stage=interviewed`);
+    fireEvent.keyDown(bars[0], { key: ' ' });
+    expect(nav.router.push).toHaveBeenLastCalledWith(`/candidates?campaign=${A1}`);
+  });
+
+  it('big funnel numbers are shortened so the label fits', () => {
+    expect(compactNumber(9999, 'vi')).toBe('9999');
+    expect(compactNumber(123456, 'en')).toBe('123.5K');
+  });
+
+  it('B3: long campaign names are cut with "…" by grapheme; the full name stays in the tooltip/table', async () => {
+    const spaced = 'Tuyển dụng Senior Backend Engineer (Golang) – Hà Nội 2026';
+    const noSpace = 'A'.repeat(200);
+    const emoji = `${'🙂'.repeat(30)}`;
+    expect(truncateLabel('Backend')).toBe('Backend');
+    expect(Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(truncateLabel(spaced)))).toHaveLength(24);
+    expect(truncateLabel(noSpace)).toBe(`${'A'.repeat(23)}…`);
+    expect(truncateLabel(emoji)).toBe(`${'🙂'.repeat(23)}…`);
+
+    hrApi.getHrStats.mockResolvedValue(stats({
+      campaigns: [{ ...stats().campaigns[0], title: noSpace }],
+    }));
+    renderPage();
+    const chart = await screen.findByRole('img', { name: 'Độ phù hợp theo chiến dịch' });
+    const tick = Array.from(chart.querySelectorAll('text')).find((node) => node.textContent?.includes('…'));
+    expect(tick).toBeDefined();
+    // Starts with the beginning of the name, left-aligned, full name in <title>.
+    expect(tick?.getAttribute('text-anchor')).toBe('start');
+    expect(tick?.querySelector('title')?.textContent).toBe(noSpace);
+    expect(tick?.textContent).toContain(`${'A'.repeat(23)}…`);
+    expect(within(screen.getByRole('table', { name: 'Độ phù hợp theo chiến dịch' })).getByText(noSpace)).toBeInTheDocument();
+  });
+
+  it('B2: no organization → "no org" empty state, no endless skeleton', async () => {
+    useOrgStore.setState({ currentOrgId: null } as never);
+    renderPage();
+    await screen.findByText('Chưa có tổ chức. Tạo workspace từ trang Chiến dịch.');
+    expect(screen.queryByRole('heading', { name: 'Phễu ứng viên' })).toBeNull();
+    expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+    expect(hrApi.getHrStats).not.toHaveBeenCalled();
+  });
+
+  it('a failed poll keeps the dashboard and shows a small banner', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <I18nProvider forcedLocale="vi"><DashboardPage /></I18nProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole('heading', { name: 'Phễu ứng viên' });
+    hrApi.getHrStats.mockRejectedValue(new Error('Bad Gateway'));
+    await act(async () => { await client.refetchQueries({ queryKey: ['hr'] }); });
+    await screen.findByText('Không cập nhật được dữ liệu mới.');
+    expect(screen.getByRole('heading', { name: 'Phễu ứng viên' })).toBeInTheDocument();
+    expect(screen.queryByText('Bad Gateway')).toBeNull();
   });
 });
