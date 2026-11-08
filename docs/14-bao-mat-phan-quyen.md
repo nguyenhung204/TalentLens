@@ -110,7 +110,7 @@ ngoài allowlist `CORS_ORIGINS`, hoặc không có cả hai, bị từ chối `4
 ### Khóa tài khoản và thu hồi phiên
 
 Admin khóa/mở tài khoản và đổi role qua `/admin/users` (tài liệu 07, mục 7.19). Trạng thái khóa nằm ở cột
-`users.disabled_at` / `disabled_by` / `disabled_reason` (migration `55-admin-console.sql`); lịch sử nằm trong audit.
+`users.disabled_at` / `disabled_by` / `disabled_reason` (migration `57-admin-console.sql`); lịch sử nằm trong audit.
 
 | Tình huống | Hành vi |
 |------------|---------|

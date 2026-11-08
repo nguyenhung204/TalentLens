@@ -624,14 +624,14 @@ Hai worker Python vẫn giữ lớp bảo vệ bổ sung tạo bảng khi khởi
 | `integrity-worker` | `_ensure_integrity_schema` | `integrity_reports` + index `idx_integrity_reports_tag` |
 | `rich-media-worker` | `_ensure_schema` | `interview_sentence_chapters`, `interview_pip_media` |
 
-### Index của migration 55 trên bảng lớn
+### Index của migration 57 trên bảng lớn
 
-`55-admin-console.sql` tạo index thường (không `CONCURRENTLY`, vì runner bọc mỗi file trong `--single-transaction`)
+`57-admin-console.sql` tạo index thường (không `CONCURRENTLY`, vì runner bọc mỗi file trong `--single-transaction`)
 trên `interview_sessions(created_at)`, `interview_sessions(completed_at)`, `email_deliveries(created_at|sent_at|delivered_at|failed_at)`,
 `outbox_events(created_at)`, `outbox_events(status, created_at DESC, id)`, `event_dead_letters(resolved_at)`, `users(created_at DESC, id)`.
 `CREATE INDEX` thường khóa ghi trên bảng trong lúc build: với dữ liệu demo/single-node chỉ mất vài giây. Nếu bảng production
 lớn, tạo trước các index này bằng tay với `CREATE INDEX CONCURRENTLY IF NOT EXISTS <cùng tên>` ngoài transaction; khi runner chạy
-migration 55 sẽ gặp `IF NOT EXISTS` và bỏ qua.
+migration 57 sẽ gặp `IF NOT EXISTS` và bỏ qua.
 
 ### Giới hạn truy cập qua console admin
 

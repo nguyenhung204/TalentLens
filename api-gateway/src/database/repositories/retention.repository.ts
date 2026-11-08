@@ -15,7 +15,7 @@ export interface ExpiredMediaCursor {
 
 export type MaintenanceRunStatus = 'running' | 'succeeded' | 'failed';
 
-/** One row of maintenance_job_runs (latest run of a job; migration 55). */
+/** One row of maintenance_job_runs (latest run of a job; migration 57). */
 export interface MaintenanceJobRunRow {
   job_name: string;
   status: MaintenanceRunStatus;

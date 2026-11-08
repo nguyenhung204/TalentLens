@@ -225,7 +225,7 @@ describe('admin monitoring SQL (job 005 P2) on real PostgreSQL', () => {
     });
   });
 
-  describe('migration 55 (AC2.9)', () => {
+  describe('migration 57 (AC2.9)', () => {
     it('is idempotent: applying it again does not fail', async () => {
       const sql = readFileSync(
         join(
@@ -235,7 +235,7 @@ describe('admin monitoring SQL (job 005 P2) on real PostgreSQL', () => {
           '..',
           'docker',
           'init-db',
-          '55-admin-console.sql',
+          '57-admin-console.sql',
         ),
         'utf8',
       );

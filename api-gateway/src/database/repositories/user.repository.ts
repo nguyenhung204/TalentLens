@@ -7,7 +7,7 @@ export interface UserRow {
   email: string;
   password_hash: string;
   roles: string[];
-  /** Account lock (migration 55); null = active. */
+  /** Account lock (migration 57); null = active. */
   disabled_at?: Date | null;
   last_login_at?: Date | null;
   created_at: Date;
