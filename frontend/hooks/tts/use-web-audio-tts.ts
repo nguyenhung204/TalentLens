@@ -9,7 +9,7 @@ import {
 import type { PcmAudioChunk } from '@/lib/audio/tts-chunk';
 import {
   TTS_FIRST_PACK_HOLD_SEC,
-  TTS_PREBUFFER_BASE_SEC,
+  TTS_PREBUFFER_FIRST_STREAM_SEC,
   adaptPrebufferTarget,
   computeGaplessStart,
   shouldStartPlayback,
@@ -48,6 +48,8 @@ interface UseWebAudioTtsOptions {
   streamOpenRef: MutableRefObject<boolean>;
   onFirstAudible: (delayMs: number) => void;
   onPlayingChange: (playing: boolean) => void;
+  /** Jitter-buffer target before anything is learned (default: first-stream value). */
+  initialPrebufferSec?: number;
 }
 
 /**
@@ -62,6 +64,7 @@ export function useWebAudioTts({
   streamOpenRef,
   onFirstAudible,
   onPlayingChange,
+  initialPrebufferSec = TTS_PREBUFFER_FIRST_STREAM_SEC,
 }: UseWebAudioTtsOptions) {
   const audioContextRef = useRef<AudioContext | null>(null);
   const gainNodeRef = useRef<GainNode | null>(null);
@@ -69,8 +72,8 @@ export function useWebAudioTts({
   const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const pendingPcmRef = useRef<PcmAudioChunk[]>([]);
   const primedRef = useRef(false);
-  /** Grows on an underrun within a stream; reset to the base per stream. */
-  const prebufferTargetRef = useRef(TTS_PREBUFFER_BASE_SEC);
+  /** Learned per session: grows on underruns, relaxes after clean streams. */
+  const prebufferTargetRef = useRef(initialPrebufferSec);
   const primeDeadlineRef = useRef(0);
   /** First prime of a stream waits at least until this Date.now() value. */
   const holdUntilRef = useRef(0);

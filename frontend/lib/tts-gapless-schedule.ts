@@ -30,6 +30,13 @@ export const TTS_PREBUFFER_BASE_SEC = 0.6;
 export const TTS_PREBUFFER_MAX_SEC = 3.0;
 export const TTS_PREBUFFER_UNDERRUN_STEP_SEC = 0.3;
 export const TTS_PREBUFFER_DECAY_STEP_SEC = 0.1;
+/**
+ * Starting target for the first stream of a session (the long greeting, before
+ * anything was learned). Live e2e: at the 0.6 s base the 24 s greeting stalled
+ * once (646 ms) and every later stream was clean. Decays to the base after
+ * clean streams.
+ */
+export const TTS_PREBUFFER_FIRST_STREAM_SEC = 1.2;
 
 export type PrebufferEvent = 'underrun' | 'clean_stream';
 

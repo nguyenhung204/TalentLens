@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   TTS_FIRST_PACK_HOLD_SEC,
   TTS_PREBUFFER_BASE_SEC,
+  TTS_PREBUFFER_FIRST_STREAM_SEC,
   TTS_PREBUFFER_MAX_SEC,
   adaptPrebufferTarget,
 } from '@/lib/tts-gapless-schedule';
@@ -112,6 +113,8 @@ function renderTts() {
       explicitStreamLifecycleRef,
       streamOpenRef,
       onFirstAudible: () => undefined,
+      // Pin the start at the base so the scheduling assertions stay exact.
+      initialPrebufferSec: TTS_PREBUFFER_BASE_SEC,
       onPlayingChange,
     });
     return { api, streamOpenRef, explicitStreamLifecycleRef };
@@ -277,5 +280,15 @@ describe('useWebAudioTts adaptive jitter buffer', () => {
     });
     expect(setTimeoutSpy.mock.calls.length).toBe(afterPrime);
     setTimeoutSpy.mockRestore();
+  });
+});
+
+describe('first stream of a session', () => {
+  it('starts above the base and can still relax to it', () => {
+    expect(TTS_PREBUFFER_FIRST_STREAM_SEC).toBeGreaterThan(TTS_PREBUFFER_BASE_SEC);
+    expect(TTS_PREBUFFER_FIRST_STREAM_SEC).toBeLessThanOrEqual(TTS_PREBUFFER_MAX_SEC);
+    let t = TTS_PREBUFFER_FIRST_STREAM_SEC;
+    for (let i = 0; i < 20; i++) t = adaptPrebufferTarget(t, 'clean_stream');
+    expect(t).toBe(TTS_PREBUFFER_BASE_SEC);
   });
 });
