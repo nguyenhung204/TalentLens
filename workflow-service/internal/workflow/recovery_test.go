@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -230,10 +231,19 @@ func TestCheckpointPreservesPhaseTransitions(t *testing.T) {
 	registerRecoveryTestActivities(env)
 
 	// Track the order of activity calls to verify phase progression
-	var activityOrder []string
+	// Activities may run concurrently: guard the shared slice.
+	var (
+		orderMu       sync.Mutex
+		activityOrder []string
+	)
+	record := func(name string) {
+		orderMu.Lock()
+		defer orderMu.Unlock()
+		activityOrder = append(activityOrder, name)
+	}
 	env.OnActivity(GenerateQuestionActivityName, mock.Anything, mock.Anything).Return(
 		func(ctx context.Context, input GenerateQuestionInput) (*QuestionRecord, error) {
-			activityOrder = append(activityOrder, "GenerateQuestion")
+			record("GenerateQuestion")
 			return &QuestionRecord{
 				QuestionID:      "q-phase-0",
 				QuestionText:    "Describe your testing approach",
@@ -245,7 +255,7 @@ func TestCheckpointPreservesPhaseTransitions(t *testing.T) {
 
 	env.OnActivity(EvaluateAnswerActivityName, mock.Anything, mock.Anything).Return(
 		func(ctx context.Context, input EvaluateAnswerInput) (*EvaluationRecord, error) {
-			activityOrder = append(activityOrder, "EvaluateAnswer")
+			record("EvaluateAnswer")
 			return &EvaluationRecord{
 				Score:      8.0,
 				Strengths:  []string{"thorough testing"},
@@ -256,7 +266,7 @@ func TestCheckpointPreservesPhaseTransitions(t *testing.T) {
 
 	env.OnActivity(GenerateSessionSummaryActivityName, mock.Anything, mock.Anything).Return(
 		func(ctx context.Context, input GenerateSessionSummaryInput) (*SessionSummary, error) {
-			activityOrder = append(activityOrder, "GenerateSessionSummary")
+			record("GenerateSessionSummary")
 			return &SessionSummary{
 				OverallScore:      8.0,
 				PerformanceRating: "good",
@@ -270,7 +280,7 @@ func TestCheckpointPreservesPhaseTransitions(t *testing.T) {
 
 	env.OnActivity(EmitSessionCompletedActivityName, mock.Anything, mock.Anything).Return(
 		func(ctx context.Context, input EmitSessionCompletedInput) error {
-			activityOrder = append(activityOrder, "EmitSessionCompleted")
+			record("EmitSessionCompleted")
 			return nil
 		},
 	)

@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -254,12 +255,13 @@ func TestInterviewWorkflow_NextQuestionFailureAfterAnswer(t *testing.T) {
 	env := testSuite.NewTestWorkflowEnvironment()
 	registerTestActivities(env)
 
-	callCount := 0
+	// Activities may run concurrently (question prefetch): count atomically.
+	var callCount atomic.Int32
 	env.OnActivity(GenerateQuestionActivityName, mock.Anything, mock.Anything).Return(
 		func(ctx context.Context, input GenerateQuestionInput) (*QuestionRecord, error) {
-			callCount++
+			n := callCount.Add(1)
 			// greeting + first real question succeed; next after answer fails
-			if callCount <= 2 {
+			if n <= 2 {
 				return &QuestionRecord{
 					QuestionID:      "q-0",
 					QuestionText:    "Describe your skills.",
@@ -306,11 +308,11 @@ func TestInterviewWorkflow_SkipCommand(t *testing.T) {
 	env := testSuite.NewTestWorkflowEnvironment()
 	registerTestActivities(env)
 
-	callCount := 0
-	// Mock GenerateQuestion activity (called multiple times)
+	var callCount atomic.Int32
+	// Mock GenerateQuestion activity (called multiple times, possibly concurrently)
 	env.OnActivity(GenerateQuestionActivityName, mock.Anything, mock.Anything).Return(
 		func(ctx context.Context, input GenerateQuestionInput) (*QuestionRecord, error) {
-			callCount++
+			callCount.Add(1)
 			return &QuestionRecord{
 				QuestionID:      "q-" + string(rune('0'+input.QuestionIndex)),
 				QuestionText:    "Question " + string(rune('0'+input.QuestionIndex)),
