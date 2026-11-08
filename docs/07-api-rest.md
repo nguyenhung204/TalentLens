@@ -867,7 +867,7 @@ nghiệp vụ ở [tài liệu 05, F-H5](./05-dac-ta-chuc-nang.md) và [tài li�
 
 `AdminOpsController`, `AdminTrendsController` và `AdminOutboxController` (đều `@UseGuards(RolesGuard)` + `@Roles(Role.Admin)` cấp class) phục vụ console quản trị (`/admin/monitor`, `/admin/incidents`).
 
-**Quy ước chung cho các danh sách mới của console** (job 005): trả `{ items, total, page, pageSize, totalPages }`, `page` bắt đầu từ 1, `pageSize` mặc định 20, tối đa 100; `page` vượt `totalPages` trả `items: []` kèm `total` đúng. Lỗi nghiệp vụ trả `{ statusCode, message, code }` với `code` ∈ `SELF_TARGET`, `LAST_ADMIN`, `NOT_FAILED`, `INVALID_LIMIT`, `PAGE_TOO_DEEP`, `TREND_TIMEOUT`, `TREND_UNAVAILABLE` (frontend dịch theo `code`).
+**Quy ước chung cho các danh sách mới của console** (job 005): trả `{ items, total, page, pageSize, totalPages }`, `page` bắt đầu từ 1 (tối đa 10 000, lớn hơn → `400`), `pageSize` mặc định 20, tối đa 100; `page` vượt `totalPages` trả `items: []` kèm `total` đúng. Lỗi nghiệp vụ trả `{ statusCode, message, code }` với `code` ∈ `SELF_TARGET`, `LAST_ADMIN`, `NOT_FAILED`, `INVALID_LIMIT`, `PAGE_TOO_DEEP`, `QUERY_TIMEOUT`, `TREND_TIMEOUT`, `TREND_UNAVAILABLE` (frontend dịch theo `code`). Khóa, mở khóa và đổi role trả `403` nếu chính người thao tác không còn là admin đang hoạt động.
 
 | Endpoint | Body / Query | Ghi chú |
 |----------|--------------|---------|
@@ -882,7 +882,7 @@ nghiệp vụ ở [tài liệu 05, F-H5](./05-dac-ta-chuc-nang.md) và [tài li�
 | `POST /admin/ops/dead-letters/replay-batch` | `{ ids[] }` (1–100 UUID) | `200` `{ results[] }` |
 | `POST /admin/ops/dead-letters/:id/replay` | — | Phát lại một dead letter |
 | `POST /admin/ops/dead-letters/:id/discard` | `{ note }` (3–1000 ký tự) | Bỏ qua kèm ghi chú |
-| `GET /admin/ops/audit-logs` | `AuditLogQueryDto`: `actor`, `action`, `entityType`, `entityId`, `from`, `to`, `cursor`, `limit` (1–200); thêm `page`, `pageSize` (1–100) | Audit log toàn hệ thống. Không có `page` → phân trang theo cursor `{ items, nextCursor }` như cũ. Có `page` → danh sách phân trang số; chỉ xem được 10 000 dòng đầu (`page × pageSize > 10000` → `400 PAGE_TOO_DEEP`, nên lọc theo khoảng ngày) |
+| `GET /admin/ops/audit-logs` | `AuditLogQueryDto`: `actor`, `action`, `entityType`, `entityId`, `from`, `to`, `cursor`, `limit` (1–200); thêm `page`, `pageSize` (1–100) | Audit log toàn hệ thống. Không có `page` → phân trang theo cursor `{ items, nextCursor }` như cũ. Có `page` → danh sách phân trang số; chỉ xem được 10 000 dòng đầu (`page × pageSize > 10000` → `400 PAGE_TOO_DEEP`, nên lọc theo khoảng ngày); count/trang quá 5 giây → `503 QUERY_TIMEOUT` |
 | `GET /admin/ops/sessions` | query `status` ∈ `awaiting_media`, `completed`, `evaluating`, `evaluation_failed`, `media_failed`, `system_failed` (không truyền = tất cả; giá trị khác → `400`), `days` (1–90, mặc định 30), `page`, `pageSize` | Phiên có vấn đề sau phỏng vấn, phân trang phía server (đã bỏ trần 200 dòng và các trường `limit`/`capped`) |
 | `POST /admin/ops/sessions/:id/retry` | `{ step }` với `step` ∈ `rich_media`, `integrity` | Chạy lại một bước hậu xử lý |
 
@@ -894,9 +894,9 @@ nghiệp vụ ở [tài liệu 05, F-H5](./05-dac-ta-chuc-nang.md) và [tài li�
 |----------|--------------|---------|
 | `GET /admin/users` | `page`, `pageSize`, `q?` (≤ 100 ký tự, tìm email / họ tên, `%`/`_` được escape), `role?` ∈ `admin`/`recruiter`/`candidate`, `status?` ∈ `active`/`disabled` | Danh sách `AdminUserView { id, email, fullName, roles, disabledAt, disabledReason, lastLoginAt, createdAt, organizations: [{ id, name, role }] (tối đa 3), organizationCount }` |
 | `GET /admin/users/:id` | — | Một `AdminUserView`; không có → `404` |
-| `PUT /admin/users/:id/roles` | `{ admin: boolean, recruiter: boolean }` | Chỉ thêm/bỏ `admin` và `recruiter`, không bao giờ đụng `candidate`. Tự bỏ admin → `409 SELF_TARGET`; bỏ admin hoạt động cuối cùng → `409 LAST_ADMIN`. Thành công: audit `admin_user.roles_change` (`{ before, after }`) cùng transaction, rồi thu hồi access token của user (giữ refresh: request kế tiếp bị `401`, frontend refresh và nhận roles mới). Không đổi gì → `200`, không audit |
+| `PUT /admin/users/:id/roles` | `{ admin: boolean, recruiter: boolean }` | Chỉ thêm/bỏ `admin` và `recruiter`, không bao giờ đụng `candidate`. Tự bỏ admin → `409 SELF_TARGET`; bỏ admin hoạt động cuối cùng → `409 LAST_ADMIN`. Thành công: audit `admin_user.roles_change` (`{ before, after }`) cùng transaction, rồi thu hồi access token của user (giữ refresh: request kế tiếp bị `401`, frontend refresh và nhận roles mới). Trả `{ user, sessionRevocation: 'done' \| 'deferred' }`. Không đổi gì → `200`, không audit, không có `sessionRevocation` |
 | `POST /admin/users/:id/lock` | `{ reason }` (3–500 ký tự) | Khóa tài khoản: tự khóa → `409 SELF_TARGET`; khóa admin hoạt động cuối → `409 LAST_ADMIN`; đã khóa → `200` không ghi audit lần nữa. Thành công: audit `admin_user.lock`, thu hồi mọi refresh token + access token, ngắt socket HR. Trả `{ user, sessionRevocation: 'done' \| 'deferred' }` (`deferred` khi Redis lỗi: phiên cũ hết hạn trong ≤ 15 phút) |
-| `POST /admin/users/:id/unlock` | — | Mở khóa, audit `admin_user.unlock`; đã mở → `200` không audit |
+| `POST /admin/users/:id/unlock` | — | Mở khóa, audit `admin_user.unlock`; đã mở → `200` không audit. Mốc thu hồi còn biên 5 giây được kéo về hiện tại để đăng nhập ngay sau khi mở khóa không bị chặn |
 | `GET /admin/organizations` | `page`, `pageSize`, `q?` | `{ id, name, slug, emailDomain, createdAt, memberCount, campaignCount, sessionCount, lastSessionAt }` (chỉ đọc) |
 | `GET /admin/organizations/:id` | — | Một tổ chức như trên; không có → `404` |
 | `GET /admin/organizations/:id/members` | `page`, `pageSize` | `{ userId, email, fullName, orgRole, roles, disabledAt, lastLoginAt, joinedAt }`; tổ chức không có → `404` |
