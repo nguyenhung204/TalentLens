@@ -19,8 +19,8 @@
 | F | Buổi phỏng vấn | 11 |
 | G | Chấm điểm và báo cáo | 8 |
 | H | Quản trị và vận hành | 6 |
-| M | Email giao dịch | 7 |
-| N | Dashboard HR realtime | 1 |
+| M | Email giao dịch | 8 |
+| N | Dashboard HR realtime | 3 |
 
 ---
 
@@ -1788,6 +1788,9 @@ tổ chức người gọi là thành viên: `session_id`, thông tin ứng viê
 `integrity_tag`, `final_trust_score`, `overall_score`, `hr_decision`, `needs_re_evaluation`. `integrityTag` ∈
 `all`, `GREEN`, `YELLOW`, `RED`, `NONE` (chưa có báo cáo liêm chính), sai → `400`.
 
+Trang `/reports` của HR không dùng route này nữa mà đọc `GET /hr/reports` (phân trang server, lọc chiến dịch, band phù
+hợp thay cho điểm thô, xem F-N3). `GET /reports` giữ nguyên shape cho script kiểm thử hệ thống và trang chi tiết báo cáo.
+
 ---
 
 ### F-G7. Xuất báo cáo (in / lưu PDF từ trình duyệt)
@@ -2245,6 +2248,49 @@ Tuỳ chọn `save_as_custom_template=true` đồng thời tạo bản sao trong
 
 Ngoài ra recruiter có `GET /mail` (danh sách, lọc `status`, `campaign_id`, `candidate`), `GET /mail/:id` và
 `POST /mail/:id/resend` (chỉ thư `BOUNCED` hoặc `FAILED`; nhân bản bản ghi với `idempotency_key` mới `...:resend:{timestamp}` và ghi `audit_logs`).
+Tab lịch sử ở `/mail` đọc `GET /hr/mail` (xem F-N3).
+
+### F-M8. Gửi thư mời hàng loạt theo chiến dịch
+
+| Hạng mục | Nội dung |
+|----------|----------|
+| **Mục đích** | HR gửi thư mời cho cả một nhóm ứng viên của chiến dịch mà không phải chọn từng người |
+| **Actor** | Recruiter |
+| **Tiền điều kiện** | Actor là thành viên tổ chức; chiến dịch thuộc tổ chức; ứng viên đã có link mời còn chờ |
+| **Nơi cài đặt** | `mail/mail-bulk.controller.ts`, `resolve-bulk-audience.use-case.ts`, `bulk-send-by-filter.use-case.ts`, `mail/domain/bulk-audience-rules.ts`, `bulk-audience.repository.ts`; FE `components/mail/bulk-send-drawer.tsx`, `features/mail/bulk/**` |
+
+**Luồng chính**
+
+1. Ở `/mail`, HR mở "Gửi hàng loạt". Bước "Người nhận": chọn chiến dịch (mặc định lấy `?campaign=` trên URL), phạm vi
+   `not_mailed` (mặc định, chưa có thư thành công) / `mailed` (nhắc lại) / `expiring` (hết hạn trong 48 giờ) / `all`, ô tìm kiếm.
+2. FE gọi `POST /mail/bulk-send/audience` → `eligible` ("Sẽ gửi N người") kèm số bị bỏ qua theo lý do (`no_invite`,
+   `already_mailed`, `expired`, `revoked`, `not_pending`, `missing_email`, `campaign_closed`) và tối đa 5 người mẫu.
+   Người chưa có link có lối tắt tới `/invitations?campaign=<id>&invite=none`.
+3. Chế độ "Tất cả theo bộ lọc (N)" (mặc định) hoặc "Chọn tay": bảng `/hr/candidates?invite=sendable&mailed=<phạm vi>`
+   phân trang 10 dòng, lựa chọn giữ qua các trang, tối đa 500.
+4. Chọn mẫu thư (mặc định hệ thống, mẫu riêng, mẫu hệ thống), xem trước bằng invite thật của một người nhận, xác nhận "Gửi tới N người".
+5. Gửi: chế độ lọc gọi `POST /mail/bulk-send/by-filter` kèm `expected_count = N`; chọn tay gọi `POST /mail/bulk-send`
+   với `invite_ids` và `organization_id`. Mỗi invite vẫn đi qua luồng F-M1 (transaction riêng, kiểm lại tổ chức và trạng thái).
+6. Kết quả: số `QUEUED`/`FAILED` từng người, cộng "Bỏ qua vì đã thay đổi: k" (`skipped_stale`). Các danh sách HR tự làm mới.
+
+**Luồng ngoại lệ**
+
+| Tình huống | Xử lý |
+|-----------|-------|
+| Số người nhận tăng so với lúc HR xác nhận | `409 Audience changed`, không gửi thư nào; FE báo "Danh sách đã thay đổi", tải lại số và ở lại bước xác nhận |
+| Số người nhận giảm (hết hạn, HR khác vừa gửi) | Gửi phần còn lại, `skipped_stale = expected_count - resolved` |
+| Hơn 500 người | `400 Audience exceeds 500 recipients`; FE khoá nút gửi với "Tối đa 500 người/lần" |
+| Chiến dịch không thuộc tổ chức | `404 Campaign not found`; không phải thành viên → `403` |
+| Chọn tay có invite của tổ chức khác | Mục đó `FAILED` "Invite not found or access denied", các mục khác vẫn gửi |
+
+**Quy tắc nghiệp vụ**
+
+- Không lọc theo band phù hợp: band chỉ có sau phỏng vấn, còn thư mời chỉ gửi cho người chưa phỏng vấn.
+- Không tự tạo link mời trong luồng này.
+- `eligible` dùng đúng điều kiện của `/hr/candidates?invite=sendable&mailed=<phạm vi>`, nên hai số luôn khớp.
+- `POST /mail/bulk-send` nhận tối đa 500 `invite_ids`, không trùng; vượt hoặc trùng → `400`.
+- Throttle: `mail-bulk-audience` 60 lượt/60 giây, `mail-bulk-send-filter` 10 lượt/60 giây, theo người dùng.
+
 
 ---
 
@@ -2296,3 +2342,70 @@ tách bạch hai mối quan tâm: tiến độ xử lý nền của HR không l�
 thời gian thực của buổi phỏng vấn, và candidate không bao giờ nhận được sự kiện
 nội bộ như `cv.analysis.progress`.
 
+### F-N2. Dashboard "việc cần làm hôm nay"
+
+| Hạng mục | Nội dung |
+|----------|----------|
+| **Mục đích** | HR mở đầu ngày biết ngay việc nào cần xử lý và chiến dịch nào đang chậm |
+| **Actor** | Recruiter (Admin qua được nếu là thành viên tổ chức) |
+| **Nơi cài đặt** | BE `hr-views/hr-views.controller.ts` (`GET /hr/stats`), `get-hr-stats.use-case.ts`, `hr-stats.repository.ts`; FE `app/(authenticated)/(hr)/dashboard/page.tsx`, `features/dashboard/**` |
+
+**Luồng chính**
+
+1. `/dashboard` gọi một request `GET /hr/stats?organization_id&campaign_id?&tz` (tz = múi giờ trình duyệt), tự làm mới mỗi 60 giây khi tab đang hiển thị.
+2. Header: chọn chiến dịch (Tất cả hoặc một chiến dịch, ghi vào `?campaign=`), "Cập nhật HH:mm", nút "Tạo chiến dịch".
+3. **Việc cần làm** (4 thẻ, theo thứ tự khẩn): Lời mời sắp hết hạn → `/invitations?invite=expiring`; Mail lỗi →
+   `/mail?status=problem`; Báo cáo chờ quyết định → `/reports?decision=none`; CV cần xử lý → `/jobs/<id>/imports`
+   (liệt kê ≤ 3 chiến dịch). Có chiến dịch đang chọn thì link mang thêm `campaign=<id>`. Thẻ bằng 0 hiện mờ, có dấu
+   check, không có link.
+4. **Phễu**: 5 bậc Ứng viên → Đã mời → Đã bắt đầu → Đã phỏng vấn → Có báo cáo, nhãn số + % so với bậc trước (mẫu số
+   0 → 0%). Bấm cột → `/candidates?stage=<bậc>&campaign=<id>`.
+5. **Phỏng vấn xong 14 ngày**: cột theo ngày địa phương (`dd/MM`), tổng 14 ngày ở tiêu đề, ngày trống = 0.
+6. **Tiến độ chiến dịch đang mở** (≤ 6, hết hạn sớm nhất trước): bảng Chiến dịch · Hạn · Ứng viên · Đã mời · Đã PV ·
+   Có báo cáo (mỗi số là link sang danh sách ứng viên đã lọc), dưới bảng là biểu đồ thanh xếp chồng phân bố band phù hợp
+   theo chiến dịch (chú giải + bảng cho trình đọc màn hình).
+
+**Luồng ngoại lệ**: lỗi tải → khung lỗi + "Thử lại"; không phải thành viên → "Không có quyền với tổ chức này"; tổ chức
+chưa có chiến dịch → trạng thái trống + nút tạo chiến dịch.
+
+**Quy tắc nghiệp vụ**
+
+- Mỗi số khớp tổng của danh sách mà nó dẫn tới: `funnel.<bậc>` = `/hr/candidates?stage=<bậc>`,
+  `todo.invites_expiring_48h` = `?invite=expiring`, `todo.reports_undecided` = `/hr/reports?decision=none`,
+  `todo.mail_problems` = `/hr/mail?status=problem`. Hai phía dùng chung fragment SQL và một mốc thời gian mỗi request.
+- "Chiến dịch đang mở" = `published` và chưa hết hạn. "CV cần xử lý" = item import `failed` + `needs_review`.
+- "Báo cáo chờ quyết định" = báo cáo sẵn sàng chưa có quyết định HR; cờ đỏ và "cần chấm lại" là bộ lọc riêng ở `/reports`.
+- Band phù hợp theo ngưỡng chung (≥ 8 rất phù hợp, ≥ 7 phù hợp, ≥ 5 phù hợp một phần, < 5 chưa phù hợp); không hiện điểm thô.
+
+### F-N3. Danh sách HR theo chiến dịch
+
+| Hạng mục | Nội dung |
+|----------|----------|
+| **Mục đích** | Mọi danh sách HR lọc được theo chiến dịch và phân trang ở server, kể cả tổ chức hàng nghìn ứng viên |
+| **Actor** | Recruiter |
+| **Nơi cài đặt** | BE `hr-views/**`, `hr-sql-fragments.ts`, `hr-{candidate,report,mail}-query.repository.ts`; FE `hooks/use-list-url-state.ts`, `lib/hr-list-params.ts`, `components/hr/**`, `features/{candidates,reports,invitations,mail}/*-section.tsx` |
+
+**Luồng chính**
+
+1. Trang đọc trạng thái từ URL (`campaign`, `q`, `page`, `pageSize`, `view` và bộ lọc riêng), gọi `GET /hr/<danh sách>`
+   tương ứng, hiển thị bảng phân trang server (20 dòng mặc định, tối đa 100).
+2. Đổi bộ lọc → về trang 1; gõ tìm kiếm → chờ 300 ms mới gửi; Back/Forward khôi phục đúng bộ lọc và trang.
+3. `/candidates`, `/reports`, `/invitations` mặc định **gom theo chiến dịch** khi chưa chọn chiến dịch: mỗi nhóm hiện
+   "khớp/tổng", 3 nhóm đầu mở sẵn, mỗi nhóm ≤ 10 dòng với pager riêng, link "Chỉ xem chiến dịch này".
+4. Bộ lọc theo trang: ứng viên (bước, band phù hợp), phỏng vấn (`stage=started`), báo cáo (Chưa quyết định (N) / Cờ đỏ /
+   Cần chấm lại, giám sát, quyết định, band), lời mời (trạng thái lời mời, Sắp hết hạn (N)), mail (trạng thái, gồm "Cần xử lý").
+5. Cột Thao tác ở lời mời và mail: tối đa 1 nút chính + menu ⋯, các dòng thẳng hàng. Lời mời: "Tạo & gửi" (chưa có
+   link), "Gửi lời mời"/"Gửi lại" (chờ), "Xem báo cáo" (xong, có báo cáo); menu Mở/Sao chép link, Xem mail, Thu hồi.
+   Mail: "Gửi lại" cho thư lỗi, menu "Xem trước". Thao tác xong bảng tự làm mới.
+
+**Luồng ngoại lệ**: `403` → "Không có quyền với tổ chức này"; lỗi khác → thông báo + "Thử lại"; trang vượt cuối →
+chuyển về trang cuối; không có kết quả → "Không có kết quả với bộ lọc này" + "Xoá lọc"; chiến dịch trên URL đã xoá →
+nhãn "Chiến dịch không còn tồn tại".
+
+**Quy tắc nghiệp vụ**
+
+- Mọi endpoint `/hr/*` bắt buộc `organization_id` và kiểm thành viên trước khi truy vấn; `campaign_id` của tổ chức khác → trang rỗng.
+- Thứ tự luôn có khoá phụ duy nhất nên không trùng/sót dòng giữa các trang.
+- "Mail cần xử lý" = thư `FAILED`/`BOUNCED`/`COMPLAINED` chưa được gửi lại thành công.
+- Ngoài phạm vi: trang danh sách chiến dịch và tab ứng viên của chi tiết chiến dịch vẫn tải phía client; trang chi tiết
+  báo cáo vẫn tra `GET /reports`.
