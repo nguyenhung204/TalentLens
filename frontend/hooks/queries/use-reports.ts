@@ -1,12 +1,8 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  getReportDecision,
-  getReportSessionStatus,
-  listReports,
-  setReportDecision,
-} from '@/features/reports/api';
+import { getReportDecision, getReportSessionStatus, listReports, setReportDecision } from '@/features/reports/api';
+import { hrKeys } from '@/features/hr-views/queries';
 import type { HrDecisionValue } from '@/features/reports/types';
 
 export const reportKeys = {
@@ -33,8 +29,9 @@ export function useSetReportDecision(sessionId: string) {
       setReportDecision(sessionId, body),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: reportKeys.decision(sessionId) });
-      // The queue shows the decision too.
+      // The queue and the HR lists show the decision too.
       void queryClient.invalidateQueries({ queryKey: reportKeys.all, exact: true });
+      void queryClient.invalidateQueries({ queryKey: hrKeys.all });
     },
   });
 }

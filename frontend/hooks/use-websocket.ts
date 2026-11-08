@@ -10,6 +10,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { campaignKeys } from '@/features/campaigns/queries';
 import { candidateKeys } from '@/features/candidates/api';
+import { hrKeys } from '@/features/hr-views/queries';
 
 /**
  * Listen to CV analysis progress for a single file.
@@ -188,12 +189,9 @@ export function useInvalidateOnCampaignUpdate(campaignId?: string): void {
     const off = onCampaignUpdated((p) => {
       if (p.campaignId !== campaignId) return;
       // Invalidate both campaigns and candidates queries on update
-      void queryClient.invalidateQueries({
-        queryKey: campaignKeys.all,
-      });
-      void queryClient.invalidateQueries({
-        queryKey: candidateKeys.all,
-      });
+      void queryClient.invalidateQueries({ queryKey: campaignKeys.all });
+      void queryClient.invalidateQueries({ queryKey: candidateKeys.all });
+      void queryClient.invalidateQueries({ queryKey: hrKeys.all });
     });
 
     return () => {

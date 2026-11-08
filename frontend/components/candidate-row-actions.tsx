@@ -14,21 +14,19 @@ import { useDeleteCandidateCvMutation,
   useRemoveCandidateMutation,
   useUploadCandidateCvMutation,
 } from '@/hooks/queries/use-candidates';
-import type { AggregatedCandidate } from '@/features/candidates/types';
+import type { HrCandidateRow } from '@/features/hr-views/types';
 
 interface CandidateRowActionsProps {
-  candidate: AggregatedCandidate;
+  candidate: HrCandidateRow;
   origin: string;
 }
 
-function inviteUrlFor(origin: string, token: string | null | undefined): string | null {
-  if (!token || !origin) return null;
-  return `${origin}/i/${token}`;
-}
+const inviteUrlFor = (origin: string, token: string | null) => (token && origin ? `${origin}/i/${token}` : null);
 
-function campaignHasExpired(expiresAt: string | null | undefined): boolean {
-  return Boolean(expiresAt && new Date(expiresAt).getTime() <= Date.now());
-}
+const invitationsHref = (c: HrCandidateRow) =>
+  `/invitations?${new URLSearchParams({ campaign: c.campaign_id, q: c.email, highlight: c.candidate_id })}`;
+
+const campaignHasExpired = (expiresAt: string | null) => Boolean(expiresAt && new Date(expiresAt).getTime() <= Date.now());
 
 /**
  * Consolidated action menu for a candidate row.
@@ -56,7 +54,7 @@ export function CandidateRowActions({ candidate, origin }: CandidateRowActionsPr
         <div className="flex flex-col gap-2">
           <span>{t('candidates.inviteCreatedNotSent')}</span>
           <Link
-            href={`/invitations?highlight=${candidate.candidate_id}`}
+            href={invitationsHref(candidate)}
             className="inline-flex w-fit items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-[12px] font-medium text-background transition-colors hover:bg-foreground/90"
           >
             {t('campaigns.nextStepInvitations')} <ArrowRight size={12} weight="bold" />
