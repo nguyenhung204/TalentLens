@@ -1,10 +1,13 @@
-# GitLab mirror of the architecture guardrails in .github/workflows/ci.yml
-# (jobs `arch-guardrails` and `api-gateway-pg`). The remaining GitHub jobs
-# (full unit suites, images, migrations, gitleaks) are NOT mirrored here.
-# Commands are the ones documented in docs/17-kien-truc-clean-architecture.md §4–5.
+# GitLab mirror of .github/workflows/ci.yml. Stage `guardrails` mirrors
+# `arch-guardrails`, `api-gateway-pg`, `workflow-service-pg` and the -race run;
+# stage `test` mirrors the unit suites, frontend build, infra, migrations and
+# gitleaks jobs. Not mirrored: `worker-images` (needs docker-in-docker) and the
+# `docker compose config` step of `infra` (needs the docker CLI).
+# Guardrail commands are documented in docs/17-kien-truc-clean-architecture.md §4–5.
 
 stages:
   - guardrails
+  - test
 
 workflow:
   rules:
@@ -161,3 +164,103 @@ workflow-service:pg:
   script:
     - cd workflow-service
     - go test ./internal/repository -run PG -race -count=1
+
+# ---------------------------------------------------------------------------
+# Stage `test`: unit suites and the remaining GitHub jobs.
+# ---------------------------------------------------------------------------
+
+api-gateway:unit:
+  extends: .node
+  stage: test
+  script:
+    - cd api-gateway
+    - npm ci --prefer-offline
+    - npm run lint
+    - npx tsc --noEmit -p tsconfig.json
+    - npm test -- --runInBand
+
+ai-service:unit:
+  image: python:3.11
+  stage: test
+  cache:
+    key: ai-service-pip
+    paths:
+      - .pip/
+  variables:
+    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.pip"
+  script:
+    - pip install -e "ai-service[dev]"
+    - cd ai-service
+    - pytest -q --tb=short -p no:cacheprovider
+    - PYTHONPATH=scripts python scripts/check_rag_index.py
+
+# Golden eval gate for the interview scorer, plus a self-check proving the
+# gate is able to fail (mirrors GitHub `ai-eval-gate`).
+ai-service:eval-gate:
+  image: python:3.11
+  stage: test
+  script:
+    - pip install -q pydantic
+    - cd ai-service
+    - python scripts/eval/eval_interview_scorer.py
+    - python scripts/eval/eval_interview_scorer.py --self-check-fail
+
+frontend:
+  image: node:22
+  stage: test
+  cache:
+    key: frontend-npm
+    paths:
+      - .npm/
+  variables:
+    NEXT_TELEMETRY_DISABLED: "1"
+  script:
+    - cd frontend
+    - npm ci --prefer-offline
+    - npm run lint
+    - npx tsc --noEmit
+    - npm test -- --run
+    - npm run build
+
+infra:shell:
+  image: bash:5.2
+  stage: test
+  script:
+    - sh -n docker/run-migrations.sh
+    - bash -n docker/tests/run-migrations.test.sh
+    - bash -n docker/tests/migrations-integration.sh
+    - bash docker/tests/run-migrations.test.sh
+
+# init-db + migration runner + demo seed guard on an empty PostgreSQL.
+migrations:
+  image: postgres:16-alpine
+  stage: test
+  services:
+    - name: postgres:16-alpine
+      alias: pg-mig
+  variables:
+    POSTGRES_USER: interview
+    POSTGRES_PASSWORD: ci-only-postgres
+    POSTGRES_DB: interview_platform
+    POSTGRES_HOST: pg-mig
+    POSTGRES_PORT: "5432"
+  before_script:
+    - apk add --no-cache bash > /dev/null
+    - |
+      for i in $(seq 1 40); do
+        pg_isready -h pg-mig -p 5432 -U interview -d interview_platform && break
+        sleep 1
+      done
+      pg_isready -h pg-mig -p 5432 -U interview -d interview_platform
+  script:
+    - bash docker/tests/migrations-integration.sh
+
+gitleaks:
+  stage: test
+  image:
+    name: zricethezav/gitleaks:v8.21.2
+    entrypoint: [""]
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - gitleaks detect --source . --redact --verbose
