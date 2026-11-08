@@ -7,6 +7,7 @@ import type {
   HrCandidateRow,
   HrPageBounds,
   HrPageResult,
+  HrStageCounts,
 } from '../types/hr-views.types';
 import {
   andAll,
@@ -18,6 +19,10 @@ import {
   INVITE_STATE_SQL,
   REPORT_MEDIA_JOINS,
   REPORT_READY_SQL,
+  STAGE_INTERVIEWED_SQL,
+  STAGE_INVITED_SQL,
+  STAGE_REPORTED_SQL,
+  STAGE_STARTED_SQL,
 } from './hr-sql-fragments';
 
 /** Every ORDER BY ends with the unique key so offset pages never overlap. */
@@ -136,6 +141,33 @@ export class HrCandidateQueryRepository extends BaseRepository {
       [...values, bounds.limit, bounds.offset],
     );
     return { items: page.rows, total: totalResult.rows[0]?.n ?? 0 };
+  }
+
+  /**
+   * Funnel in one pass; each bucket uses the same predicate as
+   * `listPage({ stage })`, so it equals that list's total.
+   */
+  async countStages(
+    organizationId: string,
+    campaignId: string | null,
+    now: Date,
+  ): Promise<HrStageCounts> {
+    const values: unknown[] = [organizationId, now];
+    const where = andAll([
+      CANDIDATE_ORG_SCOPE_SQL,
+      campaignScope('cc.campaign_id', campaignId, values),
+    ]);
+    const result = await this.query<HrStageCounts>(
+      `SELECT COUNT(*)::int AS candidates,
+              (COUNT(*) FILTER (WHERE ${STAGE_INVITED_SQL}))::int AS invited,
+              (COUNT(*) FILTER (WHERE ${STAGE_STARTED_SQL}))::int AS started,
+              (COUNT(*) FILTER (WHERE ${STAGE_INTERVIEWED_SQL}))::int AS interviewed,
+              (COUNT(*) FILTER (WHERE ${STAGE_REPORTED_SQL}))::int AS reported
+       ${CANDIDATE_FROM}
+       WHERE ${where}`,
+      values,
+    );
+    return result.rows[0];
   }
 
   private async countWhere(where: string, values: unknown[]): Promise<number> {

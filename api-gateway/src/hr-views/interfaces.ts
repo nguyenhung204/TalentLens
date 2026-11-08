@@ -46,3 +46,46 @@ export interface HrCampaignGroupsCommand
   scope: CampaignGroupScope;
   fit?: string;
 }
+
+export interface HrStatsCommand {
+  userId: string;
+  organizationId: string;
+  campaignId?: string;
+  tz?: string;
+}
+
+export interface HrStatsResponse {
+  generated_at: string;
+  timezone: string;
+  campaign_id: string | null;
+  funnel: {
+    candidates: number;
+    invited: number;
+    started: number;
+    interviewed: number;
+    reported: number;
+  };
+  todo: {
+    invites_expiring_48h: number;
+    mail_problems: number;
+    reports_undecided: number;
+    cv_import_attention: number;
+    cv_import_by_campaign: Array<{
+      campaign_id: string;
+      title: string;
+      count: number;
+    }>;
+  };
+  open_campaigns: number;
+  campaigns: Array<{
+    campaign_id: string;
+    title: string;
+    expires_at: Date | null;
+    candidates: number;
+    invited: number;
+    interviewed: number;
+    reported: number;
+    fit: { low: number; partial: number; good: number; strong: number };
+  }>;
+  trend: Array<{ date: string; completed: number }>;
+}

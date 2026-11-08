@@ -992,6 +992,21 @@
     "throttle": null
   },
   {
+    "file": "hr-views/hr-views.controller.ts",
+    "controller": "HrViewsController",
+    "handler": "stats",
+    "method": "GET",
+    "path": "/hr/stats",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
     "file": "interviews/interview.controller.ts",
     "controller": "InterviewController",
     "handler": "createSession",

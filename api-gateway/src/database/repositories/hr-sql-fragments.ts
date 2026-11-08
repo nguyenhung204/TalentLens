@@ -189,8 +189,10 @@ const INVITE_FILTER_SQL: Record<string, string> = {
   sendable: INVITE_SENDABLE_SQL,
 };
 
+export const STAGE_INVITED_SQL = `(inv.id IS NOT NULL)`;
+
 const STAGE_FILTER_SQL: Record<string, string> = {
-  invited: `(inv.id IS NOT NULL)`,
+  invited: STAGE_INVITED_SQL,
   started: STAGE_STARTED_SQL,
   interviewed: STAGE_INTERVIEWED_SQL,
   reported: STAGE_REPORTED_SQL,

@@ -226,8 +226,9 @@ cookie khỏi request.
 | 144 | GET | `/hr/reports` | `recruiter` | 200 |
 | 145 | GET | `/hr/mail` | `recruiter` | 200 |
 | 146 | GET | `/hr/campaign-groups` | `recruiter` | 200 |
+| 147 | GET | `/hr/stats` | `recruiter` | 200 |
 
-**Tổng: 146 endpoint REST.**
+**Tổng: 147 endpoint REST.**
 
 Lưu ý về quyền: `RolesGuard` mở rộng vai trò theo `ROLE_HIERARCHY` nên người dùng `admin` cũng qua được các route yêu cầu `recruiter` hoặc `candidate`; cột "Quyền" ghi vai trò khai báo trên route. Các POST không có `@HttpCode` trả mặc định `201`.
 
@@ -1043,3 +1044,23 @@ Các endpoint cũ (`GET /reports`, `GET /mail`, `GET /campaigns*`) giữ nguyên
 **Trạng thái lời mời hiệu lực (`invite_state`)** trên lời mời mới nhất của cặp (chiến dịch, ứng viên): không có → `none`; `REVOKED` → `revoked`; `COMPLETED` → `completed`; `IN_PROGRESS` → `in_progress`; `EXPIRED` hoặc `PENDING` đã quá `expires_at` → `expired`; còn lại `pending`. `expiring` = `pending` và hết hạn trong ≤ 48 giờ. `sendable` = `pending` + chiến dịch `published` chưa hết hạn + có email. `mailed` = lời mời đã có delivery `QUEUED`/`PROCESSING`/`RETRY_WAIT`/`SENT`/`DELIVERED`.
 
 **Mail lỗi (`status=problem`)**: delivery `FAILED`/`BOUNCED`/`COMPLAINED` mà cùng lời mời chưa có delivery mới hơn ngoài nhóm lỗi (đã gửi lại thành công thì không còn là việc cần làm).
+
+### `GET /hr/stats` (dashboard)
+
+Tham số: `organization_id`, `campaign_id?`, `tz?` (IANA, ≤ 64 ký tự; không hợp lệ → `Asia/Ho_Chi_Minh`, không `500`). Một request trả đủ dữ liệu dashboard:
+
+```
+{ generated_at, timezone, campaign_id | null,
+  funnel: { candidates, invited, started, interviewed, reported },
+  todo: { invites_expiring_48h, mail_problems, reports_undecided, cv_import_attention,
+          cv_import_by_campaign: [{ campaign_id, title, count }] },   // ≤ 5, count giảm dần
+  open_campaigns,                                                     // published + chưa hết hạn, toàn tổ chức
+  campaigns: [{ campaign_id, title, expires_at, candidates, invited, interviewed, reported,
+                fit: { low, partial, good, strong } }],               // ≤ 6
+  trend: [{ date: 'YYYY-MM-DD', completed }] }                       // đúng 14 ngày, cũ → mới, gồm hôm nay theo tz
+```
+
+- Số khớp danh sách: `funnel.<stage>` = `total` của `GET /hr/candidates?stage=<stage>` (`funnel.candidates` = không lọc), `todo.invites_expiring_48h` = `?invite=expiring`, `todo.reports_undecided` = `GET /hr/reports?decision=none`, `todo.mail_problems` = `GET /hr/mail?status=problem` (cùng `campaign_id`). Use-case gọi đúng các hàm đếm của danh sách với cùng một mốc `now`.
+- `cv_import_attention` = mục `cv_import_items` ở trạng thái `failed` hoặc `needs_review`.
+- `campaigns`: không có `campaign_id` → chiến dịch `published` chưa hết hạn, hết hạn sớm nhất trước; có `campaign_id` → chỉ chiến dịch đó (kể cả đã đóng). `fit` đếm ứng viên theo band của session hoàn tất mới nhất (chưa phỏng vấn thì không đếm).
+- `trend` đếm `interview_sessions` `completed` theo ngày địa phương của `completed_at` trong `tz`; ngày không có dữ liệu = 0.

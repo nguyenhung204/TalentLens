@@ -45,6 +45,7 @@ import { HrEventAccessRepository } from './repositories/hr-event-access.reposito
 import { HrCandidateQueryRepository } from './repositories/hr-candidate-query.repository';
 import { HrReportQueryRepository } from './repositories/hr-report-query.repository';
 import { HrMailQueryRepository } from './repositories/hr-mail-query.repository';
+import { HrStatsRepository } from './repositories/hr-stats.repository';
 
 const REPOSITORIES = [
   SessionRepository,
@@ -90,6 +91,7 @@ const REPOSITORIES = [
   HrCandidateQueryRepository,
   HrReportQueryRepository,
   HrMailQueryRepository,
+  HrStatsRepository,
 ];
 
 /**

@@ -57,3 +57,9 @@ export class HrCampaignGroupsQueryDto extends HrPagedQueryDto {
   @IsOptional() @IsIn(['true', 'false']) reeval?: string;
   @IsOptional() @IsString() @MaxLength(100) fit?: string;
 }
+
+export class HrStatsQueryDto extends HrOrgQueryDto {
+  @IsOptional() @IsUUID() campaign_id?: string;
+  /** IANA zone of the viewer; invalid values fall back to Asia/Ho_Chi_Minh. */
+  @IsOptional() @IsString() @MaxLength(64) tz?: string;
+}

@@ -152,3 +152,33 @@ export interface HrPageResult<T> {
   items: T[];
   total: number;
 }
+
+export interface HrStageCounts {
+  candidates: number;
+  invited: number;
+  started: number;
+  interviewed: number;
+  reported: number;
+}
+
+export interface CvImportCampaignCount {
+  campaign_id: string;
+  title: string;
+  count: number;
+}
+
+export interface CampaignProgressRow {
+  campaign_id: string;
+  title: string;
+  expires_at: Date | null;
+  candidates: number;
+  invited: number;
+  interviewed: number;
+  reported: number;
+  fit: Record<FitBandValue, number>;
+}
+
+export interface DailyCompletedRow {
+  date: string;
+  completed: number;
+}

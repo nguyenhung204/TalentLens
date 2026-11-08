@@ -45,3 +45,4 @@ export { HrEventAccessRepository } from './hr-event-access.repository';
 export { HrCandidateQueryRepository } from './hr-candidate-query.repository';
 export { HrReportQueryRepository } from './hr-report-query.repository';
 export { HrMailQueryRepository } from './hr-mail-query.repository';
+export { HrStatsRepository } from './hr-stats.repository';

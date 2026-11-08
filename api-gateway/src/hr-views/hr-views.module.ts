@@ -5,6 +5,7 @@ import { ListHrCandidatesUseCase } from './application/list-hr-candidates.use-ca
 import { ListHrReportsUseCase } from './application/list-hr-reports.use-case';
 import { ListHrMailUseCase } from './application/list-hr-mail.use-case';
 import { ListCampaignGroupsUseCase } from './application/list-campaign-groups.use-case';
+import { GetHrStatsUseCase } from './application/get-hr-stats.use-case';
 
 /**
  * Read model behind the HR lists and dashboard (`/hr/*`). It joins campaign
@@ -18,6 +19,7 @@ import { ListCampaignGroupsUseCase } from './application/list-campaign-groups.us
     ListHrReportsUseCase,
     ListHrMailUseCase,
     ListCampaignGroupsUseCase,
+    GetHrStatsUseCase,
     RolesGuard,
   ],
 })

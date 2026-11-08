@@ -8,11 +8,13 @@ import { ListHrCandidatesUseCase } from './application/list-hr-candidates.use-ca
 import { ListHrReportsUseCase } from './application/list-hr-reports.use-case';
 import { ListHrMailUseCase } from './application/list-hr-mail.use-case';
 import { ListCampaignGroupsUseCase } from './application/list-campaign-groups.use-case';
+import { GetHrStatsUseCase } from './application/get-hr-stats.use-case';
 import {
   HrCampaignGroupsQueryDto,
   HrCandidatesQueryDto,
   HrMailQueryDto,
   HrReportsQueryDto,
+  HrStatsQueryDto,
 } from './dto';
 
 /** Organization-wide, server-paginated HR read model. */
@@ -25,6 +27,7 @@ export class HrViewsController {
     private readonly listReports: ListHrReportsUseCase,
     private readonly listMail: ListHrMailUseCase,
     private readonly listGroups: ListCampaignGroupsUseCase,
+    private readonly getStats: GetHrStatsUseCase,
   ) {}
 
   @Get('candidates')
@@ -96,6 +99,16 @@ export class HrViewsController {
       decision: query.decision,
       reeval: query.reeval,
       fit: query.fit,
+    });
+  }
+
+  @Get('stats')
+  stats(@CurrentUser() user: JwtPayload, @Query() query: HrStatsQueryDto) {
+    return this.getStats.execute({
+      userId: user.sub,
+      organizationId: query.organization_id,
+      campaignId: query.campaign_id,
+      tz: query.tz,
     });
   }
 }
