@@ -180,6 +180,11 @@ export const useAuthStore = create<AuthStore>((set) => ({
 
 // A silent refresh (401 -> refresh -> retry) may carry new roles after an
 // admin changed them: follow it so the navigation updates without a reload.
-onSessionRefreshed((user) => {
-  useAuthStore.setState({ isAuthenticated: true, user: toAuthUser(user) });
-});
+// Guarded: test doubles of the api-client module may omit this export.
+try {
+  onSessionRefreshed((user) => {
+    useAuthStore.setState({ isAuthenticated: true, user: toAuthUser(user) });
+  });
+} catch {
+  // No refresh notifications: the nav then follows on the next session restore.
+}
