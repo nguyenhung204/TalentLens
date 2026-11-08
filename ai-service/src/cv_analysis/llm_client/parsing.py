@@ -58,6 +58,8 @@ def extract_usage(response: httpx.Response) -> dict[str, int | None]:
     usage = usage if isinstance(usage, dict) else {}
     details = usage.get("completion_tokens_details")
     details = details if isinstance(details, dict) else {}
+    prompt_details = usage.get("prompt_tokens_details")
+    prompt_details = prompt_details if isinstance(prompt_details, dict) else {}
 
     def _count(value: Any) -> int | None:
         return value if isinstance(value, int) and not isinstance(value, bool) else None
@@ -66,6 +68,8 @@ def extract_usage(response: httpx.Response) -> dict[str, int | None]:
         "prompt_tokens": _count(usage.get("prompt_tokens")),
         "completion_tokens": _count(usage.get("completion_tokens")),
         "reasoning_tokens": _count(details.get("reasoning_tokens")),
+        # Prompt-cache hits (OpenAI automatic caching); None if not reported.
+        "cached_tokens": _count(prompt_details.get("cached_tokens")),
     }
 
 

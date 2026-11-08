@@ -311,9 +311,11 @@ class OpenAIChatClient:
                 self._health_registry.record_success(model)
                 logger.info(
                     "LLM %s succeeded: provider=openai model=%s latency_ms=%.1f "
-                    "prompt_tokens=%s completion_tokens=%s reasoning_tokens=%s",
+                    "prompt_tokens=%s completion_tokens=%s reasoning_tokens=%s "
+                    "cached_tokens=%s",
                     operation, model, (time.monotonic() - started) * 1000,
                     usage["prompt_tokens"], usage["completion_tokens"], usage["reasoning_tokens"],
+                    usage["cached_tokens"],
                 )
                 return True, result
             except httpx.HTTPStatusError as exc:

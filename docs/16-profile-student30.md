@@ -59,6 +59,9 @@ docker compose --profile ops up -d temporal-ui   # http://localhost:8181
 | `STT_MAX_STREAMS` | ai-service | 0 (không giới hạn) | 0 | Chặn cứng số stream (chỉ đặt nếu muốn tự bảo vệ RAM) |
 | `TTS_MAX_CONCURRENCY` | ai-service | 0 (không giới hạn) | 3 | Số câu được tổng hợp giọng cùng lúc |
 | `TTS_PHRASE_CACHE_MB` | ai-service | 0 (tắt) | 200 | Cache audio các câu cố định (câu kết thúc, câu chuyển ý) — không bao giờ cache câu có tên/nội dung riêng |
+| `LLM_LIVE_MAX_CONCURRENT_CALLS` | ai-service | 8 | 16 | Số lượt phân loại câu trả lời (RouteNextTurn) gọi OpenAI cùng lúc |
+| `LLM_LIVE_ACQUIRE_TIMEOUT_SECONDS` | ai-service | 3 | 6 | Chờ slot tối đa bao lâu; hết giờ thì lượt đó rơi về "chuyển câu" mặc định (mất follow-up) |
+| `LLM_EVAL_MAX_CONCURRENT_CALLS` | ai-service | 4 | 6 | Số call chấm điểm cùng lúc khi nhiều phiên kết thúc cùng lúc |
 | `ASSEMBLE_OFFLINE_STT` | ai-service | true | false | Không chép lại mọi câu trả lời lần hai trong ai-service |
 | `RICH_MEDIA_WHISPER_DEVICE` | rich-media | `auto` (GPU nếu thấy, không thì CPU) | không đặt | STT offline giữ trên GPU, mỗi lúc chỉ một job nên chỉ thêm VRAM của một model |
 | `RICH_MEDIA_WHISPER_MODEL` | rich-media | trống = lấy Admin `stt.model` | không đặt | Không hạ model: hậu kiểm dùng đúng `stt.model` đã chọn cho STT trực tiếp |
