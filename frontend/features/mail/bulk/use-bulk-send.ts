@@ -9,7 +9,7 @@ import { errorMessageKey } from '@/components/hr/list-state';
 import { bulkSendMail } from '@/features/mail/api';
 import { hrKeys } from '@/features/hr-views/queries';
 import { bulkSendByFilter } from './api';
-import type { BulkAudienceState } from './use-bulk-audience';
+import { bulkAudienceKey, type BulkAudienceState } from './use-bulk-audience';
 import type { BulkTemplateState } from './template-step';
 import { BULK_MAX_RECIPIENTS, type BulkSendByFilterResult } from './types';
 
@@ -25,10 +25,22 @@ export function useBulkSend(orgId: string | null | undefined, recipients: BulkAu
   const queryClient = useQueryClient();
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState<BulkSendByFilterResult | null>(null);
-  /** Last 409: the count HR had confirmed and when the server refused it. */
-  const [changed, setChanged] = useState<{ from: number; at: number } | null>(null);
+  /**
+   * Last 409: the count HR had confirmed, how many times the audience had been
+   * fetched by then, and which audience (campaign/scope/search/mode) it was for.
+   */
+  const [changed, setChanged] = useState<{ from: number; fetches: number; audience: string } | null>(null);
+  const audience = [recipients.campaignId, recipients.scope, recipients.q, recipients.mode].join('|');
+  // Another audience was picked after the 409: that notice no longer applies.
+  if (changed !== null && changed.audience !== audience) setChanged(null);
+  // Successful fetches of the audience on screen (the observer result has no such field).
+  // Every fetch ends with an isFetching change, which re-renders this hook's owner.
+  const fetches =
+    queryClient.getQueryState(bulkAudienceKey(orgId ?? '', recipients.campaignId, recipients.scope, recipients.q))
+      ?.dataUpdateCount ?? 0;
   // Sending stays locked until an audience fetched after the 409 is on screen.
-  const awaitingFresh = changed !== null && recipients.audienceQuery.dataUpdatedAt <= changed.at;
+  // Counted in fetches, not ms: a recount landing in the same millisecond still counts.
+  const awaitingFresh = changed !== null && fetches <= changed.fetches;
 
   async function send(template: BulkTemplateState): Promise<BulkSendOutcome> {
     if (!orgId || recipients.recipientCount === 0 || recipients.overCap) return 'failed';
@@ -72,7 +84,7 @@ export function useBulkSend(orgId: string | null | undefined, recipients: BulkAu
       return 'sent';
     } catch (err) {
       if (err instanceof ApiRequestError && err.status === 409) {
-        setChanged({ from: recipients.recipientCount, at: Date.now() });
+        setChanged({ from: recipients.recipientCount, fetches, audience });
         showToast(t('hrViews.bulk.changed'), 'warning');
         await recipients.audienceQuery.refetch();
         return 'changed';

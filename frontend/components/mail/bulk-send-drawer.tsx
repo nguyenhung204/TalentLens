@@ -5,6 +5,7 @@ import { ArrowLeft, PaperPlaneTilt, Warning } from '@phosphor-icons/react';
 import { Button } from '@/components/ui/button';
 import { RightDrawer, RightDrawerContent } from '@/components/ui/right-drawer';
 import { MailPreview } from '@/components/mail-preview';
+import { ListError } from '@/components/hr/list-state';
 import { useMailLibraryQuery } from '@/features/mail/queries';
 import { BULK_MAX_RECIPIENTS, type BulkRecipient } from '@/features/mail/bulk/types';
 import { useBulkAudience } from '@/features/mail/bulk/use-bulk-audience';
@@ -130,6 +131,12 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
                   <p className="mt-1 font-semibold" role="alert">
                     {t('hrViews.bulk.countChanged', { from: sender.changed.from, to: count })}
                   </p>
+                )}
+                {sender.awaitingFresh && recipients.audienceQuery.isError && !recipients.audienceQuery.isFetching && (
+                  // The recount after a 409 failed: say so here and offer it again (sending stays locked).
+                  <div className="mt-2">
+                    <ListError error={recipients.audienceQuery.error} onRetry={() => void recipients.audienceQuery.refetch()} />
+                  </div>
                 )}
                 <p className="mt-1 text-[12px] text-amber-800">{t('mailBulk.idempotencyNote')}</p>
               </div>
