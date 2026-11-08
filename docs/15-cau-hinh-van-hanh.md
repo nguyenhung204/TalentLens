@@ -269,6 +269,12 @@ thời đảm bảo hai tiến trình luôn cùng phiên bản mã nguồn.
 | `MEDIA_RETENTION_DAYS` | `90` — mặc định khi phiên không có `consents.retention_days` |
 | `RETENTION_BATCH_SIZE` | `100` (tối đa 500) |
 
+Chính sách retention đọc bằng một hàm thuần dùng chung (`retention/retention-policy.ts`) cho cả job lẫn trang
+admin **Cấu hình → Lưu trữ dữ liệu** (`GET /admin/retention`). Trang chỉ đọc: hiển thị chính sách, lần chạy gần nhất
+(bảng `maintenance_job_runs`, một dòng mỗi job, chỉ lưu lần gần nhất), ước tính lần chạy kế (`finished_at + 24h`;
+timer thật theo từng tiến trình, khởi động lại thì chạy sau 60 giây) và số media quá hạn đang chờ (đếm tối đa 10 000).
+Đổi chính sách vẫn qua env rồi khởi động lại api-gateway.
+
 
 ### Phiên phỏng vấn trực tiếp: giới hạn và luật không hoạt động
 
@@ -617,6 +623,24 @@ Hai worker Python vẫn giữ lớp bảo vệ bổ sung tạo bảng khi khởi
 |--------|-----|-------------------|
 | `integrity-worker` | `_ensure_integrity_schema` | `integrity_reports` + index `idx_integrity_reports_tag` |
 | `rich-media-worker` | `_ensure_schema` | `interview_sentence_chapters`, `interview_pip_media` |
+
+### Index của migration 55 trên bảng lớn
+
+`55-admin-console.sql` tạo index thường (không `CONCURRENTLY`, vì runner bọc mỗi file trong `--single-transaction`)
+trên `interview_sessions(created_at)`, `interview_sessions(completed_at)`, `email_deliveries(created_at|sent_at|delivered_at|failed_at)`,
+`outbox_events(created_at)`, `outbox_events(status, created_at DESC, id)`, `event_dead_letters(resolved_at)`, `users(created_at DESC, id)`.
+`CREATE INDEX` thường khóa ghi trên bảng trong lúc build: với dữ liệu demo/single-node chỉ mất vài giây. Nếu bảng production
+lớn, tạo trước các index này bằng tay với `CREATE INDEX CONCURRENTLY IF NOT EXISTS <cùng tên>` ngoài transaction; khi runner chạy
+migration 55 sẽ gặp `IF NOT EXISTS` và bỏ qua.
+
+### Giới hạn truy cập qua console admin
+
+Trang **Cấu hình → Giới hạn truy cập** (`/admin/config/rate-limits`, API `GET`/`PATCH /admin/rate-limits`) sửa
+`max_requests`, `window_seconds`, `exempt` của các dòng `rate_limit_config` có sẵn (không tạo/xoá dòng, không sửa pattern).
+Biên: `max_requests` 1–100000, `window_seconds` 1–86400; dòng `/*` phải ≥ 1 request/giây và không được miễn. Mỗi lần sửa ghi
+audit `rate_limit.update` (before/after). Replica nhận request nạp lại ngay, các replica khác trong ≤ 60 giây. `/auth/login`
+và `/admin/rate-limits*` luôn được miễn nên một giới hạn sai không khóa được admin. Muốn thêm dòng mới vẫn sửa bảng bằng SQL
+(xem tài liệu 07, mục 7.21).
 
 ### Giám sát hàng đợi outbox
 
