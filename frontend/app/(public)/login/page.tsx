@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useI18n } from '@/lib/i18n';
 import { useAuthStore } from '@/stores/auth-store';
+import { LOGIN_NOTICE_KEY, LOGIN_NOTICE_REVOKED } from '@/lib/api-client';
 import { localizeValidation, validateEmail } from '@/lib/validators';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/input';
@@ -39,11 +40,17 @@ export default function LoginPage() {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [formError, setFormError]       = useState<string | null>(null);
   const [justRegistered, setJustRegistered] = useState(false);
+  const [sessionRevoked, setSessionRevoked] = useState(false);
 
   // /register sends people here with ?registered=true; confirm it, otherwise
   // they land on an empty login form with no sign the account was created.
   useEffect(() => {
     setJustRegistered(new URLSearchParams(window.location.search).get('registered') === 'true');
+    // Sent here because an admin revoked the session (account locked).
+    if (sessionStorage.getItem(LOGIN_NOTICE_KEY) === LOGIN_NOTICE_REVOKED) {
+      sessionStorage.removeItem(LOGIN_NOTICE_KEY);
+      setSessionRevoked(true);
+    }
   }, []);
 
   function clearFieldErrors() {
@@ -159,6 +166,15 @@ export default function LoginPage() {
               className="mb-5 rounded-[var(--radius-md)] border border-success/30 bg-success/10 px-3 py-2 text-[13px] text-foreground"
             >
               {t('register.success')}
+            </p>
+          )}
+
+          {sessionRevoked && (
+            <p
+              role="status"
+              className="mb-5 rounded-[var(--radius-md)] border border-warning/30 bg-warning/10 px-3 py-2 text-[13px] text-foreground"
+            >
+              {t('adminConsole.login.revoked')}
             </p>
           )}
 
