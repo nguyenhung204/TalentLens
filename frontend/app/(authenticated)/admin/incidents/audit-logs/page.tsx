@@ -1,18 +1,21 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
+import type { ColumnDef } from '@tanstack/react-table';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
-import { Skeleton } from '@/components/ui/skeleton';
 import { RightDrawer, RightDrawerContent } from '@/components/ui/right-drawer';
+import { DataTable } from '@/components/data-table';
 import { ErrorBanner, JsonBlock, PageHeader, enumLabel, formatDateTime } from '@/components/admin/admin-ui';
-import { listAuditLogs } from '@/features/admin/api';
-import type { AuditLogFilter, AuditLogItem } from '@/features/admin/types';
+import type { AuditLogItem, AuditLogPageQuery } from '@/features/admin/types';
+import { useAuditLogsPage } from '@/hooks/admin/use-audit-logs-page';
+import { ApiRequestError } from '@/lib/api-client';
 import { useI18n } from '@/lib/i18n';
 
-const PAGE_SIZE = 50;
+const DEFAULT_PAGE_SIZE = 20;
+
+type AuditFilter = Omit<AuditLogPageQuery, 'page' | 'pageSize'>;
 
 /** Date input (yyyy-mm-dd, local) → ISO bound; `endOfDay` makes `to` inclusive. */
 function dayToIso(day: string, endOfDay: boolean): string | undefined {
@@ -26,39 +29,47 @@ function dayToIso(day: string, endOfDay: boolean): string | undefined {
 export default function AdminAuditLogsPage() {
   const { t, locale } = useI18n();
   const [form, setForm] = useState({ actor: '', action: '', from: '', to: '' });
-  const [filter, setFilter] = useState<AuditLogFilter>({ limit: PAGE_SIZE });
-  const [items, setItems] = useState<AuditLogItem[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<AuditFilter>({});
+  const [pageIndex, setPageIndex] = useState(0);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [selected, setSelected] = useState<AuditLogItem | null>(null);
-
-  // State is written only in promise callbacks, never synchronously in the
-  // mount effect; callers flip `loading` before they trigger a reload.
-  const load = useCallback(
-    (cursor?: string) =>
-      listAuditLogs({ ...filter, cursor })
-        .then(
-          (page) => {
-            setItems((prev) => (cursor ? [...prev, ...page.items] : page.items));
-            setNextCursor(page.nextCursor);
-            setError(null);
-          },
-          (e: unknown) => setError(e instanceof Error ? e.message : t('admin.audit.loadError')),
-        )
-        .finally(() => setLoading(false)),
-    [filter, t],
-  );
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const reload = (cursor?: string) => {
-    setLoading(true);
-    void load(cursor);
-  };
+  const { data, isLoading, isError, error, refetch } = useAuditLogsPage({
+    ...filter,
+    page: pageIndex + 1,
+    pageSize,
+  });
   const rangeInvalid = Boolean(form.from && form.to && form.from > form.to);
+  // 400 here means the page is past the newest 10 000 rows (PAGE_TOO_DEEP).
+  const tooDeep = error instanceof ApiRequestError && error.status === 400;
+
+  const columns: ColumnDef<AuditLogItem, unknown>[] = [
+    {
+      id: 'time',
+      header: t('admin.audit.time'),
+      cell: ({ row }) => <span className="whitespace-nowrap">{formatDateTime(row.original.createdAt, locale)}</span>,
+    },
+    {
+      id: 'actor',
+      header: t('admin.audit.actor'),
+      cell: ({ row }) => row.original.actorEmail ?? t('admin.audit.system'),
+    },
+    {
+      id: 'action',
+      header: t('admin.audit.action'),
+      cell: ({ row }) => (
+        <span title={row.original.action}>{enumLabel(t, 'admin.audit.actionLabel', row.original.action)}</span>
+      ),
+    },
+    {
+      id: 'entity',
+      header: t('admin.audit.entity'),
+      cell: ({ row }) => (
+        <span className="text-muted" title={row.original.entityType}>
+          {enumLabel(t, 'admin.audit.entityLabel', row.original.entityType)}
+        </span>
+      ),
+    },
+  ];
 
   return (
     <div>
@@ -69,9 +80,8 @@ export default function AdminAuditLogsPage() {
           onSubmit={(e) => {
             e.preventDefault();
             if (rangeInvalid) return;
-            setLoading(true);
+            setPageIndex(0);
             setFilter({
-              limit: PAGE_SIZE,
               actor: form.actor.trim() || undefined,
               action: form.action.trim() || undefined,
               from: dayToIso(form.from, false),
@@ -122,45 +132,30 @@ export default function AdminAuditLogsPage() {
         </form>
       </Card>
 
-      {error && <ErrorBanner message={error} onRetry={() => reload()} />}
-
-      {loading && items.length === 0 ? (
-        <Card className="space-y-3">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-8 w-full" />)}</Card>
-      ) : items.length === 0 && !error ? (
-        <EmptyState title={t('admin.audit.empty')} />
-      ) : (
-        <Card className="overflow-x-auto p-0">
-          <table className="w-full min-w-[640px] text-left text-[13px]">
-            <thead className="border-b border-border text-[11px] uppercase text-muted">
-              <tr>
-                <th className="px-3 py-2">{t('admin.audit.time')}</th>
-                <th className="px-3 py-2">{t('admin.audit.actor')}</th>
-                <th className="px-3 py-2">{t('admin.audit.action')}</th>
-                <th className="px-3 py-2">{t('admin.audit.entity')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => (
-                <tr key={item.id} className="cursor-pointer border-b border-border/60 last:border-b-0 hover:bg-surface-raised"
-                  onClick={() => setSelected(item)}>
-                  <td className="whitespace-nowrap px-3 py-2">{formatDateTime(item.createdAt, locale)}</td>
-                  <td className="px-3 py-2">{item.actorEmail ?? t('admin.audit.system')}</td>
-                  <td className="px-3 py-2" title={item.action}>{enumLabel(t, 'admin.audit.actionLabel', item.action)}</td>
-                  <td className="px-3 py-2 text-muted" title={item.entityType}>{enumLabel(t, 'admin.audit.entityLabel', item.entityType)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
+      {isError && (
+        <ErrorBanner
+          message={tooDeep ? t('adminConsole.audit.tooDeep') : error instanceof Error ? error.message : t('admin.audit.loadError')}
+          onRetry={tooDeep ? undefined : () => void refetch()}
+        />
       )}
 
-      {nextCursor && (
-        <div className="mt-3 flex justify-center">
-          <Button size="sm" variant="secondary" loading={loading} onClick={() => reload(nextCursor)}>
-            {t('admin.common.loadMore')}
-          </Button>
-        </div>
-      )}
+      <DataTable
+        columns={columns}
+        data={data?.items ?? []}
+        isLoading={isLoading}
+        emptyMessage={t('admin.audit.empty')}
+        onRowClick={setSelected}
+        manualPagination
+        pageSize={pageSize}
+        pageIndex={pageIndex}
+        pageCount={Math.max(1, data?.totalPages ?? 1)}
+        totalItems={data?.total ?? 0}
+        onPageChange={setPageIndex}
+        onPageSizeChange={(size) => {
+          setPageSize(size);
+          setPageIndex(0);
+        }}
+      />
 
       <RightDrawer open={Boolean(selected)} onOpenChange={(open) => !open && setSelected(null)}>
         <RightDrawerContent

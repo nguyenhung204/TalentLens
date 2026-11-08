@@ -117,6 +117,12 @@
   --success:             #059669;
   --success-subtle:      #ecfdf5;
 
+  /* Chart series (categorical, fixed order; validated for CVD on this surface) */
+  --chart-1:             #2a78d6;
+  --chart-2:             #eb6834;
+  --chart-3:             #1baf7a;
+  --chart-4:             #eda100;
+
   /* Shadows — warm-tinted, never pure black */
   --shadow-color:        25 15% 8%;
   --shadow-sm:  0 1px 2px hsl(var(--shadow-color) / 0.06);
@@ -154,6 +160,11 @@
   --warning-subtle:      #2a1e08;
   --success:             #34d399;
   --success-subtle:      #0a2018;
+
+  --chart-1:             #3987e5;
+  --chart-2:             #d95926;
+  --chart-3:             #199e70;
+  --chart-4:             #c98500;
 
   --shadow-color:        0 0% 0%;
   --shadow-sm:  0 1px 2px hsl(var(--shadow-color) / 0.4);
