@@ -5,8 +5,8 @@
 > trúc, vừa lý giải các quyết định lược đồ có ảnh hưởng đến độ tin cậy, tính bất biến
 > của dữ liệu, và khả năng vận hành độc lập giữa các thành phần.*
 
-Nguồn: 52 tệp SQL trong `docker/init-db/` (`00-temporal-db.sql` đến
-`53-rate-limit-defaults.sql`; không có tệp số 29, 35, 38 và số 22 có hai tệp), chạy tuần tự theo tên tệp bởi entrypoint của
+Nguồn: 55 tệp SQL trong `docker/init-db/` (`00-temporal-db.sql` đến
+`57-admin-console.sql`; không có tệp số 29, 35, 38, 56 và số 22 có hai tệp), chạy tuần tự theo tên tệp bởi entrypoint của
 PostgreSQL khi volume còn rỗng, và bởi job `db-migrations` (`docker/run-migrations.sh`) khi nâng cấp volume đã có. Migration **không dùng công cụ ORM**, mỗi tệp là một bước cộng dồn, có
 `CREATE TABLE IF NOT EXISTS` hoặc `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` để đảm bảo
 idempotent.
