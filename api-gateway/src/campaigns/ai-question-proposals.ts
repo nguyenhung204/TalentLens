@@ -1,3 +1,4 @@
+import { Metadata } from '@grpc/grpc-js';
 import type { GrpcClientService } from '../grpc-client';
 
 /**
@@ -43,31 +44,79 @@ export async function generateJdTailoredQuestions(
   // Attempt AI Service gRPC call if available
   if (grpcClient) {
     try {
-      const calls = [0, 1, 2].map((idx) =>
-        grpcClient.callGenerateQuestion(
+      const callOne = (idx: number, accepted: string[] = []) => {
+        // The language travels as gRPC metadata (the request has no field for
+        // it); without it the AI service falls back to English.
+        const metadata = new Metadata();
+        metadata.set('x-language-preference', language);
+        if (accepted.length > 0) {
+          // Questions already proposed, so the model does not repeat them.
+          // gRPC metadata is ASCII-only: escape every non-ASCII character.
+          const history = JSON.stringify(
+            accepted.map((text) => ({ role: 'interviewer', text })),
+          ).replace(
+            /[\u0080-￿]/g,
+            (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'),
+          );
+          metadata.set('x-conversation-history', history);
+        }
+        // Each call gets its own lead competency; otherwise independent calls
+        // converge on the same question.
+        const focus = competencies.slice(0, 5);
+        const lead = focus.length > 0 ? idx % focus.length : 0;
+        const rotated = [...focus.slice(lead), ...focus.slice(0, lead)];
+        return grpcClient.callGenerateQuestion(
           {
             sessionId: `propose-${campaignId}-${Date.now()}-${idx}`,
             jobDescriptionText: descriptionText || title,
-            competencies: competencies.slice(0, 5),
+            competencies: rotated,
             questionIndex: idx,
             isGreeting: false,
             prescribedQuestionText: '',
             expectedAnswer: '',
             questionSource: 'custom_ai_proposal',
           },
-          { deadlineMs: 4000 },
-        ),
+          { deadlineMs: 4000, metadata },
+        );
+      };
+      const usable = (r: PromiseSettledResult<any>) =>
+        r.status === 'fulfilled' && Boolean(r.value?.questionText?.trim());
+
+      // Fast path: three independent calls in parallel.
+      const settled = await Promise.allSettled(
+        [0, 1, 2].map((i) => callOne(i)),
       );
-      const settled = await Promise.allSettled(calls);
       const valid = settled
-        .filter(
-          (r): r is PromiseFulfilledResult<any> =>
-            r.status === 'fulfilled' && Boolean(r.value?.questionText?.trim()),
-        )
+        .filter((r): r is PromiseFulfilledResult<any> => usable(r))
         .map((r) => r.value);
 
-      if (valid.length >= 3) {
-        return valid.slice(0, 3).map((res, i) => {
+      // Drop repeats (same question text) so the three options differ.
+      const seen = new Set<string>();
+      const distinct = valid.filter((r) => {
+        const key = String(r.questionText).trim().toLowerCase();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+
+      // Top up the missing slots one by one, telling the model what is taken.
+      for (let attempt = 0; distinct.length < 3 && attempt < 3; attempt++) {
+        const accepted = distinct.map((r) => String(r.questionText).trim());
+        const [more] = await Promise.allSettled([
+          callOne(distinct.length + attempt, accepted),
+        ]);
+        if (usable(more)) {
+          const res = (more as PromiseFulfilledResult<any>).value;
+          const key = String(res.questionText).trim().toLowerCase();
+          if (!seen.has(key)) {
+            seen.add(key);
+            distinct.push(res);
+          }
+        }
+      }
+
+      if (distinct.length >= 3) {
+        return distinct.slice(0, 3).map((res, i) => {
           const concepts =
             Array.isArray(res.expectedConcepts) &&
             res.expectedConcepts.length > 0

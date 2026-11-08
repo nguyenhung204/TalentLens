@@ -2,6 +2,9 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { DatabaseService } from './database.service';
 
+/** Client handed out by `TransactionManager.execute` (keeps `pg` out of services). */
+export type TxClient = PoolClient;
+
 /**
  * TransactionManager — Unit-of-Work helper for transactional service operations.
  *

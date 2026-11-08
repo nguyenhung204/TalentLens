@@ -88,6 +88,29 @@ describe('JDService', () => {
       expect(mockClient.release).toHaveBeenCalled();
     });
 
+    it('joins the caller transaction when a client is passed (no BEGIN/COMMIT)', async () => {
+      const callerClient = {
+        query: jest.fn().mockResolvedValue({ rows: [createdJd] }),
+        release: jest.fn(),
+      };
+
+      const result = await service.createJobDescription(
+        userId,
+        dto,
+        callerClient as never,
+      );
+
+      expect(result).toEqual(createdJd);
+      expect(mockPool.getClient).not.toHaveBeenCalled();
+      expect(callerClient.query).not.toHaveBeenCalledWith('BEGIN');
+      expect(callerClient.query).not.toHaveBeenCalledWith('COMMIT');
+      expect(callerClient.release).not.toHaveBeenCalled();
+      expect(mockOutboxService.publishEvent).toHaveBeenCalledWith(
+        callerClient,
+        expect.objectContaining({ eventType: 'job_description.created' }),
+      );
+    });
+
     it('should rollback on error', async () => {
       mockClient.query
         .mockResolvedValueOnce(undefined) // BEGIN

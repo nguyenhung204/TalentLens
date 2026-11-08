@@ -30,6 +30,8 @@ from mail_ai import MailAICapabilities
 from cv_analysis.llm_client import LANE_EVAL, LANE_LIVE
 from servicer_support.llm_status import llm_failures_as_grpc_status
 from servicer_support.mail_rpcs import MailRpcsMixin
+from servicer_support.translate_rpcs import TranslateRpcsMixin
+from report_translation import ReportTranslator
 from servicer_support.rpc_context import (
     DEFAULT_HAS_CV,
     DEFAULT_INTERVIEW_PHASE,
@@ -80,7 +82,7 @@ __all__ = [
 ]
 
 
-class AIServiceServicer(MailRpcsMixin, pb2_grpc.AIServiceServicer):
+class AIServiceServicer(MailRpcsMixin, TranslateRpcsMixin, pb2_grpc.AIServiceServicer):
     """gRPC servicer implementing all AI Service RPC methods.
 
     Extracts bilingual interview flow metadata (language_preference,
@@ -96,6 +98,9 @@ class AIServiceServicer(MailRpcsMixin, pb2_grpc.AIServiceServicer):
         # The existing interview LLM client is adapted at the boundary; no Mail
         # capability reaches into a provider SDK or persistence layer.
         self._mail_ai = MailAICapabilities(
+            getattr(llm_service, "_llm_client", None) if llm_service is not None else None
+        )
+        self._report_translator = ReportTranslator(
             getattr(llm_service, "_llm_client", None) if llm_service is not None else None
         )
         self._flow_manager = InterviewFlowManager()
@@ -169,7 +174,7 @@ class AIServiceServicer(MailRpcsMixin, pb2_grpc.AIServiceServicer):
         if getattr(request, "is_greeting", False):
             if llm_service is not None and not _rpc_cancelled(context):
                 with llm_failures_as_grpc_status(context, "GenerateQuestion"):
-                    with _rpc_llm_budget(context, lane=LANE_LIVE):
+                    with _rpc_llm_budget(context, lane=LANE_LIVE, tag="GenerateQuestion", req=request):
                         return llm_service.generate_greeting(
                             request,
                             language_preference=language_preference,
@@ -224,7 +229,7 @@ class AIServiceServicer(MailRpcsMixin, pb2_grpc.AIServiceServicer):
 
         if llm_service is not None:
             with llm_failures_as_grpc_status(context, "GenerateQuestion"):
-                with _rpc_llm_budget(context, lane=LANE_LIVE):
+                with _rpc_llm_budget(context, lane=LANE_LIVE, tag="GenerateQuestion", req=request):
                     return llm_service.generate_question(
                         request,
                         language_preference=language_preference,
@@ -258,7 +263,7 @@ class AIServiceServicer(MailRpcsMixin, pb2_grpc.AIServiceServicer):
         llm_service = self._registry.llm_service
         if llm_service is not None:
             with llm_failures_as_grpc_status(context, "EvaluateAnswer"):
-                with _rpc_llm_budget(context, lane=LANE_EVAL):
+                with _rpc_llm_budget(context, lane=LANE_EVAL, tag="EvaluateAnswer", req=request):
                     return llm_service.evaluate_answer(
                         request,
                         language_preference=language_preference,
@@ -290,7 +295,7 @@ class AIServiceServicer(MailRpcsMixin, pb2_grpc.AIServiceServicer):
         if llm_service is not None:
             scripted_nudge = self._consume_last_turn_scripted(request.session_id)
             with llm_failures_as_grpc_status(context, "RouteNextTurn"):
-                with _rpc_llm_budget(context, lane=LANE_LIVE):
+                with _rpc_llm_budget(context, lane=LANE_LIVE, tag="RouteNextTurn", req=request):
                     return llm_service.route_next_turn(
                         request,
                         scripted_reading_nudge=scripted_nudge,
@@ -439,7 +444,7 @@ class AIServiceServicer(MailRpcsMixin, pb2_grpc.AIServiceServicer):
         llm_service = self._registry.llm_service
         if llm_service is not None:
             with llm_failures_as_grpc_status(context, "EvaluateSession"):
-                with _rpc_llm_budget(context, lane=LANE_EVAL):
+                with _rpc_llm_budget(context, lane=LANE_EVAL, tag="EvaluateSession", req=request):
                     return llm_service.evaluate_session(
                         request,
                         language_preference=language_preference,
@@ -469,7 +474,7 @@ class AIServiceServicer(MailRpcsMixin, pb2_grpc.AIServiceServicer):
         llm_service = self._registry.llm_service
         if llm_service is not None:
             with llm_failures_as_grpc_status(context, "GenerateSessionSummary"):
-                with _rpc_llm_budget(context, lane=LANE_EVAL):
+                with _rpc_llm_budget(context, lane=LANE_EVAL, tag="GenerateSessionSummary", req=request):
                     response = llm_service.generate_session_summary(
                         request,
                         language_preference=language_preference,

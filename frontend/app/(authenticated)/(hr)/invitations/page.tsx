@@ -191,8 +191,8 @@ export default function InvitationsPage() {
                         </Link>
                       ) : t('mail.invitation.notStarted')}
                     </td>
-                    <td className="px-5 py-4 text-right">
-                      <div className="flex justify-end gap-2">
+                    <td className="whitespace-nowrap px-5 py-4 text-right">
+                      <div className="flex items-center justify-end gap-2 whitespace-nowrap">
                         {candidate.invite_token && status !== 'revoked' && (
                           <Link className="inline-flex items-center gap-1 text-accent hover:underline" href={`/i/${candidate.invite_token}`} target="_blank" rel="noreferrer">
                             {t('mail.invitation.openLink')} <ArrowSquareOut size={14} />
@@ -215,7 +215,7 @@ export default function InvitationsPage() {
                           </Link>
                         )}
                         {canRevoke && (
-                          <Button size="sm" variant="ghost" loading={revoking} disabled={revokeInvite.isPending} onClick={() => void handleRevoke(candidate.invite_token!)} title={t('mail.invitation.revokeConfirm')}>
+                          <Button size="sm" variant="ghost" loading={revoking} disabled={revokeInvite.isPending} onClick={() => void handleRevoke(candidate.invite_token!)} title={t('mail.invitation.revokeConfirm')} aria-label={t('mail.invitation.revokeConfirm')}>
                             <Prohibit size={15} />
                           </Button>
                         )}

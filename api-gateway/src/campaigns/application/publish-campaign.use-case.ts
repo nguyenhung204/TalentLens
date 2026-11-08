@@ -6,8 +6,8 @@ import { requireScopedCampaign } from './scoped-campaign';
 
 /**
  * Publish a draft that has at least one question and no pending CV imports,
- * then notify HR clients (WebSocket) after the row is written.
- * Legacy quirk kept on purpose: the emitted `updatedAt` is `created_at`.
+ * then notify HR clients (WebSocket) after the row is written. `campaigns`
+ * has no `updated_at` column, so `updatedAt` is the publish time.
  */
 @Injectable()
 export class PublishCampaignUseCase {
@@ -48,7 +48,7 @@ export class PublishCampaignUseCase {
     this.hrEvents.emitCampaignUpdated({
       campaignId,
       status: result.status,
-      updatedAt: result.created_at.toISOString(),
+      updatedAt: new Date().toISOString(),
       updatedBy: userId,
     });
 

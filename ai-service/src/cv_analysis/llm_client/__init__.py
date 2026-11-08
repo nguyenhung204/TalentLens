@@ -15,6 +15,7 @@ Split by responsibility:
   fallback — hand-over rules OpenAI chain exhausted -> Claude
   client   — OpenAIChatClient (chain orchestration + transport)
   prompt_safety — delimiting untrusted text inside prompts
+  usage_ledger — per-call cost estimate + per-scope usage summary
 """
 
 from .anthropic_chat import AnthropicChatClient
@@ -35,6 +36,12 @@ from .lanes import LaneRegistry, LaneSpec, lane_registry, provider_endpoint_key
 from .prompt_safety import UNTRUSTED_DATA_NOTICE, untrusted_block
 from .request_params import ParamOverrides, param_overrides
 from .settings import LLMSettings, load_settings
+from .usage_ledger import (
+    estimate_cost_usd,
+    llm_usage_scope,
+    reset_usage_totals,
+    usage_totals,
+)
 
 __all__ = [
     "AnthropicChatClient",
@@ -52,13 +59,17 @@ __all__ = [
     "ModelHealthRegistry",
     "UNTRUSTED_DATA_NOTICE",
     "current_llm_budget",
+    "estimate_cost_usd",
     "fallback_enabled",
     "lane_registry",
     "load_settings",
     "llm_call_budget",
+    "llm_usage_scope",
     "model_health_registry",
     "param_overrides",
     "provider_endpoint_key",
     "remaining_llm_budget",
+    "reset_usage_totals",
     "untrusted_block",
+    "usage_totals",
 ]

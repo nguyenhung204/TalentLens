@@ -1905,6 +1905,22 @@
     "throttle": null
   },
   {
+    "file": "reports/report.controller.ts",
+    "controller": "ReportController",
+    "handler": "translate",
+    "method": "POST",
+    "path": "/reports/translate",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter",
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
     "file": "settings/internal-settings.controller.ts",
     "controller": "InternalSettingsController",
     "handler": "getFlat",

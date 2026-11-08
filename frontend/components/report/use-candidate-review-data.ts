@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TFunction } from '@/lib/i18n';
+import { translateSessionReport, type ReportLocale } from '@/lib/report-translate';
 import { backoffDelay, scheduleWhenVisible } from '@/lib/visibility-poll';
 import {
   getReportMedia,
   getTranscriptReview,
   listReports,
   loadCandidateReview,
+  translateReportTexts,
 } from '@/features/reports/api';
 import type { ReportMediaBundle } from '@/features/reports/types';
 import type { ProctoringEvent, TranscriptReview } from '@/types/report-proctoring';
@@ -93,6 +95,7 @@ export function useCandidateReviewData(
   campaignId: string,
   candidateId: string,
   t: TFunction,
+  locale: ReportLocale = 'en',
 ) {
   const [state, setState] = useState<ReportState>(EMPTY_STATE);
   const [loading, setLoading] = useState(true);
@@ -151,10 +154,15 @@ export function useCandidateReviewData(
         );
         const cvAnalysis = resources.cvAnalysis;
         const jdMatch = resources.jdMatch;
+        // AI analysis is written in the interview language; show it in the viewer's.
+        const session = resources.session
+          ? await translateSessionReport(resources.session, locale, translateReportTexts)
+          : resources.session;
+        if (cancelled) return;
         setState({
           candidate: resources.candidate,
           campaign: resources.campaign,
-          session: resources.session,
+          session,
           ...mediaFields(bundle),
           interruptEvents: bundle.interrupt_events ?? [],
           technicalEvents: bundle.technical_events ?? [],
@@ -190,7 +198,7 @@ export function useCandidateReviewData(
       cancelled = true;
       cancelRetry?.();
     };
-  }, [campaignId, candidateId, refreshKey, t]);
+  }, [campaignId, candidateId, refreshKey, t, locale]);
 
   // Background refetch (after a transcript edit / re-evaluation); the page
   // keeps rendering the current data until the new bundle lands.

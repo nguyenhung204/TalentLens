@@ -29,6 +29,7 @@ const (
 	AIService_GenerateInvitationEmailDrafts_FullMethodName = "/ai_service.AIService/GenerateInvitationEmailDrafts"
 	AIService_GenerateMailContent_FullMethodName           = "/ai_service.AIService/GenerateMailContent"
 	AIService_GenerateMailDesign_FullMethodName            = "/ai_service.AIService/GenerateMailDesign"
+	AIService_TranslateTexts_FullMethodName                = "/ai_service.AIService/TranslateTexts"
 )
 
 // AIServiceClient is the client API for AIService service.
@@ -59,6 +60,9 @@ type AIServiceClient interface {
 	// owns authorization, persistence, and campaign mutation.
 	GenerateMailContent(ctx context.Context, in *MailContentRequest, opts ...grpc.CallOption) (*MailContentResponse, error)
 	GenerateMailDesign(ctx context.Context, in *MailDesignRequest, opts ...grpc.CallOption) (*MailDesignResponse, error)
+	// Translates AI-written report text into the viewer's language. Pure
+	// translation: no scoring, no rewording; the API gateway owns auth + cache.
+	TranslateTexts(ctx context.Context, in *TranslateTextsRequest, opts ...grpc.CallOption) (*TranslateTextsResponse, error)
 }
 
 type aIServiceClient struct {
@@ -204,6 +208,15 @@ func (c *aIServiceClient) GenerateMailDesign(ctx context.Context, in *MailDesign
 	return out, nil
 }
 
+func (c *aIServiceClient) TranslateTexts(ctx context.Context, in *TranslateTextsRequest, opts ...grpc.CallOption) (*TranslateTextsResponse, error) {
+	out := new(TranslateTextsResponse)
+	err := c.cc.Invoke(ctx, AIService_TranslateTexts_FullMethodName, in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AIServiceServer is the server API for AIService service.
 // All implementations must embed UnimplementedAIServiceServer
 // for forward compatibility
@@ -232,6 +245,9 @@ type AIServiceServer interface {
 	// owns authorization, persistence, and campaign mutation.
 	GenerateMailContent(context.Context, *MailContentRequest) (*MailContentResponse, error)
 	GenerateMailDesign(context.Context, *MailDesignRequest) (*MailDesignResponse, error)
+	// Translates AI-written report text into the viewer's language. Pure
+	// translation: no scoring, no rewording; the API gateway owns auth + cache.
+	TranslateTexts(context.Context, *TranslateTextsRequest) (*TranslateTextsResponse, error)
 	mustEmbedUnimplementedAIServiceServer()
 }
 
@@ -268,6 +284,9 @@ func (UnimplementedAIServiceServer) GenerateMailContent(context.Context, *MailCo
 }
 func (UnimplementedAIServiceServer) GenerateMailDesign(context.Context, *MailDesignRequest) (*MailDesignResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GenerateMailDesign not implemented")
+}
+func (UnimplementedAIServiceServer) TranslateTexts(context.Context, *TranslateTextsRequest) (*TranslateTextsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method TranslateTexts not implemented")
 }
 func (UnimplementedAIServiceServer) mustEmbedUnimplementedAIServiceServer() {}
 
@@ -473,6 +492,24 @@ func _AIService_GenerateMailDesign_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AIService_TranslateTexts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TranslateTextsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AIServiceServer).TranslateTexts(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AIService_TranslateTexts_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AIServiceServer).TranslateTexts(ctx, req.(*TranslateTextsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AIService_ServiceDesc is the grpc.ServiceDesc for AIService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -511,6 +548,10 @@ var AIService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GenerateMailDesign",
 			Handler:    _AIService_GenerateMailDesign_Handler,
+		},
+		{
+			MethodName: "TranslateTexts",
+			Handler:    _AIService_TranslateTexts_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

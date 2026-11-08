@@ -1,4 +1,7 @@
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
   IsIn,
   IsOptional,
   IsString,
@@ -36,4 +39,21 @@ export class SetDecisionDto {
   @IsString()
   @MaxLength(DECISION_NOTE_MAX)
   note?: string;
+}
+
+export const TRANSLATE_MAX_TEXTS = 200;
+export const TRANSLATE_TEXT_MAX = 4000;
+export const TRANSLATE_LANGUAGES = ['en', 'vi'] as const;
+export type TranslateLanguage = (typeof TRANSLATE_LANGUAGES)[number];
+
+export class TranslateReportTextsDto {
+  @IsIn(TRANSLATE_LANGUAGES)
+  target_language!: TranslateLanguage;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(TRANSLATE_MAX_TEXTS)
+  @IsString({ each: true })
+  @MaxLength(TRANSLATE_TEXT_MAX, { each: true })
+  texts!: string[];
 }

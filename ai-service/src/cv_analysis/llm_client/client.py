@@ -46,6 +46,7 @@ from .request_params import (
     param_overrides,
 )
 from .settings import api_key_from_env, load_settings
+from .usage_ledger import current_usage_scope, record_llm_usage
 
 if TYPE_CHECKING:  # pragma: no cover
     from .anthropic_chat import AnthropicChatClient
@@ -309,11 +310,17 @@ class OpenAIChatClient:
                 message, usage = self._post_chat(model, build_body, timeout)
                 result = parse(message, model)
                 self._health_registry.record_success(model)
+                latency_ms = (time.monotonic() - started) * 1000
+                cost = record_llm_usage(model, usage, latency_ms)
+                scope = current_usage_scope()
                 logger.info(
                     "LLM %s succeeded: provider=openai model=%s latency_ms=%.1f "
-                    "prompt_tokens=%s completion_tokens=%s reasoning_tokens=%s",
-                    operation, model, (time.monotonic() - started) * 1000,
+                    "prompt_tokens=%s completion_tokens=%s reasoning_tokens=%s "
+                    "cached_tokens=%s cost_usd=%s tag=%s",
+                    operation, model, latency_ms,
                     usage["prompt_tokens"], usage["completion_tokens"], usage["reasoning_tokens"],
+                    usage["cached_tokens"], "-" if cost is None else f"{cost:.6f}",
+                    scope.tag if scope else "-",
                 )
                 return True, result
             except httpx.HTTPStatusError as exc:

@@ -567,3 +567,67 @@ def test_route_next_turn_meta_missing_subtype_defaults_to_decline() -> None:
     assert result.action == "meta"
     # Safe default (decline) still re-anchors to the current question.
     assert "testing strategy" in result.spoken_text.lower()
+
+
+# -- prompt-cache friendly ordering ------------------------------------------
+
+
+def _captured_user_prompt(request) -> str:
+    client = MagicMock()
+    client.generate_tool_call.return_value = {
+        "name": "move_next_question",
+        "arguments": {"spoken_text": "Thanks, let's continue.", "relevance": 0.9},
+    }
+    LLMService(llm_client=client).route_next_turn(request)
+    return client.generate_tool_call.call_args.kwargs["user_prompt"]
+
+
+def test_route_prompt_keeps_session_constants_before_per_turn_fields() -> None:
+    """Two turns of the same question share a prefix that already includes the
+    JD/CV keywords and the current question, so OpenAI's prefix cache covers
+    them; only the per-turn tail (counters, history, answer) differs."""
+    session = {
+        "session_id": "cache-s1",
+        "current_question_text": "How do you size a Kafka partition count?",
+        "job_description_text": "Backend engineer: Kafka, Kubernetes, PostgreSQL.",
+        "cv_summary": "Five years building Golang services.",
+        "expected_concepts": ["throughput", "consumer parallelism"],
+    }
+    first = _captured_user_prompt(
+        _request(**session, answer_text="I start from target throughput.")
+    )
+    second = _captured_user_prompt(
+        _request(
+            **session,
+            answer_text="Then I match consumers to partitions.",
+            clarify_count=1,
+            conversation_history=[
+                pb2.ConversationTurn(role="candidate", text="I start from target throughput."),
+            ],
+        )
+    )
+
+    common = os.path.commonprefix([first, second])
+    for constant in (
+        "Kubernetes",
+        "Golang",
+        "How do you size a Kafka partition count?",
+        "consumer parallelism",
+    ):
+        assert constant in common, constant
+    assert "I start from target throughput." not in common
+    assert "Then I match consumers" not in common
+
+
+def test_route_prompt_ends_with_candidate_answer() -> None:
+    prompt = _captured_user_prompt(
+        _request(
+            answer_text="UNIQUE-ANSWER-MARKER",
+            job_description_text="Kubernetes",
+            cv_summary="Golang",
+        )
+    )
+    assert prompt.index("Kubernetes") < prompt.index("Golang")
+    assert prompt.index("Golang") < prompt.index("Current question:")
+    assert prompt.index("Encourage count") < prompt.index("UNIQUE-ANSWER-MARKER")
+    assert "Candidate answer" in prompt.split("Context provenance:")[-1]

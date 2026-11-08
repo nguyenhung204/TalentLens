@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 from urllib.parse import unquote
 
 import grpc
 
-from cv_analysis.llm_client import llm_call_budget
+from cv_analysis.llm_client import llm_call_budget, llm_usage_scope
 from interview.flow_manager import ConversationEntry
 
 logger = logging.getLogger(__name__)
@@ -47,18 +48,23 @@ RPC_DEADLINE_SAFETY_SECONDS = 0.25
 _NO_DEADLINE_THRESHOLD_SECONDS = 1e7
 
 
+@contextlib.contextmanager
 def rpc_llm_budget(
     context: grpc.ServicerContext,
     *,
     lane: str,
     cap_seconds: float | None = None,
+    tag: str | None = None,
+    req: object | None = None,
 ):
     """LLM budget bound to the caller's gRPC deadline and liveness.
 
     Every model attempt inside the block is capped by ``context.time_remaining()``
     (minus a small safety margin) and skipped once ``context.is_active()`` turns
     False, so a cancelled / timed-out RPC stops burning provider quota and
-    worker threads.
+    worker threads. The calls are grouped in an ``llm_usage_scope`` named
+    ``tag`` (default: the lane), keyed by ``req.session_id`` when the request
+    has one, so the RPC's token cost is logged once per call.
     """
     seconds = cap_seconds
     try:
@@ -69,11 +75,13 @@ def rpc_llm_budget(
         bounded = max(0.0, float(remaining) - RPC_DEADLINE_SAFETY_SECONDS)
         seconds = bounded if seconds is None else min(seconds, bounded)
     is_active = getattr(context, "is_active", None)
-    return llm_call_budget(
+    session_id = str(getattr(req, "session_id", "") or "") or None
+    with llm_usage_scope(tag or lane, session_id=session_id), llm_call_budget(
         seconds,
         lane=lane,
         is_active=is_active if callable(is_active) else None,
-    )
+    ) as budget:
+        yield budget
 
 
 def rpc_cancelled(context: grpc.ServicerContext) -> bool:

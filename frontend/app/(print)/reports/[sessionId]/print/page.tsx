@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { Printer } from '@phosphor-icons/react';
 import { Button } from '@/components/ui/button';
-import { loadReportPrintBundle } from '@/features/reports/api';
+import { loadReportPrintBundle, translateReportTexts } from '@/features/reports/api';
+import { translateSessionReport } from '@/lib/report-translate';
 import { useI18n } from '@/lib/i18n';
 import { fitBandTone, fitLevel } from '@/lib/report-model';
 import {
@@ -59,19 +60,28 @@ function printWhenReady() {
  */
 export default function ReportPrintPage() {
   const { sessionId } = useParams<{ sessionId: string }>();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [bundle, setBundle] = useState<ReportPrintBundle | null>(null);
   const printed = useRef(false);
 
   useEffect(() => {
     let active = true;
-    void loadReportPrintBundle(sessionId).then((result) => {
+    void (async () => {
+      const result = await loadReportPrintBundle(sessionId);
+      if (result.session) {
+        // Same rule as the on-screen report: AI analysis in the viewer's language.
+        result.session = (await translateSessionReport(
+          result.session as never,
+          locale === 'vi' ? 'vi' : 'en',
+          translateReportTexts,
+        )) as never;
+      }
       if (active) setBundle(result);
-    });
+    })();
     return () => {
       active = false;
     };
-  }, [sessionId]);
+  }, [sessionId, locale]);
 
   useEffect(() => {
     if (!bundle?.session || printed.current) return;

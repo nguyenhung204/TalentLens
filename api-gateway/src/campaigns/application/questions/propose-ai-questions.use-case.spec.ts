@@ -52,6 +52,46 @@ describe('ProposeAiQuestionsUseCase', () => {
     expect(result.questions[0].expected_answer).toBeTruthy();
   });
 
+  it('asks the AI service in the campaign language and varies the focus', async () => {
+    const grpc = {
+      callGenerateQuestion: jest.fn().mockImplementation(async (req: any) => ({
+        questionText: `Câu hỏi về ${req.competencies[0]}`,
+        expectedConcepts: ['a'],
+      })),
+    };
+    const uc = new ProposeAiQuestionsUseCase(
+      campaignRepo as any,
+      jdRepo as any,
+      new RedisProposalQuota(mockRedis as any),
+      grpc as any,
+    );
+    const result = await uc.execute(userId, campaignId);
+    const calls = grpc.callGenerateQuestion.mock.calls;
+    expect(calls).toHaveLength(3);
+    for (const [, opts] of calls) {
+      expect(opts.metadata.get('x-language-preference')).toEqual(['vi']);
+    }
+    expect(new Set(calls.map(([r]: any[]) => r.competencies[0])).size).toBe(3);
+    expect(new Set(result.questions.map((q) => q.question_text)).size).toBe(3);
+  });
+
+  it('replaces duplicated AI questions with the template set', async () => {
+    const grpc = {
+      callGenerateQuestion: jest
+        .fn()
+        .mockResolvedValue({ questionText: 'Cùng một câu hỏi?' }),
+    };
+    const uc = new ProposeAiQuestionsUseCase(
+      campaignRepo as any,
+      jdRepo as any,
+      new RedisProposalQuota(mockRedis as any),
+      grpc as any,
+    );
+    const result = await uc.execute(userId, campaignId);
+    expect(new Set(result.questions.map((q) => q.question_text)).size).toBe(3);
+    expect(result.questions[0].question_text).toContain('Golang');
+  });
+
   it('blocks proposal when remaining changes reach 0', async () => {
     mockRedis.get.mockResolvedValue('3');
     await expect(useCase.execute(userId, campaignId)).rejects.toThrow(

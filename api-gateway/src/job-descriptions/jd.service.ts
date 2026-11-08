@@ -2,7 +2,11 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { OutboxService } from '../outbox/outbox.service';
 import { CreateJobDescriptionDto, UpdateJobDescriptionDto } from './dto';
 import { JobDescription } from './interfaces/job-description.interface';
-import { JobDescriptionRepository, TransactionManager } from '../database';
+import {
+  JobDescriptionRepository,
+  TransactionManager,
+  type TxClient,
+} from '../database';
 
 @Injectable()
 export class JDService {
@@ -15,38 +19,48 @@ export class JDService {
   /**
    * Create a new job description, persist it, and write a
    * `job_description.created` event to the transactional outbox.
+   * With `client`, both writes join the caller's transaction instead of
+   * opening a new one (used when the JD is created together with a campaign).
    */
   async createJobDescription(
     userId: string,
     dto: CreateJobDescriptionDto,
+    client?: TxClient,
   ): Promise<JobDescription> {
-    return this.tx.execute(async (client) => {
-      const jd = await this.jobDescriptions.create(
-        {
-          userId,
-          title: dto.title,
-          descriptionText: dto.description_text,
-        },
-        client,
-      );
+    if (client) return this.insertWithEvent(userId, dto, client);
+    return this.tx.execute((c) => this.insertWithEvent(userId, dto, c));
+  }
 
-      // Write domain event to outbox in the same transaction
-      await this.outboxService.publishEvent(client, {
-        aggregateType: 'job_description',
-        aggregateId: jd.id,
-        eventType: 'job_description.created',
-        topic: 'job_description.created',
-        payload: {
-          jdId: jd.id,
-          text: jd.description_text,
-          title: jd.title,
-          userId,
-          timestamp: new Date().toISOString(),
-        },
-      });
+  private async insertWithEvent(
+    userId: string,
+    dto: CreateJobDescriptionDto,
+    client: TxClient,
+  ): Promise<JobDescription> {
+    const jd = await this.jobDescriptions.create(
+      {
+        userId,
+        title: dto.title,
+        descriptionText: dto.description_text,
+      },
+      client,
+    );
 
-      return jd as JobDescription;
+    // Write domain event to outbox in the same transaction
+    await this.outboxService.publishEvent(client, {
+      aggregateType: 'job_description',
+      aggregateId: jd.id,
+      eventType: 'job_description.created',
+      topic: 'job_description.created',
+      payload: {
+        jdId: jd.id,
+        text: jd.description_text,
+        title: jd.title,
+        userId,
+        timestamp: new Date().toISOString(),
+      },
     });
+
+    return jd as JobDescription;
   }
 
   /**

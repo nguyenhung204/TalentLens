@@ -7,8 +7,9 @@ import { requireScopedCampaign } from '../scoped-campaign';
 
 /**
  * Questions of a campaign the user can see. Empty expected answers are first
- * hydrated from the question bank (an auto-commit write outside any
- * transaction — legacy behaviour kept as-is).
+ * hydrated from the question bank. The hydrate is ONE idempotent UPDATE
+ * statement, so it is atomic on its own and needs no explicit transaction;
+ * a concurrent reader sees either the old or the hydrated rows.
  */
 @Injectable()
 export class ListCampaignQuestionsUseCase {

@@ -14,11 +14,16 @@ function build(opts: { member?: boolean } = {}) {
   const jdService = {
     createJobDescription: jest.fn().mockResolvedValue({ id: JD }),
   };
+  const client = { tx: true };
+  const tx = {
+    execute: jest.fn((work: (c: unknown) => unknown) => work(client)),
+  };
   const useCase = new CreateCampaignUseCase(
     campaignRepo as never,
     jdService as never,
+    tx as never,
   );
-  return { useCase, campaignRepo, jdService };
+  return { useCase, campaignRepo, jdService, tx, client };
 }
 
 describe('CreateCampaignUseCase', () => {
@@ -46,39 +51,45 @@ describe('CreateCampaignUseCase', () => {
     } as never);
     expect(result).toEqual({ id: CAMPAIGN });
     expect(campaignRepo.isOrgMember).toHaveBeenCalledWith(USER, ORG);
-    expect(campaignRepo.create).toHaveBeenCalledWith({
-      organizationId: ORG,
-      title: 'T',
-      jobDescriptionId: JD,
-      languagePreference: 'vi',
-      expiresAt: '2030-01-01T00:00:00.000Z',
-      screenRecordOptional: true,
-      createdBy: USER,
-    });
+    expect(campaignRepo.create).toHaveBeenCalledWith(
+      {
+        organizationId: ORG,
+        title: 'T',
+        jobDescriptionId: JD,
+        languagePreference: 'vi',
+        expiresAt: '2030-01-01T00:00:00.000Z',
+        screenRecordOptional: true,
+        createdBy: USER,
+      },
+      undefined,
+    );
   });
 
-  it('createWithJd creates the JD first (no transaction), then the campaign linked to it', async () => {
-    const { useCase, campaignRepo, jdService } = build();
+  it('createWithJd creates the JD then the campaign in one transaction', async () => {
+    const { useCase, campaignRepo, jdService, tx, client } = build();
     await useCase.executeWithJd(USER, {
       organization_id: ORG,
       title: 'T',
       jd_text: 'JD body',
       language_preference: 'en',
     } as never);
-    expect(jdService.createJobDescription).toHaveBeenCalledWith(USER, {
-      title: 'T',
-      description_text: 'JD body',
-    });
+    expect(tx.execute).toHaveBeenCalledTimes(1);
+    expect(jdService.createJobDescription).toHaveBeenCalledWith(
+      USER,
+      { title: 'T', description_text: 'JD body' },
+      client,
+    );
     expect(
       jdService.createJobDescription.mock.invocationCallOrder[0],
     ).toBeLessThan(campaignRepo.create.mock.invocationCallOrder[0]);
     expect(campaignRepo.create).toHaveBeenCalledWith(
       expect.objectContaining({ jobDescriptionId: JD, title: 'T' }),
+      client,
     );
   });
 
-  it('createWithJd still creates the JD before the membership check fails with 403', async () => {
-    const { useCase, jdService } = build({ member: false });
+  it('createWithJd checks membership before writing anything (403, no JD)', async () => {
+    const { useCase, jdService, tx } = build({ member: false });
     await expect(
       useCase.executeWithJd(USER, {
         organization_id: ORG,
@@ -87,6 +98,20 @@ describe('CreateCampaignUseCase', () => {
         language_preference: 'en',
       } as never),
     ).rejects.toThrow(new ForbiddenException('Organization access denied'));
-    expect(jdService.createJobDescription).toHaveBeenCalledTimes(1);
+    expect(jdService.createJobDescription).not.toHaveBeenCalled();
+    expect(tx.execute).not.toHaveBeenCalled();
+  });
+
+  it('createWithJd propagates a failed campaign insert so the transaction rolls back', async () => {
+    const { useCase, campaignRepo } = build();
+    campaignRepo.create.mockRejectedValueOnce(new Error('insert failed'));
+    await expect(
+      useCase.executeWithJd(USER, {
+        organization_id: ORG,
+        title: 'T',
+        jd_text: 'JD body',
+        language_preference: 'en',
+      } as never),
+    ).rejects.toThrow('insert failed');
   });
 });

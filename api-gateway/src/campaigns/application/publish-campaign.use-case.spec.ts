@@ -80,7 +80,8 @@ describe('PublishCampaignUseCase', () => {
     expect(campaignRepo.publish).not.toHaveBeenCalled();
   });
 
-  it('publishes, then emits campaign.updated with updatedAt taken from created_at (legacy)', async () => {
+  it('publishes, then emits campaign.updated with updatedAt = publish time', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-05-05T10:00:00.000Z'));
     const { useCase, campaignRepo, hrEvents } = build();
     const result = await useCase.execute(USER, CAMPAIGN);
     expect(result.status).toBe('published');
@@ -88,11 +89,12 @@ describe('PublishCampaignUseCase', () => {
     expect(hrEvents.emitCampaignUpdated).toHaveBeenCalledWith({
       campaignId: CAMPAIGN,
       status: 'published',
-      updatedAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-05-05T10:00:00.000Z',
       updatedBy: USER,
     });
     expect(campaignRepo.publish.mock.invocationCallOrder[0]).toBeLessThan(
       hrEvents.emitCampaignUpdated.mock.invocationCallOrder[0],
     );
+    jest.useRealTimers();
   });
 });

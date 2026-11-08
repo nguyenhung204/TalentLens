@@ -17,15 +17,22 @@ describe('ReportController', () => {
   const corrections = { correctAnswer: jest.fn(), getReview: jest.fn() };
   const reEvaluation = { request: jest.fn() };
   const decisions = { get: jest.fn(), set: jest.fn() };
+  const translation = { translate: jest.fn() };
   const controller = new ReportController(
     reports as never,
     corrections as never,
     reEvaluation as never,
     decisions as never,
+    translation as never,
   );
   const user = { sub: 'user-1' } as never;
 
-  it.each(['correctTranscript', 'reEvaluate', 'getTranscriptReview'] as const)(
+  it.each([
+    'correctTranscript',
+    'reEvaluate',
+    'getTranscriptReview',
+    'translate',
+  ] as const)(
     '%s is restricted to recruiters and admins (no candidates)',
     (handler) => {
       const roles = Reflect.getMetadata(

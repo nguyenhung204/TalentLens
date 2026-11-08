@@ -33,6 +33,14 @@ services:
       # gracefully (slower partials, finals keep priority).
       TTS_MAX_CONCURRENCY: "3"
       TTS_PHRASE_CACHE_MB: "200"
+      # LLM lanes (default live=8 / 3 s): with 30 speakers a burst of answers
+      # ending together would wait out the 3 s acquire and fall back to a
+      # canned "next" turn, silently dropping follow-ups. A few extra seconds
+      # of "thinking" is cheaper than a skipped probe. Eval also widens so
+      # simultaneous session ends do not queue scoring behind 4 slots.
+      LLM_LIVE_MAX_CONCURRENT_CALLS: "16"
+      LLM_LIVE_ACQUIRE_TIMEOUT_SECONDS: "6"
+      LLM_EVAL_MAX_CONCURRENT_CALLS: "6"
       # No second live transcription of every answer; rich-media does it later.
       ASSEMBLE_OFFLINE_STT: "false"
       ORT_INTRA_OP_NUM_THREADS: "2"

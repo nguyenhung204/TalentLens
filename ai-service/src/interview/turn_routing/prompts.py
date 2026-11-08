@@ -87,6 +87,18 @@ Expected concepts (when provided):
 - Compare the candidate answer against EXPECTED_CONCEPTS (STT-tolerant).
 - If most concepts are already covered → prefer move_next_question.
 - If only 1–2 concepts are covered → clarify targeting ONE missing concept by name.
+- A clarify question must be SPECIFIC and answerable in one or two sentences: name
+  the exact missing mechanism, term or situation (e.g. "how does the compiler stop a
+  nullable value from being dereferenced?", "what would you write for a safe call?"),
+  or ask for ONE concrete example, step, number or code snippet from their own work.
+  Anchor it to something the candidate actually said when possible.
+- NEVER clarify with a generic request such as "can you explain that again?",
+  "please share your thoughts on <topic>", "tell me more" or "could you elaborate?".
+  Do not simply repeat or reword the current question.
+- When the candidate answer is garbled or incoherent (likely speech-recognition
+  noise) do not criticise it and do not restate the question: pick ONE concept from
+  EXPECTED_CONCEPTS that was not clearly heard, name it, and ask about only that in
+  simple words (e.g. "What would you use to safely call a method on a nullable?").
 - If EXPECTED_CONCEPTS is (none) → use normal encourage/clarify/redirect/next judgment,
   with soft-preference rules above taking precedence. Empty expected_concepts does
   NOT block follow_up when the candidate explicitly named a new topic.
@@ -149,31 +161,37 @@ empathetic compliment on their fluency, then gently encourage them to speak more
 spontaneously and conversationally from their own perspective.
 """
 
+# Field order is deliberate: most-stable first, so OpenAI's automatic prompt
+# cache (longest identical prefix, >= 1024 tokens) covers system + tools + the
+# per-session keywords + the per-question block, and only the per-turn tail is
+# billed at full price. Keep session-constant fields at the top and anything
+# that changes every turn (answer, counters, history) at the bottom.
 ROUTE_NEXT_TURN_USER_TEMPLATE = """Language: {language}
+Job keywords:
+{job_description}
+CV keywords:
+{cv_summary}
+
 Current question:
 {current_question}
-Candidate answer (empty if silent):
-{answer_text}
-Unverified conversational context:
-{conversational_context}
-Context provenance: {context_source}; confidence: {context_confidence}
-Encourage count (read-only hint): {encourage_count}
-Clarify count (read-only hint): {clarify_count}
-Consecutive redirects (read-only hint): {consecutive_redirects}
-Follow-up depth (read-only): {follow_up_depth} / max {max_follow_up_depth}
-Explored topics: {explored_topics}
-Concepts covered so far: {concepts_covered}
-Pending confirm topic: {pending_confirm_topic}
 EXPECTED_CONCEPTS: {expected_concepts}
 PREVIOUS_TOPICS:
 {previous_topics}
 
 {history}
 
-Job keywords:
-{job_description}
-CV keywords:
-{cv_summary}
+Explored topics: {explored_topics}
+Concepts covered so far: {concepts_covered}
+Pending confirm topic: {pending_confirm_topic}
+Encourage count (read-only hint): {encourage_count}
+Clarify count (read-only hint): {clarify_count}
+Consecutive redirects (read-only hint): {consecutive_redirects}
+Follow-up depth (read-only): {follow_up_depth} / max {max_follow_up_depth}
+Unverified conversational context:
+{conversational_context}
+Context provenance: {context_source}; confidence: {context_confidence}
+Candidate answer (empty if silent):
+{answer_text}
 """
 
 ROUTE_FALLBACK_SPOKEN = {

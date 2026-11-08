@@ -59,7 +59,7 @@ export function CandidateReviewContent({
 
   const [tab, setTab] = useState<ReportTabId>('overview');
   const { state, loading, error, reportPending, refresh, refreshMedia } =
-    useCandidateReviewData(campaignId, candidateId, t);
+    useCandidateReviewData(campaignId, candidateId, t, locale === 'vi' ? 'vi' : 'en');
   // One playback position for both recording players (transcript + proctor tabs).
   const playback = useRef<PlaybackMemory>(createPlaybackMemory());
   useEffect(() => {

@@ -53,6 +53,7 @@ from messaging.handlers import (
     handle_job_description_created,
     publish_retries_exhausted,
 )
+from cv_analysis.llm_client import llm_usage_scope
 from infrastructure.observability import extract_context_from_kafka_headers, start_span
 from messaging.serialization import JsonValueDeserializer
 
@@ -329,11 +330,12 @@ class AIKafkaConsumer:
             # Tracing not initialized, continue without span
             pass
 
-        if span is not None:
-            with span:
+        with llm_usage_scope(f"kafka:{topic}"):
+            if span is not None:
+                with span:
+                    self._route_message(topic, message.value, event_id)
+            else:
                 self._route_message(topic, message.value, event_id)
-        else:
-            self._route_message(topic, message.value, event_id)
 
     def _route_message(self, topic: str, payload: dict[str, Any], event_id: str) -> None:
         """Dispatch a validated message to the topic handler."""

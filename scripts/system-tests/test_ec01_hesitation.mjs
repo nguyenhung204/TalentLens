@@ -201,6 +201,25 @@ async function run() {
           socket.emit('audio:chunk', silence);
           await new Promise((r) => setTimeout(r, 250));
         }
+
+        // Like the frontend's dual-timer accumulator: one submission with every
+        // segment heard (a pause must not end the answer).
+        await new Promise((r) => setTimeout(r, 1500));
+        try {
+          await can.post('/interviews/answers', {
+            session_id: sessionId,
+            question_index: 0,
+            question_id: currentQuestionId || 'q-1',
+            turn_id: currentTurnId || 't-1',
+            submission_id: `sub_${Date.now()}`,
+            question_text: 'Kinh nghiệm backend',
+            answer_text: finalTranscripts.join(' '),
+            answer_duration_ms: 12000,
+          });
+          console.log('[Answer] Submitted combined answer');
+        } catch (err) {
+          console.error('Answer submit err:', err);
+        }
       } else {
         console.log(`[Socket] Next turn arrived: "${q.questionText}"`);
         clearTimeout(timeout);
@@ -226,24 +245,6 @@ async function run() {
       const text = typeof p === 'string' ? p : p?.text || '';
       console.log(`[Socket] transcript:final: "${text}"`);
       finalTranscripts.push(text);
-
-      // Submit answer with all transcripts captured so far
-      const combinedAnswer = finalTranscripts.join(' ');
-      try {
-        await can.post('/interviews/answers', {
-          session_id: sessionId,
-          question_index: 0,
-          question_id: currentQuestionId || 'q-1',
-          turn_id: currentTurnId || 't-1',
-          submission_id: `sub_${Date.now()}`,
-          question_text: 'Kinh nghiệm backend',
-          answer_text: combinedAnswer,
-          answer_duration_ms: 12000,
-        });
-        console.log('[Answer] Submitted answer successfully');
-      } catch (err) {
-        console.error('Answer submit err:', err);
-      }
     });
 
     socket.on('session:concluding', () => {

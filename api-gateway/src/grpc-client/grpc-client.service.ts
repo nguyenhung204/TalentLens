@@ -28,6 +28,8 @@ import {
   type TTSRequest,
   type SessionSummaryRequest,
   type SessionSummaryResponse,
+  type TranslateTextsRequest,
+  type TranslateTextsResponse,
 } from '../../../generated/ts/ai_service';
 import {
   type WorkflowInitRequest,
@@ -149,6 +151,13 @@ export class GrpcClientService extends GrpcTransport {
       request,
       options,
     );
+  }
+
+  async callTranslateTexts(
+    request: TranslateTextsRequest,
+    options?: GrpcCallOptions,
+  ): Promise<TranslateTextsResponse> {
+    return this.unaryCallWithRetry('ai', 'translateTexts', request, options);
   }
 
   async callGenerateMailContent(
