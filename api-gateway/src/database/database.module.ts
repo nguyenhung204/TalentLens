@@ -42,6 +42,10 @@ import { MailDeliveryRepository } from './repositories/mail-delivery.repository'
 import { MailOutboxRepository } from './repositories/mail-outbox.repository';
 import { RateLimitConfigRepository } from './repositories/rate-limit-config.repository';
 import { HrEventAccessRepository } from './repositories/hr-event-access.repository';
+import { OpsTrendRepository } from './repositories/ops-trend.repository';
+import { OpsTrendEventsRepository } from './repositories/ops-trend-events.repository';
+import { AdminUserRepository } from './repositories/admin-user.repository';
+import { AdminOrganizationRepository } from './repositories/admin-organization.repository';
 
 const REPOSITORIES = [
   SessionRepository,
@@ -84,6 +88,10 @@ const REPOSITORIES = [
   MailOutboxRepository,
   RateLimitConfigRepository,
   HrEventAccessRepository,
+  OpsTrendRepository,
+  OpsTrendEventsRepository,
+  AdminUserRepository,
+  AdminOrganizationRepository,
 ];
 
 /**

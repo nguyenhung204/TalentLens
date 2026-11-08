@@ -75,7 +75,7 @@ describe('buildStatusCards', () => {
     s.deadLetters = { open: 3, byTopic: [{ topic: 'session.completed', count: 3 }] };
     const card = buildStatusCards(s).find((c) => c.key === 'deadLetters')!;
     expect(card.level).toBe('warn');
-    expect(card.href).toBe('/admin/dead-letters');
+    expect(card.href).toBe('/admin/incidents/dead-letters');
     expect(card.summaryParams).toMatchObject({ count: 3 });
   });
 

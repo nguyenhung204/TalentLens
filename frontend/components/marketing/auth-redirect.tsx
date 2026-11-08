@@ -26,7 +26,7 @@ export function AuthRedirect() {
       const user = useAuthStore.getState().user;
       const roles = user?.roles ?? [];
       if (roles.includes('admin')) {
-        router.replace('/admin/system');
+        router.replace('/admin/monitor');
       } else if (roles.includes('recruiter')) {
         router.replace('/jobs');
       } else {

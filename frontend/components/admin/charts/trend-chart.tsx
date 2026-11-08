@@ -1,0 +1,152 @@
+'use client';
+
+import {
+  Area,
+  Bar,
+  CartesianGrid,
+  ComposedChart,
+  Line,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import type { TrendBucket, TrendUnit } from '@/features/admin/trend-types';
+import { useI18n } from '@/lib/i18n';
+import { formatBucketFull, formatBucketTick, formatCompact, formatNumber } from './format';
+
+export interface TrendSeries {
+  key: string;
+  labelKey: string;
+  color: string;
+  kind: 'line' | 'bar' | 'area';
+  /** Decimal places in tooltip / legend (default 0). */
+  digits?: number;
+}
+
+interface TooltipPayloadItem {
+  dataKey?: string | number;
+  value?: number | string | null;
+}
+
+function SeriesTooltip({
+  active,
+  label,
+  payload,
+  series,
+  unit,
+}: {
+  active?: boolean;
+  label?: string;
+  payload?: TooltipPayloadItem[];
+  series: TrendSeries[];
+  unit: TrendUnit;
+}) {
+  const { t, locale } = useI18n();
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="rounded-md border border-border bg-surface-overlay px-3 py-2 text-[12px] shadow-md">
+      <p className="mb-1 font-medium text-foreground">{formatBucketFull(String(label ?? ''), unit)}</p>
+      {series.map((s) => {
+        const item = payload.find((p) => p.dataKey === s.key);
+        const value = typeof item?.value === 'number' ? item.value : null;
+        return (
+          <p key={s.key} className="flex items-center gap-2 text-muted">
+            <span aria-hidden="true" className="inline-block h-2 w-2 rounded-full" style={{ background: s.color }} />
+            <span>{t(s.labelKey)}</span>
+            <span className="ml-auto pl-3 font-medium tabular-nums text-foreground">
+              {formatNumber(value, locale, s.digits ?? 0)}
+            </span>
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * Legend with the latest bucket's value per series: identity is never colour
+ * alone and the numbers stay readable even for low-contrast hues.
+ */
+export function SeriesLegend({
+  series,
+  last,
+}: {
+  series: Array<Pick<TrendSeries, 'key' | 'labelKey' | 'color' | 'digits'>>;
+  last?: Record<string, unknown>;
+}) {
+  const { t, locale } = useI18n();
+  return (
+    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-muted">
+      {series.map((s) => {
+        const value = last?.[s.key];
+        return (
+          <li key={s.key} className="flex items-center gap-1.5">
+            <span aria-hidden="true" className="inline-block h-2 w-3 rounded-sm" style={{ background: s.color }} />
+            <span>{t(s.labelKey)}</span>
+            {last && (
+              <span className="font-medium tabular-nums text-foreground">
+                {formatNumber(typeof value === 'number' ? value : null, locale, s.digits ?? 0)}
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** Zero-filled bucket series (one axis; nulls leave gaps, never interpolate). */
+export function TrendChart({
+  data,
+  series,
+  unit,
+  height = 200,
+}: {
+  data: TrendBucket[];
+  series: TrendSeries[];
+  unit: TrendUnit;
+  height?: number;
+}) {
+  const { locale } = useI18n();
+  const plotHeight = Math.max(80, height - 28);
+  return (
+    <div className="flex h-full flex-col gap-2">
+      <SeriesLegend series={series} last={data[data.length - 1]} />
+      <ResponsiveContainer width="100%" height={plotHeight} initialDimension={{ width: 600, height: plotHeight }}>
+        <ComposedChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: -12 }} barGap={2}>
+          <CartesianGrid vertical={false} stroke="var(--color-border)" strokeDasharray="0" />
+          <XAxis
+            dataKey="t"
+            tickFormatter={(v: string) => formatBucketTick(v, unit)}
+            tick={{ fontSize: 11, fill: 'var(--color-muted)' }}
+            tickLine={false}
+            axisLine={{ stroke: 'var(--color-border)' }}
+            minTickGap={16}
+          />
+          <YAxis
+            allowDecimals={series.some((s) => (s.digits ?? 0) > 0)}
+            tickFormatter={(v: number) => formatCompact(v, locale)}
+            tick={{ fontSize: 11, fill: 'var(--color-muted)' }}
+            tickLine={false}
+            axisLine={false}
+            width={44}
+          />
+          <Tooltip
+            cursor={{ stroke: 'var(--color-border-strong)', fill: 'var(--color-surface-raised)' }}
+            content={<SeriesTooltip series={series} unit={unit} />}
+          />
+          {series.map((s) =>
+            s.kind === 'bar' ? (
+              <Bar key={s.key} dataKey={s.key} fill={s.color} radius={[4, 4, 0, 0]} maxBarSize={24} isAnimationActive={false} />
+            ) : s.kind === 'area' ? (
+              <Area key={s.key} dataKey={s.key} type="monotone" stroke={s.color} strokeWidth={2} fill={s.color} fillOpacity={0.12} connectNulls={false} dot={false} isAnimationActive={false} />
+            ) : (
+              <Line key={s.key} dataKey={s.key} type="monotone" stroke={s.color} strokeWidth={2} connectNulls={false} dot={data.length <= 31 ? { r: 4, strokeWidth: 2, stroke: 'var(--color-surface)' } : false} activeDot={{ r: 5 }} isAnimationActive={false} />
+            ),
+          )}
+        </ComposedChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}

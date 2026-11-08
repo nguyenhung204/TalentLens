@@ -126,7 +126,7 @@ export function buildStatusCards(status: OpsStatus): StatusCard[] {
     summaryKey: 'admin.status.dlq.open',
     summaryParams: { count: dlqOpen },
     hintKey: dlqLevel === 'warn' ? 'admin.status.dlq.hint' : undefined,
-    href: '/admin/dead-letters',
+    href: '/admin/incidents/dead-letters',
   });
 
   const outboxLevel: CardLevel = status.errors.includes('outbox')
@@ -143,7 +143,7 @@ export function buildStatusCards(status: OpsStatus): StatusCard[] {
     summaryKey: 'admin.status.outbox.summary',
     summaryParams: { pending: status.outbox.pending, failed: status.outbox.failed },
     hintKey: outboxLevel === 'ok' || outboxLevel === 'unknown' ? undefined : 'admin.status.outbox.hint',
-    href: status.outbox.failed > 0 ? '/admin/dead-letters' : undefined,
+    href: outboxLevel === 'warn' || outboxLevel === 'error' ? '/admin/incidents/outbox' : undefined,
   });
 
   const { active, capacity } = status.liveSessions;
@@ -188,7 +188,7 @@ export function buildStatusCards(status: OpsStatus): StatusCard[] {
       pipelineLevel === 'warn' || pipelineLevel === 'error'
         ? 'admin.status.pipeline.hint'
         : undefined,
-    href: '/admin/sessions',
+    href: '/admin/monitor/sessions',
   });
 
   const mail = status.mail;
@@ -212,7 +212,7 @@ export function buildStatusCards(status: OpsStatus): StatusCard[] {
         : mailLevel === 'warn'
           ? 'admin.status.mail.hint'
           : undefined,
-    href: '/admin/mail-queue',
+    href: '/admin/monitor/mail',
   });
 
   return cards;

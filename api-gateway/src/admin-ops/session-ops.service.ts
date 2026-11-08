@@ -19,6 +19,7 @@ import { KAFKA_PRODUCER } from '../outbox';
 import { withTimeout } from '../common/async-utils';
 import { AdminAuditService } from './admin-audit.service';
 import { REPLAYED_BY_HEADER } from './dead-letter.types';
+import { Paginated, resolveAdminPage, toPaginated } from './domain/page';
 
 export type SessionRetryStep = 'rich_media' | 'integrity';
 export const SESSION_RETRY_STEPS: readonly SessionRetryStep[] = [
@@ -47,11 +48,14 @@ export interface ProblemSession {
   evaluationError: string | null;
 }
 
-export interface ProblemSessionPage {
-  items: ProblemSession[];
-  /** Server cap on rows; `capped` means older problem sessions were cut off. */
-  limit: number;
-  capped: boolean;
+export type ProblemSessionPage = Paginated<ProblemSession>;
+
+export interface ProblemSessionFilter {
+  status?: string;
+  /** Lookback window in days (1-90, default 30). */
+  days?: number;
+  page?: number;
+  pageSize?: number;
 }
 
 /** Sessions that may legitimately still be waiting for post-processing. */
@@ -67,8 +71,8 @@ export const POST_INTERVIEW_STATUSES = [
 const COMPLETED_STATUSES = ['completed', 'evaluating', 'evaluation_failed'];
 /** The integrity worker latches up to ~30 s on artifacts; give it ample slack. */
 export const INTEGRITY_GRACE_MINUTES = 15;
-const LOOKBACK_DAYS = 30;
-export const PROBLEM_LIMIT = 200;
+export const LOOKBACK_DAYS_DEFAULT = 30;
+export const LOOKBACK_DAYS_MAX = 90;
 const SESSION_COMPLETED_TOPIC = 'session.completed';
 const PUBLISH_TIMEOUT_MS = 10_000;
 const UUID_RE =
@@ -113,7 +117,10 @@ export class SessionOpsService {
     private readonly producer?: Producer,
   ) {}
 
-  async listProblemSessions(status?: string): Promise<ProblemSessionPage> {
+  async listProblemSessions(
+    filter: ProblemSessionFilter = {},
+  ): Promise<ProblemSessionPage> {
+    const { status } = filter;
     if (status && !POST_INTERVIEW_STATUSES.includes(status)) {
       throw new BadRequestException(
         `status must be one of: ${POST_INTERVIEW_STATUSES.join(', ')}`,
@@ -125,17 +132,21 @@ export class SessionOpsService {
     const hasTranscriptCorrections =
       await this.sessionOps.hasTranscriptCorrectionsTable();
 
-    const rows = await this.sessionOps.listProblemSessions({
+    const { page, pageSize, offset } = resolveAdminPage(filter);
+    const lookbackDays = Math.min(
+      LOOKBACK_DAYS_MAX,
+      Math.max(1, Math.floor(filter.days ?? LOOKBACK_DAYS_DEFAULT)),
+    );
+    const { rows, total } = await this.sessionOps.listProblemSessions({
       statuses,
       completedStatuses: COMPLETED_STATUSES,
       integrityGraceMinutes: INTEGRITY_GRACE_MINUTES,
-      lookbackDays: LOOKBACK_DAYS,
-      // One extra row tells the console the list was truncated.
-      limit: PROBLEM_LIMIT + 1,
+      lookbackDays,
+      limit: pageSize,
+      offset,
       hasTranscriptCorrections,
     });
-    const capped = rows.length > PROBLEM_LIMIT;
-    const items = rows.slice(0, PROBLEM_LIMIT).map((row) => ({
+    const items = rows.map((row) => ({
       sessionId: row.id,
       status: row.status,
       candidateName: row.candidate_name,
@@ -149,7 +160,7 @@ export class SessionOpsService {
       evaluationStatus: row.evaluation_status,
       evaluationError: row.evaluation_error,
     }));
-    return { items, limit: PROBLEM_LIMIT, capped };
+    return toPaginated(items, total, page, pageSize);
   }
 
   async retry(

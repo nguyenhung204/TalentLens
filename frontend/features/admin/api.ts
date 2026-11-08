@@ -1,6 +1,10 @@
 import { apiJson } from '@/lib/api-client';
 import type {
   AuditLogFilter,
+  AuditLogItem,
+  AuditLogPageQuery,
+  Paginated,
+  ProblemSessionQuery,
   AuditLogPage,
   BatchReplayResult,
   DeadLetterDetail,
@@ -67,8 +71,12 @@ export function listAuditLogs(filter: AuditLogFilter): Promise<AuditLogPage> {
   return apiJson(`/admin/ops/audit-logs${query({ ...filter })}`, undefined, 'Không tải được nhật ký');
 }
 
-export function listProblemSessions(status?: string): Promise<ProblemSessionPage> {
-  return apiJson(`/admin/ops/sessions${query({ status })}`, undefined, 'Không tải được danh sách phiên');
+export function listProblemSessions(q: ProblemSessionQuery): Promise<ProblemSessionPage> {
+  return apiJson(`/admin/ops/sessions${query({ ...q })}`, undefined, 'Không tải được danh sách phiên');
+}
+
+export function listAuditLogsPage(q: AuditLogPageQuery): Promise<Paginated<AuditLogItem>> {
+  return apiJson(`/admin/ops/audit-logs${query({ ...q })}`, undefined, 'Không tải được nhật ký');
 }
 
 export function retrySessionStep(sessionId: string, step: SessionRetryStep) {

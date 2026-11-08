@@ -10,7 +10,7 @@ export interface ConsumerGroupLag {
 
 export interface OpsStatus {
   collectedAt: string;
-  dependencies: Record<string, { status: ProbeState; error?: string }>;
+  dependencies: Record<string, { status: ProbeState; error?: string; latencyMs?: number }>;
   workers: Record<string, { status: ProbeState; detail?: string; lastSeenAt?: string }>;
   kafka: { available: boolean; error?: string; groups: ConsumerGroupLag[]; collectedAt: string };
   liveSessions: { active: number; capacity: number; mode: string };
@@ -103,6 +103,12 @@ export interface AuditLogFilter {
   limit?: number;
 }
 
+/** Numbered-page mode of `GET /admin/ops/audit-logs` (max 10 000 rows deep). */
+export interface AuditLogPageQuery extends Omit<AuditLogFilter, 'cursor' | 'limit'> {
+  page: number;
+  pageSize: number;
+}
+
 export type SessionIssue =
   | 'rich_media_failed'
   | 'integrity_missing'
@@ -124,11 +130,23 @@ export interface ProblemSession {
   evaluationError: string | null;
 }
 
-/** `GET /admin/ops/sessions`: newest first, capped at `limit` rows. */
-export interface ProblemSessionPage {
-  items: ProblemSession[];
-  limit: number;
-  capped: boolean;
+/** Server-paged admin list (`page` starts at 1). */
+export interface Paginated<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+/** `GET /admin/ops/sessions`: newest first, paged on the server. */
+export type ProblemSessionPage = Paginated<ProblemSession>;
+
+export interface ProblemSessionQuery {
+  status?: string;
+  days?: number;
+  page: number;
+  pageSize: number;
 }
 
 /** Post-interview statuses the problem list can be filtered by. */

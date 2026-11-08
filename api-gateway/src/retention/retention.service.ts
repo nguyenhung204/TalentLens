@@ -6,6 +6,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { hostname } from 'node:os';
 import { Client as MinioClient } from 'minio';
 import {
   RetentionRepository,
@@ -14,19 +15,34 @@ import {
 } from '../database';
 import { MINIO_CLIENT } from '../files/minio.provider';
 import { runDetached } from '../common/async-utils';
+import {
+  MEDIA_PURGE_JOB,
+  readRetentionPolicy,
+  type RetentionPolicy,
+} from './retention-policy';
 
 const BUCKET = 'interview-platform';
 const RETENTION_LOCK_NAME = 'retention:interview_media_purge';
-const RETENTION_DEFAULT_BATCH_SIZE = 100;
-const RETENTION_MAX_BATCH_SIZE = 500;
-/** Upper bound per run (x batch size rows); the daily run resumes the rest. */
-const RETENTION_MAX_BATCHES_PER_RUN = 100;
-const RETENTION_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const ERROR_MAX_LENGTH = 500;
 const RETENTION_FIRST_RUN_DELAY_MS = 60_000;
 
 type MediaCursor = ExpiredMediaCursor;
 
 type PurgeOutcome = 'removed' | 'failed' | 'skipped';
+
+interface PurgeSummary {
+  scanned: number;
+  removed: number;
+  failed: number;
+  skipped: number;
+}
+
+function errorText(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).slice(
+    0,
+    ERROR_MAX_LENGTH,
+  );
+}
 
 /**
  * Retention job for interview media (first run 60s after boot, then daily).
@@ -46,10 +62,13 @@ export class RetentionService implements OnModuleInit, OnModuleDestroy {
     private readonly config: ConfigService,
   ) {}
 
+  private policy(): RetentionPolicy {
+    return readRetentionPolicy((key) => this.config.get<string>(key));
+  }
+
   onModuleInit() {
-    const enabled =
-      (this.config.get<string>('RETENTION_JOB_ENABLED') ?? 'true') === 'true';
-    if (!enabled) {
+    const policy = this.policy();
+    if (!policy.enabled) {
       this.logger.log('Retention job disabled');
       return;
     }
@@ -60,7 +79,7 @@ export class RetentionService implements OnModuleInit, OnModuleDestroy {
     this.startTimer = setTimeout(() => {
       this.startTimer = undefined;
       run();
-      this.timer = setInterval(run, RETENTION_INTERVAL_MS);
+      this.timer = setInterval(run, policy.intervalHours * 60 * 60 * 1000);
     }, RETENTION_FIRST_RUN_DELAY_MS);
   }
 
@@ -81,11 +100,13 @@ export class RetentionService implements OnModuleInit, OnModuleDestroy {
    *   rows stay in place and are retried by the next run.
    * - A run stops after RETENTION_MAX_BATCHES_PER_RUN batches so one huge
    *   backlog cannot monopolise MinIO/Postgres; the next run continues.
+   * - The replica that runs it records start/end in maintenance_job_runs
+   *   (admin console). Recording is best effort: it never fails the purge.
    */
   async purgeExpiredMedia(): Promise<number> {
     const outcome = await this.retention.withAdvisoryLock(
       RETENTION_LOCK_NAME,
-      () => this.purgeAllBatches(),
+      () => this.recordedRun(),
       (error: unknown) =>
         this.logger.warn(
           `Failed to release retention lock: ${error instanceof Error ? error.message : String(error)}`,
@@ -98,42 +119,68 @@ export class RetentionService implements OnModuleInit, OnModuleDestroy {
     return outcome.result;
   }
 
-  private async purgeAllBatches(): Promise<number> {
-    const defaultDays = parseInt(
-      this.config.get<string>('MEDIA_RETENTION_DAYS') ?? '90',
-      10,
+  private async recordedRun(): Promise<number> {
+    await this.safeRecord('start', () =>
+      this.retention.recordRunStart(MEDIA_PURGE_JOB, hostname()),
     );
-    const batchSize = Math.max(
-      1,
-      Math.min(
-        RETENTION_MAX_BATCH_SIZE,
-        Number(this.config.get<string>('RETENTION_BATCH_SIZE')) ||
-          RETENTION_DEFAULT_BATCH_SIZE,
-      ),
+    let summary: PurgeSummary;
+    try {
+      summary = await this.purgeAllBatches();
+    } catch (error) {
+      await this.safeRecord('failure', () =>
+        this.retention.recordRunFinish(MEDIA_PURGE_JOB, {
+          status: 'failed',
+          error: errorText(error),
+        }),
+      );
+      throw error;
+    }
+    await this.safeRecord('finish', () =>
+      this.retention.recordRunFinish(MEDIA_PURGE_JOB, {
+        status: 'succeeded',
+        summary: { ...summary },
+      }),
     );
+    return summary.removed;
+  }
+
+  private async safeRecord(
+    step: string,
+    write: () => Promise<void>,
+  ): Promise<void> {
+    try {
+      await write();
+    } catch (error) {
+      this.logger.warn(
+        `Failed to record retention run ${step}: ${errorText(error)}`,
+      );
+    }
+  }
+
+  private async purgeAllBatches(): Promise<PurgeSummary> {
+    const { defaultDays, batchSize, maxBatchesPerRun } = this.policy();
 
     let cursor: MediaCursor | null = null;
-    let scanned = 0;
-    let removed = 0;
-    let failed = 0;
-    let skipped = 0;
-    for (let batch = 0; batch < RETENTION_MAX_BATCHES_PER_RUN; batch += 1) {
+    const summary: PurgeSummary = {
+      scanned: 0,
+      removed: 0,
+      failed: 0,
+      skipped: 0,
+    };
+    for (let batch = 0; batch < maxBatchesPerRun; batch += 1) {
       const rows = await this.findExpiredBatch(defaultDays, batchSize, cursor);
-      scanned += rows.length;
+      summary.scanned += rows.length;
       for (const row of rows) {
-        const outcome = await this.purgeRow(row);
-        if (outcome === 'removed') removed += 1;
-        else if (outcome === 'failed') failed += 1;
-        else skipped += 1;
+        summary[await this.purgeRow(row)] += 1;
       }
       if (rows.length < batchSize) break;
       const last = rows[rows.length - 1];
       cursor = { createdAt: last.created_at, id: last.id };
     }
     this.logger.log(
-      `Retention purge: ${removed}/${scanned} media records removed (${failed} failed, ${skipped} skipped)`,
+      `Retention purge: ${summary.removed}/${summary.scanned} media records removed (${summary.failed} failed, ${summary.skipped} skipped)`,
     );
-    return removed;
+    return summary;
   }
 
   private findExpiredBatch(

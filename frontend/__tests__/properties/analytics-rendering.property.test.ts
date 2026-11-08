@@ -1,219 +1,74 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import * as fc from 'fast-check';
-import { render } from '@testing-library/react';
-import React from 'react';
+import { completionRateBuckets, computeAnalyticsKpis } from '@/features/admin/analytics-kpis';
+import type { TrendBucket } from '@/features/admin/trend-types';
 
 /**
- * Property-based tests for analytics rendering completeness.
- * Feature: full-frontend-platform
- *
- * Property 15: Analytics metrics display completeness
- * Validates: Requirements 12.3
+ * Property tests for the analytics KPIs computed from trend buckets
+ * (replaces the old single-aggregate analytics store).
  */
 
-// Mock next/navigation
-const mockReplace = vi.fn();
-vi.mock('next/navigation', () => ({
-  useRouter: () => ({
-    replace: mockReplace,
-    push: vi.fn(),
-  }),
-  usePathname: () => '/admin/analytics',
-}));
+const bucketArb = fc.record({
+  created: fc.nat({ max: 500 }),
+  completed: fc.nat({ max: 500 }),
+  avgDurationSec: fc.option(fc.double({ min: 0, max: 7200, noNaN: true }), { nil: null }),
+  avgScore: fc.option(fc.double({ min: 0, max: 10, noNaN: true }), { nil: null }),
+});
 
-// Mock i18n - return the key so we can verify labels are present
-vi.mock('@/lib/i18n', () => ({
-  useI18n: () => ({
-    locale: 'en',
-    t: (key: string, params?: Record<string, string | number>) => {
-      const translations: Record<string, string> = {
-        'admin.analytics.duration': '{minutes}m {seconds}s',
-        'analytics.title': 'Analytics',
-        'analytics.totalSessions': 'Total Sessions',
-        'analytics.completedSessions': 'Completed Sessions',
-        'analytics.avgScore': 'Average Score',
-        'analytics.avgDuration': 'Average Duration',
-        'analytics.periodStart': 'Start Date',
-        'analytics.periodEnd': 'End Date',
-        'analytics.granularity': 'Granularity',
-      };
-      const template = translations[key] ?? key;
-      return template.replace(/\{(\w+)\}/g, (m, name: string) =>
-        params && name in params ? String(params[name]) : m,
-      );
-    },
-    setLocale: vi.fn(),
-  }),
-  I18nProvider: ({ children }: { children: React.ReactNode }) =>
-    React.createElement(React.Fragment, null, children),
-}));
+function toBuckets(rows: Array<{ created: number; completed: number; avgDurationSec: number | null; avgScore: number | null }>) {
+  const sessions: TrendBucket[] = rows.map((r, i) => ({ t: String(i), created: r.created, completed: r.completed, failed: 0 }));
+  const quality: TrendBucket[] = rows.map((r, i) => ({
+    t: String(i),
+    completed: r.completed,
+    avgDurationSec: r.completed > 0 ? r.avgDurationSec : null,
+    avgScore: r.completed > 0 ? r.avgScore : null,
+  }));
+  return { sessions, quality };
+}
 
-// Mock auth store - admin user so analytics page renders
-vi.mock('@/stores/auth-store', () => ({
-  useAuthStore: () => ({
-    user: { email: 'admin@example.com', roles: ['admin'] },
-    isAuthenticated: true,
-  }),
-}));
-
-// Analytics store mock - controlled per test
-let mockMetrics: Record<string, unknown> | null = null;
-let mockIsLoading = false;
-let mockError: string | null = null;
-const mockFetchAnalytics = vi.fn();
-const mockSetFilters = vi.fn();
-
-vi.mock('@/stores/analytics-store', () => ({
-  useAnalyticsStore: () => ({
-    metrics: mockMetrics,
-    isLoading: mockIsLoading,
-    error: mockError,
-    filters: { periodStart: '2024-01-01', periodEnd: '2024-01-31', granularity: 'daily' as const },
-    fetchAnalytics: mockFetchAnalytics,
-    setFilters: mockSetFilters,
-  }),
-}));
-
-describe('Property 15: Analytics metrics display completeness', () => {
-  /**
-   * Validates: Requirements 12.3
-   *
-   * For any valid AnalyticsMetrics object, rendering the analytics dashboard
-   * SHALL produce output containing the total sessions count, completed sessions
-   * count, average score, and average duration.
-   */
-
-  beforeEach(() => {
-    mockMetrics = null;
-    mockIsLoading = false;
-    mockError = null;
-    mockReplace.mockReset();
-    mockFetchAnalytics.mockReset();
-    mockSetFilters.mockReset();
-  });
-
-  // Arbitrary for date strings in YYYY-MM-DD format
-  const dateStringArb = fc.tuple(
-    fc.integer({ min: 2020, max: 2030 }),
-    fc.integer({ min: 1, max: 12 }),
-    fc.integer({ min: 1, max: 28 }),
-  ).map(([y, m, d]) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
-
-  // Arbitrary for valid AnalyticsMetrics objects
-  const analyticsMetricsArb = fc.record({
-    totalSessions: fc.nat({ max: 100000 }),
-    completedSessions: fc.nat({ max: 100000 }),
-    averageScore: fc.float({ min: 0, max: 10, noNaN: true }),
-    averageDuration: fc.nat({ max: 36000 }),
-  });
-
-  it('rendered output contains the total sessions count', async () => {
-    const AnalyticsPage = (await import('@/app/(authenticated)/admin/analytics/page')).default;
-
+describe('Property: analytics KPIs from trend buckets', () => {
+  it('totals are sums and no KPI is ever NaN or Infinity', () => {
     fc.assert(
-      fc.property(analyticsMetricsArb, (metrics) => {
-        mockMetrics = metrics;
-        mockIsLoading = false;
-
-        const { container, unmount } = render(React.createElement(AnalyticsPage));
-
-        const text = container.textContent || '';
-        expect(text).toContain(String(metrics.totalSessions));
-
-        unmount();
+      fc.property(fc.array(bucketArb, { maxLength: 90 }), (rows) => {
+        const { sessions, quality } = toBuckets(rows);
+        const kpis = computeAnalyticsKpis(sessions, quality);
+        expect(kpis.totalSessions).toBe(rows.reduce((s, r) => s + r.created, 0));
+        expect(kpis.completedSessions).toBe(rows.reduce((s, r) => s + r.completed, 0));
+        for (const value of [kpis.completionRate, kpis.avgDurationSec, kpis.avgScore]) {
+          expect(value === null || Number.isFinite(value)).toBe(true);
+        }
       }),
-      { numRuns: 100 },
+      { numRuns: 200 },
     );
   });
 
-  it('rendered output contains the completed sessions count', async () => {
-    const AnalyticsPage = (await import('@/app/(authenticated)/admin/analytics/page')).default;
-
+  it('the weighted average score stays within the per-bucket min and max', () => {
     fc.assert(
-      fc.property(analyticsMetricsArb, (metrics) => {
-        mockMetrics = metrics;
-        mockIsLoading = false;
-
-        const { container, unmount } = render(React.createElement(AnalyticsPage));
-
-        const text = container.textContent || '';
-        expect(text).toContain(String(metrics.completedSessions));
-
-        unmount();
+      fc.property(fc.array(bucketArb, { minLength: 1, maxLength: 30 }), (rows) => {
+        const { sessions, quality } = toBuckets(rows);
+        const scores = rows.filter((r) => r.completed > 0 && r.avgScore !== null).map((r) => r.avgScore as number);
+        const { avgScore } = computeAnalyticsKpis(sessions, quality);
+        if (scores.length === 0) {
+          expect(avgScore).toBeNull();
+        } else {
+          expect(avgScore!).toBeGreaterThanOrEqual(Math.min(...scores) - 1e-9);
+          expect(avgScore!).toBeLessThanOrEqual(Math.max(...scores) + 1e-9);
+        }
       }),
-      { numRuns: 100 },
+      { numRuns: 200 },
     );
   });
 
-  it('rendered output contains the average score', async () => {
-    const AnalyticsPage = (await import('@/app/(authenticated)/admin/analytics/page')).default;
-
+  it('per-bucket completion rate is null exactly where nothing was created', () => {
     fc.assert(
-      fc.property(analyticsMetricsArb, (metrics) => {
-        mockMetrics = metrics;
-        mockIsLoading = false;
-
-        const { container, unmount } = render(React.createElement(AnalyticsPage));
-
-        const text = container.textContent || '';
-        const expectedScore = `${metrics.averageScore.toFixed(1)} / 10`;
-        expect(text).toContain(expectedScore);
-
-        unmount();
+      fc.property(fc.array(bucketArb, { maxLength: 30 }), (rows) => {
+        const { sessions } = toBuckets(rows);
+        completionRateBuckets(sessions).forEach((b, i) => {
+          if (rows[i].created === 0) expect(b.rate).toBeNull();
+          else expect(Number.isFinite(b.rate as number)).toBe(true);
+        });
       }),
-      { numRuns: 100 },
-    );
-  });
-
-  it('rendered output contains the average duration', async () => {
-    const AnalyticsPage = (await import('@/app/(authenticated)/admin/analytics/page')).default;
-
-    fc.assert(
-      fc.property(analyticsMetricsArb, (metrics) => {
-        mockMetrics = metrics;
-        mockIsLoading = false;
-
-        const { container, unmount } = render(React.createElement(AnalyticsPage));
-
-        const text = container.textContent || '';
-        // Duration formatted as "Xm Ys" by the formatDuration function in the page
-        const mins = Math.floor(metrics.averageDuration / 60);
-        const secs = Math.round(metrics.averageDuration % 60);
-        const expectedDuration = `${mins}m ${secs}s`;
-        expect(text).toContain(expectedDuration);
-
-        unmount();
-      }),
-      { numRuns: 100 },
-    );
-  });
-
-  it('all four metrics are present simultaneously for any valid AnalyticsMetrics', async () => {
-    const AnalyticsPage = (await import('@/app/(authenticated)/admin/analytics/page')).default;
-
-    fc.assert(
-      fc.property(analyticsMetricsArb, (metrics) => {
-        mockMetrics = metrics;
-        mockIsLoading = false;
-
-        const { container, unmount } = render(React.createElement(AnalyticsPage));
-
-        const text = container.textContent || '';
-
-        // Total sessions
-        expect(text).toContain(String(metrics.totalSessions));
-        // Completed sessions
-        expect(text).toContain(String(metrics.completedSessions));
-        // Average score
-        expect(text).toContain(`${metrics.averageScore.toFixed(1)} / 10`);
-        // Average duration
-        const mins = Math.floor(metrics.averageDuration / 60);
-        const secs = Math.round(metrics.averageDuration % 60);
-        expect(text).toContain(`${mins}m ${secs}s`);
-
-        unmount();
-      }),
-      { numRuns: 100 },
+      { numRuns: 200 },
     );
   });
 });

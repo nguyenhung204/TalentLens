@@ -72,11 +72,15 @@ export class JwtService {
   }
 
   sign(payload: JwtPayload, expirySeconds?: number): string {
-    const now = Math.floor(Date.now() / 1000);
+    const nowMs = Date.now();
+    const now = Math.floor(nowMs / 1000);
     const ttl = expirySeconds ?? this.accessExpirySeconds;
     const tokenPayload = {
       ...payload,
       iat: now,
+      // Millisecond issue time: session revocation compares it with the
+      // `auth:revoked_at:<sub>` marker (second precision is too coarse).
+      iat_ms: nowMs,
       exp: now + ttl,
     };
 

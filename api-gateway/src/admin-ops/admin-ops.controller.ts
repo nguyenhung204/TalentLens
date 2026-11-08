@@ -20,9 +20,11 @@ import {
   AuditLogQueryDto,
   DeadLetterListQueryDto,
   DiscardDeadLetterDto,
+  ProblemSessionQueryDto,
   ReplayBatchDto,
   SessionRetryDto,
 } from './admin-ops.dto';
+import { ListAuditPageUseCase } from './application/list-audit-page.use-case';
 import { DeadLettersService } from './dead-letters.service';
 import { OpsStatusService } from './ops-status.service';
 import { SessionOpsService } from './session-ops.service';
@@ -37,6 +39,7 @@ export class AdminOpsController {
     private readonly deadLetters: DeadLettersService,
     private readonly audit: AdminAuditService,
     private readonly sessions: SessionOpsService,
+    private readonly auditPage: ListAuditPageUseCase,
   ) {}
 
   @Get('status')
@@ -82,14 +85,19 @@ export class AdminOpsController {
     return this.deadLetters.discard(id, user.sub, body.note);
   }
 
+  /** Numbered pages when `page` is given (E7), keyset cursor otherwise. */
   @Get('audit-logs')
   auditLogs(@Query() query: AuditLogQueryDto) {
+    if (query.page !== undefined) return this.auditPage.execute(query);
     return this.audit.list(query);
   }
 
   @Get('sessions')
-  problemSessions(@Query('status') status?: string) {
-    return this.sessions.listProblemSessions(status || undefined);
+  problemSessions(@Query() query: ProblemSessionQueryDto) {
+    return this.sessions.listProblemSessions({
+      ...query,
+      status: query.status || undefined,
+    });
   }
 
   @Post('sessions/:id/retry')

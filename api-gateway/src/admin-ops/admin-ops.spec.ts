@@ -154,7 +154,7 @@ describe('SessionOpsService', () => {
     const client = { sentinel: 'tx-client' };
     const sessionOps = {
       hasTranscriptCorrectionsTable: jest.fn().mockResolvedValue(false),
-      listProblemSessions: jest.fn().mockResolvedValue([]),
+      listProblemSessions: jest.fn().mockResolvedValue({ rows: [], total: 0 }),
       findMediaManifestRevision: jest
         .fn()
         .mockResolvedValue({ media_manifest_revision: 3 }),
@@ -183,7 +183,7 @@ describe('SessionOpsService', () => {
     return { service, client, sessionOps, processedEvents, audit, producer };
   }
 
-  it('flags a truncated problem list and filters by status', async () => {
+  it('pages problem sessions on the server and filters by status', async () => {
     const { service, sessionOps } = setup(null);
     const row = (i: number) => ({
       id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
@@ -201,24 +201,51 @@ describe('SessionOpsService', () => {
       transcript_dirty: false,
       integrity_due: false,
     });
-    sessionOps.listProblemSessions.mockResolvedValue(
-      Array.from({ length: 201 }, (_, i) => row(i)),
-    );
+    sessionOps.listProblemSessions.mockResolvedValue({
+      rows: Array.from({ length: 20 }, (_, i) => row(i)),
+      total: 230,
+    });
 
-    const page = await service.listProblemSessions('evaluation_failed');
+    const page = await service.listProblemSessions({
+      status: 'evaluation_failed',
+      page: 2,
+      pageSize: 20,
+    });
 
-    expect(page.capped).toBe(true);
-    expect(page.items).toHaveLength(200);
-    expect(page.limit).toBe(200);
+    expect(page).not.toHaveProperty('capped');
+    expect(page.items).toHaveLength(20);
+    expect(page).toMatchObject({
+      total: 230,
+      page: 2,
+      pageSize: 20,
+      totalPages: 12,
+    });
     expect(sessionOps.listProblemSessions).toHaveBeenCalledWith(
       expect.objectContaining({
         statuses: ['evaluation_failed'],
-        limit: 201,
+        lookbackDays: 30,
+        limit: 20,
+        offset: 20,
         hasTranscriptCorrections: false,
       }),
     );
-    await expect(service.listProblemSessions('bogus')).rejects.toBeInstanceOf(
-      BadRequestException,
+    await expect(
+      service.listProblemSessions({ status: 'bogus' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('defaults to page 1 of 20 and clamps the lookback to 90 days', async () => {
+    const { service, sessionOps } = setup(null);
+    const page = await service.listProblemSessions({ days: 365 });
+    expect(page).toEqual({
+      items: [],
+      total: 0,
+      page: 1,
+      pageSize: 20,
+      totalPages: 0,
+    });
+    expect(sessionOps.listProblemSessions).toHaveBeenCalledWith(
+      expect.objectContaining({ lookbackDays: 90, limit: 20, offset: 0 }),
     );
   });
 
