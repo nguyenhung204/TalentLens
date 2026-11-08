@@ -1,5 +1,50 @@
 [
   {
+    "file": "admin-config/admin-rate-limits.controller.ts",
+    "controller": "AdminRateLimitsController",
+    "handler": "list",
+    "method": "GET",
+    "path": "/admin/rate-limits/",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-config/admin-rate-limits.controller.ts",
+    "controller": "AdminRateLimitsController",
+    "handler": "update",
+    "method": "PATCH",
+    "path": "/admin/rate-limits/:id",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "admin-config/admin-retention.controller.ts",
+    "controller": "AdminRetentionController",
+    "handler": "status",
+    "method": "GET",
+    "path": "/admin/retention/",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "admin"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
     "file": "admin-ops/admin-ops.controller.ts",
     "controller": "AdminOpsController",
     "handler": "auditLogs",

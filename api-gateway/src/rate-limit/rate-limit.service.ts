@@ -17,19 +17,33 @@ export interface RateLimitResult {
   maxRequests: number;
 }
 
-/** Built-in never-throttle routes (matched against the route template). */
-const BUILT_IN_EXEMPT: RegExp[] = [
-  /^\/health(\/|$)/,
-  /^\/metrics(\/|$)/,
-  /^\/socket\.io(\/|$)/,
-  /^\/internal\//,
-  /^\/auth\/refresh$/,
+/**
+ * Built-in never-throttle routes (matched against the route template).
+ * `pattern` is the human-readable form shown in the admin console (E17).
+ * `/auth/login` and `/admin/rate-limits*` are here so a bad limit can never
+ * lock an admin out of fixing it (job 005 I10).
+ */
+const BUILT_IN_EXEMPT_RULES: ReadonlyArray<{ pattern: string; re: RegExp }> = [
+  { pattern: '/health*', re: /^\/health(\/|$)/ },
+  { pattern: '/metrics*', re: /^\/metrics(\/|$)/ },
+  { pattern: '/socket.io*', re: /^\/socket\.io(\/|$)/ },
+  { pattern: '/internal/*', re: /^\/internal\// },
+  { pattern: '/auth/refresh', re: /^\/auth\/refresh$/ },
+  { pattern: '/auth/login', re: /^\/auth\/login$/ },
+  { pattern: '/admin/rate-limits*', re: /^\/admin\/rate-limits(\/|$)/ },
   // Candidate interview hot path: polling, answers, media/audio chunk upload.
-  /^\/interviews(\/|$)/,
-  /^\/media(\/|$)/,
+  { pattern: '/interviews*', re: /^\/interviews(\/|$)/ },
+  { pattern: '/media*', re: /^\/media(\/|$)/ },
 ];
+const BUILT_IN_EXEMPT: RegExp[] = BUILT_IN_EXEMPT_RULES.map((r) => r.re);
+
+/** Readable list of the built-in never-throttled routes (admin console). */
+export const BUILT_IN_EXEMPT_PATTERNS: readonly string[] =
+  BUILT_IN_EXEMPT_RULES.map((r) => r.pattern);
 
 const RELOAD_INTERVAL_MS = 60_000;
+/** How often every replica re-reads rate_limit_config. */
+export const RATE_LIMIT_RELOAD_INTERVAL_SECONDS = RELOAD_INTERVAL_MS / 1000;
 
 interface CompiledConfig {
   config: RateLimitConfig;
