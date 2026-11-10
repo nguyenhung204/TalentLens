@@ -116,7 +116,7 @@ Admin khóa/mở tài khoản và đổi role qua `/admin/users` (tài liệu 07
 |------------|---------|
 | User bị khóa đăng nhập | Mật khẩu đúng nhưng `disabled_at` khác null → `403 { message: 'Account disabled' }`. Chỉ trả **sau khi** mật khẩu đúng, nên không mở thêm đường dò email |
 | User bị khóa refresh | `401` và `revokeAll` mọi refresh token còn lại |
-| User bị khóa nhận lời mời (claim) | Claim đọc `roles`, `disabled_at` từ DB (`SELECT ... FROM users ... FOR SHARE`, ngay sau khi khoá invite, trong cùng transaction). Khóa → `403 { message: 'Account disabled' }` trước mọi ghi: không tạo session, không outbox, invite giữ nguyên. User không còn → `401 User not found`. Token phiên 2 giờ mang `roles` đọc từ DB, không lấy từ JWT cũ |
+| User bị khóa nhận lời mời (claim) | Claim đọc `roles`, `disabled_at` từ DB (`SELECT ... FROM users ... FOR SHARE`, ngay sau khi khoá invite, trong cùng transaction). Khóa → `403 { message: 'Account disabled' }` trước mọi ghi: không tạo session, không outbox, invite giữ nguyên. User không còn → `401 User not found`. Token phiên 2 giờ mang `roles` đọc từ DB, không lấy từ JWT cũ. User bị khóa claim một lời mời đã hết hạn cũng nhận `403`, và lời mời **không** bị đánh dấu hết hạn (kiểm tra khóa chạy trước nhánh hết hạn) |
 | Access token cũ của user bị khóa | `401` ở request kế tiếp (thường ≤ 1 giây) nhờ mốc thu hồi Redis bên dưới |
 | Socket HR (`/events`) đang mở | Bị ngắt: `server.in('user:<id>').disconnectSockets(true)` (chạy xuyên pod nhờ `RedisIoAdapter`); handshake mới cũng kiểm mốc thu hồi |
 | Socket phỏng vấn (`/interview`) | Handshake kiểm mốc thu hồi trong middleware namespace (trước CONNECT, cùng luật `/events`): token bị thu hồi → emit `error { message: 'Session revoked' }` + ngắt. `session:join` kiểm lại: token bị thu hồi sau khi kết nối → `auth:expired`, ngắt, `WsException('Session revoked')`, không vào phòng. Socket **đang sống** không bị ngắt khi khóa (xem rủi ro bên dưới) |
@@ -206,6 +206,8 @@ middleware handshake) thử theo thứ tự:
 Thất bại ở mọi bước, token sai/hết hạn hoặc đã bị thu hồi (mốc Redis, đọc lỗi thì cho qua) → emit `error` và
 `disconnect(true)`. Token **không** được nhận qua query
 string (tránh lọt vào log proxy / lịch sử URL).
+
+Lần đọc mốc thu hồi ở handshake `/interview` có hạn chót 2000 ms (`isRevokedWithinDeadline`): Redis treo quá hạn thì socket được cho qua (fail-open, giống khi Redis báo lỗi), nên mỗi handshake có thể hở tối đa 2 giây so với mốc thu hồi; REST vẫn kiểm lại mốc ở mỗi request. `session:join` và namespace `/events` chưa có hạn chót này (backlog).
 
 Socket không sống lâu hơn access token: sau khi xác thực, dịch vụ hẹn giờ theo `exp`; khi hết
 hạn sẽ emit `auth:expired` rồi ngắt (client làm mới token và kết nối lại), và `session:join` kiểm
