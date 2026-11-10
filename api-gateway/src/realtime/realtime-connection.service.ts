@@ -23,6 +23,18 @@ type HandshakeVerdict =
   | { error: string }
   | { sub: string; roles: string[]; exp?: number; iatMs: number };
 
+/** Auth fields this service keeps on `socket.data`. */
+interface SocketAuthData {
+  handshake?: HandshakeVerdict;
+  userId?: string;
+  roles?: string[];
+  tokenExp?: number;
+  tokenIssuedAtMs?: number;
+}
+
+const authData = (client: Socket): SocketAuthData =>
+  (client.data ?? {}) as SocketAuthData;
+
 /** Authentication and user-room membership for Socket.IO connections. */
 @Injectable()
 export class RealtimeConnectionService {
@@ -65,21 +77,22 @@ export class RealtimeConnectionService {
       );
       verdict = { error: 'Connection failed' };
     }
-    client.data.handshake = verdict;
+    authData(client).handshake = verdict;
   }
 
   /** Applies the middleware verdict synchronously (no verdict = reject). */
   connect(client: Socket): void {
-    const verdict = client.data?.handshake as HandshakeVerdict | undefined;
+    const data = authData(client);
+    const verdict = data.handshake;
     if (!verdict) return this.reject(client, 'Connection failed');
     if ('error' in verdict) return this.reject(client, verdict.error);
     try {
-      client.data.userId = verdict.sub;
-      client.data.roles = verdict.roles;
-      client.data.tokenExp = verdict.exp;
-      client.data.tokenIssuedAtMs = verdict.iatMs;
+      data.userId = verdict.sub;
+      data.roles = verdict.roles;
+      data.tokenExp = verdict.exp;
+      data.tokenIssuedAtMs = verdict.iatMs;
       this.scheduleExpiry(client, verdict.exp);
-      client.join(`user:${verdict.sub}`);
+      void client.join(`user:${verdict.sub}`);
       client.emit('stream:status', { status: 'connected' });
       this.logger.log(`Client ${client.id} connected (userId: ${verdict.sub})`);
     } catch (error) {
@@ -95,13 +108,13 @@ export class RealtimeConnectionService {
    * change, lock) cannot join a room. A live socket is not cut (R3).
    */
   async assertNotRevoked(client: Socket): Promise<void> {
-    const sub = client.data?.userId as string | undefined;
+    const { userId: sub, roles, tokenIssuedAtMs } = authData(client);
     if (!sub) return;
     const revoked = await this.revocation.isRevoked({
       sub,
       email: '',
-      roles: (client.data?.roles as string[] | undefined) ?? [],
-      iat_ms: client.data?.tokenIssuedAtMs as number | undefined,
+      roles: roles ?? [],
+      iat_ms: tokenIssuedAtMs,
     });
     if (!revoked) return;
     this.expire(client);
