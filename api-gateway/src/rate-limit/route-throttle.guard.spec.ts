@@ -1,6 +1,11 @@
 import { ExecutionContext, HttpException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { RouteThrottleGuard, RouteThrottleRule } from './route-throttle.guard';
+import { AuthController } from '../auth/auth.controller';
+import {
+  ROUTE_THROTTLE_KEY,
+  RouteThrottleGuard,
+  RouteThrottleRule,
+} from './route-throttle.guard';
 
 function fakeRedis() {
   const counts = new Map<string, number>();
@@ -117,5 +122,43 @@ describe('RouteThrottleGuard', () => {
         none.ctx,
       ),
     ).resolves.toBe(true);
+  });
+
+  describe('POST /auth/login per-IP cap (job 006, B5a)', () => {
+    const loginRule = (): RouteThrottleRule =>
+      Reflect.getMetadata(
+        ROUTE_THROTTLE_KEY,
+        AuthController.prototype.login,
+      ) as RouteThrottleRule;
+
+    it('the login rule is fixed in code: ip+email, ≤ 20 per ≥ 60 s', () => {
+      const r = loginRule();
+      expect(r.by).toBe('ip+email');
+      expect(r.limit).toBeLessThanOrEqual(20);
+      expect(r.windowSeconds).toBeGreaterThanOrEqual(60);
+    });
+
+    it('one IP spraying 21 different emails gets 429 on request 21', async () => {
+      const redis = fakeRedis();
+      const request = {
+        headers: { 'x-forwarded-for': '7.7.7.7' },
+        body: { email: '' },
+      };
+      const { ctx, reflector } = context(loginRule(), request);
+      const guard = new RouteThrottleGuard(reflector, redis as never);
+      const limit = loginRule().limit;
+
+      for (let i = 1; i <= limit; i++) {
+        request.body.email = `spray${i}@victim.io`;
+        await expect(guard.canActivate(ctx)).resolves.toBe(true);
+      }
+      request.body.email = `spray${limit + 1}@victim.io`;
+      const blocked = guard.canActivate(ctx);
+      await expect(blocked).rejects.toBeInstanceOf(HttpException);
+      await expect(blocked).rejects.toMatchObject({ status: 429 });
+      expect(redis.counts.get('route_throttle:auth-login:ip:7.7.7.7')).toBe(
+        limit + 1,
+      );
+    });
   });
 });

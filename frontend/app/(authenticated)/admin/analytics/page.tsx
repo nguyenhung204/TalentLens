@@ -115,7 +115,7 @@ function Analytics() {
               data={rateBuckets}
               unit={sessions.data.unit}
               height={220}
-              series={[{ key: 'rate', labelKey: 'adminConsole.series.ratePercent', color: seriesColor(0), kind: 'line', digits: 1 }]}
+              series={[{ key: 'rate', labelKey: 'adminConsole.series.ratePercent', color: seriesColor(0), kind: 'line', digits: 1, legend: 'none' }]}
             />
           )}
         </ChartFrame>
@@ -123,13 +123,13 @@ function Analytics() {
           metric="quality"
           range={range}
           title={t('adminConsole.analytics.durationPerDay')}
-          series={[{ key: 'avgDurationSec', labelKey: 'adminConsole.series.avgDurationSec', color: seriesColor(0), kind: 'line' }]}
+          series={[{ key: 'avgDurationSec', labelKey: 'adminConsole.series.avgDurationSec', color: seriesColor(0), kind: 'line', legend: 'none' }]}
         />
         <TrendCard
           metric="quality"
           range={range}
           title={t('adminConsole.analytics.scorePerDay')}
-          series={[{ key: 'avgScore', labelKey: 'adminConsole.series.avgScore', color: seriesColor(0), kind: 'line', digits: 1 }]}
+          series={[{ key: 'avgScore', labelKey: 'adminConsole.series.avgScore', color: seriesColor(0), kind: 'line', digits: 1, legend: 'none' }]}
         />
       </div>
     </div>

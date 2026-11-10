@@ -23,7 +23,7 @@ export type TrendMetric = (typeof TREND_METRICS)[number];
 
 /** Series names returned for each metric, in display order. */
 export const TREND_SERIES: Readonly<Record<TrendMetric, readonly string[]>> = {
-  sessions: ['created', 'completed', 'failed'],
+  sessions: ['created', 'completed', 'failed', 'completedOfCreated'],
   quality: ['completed', 'avgDurationSec', 'avgScore'],
   mail: ['queued', 'sent', 'delivered', 'failed'],
   'dead-letters': ['opened', 'resolved'],

@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { AdminUserRepository, TransactionManager } from '../../database';
+import { adminError } from '../../admin-ops/admin-errors';
 import { AdminAuditService } from '../../admin-ops/admin-audit.service';
 import {
   SessionRevocation,
@@ -55,6 +56,14 @@ export class ChangeUserRolesUseCase {
       );
       const after = applyRoleChange(target.roles, change);
       if (sameRoles(after, target.roles)) return false;
+      // I5 (job 006): a user always keeps at least one role.
+      if (after.length === 0) {
+        throw adminError(
+          BadRequestException,
+          'NO_ROLES',
+          'At least one role is required',
+        );
+      }
       if (isAdmin(target.roles) && !isAdmin(after)) {
         assertNotLastAdmin(activeAdmins, target.id);
       }

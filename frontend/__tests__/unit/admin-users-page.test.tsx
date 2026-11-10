@@ -51,7 +51,7 @@ function user(id: string, email: string, roles: string[]): AdminUserView {
 }
 
 const me = user(ME, 'admin@corp.vn', ['admin']);
-const other = user(OTHER, 'boss@corp.vn', ['admin']);
+const other = user(OTHER, 'boss@corp.vn', ['candidate', 'admin']);
 
 /** DataTable renders a desktop table and mobile cards: query inside the table. */
 async function inTable(testId: string): Promise<HTMLElement> {
@@ -98,7 +98,7 @@ describe('Admin users page (AC4.9)', () => {
     fireEvent.click(submit);
     await waitFor(() => expect(lockUser).toHaveBeenCalledWith(OTHER, 'spam'));
     await waitFor(() =>
-      expect(showToast).toHaveBeenCalledWith('Đã khóa; phiên hiện tại hết hạn trong ≤ 15 phút', 'info'),
+      expect(showToast).toHaveBeenCalledWith('Đã khóa; phiên cũ hết hạn trong ít phút (tối đa 2 giờ nếu đang phỏng vấn)', 'info'),
     );
   });
 
@@ -154,7 +154,7 @@ describe('Admin users page (AC4.9)', () => {
       ),
     );
     await waitFor(() =>
-      expect(showToast).toHaveBeenCalledWith('Đã đổi vai trò; phiên hiện tại hết hạn trong ≤ 15 phút', 'info'),
+      expect(showToast).toHaveBeenCalledWith('Đã đổi vai trò; phiên cũ hết hạn trong ít phút (tối đa 2 giờ nếu đang phỏng vấn)', 'info'),
     );
   });
 

@@ -72,13 +72,21 @@ export function UserDetailDrawer({ id, onClose }: { id: string | null; onClose: 
   );
 }
 
-function RoleSwitches({ user }: { user: AdminUserView }) {
+export function RoleSwitches({ user }: { user: AdminUserView }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const me = useAuthStore((s) => s.user?.email);
   const [busy, setBusy] = useState(false);
   const self = isSelf(user, me);
   const current: RoleChange = { admin: user.roles.includes('admin'), recruiter: user.roles.includes('recruiter') };
+
+  /** Switching `role` off would leave the user with no role at all (the gateway answers NO_ROLES). */
+  function wouldEmpty(role: (typeof MANAGED_ROLES)[number]): boolean {
+    if (!current[role]) return false;
+    const other = MANAGED_ROLES.find((r) => r !== role);
+    const rest = user.roles.some((r) => !(MANAGED_ROLES as readonly string[]).includes(r));
+    return !rest && !(other && current[other]);
+  }
 
   async function toggle(role: (typeof MANAGED_ROLES)[number]) {
     const next: RoleChange = { ...current, [role]: !current[role] };
@@ -115,21 +123,33 @@ function RoleSwitches({ user }: { user: AdminUserView }) {
       <p className="mb-2 text-[12px] text-muted">{t('adminConsole.users.rolesHint')}</p>
       <div className="space-y-2">
         {MANAGED_ROLES.map((role) => {
-          const locked = self && role === 'admin';
+          const selfLocked = self && role === 'admin';
+          const lastRole = wouldEmpty(role);
+          const locked = selfLocked || lastRole;
+          const reasonId = `role-lock-reason-${role}`;
+          const reason = t(selfLocked ? 'adminConsole.users.selfDisabled' : 'adminConsole.users.lastRoleDisabled');
           return (
-            <SelfGuard key={role} active={locked} text={t('adminConsole.users.selfDisabled')}>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  role="switch"
-                  aria-checked={current[role]}
-                  className="h-4 w-4 accent-[var(--color-accent)]"
-                  checked={current[role]}
-                  disabled={busy || locked}
-                  onChange={() => void toggle(role)}
-                />
-                <span className="text-foreground">{t(`adminConsole.users.role.${role}`)}</span>
-              </label>
+            <SelfGuard key={role} active={locked} text={reason}>
+              <div className="flex flex-wrap items-center gap-x-2">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-checked={current[role]}
+                    aria-describedby={locked ? reasonId : undefined}
+                    className="h-4 w-4 accent-[var(--color-accent)]"
+                    checked={current[role]}
+                    disabled={busy || locked}
+                    onChange={() => void toggle(role)}
+                  />
+                  <span className="text-foreground">{t(`adminConsole.users.role.${role}`)}</span>
+                </label>
+                {locked && (
+                  <span id={reasonId} className="text-[11px] text-muted">
+                    {reason}
+                  </span>
+                )}
+              </div>
             </SelfGuard>
           );
         })}

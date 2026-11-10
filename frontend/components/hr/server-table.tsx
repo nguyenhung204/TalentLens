@@ -21,6 +21,7 @@ interface ServerTableProps<T> {
   emptyMessage?: string;
   /** Rendered instead of the table when the settled page has no row at all. */
   empty?: ReactNode;
+  rowClassName?: (row: T) => string | undefined;
 }
 
 /** Shown over rows that still belong to the previous page/filter while the new one loads. */
@@ -52,6 +53,7 @@ export function ServerTable<T>({
   onPageSizeChange,
   emptyMessage,
   empty,
+  rowClassName,
 }: ServerTableProps<T>) {
   const { currentOrgId } = useOrgStore();
   if (!currentOrgId) return <NoOrgEmpty />;
@@ -79,6 +81,7 @@ export function ServerTable<T>({
           onPageChange={(index) => onPageChange(index + 1)}
           onPageSizeChange={onPageSizeChange}
           emptyMessage={emptyMessage}
+          rowClassName={rowClassName}
         />
       </BusyOverlay>
     </div>

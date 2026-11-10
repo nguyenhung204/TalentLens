@@ -71,7 +71,7 @@ export function LiveChart({
   series: LiveSeries[];
   height?: number;
 }) {
-  const { locale } = useI18n();
+  const { t, locale } = useI18n();
   const rows = samples.map((sample) => {
     const row: Record<string, number | null> = { t: sample.t };
     for (const s of series) row[s.key] = s.value(sample);
@@ -85,7 +85,7 @@ export function LiveChart({
   return (
     <ChartFrame title={title} state={state} height={height}>
       <div className="flex h-full flex-col gap-2">
-        <SeriesLegend series={series} last={rows[rows.length - 1]} />
+        <SeriesLegend series={series} values={rows[rows.length - 1]} caption={t('adminConsole.chart.legendNow')} />
         <ResponsiveContainer width="100%" height={plotHeight} initialDimension={{ width: 600, height: plotHeight }}>
           <LineChart data={rows} margin={{ top: 4, right: 8, bottom: 0, left: -12 }}>
             <CartesianGrid vertical={false} stroke="var(--color-border)" />

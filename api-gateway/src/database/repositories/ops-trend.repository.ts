@@ -19,7 +19,10 @@ const SESSIONS_SQL = buildTrendSql(
       name: 'created',
       from: 'interview_sessions',
       tsColumn: 'created_at',
-      aggregates: `COUNT(*)::int AS n, COUNT(*) FILTER (WHERE ${FAILED_SESSION})::int AS failed`,
+      // done: sessions created in the bucket that have completed since
+      // (cohort completion, job 006: completedOfCreated <= created).
+      aggregates: `COUNT(*)::int AS n, COUNT(*) FILTER (WHERE ${FAILED_SESSION})::int AS failed,
+    COUNT(*) FILTER (WHERE completed_at IS NOT NULL)::int AS done`,
     },
     {
       name: 'completed',
@@ -32,6 +35,7 @@ const SESSIONS_SQL = buildTrendSql(
     'COALESCE(created.n, 0)::int AS created',
     'COALESCE(completed.n, 0)::int AS completed',
     'COALESCE(created.failed, 0)::int AS failed',
+    'COALESCE(created.done, 0)::int AS "completedOfCreated"',
   ],
 );
 

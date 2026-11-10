@@ -26,7 +26,8 @@ describe('AuthService account lock', () => {
     store = new RefreshTokenStore(redis.asRedis(), config);
     userRepo = {
       findByEmail: jest.fn(),
-      findById: jest.fn(),
+      // Post-signature re-read (B6) sees the same active row by default.
+      findById: jest.fn(() => Promise.resolve(row())),
       touchLastLogin: jest.fn().mockResolvedValue(undefined),
       linkCandidateByEmail: jest.fn().mockResolvedValue(undefined),
     };

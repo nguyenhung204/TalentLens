@@ -29,10 +29,13 @@ function setup(iatMs: number) {
         String((clock.now % 1000) * 1000),
       ]),
     ),
-    // Same contract as RELEASE_SKEW_SCRIPT (lower only when later).
-    eval: jest.fn((_s: string, _n: number, key: string, now: string) => {
+    // Same contract as RELEASE_SKEW_SCRIPT: TIME read inside the script
+    // (job 006), lower only when later.
+    eval: jest.fn((_s: string, _n: number, key: string) => {
       const v = store.get(key);
-      if (v !== undefined && Number(v) > Number(now)) store.set(key, now);
+      if (v !== undefined && Number(v) > clock.now) {
+        store.set(key, String(clock.now));
+      }
       return Promise.resolve(v ?? null);
     }),
   };

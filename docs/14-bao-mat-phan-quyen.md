@@ -116,9 +116,11 @@ Admin khóa/mở tài khoản và đổi role qua `/admin/users` (tài liệu 07
 |------------|---------|
 | User bị khóa đăng nhập | Mật khẩu đúng nhưng `disabled_at` khác null → `403 { message: 'Account disabled' }`. Chỉ trả **sau khi** mật khẩu đúng, nên không mở thêm đường dò email |
 | User bị khóa refresh | `401` và `revokeAll` mọi refresh token còn lại |
+| User bị khóa nhận lời mời (claim) | Claim đọc `roles`, `disabled_at` từ DB (`SELECT ... FROM users ... FOR SHARE`, ngay sau khi khoá invite, trong cùng transaction). Khóa → `403 { message: 'Account disabled' }` trước mọi ghi: không tạo session, không outbox, invite giữ nguyên. User không còn → `401 User not found`. Token phiên 2 giờ mang `roles` đọc từ DB, không lấy từ JWT cũ |
 | Access token cũ của user bị khóa | `401` ở request kế tiếp (thường ≤ 1 giây) nhờ mốc thu hồi Redis bên dưới |
 | Socket HR (`/events`) đang mở | Bị ngắt: `server.in('user:<id>').disconnectSockets(true)` (chạy xuyên pod nhờ `RedisIoAdapter`); handshake mới cũng kiểm mốc thu hồi |
-| Đổi role | Chỉ thu hồi access token, **giữ** refresh: request kế tiếp `401`, frontend refresh và nhận token mang roles mới, không phải đăng nhập lại |
+| Socket phỏng vấn (`/interview`) | Handshake kiểm mốc thu hồi trong middleware namespace (trước CONNECT, cùng luật `/events`): token bị thu hồi → emit `error { message: 'Session revoked' }` + ngắt. `session:join` kiểm lại: token bị thu hồi sau khi kết nối → `auth:expired`, ngắt, `WsException('Session revoked')`, không vào phòng. Socket **đang sống** không bị ngắt khi khóa (xem rủi ro bên dưới) |
+| Đổi role | Chỉ thu hồi access token, **giữ** refresh: request kế tiếp `401`, frontend refresh và nhận token mang roles mới, không phải đăng nhập lại. Kết quả không còn role nào → `400 { code: 'NO_ROLES' }`, không ghi, không audit, không thu hồi (user luôn còn ≥ 1 role; user có `candidate` tắt cả admin lẫn recruiter vẫn hợp lệ) |
 | Đăng nhập thành công | Cập nhật `users.last_login_at` (lỗi ghi bị bỏ qua, không chặn đăng nhập) |
 
 **Mốc thu hồi** — `TokenRevocationService` (`auth/token-revocation.service.ts`) ghi khoá Redis
@@ -126,9 +128,19 @@ Admin khóa/mở tài khoản và đổi role qua `/admin/users` (tài liệu 07
 `max(JWT_ACCESS_EXPIRY_SECONDS, SCOPED_SESSION_TTL_SECONDS) + 60` (`auth/token-lifetimes.ts`): mốc phải sống lâu hơn
 mọi access token gateway ký, kể cả token phiên phỏng vấn 2 giờ do claim invite cấp (token này mang đủ `roles` của
 user). Khi **khóa**, mốc được cộng thêm 5 giây (biên lệch đồng hồ; sau khi khóa không còn
-token mới hợp lệ nên biên này vô hại). Khi **mở khóa**, mốc còn nằm trong tương lai được kéo về Redis `TIME` hiện tại
-(Lua GET+SET nguyên tử) để đăng nhập ngay sau khi mở khóa không bị chặn; token cấp trước lúc khóa vẫn bị từ chối.
+token mới hợp lệ). Khi **mở khóa**, mốc còn nằm trong tương lai được kéo về Redis `TIME` hiện tại để đăng nhập ngay
+sau khi mở khóa không bị chặn; token cấp trước lúc khóa vẫn bị từ chối. Script Lua tự đọc `TIME` **bên trong** script
+(GET, đồng hồ và SET là một bước nguyên tử), chỉ hạ mốc, giữ `EX`, ghi số bằng `string.format('%d')` (13 chữ số, không
+ra dạng `1.8e+12`); một lần khóa khác chen vào giữa lúc mở khóa không bị kéo về một "now" cũ. Test trên Redis thật:
+`api-gateway/test/pg/token-revocation.redis.pg-spec.ts` (container `interview-redis-test`, cổng 56379).
 Khi **đổi role**, mốc không có biên để refresh ngay sau đó không bị chặn.
+
+**Ký rồi đọc lại** — Login, refresh, register và claim invite ký token rồi đọc lại user (`auth/fresh-identity.ts`,
+`signWithFreshIdentity`): roles khác lúc đọc ban đầu thì ký lại bằng roles mới (tối đa 3 lần, hết lượt → `503`), user
+bị khóa ở lần đọc lại → login/claim `403 Account disabled`, refresh `401 Account disabled` + `revokeAll`. Refresh
+token chỉ phát sau khi access token qua bước này. Nhờ vậy đổi role hay khóa commit giữa lúc đọc user và lúc ký (bcrypt
+của login, gRPC của claim) không cho ra token mang roles cũ; thay đổi commit sau lần đọc lại thì có mốc thu hồi
+(`TIME` của Redis > `iat_ms`) chặn.
 `JwtStrategy.validate` so `(iat_ms ?? iat × 1000) ≤ revoked_at` → `401 Session revoked`. Token cấp trước khi có
 `iat_ms` quy về `iat × 1000`, luôn sớm hơn mọi mốc sau deploy.
 
@@ -153,7 +165,12 @@ Khóa, mở khóa và đổi role đều kiểm lại trong cùng khóa rằng *
 - Đổi role không có biên lệch giờ: nếu đồng hồ gateway chậm hơn Redis vài giây, token refresh ngay sau đổi role có thể
   có `iat_ms ≤ revoked_at` và bị `401` thêm một lần (frontend có thể đẩy về login). Giảm thiểu: các container dùng
   chung đồng hồ host.
-- Socket phỏng vấn của ứng viên (namespace realtime, token phạm vi phiên do invite cấp) không bị ngắt khi khóa tài khoản.
+- Socket phỏng vấn **đang sống** của ứng viên (namespace `/interview`, token phạm vi phiên do invite cấp) không bị ngắt
+  khi khóa tài khoản: buổi phỏng vấn chạy tiếp tới hết (trần 30 phút + 5 phút kết thúc). Sau khi khóa, socket đó không
+  `session:join` lại được và mọi kết nối mới bị từ chối ở handshake.
+- Mở khóa trong vòng 5 giây sau khi khóa làm mất biên lệch giờ của lần khóa đó (mốc bị kéo về `TIME` hiện tại, sớm
+  hơn mốc +5 s). Token ký bởi replica có đồng hồ chậm hơn Redis trong cửa sổ đó có thể lọt; chấp nhận vì cửa sổ ngắn
+  và đồng hồ các container dùng chung host.
 - Menu frontend cập nhật theo role mới ngay sau lần refresh trong suốt (`api-client` báo `SessionUser` mới cho auth
   store), không cần tải lại trang.
 
@@ -179,13 +196,15 @@ body** và ghi vào cookie `access_token`. Route này giới hạn 20 lần / 60
 
 ### Xác thực WebSocket
 
-`RealtimeConnectionService.extractToken` (do `RealtimeGateway` gọi) thử theo thứ tự:
+`extractHandshakeToken` (`realtime/hr-handshake-token.ts`, dùng chung cho `/interview` và `/events`, gọi trong
+middleware handshake) thử theo thứ tự:
 
 1. Cookie `access_token` (phân tích header `Cookie` của handshake)
 2. `handshake.auth.token`
 3. Header `Authorization` với lược đồ `Bearer`
 
-Thất bại ở mọi bước → emit `error` và `disconnect(true)`. Token **không** được nhận qua query
+Thất bại ở mọi bước, token sai/hết hạn hoặc đã bị thu hồi (mốc Redis, đọc lỗi thì cho qua) → emit `error` và
+`disconnect(true)`. Token **không** được nhận qua query
 string (tránh lọt vào log proxy / lịch sử URL).
 
 Socket không sống lâu hơn access token: sau khi xác thực, dịch vụ hẹn giờ theo `exp`; khi hết
@@ -500,6 +519,13 @@ Không tìm thấy nội suy chuỗi trực tiếp vào câu SQL trong mã ngu�
 | `mail-bulk-send` | `POST /mail/bulk-send` | 10 / 60 giây | user |
 | `mail-preview` | `POST /mail/preview` | 120 / 60 giây | user |
 | `mail-resend` | `POST /mail/:id/resend` | 20 / 60 giây | user |
+
+Trần đăng nhập theo IP: rule `ip+email` tăng **cả hai** bucket `route_throttle:auth-login:ip:<ip>` và
+`route_throttle:auth-login:email:<email>`, mỗi bucket 20 / 60 giây. Một IP rải qua nhiều email vẫn bị `429` ở request thứ
+21 trong một phút. Hằng nằm trong decorator, không đọc từ `rate_limit_config` (`/auth/login` miễn mọi dòng config), nên
+cấu hình sai không khóa được đăng nhập và cũng không nới được trần này. Khoá bằng test
+`rate-limit/route-throttle.guard.spec.ts`. Rủi ro có từ trước: `clientIp` tin hop đầu của `X-Forwarded-For`, client giả
+mạo header này rải được bucket IP (cả login lẫn catch-all) nếu proxy phía trước không ghi đè header.
 
 **Các giới hạn khác đang hoạt động**
 

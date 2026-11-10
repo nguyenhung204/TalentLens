@@ -29,7 +29,13 @@ describe('GetTrendUseCase', () => {
   it('queries the metric with the VN window under a statement timeout', async () => {
     const { useCase, trends, client } = setup();
     trends.sessions.mockResolvedValue([
-      { t: '2026-11-08T00:00:00+07:00', created: 2, completed: '1', failed: 0 },
+      {
+        t: '2026-11-08T00:00:00+07:00',
+        created: 2,
+        completed: '1',
+        failed: 0,
+        completedOfCreated: 1,
+      },
     ]);
     const result = await useCase.execute('sessions', '30d');
     expect(trends.applyStatementTimeout).toHaveBeenCalledWith(client);
@@ -44,9 +50,15 @@ describe('GetTrendUseCase', () => {
       range: '30d',
       unit: 'day',
       timezone: 'Asia/Ho_Chi_Minh',
-      series: ['created', 'completed', 'failed'],
+      series: ['created', 'completed', 'failed', 'completedOfCreated'],
       buckets: [
-        { t: '2026-11-08T00:00:00+07:00', created: 2, completed: 1, failed: 0 },
+        {
+          t: '2026-11-08T00:00:00+07:00',
+          created: 2,
+          completed: 1,
+          failed: 0,
+          completedOfCreated: 1,
+        },
       ],
     });
   });

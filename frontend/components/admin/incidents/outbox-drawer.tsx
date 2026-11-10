@@ -27,7 +27,19 @@ export function OutboxDrawer({ id, onClose }: Props) {
 
   return (
     <RightDrawer open={Boolean(id)} onOpenChange={(open) => !open && onClose()}>
-      <RightDrawerContent title={t('adminConsole.outbox.detailTitle')} description={detail?.topic}>
+      <RightDrawerContent
+        title={t('adminConsole.outbox.detailTitle')}
+        description={detail?.topic}
+        footer={
+          detail?.status === 'failed' ? (
+            <div className="flex justify-end gap-2">
+              <Button loading={pendingId === detail.id} onClick={() => void onRetry()}>
+                {t('adminConsole.outbox.retry')}
+              </Button>
+            </div>
+          ) : undefined
+        }
+      >
         <div className="space-y-4 text-[13px]">
           {isError && (
             <ErrorBanner
@@ -84,13 +96,6 @@ export function OutboxDrawer({ id, onClose }: Props) {
                 <JsonBlock value={detail.payload} />
               </section>
             </>
-          )}
-          {detail?.status === 'failed' && (
-            <div className="sticky bottom-0 -mx-5 -mb-5 flex justify-end gap-2 border-t border-border bg-surface px-5 py-4">
-              <Button loading={pendingId === detail.id} onClick={() => void onRetry()}>
-                {t('adminConsole.outbox.retry')}
-              </Button>
-            </div>
           )}
         </div>
       </RightDrawerContent>

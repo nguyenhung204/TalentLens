@@ -47,8 +47,10 @@ const DAYS = ['2026-11-06T00:00:00+07:00', '2026-11-07T00:00:00+07:00', '2026-11
 function fixture(metric: string, range: string) {
   if (metric === 'sessions') {
     return {
-      metric, range, unit: 'day', timezone: 'Asia/Ho_Chi_Minh', series: ['created', 'completed', 'failed'],
-      buckets: DAYS.map((t, i) => ({ t, created: [20, 0, 10][i], completed: [10, 0, 5][i], failed: 0 })),
+      metric, range, unit: 'day', timezone: 'Asia/Ho_Chi_Minh', series: ['created', 'completed', 'failed', 'completedOfCreated'],
+      buckets: DAYS.map((t, i) => ({
+        t, created: [20, 0, 10][i], completed: [10, 0, 5][i], failed: 0, completedOfCreated: [10, 0, 5][i],
+      })),
     };
   }
   return {
@@ -126,7 +128,7 @@ describe('AnalyticsPage (real time series)', () => {
       const f = fixture(m, r);
       return {
         ...f,
-        buckets: f.buckets.map((b) => ({ t: b.t, created: 0, completed: 0, failed: 0, avgDurationSec: null, avgScore: null })),
+        buckets: f.buckets.map((b) => ({ t: b.t, created: 0, completed: 0, failed: 0, completedOfCreated: 0, avgDurationSec: null, avgScore: null })),
       };
     });
     const { container } = renderAnalytics();

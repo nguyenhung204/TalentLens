@@ -27,9 +27,13 @@ const STATUS_VARIANT: Record<DeadLetterStatus, 'warning' | 'success' | 'neutral'
 
 /**
  * "Hàng đợi lỗi": filter/search/paginate, multi-select replay, detail drawer.
- * `initialOpenId` opens one dead letter's drawer (deep link `?id=`).
+ * `initialOpenId` opens one dead letter's drawer (deep link `?id=`);
+ * `onCloseDeepLink` is called when that drawer is closed, so the page can drop the id from the URL.
  */
-export function DeadLettersView({ initialOpenId = null }: { initialOpenId?: string | null } = {}) {
+export function DeadLettersView({
+  initialOpenId = null,
+  onCloseDeepLink,
+}: { initialOpenId?: string | null; onCloseDeepLink?: () => void } = {}) {
   const { t, locale } = useI18n();
   const [filter, setFilter] = useState<DeadLetterFilter>({ status: 'open', offset: 0, limit: DLQ_PAGE_SIZE });
   const [search, setSearch] = useState('');
@@ -39,6 +43,12 @@ export function DeadLettersView({ initialOpenId = null }: { initialOpenId?: stri
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [openId, setOpenId] = useState<string | null>(initialOpenId);
+  // A new deep link (another ?id=) opens that drawer without remounting the list.
+  const [seenInitialId, setSeenInitialId] = useState(initialOpenId);
+  if (initialOpenId !== seenInitialId) {
+    setSeenInitialId(initialOpenId);
+    setOpenId(initialOpenId);
+  }
   const [batchBusy, setBatchBusy] = useState(false);
 
   // State is written only in promise callbacks, never synchronously in the
@@ -69,6 +79,12 @@ export function DeadLettersView({ initialOpenId = null }: { initialOpenId?: stri
   const items = page?.items ?? [];
   const selectable = items.filter((i) => i.status !== 'discarded');
   const allSelected = selectable.length > 0 && selectable.every((i) => selected.has(i.id));
+
+  function closeDrawer() {
+    setOpenId(null);
+    // Any drawer closed while the URL still carries ?id= clears it (a reload must not reopen the old one).
+    if (openId !== null && initialOpenId !== null) onCloseDeepLink?.();
+  }
 
   function toggle(id: string) {
     setSelected((prev) => {
@@ -265,7 +281,7 @@ export function DeadLettersView({ initialOpenId = null }: { initialOpenId?: stri
         </div>
       )}
 
-      <DeadLetterDrawer id={openId} onClose={() => setOpenId(null)} onChanged={() => void load()} />
+      <DeadLetterDrawer id={openId} onClose={closeDrawer} onChanged={() => void load()} />
     </div>
   );
 }

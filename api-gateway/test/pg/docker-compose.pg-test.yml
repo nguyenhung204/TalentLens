@@ -1,5 +1,6 @@
-# Throwaway PostgreSQL for repository/transaction tests (npm run pg:up).
-# NEVER the dev database: own container name, own project, host port 55432.
+# Throwaway PostgreSQL + Redis for repository/transaction tests (npm run pg:up).
+# NEVER the dev stores: own container names, own project, host ports 55432 /
+# 56379, bound to 127.0.0.1 only.
 name: interview-pg-test
 
 services:
@@ -16,6 +17,20 @@ services:
       - /var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U test -d interview_test"]
+      interval: 1s
+      timeout: 3s
+      retries: 40
+
+  # Real Redis for the Lua revocation scripts (job 006, B2). No password:
+  # loopback-only, no persistence, throwaway.
+  redis-test:
+    image: redis:7-alpine
+    container_name: interview-redis-test
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:${REDIS_TEST_PORT:-56379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
       interval: 1s
       timeout: 3s
       retries: 40

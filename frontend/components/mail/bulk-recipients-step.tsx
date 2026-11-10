@@ -48,8 +48,12 @@ function SkippedReasons({ audience, campaignId }: { audience: BulkAudience; camp
 export function BulkRecipientsStep({ state, onNext }: { state: BulkAudienceState; onNext: () => void }) {
   const { t } = useI18n();
   const { currentOrgId } = useOrgStore();
-  const campaigns = useCampaignsQuery(currentOrgId).data?.items ?? [];
+  const campaignsQuery = useCampaignsQuery(currentOrgId);
+  const campaigns = campaignsQuery.data?.items ?? [];
   const { audience, audienceQuery, campaignId, mode } = state;
+  // `?campaign=` of a deleted campaign: show it as such instead of a blank select.
+  const campaignMissing =
+    Boolean(campaignId) && campaignsQuery.isSuccess && !campaigns.some((c) => c.id === campaignId);
 
   return (
     <div className="space-y-4">
@@ -67,6 +71,7 @@ export function BulkRecipientsStep({ state, onNext }: { state: BulkAudienceState
                 {c.status === 'published' ? c.title : `${c.title} · ${statusLabel(t, c.status)}`}
               </option>
             ))}
+            {campaignMissing && <option value={campaignId}>{t('hrViews.list.campaignMissing')}</option>}
           </select>
         </label>
         <label className="text-[13px] font-medium text-foreground">

@@ -2,6 +2,7 @@ import { Test } from '@nestjs/testing';
 import { Namespace, Socket } from 'socket.io';
 import { RealtimeGateway } from '../realtime.gateway';
 import { JwtService } from '../../auth/jwt.service';
+import { TokenRevocationService } from '../../auth/token-revocation.service';
 import { SessionQueryService } from '../../interviews/session-query.service';
 import { SttHotwordsService } from '../../interviews/stt-hotwords.service';
 import { GrpcClientService } from '../../grpc-client/grpc-client.service';
@@ -27,6 +28,7 @@ import { SessionActivityTracker } from '../session-activity-tracker';
 export function createRealtimeGatewayMocks() {
   return {
     jwt: { verify: jest.fn() },
+    revocation: { isRevoked: jest.fn().mockResolvedValue(false) },
     audioStreams: {
       getOrCreateStream: jest.fn(),
       sendAudioChunk: jest.fn(),
@@ -97,6 +99,11 @@ export function createMockNamespace(): Namespace {
   } as unknown as Namespace;
 }
 
+export type HandshakeMiddleware = (
+  socket: Socket,
+  next: (err?: Error) => void,
+) => void;
+
 export async function buildRealtimeGateway(mocks: RealtimeGatewayMocks) {
   const module = await Test.createTestingModule({
     providers: [
@@ -109,6 +116,7 @@ export async function buildRealtimeGateway(mocks: RealtimeGatewayMocks) {
       InterviewRealtimeLifecycleService,
       PendingQuestionStore,
       { provide: JwtService, useValue: mocks.jwt },
+      { provide: TokenRevocationService, useValue: mocks.revocation },
       { provide: AudioStreamManager, useValue: mocks.audioStreams },
       { provide: SessionQueryService, useValue: mocks.sessionQuery },
       { provide: SttHotwordsService, useValue: mocks.hotwords },
@@ -120,10 +128,20 @@ export async function buildRealtimeGateway(mocks: RealtimeGatewayMocks) {
 
   const gateway = module.get(RealtimeGateway);
   gateway.server = createMockNamespace();
-  gateway.afterInit();
+  let middleware!: HandshakeMiddleware;
+  gateway.afterInit({
+    use: (fn: HandshakeMiddleware) => (middleware = fn),
+  } as never);
+  /** Mirrors socket.io: the handshake middleware finishes, then `connection`. */
+  const connect = async (client: Socket): Promise<void> => {
+    await new Promise<void>((resolve) => middleware(client, () => resolve()));
+    gateway.handleConnection(client);
+  };
   return {
     module,
     gateway,
+    middleware: () => middleware,
+    connect,
     audioIngress: module.get(AudioIngressService),
     tts: module.get(TtsPlaybackService),
   };

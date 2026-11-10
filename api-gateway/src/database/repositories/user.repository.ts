@@ -53,6 +53,18 @@ export class UserRepository extends BaseRepository {
     );
   }
 
+  /** Lock state + roles inside a tx; FOR SHARE blocks a concurrent lock/role write. */
+  async findAuthStateForShare(
+    client: PoolClient,
+    userId: string,
+  ): Promise<{ roles: string[]; disabled_at: Date | null } | null> {
+    return this.queryOneWith(
+      client,
+      'SELECT roles, disabled_at FROM users WHERE id = $1 FOR SHARE',
+      [userId],
+    );
+  }
+
   /** Best-effort login stamp (callers ignore failures). */
   async touchLastLogin(userId: string): Promise<void> {
     await this.query('UPDATE users SET last_login_at = NOW() WHERE id = $1', [

@@ -1,4 +1,5 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { audienceHash } from '../domain/bulk-audience-rules';
 import { ResolveBulkAudienceUseCase } from './resolve-bulk-audience.use-case';
 
 const ORG = '00000000-0000-4000-8000-000000000001';
@@ -14,12 +15,19 @@ const COUNTS = {
   campaign_closed: 0,
 };
 
-function build(member = true, campaign: unknown = { id: CAMP }) {
+const IDS = ['inv-2', 'inv-1'];
+
+function build(
+  member = true,
+  campaign: unknown = { id: CAMP },
+  inviteIds: string[] = IDS,
+) {
   const campaigns = { isOrgMember: jest.fn().mockResolvedValue(member) };
   const audience = {
     findCampaignInOrg: jest.fn().mockResolvedValue(campaign),
     summarize: jest.fn().mockResolvedValue(COUNTS),
     sample: jest.fn().mockResolvedValue([{ invite_id: 'i1' }]),
+    resolveInviteIds: jest.fn().mockResolvedValue(inviteIds),
   };
   return {
     useCase: new ResolveBulkAudienceUseCase(
@@ -75,6 +83,7 @@ describe('ResolveBulkAudienceUseCase', () => {
         campaign_closed: 0,
       },
       sample: [{ invite_id: 'i1' }],
+      audience_hash: audienceHash(IDS),
     });
   });
 
@@ -82,5 +91,21 @@ describe('ResolveBulkAudienceUseCase', () => {
     const { useCase } = build();
     const result = await useCase.execute({ ...command, mailed: 'mailed' });
     expect(result.skipped.already_mailed).toBe(0);
+  });
+
+  it('audience_hash covers the ids by-filter would resolve (same filter, cap + 1) (AC2.2)', async () => {
+    const { useCase, audience } = build();
+    const result = await useCase.execute(command);
+    const filter = audience.summarize.mock.calls[0][0];
+    expect(audience.resolveInviteIds).toHaveBeenCalledWith(filter, 501);
+    expect(result.audience_hash).toBe(audienceHash(['inv-1', 'inv-2']));
+  });
+
+  it('audience_hash is null above the 500 cap', async () => {
+    const many = Array.from({ length: 501 }, (_, i) => `inv-${i}`);
+    const { useCase } = build(true, { id: CAMP }, many);
+    await expect(useCase.execute(command)).resolves.toMatchObject({
+      audience_hash: null,
+    });
   });
 });

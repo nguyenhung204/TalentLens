@@ -10,6 +10,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -84,6 +85,9 @@ export class BulkAudienceDto {
 export class BulkSendByFilterDto extends BulkAudienceDto {
   /** Recipient count HR confirmed in the preview. */
   @IsInt() @Min(1) @Max(500) expected_count!: number;
+
+  /** `audience_hash` of the preview HR confirmed (sha256 hex, lowercase). */
+  @IsOptional() @Matches(/^[0-9a-f]{64}$/) expected_hash?: string;
 
   @IsOptional() @IsString() @MaxLength(998) subject?: string;
   @IsOptional() @IsString() @MaxLength(100_000) body?: string;

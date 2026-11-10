@@ -53,6 +53,11 @@ export function onSessionRefreshed(listener: SessionListener): () => void {
 export const LOGIN_NOTICE_KEY = 'login_notice';
 /** The access token was revoked server-side (account locked) and refresh failed. */
 export const LOGIN_NOTICE_REVOKED = 'session_revoked';
+/** The refresh itself was refused because the account is locked. */
+export const LOGIN_NOTICE_DISABLED = 'account_disabled';
+
+/** Why the last `/auth/refresh` was refused, when the gateway said so. Reset on every rotation. */
+let lastRefreshFailure: typeof LOGIN_NOTICE_DISABLED | null = null;
 
 function request(path: string, options?: RequestInit): Promise<Response> {
   return fetch(`${getApiBaseUrl()}${path}`, { ...options, credentials: CREDENTIALS });
@@ -81,6 +86,7 @@ const REFRESH_LOCK = 'talentlens-auth-refresh';
 const REFRESH_TIMEOUT_MS = 15_000;
 
 async function rotate(): Promise<SessionUser | null> {
+  lastRefreshFailure = null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REFRESH_TIMEOUT_MS);
   try {
@@ -88,6 +94,9 @@ async function rotate(): Promise<SessionUser | null> {
       method: 'POST',
       signal: controller.signal,
     });
+    if (response.status === 401 && (await hasMessage(response, 'Account disabled'))) {
+      lastRefreshFailure = LOGIN_NOTICE_DISABLED;
+    }
     return await readUser(response);
   } finally {
     clearTimeout(timer);
@@ -122,7 +131,14 @@ export function refreshSession(): Promise<SessionUser | null> {
   refreshInFlight ??= rotateAcrossTabs()
     .then((user) => {
       if (user) {
-        for (const listener of sessionListeners) listener(user);
+        // One failing listener must not turn a good refresh into a signed-out session.
+        for (const listener of sessionListeners) {
+          try {
+            listener(user);
+          } catch (error) {
+            console.warn('session listener failed', error);
+          }
+        }
       }
       return user;
     })
@@ -183,18 +199,24 @@ export async function apiFetch(
   }
 
   if (!(await refreshSession())) {
-    redirectToLogin((await isRevokedSession(response)) ? LOGIN_NOTICE_REVOKED : undefined);
+    redirectToLogin(
+      (await hasMessage(response, 'Session revoked'))
+        ? LOGIN_NOTICE_REVOKED
+        : lastRefreshFailure === LOGIN_NOTICE_DISABLED
+          ? LOGIN_NOTICE_DISABLED
+          : undefined,
+    );
     return response;
   }
 
   return request(path, options);
 }
 
-/** True when a 401 says the gateway revoked the session (e.g. account locked). */
-async function isRevokedSession(response: Response): Promise<boolean> {
+/** True when the JSON body of `response` carries exactly this `message` (the response stays readable). */
+async function hasMessage(response: Response, message: string): Promise<boolean> {
   try {
     const body = (await response.clone().json()) as { message?: unknown } | null;
-    return body?.message === 'Session revoked';
+    return body?.message === message;
   } catch {
     return false;
   }

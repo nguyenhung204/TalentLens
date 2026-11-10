@@ -133,4 +133,15 @@ describe('Admin outbox page (AC7.1, AC7.3)', () => {
     expect(screen.queryByText('Internal server error')).toBeNull();
     expect(screen.queryByRole('table')).toBeNull();
   });
+  it('AC4.3: a failed event keeps "Thử lại" in the drawer footer, outside the scrolling body', async () => {
+    listOutbox.mockResolvedValue(page([failed]));
+    getOutboxEvent.mockResolvedValue({ ...failed, payload: { a: 1 }, openDeadLetterId: null });
+    renderPage();
+    const row = await failedRow();
+    fireEvent.click(within(row).getByRole('button', { name: 'session.created' }));
+    const drawer = await screen.findByRole('dialog');
+    const retry = await within(drawer).findByRole('button', { name: 'Thử lại' });
+    expect(retry.closest('.overflow-y-auto')).toBeNull();
+    expect(drawer.contains(retry)).toBe(true);
+  });
 });

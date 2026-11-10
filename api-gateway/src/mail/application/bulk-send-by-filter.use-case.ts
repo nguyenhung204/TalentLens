@@ -7,6 +7,7 @@ import { CampaignRepository } from '../../database';
 import { BulkAudienceRepository } from '../../database/repositories/bulk-audience.repository';
 import {
   decideBulkSend,
+  decideBulkSendByHash,
   MAX_BULK_RECIPIENTS,
 } from '../domain/bulk-audience-rules';
 import type {
@@ -19,7 +20,8 @@ import { loadAudienceFilter } from './resolve-bulk-audience.use-case';
 /**
  * Sends the invitation mail to everyone matching the audience filter
  * (POST /mail/bulk-send/by-filter). Recipients are resolved again on the
- * server; `expected_count` is what HR confirmed in the preview.
+ * server; `expected_count` (and `expected_hash`, when sent) is what HR
+ * confirmed in the preview.
  */
 @Injectable()
 export class BulkSendByFilterUseCase {
@@ -41,7 +43,16 @@ export class BulkSendByFilterUseCase {
       filter,
       MAX_BULK_RECIPIENTS + 1,
     );
-    const decision = decideBulkSend(inviteIds.length, command.expectedCount);
+    // With the previewed hash: exact set or 409. Without (older client):
+    // count rule, sending the rest when fewer.
+    const decision =
+      command.expectedHash != null
+        ? decideBulkSendByHash(
+            inviteIds,
+            command.expectedCount,
+            command.expectedHash,
+          )
+        : decideBulkSend(inviteIds.length, command.expectedCount);
     if (decision.kind === 'too_many') {
       throw new BadRequestException(
         `Audience exceeds ${MAX_BULK_RECIPIENTS} recipients`,

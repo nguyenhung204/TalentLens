@@ -5,6 +5,7 @@ import type { BulkAudienceFilter } from '../../database/types/hr-views.types';
 import { assertOrgMember } from '../../campaigns/application/scoped-campaign';
 import {
   AUDIENCE_SAMPLE_SIZE,
+  audienceHash,
   MAX_BULK_RECIPIENTS,
   parseAudienceScope,
 } from '../domain/bulk-audience-rules';
@@ -46,9 +47,12 @@ export class ResolveBulkAudienceUseCase {
       this.audience,
       command,
     );
-    const [counts, sample] = await Promise.all([
+    // Same resolver (and cap + 1) as by-filter, so the hash covers exactly
+    // the ids a send would target right now.
+    const [counts, sample, inviteIds] = await Promise.all([
       this.audience.summarize(filter),
       this.audience.sample(filter, AUDIENCE_SAMPLE_SIZE),
+      this.audience.resolveInviteIds(filter, MAX_BULK_RECIPIENTS + 1),
     ]);
     return {
       campaign_id: filter.campaignId,
@@ -65,6 +69,10 @@ export class ResolveBulkAudienceUseCase {
         campaign_closed: counts.campaign_closed,
       },
       sample,
+      audience_hash:
+        inviteIds.length <= MAX_BULK_RECIPIENTS
+          ? audienceHash(inviteIds)
+          : null,
     };
   }
 }

@@ -9,8 +9,8 @@ import { revocationMarkerTtlSeconds } from './token-lifetimes';
 export const REVOKED_AT_KEY_PREFIX = 'auth:revoked_at:';
 /**
  * Clock-skew margin added on lock: a token signed by a replica whose clock
- * runs a little behind Redis must still be caught. Harmless after a lock
- * because no new token can be issued to a disabled account.
+ * runs a little behind Redis must still be caught. No new token can be
+ * issued to a disabled account; `releaseLockSkew` drops the margin on unlock.
  */
 export const LOCK_SKEW_MS = 5_000;
 /** Back-off before each retry of a failed revocation write (3 retries). */
@@ -19,10 +19,19 @@ const READ_WARN_INTERVAL_MS = 60_000;
 
 export type SessionRevocation = 'done' | 'deferred';
 
-/** Lowers the marker to ARGV[1] only when it is later (atomic GET+SET). */
-const RELEASE_SKEW_SCRIPT = `local v = redis.call('GET', KEYS[1])
-if v and tonumber(v) > tonumber(ARGV[1]) then
-  redis.call('SET', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[2]))
+/**
+ * Lowers the marker to Redis now when it is later (job 006, B2). `TIME` is
+ * read inside the script, so GET, the clock and SET are one atomic step: a
+ * lock landing during the unlock can no longer be pulled back to an older
+ * "now". `%d` keeps the 13-digit ms value out of `1.8e+12` notation.
+ * ARGV[1] = marker TTL in seconds. Returns the previous marker (or nil).
+ */
+export const RELEASE_SKEW_SCRIPT = `local v = redis.call('GET', KEYS[1])
+if not v then return nil end
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+if tonumber(v) > now then
+  redis.call('SET', KEYS[1], string.format('%d', now), 'EX', tonumber(ARGV[1]))
 end
 return v`;
 
@@ -91,17 +100,17 @@ export class TokenRevocationService {
   /**
    * After an unlock: pulls a marker still in the future (the +5 s lock skew)
    * back to Redis now, so a login right after the unlock is not rejected.
-   * Tokens issued before the lock stay revoked. Best effort: a Redis error
-   * only delays that first login by up to 5 s.
+   * Only ever lowers the marker and keeps its EX; tokens issued before the
+   * lock stay revoked, even when another lock lands meanwhile. Known gap
+   * (docs/14): an unlock within 5 s of the lock drops that lock's skew
+   * margin. Best effort: a Redis error only delays the first login by ≤ 5 s.
    */
   async releaseLockSkew(userId: string): Promise<void> {
     try {
-      const nowMs = await this.redisNowMs();
       await this.redis.eval(
         RELEASE_SKEW_SCRIPT,
         1,
         `${REVOKED_AT_KEY_PREFIX}${userId}`,
-        String(nowMs),
         String(this.markerTtlSeconds),
       );
     } catch (error) {

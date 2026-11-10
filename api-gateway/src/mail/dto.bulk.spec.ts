@@ -74,4 +74,16 @@ describe('bulk mail DTOs', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     }
   });
+
+  it('by-filter: expected_hash is optional, else 64 lowercase hex (job 006)', async () => {
+    const base = { organization_id: ORG, campaign_id: ORG, expected_count: 1 };
+    await expect(
+      check(BulkSendByFilterDto, { ...base, expected_hash: 'a'.repeat(64) }),
+    ).resolves.toMatchObject({ expected_hash: 'a'.repeat(64) });
+    for (const bad of ['A'.repeat(64), 'a'.repeat(63), 'g'.repeat(64), 42]) {
+      await expect(
+        check(BulkSendByFilterDto, { ...base, expected_hash: bad }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    }
+  });
 });

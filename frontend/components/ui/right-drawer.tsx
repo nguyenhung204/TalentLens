@@ -14,6 +14,8 @@ interface RightDrawerContentProps {
   description?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
+  /** Pinned under the scrolling body (actions that must stay in view). */
+  footer?: React.ReactNode;
 }
 
 /**
@@ -32,6 +34,7 @@ export function RightDrawerContent({
   description,
   children,
   className,
+  footer,
 }: RightDrawerContentProps) {
   const { t } = useI18n();
   return (
@@ -64,6 +67,7 @@ export function RightDrawerContent({
           </RadixDialog.Close>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-5">{children}</div>
+        {footer && <div className="shrink-0 border-t border-border bg-surface px-5 py-4">{footer}</div>}
       </RadixDialog.Content>
     </RadixDialog.Portal>
   );

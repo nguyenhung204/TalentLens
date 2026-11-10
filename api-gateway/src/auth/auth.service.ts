@@ -9,6 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
 import { assertCorporateEmail, slugifyOrganization } from './corporate-email';
+import { signWithFreshIdentity } from './fresh-identity';
 import { RegisterDto } from './dto/register.dto';
 import {
   AuthResult,
@@ -162,12 +163,13 @@ export class AuthService {
       throw new UnauthorizedException('User not found');
     }
 
-    if (user.disabled_at) {
+    const disabled = async (): Promise<never> => {
       await this.refreshTokenStore.revokeAll(user.id);
       throw new UnauthorizedException('Account disabled');
-    }
+    };
+    if (user.disabled_at) return disabled();
 
-    return this.issueSession(user);
+    return this.issueSession(user, disabled);
   }
 
   /** Revokes the presented refresh token. Idempotent by design. */
@@ -209,20 +211,33 @@ export class AuthService {
     return this.refreshTokenStore.ttl;
   }
 
-  private async issueSession(user: AuthUser): Promise<AuthResult> {
-    const payload: JwtPayload = {
-      sub: user.id,
-      email: user.email,
-      roles: user.roles,
-    };
+  /**
+   * Signs, then re-reads the user (B6): a role change or lock committed after
+   * the caller's read is caught before any token leaves. The refresh token is
+   * issued only once the access token passed that check.
+   */
+  private async issueSession(
+    user: AuthUser,
+    onDisabled: () => Promise<never> = accountDisabled,
+  ): Promise<AuthResult> {
+    const { token, roles } = await signWithFreshIdentity(
+      user,
+      () => this.userRepo.findById(user.id),
+      (fresh) => {
+        const payload: JwtPayload = {
+          sub: user.id,
+          email: user.email,
+          roles: fresh,
+        };
+        return this.jwtService.sign(payload);
+      },
+      onDisabled,
+    );
     const tokens: AuthTokens = {
-      accessToken: this.jwtService.sign(payload),
+      accessToken: token,
       refreshToken: await this.refreshTokenStore.issue(user.id),
     };
-    return {
-      tokens,
-      user: { id: user.id, email: user.email, roles: user.roles },
-    };
+    return { tokens, user: { id: user.id, email: user.email, roles } };
   }
 
   private async sendPasswordResetEmail(
@@ -279,4 +294,8 @@ export class AuthService {
       return false;
     }
   }
+}
+
+function accountDisabled(): Promise<never> {
+  return Promise.reject(new ForbiddenException('Account disabled'));
 }

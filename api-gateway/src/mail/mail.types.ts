@@ -94,9 +94,13 @@ export interface BulkAudienceResult {
     email: string;
     invite_id: string;
   }>;
+  /** sha256 of the invite ids by-filter would send; null above the cap. */
+  audience_hash: string | null;
 }
 export interface BulkSendByFilterCommand extends BulkAudienceCommand {
   expectedCount: number;
+  /** `audience_hash` HR confirmed; when set, the set must match exactly. */
+  expectedHash?: string;
   subject?: string;
   body?: string;
   designHtml?: string;

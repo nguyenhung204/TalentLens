@@ -44,6 +44,62 @@ describe('ChangeUserRolesUseCase (flow 4.2)', () => {
     expect(f.revocation.revoke).toHaveBeenCalledWith(USER_U, { lock: false });
   });
 
+  describe('at least one role (job 006, B5b / AC1.8)', () => {
+    it("removing a recruiter-only user's last role is 400 NO_ROLES: no write, audit or revoke", async () => {
+      const f = setup();
+      f.users.findForUpdate.mockResolvedValue({
+        id: USER_U,
+        roles: ['recruiter'],
+        disabled_at: null,
+      });
+      await expectCode(
+        f.useCase.execute(ADMIN_A, USER_U, { admin: false, recruiter: false }),
+        400,
+        'NO_ROLES',
+      );
+      expect(f.users.setRoles).not.toHaveBeenCalled();
+      expect(f.audit.record).not.toHaveBeenCalled();
+      expect(f.revocation.revoke).not.toHaveBeenCalled();
+    });
+
+    it("removing another admin-only user's admin role is 400 NO_ROLES (checked before LAST_ADMIN)", async () => {
+      const f = setup();
+      f.users.findForUpdate.mockResolvedValue({
+        id: ADMIN_B,
+        roles: ['admin'],
+        disabled_at: null,
+      });
+      await expectCode(
+        f.useCase.execute(ADMIN_A, ADMIN_B, { admin: false, recruiter: false }),
+        400,
+        'NO_ROLES',
+      );
+      expect(f.users.setRoles).not.toHaveBeenCalled();
+      expect(f.audit.record).not.toHaveBeenCalled();
+      expect(f.revocation.revoke).not.toHaveBeenCalled();
+    });
+
+    it('a candidate with both switches off keeps candidate: 200', async () => {
+      const f = setup();
+      f.users.findForUpdate.mockResolvedValue({
+        id: USER_U,
+        roles: ['candidate', 'recruiter'],
+        disabled_at: null,
+      });
+      await f.useCase.execute(ADMIN_A, USER_U, {
+        admin: false,
+        recruiter: false,
+      });
+      expect(f.users.setRoles).toHaveBeenCalledWith(f.client, USER_U, [
+        'candidate',
+      ]);
+      expect(f.audit.record).toHaveBeenCalledTimes(1);
+      expect(f.revocation.revoke).toHaveBeenCalledWith(USER_U, {
+        lock: false,
+      });
+    });
+  });
+
   it('no change: no write, no audit, no revocation', async () => {
     const f = setup();
     f.users.findForUpdate.mockResolvedValue({
@@ -94,7 +150,7 @@ describe('ChangeUserRolesUseCase (flow 4.2)', () => {
       disabled_at: null,
     });
     await expectCode(
-      f.useCase.execute(ADMIN_A, ADMIN_B, { admin: false, recruiter: false }),
+      f.useCase.execute(ADMIN_A, ADMIN_B, { admin: false, recruiter: true }),
       409,
       'LAST_ADMIN',
     );
@@ -112,9 +168,11 @@ describe('ChangeUserRolesUseCase (flow 4.2)', () => {
     });
     await f.useCase.execute(ADMIN_A, ADMIN_B, {
       admin: false,
-      recruiter: false,
+      recruiter: true,
     });
-    expect(f.users.setRoles).toHaveBeenCalledWith(f.client, ADMIN_B, []);
+    expect(f.users.setRoles).toHaveBeenCalledWith(f.client, ADMIN_B, [
+      'recruiter',
+    ]);
   });
 
   it('returns the revocation outcome; deferred is reported like lock', async () => {

@@ -8,6 +8,7 @@ import { JwtService } from '../../src/auth/jwt.service';
 import { ConsentRepository } from '../../src/database/repositories/consent.repository';
 import { InviteRepository } from '../../src/database/repositories/invite.repository';
 import { OutboxEventRepository } from '../../src/database/repositories/outbox-event.repository';
+import { UserRepository } from '../../src/database/repositories/user.repository';
 import { ClaimInviteUseCase } from '../../src/invites/application/claim-invite.use-case';
 import { VerifyInviteUseCase } from '../../src/invites/application/verify-invite.use-case';
 import { OutboxService } from '../../src/outbox/outbox.service';
@@ -105,6 +106,7 @@ describe('ClaimInviteUseCase / VerifyInviteUseCase on real PostgreSQL', () => {
       jwt as unknown as JwtService,
       new OutboxService(outboxRepo),
       grpc,
+      new UserRepository(ctx.db),
     );
     verify = new VerifyInviteUseCase(invites);
   });
@@ -224,6 +226,7 @@ describe('ClaimInviteUseCase / VerifyInviteUseCase on real PostgreSQL', () => {
         publishEvent: jest.fn().mockRejectedValue(new Error('outbox down')),
       } as unknown as OutboxService,
       grpc,
+      new UserRepository(ctx.db),
     );
 
     await expect(
@@ -241,6 +244,46 @@ describe('ClaimInviteUseCase / VerifyInviteUseCase on real PostgreSQL', () => {
       [w.candidateId],
     );
     expect(linked.rows[0].user_id).toBeNull();
+  });
+
+  it('a locked account: 403 Account disabled, no session, no outbox, invite untouched (AC1.3)', async () => {
+    const w = await seedWorld();
+    await ctx.db.query(
+      `UPDATE users SET disabled_at = NOW(), disabled_reason = 'pg' WHERE id = $1`,
+      [w.candidateUser.id],
+    );
+    jwt.sign.mockClear();
+
+    await expect(
+      claim.execute(TOKEN, payload(w.candidateUser)),
+    ).rejects.toThrow(new ForbiddenException('Account disabled'));
+
+    expect(await count(ctx.db, 'interview_sessions')).toBe(0);
+    expect(await count(ctx.db, 'outbox_events')).toBe(0);
+    const inv = await inviteStatus(w.inviteId);
+    expect(inv).toEqual({ status: 'PENDING', session_id: null });
+    expect(await ccStatus(w.campaignId, w.candidateId)).toBe('PENDING');
+    const linked = await ctx.db.query<{ user_id: string | null }>(
+      `SELECT user_id FROM candidates WHERE id = $1`,
+      [w.candidateId],
+    );
+    expect(linked.rows[0].user_id).toBeNull();
+    expect(grpc.callInitiateWorkflow).not.toHaveBeenCalled();
+    expect(jwt.sign).not.toHaveBeenCalled();
+  });
+
+  it('signs the roles stored in the DB, not the JWT roles (AC1.2)', async () => {
+    const w = await seedWorld();
+    await ctx.db.query(
+      `UPDATE users SET roles = ARRAY['candidate','recruiter'] WHERE id = $1`,
+      [w.candidateUser.id],
+    );
+    jwt.sign.mockClear();
+    await claim.execute(TOKEN, payload(w.candidateUser));
+    expect(jwt.sign).toHaveBeenCalledTimes(1);
+    expect(jwt.sign.mock.calls[0][0]).toMatchObject({
+      roles: ['candidate', 'recruiter'],
+    });
   });
 
   it('a mismatching account email is rejected and changes nothing', async () => {

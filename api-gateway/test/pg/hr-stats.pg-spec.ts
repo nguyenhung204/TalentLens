@@ -128,6 +128,27 @@ describe('/hr/stats on real PostgreSQL', () => {
     ).rejects.toThrow(new ForbiddenException('Organization access denied'));
   });
 
+  it('isolation: a campaign of org B passed to the stats of org A -> all zeros (job 006, AC2.6)', async () => {
+    const s = await stats.execute({ ...asA, campaignId: w.campaignB });
+    expect(s.funnel).toEqual({
+      candidates: 0,
+      invited: 0,
+      started: 0,
+      interviewed: 0,
+      reported: 0,
+    });
+    expect(s.todo).toEqual({
+      invites_expiring_48h: 0,
+      mail_problems: 0,
+      reports_undecided: 0,
+      cv_import_attention: 0,
+      cv_import_by_campaign: [],
+    });
+    expect(s.campaigns.map((c) => c.campaign_id)).not.toContain(w.campaignB);
+    expect(s.trend).toHaveLength(14);
+    expect(s.trend.every((d) => d.completed === 0)).toBe(true);
+  });
+
   it('AC2.5 empty organization -> zeros', async () => {
     const hr = await new Fixtures(ctx.db).user('hr-empty@seed.test', [
       'recruiter',
