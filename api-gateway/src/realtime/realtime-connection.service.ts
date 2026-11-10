@@ -18,6 +18,12 @@ const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
  * DefaultSessionTimeout) plus 5 minutes for the closing turn and playback.
  */
 export const LIVE_SESSION_SOCKET_MAX_MS = 35 * 60 * 1000;
+/**
+ * Longest the handshake waits for the revocation read. A Redis that hangs
+ * (no error) must behave like one that errors: fail open (same rule as the
+ * HR `/events` namespace), so a stuck read cannot hold sockets in CONNECT.
+ */
+export const HANDSHAKE_REVOCATION_TIMEOUT_MS = 2000;
 
 type HandshakeVerdict =
   | { error: string }
@@ -61,7 +67,7 @@ export class RealtimeConnectionService {
       const payload = token ? this.jwtService.verify(token) : null;
       if (!token) verdict = { error: 'Authentication required' };
       else if (!payload) verdict = { error: 'Invalid or expired token' };
-      else if (await this.revocation.isRevoked(payload)) {
+      else if (await this.isRevokedWithinDeadline(payload)) {
         verdict = { error: 'Session revoked' };
       } else {
         verdict = {
@@ -78,6 +84,34 @@ export class RealtimeConnectionService {
       verdict = { error: 'Connection failed' };
     }
     authData(client).handshake = verdict;
+  }
+
+  /** `isRevoked` with a deadline: no answer in time counts as "not revoked" (fail open, logged). */
+  private async isRevokedWithinDeadline(
+    payload: Parameters<TokenRevocationService['isRevoked']>[0],
+  ): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(
+        () => resolve('timeout'),
+        HANDSHAKE_REVOCATION_TIMEOUT_MS,
+      );
+    });
+    try {
+      const result = await Promise.race([
+        this.revocation.isRevoked(payload),
+        deadline,
+      ]);
+      if (result === 'timeout') {
+        this.logger.warn(
+          `Revocation read exceeded ${HANDSHAKE_REVOCATION_TIMEOUT_MS} ms; failing open`,
+        );
+        return false;
+      }
+      return result;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   /** Applies the middleware verdict synchronously (no verdict = reject). */

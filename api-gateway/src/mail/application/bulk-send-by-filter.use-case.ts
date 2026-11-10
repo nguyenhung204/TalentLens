@@ -46,7 +46,7 @@ export class BulkSendByFilterUseCase {
     // With the previewed hash: exact set or 409. Without (older client):
     // count rule, sending the rest when fewer.
     const decision =
-      command.expectedHash !== undefined
+      command.expectedHash != null
         ? decideBulkSendByHash(
             inviteIds,
             command.expectedCount,

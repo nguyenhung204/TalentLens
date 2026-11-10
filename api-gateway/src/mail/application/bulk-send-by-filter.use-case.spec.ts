@@ -176,6 +176,18 @@ describe('BulkSendByFilterUseCase', () => {
       expect(bulkSend.execute).not.toHaveBeenCalled();
     });
 
+    it('expected_hash null behaves as absent (count rule), not a permanent 409 (R2)', async () => {
+      const { useCase, bulkSend } = build(ids(97));
+      const result = await useCase.execute({
+        ...command,
+        expectedHash: null as unknown as undefined,
+      });
+      expect(bulkSend.execute).toHaveBeenCalledWith(
+        expect.objectContaining({ inviteIds: ids(97) }),
+      );
+      expect(result.skipped_stale).toBe(3);
+    });
+
     it('over 500 -> 400 before the hash is compared', async () => {
       const { useCase, bulkSend } = build(ids(501));
       await expect(

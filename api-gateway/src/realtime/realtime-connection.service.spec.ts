@@ -5,6 +5,7 @@ import { JwtService } from '../auth/jwt.service';
 import { TokenRevocationService } from '../auth/token-revocation.service';
 import {
   AUTH_EXPIRED_EVENT,
+  HANDSHAKE_REVOCATION_TIMEOUT_MS,
   LIVE_SESSION_SOCKET_MAX_MS,
   RealtimeConnectionService,
 } from './realtime-connection.service';
@@ -199,6 +200,40 @@ describe('RealtimeConnectionService session revocation (job 006, B5d)', () => {
     );
     await expect(service.resolveHandshake(client)).resolves.toBeUndefined();
     expect(client.data.handshake).toEqual({ error: 'Connection failed' });
+  });
+
+  it('Redis GET hangs (no error): the handshake gives up at the deadline and fails open (R2)', async () => {
+    jest.useFakeTimers();
+    try {
+      const revocation = new TokenRevocationService(
+        { get: jest.fn(() => new Promise(() => undefined)) } as never,
+        { accessTtlSeconds: 900 } as never,
+        { revokeAll: jest.fn() } as never,
+      );
+      const { client } = setup();
+      const service = new RealtimeConnectionService(
+        {
+          verify: () => ({ sub: USER, email: 'c@corp.vn', roles: [], iat_ms: 1 }),
+        } as unknown as JwtService,
+        revocation,
+      );
+      let done = false;
+      const pending = service.resolveHandshake(client).then(() => {
+        done = true;
+      });
+      await jest.advanceTimersByTimeAsync(HANDSHAKE_REVOCATION_TIMEOUT_MS - 1);
+      expect(done).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+      await pending;
+      expect(client.data.handshake).toEqual(
+        expect.objectContaining({ sub: USER }),
+      );
+      service.connect(client);
+      expect(client.join).toHaveBeenCalledWith(`user:${USER}`);
+      service.disconnect(client);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('Redis GET down: the real service fails open, the socket connects (I7)', async () => {
