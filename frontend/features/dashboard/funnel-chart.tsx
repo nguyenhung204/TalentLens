@@ -65,6 +65,8 @@ export function FunnelBar({ x = 0, y = 0, width = 0, height = 0, payload, onOpen
       onKeyDown={onKeyDown}
       className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
     >
+      {/* Keeps the group's box (and the focus ring) at least 24 px wide when the value is 0. */}
+      <rect x={x} y={y} width={Math.max(width, 24)} height={height} fill="transparent" />
       <Rectangle x={x} y={y} width={width} height={height} radius={[0, 4, 4, 0]} fill="var(--dash-bar)" />
     </g>
   );

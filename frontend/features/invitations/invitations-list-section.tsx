@@ -23,9 +23,14 @@ import { useInvitationsList } from './use-invitations-list';
 
 const INVITE_CHIPS: InviteFilter[] = ['none', 'pending', 'expiring', 'in_progress', 'completed', 'expired', 'revoked'];
 
+/** Whole row of the candidate the page was opened for (`?highlight=`). */
+const HIGHLIGHT_ROW = 'bg-accent/10 shadow-[inset_4px_0_0_var(--color-accent)]';
+const highlightRow = (highlight: string | null) => (row: HrCandidateRow) =>
+  highlight && row.candidate_id === highlight ? HIGHLIGHT_ROW : undefined;
+
 const noSubscribe = () => () => undefined;
 
-function useInvitationColumns(highlight: string | null, { withCampaign = true } = {}) {
+function useInvitationColumns({ withCampaign = true } = {}) {
   const { t, locale } = useI18n();
   const origin = useSyncExternalStore(noSubscribe, () => window.location.origin, () => '');
   return useMemo<ColumnDef<HrCandidateRow, unknown>[]>(() => {
@@ -36,7 +41,6 @@ function useInvitationColumns(highlight: string | null, { withCampaign = true } 
         cell: ({ row }) => (
           <div
             id={`invite-row-${row.original.candidate_id}`}
-            className={highlight === row.original.candidate_id ? '-ml-2 rounded border-l-4 border-l-accent bg-accent/10 pl-2' : ''}
           >
             <CandidateCell row={{ ...row.original, phone: null }} />
           </div>
@@ -83,7 +87,7 @@ function useInvitationColumns(highlight: string | null, { withCampaign = true } 
       },
     ];
     return withCampaign ? columns : columns.filter((c) => c.id !== 'campaign');
-  }, [t, locale, origin, highlight, withCampaign]);
+  }, [t, locale, origin, withCampaign]);
 }
 
 function InvitationsGroupTable({ state, campaignId, page, onPageChange, highlight }: {
@@ -96,7 +100,7 @@ function InvitationsGroupTable({ state, campaignId, page, onPageChange, highligh
   const { t } = useI18n();
   const { currentOrgId } = useOrgStore();
   const query = useHrCandidatesQuery(currentOrgId, groupRowsQuery('candidates', state, campaignId, page));
-  const columns = useInvitationColumns(highlight, { withCampaign: false });
+  const columns = useInvitationColumns({ withCampaign: false });
   return (
     <ServerTable
       query={query}
@@ -105,6 +109,7 @@ function InvitationsGroupTable({ state, campaignId, page, onPageChange, highligh
       pageSize={GROUP_PAGE_SIZE}
       onPageChange={onPageChange}
       emptyMessage={t('hrViews.list.noMatch')}
+      rowClassName={highlightRow(highlight)}
     />
   );
 }
@@ -125,7 +130,7 @@ function InvitationsEmpty() {
 export function InvitationsListSection({ highlight }: { highlight: string | null }) {
   const { t } = useI18n();
   const { state, set, query, clearFilters, expiringCount } = useInvitationsList(highlight);
-  const columns = useInvitationColumns(highlight);
+  const columns = useInvitationColumns();
 
   return (
     <div className="space-y-4">
@@ -176,6 +181,7 @@ export function InvitationsListSection({ highlight }: { highlight: string | null
           onPageChange={(page) => set({ page }, { resetPage: false })}
           onPageSizeChange={(pageSize) => set({ pageSize })}
           emptyMessage={t('hrViews.list.noMatch')}
+          rowClassName={highlightRow(highlight)}
           empty={<ListEmpty filtered={hasActiveFilters(state)} onClear={clearFilters} empty={<InvitationsEmpty />} />}
         />
       )}

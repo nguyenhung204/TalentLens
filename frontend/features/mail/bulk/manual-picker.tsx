@@ -80,7 +80,7 @@ export function ManualPicker({ orgId, campaignId, scope, q, selected, onToggle }
                   />
                   <span className="min-w-0">
                     <span className="block truncate font-medium text-foreground" title={row.full_name}>{row.full_name}</span>
-                    <span className="block truncate text-[11px] text-muted">{row.email}</span>
+                    <span className="block truncate text-[11px] text-muted" title={row.email}>{row.email}</span>
                   </span>
                 </label>
               </li>

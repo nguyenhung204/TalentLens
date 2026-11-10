@@ -10,6 +10,7 @@ import { showToast } from '@/components/toast-stack';
 import { confirmModal } from '@/components/confirm-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { errorMessageKey } from '@/components/hr/list-state';
 import { RowActionCell } from '@/components/row-action-cell';
 import type { RowAction } from '@/components/row-actions-menu';
 import { sendInvitationEmail } from '@/features/candidates/api';
@@ -73,7 +74,7 @@ export function InvitationRowActions({ row, origin }: { row: HrCandidateRow; ori
       });
       showToast(t('mail.invitation.mailSent'), 'success');
     } catch (error) {
-      showToast(error instanceof Error ? error.message : t('mail.invitation.failedQueue'), 'error');
+      showToast(t(errorMessageKey(error, 'mail.invitation.failedQueue')), 'error');
     } finally {
       setSending(false);
       void queryClient.invalidateQueries({ queryKey: hrKeys.all });
@@ -89,7 +90,7 @@ export function InvitationRowActions({ row, origin }: { row: HrCandidateRow; ori
       });
       await sendFlow(invite.inviteId, true);
     } catch (error) {
-      showToast(error instanceof Error ? error.message : t('mail.invitation.failedCreate'), 'error');
+      showToast(t(errorMessageKey(error, 'mail.invitation.failedCreate')), 'error');
     }
   }
 
@@ -118,7 +119,7 @@ export function InvitationRowActions({ row, origin }: { row: HrCandidateRow; ori
       await revokeInvite.mutateAsync(row.invite_token);
       showToast(t('mail.invitation.revoked'), 'success');
     } catch (error) {
-      showToast(error instanceof Error ? error.message : t('mail.invitation.failedRevoke'), 'error');
+      showToast(t(errorMessageKey(error, 'mail.invitation.failedRevoke')), 'error');
     }
   }
 

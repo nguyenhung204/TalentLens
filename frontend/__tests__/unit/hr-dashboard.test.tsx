@@ -49,7 +49,8 @@ import { funnelSteps, funnelHref } from '@/features/dashboard/funnel-chart';
 import { todoCards } from '@/features/dashboard/todo-cards';
 import { daysLeft } from '@/features/dashboard/campaign-progress';
 import { shortDay } from '@/features/dashboard/trend-chart';
-import { compactNumber, truncateLabel } from '@/features/dashboard/chart-parts';
+import { compactNumber, estimateLabelWidth, truncateLabel } from '@/features/dashboard/chart-parts';
+import { AXIS_WIDTH } from '@/features/dashboard/fit-distribution-chart';
 import type { HrStats } from '@/features/hr-views/types';
 
 const A1 = '11111111-2222-4333-8444-555555555555';
@@ -228,7 +229,14 @@ describe('HR dashboard', () => {
     // Starts with the beginning of the name, left-aligned, full name in <title>.
     expect(tick?.getAttribute('text-anchor')).toBe('start');
     expect(tick?.querySelector('title')?.textContent).toBe(noSpace);
-    expect(tick?.textContent).toContain(`${'A'.repeat(23)}…`);
+    // The visible text is the tick's own text node (textContent would add the <title>).
+    const shown = Array.from(tick?.childNodes ?? []).filter((n) => n.nodeType === 3).map((n) => n.textContent).join('');
+    expect(shown).toMatch(/^A+…$/);
+    expect(estimateLabelWidth(shown, 11)).toBeLessThanOrEqual(144);
+    // Hard stop: the tick lives in its own clipped <svg> as wide as the axis minus padding.
+    const clip = tick?.closest('svg');
+    expect(clip?.getAttribute('overflow')).toBe('hidden');
+    expect(clip?.getAttribute('width')).toBe(String(AXIS_WIDTH - 16));
     expect(within(screen.getByRole('table', { name: 'Độ phù hợp theo chiến dịch' })).getByText(noSpace)).toBeInTheDocument();
   });
 

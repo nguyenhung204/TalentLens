@@ -44,6 +44,8 @@ interface DataTableProps<TData> {
   onPageSizeChange?: (pageSize: number) => void;
   /** Header click-to-sort (default true). Turn off for server pages: it would only sort the current page. */
   enableSorting?: boolean;
+  /** Extra classes for one table row (e.g. a highlighted row). */
+  rowClassName?: (row: TData) => string | undefined;
 }
 
 export function DataTable<TData>({
@@ -61,6 +63,7 @@ export function DataTable<TData>({
   onPageChange,
   onPageSizeChange,
   enableSorting = true,
+  rowClassName,
 }: DataTableProps<TData>) {
   const { t } = useI18n();
   const [sorting, setSorting] = useState<SortingState>([]);
@@ -206,7 +209,7 @@ export function DataTable<TData>({
                         }
                         className={`border-b border-border-subtle transition-colors last:border-0 hover:bg-surface/60 ${
                           onRowClick ? 'cursor-pointer' : ''
-                        }`}
+                        } ${rowClassName?.(row.original) ?? ''}`}
                       >
                         {row.getVisibleCells().map((cell) => (
                           <td key={cell.id} className="px-4 py-2.5 align-middle">

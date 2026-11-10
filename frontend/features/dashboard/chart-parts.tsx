@@ -37,6 +37,50 @@ export function truncateLabel(text: string, max = AXIS_LABEL_MAX): string {
   return `${graphemes.slice(0, max - 1).join('').trimEnd()}…`;
 }
 
+function graphemesOf(text: string): string[] {
+  return typeof Intl.Segmenter === 'function'
+    ? Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (s) => s.segment)
+    : Array.from(text);
+}
+
+const WIDE = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/u;
+const PICTO = /\p{Extended_Pictographic}/u;
+const WIDE_CASE = /[\p{Lu}\p{Nd}mwMW]/u;
+
+/** Width of one grapheme in em: emoji 1.25, Han/kana/Hangul/fullwidth 1, capitals, digits, m/w 0.68, space 0.3, rest 0.55. */
+function graphemeEm(g: string): number {
+  if (PICTO.test(g)) return 1.25;
+  if (WIDE.test(g)) return 1;
+  if (g === ' ') return 0.3;
+  if (WIDE_CASE.test(g)) return 0.68;
+  return 0.55;
+}
+
+const ELLIPSIS_EM = 0.6;
+
+/** Estimated rendered width of `text` in px (no font metrics in SVG, so this is a per-class guess). */
+export function estimateLabelWidth(text: string, fontSize: number): number {
+  return graphemesOf(text).reduce((sum, g) => sum + graphemeEm(g), 0) * fontSize;
+}
+
+/**
+ * Cuts a label to fit `maxPx` with "…", measuring by character class instead of
+ * counting graphemes (capitals, emoji and CJK are wider than lowercase). A grapheme
+ * is never split, so a ZWJ emoji family stays whole.
+ */
+export function fitLabel(text: string, maxPx: number, fontSize: number = AXIS_TICK.fontSize): string {
+  if (estimateLabelWidth(text, fontSize) <= maxPx) return text;
+  const budget = maxPx - ELLIPSIS_EM * fontSize;
+  let used = 0;
+  let out = '';
+  for (const g of graphemesOf(text)) {
+    used += graphemeEm(g) * fontSize;
+    if (used > budget) break;
+    out += g;
+  }
+  return `${out.trimEnd()}…`;
+}
+
 /** Large counts as "12K" so value labels fit next to the longest bar. */
 export function compactNumber(value: number, locale: string): string {
   return value < 10_000 ? String(value) : new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(value);

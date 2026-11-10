@@ -132,6 +132,11 @@ export function BulkSendDrawer({ open, onClose, onSuccess }: BulkSendDrawerProps
                     {t('hrViews.bulk.countChanged', { from: sender.changed.from, to: count })}
                   </p>
                 )}
+                {sender.listChanged && (
+                  <p className="mt-1 font-semibold" role="alert">
+                    {t('hrViews.bulk.listChanged')}
+                  </p>
+                )}
                 {sender.awaitingFresh && recipients.audienceQuery.isError && !recipients.audienceQuery.isFetching && (
                   // The recount after a 409 failed: say so here and offer it again (sending stays locked).
                   <div className="mt-2">

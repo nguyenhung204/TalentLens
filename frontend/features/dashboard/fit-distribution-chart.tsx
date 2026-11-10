@@ -4,24 +4,28 @@ import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recha
 import { useI18n } from '@/lib/i18n';
 import { FIT_LEVELS } from '@/lib/report-model/fit';
 import type { HrStats } from '@/features/hr-views/types';
-import { AXIS_TICK, BAND_FILL, CHART_VARS, SrTable, TooltipBox, truncateLabel } from './chart-parts';
+import { AXIS_TICK, BAND_FILL, CHART_VARS, SrTable, TooltipBox, fitLabel } from './chart-parts';
 
 const ROW_HEIGHT = 36;
-const AXIS_WIDTH = 160;
+export const AXIS_WIDTH = 160;
 
 /**
- * Campaign name on the category axis: one line, cut to a fixed number of
- * graphemes with "…", left-aligned in the axis area. Recharts' default tick
+ * Campaign name on the category axis: one line, cut to the axis width (by
+ * estimated text width) with "…" and clipped by its own <svg> as a hard stop,
+ * left-aligned in the axis area. Recharts' default tick
  * wraps by words and right-aligns, so a long name overlapped the next row and
  * a long word without spaces lost its beginning past the SVG edge.
  */
 export function CampaignTick({ x = 0, y = 0, payload }: { x?: number; y?: number; payload?: { value?: unknown } }) {
   const full = String(payload?.value ?? '');
+  const width = AXIS_WIDTH - 16;
   return (
-    <text x={x - AXIS_WIDTH + 8} y={y} dy={4} textAnchor="start" fill={AXIS_TICK.fill} fontSize={AXIS_TICK.fontSize}>
-      <title>{full}</title>
-      {truncateLabel(full)}
-    </text>
+    <svg x={x - AXIS_WIDTH + 8} y={y - ROW_HEIGHT / 2} width={width} height={ROW_HEIGHT} overflow="hidden">
+      <text x={0} y={ROW_HEIGHT / 2} dy={4} textAnchor="start" fill={AXIS_TICK.fill} fontSize={AXIS_TICK.fontSize}>
+        <title>{full}</title>
+        {fitLabel(full, width, AXIS_TICK.fontSize)}
+      </text>
+    </svg>
   );
 }
 
@@ -63,7 +67,7 @@ export function FitDistributionChart({ campaigns }: { campaigns: HrStats['campai
               dataKey="title"
               width={AXIS_WIDTH}
               tick={<CampaignTick />}
-              tickFormatter={(value: string) => truncateLabel(value)}
+              tickFormatter={(value: string) => fitLabel(value, AXIS_WIDTH - 16)}
               axisLine={false}
               tickLine={false}
             />

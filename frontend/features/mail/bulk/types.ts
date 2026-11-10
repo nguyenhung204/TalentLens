@@ -21,6 +21,8 @@ export type BulkSkipReason =
 export interface BulkAudience {
   campaign_id: string;
   eligible: number;
+  /** sha256 of the invite ids a by-filter send would resolve; null above the 500 cap. */
+  audience_hash?: string | null;
   max: number;
   skipped: Record<BulkSkipReason, number>;
   sample: Array<{ candidate_id: string; full_name: string; email: string; invite_id: string }>;

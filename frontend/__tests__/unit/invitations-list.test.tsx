@@ -44,6 +44,7 @@ vi.mock('@/features/mail/api', async (importOriginal) => ({
 }));
 
 import { I18nProvider } from '@/lib/i18n';
+import { ApiRequestError } from '@/lib/api-client';
 import { useOrgStore } from '@/stores/org-store';
 import InvitationsPage from '@/app/(authenticated)/(hr)/invitations/page';
 
@@ -203,5 +204,50 @@ describe('invitations list', () => {
     } finally {
       window.removeEventListener('interview:toast', onToast);
     }
+  });
+  it('AC3.4: failed create / send / revoke toast an i18n sentence, never the server message', async () => {
+    nav.state.search = `campaign=${A1}`;
+    const boom = new ApiRequestError('Internal stack xyz', 500);
+    candidatesApi.generateCandidateInvite.mockRejectedValue(boom);
+    mailApi.getCampaignMailSnapshot.mockResolvedValue({ content_snapshot: { subject: 'S', body: 'B' } });
+    candidatesApi.sendInvitationEmail.mockRejectedValue(boom);
+    candidatesApi.revokeCandidateInvite.mockRejectedValue(boom);
+    const toasts: string[] = [];
+    const onToast = (event: Event) => toasts.push(String((event as CustomEvent<{ message: unknown }>).detail.message));
+    const onConfirm = (event: Event) => (event as CustomEvent<{ resolve: (ok: boolean) => void }>).detail.resolve(true);
+    window.addEventListener('interview:toast', onToast);
+    window.addEventListener('interview:confirm', onConfirm);
+    try {
+      renderPage();
+      await screen.findAllByText('Trần B');
+      const [none, pending] = Array.from(screen.getByRole('table').querySelectorAll('[data-row-actions]')) as HTMLElement[];
+      fireEvent.click(within(none).getByRole('button', { name: 'Tạo link & gửi mail' }));
+      await waitFor(() => expect(toasts).toHaveLength(1));
+      fireEvent.click(within(pending).getByRole('button', { name: 'Gửi lại' }));
+      await waitFor(() => expect(toasts).toHaveLength(2));
+      fireEvent.keyDown(within(pending).getByRole('button', { name: 'Thao tác khác' }), { key: 'Enter' });
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Thu hồi' }));
+      await waitFor(() => expect(toasts).toHaveLength(3));
+      expect(toasts).toEqual(Array(3).fill('Máy chủ đang lỗi. Thử lại sau.'));
+      expect(toasts.join(' ')).not.toContain('stack xyz');
+    } finally {
+      window.removeEventListener('interview:toast', onToast);
+      window.removeEventListener('interview:confirm', onConfirm);
+    }
+  });
+
+  it('AC3.7: ?highlight= tints the whole <tr> of that candidate, not just the first cell', async () => {
+    nav.state.search = `campaign=${A1}&highlight=cand-2`;
+    Element.prototype.scrollIntoView = vi.fn(); // jsdom has none
+    renderPage();
+    await screen.findAllByText('Trần B');
+    const rows = Array.from(screen.getByRole('table').querySelectorAll('tbody tr'));
+    const target = rows.find((r) => r.textContent?.includes('Trần B')) as HTMLElement;
+    const other = rows.find((r) => r.textContent?.includes('Lê C')) as HTMLElement;
+    expect(target.className).toContain('bg-accent/10');
+    expect(other.className).not.toContain('bg-accent/10');
+    const firstCell = target.querySelector('td > div') as HTMLElement;
+    expect(firstCell.id).toBe('invite-row-cand-2');
+    expect(firstCell.className).not.toMatch(/border-l-4|bg-accent/);
   });
 });

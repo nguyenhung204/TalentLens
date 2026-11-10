@@ -21,9 +21,12 @@ export function previewBulkAudience(input: BulkAudienceInput) {
 
 /**
  * Sends to everyone the filter resolves to now. `expected_count` is the number
- * HR confirmed; the gateway answers 409 when the audience grew past it.
+ * HR confirmed; `expected_hash` is the audience the preview showed. The gateway
+ * answers 409 when the audience differs from either.
  */
-export function bulkSendByFilter(input: BulkAudienceInput & BulkContent & { expected_count: number }) {
+export function bulkSendByFilter(
+  input: BulkAudienceInput & BulkContent & { expected_count: number; expected_hash?: string },
+) {
   return postJson<BulkSendByFilterResult>(
     '/mail/bulk-send/by-filter',
     withoutEmptyQuery(input),

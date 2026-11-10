@@ -17,7 +17,7 @@ export type BulkSendOutcome = 'sent' | 'changed' | 'failed';
 
 /**
  * Sends the confirmed batch. "All matching" goes through `by-filter` with the
- * count HR saw; a 409 means the audience grew, so the preview is reloaded and
+ * count and hash HR saw; a 409 means the audience changed, so the preview is reloaded and
  * HR confirms the new number. Hand-picked goes through `invite_ids`.
  */
 export function useBulkSend(orgId: string | null | undefined, recipients: BulkAudienceState) {
@@ -29,7 +29,9 @@ export function useBulkSend(orgId: string | null | undefined, recipients: BulkAu
    * Last 409: the count HR had confirmed, how many times the audience had been
    * fetched by then, and which audience (campaign/scope/search/mode) it was for.
    */
-  const [changed, setChanged] = useState<{ from: number; fetches: number; audience: string } | null>(null);
+  const [changed, setChanged] = useState<{ from: number; fetches: number; audience: string; hash: string | null } | null>(
+    null,
+  );
   const audience = [recipients.campaignId, recipients.scope, recipients.q, recipients.mode].join('|');
   // Another audience was picked after the 409: that notice no longer applies.
   if (changed !== null && changed.audience !== audience) setChanged(null);
@@ -41,6 +43,12 @@ export function useBulkSend(orgId: string | null | undefined, recipients: BulkAu
   // Sending stays locked until an audience fetched after the 409 is on screen.
   // Counted in fetches, not ms: a recount landing in the same millisecond still counts.
   const awaitingFresh = changed !== null && fetches <= changed.fetches;
+  // Same count, different people: only the hash tells.
+  const listChanged =
+    changed !== null &&
+    !awaitingFresh &&
+    changed.from === recipients.recipientCount &&
+    (recipients.audience?.audience_hash ?? null) !== changed.hash;
 
   async function send(template: BulkTemplateState): Promise<BulkSendOutcome> {
     if (!orgId || recipients.recipientCount === 0 || recipients.overCap) return 'failed';
@@ -60,6 +68,7 @@ export function useBulkSend(orgId: string | null | undefined, recipients: BulkAu
               mailed: recipients.scope,
               q: recipients.q,
               expected_count: recipients.recipientCount,
+              expected_hash: recipients.audience?.audience_hash ?? undefined,
               ...content,
             })
           : {
@@ -84,7 +93,12 @@ export function useBulkSend(orgId: string | null | undefined, recipients: BulkAu
       return 'sent';
     } catch (err) {
       if (err instanceof ApiRequestError && err.status === 409) {
-        setChanged({ from: recipients.recipientCount, fetches, audience });
+        setChanged({
+          from: recipients.recipientCount,
+          fetches,
+          audience,
+          hash: recipients.audience?.audience_hash ?? null,
+        });
         showToast(t('hrViews.bulk.changed'), 'warning');
         await recipients.audienceQuery.refetch();
         return 'changed';
@@ -106,5 +120,5 @@ export function useBulkSend(orgId: string | null | undefined, recipients: BulkAu
     setChanged(null);
   }
 
-  return { send, sending, result, reset, changed, awaitingFresh };
+  return { send, sending, result, reset, changed, awaitingFresh, listChanged };
 }
