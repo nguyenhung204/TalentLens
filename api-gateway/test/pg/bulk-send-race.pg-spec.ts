@@ -27,14 +27,17 @@ describe('by-filter concurrency on real PostgreSQL', () => {
     expectedCount: number;
   };
   const inviteIds: string[] = [];
+  let fx: Fixtures;
+  let world: { hrId: string; org: string; campaign: string };
 
   beforeAll(async () => {
     ctx = await createPgContext();
     await resetDatabase(ctx.db);
-    const fx = new Fixtures(ctx.db);
+    fx = new Fixtures(ctx.db);
     const hr = await fx.user('hr-race@seed.test', ['recruiter']);
     const org = await fx.org(hr.id);
     const campaign = await fx.campaign(org, hr.id, null);
+    world = { hrId: hr.id, org, campaign };
     for (let i = 0; i < RECIPIENTS; i += 1) {
       const cand = await fx.candidate(org, `race-${i}@seed.test`);
       await fx.campaignCandidate(campaign, cand);
@@ -89,5 +92,74 @@ describe('by-filter concurrency on real PostgreSQL', () => {
     expect(await check('not_mailed')).toBe(false);
     expect(await check('mailed')).toBe(true);
     expect(await check('all')).toBe(true);
+  });
+
+  /** Polls pg_stat_activity until `pid` waits on a lock (max 5 s). */
+  async function waitUntilBlocked(pid: number): Promise<void> {
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
+      const r = await ctx.db.query<{ wait_event_type: string | null }>(
+        `SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1`,
+        [pid],
+      );
+      if (r.rows[0]?.wait_event_type === 'Lock') return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error(`pid ${pid} never waited on a lock within 5 s`);
+  }
+
+  it('tx B waits on the FOR UPDATE lock of tx A, then sees its delivery (job 006, AC2.5)', async () => {
+    const cand = await fx.candidate(world.org, 'race-lock@seed.test');
+    await fx.campaignCandidate(world.campaign, cand);
+    const inviteId = await fx.invite(
+      world.campaign,
+      cand,
+      'race-lock-tok',
+      THREE_DAYS,
+    );
+    const mail = new MailRepository(ctx.db);
+    const now = new Date();
+    const a = await ctx.db.getClient();
+    const b = await ctx.db.getClient();
+    try {
+      const pidB = (
+        await b.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+      ).rows[0].pid;
+      await a.query('BEGIN');
+      expect(
+        await audienceRepo.isSendable(a, inviteId, now, 'not_mailed'),
+      ).toBe(true);
+      await mail.upsertDelivery(a, {
+        organizationId: world.org,
+        inviteId,
+        campaignId: world.campaign,
+        candidateId: cand,
+        createdBy: world.hrId,
+        recipient: 'race-lock@seed.test',
+        sender: 'hr-race@seed.test',
+        subject: 'A',
+        body: 'A',
+        idempotencyKey: `race-lock-${inviteId}`,
+        status: 'QUEUED',
+      });
+
+      await b.query('BEGIN');
+      const pendingB = audienceRepo.isSendable(b, inviteId, now, 'not_mailed');
+      await waitUntilBlocked(pidB);
+
+      await a.query('COMMIT');
+      expect(await pendingB).toBe(false);
+      await b.query('COMMIT');
+    } finally {
+      await a.query('ROLLBACK').catch(() => undefined);
+      await b.query('ROLLBACK').catch(() => undefined);
+      a.release();
+      b.release();
+    }
+    const n = await ctx.db.query<{ n: number }>(
+      `SELECT COUNT(*)::int AS n FROM email_deliveries WHERE invite_id = $1`,
+      [inviteId],
+    );
+    expect(n.rows[0].n).toBe(1);
   });
 });
