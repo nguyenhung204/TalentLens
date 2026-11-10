@@ -30,7 +30,13 @@ const EN = catalog('en');
 const LOCAL = catalog(LANG);
 const KEY_BY_EN = new Map();
 for (const [k, v] of Object.entries(EN)) if (!KEY_BY_EN.has(v)) KEY_BY_EN.set(v, k);
+// English strings shared by several keys with different local text: the key the legacy flows mean.
+const LBL_KEY_OVERRIDE = {
+  Next: 'common.next',
+  Disconnected: 'interview.idleTitle', // paused-overlay heading, not the status chip
+};
 export function lbl(en) {
+  if (LBL_KEY_OVERRIDE[en]) return t(LBL_KEY_OVERRIDE[en]);
   // Refuse strings that map to several keys with different local text: the first key
   // would be a guess. Use t(key) for those.
   const keys = Object.keys(EN).filter((k) => EN[k] === en);
