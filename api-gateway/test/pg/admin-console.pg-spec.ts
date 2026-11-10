@@ -95,9 +95,10 @@ describe('admin users console SQL (job 005 P4)', () => {
   it('two concurrent cross-demotions: exactly one wins, one LAST_ADMIN, one admin left (AC4.4)', async () => {
     const a = await fx.user('a@pgtest.dev', ['admin']);
     const b = await fx.user('b@pgtest.dev', ['admin']);
+    // Demote to recruiter: an empty role set is NO_ROLES since job 006.
     const results = await Promise.allSettled([
-      roles.execute(a.id, b.id, { admin: false, recruiter: false }),
-      roles.execute(b.id, a.id, { admin: false, recruiter: false }),
+      roles.execute(a.id, b.id, { admin: false, recruiter: true }),
+      roles.execute(b.id, a.id, { admin: false, recruiter: true }),
     ]);
     const ok = results.filter((r) => r.status === 'fulfilled');
     const failed = results.filter(
