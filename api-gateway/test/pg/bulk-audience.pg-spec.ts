@@ -187,6 +187,65 @@ describe('bulk audience / by-filter on real PostgreSQL', () => {
     expect(await deliveries(w.orgB)).toBe(beforeB);
   });
 
+  it('same count, different people after the preview: old hash -> 409, new hash sends the new set (job 006, AC2.4)', async () => {
+    const addPending = async (tag: string): Promise<string> => {
+      const cand = await ctx.db.query<{ id: string }>(
+        `INSERT INTO candidates (organization_id, email, full_name)
+         VALUES ($1, $2, $3) RETURNING id`,
+        [w.orgA, `${tag}@seed.test`, tag],
+      );
+      await ctx.db.query(
+        `INSERT INTO campaign_candidates (campaign_id, candidate_id) VALUES ($1, $2)`,
+        [w.a1, cand.rows[0].id],
+      );
+      const inv = await ctx.db.query<{ id: string }>(
+        `INSERT INTO invites (campaign_id, candidate_id, token, expires_at)
+         VALUES ($1, $2, $3, NOW() + INTERVAL '3 days') RETURNING id`,
+        [w.a1, cand.rows[0].id, `${tag}-tok`],
+      );
+      return inv.rows[0].id;
+    };
+    // Earlier tests mailed the whole not_mailed audience: start from two.
+    const keep = await addPending('hash-keep');
+    const dropped = await addPending('hash-drop');
+    const preview = await audience.execute(base());
+    expect(preview.eligible).toBe(2);
+    expect(preview.audience_hash).toMatch(/^[0-9a-f]{64}$/);
+
+    await ctx.db.query(`UPDATE invites SET status = 'REVOKED' WHERE id = $1`, [
+      dropped,
+    ]);
+    const added = await addPending('hash-new');
+    const before = await deliveries(w.orgA);
+
+    await expect(
+      byFilter.execute({
+        ...base(),
+        expectedCount: 2,
+        expectedHash: preview.audience_hash!,
+      }),
+    ).rejects.toThrow(new ConflictException('Audience changed'));
+    expect(await deliveries(w.orgA)).toBe(before);
+
+    const fresh = await audience.execute(base());
+    expect(fresh.eligible).toBe(2);
+    expect(fresh.audience_hash).not.toBe(preview.audience_hash);
+    const sent = await byFilter.execute({
+      ...base(),
+      expectedCount: 2,
+      expectedHash: fresh.audience_hash!,
+    });
+    expect(sent).toMatchObject({ succeeded: 2, failed: 0, skipped_stale: 0 });
+    const mailed = await ctx.db.query<{ invite_id: string }>(
+      `SELECT invite_id FROM email_deliveries
+        WHERE invite_id = ANY($1::uuid[]) ORDER BY invite_id`,
+      [[keep, dropped, added]],
+    );
+    expect(mailed.rows.map((r) => r.invite_id).sort()).toEqual(
+      [keep, added].sort(),
+    );
+  });
+
   it('AC3.4 audience above 500 -> 400 Audience exceeds 500 recipients', async () => {
     await resetDatabase(ctx.db);
     const fx = new Fixtures(ctx.db);

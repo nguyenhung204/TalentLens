@@ -60,6 +60,7 @@ export class MailBulkController {
       mailed: dto.mailed,
       q: dto.q,
       expectedCount: dto.expected_count,
+      expectedHash: dto.expected_hash,
       subject: dto.subject,
       body: dto.body,
       designHtml: dto.design_html,

@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
+import { audienceHash } from '../domain/bulk-audience-rules';
 import { BulkSendByFilterUseCase } from './bulk-send-by-filter.use-case';
 
 const ORG = '00000000-0000-4000-8000-000000000001';
@@ -131,5 +132,62 @@ describe('BulkSendByFilterUseCase', () => {
       new BadRequestException('Audience exceeds 500 recipients'),
     );
     expect(bulkSend.execute).not.toHaveBeenCalled();
+  });
+
+  describe('with expected_hash (job 006, AC2.3)', () => {
+    it('matching hash and count -> sends the resolved ids, skipped_stale 0', async () => {
+      const { useCase, bulkSend } = build(ids(100));
+      const result = await useCase.execute({
+        ...command,
+        expectedHash: audienceHash(ids(100)),
+      });
+      expect(bulkSend.execute).toHaveBeenCalledWith(
+        expect.objectContaining({ inviteIds: ids(100) }),
+      );
+      expect(result.skipped_stale).toBe(0);
+    });
+
+    it('same count, different people -> 409, nothing sent', async () => {
+      const swapped = [...ids(99), 'inv-new'];
+      const { useCase, bulkSend } = build(swapped);
+      await expect(
+        useCase.execute({ ...command, expectedHash: audienceHash(ids(100)) }),
+      ).rejects.toThrow(new ConflictException('Audience changed'));
+      expect(bulkSend.execute).not.toHaveBeenCalled();
+    });
+
+    it('hash matches but expected_count differs -> 409', async () => {
+      const { useCase, bulkSend } = build(ids(100));
+      await expect(
+        useCase.execute({
+          ...command,
+          expectedCount: 99,
+          expectedHash: audienceHash(ids(100)),
+        }),
+      ).rejects.toThrow(ConflictException);
+      expect(bulkSend.execute).not.toHaveBeenCalled();
+    });
+
+    it('fewer than previewed -> 409, not send-the-rest', async () => {
+      const { useCase, bulkSend } = build(ids(97));
+      await expect(
+        useCase.execute({ ...command, expectedHash: audienceHash(ids(100)) }),
+      ).rejects.toThrow(ConflictException);
+      expect(bulkSend.execute).not.toHaveBeenCalled();
+    });
+
+    it('over 500 -> 400 before the hash is compared', async () => {
+      const { useCase, bulkSend } = build(ids(501));
+      await expect(
+        useCase.execute({
+          ...command,
+          expectedCount: 500,
+          expectedHash: '0'.repeat(64),
+        }),
+      ).rejects.toThrow(
+        new BadRequestException('Audience exceeds 500 recipients'),
+      );
+      expect(bulkSend.execute).not.toHaveBeenCalled();
+    });
   });
 });
