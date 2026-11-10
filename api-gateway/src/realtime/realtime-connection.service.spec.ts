@@ -236,6 +236,59 @@ describe('RealtimeConnectionService session revocation (job 006, B5d)', () => {
     }
   });
 
+  it('deadline is literally 2000 ms (pinned, not via the constant) (R2 tester)', async () => {
+    expect(HANDSHAKE_REVOCATION_TIMEOUT_MS).toBe(2000);
+    jest.useFakeTimers();
+    try {
+      const revocation = new TokenRevocationService(
+        { get: jest.fn(() => new Promise(() => undefined)) } as never,
+        { accessTtlSeconds: 900 } as never,
+        { revokeAll: jest.fn() } as never,
+      );
+      const { client } = setup();
+      const service = new RealtimeConnectionService(
+        {
+          verify: () => ({ sub: USER, email: 'c@corp.vn', roles: [], iat_ms: 1 }),
+        } as unknown as JwtService,
+        revocation,
+      );
+      let done = false;
+      const pending = service.resolveHandshake(client).then(() => {
+        done = true;
+      });
+      await jest.advanceTimersByTimeAsync(1999);
+      expect(done).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+      await pending;
+      expect(done).toBe(true);
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('a prompt revoked answer is honoured and leaves no timer behind (R2 tester)', async () => {
+    jest.useFakeTimers();
+    try {
+      const revocation = new TokenRevocationService(
+        { get: jest.fn().mockResolvedValue('1') } as never,
+        { accessTtlSeconds: 900 } as never,
+        { revokeAll: jest.fn() } as never,
+      );
+      const { client } = setup();
+      const service = new RealtimeConnectionService(
+        {
+          verify: () => ({ sub: USER, email: 'c@corp.vn', roles: [], iat_ms: 1 }),
+        } as unknown as JwtService,
+        revocation,
+      );
+      await service.resolveHandshake(client);
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('Redis GET down: the real service fails open, the socket connects (I7)', async () => {
     const revocation = new TokenRevocationService(
       { get: jest.fn().mockRejectedValue(new Error('ECONNREFUSED')) } as never,
