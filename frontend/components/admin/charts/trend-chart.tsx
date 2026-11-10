@@ -92,7 +92,7 @@ export function SeriesLegend({
           <span aria-hidden="true" className="inline-block h-2 w-3 rounded-sm" style={{ background: s.color }} />
           <span>{t(s.labelKey)}</span>
           {values && s.key in values && (
-            <span className="font-medium tabular-nums text-foreground" data-legend-value={values[s.key] ?? ''}>
+            <span className="font-medium tabular-nums text-foreground" data-legend-value={values[s.key] ?? undefined}>
               {formatNumber(values[s.key], locale, s.digits ?? 0)}
             </span>
           )}
