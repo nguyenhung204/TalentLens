@@ -5,10 +5,12 @@
  * Nothing here sends mail unless every recipient is an @resend.dev sandbox box.
  */
 
-import { lbl, reEsc } from './e2e_config.mjs';
+import { reEsc, t } from './e2e_config.mjs';
+import { L } from './e2e_ui_labels.mjs';
 import { api, record, sameWithin, step, visit } from './e2e_ui_kit.mjs';
 
-const starts = (en) => new RegExp(`^${reEsc(lbl(en))}`);
+const starts = (key) => new RegExp(`^${reEsc(t(key))}`);
+const startsBefore = (key, marker) => new RegExp(`^${reEsc(t(key).split(marker)[0])}`);
 const HEX64 = /^[0-9a-f]{64}$/;
 
 function assert(cond, message) {
@@ -22,7 +24,7 @@ export async function hrLists(ctx) {
   const { page, bag } = ctx.hr;
   await step('A4.campaign-filter', page, async () => {
     await visit(page, bag, '/candidates');
-    const select = page.getByLabel(lbl('Campaign'));
+    const select = page.getByLabel(t(L.campaign));
     const ids = await select.locator('option').evaluateAll((os) => os.map((o) => o.value).filter(Boolean));
     if (!ids.length) return { note: 'organisation has no campaign' };
     ctx.campaignId = ids[0];
@@ -31,9 +33,9 @@ export async function hrLists(ctx) {
   });
   if (!ctx.campaignId) return;
   await step('A4.paging-back-forward', page, async () => {
-    await page.getByRole('button', { name: lbl('List'), exact: true }).click();
+    await page.getByRole('button', { name: t(L.viewList), exact: true }).click();
     await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
-    const next = page.getByRole('button', { name: lbl('Next'), exact: true });
+    const next = page.getByRole('button', { name: t(L.next), exact: true });
     if (!(await next.count()) || (await next.first().isDisabled())) return { note: 'only one page of candidates' };
     const first = await firstRowText(page);
     await next.first().click();
@@ -49,7 +51,7 @@ export async function hrLists(ctx) {
   });
   await step('A4.group-view', page, async () => {
     await visit(page, bag, '/candidates');
-    await page.getByRole('button', { name: lbl('By campaign'), exact: true }).click();
+    await page.getByRole('button', { name: t(L.viewGroup), exact: true }).click();
     const header = page.locator('button[aria-expanded]').first();
     await header.waitFor({ timeout: 10000 });
     if ((await header.getAttribute('aria-expanded')) === 'false') await header.click();
@@ -57,7 +59,7 @@ export async function hrLists(ctx) {
   });
   await step('A4.clear-filters', page, async () => {
     await visit(page, bag, '/interviews?fit=low');
-    const clear = page.getByRole('button', { name: lbl('Clear filters') });
+    const clear = page.getByRole('button', { name: t(L.clearFilters) });
     if (!(await clear.count())) return { note: 'fit=low already has rows, nothing to clear' };
     await clear.first().click();
     await page.waitForURL((u) => !u.searchParams.has('fit'), { timeout: 10000 });
@@ -84,7 +86,7 @@ export async function hrInvites(ctx) {
   });
   await step('A5bc.bulk-drawer', page, async () => {
     await visit(page, bag, `/mail?campaign=${camp}`);
-    await page.getByRole('button', { name: lbl('Send bulk invitations') }).click();
+    await page.getByRole('button', { name: t(L.bulkOpen) }).click();
     const dialog = page.getByRole('dialog');
     const audience = page.waitForResponse((r) => r.url().includes('/mail/bulk-send/audience') && r.ok(), { timeout: 15000 });
     await dialog.waitFor();
@@ -97,9 +99,9 @@ export async function hrInvites(ctx) {
       await page.keyboard.press('Escape');
       return { note: `eligible = ${body.eligible}: the confirm step is not reachable` };
     }
-    await dialog.getByRole('button', { name: starts('Continue: choose content') }).click();
-    await dialog.getByRole('button', { name: starts('Preview invitation') }).click();
-    const send = dialog.getByRole('button', { name: new RegExp(`^${reEsc(lbl('Send in bulk ({count} candidate(s))').split('{count}')[0])}`) });
+    await dialog.getByRole('button', { name: starts(L.bulkNextContent) }).click();
+    await dialog.getByRole('button', { name: starts(L.bulkPreview) }).click();
+    const send = dialog.getByRole('button', { name: startsBefore(L.bulkSend, '{count}') });
     await send.waitFor({ timeout: 15000 });
     ctx.sendButtonSeen = true; // never clicked here: only A5e may send, and only to @resend.dev
     await page.keyboard.press('Escape');
@@ -137,11 +139,11 @@ export async function hrInvites(ctx) {
     assert(stale.status === 409, `wrong hash answered ${stale.status}, wanted 409`);
     assert((await mailTotal()) === before, '/hr/mail changed after a refused send');
     await visit(page, bag, `/mail?campaign=${camp}`);
-    await page.getByRole('button', { name: lbl('Send bulk invitations') }).click();
+    await page.getByRole('button', { name: t(L.bulkOpen) }).click();
     const dialog = page.getByRole('dialog');
-    await dialog.getByRole('button', { name: starts('Continue: choose content') }).click();
-    await dialog.getByRole('button', { name: starts('Preview invitation') }).click();
-    await dialog.getByRole('button', { name: new RegExp(`^${reEsc(lbl('Send in bulk ({count} candidate(s))').split('{count}')[0])}`) }).click();
+    await dialog.getByRole('button', { name: starts(L.bulkNextContent) }).click();
+    await dialog.getByRole('button', { name: starts(L.bulkPreview) }).click();
+    await dialog.getByRole('button', { name: startsBefore(L.bulkSend, '{count}') }).click();
     await dialog.getByText(new RegExp(`\\b${ctx.audience.eligible}\\b`)).first().waitFor({ timeout: 30000 });
   });
 }
@@ -169,7 +171,7 @@ export async function incidents(ctx) {
     await row.locator('button').first().click();
     const dialog = page.getByRole('dialog');
     await dialog.waitFor();
-    const retry = dialog.getByRole('button', { name: lbl('Retry') });
+    const retry = dialog.getByRole('button', { name: t(L.outboxRetry) });
     if (!(await retry.count())) return { note: 'first outbox row is not failed' };
     await dialog.locator('.overflow-y-auto').evaluate((el) => { el.scrollTop = el.scrollHeight / 2; });
     await retry.waitFor({ state: 'visible' });
@@ -208,16 +210,17 @@ export async function charts(ctx) {
     const total = trend.buckets.reduce((s, x) => s + (x.completed || 0), 0);
     assert(trend.buckets.every((x) => x.completedOfCreated <= x.created), 'completedOfCreated above created');
     await visit(page, bag, '/admin/monitor/sessions');
-    await page.getByText(lbl('Total, {range}').replace('{range}', lbl('7 days'))).first().waitFor({ timeout: 15000 });
-    const item = page.locator('li', { hasText: lbl('Completed') }).first();
-    const shown = Number((await item.innerText()).replace(/\D+/g, ' ').trim().split(' ').pop());
+    await page.getByText(t(L.legendTotal).replace('{range}', t(L.range7d))).first().waitFor({ timeout: 15000 });
+    const item = page.locator('li', { hasText: t(L.seriesCompleted) }).first();
+    // Raw number from the data attribute: the visible text is locale-formatted (1.234 / 1,234).
+    const shown = Number(await item.locator('[data-legend-value]').first().getAttribute('data-legend-value'));
     assert(shown === total, `legend ${shown} != API total ${total}`);
     const bars = await page.locator('.recharts-bar-rectangle path, .recharts-bar-rectangle rect').count();
     assert(total === 0 || bars > 0, 'no bar drawn although the API has data');
   });
   await step('A11.completion-rate', page, async () => {
     await visit(page, bag, '/admin/analytics');
-    await page.getByText(lbl('Completion rate'), { exact: false }).first().waitFor({ timeout: 15000 });
+    await page.getByText(t(L.completionRate), { exact: false }).first().waitFor({ timeout: 15000 });
     const text = await page.locator('body').innerText();
     const pct = [...text.matchAll(/(\d+(?:[.,]\d+)?)\s*%/g)].map((m) => Number(m[1].replace(',', '.')));
     assert(pct.every((p) => p <= 100), `a rate above 100%: ${pct.join(', ')}`);

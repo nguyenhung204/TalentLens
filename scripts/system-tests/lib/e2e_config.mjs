@@ -31,9 +31,21 @@ const LOCAL = catalog(LANG);
 const KEY_BY_EN = new Map();
 for (const [k, v] of Object.entries(EN)) if (!KEY_BY_EN.has(v)) KEY_BY_EN.set(v, k);
 export function lbl(en) {
+  // Refuse strings that map to several keys with different local text: the first key
+  // would be a guess. Use t(key) for those.
+  const keys = Object.keys(EN).filter((k) => EN[k] === en);
+  if (new Set(keys.map((k) => LOCAL[k])).size > 1) {
+    throw new Error(`lbl("${en}") is ambiguous (${keys.join(', ')}); use t(key)`);
+  }
   const key = KEY_BY_EN.get(en);
   return (key && LOCAL[key]) || en;
 }
+/** Label by explicit i18n key (the only safe form for new flows). Throws on a missing key. */
+export function t(key) {
+  if (!(key in LOCAL)) throw new Error(`i18n key not found for ${LANG}: ${key}`);
+  return LOCAL[key];
+}
+export const labelAudit = (keys) => keys.map((k) => ({ key: k, en: EN[k], local: LOCAL[k] }));
 export const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 mkdirSync(OUT, { recursive: true });

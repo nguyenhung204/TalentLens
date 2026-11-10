@@ -11,10 +11,14 @@
  * Exit code 1 when any step FAILs; NOTE (missing data) is not a failure.
  */
 
+import { spawnSync } from 'child_process';
+import { isAbsolute, join, relative } from 'path';
+
 process.env.E2E_LANG ??= 'vi';
 const DRY = process.argv.includes('--dry-run');
 
-const { playwright, GATEWAY, FRONTEND, HEADED, LANG, lbl, reEsc, sleep } = await import('./lib/e2e_config.mjs');
+const { playwright, GATEWAY, FRONTEND, HEADED, LANG, OUT, ROOT, labelAudit, reEsc, sleep, t } = await import('./lib/e2e_config.mjs');
+const { L } = await import('./lib/e2e_ui_labels.mjs');
 const kit = await import('./lib/e2e_ui_kit.mjs');
 const flows = await import('./lib/e2e_ui_flows.mjs');
 const { api, B_PASSWORD, CREDS, login, record, registerCandidate, saveReport, step, tryLogin, visit } = kit;
@@ -55,9 +59,9 @@ async function auditCount(ctx, action) {
   return (JSON.stringify(res.data).match(new RegExp(reEsc(action), 'g')) || []).length;
 }
 
-async function confirmDialog(page, buttonEn) {
+async function confirmDialog(page, buttonText) {
   const dialog = page.getByRole('dialog').last();
-  await dialog.getByRole('button', { name: lbl(buttonEn), exact: true }).click();
+  await dialog.getByRole('button', { name: buttonText, exact: true }).click();
 }
 
 async function openUserRow(ctx, email) {
@@ -99,17 +103,17 @@ async function roleChange(ctx) {
     await b.page.goto(`${FRONTEND}/candidate`, { waitUntil: 'domcontentloaded' });
     await b.page.evaluate(() => { window.__e2e = 1; });
     await openUserRow(ctx, ctx.bEmail);
-    await admin.page.getByRole('button', { name: lbl('Details') }).first().click();
-    await admin.page.getByRole('switch', { name: lbl('Recruiter') }).click();
-    await confirmDialog(admin.page, 'Grant');
-    await admin.page.getByText(lbl('Roles updated')).first().waitFor({ timeout: 10000 }).catch(() => {});
+    await admin.page.getByRole('button', { name: t(L.details) }).first().click();
+    await admin.page.getByRole('switch', { name: t(L.recruiter) }).click();
+    await confirmDialog(admin.page, t(L.grantConfirm));
+    await admin.page.getByText(t(L.rolesSaved)).first().waitFor({ timeout: 10000 }).catch(() => {});
     await b.page.locator('nav a[href^="/"]').first().click();
     await b.page.locator('a[href="/candidates"]').first().waitFor({ timeout: 15000 });
     assert((await b.page.evaluate(() => window.__e2e)) === 1, 'page reloaded: marker lost');
   });
   await step('A7.role-revoke-without-reload', admin.page, async () => {
-    await admin.page.getByRole('switch', { name: lbl('Recruiter') }).click();
-    await confirmDialog(admin.page, 'Remove');
+    await admin.page.getByRole('switch', { name: t(L.recruiter) }).click();
+    await confirmDialog(admin.page, t(L.revokeConfirm));
     await admin.page.waitForTimeout(1500);
     await b.page.locator('nav a[href^="/"]').first().click();
     await b.page.locator('a[href="/candidates"]').first().waitFor({ state: 'detached', timeout: 15000 });
@@ -119,8 +123,8 @@ async function roleChange(ctx) {
     const hr = await findUser(ctx, CREDS.hr.email);
     if (!hr || hr.roles.length !== 1 || hr.roles[0] !== 'recruiter') return { note: `seed HR roles are ${JSON.stringify(hr && hr.roles)}, not recruiter-only` };
     await openUserRow(ctx, CREDS.hr.email);
-    await admin.page.getByRole('button', { name: lbl('Details') }).first().click();
-    const sw = admin.page.getByRole('switch', { name: lbl('Recruiter') });
+    await admin.page.getByRole('button', { name: t(L.details) }).first().click();
+    const sw = admin.page.getByRole('switch', { name: t(L.recruiter) });
     await sw.waitFor();
     assert(await sw.isDisabled(), 'recruiter switch is enabled for a recruiter-only user');
   });
@@ -134,24 +138,25 @@ async function lockUnlock(ctx) {
     const user = await openUserRow(ctx, ctx.bEmail);
     await admin.page.getByTestId(`lock-${user.id}`).click();
     const dialog = admin.page.getByRole('dialog').last();
-    await dialog.getByLabel(lbl('Reason')).fill('e2e 006');
-    await dialog.getByRole('button', { name: lbl('Lock'), exact: true }).click();
-    await admin.page.getByText(lbl('Account locked'), { exact: false }).first().waitFor({ timeout: 10000 });
+    await dialog.getByLabel(t(L.lockReason)).fill('e2e 006');
+    await dialog.getByRole('button', { name: t(L.lock), exact: true }).click();
+    // Either toast: the plain one, or the "deferred" one when the Redis write was postponed.
+    await admin.page.getByText(new RegExp(`${reEsc(t(L.locked))}|${reEsc(t(L.lockedDeferred))}`)).first().waitFor({ timeout: 10000 });
     await b.page.goto(`${FRONTEND}/candidate`, { waitUntil: 'domcontentloaded' }).catch(() => {});
     await b.page.locator('nav a[href^="/"]').first().click().catch(() => {});
     await b.page.waitForURL((u) => u.pathname.startsWith('/login'), { timeout: 5000 });
-    const notice = lbl('Your session was revoked. If you cannot sign in again, contact an administrator.');
+    const notice = t(L.loginRevoked);
     await b.page.getByText(notice, { exact: false }).first().waitFor({ timeout: 5000 });
   });
   await step('A8.locked-login-refused', admin.page, async () => {
     const res = await tryLogin(ctx.browser, { email: ctx.bEmail, password: B_PASSWORD });
     assert(res.status === 403, `locked login answered ${res.status}`);
-    assert(res.text.includes(lbl('This account is locked. Contact an administrator.')), 'no "account locked" text on the login page');
+    assert(res.text.includes(t(L.loginDisabled)), 'no "account locked" text on the login page');
   });
   await step('A8.unlock-login-within-2s', admin.page, async () => {
     await openUserRow(ctx, ctx.bEmail);
-    await admin.page.getByRole('button', { name: lbl('Unlock'), exact: true }).first().click();
-    await confirmDialog(admin.page, 'Unlock');
+    await admin.page.getByRole('button', { name: t(L.unlock), exact: true }).first().click();
+    await confirmDialog(admin.page, t(L.unlock));
     const t0 = Date.now();
     let status = 0;
     while (Date.now() - t0 < 2500) {
@@ -180,10 +185,11 @@ async function rateLimit(ctx) {
     return items.find((i) => i.endpointPattern === '/mail/ai/*' && i.httpMethod === 'POST');
   };
   const before = await original();
+  if (before) ctx.rateOriginal = { id: before.id, maxRequests: before.maxRequests, windowSeconds: before.windowSeconds, exempt: before.exempt };
   const save = async (value) => {
     const row = admin.page.locator('tr[data-testid="rate-limit-/mail/ai/*"]', { hasText: 'POST' }).first();
     await row.locator('input[type=number]').first().fill(String(value));
-    await row.getByRole('button', { name: lbl('Save') }).click();
+    await row.getByRole('button', { name: t(L.rateSave) }).click();
     await admin.page.waitForFunction(([v]) => document.body.innerText.includes(String(v)), [value]);
     await admin.page.waitForTimeout(800);
   };
@@ -201,21 +207,60 @@ async function rateLimit(ctx) {
   });
 }
 
+/** Puts B and the rate limit back (via the API) whatever the earlier steps left, then asserts. */
 async function cleanup(ctx) {
   await step('A12.cleanup', ctx.admin.page, async () => {
+    const fixes = [];
+    const attempt = async (what, fn) => {
+      try { await fn(); fixes.push(what); } catch (e) { fixes.push(`${what} FAILED: ${e.message}`); }
+    };
     const user = await findUser(ctx, ctx.bEmail);
-    assert(user && !user.disabledAt, 'B is still locked');
-    assert(JSON.stringify([...user.roles].sort()) === '["candidate"]', `B roles are ${JSON.stringify(user.roles)}`);
+    if (user?.disabledAt) {
+      await attempt('unlocked B', async () => assert((await api(ctx.admin.context, 'POST', `/admin/users/${user.id}/unlock`)).status < 300, 'unlock refused'));
+    }
+    if (user && (user.roles.includes('recruiter') || user.roles.includes('admin'))) {
+      await attempt('removed B extra roles', async () => assert((await api(ctx.admin.context, 'PUT', `/admin/users/${user.id}/roles`, { admin: false, recruiter: false })).status < 300, 'role change refused'));
+    }
+    const o = ctx.rateOriginal;
+    if (o) {
+      const items = (await api(ctx.admin.context, 'GET', '/admin/rate-limits')).data?.items ?? [];
+      const now = items.find((i) => i.id === o.id);
+      if (now && (now.maxRequests !== o.maxRequests || now.windowSeconds !== o.windowSeconds || now.exempt !== o.exempt)) {
+        await attempt('restored rate limit', async () => assert((await api(ctx.admin.context, 'PATCH', `/admin/rate-limits/${o.id}`, { maxRequests: o.maxRequests, windowSeconds: o.windowSeconds, exempt: o.exempt })).status < 300, 'rate limit patch refused'));
+      }
+    }
+    const after = await findUser(ctx, ctx.bEmail);
+    assert(after && !after.disabledAt, `B is still locked (${fixes.join('; ')})`);
+    assert(JSON.stringify([...after.roles].sort()) === '["candidate"]', `B roles are ${JSON.stringify(after.roles)} (${fixes.join('; ')})`);
+    if (o) {
+      const items = (await api(ctx.admin.context, 'GET', '/admin/rate-limits')).data?.items ?? [];
+      assert(items.find((i) => i.id === o.id)?.maxRequests === o.maxRequests, `rate limit not restored (${fixes.join('; ')})`);
+    }
+    return fixes.length ? { detail: fixes.join('; ') } : undefined;
   });
+}
+
+/** Screenshots and the report may hold page text: refuse an output folder inside the repo that git would track. */
+function outDirSafe() {
+  const inside = relative(ROOT, OUT);
+  if (inside.startsWith('..') || isAbsolute(inside)) return true;
+  const ignored = spawnSync('git', ['check-ignore', '-q', '--no-index', join(OUT, 'x')], { cwd: ROOT }).status === 0;
+  if (!ignored) console.error(`E2E_OUT (${OUT}) is inside the repo and not gitignored; set E2E_OUT outside the repo or add it to .gitignore.`);
+  return ignored;
 }
 
 async function main() {
   const bEmail = `e2e006+${Date.now()}@example.com`;
   if (DRY) {
     console.log(`[dry-run] lang=${LANG} frontend=${FRONTEND} gateway=${GATEWAY} B=${bEmail}`);
+    const audit = labelAudit(Object.values(L));
+    const bad = audit.filter((a) => !a.en || !a.local);
+    for (const a of audit) console.log(`[dry-run] label ${a.key}: "${a.local}" (en "${a.en}")`);
+    if (bad.length) { console.error(`[dry-run] missing i18n keys: ${bad.map((b) => b.key).join(', ')}`); return 1; }
     console.log(`[dry-run] ${HR_PAGES.length} HR pages, ${ADMIN_PAGES.length} admin pages, ${LEGACY.length} redirects`);
     return 0;
   }
+  if (!outDirSafe()) return 2;
   const browser = await playwright.chromium.launch({ headless: !HEADED });
   const ctx = { browser, bEmail, hr: null, admin: null, b: null, orgId: null, campaignId: null };
   try {
