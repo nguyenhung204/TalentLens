@@ -244,7 +244,10 @@ describe('invitations list', () => {
     const rows = Array.from(screen.getByRole('table').querySelectorAll('tbody tr'));
     const target = rows.find((r) => r.textContent?.includes('Trần B')) as HTMLElement;
     const other = rows.find((r) => r.textContent?.includes('Lê C')) as HTMLElement;
-    expect(target.className).toContain('bg-accent/10');
+    // R2 tester: the tint sits on the cells (a bg on <tr> is painted over by cell backgrounds), not on the row itself.
+    expect(target.className).toContain('[&>td]:bg-accent/10');
+    expect(target.className).not.toMatch(/(^|\s)bg-accent\/10/);
+    expect(target.className).toContain('[&>td:first-child]:shadow-');
     expect(other.className).not.toContain('bg-accent/10');
     const firstCell = target.querySelector('td > div') as HTMLElement;
     expect(firstCell.id).toBe('invite-row-cand-2');
