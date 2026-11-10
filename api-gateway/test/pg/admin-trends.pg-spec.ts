@@ -90,6 +90,46 @@ describe('admin monitoring SQL (job 005 P2) on real PostgreSQL', () => {
       expect(result.buckets[24].failed).toBe(1);
     });
 
+    it('completedOfCreated counts by creation day: created D, completed D+1 (job 006, AC2.8)', async () => {
+      const o = await owner();
+      // Created 3 local days ago at 23:50, completed 2 days ago at 00:20.
+      const id = await sessionAtLocal(o, 3, '23:50');
+      await ctx.db.query(
+        `UPDATE interview_sessions
+            SET completed_at = ((date_trunc('day', NOW() AT TIME ZONE $2) - INTERVAL '2 day'
+                                 + TIME '00:20') AT TIME ZONE $2)
+          WHERE id = $1`,
+        [id, TZ],
+      );
+      // Same day D: one more created and still running (no completed_at).
+      await sessionAtLocal(o, 3, '10:00', 'interviewing');
+
+      const result = await trends.execute('sessions', '7d');
+      expect(result.series).toEqual([
+        'created',
+        'completed',
+        'failed',
+        'completedOfCreated',
+      ]);
+      const dayD = result.buckets[3];
+      const dayD1 = result.buckets[4];
+      expect(dayD).toMatchObject({
+        created: 2,
+        completedOfCreated: 1,
+        completed: 0,
+      });
+      expect(dayD1).toMatchObject({
+        created: 0,
+        completedOfCreated: 0,
+        completed: 1,
+      });
+      for (const b of result.buckets) {
+        expect(b.completedOfCreated as number).toBeLessThanOrEqual(
+          b.created as number,
+        );
+      }
+    });
+
     it('a session at 00:30 local (17:30Z the day before) lands in the local day', async () => {
       const o = await owner();
       await sessionAtLocal(o, 0, '00:30');
