@@ -1,7 +1,8 @@
 import { MODULE_METADATA } from '@nestjs/common/constants';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
-import { TransactionManager } from '../database';
+import { CampaignRepository, TransactionManager } from '../database';
+import { BulkAudienceRepository } from '../database/repositories/bulk-audience.repository';
 import { MailRepository } from '../database/repositories/mail.repository';
 import { MailAuthoringRepository } from '../database/repositories/mail-authoring.repository';
 import { GrpcClientService } from '../grpc-client';
@@ -45,6 +46,8 @@ describe('MailModule use-case wiring', () => {
         'CreateCustomTemplateUseCase',
         'UpdateCustomTemplateUseCase',
         'AttachCampaignMailUseCase',
+        'ResolveBulkAudienceUseCase',
+        'BulkSendByFilterUseCase',
       ]),
     );
     expect(new Set(providers).size).toBe(providers.length);
@@ -73,6 +76,8 @@ describe('MailModule use-case wiring', () => {
         { provide: GrpcClientService, useValue: {} },
         { provide: BullMQProducerService, useValue: {} },
         { provide: AdminAuditService, useValue: {} },
+        { provide: CampaignRepository, useValue: {} },
+        { provide: BulkAudienceRepository, useValue: {} },
       ],
     }).compile();
 

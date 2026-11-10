@@ -1,17 +1,18 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { ArrowClockwise, EnvelopeSimple, FileText, PaperPlaneTilt } from '@phosphor-icons/react';
+import { FileText, PaperPlaneTilt } from '@phosphor-icons/react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
-import { Badge, type BadgeVariant } from '@/components/ui/badge';
+import { Skeleton } from '@/components/ui/skeleton';
 import { MailPreview } from '@/components/mail-preview';
 import { RightDrawer, RightDrawerContent } from '@/components/ui/right-drawer';
 import { RowActionsMenu } from '@/components/row-actions-menu';
-import { listMail, resendMail, getCampaignMailSnapshot } from '@/features/mail/api';
-import type { CampaignMailSnapshot, MailCustomTemplate, MailDelivery, MailStatus } from '@/features/mail/types';
+import { getCampaignMailSnapshot } from '@/features/mail/api';
+import type { CampaignMailSnapshot, MailCustomTemplate } from '@/features/mail/types';
 import { useMailLibraryQuery, useCreateCustomMailTemplateMutation } from '@/features/mail/queries';
 import { useCampaignsQuery } from '@/hooks/queries/use-campaigns';
 import { useOrgStore } from '@/stores/org-store';
@@ -20,33 +21,28 @@ import { showToast } from '@/components/toast-stack';
 import { CustomTemplateList } from '@/components/mail/custom-template-list';
 import { CustomTemplateDrawer } from '@/components/mail/custom-template-drawer';
 import { BulkSendDrawer } from '@/components/mail/bulk-send-drawer';
-
-const statusVariant = (status: MailStatus): BadgeVariant =>
-  ['SENT', 'DELIVERED'].includes(status) ? 'success'
-  : ['FAILED', 'BOUNCED', 'COMPLAINED'].includes(status) ? 'destructive'
-  : 'warning';
-
-const statusKey: Record<MailStatus, string> = {
-  QUEUED: 'mail.delivery.queued',
-  PROCESSING: 'mail.delivery.processing',
-  RETRY_WAIT: 'mail.delivery.retry',
-  SENT: 'mail.delivery.delivered',
-  DELIVERED: 'mail.delivery.delivered',
-  BOUNCED: 'mail.delivery.bounced',
-  COMPLAINED: 'mail.delivery.complained',
-  FAILED: 'mail.delivery.failed',
-};
+import { MailHistorySection } from '@/features/mail/mail-history-section';
+import { hrKeys } from '@/features/hr-views/queries';
 
 type Tab = 'history' | 'templates';
 type TemplateMode = 'content' | 'design' | 'language' | 'rename';
 
 export default function MailPage() {
+  return (
+    <Suspense fallback={<Skeleton className="h-32 w-full" />}>
+      <MailPageInner />
+    </Suspense>
+  );
+}
+
+function MailPageInner() {
   const { t, locale } = useI18n();
   const { currentOrgId } = useOrgStore();
   const campaignsQuery = useCampaignsQuery(currentOrgId);
   const mailLibraryQuery = useMailLibraryQuery(currentOrgId);
   const createTemplate = useCreateCustomMailTemplateMutation(currentOrgId);
   const searchParams = useSearchParams();
+  const queryClient = useQueryClient();
 
   const [tab, setTab] = useState<Tab>(() =>
     searchParams.get('tab') === 'templates' ? 'templates' : 'history'
@@ -57,13 +53,6 @@ export default function MailPage() {
   const [bulkSendOpen, setBulkSendOpen] = useState(() =>
     searchParams.get('bulk') === 'true' || searchParams.get('action') === 'bulk-send'
   );
-  const [historyEpoch, setHistoryEpoch] = useState(0);
-
-  const [rows, setRows] = useState<MailDelivery[]>([]);
-  const [candidate, setCandidate] = useState('');
-  const [selected, setSelected] = useState<MailDelivery | null>(null);
-  const [loading, setLoading] = useState(true);
-
   const [campaignTemplates, setCampaignTemplates] = useState<{ campaignId: string; campaignTitle: string; snapshot: CampaignMailSnapshot }[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState(false);
   const [previewTemplate, setPreviewTemplate] = useState<{ campaignTitle: string; snapshot: CampaignMailSnapshot } | null>(null);
@@ -75,29 +64,6 @@ export default function MailPage() {
     setTab(next);
     if (next === 'templates') setTemplatesEpoch((e) => e + 1);
   }
-
-  useEffect(() => {
-    let active = true;
-    const load = () => {
-      void listMail({ candidate: candidate || undefined })
-        .then((data) => {
-          if (!active) return;
-          setRows(data);
-          setSelected((current) =>
-            current ? data.find((delivery) => delivery.id === current.id) ?? current : null,
-          );
-        })
-        .catch((error: unknown) => showToast(error instanceof Error ? error.message : t('mail.delivery.failed'), 'error'))
-        .finally(() => { if (active) setLoading(false); });
-    };
-    const debounce = window.setTimeout(load, 200);
-    const refresh = window.setInterval(load, 10_000);
-    return () => {
-      active = false;
-      window.clearTimeout(debounce);
-      window.clearInterval(refresh);
-    };
-  }, [candidate, historyEpoch, t]);
 
   useEffect(() => {
     const campaigns = campaignsQuery.data?.items ?? [];
@@ -117,20 +83,7 @@ export default function MailPage() {
     }).finally(() => setTemplatesLoading(false));
   }, [tab, templatesEpoch, campaignsQuery.data]);
 
-  async function resend(row: MailDelivery) {
-    try {
-      const delivery = await resendMail(row.id);
-      setRows((current) => [
-        { ...delivery, candidate_name: row.candidate_name, campaign_title: row.campaign_title },
-        ...current,
-      ]);
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : t('mail.delivery.failed'), 'error');
-    }
-  }
-
   function closeDrawer() {
-    setSelected(null);
     setPreviewTemplate(null);
   }
 
@@ -161,11 +114,9 @@ export default function MailPage() {
     }
   }
 
-  const drawerOpen = Boolean(selected) || Boolean(previewTemplate);
-  const drawerTitle = selected?.subject ?? previewTemplate?.snapshot.content_snapshot.subject ?? '';
-  const drawerDescription = selected
-    ? selected.recipient
-    : previewTemplate?.campaignTitle ?? '';
+  const drawerOpen = Boolean(previewTemplate);
+  const drawerTitle = previewTemplate?.snapshot.content_snapshot.subject ?? '';
+  const drawerDescription = previewTemplate?.campaignTitle ?? '';
 
   const customTemplates = mailLibraryQuery.data?.custom_templates ?? [];
 
@@ -200,65 +151,7 @@ export default function MailPage() {
         ))}
       </div>
 
-      {/* ── Tab: Delivery history ── */}
-      {tab === 'history' && (
-        <>
-          <div className="flex w-full rounded-lg border border-border bg-surface p-4">
-            <input
-              className="field-control min-w-0 flex-1"
-              value={candidate}
-              onChange={(e) => setCandidate(e.target.value)}
-              placeholder={t('mail.search')}
-              aria-label={t('mail.search')}
-            />
-          </div>
-          {loading ? (
-            <p className="py-8 text-center text-[13px] text-muted">{t('mail.delivery.loading')}</p>
-          ) : rows.length === 0 ? (
-            <EmptyState icon={<EnvelopeSimple size={34} />} title={t('mail.noMail')} description={t('mail.history')} />
-          ) : (
-            <div className="overflow-x-auto rounded-lg border border-border bg-surface">
-              <table className="w-full min-w-[720px] text-left text-[13px]">
-                <thead className="border-b border-border bg-surface-raised text-[11px] uppercase text-muted">
-                  <tr>
-                    <th className="px-5 py-3">{t('mail.delivery.candidate')}</th>
-                    <th className="px-5 py-3">{t('mail.delivery.campaign')}</th>
-                    <th className="px-5 py-3">{t('mail.delivery.status')}</th>
-                    <th className="px-5 py-3">{t('mail.delivery.sentAt')}</th>
-                    <th className="px-5 py-3" />
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border-subtle">
-                  {rows.map((row) => (
-                    <tr key={row.id}>
-                      <td className="px-5 py-4">
-                        <button type="button" className="font-medium text-foreground hover:underline" onClick={() => setSelected(row)}>
-                          {row.candidate_name ?? row.recipient}
-                        </button>
-                      </td>
-                      <td className="px-5 py-4 text-muted">{row.campaign_title ?? '—'}</td>
-                      <td className="px-5 py-4"><Badge variant={statusVariant(row.status)}>{t(statusKey[row.status])}</Badge></td>
-                      <td className="px-5 py-4 text-muted">{new Date(row.sent_at ?? row.queued_at).toLocaleString(locale)}</td>
-                      <td className="px-5 py-4 text-right">
-                        {(['FAILED', 'BOUNCED'] as MailStatus[]).includes(row.status) && (
-                          <Button size="xs" variant="secondary" onClick={() => void resend(row)}>
-                            <ArrowClockwise size={14} /> {t('mail.delivery.resend')}
-                          </Button>
-                        )}
-                        <RowActionsMenu
-                          actions={[
-                            { label: t('mail.delivery.preview'), onSelect: () => setSelected(row) },
-                          ]}
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
-      )}
+      {tab === 'history' && <MailHistorySection />}
 
       {/* ── Tab: Templates (campaign + custom) ── */}
       {tab === 'templates' && (
@@ -341,20 +234,12 @@ export default function MailPage() {
         </div>
       )}
 
-      {/* Right-side preview drawer: shared by delivery history and templates */}
+      {/* Right-side template preview drawer (delivery preview lives in MailHistorySection) */}
       <RightDrawer open={drawerOpen} onOpenChange={(open) => { if (!open) closeDrawer(); }}>
         <RightDrawerContent
           title={drawerTitle}
           description={drawerDescription}
         >
-          {selected && (
-            <MailPreview
-              subject={selected.subject}
-              body={selected.body}
-              recipient={selected.recipient}
-              renderedHtml={selected.html_body}
-            />
-          )}
           {previewTemplate && (
             <MailPreview
               subject={previewTemplate.snapshot.content_snapshot.subject}
@@ -378,7 +263,7 @@ export default function MailPage() {
       <BulkSendDrawer
         open={bulkSendOpen}
         onClose={() => setBulkSendOpen(false)}
-        onSuccess={() => setHistoryEpoch((e) => e + 1)}
+        onSuccess={() => void queryClient.invalidateQueries({ queryKey: hrKeys.all })}
       />
     </div>
   );

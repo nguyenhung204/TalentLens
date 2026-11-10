@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { BaseRepository } from '../base.repository';
+import { REPORT_READY_SQL } from './hr-sql-fragments';
 
 export interface ReportListRow {
   session_id: string;
@@ -78,8 +79,7 @@ export class ReportQueryRepository extends BaseRepository {
          LIMIT 1
        ) AS decision ON TRUE
        WHERE membership.user_id = $1
-         AND s.status = 'completed'
-         AND (pip.status IN ('ready', 'failed') OR job.status = 'failed')
+         AND ${REPORT_READY_SQL}
          AND (
            $4::text IS NULL
            OR ($4::text = 'NONE' AND integrity.integrity_tag IS NULL)

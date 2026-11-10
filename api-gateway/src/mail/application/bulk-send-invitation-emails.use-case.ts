@@ -1,5 +1,11 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { TransactionManager } from '../../database';
+import { BulkAudienceRepository } from '../../database/repositories/bulk-audience.repository';
 import { MailAuthoringRepository } from '../../database/repositories/mail-authoring.repository';
 import { BullMQProducerService } from '../../bullmq';
 import { InvitationComposer } from './invitation-composer';
@@ -25,6 +31,7 @@ export class BulkSendInvitationEmailsUseCase {
     private readonly composer: InvitationComposer,
     @Inject(BullMQProducerService)
     private readonly producer: MailQueueProducer,
+    private readonly audience?: BulkAudienceRepository,
   ) {}
 
   async execute(
@@ -36,11 +43,31 @@ export class BulkSendInvitationEmailsUseCase {
     for (const inviteId of command.inviteIds) {
       try {
         const result = await this.tx.execute(async (client) => {
+          // First statement of the transaction: it locks the invite row, so
+          // two overlapping by-filter sends of one invite run one after the other.
+          if (
+            command.requireSendable &&
+            !(await this.audience?.isSendable(
+              client,
+              inviteId,
+              new Date(),
+              command.requireSendable,
+            ))
+          ) {
+            throw new BadRequestException('Invite is no longer sendable');
+          }
           const invite = await this.composer.requireInvite(
             client,
             inviteId,
             command.actorUserId,
           );
+          // Confused deputy: a member of two orgs must not mail org B from org A.
+          if (
+            command.organizationId &&
+            invite.organization_id !== command.organizationId
+          ) {
+            throw new NotFoundException('Invite not found or access denied');
+          }
           if (!invite.email) {
             throw new BadRequestException('Candidate email is missing');
           }

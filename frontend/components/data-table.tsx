@@ -42,6 +42,8 @@ interface DataTableProps<TData> {
   pageIndex?: number;
   onPageChange?: (page: number) => void;
   onPageSizeChange?: (pageSize: number) => void;
+  /** Header click-to-sort (default true). Turn off for server pages: it would only sort the current page. */
+  enableSorting?: boolean;
 }
 
 export function DataTable<TData>({
@@ -58,6 +60,7 @@ export function DataTable<TData>({
   pageIndex: controlledPageIndex,
   onPageChange,
   onPageSizeChange,
+  enableSorting = true,
 }: DataTableProps<TData>) {
   const { t } = useI18n();
   const [sorting, setSorting] = useState<SortingState>([]);
@@ -69,12 +72,7 @@ export function DataTable<TData>({
     pageSize,
   });
 
-  const pagination = manualPagination
-    ? {
-        pageIndex: controlledPageIndex ?? 0,
-        pageSize,
-      }
-    : internalPagination;
+  const pagination = manualPagination ? { pageIndex: controlledPageIndex ?? 0, pageSize } : internalPagination;
 
   const table = useReactTable({
     data,
@@ -100,6 +98,7 @@ export function DataTable<TData>({
       }
     },
     manualPagination,
+    enableSorting,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getFilteredRowModel: getFilteredRowModel(),

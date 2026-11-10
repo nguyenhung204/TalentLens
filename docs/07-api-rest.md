@@ -238,8 +238,15 @@ cookie khỏi request.
 | 156 | GET | `/admin/rate-limits` | `admin` | 200 |
 | 157 | PATCH | `/admin/rate-limits/:id` | `admin` | 200 |
 | 158 | GET | `/admin/retention` | `admin` | 200 |
+| 159 | GET | `/hr/candidates` | `recruiter` | 200 |
+| 160 | GET | `/hr/reports` | `recruiter` | 200 |
+| 161 | GET | `/hr/mail` | `recruiter` | 200 |
+| 162 | GET | `/hr/campaign-groups` | `recruiter` | 200 |
+| 163 | GET | `/hr/stats` | `recruiter` | 200 |
+| 164 | POST | `/mail/bulk-send/audience` | `recruiter` | 200 |
+| 165 | POST | `/mail/bulk-send/by-filter` | `recruiter` | 200 |
 
-**Tổng: 158 endpoint REST.**
+**Tổng: 165 endpoint REST.**
 
 Lưu ý về quyền: `RolesGuard` mở rộng vai trò theo `ROLE_HIERARCHY` nên người dùng `admin` cũng qua được các route yêu cầu `recruiter` hoặc `candidate`; cột "Quyền" ghi vai trò khai báo trên route. Các POST không có `@HttpCode` trả mặc định `201`.
 
@@ -971,10 +978,20 @@ sequenceDiagram
 | `GET /mail/ai/quota` | — | Hạn mức AI còn lại của người gọi: `{ content: { limit, used, remaining, windowSeconds }, design: {…} }` |
 | `POST /mail/ai/content-v2` | `GenerateMailContentDto` | Sinh/cải tiến nội dung bằng AI; `action` ∈ `generate`, `rewrite`, `shorten`, `expand`, `professional`, `friendly`, `improve_cta`, `custom` (8 action). Hạn mức `10` lần / 600 giây |
 | `POST /mail/ai/design` | `GenerateMailDesignDto` (`organization_id`, `prompt`, `name`, `language`) | Sinh HTML email bằng AI từ prompt. Hạn mức `5` lần / 600 giây |
-| `POST /mail/bulk-send` | `BulkSendInvitationEmailDto`: `invite_ids[]` (UUID v4), `subject?`, `body?`, `design_html?`, `language?` | Xếp hàng gửi nhiều thư mời; `mail-bulk-send` 10 / 60 giây theo user |
+| `POST /mail/bulk-send` | `BulkSendInvitationEmailDto`: `invite_ids[]` (UUID v4, 1..500 phần tử, không trùng), `organization_id?` (UUID), `subject?`, `body?`, `design_html?`, `language?` | Xếp hàng gửi nhiều thư mời (chọn tay); `mail-bulk-send` 10 / 60 giây theo user. **Thay đổi:** payload > 500 id hoặc có id trùng giờ bị `400`. Có `organization_id` thì lời mời thuộc tổ chức khác thành mục `FAILED` `Invite not found or access denied` (không gửi), các mục khác vẫn `QUEUED`; không có thì giữ hành vi cũ |
+| `POST /mail/bulk-send/audience` | `BulkAudienceDto`: `organization_id`, `campaign_id`, `mailed?` (`not_mailed` mặc định / `mailed` / `expiring` / `all`), `q?` (≤ 100) | `200`. Xem trước người nhận theo chiến dịch (xem mục 7.22); `mail-bulk-audience` 60 / 60 giây |
+| `POST /mail/bulk-send/by-filter` | `BulkSendByFilterDto`: như audience + `expected_count` (số nguyên 1..500) + `subject?`, `body?`, `design_html?`, `language?` | `200`. Gửi cho mọi người khớp bộ lọc, trả `BulkSendResult` + `skipped_stale`; `mail-bulk-send-filter` 10 / 60 giây |
 | `POST /mail/preview` | `PreviewMailDto`: `invite_id?`, `subject?`, `body?`, `design_html?`, `language?` | `200`. Trả HTML + text do cùng bộ render dùng khi gửi thật (dùng dữ liệu mẫu khi không có `invite_id`); `mail-preview` 120 / 60 giây |
 | `GET /mail/:id` | — | Chi tiết một bản ghi gửi |
 | `POST /mail/:id/resend` | — | Gửi lại email `BOUNCED`/`FAILED` (trạng thái khác → `400` "Only bounced or failed mail can be resent"); tạo delivery mới với idempotency key `{key cũ}:resend:{timestamp}`; `mail-resend` 20 / 60 giây |
+
+### Gửi thư mời theo chiến dịch (`MailBulkController`)
+
+Controller riêng `api-gateway/src/mail/mail-bulk.controller.ts` (`@Roles(Recruiter)`). Cả hai route kiểm thành viên tổ chức (`403`), rồi chiến dịch phải thuộc tổ chức (`404` `Campaign not found`).
+
+- **Người nhận đủ điều kiện** = ứng viên của chiến dịch có lời mời mới nhất `PENDING` chưa hết hạn, chiến dịch `published` chưa hết hạn, có email, và theo `mailed`: `not_mailed` (chưa có delivery thành công/đang gửi), `mailed` (nhắc lại), `expiring` (hết hạn ≤ 48 giờ), `all`. Đúng bằng `total` của `GET /hr/candidates?campaign_id=X&invite=sendable&mailed=<scope>&q=…`. Không lọc theo fit band (band chỉ có sau phỏng vấn) và không tự tạo lời mời mới.
+- `POST /mail/bulk-send/audience` → `{ campaign_id, eligible, max: 500, skipped: { no_invite, not_pending, expired, revoked, already_mailed, missing_email, campaign_closed }, sample: [{ candidate_id, full_name, email, invite_id }] }` (`sample` ≤ 5; `already_mailed` chỉ khác 0 ở phạm vi `not_mailed`).
+- `POST /mail/bulk-send/by-filter`: server tính lại danh sách (tối đa 501). Hơn 500 → `400` `Audience exceeds 500 recipients`. Nhiều hơn `expected_count` → `409` `Audience changed` (không gửi cho người HR chưa thấy). Ít hơn hoặc bằng → gửi phần còn lại, `skipped_stale = expected_count - số đã tính`. Mỗi lời mời được kiểm lại tổ chức và trạng thái (còn `PENDING`, chưa hết hạn, chiến dịch còn mở) trong transaction gửi; hỏng thì thành mục `FAILED`. Gửi lại y hệt sau khi đã xếp hàng → 0 người (`skipped_stale` = số cũ), không tạo delivery mới.
 
 ### Endpoint cho Admin
 
@@ -1048,7 +1065,7 @@ Bộ mặc định được seed (`ON CONFLICT DO NOTHING`, nên sửa tay các 
 | `/campaigns/*/questions/ai-propose` | `POST` | 10 / 60 giây |
 | `/mail/ai/*` | `POST` | 20 / 60 giây |
 
-Các route đã có `@RouteThrottle` (auth, invites, `mail/bulk-send`, `mail/preview`, `mail/:id/resend`) không được seed ở đây; chúng vẫn chịu thêm dòng catch-all `/*`
+Các route đã có `@RouteThrottle` (auth, invites, `mail/bulk-send`, `mail/bulk-send/audience`, `mail/bulk-send/by-filter`, `mail/preview`, `mail/:id/resend`) không được seed ở đây; chúng vẫn chịu thêm dòng catch-all `/*`
 (600 / 60 giây theo user hoặc IP) trừ khi nằm trong danh sách không bị giới hạn ở trên.
 
 Ngoài ra còn các kiểm tra theo miền nghiệp vụ:
@@ -1062,3 +1079,51 @@ Ngoài ra còn các kiểm tra theo miền nghiệp vụ:
 | `MailAiService` | 10 lần sinh nội dung và 5 lần sinh thiết kế / 600 giây mỗi user |
 | `AudioFlowController` | Backpressure `READY`/`WAIT` cho luồng audio |
 | `MailDeliveryWorker` | BullMQ rate limiter — `MAIL_RATE_LIMIT_MAX` (mặc định 2) mỗi `MAIL_RATE_LIMIT_DURATION_MS` (mặc định 1000 ms) cho queue `mail` |
+
+## 7.22. Nhóm HR views (`/hr`)
+
+Controller: `api-gateway/src/hr-views/hr-views.controller.ts` (`@Roles(Recruiter)`, admin qua được nhờ hierarchy nhưng vẫn phải là thành viên tổ chức).
+Read model đứng riêng: join `campaign_candidates` + `invites` + `interview_sessions` + báo cáo + `email_deliveries`, SQL ở `HrCandidateQueryRepository`, `HrReportQueryRepository`, `HrMailQueryRepository`, mảnh SQL dùng chung ở `database/repositories/hr-sql-fragments.ts`.
+Các endpoint cũ (`GET /reports`, `GET /mail`, `GET /campaigns*`) giữ nguyên shape và ngữ nghĩa.
+
+**Tham số chung**
+- `organization_id` (UUID, bắt buộc). Không phải thành viên → `403` `Organization access denied`, kiểm trước mọi truy vấn.
+- `campaign_id?` (UUID). Chiến dịch của tổ chức khác → trang rỗng `total = 0` (không `404`).
+- `q?` (≤ 100 ký tự, tìm theo tên/email, `%` `_` `\` được hiểu theo nghĩa đen).
+- `page?`, `pageSize?` (chuỗi số). Server kẹp `page ≥ 1`, `pageSize` 1..100 (mặc định 1/20). `page` vượt cuối → `items = []`, `total` vẫn đúng.
+- Tham số lạ → `400` (ValidationPipe `forbidNonWhitelisted`). Giá trị lọc ngoài danh sách cho phép bị bỏ qua (về mặc định), không `500`.
+- `fit` dạng CSV: `low,partial,good,strong,none` (`none` = chưa có buổi phỏng vấn hoàn tất).
+- Phản hồi danh sách: `{ items, total, page, pageSize, totalPages }`. Mọi `ORDER BY` kết thúc bằng khoá duy nhất nên hai trang liền nhau không trùng, không sót.
+- Mọi điều kiện thời gian dùng một mốc `now` duy nhất cho mỗi request (không dùng `NOW()` của SQL).
+- Độ phù hợp trả dạng band `fit_band` (`low` < 5 ≤ `partial` < 7 ≤ `good` < 8 ≤ `strong`, `null` = chưa phỏng vấn), không trả điểm thô.
+
+| Endpoint | Tham số riêng | Một dòng là |
+|----------|---------------|-------------|
+| `GET /hr/candidates` | `stage` (`all`/`invited`/`started`/`interviewed`/`reported`, lũy tiến), `invite` (`none`/`pending`/`expiring`/`in_progress`/`completed`/`expired`/`revoked`/`sendable`), `mailed` (`all`/`not_mailed`/`mailed`/`expiring`, chỉ có nghĩa với `invite=sendable`), `fit`, `sort` (`recent`/`name`/`fit`/`expiry`) | Một `campaign_candidates`: thông tin ứng viên, chiến dịch (`campaign_status`, `campaign_expires_at`), CV, lời mời mới nhất (`invite_state` hiệu lực), mail gần nhất, session hoàn tất mới nhất, `fit_band`, `report_ready`, `hr_decision` |
+| `GET /hr/reports` | `integrityTag` (`GREEN`/`YELLOW`/`RED`/`NONE`), `decision` (`none`/`shortlist`/`hold`/`reject`), `reeval=true`, `fit`, `sort` (`recent`/`fit`/`name`) | Một session đạt điều kiện báo cáo sẵn sàng (cùng điều kiện với `GET /reports`). Như `ReportListItem` nhưng **không** có `overall_score`, thêm `fit_band`, `campaign_status` |
+| `GET /hr/mail` | `status` (một trạng thái mail hoặc `problem`) | Một `email_deliveries` của **đúng** tổ chức (khác `GET /mail` vốn gộp mọi tổ chức của người gọi), không có `body`/`html_body` (lấy qua `GET /mail/:id`), thêm `candidate_name`, `campaign_title`. Sắp xếp mới nhất trước |
+| `GET /hr/campaign-groups` | `scope` (`candidates`/`reports`, bắt buộc) + bộ lọc của scope đó (không nhận `campaign_id`, `sort`); `pageSize` mặc định 10, tối đa 50 | Header nhóm `{ campaign_id, title, status, expires_at, matching, total }`: `matching` = số dòng qua bộ lọc, `total` = số dòng của chiến dịch khi không lọc. Chỉ có nhóm `matching > 0`. Thứ tự: `published` trước, rồi `created_at` giảm dần, rồi `id`. `total` của phản hồi = số nhóm |
+
+**Trạng thái lời mời hiệu lực (`invite_state`)** trên lời mời mới nhất của cặp (chiến dịch, ứng viên): không có → `none`; `REVOKED` → `revoked`; `COMPLETED` → `completed`; `IN_PROGRESS` → `in_progress`; `EXPIRED` hoặc `PENDING` đã quá `expires_at` → `expired`; còn lại `pending`. `expiring` = `pending` và hết hạn trong ≤ 48 giờ. `sendable` = `pending` + chiến dịch `published` chưa hết hạn + có email. `mailed` = lời mời đã có delivery `QUEUED`/`PROCESSING`/`RETRY_WAIT`/`SENT`/`DELIVERED`.
+
+**Mail lỗi (`status=problem`)**: delivery `FAILED`/`BOUNCED`/`COMPLAINED` mà cùng lời mời chưa có delivery mới hơn ngoài nhóm lỗi (đã gửi lại thành công thì không còn là việc cần làm).
+
+### `GET /hr/stats` (dashboard)
+
+Tham số: `organization_id`, `campaign_id?`, `tz?` (IANA, ≤ 64 ký tự; không hợp lệ → `Asia/Ho_Chi_Minh`, không `500`). Một request trả đủ dữ liệu dashboard:
+
+```
+{ generated_at, timezone, campaign_id | null,
+  funnel: { candidates, invited, started, interviewed, reported },
+  todo: { invites_expiring_48h, mail_problems, reports_undecided, cv_import_attention,
+          cv_import_by_campaign: [{ campaign_id, title, count }] },   // ≤ 5, count giảm dần
+  open_campaigns,                                                     // published + chưa hết hạn, toàn tổ chức
+  campaigns: [{ campaign_id, title, expires_at, candidates, invited, interviewed, reported,
+                fit: { low, partial, good, strong } }],               // ≤ 6
+  trend: [{ date: 'YYYY-MM-DD', completed }] }                       // đúng 14 ngày, cũ → mới, gồm hôm nay theo tz
+```
+
+- Số khớp danh sách: `funnel.<stage>` = `total` của `GET /hr/candidates?stage=<stage>` (`funnel.candidates` = không lọc), `todo.invites_expiring_48h` = `?invite=expiring`, `todo.reports_undecided` = `GET /hr/reports?decision=none`, `todo.mail_problems` = `GET /hr/mail?status=problem` (cùng `campaign_id`). Use-case gọi đúng các hàm đếm của danh sách với cùng một mốc `now`.
+- `cv_import_attention` = mục `cv_import_items` ở trạng thái `failed` hoặc `needs_review`.
+- `campaigns`: không có `campaign_id` → chiến dịch `published` chưa hết hạn, hết hạn sớm nhất trước; có `campaign_id` → chỉ chiến dịch đó (kể cả đã đóng). `fit` đếm ứng viên theo band của session hoàn tất mới nhất (chưa phỏng vấn thì không đếm).
+- `trend` đếm `interview_sessions` `completed` theo ngày địa phương của `completed_at` trong `tz`; ngày không có dữ liệu = 0.

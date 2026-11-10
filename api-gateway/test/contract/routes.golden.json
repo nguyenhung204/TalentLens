@@ -1172,6 +1172,81 @@
     "throttle": null
   },
   {
+    "file": "hr-views/hr-views.controller.ts",
+    "controller": "HrViewsController",
+    "handler": "campaignGroups",
+    "method": "GET",
+    "path": "/hr/campaign-groups",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "hr-views/hr-views.controller.ts",
+    "controller": "HrViewsController",
+    "handler": "candidates",
+    "method": "GET",
+    "path": "/hr/candidates",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "hr-views/hr-views.controller.ts",
+    "controller": "HrViewsController",
+    "handler": "mail",
+    "method": "GET",
+    "path": "/hr/mail",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "hr-views/hr-views.controller.ts",
+    "controller": "HrViewsController",
+    "handler": "reports",
+    "method": "GET",
+    "path": "/hr/reports",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
+    "file": "hr-views/hr-views.controller.ts",
+    "controller": "HrViewsController",
+    "handler": "stats",
+    "method": "GET",
+    "path": "/hr/stats",
+    "guards": [
+      "RolesGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": null
+  },
+  {
     "file": "interviews/interview.controller.ts",
     "controller": "InterviewController",
     "handler": "createSession",
@@ -1435,6 +1510,48 @@
     "roles": null,
     "public": false,
     "throttle": null
+  },
+  {
+    "file": "mail/mail-bulk.controller.ts",
+    "controller": "MailBulkController",
+    "handler": "audience",
+    "method": "POST",
+    "path": "/mail/bulk-send/audience",
+    "guards": [
+      "RolesGuard",
+      "RouteThrottleGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": {
+      "name": "mail-bulk-audience",
+      "limit": 60,
+      "windowSeconds": 60,
+      "by": "user"
+    }
+  },
+  {
+    "file": "mail/mail-bulk.controller.ts",
+    "controller": "MailBulkController",
+    "handler": "byFilter",
+    "method": "POST",
+    "path": "/mail/bulk-send/by-filter",
+    "guards": [
+      "RolesGuard",
+      "RouteThrottleGuard"
+    ],
+    "roles": [
+      "recruiter"
+    ],
+    "public": false,
+    "throttle": {
+      "name": "mail-bulk-send-filter",
+      "limit": 10,
+      "windowSeconds": 60,
+      "by": "user"
+    }
   },
   {
     "file": "mail/mail.controller.ts",

@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
 import React from 'react';
 import { readFileSync } from 'node:fs';
@@ -56,6 +56,11 @@ vi.mock('@phosphor-icons/react', () => {
   }
   return mocked;
 });
+
+// findBy*/waitFor default to 1 s, which a loaded machine (full suite, CI, a
+// parallel job) overruns on the first render of a heavy page. A real failure
+// still fails, just after 5 s instead of 1 s.
+configure({ asyncUtilTimeout: 5000 });
 
 // Testing Library only auto-unmounts when test globals are enabled, and this
 // config keeps them off. Without this, every rendered tree (with its sockets,

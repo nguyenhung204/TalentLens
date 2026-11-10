@@ -42,6 +42,11 @@ import { MailDeliveryRepository } from './repositories/mail-delivery.repository'
 import { MailOutboxRepository } from './repositories/mail-outbox.repository';
 import { RateLimitConfigRepository } from './repositories/rate-limit-config.repository';
 import { HrEventAccessRepository } from './repositories/hr-event-access.repository';
+import { HrCandidateQueryRepository } from './repositories/hr-candidate-query.repository';
+import { HrReportQueryRepository } from './repositories/hr-report-query.repository';
+import { HrMailQueryRepository } from './repositories/hr-mail-query.repository';
+import { HrStatsRepository } from './repositories/hr-stats.repository';
+import { BulkAudienceRepository } from './repositories/bulk-audience.repository';
 import { OpsTrendRepository } from './repositories/ops-trend.repository';
 import { OpsTrendEventsRepository } from './repositories/ops-trend-events.repository';
 import { AdminUserRepository } from './repositories/admin-user.repository';
@@ -88,6 +93,11 @@ const REPOSITORIES = [
   MailOutboxRepository,
   RateLimitConfigRepository,
   HrEventAccessRepository,
+  HrCandidateQueryRepository,
+  HrReportQueryRepository,
+  HrMailQueryRepository,
+  HrStatsRepository,
+  BulkAudienceRepository,
   OpsTrendRepository,
   OpsTrendEventsRepository,
   AdminUserRepository,

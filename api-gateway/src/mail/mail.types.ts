@@ -23,6 +23,10 @@ export interface BulkSendInvitationEmailsCommand {
   designHtml?: string;
   /** Language of the composed mail; drives the CTA label and date format. */
   language?: 'vi' | 'en';
+  /** When set, an invite of another organization fails as not found. */
+  organizationId?: string;
+  /** Lock and re-check each invite (pending, open campaign, this mailed scope) inside its send transaction. */
+  requireSendable?: 'all' | 'not_mailed' | 'mailed' | 'expiring';
 }
 export interface PreviewMailCommand {
   actorUserId: string;
@@ -63,4 +67,41 @@ export interface MailDeliveryCommand {
 export interface AdminQueueActionCommand {
   userId: string;
   action: MailQueueAction;
+}
+export interface BulkAudienceCommand {
+  actorUserId: string;
+  organizationId: string;
+  campaignId: string;
+  mailed?: string;
+  q?: string;
+}
+export interface BulkAudienceResult {
+  campaign_id: string;
+  eligible: number;
+  max: number;
+  skipped: {
+    no_invite: number;
+    not_pending: number;
+    expired: number;
+    revoked: number;
+    already_mailed: number;
+    missing_email: number;
+    campaign_closed: number;
+  };
+  sample: Array<{
+    candidate_id: string;
+    full_name: string;
+    email: string;
+    invite_id: string;
+  }>;
+}
+export interface BulkSendByFilterCommand extends BulkAudienceCommand {
+  expectedCount: number;
+  subject?: string;
+  body?: string;
+  designHtml?: string;
+  language?: 'vi' | 'en';
+}
+export interface BulkSendByFilterResult extends BulkSendResult {
+  skipped_stale: number;
 }

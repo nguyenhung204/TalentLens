@@ -105,10 +105,9 @@ export function releaseMailDesign(id: string) { return apiJson<MailDesignVersion
 
 export function bulkSendMail(input: {
   invite_ids: string[];
-  subject?: string;
-  body?: string;
-  design_html?: string;
-  language?: 'vi' | 'en';
+  /** Makes the gateway fail any invite outside this organization. */
+  organization_id?: string;
+  subject?: string; body?: string; design_html?: string; language?: 'vi' | 'en';
 }) {
   return apiJson<BulkSendResult>(
     '/mail/bulk-send',
