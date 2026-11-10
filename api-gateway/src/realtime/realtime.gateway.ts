@@ -84,8 +84,12 @@ export class RealtimeGateway
     private readonly activity: SessionActivityTracker,
   ) {}
 
-  afterInit(): void {
+  /** Handshake verdict (incl. async revocation) is settled before CONNECT. */
+  afterInit(server?: Pick<Namespace, 'use'>): void {
     this.events.bind(this.server);
+    server?.use?.((socket, next) => {
+      void this.connections.resolveHandshake(socket).then(() => next());
+    });
     this.logger.log('Realtime Gateway initialized');
   }
 
@@ -266,6 +270,7 @@ export class RealtimeGateway
     data: { sessionId: string; recoverTurnId?: string; audioFormat?: string },
   ): Promise<{ acknowledged: boolean }> {
     this.connections.assertTokenActive(client);
+    await this.connections.assertNotRevoked(client);
     const audioFormat = parseAudioUplinkFormat(data?.audioFormat);
     if (audioFormat === null) throw new WsException('Invalid audioFormat');
     const session = await this.rooms.join(client, data?.sessionId);

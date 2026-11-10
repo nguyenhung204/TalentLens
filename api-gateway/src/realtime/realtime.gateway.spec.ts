@@ -27,6 +27,7 @@ jest.mock('../tracing-utils', () => ({
 
 describe('RealtimeGateway', () => {
   let gateway: RealtimeGateway;
+  let connect: (client: Socket) => Promise<void>;
   const mocks = createRealtimeGatewayMocks();
   const {
     jwt: mockJwtService,
@@ -37,7 +38,7 @@ describe('RealtimeGateway', () => {
   } = mocks;
 
   beforeEach(async () => {
-    ({ gateway } = await buildRealtimeGateway(mocks));
+    ({ gateway, connect } = await buildRealtimeGateway(mocks));
   });
 
   afterEach(() => {
@@ -50,7 +51,7 @@ describe('RealtimeGateway', () => {
   });
 
   describe('handleConnection', () => {
-    it('should authenticate client with the httpOnly access_token cookie', () => {
+    it('should authenticate client with the httpOnly access_token cookie', async () => {
       const client = createMockSocket({
         handshake: {
           auth: {},
@@ -63,12 +64,12 @@ describe('RealtimeGateway', () => {
         email: 'test@example.com',
         roles: ['candidate'],
       });
-      gateway.handleConnection(client);
+      await connect(client);
       expect(mockJwtService.verify).toHaveBeenCalledWith('cookie-token');
       expect(client.data.userId).toBe('user-cookie');
       expect(client.join).toHaveBeenCalledWith('user:user-cookie');
     });
-    it('should prefer the cookie over an auth-field token', () => {
+    it('should prefer the cookie over an auth-field token', async () => {
       const client = createMockSocket({
         handshake: {
           auth: { token: 'auth-field-token' },
@@ -81,10 +82,10 @@ describe('RealtimeGateway', () => {
         email: 'test@example.com',
         roles: ['candidate'],
       });
-      gateway.handleConnection(client);
+      await connect(client);
       expect(mockJwtService.verify).toHaveBeenCalledWith('cookie-token');
     });
-    it('should ignore the refresh cookie when authenticating', () => {
+    it('should ignore the refresh cookie when authenticating', async () => {
       const client = createMockSocket({
         handshake: {
           auth: {},
@@ -92,11 +93,11 @@ describe('RealtimeGateway', () => {
           headers: { cookie: 'refresh_token=refresh-only' },
         } as any,
       });
-      gateway.handleConnection(client);
+      await connect(client);
       expect(mockJwtService.verify).not.toHaveBeenCalled();
       expect(client.disconnect).toHaveBeenCalled();
     });
-    it('should authenticate client with token from auth field', () => {
+    it('should authenticate client with token from auth field', async () => {
       const client = createMockSocket({
         handshake: {
           auth: { token: 'valid-token' },
@@ -111,7 +112,7 @@ describe('RealtimeGateway', () => {
         roles: ['candidate'],
       });
 
-      gateway.handleConnection(client);
+      await connect(client);
 
       expect(mockJwtService.verify).toHaveBeenCalledWith('valid-token');
       expect(client.data.userId).toBe('user-123');
@@ -121,7 +122,7 @@ describe('RealtimeGateway', () => {
       });
     });
 
-    it('should reject token supplied only in a query parameter', () => {
+    it('should reject token supplied only in a query parameter', async () => {
       const client = createMockSocket({
         handshake: {
           auth: {},
@@ -130,13 +131,13 @@ describe('RealtimeGateway', () => {
         } as any,
       });
 
-      gateway.handleConnection(client);
+      await connect(client);
 
       expect(mockJwtService.verify).not.toHaveBeenCalled();
       expect(client.disconnect).toHaveBeenCalledWith(true);
     });
 
-    it('should authenticate client with token from Authorization header', () => {
+    it('should authenticate client with token from Authorization header', async () => {
       const client = createMockSocket({
         handshake: {
           auth: {},
@@ -151,13 +152,13 @@ describe('RealtimeGateway', () => {
         roles: ['candidate'],
       });
 
-      gateway.handleConnection(client);
+      await connect(client);
 
       expect(mockJwtService.verify).toHaveBeenCalledWith('header-token');
       expect(client.data.userId).toBe('user-789');
     });
 
-    it('should disconnect client with no token', () => {
+    it('should disconnect client with no token', async () => {
       const client = createMockSocket({
         handshake: {
           auth: {},
@@ -166,7 +167,7 @@ describe('RealtimeGateway', () => {
         } as any,
       });
 
-      gateway.handleConnection(client);
+      await connect(client);
 
       expect(client.emit).toHaveBeenCalledWith('error', {
         message: 'Authentication required',
@@ -174,7 +175,7 @@ describe('RealtimeGateway', () => {
       expect(client.disconnect).toHaveBeenCalledWith(true);
     });
 
-    it('should disconnect client with invalid token', () => {
+    it('should disconnect client with invalid token', async () => {
       const client = createMockSocket({
         handshake: {
           auth: { token: 'invalid-token' },
@@ -185,10 +186,66 @@ describe('RealtimeGateway', () => {
 
       mockJwtService.verify.mockReturnValue(null);
 
-      gateway.handleConnection(client);
+      await connect(client);
 
       expect(client.emit).toHaveBeenCalledWith('error', {
         message: 'Invalid or expired token',
+      });
+      expect(client.disconnect).toHaveBeenCalledWith(true);
+    });
+  });
+
+  describe('handshake revocation (job 006, AC1.9)', () => {
+    const tokenClient = () =>
+      createMockSocket({
+        handshake: { auth: { token: 'tok' }, query: {}, headers: {} } as any,
+      });
+
+    beforeEach(() => {
+      mockJwtService.verify.mockReturnValue({
+        sub: 'user-123',
+        email: 'test@example.com',
+        roles: ['candidate'],
+        iat_ms: 1,
+      });
+    });
+    afterEach(() => mocks.revocation.isRevoked.mockResolvedValue(false));
+
+    it('rejects a revoked token: error emitted, socket dropped, no room', async () => {
+      mocks.revocation.isRevoked.mockResolvedValue(true);
+      const client = tokenClient();
+      await connect(client);
+      expect(client.emit).toHaveBeenCalledWith('error', {
+        message: 'Session revoked',
+      });
+      expect(client.disconnect).toHaveBeenCalledWith(true);
+      expect(client.join).not.toHaveBeenCalled();
+    });
+
+    it('settles the verdict before CONNECT: next waits for the Redis lookup', async () => {
+      let release!: (revoked: boolean) => void;
+      mocks.revocation.isRevoked.mockReturnValueOnce(
+        new Promise<boolean>((resolve) => (release = resolve)),
+      );
+      const fresh = await buildRealtimeGateway(mocks);
+      const client = tokenClient();
+      const next = jest.fn();
+      fresh.middleware()(client, next);
+      await Promise.resolve();
+      expect(next).not.toHaveBeenCalled();
+      release(false);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(next).toHaveBeenCalledWith();
+      fresh.gateway.handleConnection(client);
+      expect(client.join).toHaveBeenCalledWith('user:user-123');
+    });
+
+    it('rejects a socket that skipped the handshake middleware', () => {
+      const client = tokenClient();
+      gateway.handleConnection(client);
+      expect(client.emit).toHaveBeenCalledWith('error', {
+        message: 'Connection failed',
       });
       expect(client.disconnect).toHaveBeenCalledWith(true);
     });

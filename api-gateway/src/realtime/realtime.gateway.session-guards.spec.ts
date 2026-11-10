@@ -1,3 +1,4 @@
+import { WsException } from '@nestjs/websockets';
 import { Socket } from 'socket.io';
 import { RealtimeGateway } from './realtime.gateway';
 import { AudioIngressService } from './audio-ingress.service';
@@ -78,6 +79,39 @@ describe('RealtimeGateway session guards', () => {
       gateway.handleDisconnect(socket);
 
       expect(deferCleanup).toHaveBeenCalledWith('session-1');
+    });
+  });
+
+  describe('session:join with a revoked token (job 006, AC1.10)', () => {
+    it('emits auth:expired, disconnects, throws Session revoked and never joins the room', async () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123', tokenIssuedAtMs: 1 };
+      mocks.revocation.isRevoked.mockResolvedValue(true);
+      const roomJoin = jest.spyOn(
+        (gateway as unknown as { rooms: { join: () => unknown } }).rooms,
+        'join',
+      );
+
+      await expect(
+        gateway.handleSessionJoin(client, { sessionId: 'session-1' }),
+      ).rejects.toThrow(new WsException('Session revoked'));
+
+      expect(client.emit).toHaveBeenCalledWith('auth:expired', {
+        reason: 'token_expired',
+      });
+      expect(client.disconnect).toHaveBeenCalledWith(true);
+      expect(roomJoin).not.toHaveBeenCalled();
+      expect(client.join).not.toHaveBeenCalled();
+      expect(mocks.revocation.isRevoked).toHaveBeenCalledWith(
+        expect.objectContaining({ sub: 'user-123', iat_ms: 1 }),
+      );
+    });
+
+    it('a live token still joins', async () => {
+      const client = createMockSocket();
+      client.data = { userId: 'user-123', tokenIssuedAtMs: 1 };
+      await gateway.handleSessionJoin(client, { sessionId: 'session-1' });
+      expect(client.join).toHaveBeenCalledWith('session:session-1');
     });
   });
 

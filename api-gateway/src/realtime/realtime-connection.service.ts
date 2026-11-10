@@ -1,8 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { WsException } from '@nestjs/websockets';
 import { Socket } from 'socket.io';
-import { ACCESS_TOKEN_COOKIE, parseCookieHeader } from '../auth/auth-cookies';
 import { JwtService } from '../auth/jwt.service';
+import {
+  issuedAtMs,
+  TokenRevocationService,
+} from '../auth/token-revocation.service';
+import { extractHandshakeToken } from './hr-handshake-token';
 
 /** Emitted right before the server drops a socket whose access token expired. */
 export const AUTH_EXPIRED_EVENT = 'auth:expired';
@@ -15,6 +19,10 @@ const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
  */
 export const LIVE_SESSION_SOCKET_MAX_MS = 35 * 60 * 1000;
 
+type HandshakeVerdict =
+  | { error: string }
+  | { sub: string; roles: string[]; exp?: number; iatMs: number };
+
 /** Authentication and user-room membership for Socket.IO connections. */
 @Injectable()
 export class RealtimeConnectionService {
@@ -24,27 +32,80 @@ export class RealtimeConnectionService {
     ReturnType<typeof setTimeout>
   >();
 
-  constructor(private readonly jwtService: JwtService) {}
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly revocation: TokenRevocationService,
+  ) {}
 
-  connect(client: Socket): void {
+  /**
+   * Runs in the namespace middleware, before CONNECT (job 006, B5d): the
+   * revocation lookup is async, and Nest does not await `handleConnection`.
+   * Never rejects; a Redis read error fails open (TokenRevocationService).
+   */
+  async resolveHandshake(client: Socket): Promise<void> {
+    let verdict: HandshakeVerdict;
     try {
-      const token = this.extractToken(client);
-      if (!token) return this.reject(client, 'Authentication required');
-      const payload = this.jwtService.verify(token);
-      if (!payload) return this.reject(client, 'Invalid or expired token');
-      client.data.userId = payload.sub;
-      client.data.roles = payload.roles;
-      client.data.tokenExp = payload.exp;
-      this.scheduleExpiry(client, payload.exp);
-      client.join(`user:${payload.sub}`);
+      const token = extractHandshakeToken(client);
+      const payload = token ? this.jwtService.verify(token) : null;
+      if (!token) verdict = { error: 'Authentication required' };
+      else if (!payload) verdict = { error: 'Invalid or expired token' };
+      else if (await this.revocation.isRevoked(payload)) {
+        verdict = { error: 'Session revoked' };
+      } else {
+        verdict = {
+          sub: payload.sub,
+          roles: payload.roles ?? [],
+          exp: payload.exp,
+          iatMs: issuedAtMs(payload),
+        };
+      }
+    } catch (error) {
+      this.logger.error(
+        `Client ${client.id} connection error: ${error instanceof Error ? error.message : 'unknown'}`,
+      );
+      verdict = { error: 'Connection failed' };
+    }
+    client.data.handshake = verdict;
+  }
+
+  /** Applies the middleware verdict synchronously (no verdict = reject). */
+  connect(client: Socket): void {
+    const verdict = client.data?.handshake as HandshakeVerdict | undefined;
+    if (!verdict) return this.reject(client, 'Connection failed');
+    if ('error' in verdict) return this.reject(client, verdict.error);
+    try {
+      client.data.userId = verdict.sub;
+      client.data.roles = verdict.roles;
+      client.data.tokenExp = verdict.exp;
+      client.data.tokenIssuedAtMs = verdict.iatMs;
+      this.scheduleExpiry(client, verdict.exp);
+      client.join(`user:${verdict.sub}`);
       client.emit('stream:status', { status: 'connected' });
-      this.logger.log(`Client ${client.id} connected (userId: ${payload.sub})`);
+      this.logger.log(`Client ${client.id} connected (userId: ${verdict.sub})`);
     } catch (error) {
       this.logger.error(
         `Client ${client.id} connection error: ${error instanceof Error ? error.message : 'unknown'}`,
       );
       this.reject(client, 'Connection failed');
     }
+  }
+
+  /**
+   * session:join re-check: a token revoked after the socket connected (role
+   * change, lock) cannot join a room. A live socket is not cut (R3).
+   */
+  async assertNotRevoked(client: Socket): Promise<void> {
+    const sub = client.data?.userId as string | undefined;
+    if (!sub) return;
+    const revoked = await this.revocation.isRevoked({
+      sub,
+      email: '',
+      roles: (client.data?.roles as string[] | undefined) ?? [],
+      iat_ms: client.data?.tokenIssuedAtMs as number | undefined,
+    });
+    if (!revoked) return;
+    this.expire(client);
+    throw new WsException('Session revoked');
   }
 
   /** Release per-socket auth state (the expiry timer). */
@@ -104,20 +165,5 @@ export class RealtimeConnectionService {
     this.logger.warn(`Client ${client.id} connection rejected: ${message}`);
     client.emit('error', { message });
     client.disconnect(true);
-  }
-
-  private extractToken(client: Socket): string | null {
-    const cookieToken = parseCookieHeader(client.handshake.headers?.cookie)[
-      ACCESS_TOKEN_COOKIE
-    ];
-    if (cookieToken) return cookieToken;
-    const authToken = client.handshake.auth?.token;
-    if (typeof authToken === 'string') return authToken;
-    const header = client.handshake.headers?.authorization;
-    if (typeof header === 'string') {
-      const [scheme, token] = header.split(' ');
-      if (scheme === 'Bearer' && token) return token;
-    }
-    return null;
   }
 }
