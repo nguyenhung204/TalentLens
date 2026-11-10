@@ -4,6 +4,7 @@ import {
   GoneException,
   NotFoundException,
   ServiceUnavailableException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { ClaimInviteUseCase } from './claim-invite.use-case';
 import { SCOPED_SESSION_TTL_SECONDS } from '../domain/invite-expiry';
@@ -62,6 +63,14 @@ describe('ClaimInviteUseCase', () => {
         calls.push('grpc');
       }),
     };
+    const users = {
+      findAuthStateForShare: jest
+        .fn()
+        .mockResolvedValue({ roles: ['candidate'], disabled_at: null }),
+      findById: jest
+        .fn()
+        .mockResolvedValue({ roles: ['candidate'], disabled_at: null }),
+    };
     const useCase = new ClaimInviteUseCase(
       invites as any,
       consents as any,
@@ -69,8 +78,20 @@ describe('ClaimInviteUseCase', () => {
       jwt as any,
       outbox as any,
       grpc as any,
+      users as any,
     );
-    return { useCase, invites, consents, grpc, jwt, outbox, tx, commit, calls };
+    return {
+      useCase,
+      invites,
+      consents,
+      grpc,
+      jwt,
+      outbox,
+      tx,
+      commit,
+      calls,
+      users,
+    };
   }
 
   const order = (fn: jest.Mock) => fn.mock.invocationCallOrder[0];
@@ -286,5 +307,107 @@ describe('ClaimInviteUseCase', () => {
         'Interview engine is temporarily unavailable. Please try again shortly.',
       ),
     );
+  });
+
+  describe('account state from the DB (B1, B6)', () => {
+    const writes = (ctx: ReturnType<typeof setup>) => [
+      ctx.invites.linkCandidateToUser,
+      ctx.invites.createClaimSession,
+      ctx.outbox.publishEvent,
+      ctx.invites.markInProgress,
+      ctx.invites.setCandidateStatus,
+      ctx.invites.markExpired,
+      ctx.jwt.sign,
+    ];
+
+    it('a locked account is 403 Account disabled with zero writes and no token (AC1.1)', async () => {
+      const ctx = setup();
+      ctx.users.findAuthStateForShare.mockResolvedValue({
+        roles: ['candidate'],
+        disabled_at: new Date(),
+      });
+      await expect(ctx.useCase.execute('tok', USER)).rejects.toThrow(
+        new ForbiddenException('Account disabled'),
+      );
+      for (const fn of writes(ctx)) expect(fn).not.toHaveBeenCalled();
+      expect(ctx.grpc.callInitiateWorkflow).not.toHaveBeenCalled();
+    });
+
+    it('a locked account is refused even on an expired invite (no markExpired write)', async () => {
+      const ctx = setup({ expires_at: new Date(Date.now() - 1_000) });
+      ctx.users.findAuthStateForShare.mockResolvedValue({
+        roles: ['candidate'],
+        disabled_at: new Date(),
+      });
+      await expect(ctx.useCase.execute('tok', USER)).rejects.toThrow(
+        ForbiddenException,
+      );
+      for (const fn of writes(ctx)) expect(fn).not.toHaveBeenCalled();
+    });
+
+    it('a missing user is 401 User not found with zero writes', async () => {
+      const ctx = setup();
+      ctx.users.findAuthStateForShare.mockResolvedValue(null);
+      await expect(ctx.useCase.execute('tok', USER)).rejects.toThrow(
+        new UnauthorizedException('User not found'),
+      );
+      for (const fn of writes(ctx)) expect(fn).not.toHaveBeenCalled();
+    });
+
+    it('reads the account right after lockForClaim, inside the transaction', async () => {
+      const ctx = setup();
+      await ctx.useCase.execute('tok', USER);
+      expect(ctx.users.findAuthStateForShare).toHaveBeenCalledWith(
+        { id: 'client' },
+        'user-1',
+      );
+      expect(order(ctx.invites.lockForClaim)).toBeLessThan(
+        order(ctx.users.findAuthStateForShare),
+      );
+      expect(order(ctx.users.findAuthStateForShare)).toBeLessThan(
+        order(ctx.invites.linkCandidateToUser),
+      );
+    });
+
+    it('signs the roles read from the DB, not the JWT roles (AC1.2)', async () => {
+      const ctx = setup();
+      const both = { roles: ['candidate', 'recruiter'], disabled_at: null };
+      ctx.users.findAuthStateForShare.mockResolvedValue(both);
+      ctx.users.findById.mockResolvedValue(both);
+      await ctx.useCase.execute('tok', USER);
+      expect(ctx.jwt.sign).toHaveBeenCalledTimes(1);
+      expect(ctx.jwt.sign).toHaveBeenCalledWith(
+        expect.objectContaining({ roles: ['candidate', 'recruiter'] }),
+        SCOPED_SESSION_TTL_SECONDS,
+      );
+    });
+
+    it('a lock committed during gRPC is 403 and returns no token (AC1.2)', async () => {
+      const ctx = setup();
+      ctx.users.findById.mockResolvedValue({
+        roles: ['candidate'],
+        disabled_at: new Date(),
+      });
+      await expect(ctx.useCase.execute('tok', USER)).rejects.toThrow(
+        new ForbiddenException('Account disabled'),
+      );
+      expect(order(ctx.grpc.callInitiateWorkflow)).toBeLessThan(
+        order(ctx.users.findById),
+      );
+    });
+
+    it('re-signs when roles changed during gRPC', async () => {
+      const ctx = setup();
+      ctx.users.findAuthStateForShare.mockResolvedValue({
+        roles: ['candidate', 'recruiter'],
+        disabled_at: null,
+      });
+      await ctx.useCase.execute('tok', USER);
+      expect(ctx.jwt.sign).toHaveBeenCalledTimes(2);
+      expect(ctx.jwt.sign).toHaveBeenLastCalledWith(
+        expect.objectContaining({ roles: ['candidate'] }),
+        SCOPED_SESSION_TTL_SECONDS,
+      );
+    });
   });
 });

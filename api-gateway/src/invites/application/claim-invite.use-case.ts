@@ -7,7 +7,9 @@ import {
   Logger,
   NotFoundException,
   ServiceUnavailableException,
+  UnauthorizedException,
 } from '@nestjs/common';
+import { signWithFreshIdentity } from '../../auth/fresh-identity';
 import { JwtService } from '../../auth/jwt.service';
 import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { GrpcClientService } from '../../grpc-client';
@@ -15,6 +17,7 @@ import {
   ConsentRepository,
   InviteRepository,
   TransactionManager,
+  UserRepository,
 } from '../../database';
 import { OutboxService } from '../../outbox';
 import {
@@ -39,6 +42,7 @@ export class ClaimInviteUseCase {
     private readonly jwtService: JwtService,
     private readonly outbox: OutboxService,
     @Inject(GrpcClientService) private readonly workflow: WorkflowStarter,
+    private readonly users: UserRepository,
   ) {}
 
   async execute(token: string, user: JwtPayload) {
@@ -49,6 +53,12 @@ export class ClaimInviteUseCase {
       // commit của request thắng và resume thay vì tạo session mới (I8).
       const invite = await this.invites.lockForClaim(client, token);
       if (!invite) throw new NotFoundException('Invite not found');
+
+      // Lock state + roles from the DB, never the JWT (B1). Throws before
+      // any write, so a locked account's claim leaves no trace (I3).
+      const account = await this.users.findAuthStateForShare(client, user.sub);
+      if (!account) throw new UnauthorizedException('User not found');
+      if (account.disabled_at) throw accountDisabled();
 
       if (isInviteExpired(invite.expires_at)) {
         await this.invites.markExpired(client, invite.id);
@@ -145,13 +155,19 @@ export class ClaimInviteUseCase {
         'IN_PROGRESS',
         client,
       );
-      return { expired: false as const, invite, sessionId, createdNewSession };
+      return {
+        expired: false as const,
+        invite,
+        sessionId,
+        createdNewSession,
+        roles: account.roles,
+      };
     });
 
     if (claimed.expired) {
       throw new GoneException('Invite has expired');
     }
-    const { invite, sessionId, createdNewSession } = claimed;
+    const { invite, sessionId, createdNewSession, roles } = claimed;
 
     // Ensure the workflow for new and resumed claims. A retry of this
     // endpoint repairs a post-commit start failure from an earlier claim.
@@ -187,17 +203,27 @@ export class ClaimInviteUseCase {
       consentRow.llm_processing
     );
 
-    const accessToken = this.jwtService.sign(
-      {
-        sub: user.sub,
-        email: user.email,
-        roles: user.roles,
-        session_id: sessionId,
-        campaign_id: invite.campaign_id,
-        candidate_id: invite.candidate_id,
-        invite_id: invite.id,
+    // Sign, then re-read the user: a lock or role change during the gRPC
+    // call above never yields a 2 h token with stale roles (B6).
+    const { token: accessToken } = await signWithFreshIdentity(
+      { roles },
+      () => this.users.findById(user.sub),
+      (fresh) =>
+        this.jwtService.sign(
+          {
+            sub: user.sub,
+            email: user.email,
+            roles: fresh,
+            session_id: sessionId,
+            campaign_id: invite.campaign_id,
+            candidate_id: invite.candidate_id,
+            invite_id: invite.id,
+          },
+          SCOPED_SESSION_TTL_SECONDS,
+        ),
+      () => {
+        throw accountDisabled();
       },
-      SCOPED_SESSION_TTL_SECONDS,
     );
     return {
       access_token: accessToken,
@@ -210,4 +236,8 @@ export class ClaimInviteUseCase {
       consent_accepted_at: hasConsent ? consentRow.accepted_at : null,
     };
   }
+}
+
+function accountDisabled(): ForbiddenException {
+  return new ForbiddenException('Account disabled');
 }

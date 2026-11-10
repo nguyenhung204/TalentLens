@@ -336,7 +336,8 @@ describe('Property 4: Token Refresh Validity', () => {
             redis.clear();
             mockQuery.mockReset();
             const token = await store.issue(userId);
-            mockQuery.mockResolvedValueOnce({
+            // Lookup + the post-signature re-read (B6) see the same row.
+            mockQuery.mockResolvedValue({
               rows: [{ id: userId, email, roles }],
             });
 

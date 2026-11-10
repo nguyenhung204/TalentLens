@@ -38,14 +38,18 @@ describe('AuthService', () => {
   let mockQuery: jest.Mock;
   let userLookupQueue: Array<Record<string, unknown> | null>;
 
-  /** Queues the users-table row returned by the login/refresh lookup. */
+  /**
+   * Queues the users-table row returned by the login/refresh lookup, twice:
+   * once for the lookup, once for the post-signature re-read (B6).
+   */
   function mockUserRow(overrides: Record<string, unknown> = {}) {
-    userLookupQueue.push({
+    const row = {
       id: USER_ID,
       email: 'test@example.com',
       roles: ['candidate'],
       ...overrides,
-    });
+    };
+    userLookupQueue.push(row, row);
   }
 
   beforeEach(() => {
