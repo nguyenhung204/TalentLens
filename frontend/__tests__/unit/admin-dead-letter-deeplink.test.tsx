@@ -75,4 +75,19 @@ describe('dead-letter deep link', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Đóng' }));
     expect(nav.router.replace).not.toHaveBeenCalled();
   });
+
+  it('R2: deep link X, then another row Y replaces the drawer; closing still clears ?id=', async () => {
+    const OTHER = { ...ITEM, id: '22222222-2222-4222-8222-222222222222', errorMessage: 'other failure', eventId: 'evt-2' };
+    api.listDeadLetters.mockResolvedValue({ items: [ITEM, OTHER], total: 2, limit: 25, offset: 0, topics: ['session.completed'] });
+    api.getDeadLetter.mockImplementation(async (id: string) => (id === OTHER.id ? OTHER : ITEM));
+    nav.search = `id=${ID}&status=open`;
+    render(
+      <I18nProvider forcedLocale="vi"><AdminDeadLettersPage /></I18nProvider>,
+    );
+    await waitFor(() => expect(api.getDeadLetter).toHaveBeenCalledWith(ID));
+    fireEvent.click(await screen.findByText('other failure'));
+    await waitFor(() => expect(api.getDeadLetter).toHaveBeenCalledWith(OTHER.id));
+    fireEvent.click(await screen.findByRole('button', { name: 'Đóng' }));
+    expect(nav.router.replace).toHaveBeenCalledWith('/admin/incidents/dead-letters?status=open', { scroll: false });
+  });
 });

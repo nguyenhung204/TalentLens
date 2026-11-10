@@ -82,7 +82,8 @@ export function DeadLettersView({
 
   function closeDrawer() {
     setOpenId(null);
-    if (openId !== null && openId === initialOpenId) onCloseDeepLink?.();
+    // Any drawer closed while the URL still carries ?id= clears it (a reload must not reopen the old one).
+    if (openId !== null && initialOpenId !== null) onCloseDeepLink?.();
   }
 
   function toggle(id: string) {

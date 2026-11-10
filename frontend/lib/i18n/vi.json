@@ -2004,7 +2004,7 @@
   "hrViews.mail.noProblem": "Không có mail lỗi",
   "hrViews.bulk.mode.filterPlain": "Tất cả theo bộ lọc",
   "hrViews.bulk.countChanged": "Số người đã đổi: {from} → {to}",
-  "hrViews.bulk.listChanged": "Danh sách người nhận đã thay đổi. Kiểm tra lại rồi gửi.",
+  "hrViews.bulk.listChanged": "Danh sách người nhận đã thay đổi. Bấm Quay lại để xem lại người nhận, rồi gửi.",
   "hrViews.invites.resendConfirm": "Gửi lại lời mời cho {name}?",
   "hrViews.invites.resendHint": "Ứng viên đã nhận mail mời trước đó.",
   "hrViews.invites.copyFailed": "Không sao chép được link",

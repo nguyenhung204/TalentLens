@@ -52,6 +52,20 @@ describe('trend legend', () => {
     expect(items[1].textContent).not.toMatch(/\d/);
   });
 
+  it('R2: no "Tổng" caption when every series is legend:"none"', () => {
+    trend.data = { unit: 'day', buckets };
+    vi18n(<TrendCard metric="sessions" range="7d" title="Tỉ lệ" series={[series[1]]} />);
+    expect(screen.queryByText('Tổng 7 ngày')).toBeNull();
+    expect(within(screen.getByRole('list')).getAllByRole('listitem')).toHaveLength(1);
+  });
+
+  it('R2: the total carries its raw number in data-legend-value (no locale parsing in e2e)', () => {
+    trend.data = { unit: 'day', buckets: buckets.map((b) => ({ ...b, completed: 1234 })) };
+    vi18n(<TrendCard metric="sessions" range="7d" title="Phiên" series={series} />);
+    const el = document.querySelector('[data-legend-value]');
+    expect(el?.getAttribute('data-legend-value')).toBe(String(1234 * 7));
+  });
+
   it('AC4.9: the live chart says "Hiện tại" next to the last value', () => {
     const base = sampleFromStatus(healthyStatus());
     vi18n(

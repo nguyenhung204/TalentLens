@@ -124,7 +124,7 @@ describe('bulk-send drawer: audience hash', () => {
     vi.spyOn(Date, 'now').mockReturnValue(1_900_000_000_000);
     await hit409(() => Promise.resolve(audience(100, H2)));
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('Danh sách người nhận đã thay đổi. Kiểm tra lại rồi gửi.');
+    expect(alert).toHaveTextContent('Danh sách người nhận đã thay đổi. Bấm Quay lại để xem lại người nhận, rồi gửi.');
     expect(screen.queryByText(/Số người đã đổi/)).toBeNull();
     expect(screen.getByRole('button', { name: /Gửi hàng loạt \(100/ })).toBeEnabled();
   });

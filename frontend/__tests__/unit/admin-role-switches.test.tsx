@@ -49,6 +49,14 @@ describe('RoleSwitches: the last role cannot be switched off (I5)', () => {
     expect(admin().disabled).toBe(false);
   });
 
+  it('R2: the reason is permanent text and described-by the locked switch', () => {
+    renderSwitches(['recruiter']);
+    const id = recruiter().getAttribute('aria-describedby');
+    expect(id).toBeTruthy();
+    expect(document.getElementById(id as string)?.textContent).toBe('Không bỏ được vai trò cuối cùng');
+    expect(admin().getAttribute('aria-describedby')).toBeNull();
+  });
+
   it('AC4.7: candidate + recruiter -> both usable (a candidate role stays)', () => {
     renderSwitches(['candidate', 'recruiter']);
     expect(recruiter().disabled).toBe(false);

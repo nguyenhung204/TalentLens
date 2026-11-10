@@ -2004,7 +2004,7 @@
   "hrViews.mail.noProblem": "No failed mail",
   "hrViews.bulk.mode.filterPlain": "All matching",
   "hrViews.bulk.countChanged": "Recipients changed: {from} → {to}",
-  "hrViews.bulk.listChanged": "The recipient list changed. Review it, then send.",
+  "hrViews.bulk.listChanged": "The recipient list changed. Go Back to review the recipients, then send.",
   "hrViews.invites.resendConfirm": "Resend the invitation to {name}?",
   "hrViews.invites.resendHint": "This candidate already received the invitation.",
   "hrViews.invites.copyFailed": "Couldn't copy the link",

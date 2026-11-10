@@ -24,7 +24,7 @@ import { useInvitationsList } from './use-invitations-list';
 const INVITE_CHIPS: InviteFilter[] = ['none', 'pending', 'expiring', 'in_progress', 'completed', 'expired', 'revoked'];
 
 /** Whole row of the candidate the page was opened for (`?highlight=`). */
-const HIGHLIGHT_ROW = 'bg-accent/10 shadow-[inset_4px_0_0_var(--color-accent)]';
+const HIGHLIGHT_ROW = '[&>td]:bg-accent/10 [&>td:first-child]:shadow-[inset_4px_0_0_var(--color-accent)]';
 const highlightRow = (highlight: string | null) => (row: HrCandidateRow) =>
   highlight && row.candidate_id === highlight ? HIGHLIGHT_ROW : undefined;
 
