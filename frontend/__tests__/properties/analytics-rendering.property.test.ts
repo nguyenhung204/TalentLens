@@ -16,7 +16,13 @@ const bucketArb = fc.record({
 });
 
 function toBuckets(rows: Array<{ created: number; completed: number; avgDurationSec: number | null; avgScore: number | null }>) {
-  const sessions: TrendBucket[] = rows.map((r, i) => ({ t: String(i), created: r.created, completed: r.completed, failed: 0 }));
+  const sessions: TrendBucket[] = rows.map((r, i) => ({
+    t: String(i),
+    created: r.created,
+    completed: r.completed,
+    failed: 0,
+    completedOfCreated: Math.min(r.created, r.completed),
+  }));
   const quality: TrendBucket[] = rows.map((r, i) => ({
     t: String(i),
     completed: r.completed,
@@ -37,6 +43,7 @@ describe('Property: analytics KPIs from trend buckets', () => {
         for (const value of [kpis.completionRate, kpis.avgDurationSec, kpis.avgScore]) {
           expect(value === null || Number.isFinite(value)).toBe(true);
         }
+        expect(kpis.completionRate === null || (kpis.completionRate >= 0 && kpis.completionRate <= 1)).toBe(true);
       }),
       { numRuns: 200 },
     );
@@ -65,7 +72,10 @@ describe('Property: analytics KPIs from trend buckets', () => {
         const { sessions } = toBuckets(rows);
         completionRateBuckets(sessions).forEach((b, i) => {
           if (rows[i].created === 0) expect(b.rate).toBeNull();
-          else expect(Number.isFinite(b.rate as number)).toBe(true);
+          else {
+            expect(b.rate as number).toBeGreaterThanOrEqual(0);
+            expect(b.rate as number).toBeLessThanOrEqual(100);
+          }
         });
       }),
       { numRuns: 200 },

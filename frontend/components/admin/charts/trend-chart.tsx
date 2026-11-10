@@ -22,6 +22,11 @@ export interface TrendSeries {
   kind: 'line' | 'bar' | 'area';
   /** Decimal places in tooltip / legend (default 0). */
   digits?: number;
+  /**
+   * 'sum' (default): the legend shows the total over the whole range. 'none' for
+   * series that do not add up (rates, averages): the legend shows no number.
+   */
+  legend?: 'sum' | 'none';
 }
 
 interface TooltipPayloadItem {
@@ -65,35 +70,52 @@ function SeriesTooltip({
 }
 
 /**
- * Legend with the latest bucket's value per series: identity is never colour
+ * Legend with one precomputed number per series (`values`, keyed by series key;
+ * a series without an entry shows no number) and a `caption` that says what the
+ * numbers are (total of the range, current value): identity is never colour
  * alone and the numbers stay readable even for low-contrast hues.
  */
 export function SeriesLegend({
   series,
-  last,
+  values,
+  caption,
 }: {
   series: Array<Pick<TrendSeries, 'key' | 'labelKey' | 'color' | 'digits'>>;
-  last?: Record<string, unknown>;
+  values?: Record<string, number | null>;
+  caption?: string;
 }) {
   const { t, locale } = useI18n();
   return (
-    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-muted">
-      {series.map((s) => {
-        const value = last?.[s.key];
-        return (
-          <li key={s.key} className="flex items-center gap-1.5">
-            <span aria-hidden="true" className="inline-block h-2 w-3 rounded-sm" style={{ background: s.color }} />
-            <span>{t(s.labelKey)}</span>
-            {last && (
-              <span className="font-medium tabular-nums text-foreground">
-                {formatNumber(typeof value === 'number' ? value : null, locale, s.digits ?? 0)}
-              </span>
-            )}
-          </li>
-        );
-      })}
+    <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-muted">
+      {series.map((s) => (
+        <li key={s.key} className="flex items-center gap-1.5">
+          <span aria-hidden="true" className="inline-block h-2 w-3 rounded-sm" style={{ background: s.color }} />
+          <span>{t(s.labelKey)}</span>
+          {values && s.key in values && (
+            <span className="font-medium tabular-nums text-foreground">
+              {formatNumber(values[s.key], locale, s.digits ?? 0)}
+            </span>
+          )}
+        </li>
+      ))}
+      {values && caption && <li className="ml-auto text-[11px]">{caption}</li>}
     </ul>
   );
+}
+
+/** Σ of the non-null buckets of every 'sum' series; null when all its buckets are null. */
+function rangeTotals(data: TrendBucket[], series: TrendSeries[]): Record<string, number | null> {
+  const totals: Record<string, number | null> = {};
+  for (const s of series) {
+    if (s.legend === 'none') continue;
+    let sum: number | null = null;
+    for (const bucket of data) {
+      const v = bucket[s.key];
+      if (typeof v === 'number' && Number.isFinite(v)) sum = (sum ?? 0) + v;
+    }
+    totals[s.key] = sum;
+  }
+  return totals;
 }
 
 /** Zero-filled bucket series (one axis; nulls leave gaps, never interpolate). */
@@ -102,17 +124,20 @@ export function TrendChart({
   series,
   unit,
   height = 200,
+  legendCaption,
 }: {
   data: TrendBucket[];
   series: TrendSeries[];
   unit: TrendUnit;
   height?: number;
+  /** What the legend numbers are, e.g. "Total 7 days". */
+  legendCaption?: string;
 }) {
   const { locale } = useI18n();
   const plotHeight = Math.max(80, height - 28);
   return (
     <div className="flex h-full flex-col gap-2">
-      <SeriesLegend series={series} last={data[data.length - 1]} />
+      <SeriesLegend series={series} values={rangeTotals(data, series)} caption={legendCaption} />
       <ResponsiveContainer width="100%" height={plotHeight} initialDimension={{ width: 600, height: plotHeight }}>
         <ComposedChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: -12 }} barGap={2}>
           <CartesianGrid vertical={false} stroke="var(--color-border)" strokeDasharray="0" />

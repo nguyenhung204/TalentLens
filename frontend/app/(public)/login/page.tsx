@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useI18n } from '@/lib/i18n';
 import { useAuthStore } from '@/stores/auth-store';
-import { LOGIN_NOTICE_KEY, LOGIN_NOTICE_REVOKED } from '@/lib/api-client';
+import { LOGIN_NOTICE_DISABLED, LOGIN_NOTICE_KEY, LOGIN_NOTICE_REVOKED } from '@/lib/api-client';
 import { localizeValidation, validateEmail } from '@/lib/validators';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/input';
@@ -40,16 +40,17 @@ export default function LoginPage() {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [formError, setFormError]       = useState<string | null>(null);
   const [justRegistered, setJustRegistered] = useState(false);
-  const [sessionRevoked, setSessionRevoked] = useState(false);
+  const [sessionNotice, setSessionNotice] = useState<'revoked' | 'disabled' | null>(null);
 
   // /register sends people here with ?registered=true; confirm it, otherwise
   // they land on an empty login form with no sign the account was created.
   useEffect(() => {
     setJustRegistered(new URLSearchParams(window.location.search).get('registered') === 'true');
-    // Sent here because an admin revoked the session (account locked).
-    if (sessionStorage.getItem(LOGIN_NOTICE_KEY) === LOGIN_NOTICE_REVOKED) {
+    // Sent here because an admin revoked the session (account locked), or refresh found it locked.
+    const notice = sessionStorage.getItem(LOGIN_NOTICE_KEY);
+    if (notice === LOGIN_NOTICE_REVOKED || notice === LOGIN_NOTICE_DISABLED) {
       sessionStorage.removeItem(LOGIN_NOTICE_KEY);
-      setSessionRevoked(true);
+      setSessionNotice(notice === LOGIN_NOTICE_REVOKED ? 'revoked' : 'disabled');
     }
   }, []);
 
@@ -169,12 +170,12 @@ export default function LoginPage() {
             </p>
           )}
 
-          {sessionRevoked && (
+          {sessionNotice && (
             <p
               role="status"
               className="mb-5 rounded-[var(--radius-md)] border border-warning/30 bg-warning/10 px-3 py-2 text-[13px] text-foreground"
             >
-              {t('adminConsole.login.revoked')}
+              {t(sessionNotice === 'revoked' ? 'adminConsole.login.revoked' : 'adminConsole.login.disabled')}
             </p>
           )}
 

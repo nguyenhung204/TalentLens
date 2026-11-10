@@ -3,7 +3,11 @@ import type { TrendBucket } from './trend-types';
 export interface AnalyticsKpis {
   totalSessions: number;
   completedSessions: number;
-  /** completed / created over the range; null when nothing was created. */
+  /**
+   * Of the sessions created in the range, the share that completed (0..1, same
+   * cohort so never above 1); null when nothing was created or the gateway sent no
+   * `completedOfCreated`.
+   */
   completionRate: number | null;
   /** Weighted by completed sessions per bucket; null without completed sessions. */
   avgDurationSec: number | null;
@@ -28,6 +32,19 @@ function weightedAverage(buckets: TrendBucket[], key: string): number | null {
   return weight > 0 ? sum / weight : null;
 }
 
+/** Σ completedOfCreated / Σ created; null when a bucket lacks the series (older gateway) or nothing was created. */
+function cohortRate(sessions: TrendBucket[]): number | null {
+  let created = 0;
+  let done = 0;
+  for (const b of sessions) {
+    const doneInBucket = num(b.completedOfCreated);
+    if (doneInBucket === null) return null;
+    created += num(b.created) ?? 0;
+    done += doneInBucket;
+  }
+  return created > 0 ? done / created : null;
+}
+
 /**
  * Pure: KPI tiles from the `sessions` and `quality` trend buckets of the same
  * range. Never returns NaN/Infinity: empty denominators give null.
@@ -41,17 +58,20 @@ export function computeAnalyticsKpis(
   return {
     totalSessions,
     completedSessions,
-    completionRate: totalSessions > 0 ? completedSessions / totalSessions : null,
+    completionRate: cohortRate(sessions),
     avgDurationSec: weightedAverage(quality, 'avgDurationSec'),
     avgScore: weightedAverage(quality, 'avgScore'),
   };
 }
 
-/** Per-bucket completion rate (%) for the chart; null where nothing was created. */
+/**
+ * Per-bucket completion rate (%) of the sessions created in that bucket
+ * (`completedOfCreated / created`); null where nothing was created or the series is missing.
+ */
 export function completionRateBuckets(sessions: TrendBucket[]): TrendBucket[] {
   return sessions.map((b) => {
     const created = num(b.created) ?? 0;
-    const completed = num(b.completed) ?? 0;
-    return { t: b.t, rate: created > 0 ? Math.round((completed / created) * 1000) / 10 : null };
+    const done = num(b.completedOfCreated);
+    return { t: b.t, rate: created > 0 && done !== null ? Math.round((done / created) * 1000) / 10 : null };
   });
 }

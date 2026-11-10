@@ -41,6 +41,7 @@ export type SessionRevocation = 'done' | 'deferred';
 export type AdminErrorCode =
   | 'SELF_TARGET'
   | 'LAST_ADMIN'
+  | 'NO_ROLES'
   | 'NOT_FAILED'
   | 'INVALID_LIMIT'
   | 'PAGE_TOO_DEEP'

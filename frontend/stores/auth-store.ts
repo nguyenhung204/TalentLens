@@ -36,6 +36,12 @@ export interface AuthStore {
  */
 let restoreSessionInFlight: Promise<boolean> | null = null;
 
+/**
+ * Set synchronously when `logout()` starts (before the network call), so a silent
+ * refresh finishing meanwhile cannot sign the store in again. Cleared by a real sign-in.
+ */
+let signingOut = false;
+
 function toAuthUser(user: SessionUser): AuthUser {
   return { email: user.email, roles: user.roles };
 }
@@ -71,6 +77,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
       }
 
       const { user } = await response.json();
+      signingOut = false;
       set({
         isAuthenticated: true,
         user: toAuthUser(user),
@@ -143,6 +150,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
   },
 
   logout: async () => {
+    signingOut = true;
     await endSession();
     set({ isAuthenticated: false, user: null });
     if (typeof window !== 'undefined') {
@@ -157,6 +165,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
       try {
         const user = await fetchSession();
         const isAuthenticated = user !== null;
+        if (isAuthenticated) signingOut = false;
         set({
           isAuthenticated,
           user: user ? toAuthUser(user) : null,
@@ -183,6 +192,8 @@ export const useAuthStore = create<AuthStore>((set) => ({
 // Guarded: test doubles of the api-client module may omit this export.
 try {
   onSessionRefreshed((user) => {
+    // Not signed in (or signing out): a refresh must not sign the store in.
+    if (signingOut || !useAuthStore.getState().isAuthenticated) return;
     useAuthStore.setState({ isAuthenticated: true, user: toAuthUser(user) });
   });
 } catch {
