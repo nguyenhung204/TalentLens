@@ -12,6 +12,8 @@ import { api, record, sameWithin, step, visit } from './e2e_ui_kit.mjs';
 const starts = (key) => new RegExp(`^${reEsc(t(key))}`);
 const startsBefore = (key, marker) => new RegExp(`^${reEsc(t(key).split(marker)[0])}`);
 const HEX64 = /^[0-9a-f]{64}$/;
+/** Drawers/dialogs of the page, not the admin shell's always-mounted nav dialog (aria-label "Menu"). */
+const DRAWER = '[role=dialog]:not([aria-label])';
 
 function assert(cond, message) {
   if (!cond) throw new Error(message);
@@ -33,7 +35,9 @@ export async function hrLists(ctx) {
   });
   if (!ctx.campaignId) return;
   await step('A4.paging-back-forward', page, async () => {
-    await page.getByRole('button', { name: t(L.viewList), exact: true }).click();
+    // Choosing a campaign drops `view` and hides the toggle: the list is already shown.
+    const toggle = page.getByRole('button', { name: t(L.viewList), exact: true });
+    if (await toggle.count()) await toggle.click();
     await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
     const next = page.getByRole('button', { name: t(L.next), exact: true });
     if (!(await next.count()) || (await next.first().isDisabled())) return { note: 'only one page of candidates' };
@@ -73,7 +77,8 @@ export async function hrInvites(ctx) {
   const camp = ctx.campaignId;
   await step('A5a.row-menu-alignment', page, async () => {
     await visit(page, bag, `/invitations?campaign=${camp}`);
-    const slots = page.locator('[data-row-menu]');
+    // Table row and phone card both render a slot; the hidden one has a 0x0 box.
+    const slots = page.locator('[data-row-menu]:visible');
     if (!(await slots.count())) return { note: 'no invitation rows' };
     const rights = await slots.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right));
     assert(rights.every((r) => sameWithin(r, rights[0])), `menu slots misaligned: ${rights.map((r) => r.toFixed(1)).join(', ')}`);
@@ -86,9 +91,10 @@ export async function hrInvites(ctx) {
   });
   await step('A5bc.bulk-drawer', page, async () => {
     await visit(page, bag, `/mail?campaign=${camp}`);
-    await page.getByRole('button', { name: t(L.bulkOpen) }).click();
-    const dialog = page.getByRole('dialog');
+    const dialog = page.locator(DRAWER);
+    // Listen before the click: the audience request leaves as the drawer mounts.
     const audience = page.waitForResponse((r) => r.url().includes('/mail/bulk-send/audience') && r.ok(), { timeout: 15000 });
+    await page.getByRole('button', { name: t(L.bulkOpen) }).click();
     await dialog.waitFor();
     const body = await (await audience).json();
     assert(body.audience_hash === null || HEX64.test(body.audience_hash), `audience_hash is ${body.audience_hash}`);
@@ -140,7 +146,7 @@ export async function hrInvites(ctx) {
     assert((await mailTotal()) === before, '/hr/mail changed after a refused send');
     await visit(page, bag, `/mail?campaign=${camp}`);
     await page.getByRole('button', { name: t(L.bulkOpen) }).click();
-    const dialog = page.getByRole('dialog');
+    const dialog = page.locator(DRAWER);
     await dialog.getByRole('button', { name: starts(L.bulkNextContent) }).click();
     await dialog.getByRole('button', { name: starts(L.bulkPreview) }).click();
     await dialog.getByRole('button', { name: startsBefore(L.bulkSend, '{count}') }).click();
@@ -169,7 +175,7 @@ export async function incidents(ctx) {
     const row = page.locator('table tbody tr').first();
     if (!(await row.count()) || !(await row.locator('button').count())) return { note: 'no failed outbox event' };
     await row.locator('button').first().click();
-    const dialog = page.getByRole('dialog');
+    const dialog = page.locator(DRAWER);
     await dialog.waitFor();
     const retry = dialog.getByRole('button', { name: t(L.outboxRetry) });
     if (!(await retry.count())) return { note: 'first outbox row is not failed' };
@@ -188,7 +194,7 @@ export async function incidents(ctx) {
     const id = list.data?.items?.[0]?.id;
     if (!id) return { note: 'no open dead letter' };
     await visit(page, bag, `/admin/incidents/dead-letters?id=${id}&status=open`);
-    const dialog = page.getByRole('dialog');
+    const dialog = page.locator(DRAWER);
     await dialog.waitFor({ timeout: 10000 });
     await page.keyboard.press('Escape');
     await page.waitForURL((u) => !u.searchParams.has('id') && u.searchParams.get('status') === 'open', { timeout: 10000 });

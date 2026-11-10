@@ -54,9 +54,11 @@ async function findUser(ctx, email) {
   return res.data?.items?.find((u) => u.email.toLowerCase() === email.toLowerCase()) ?? null;
 }
 
+/** Row count of one audit action (numbered-page mode with the action filter: `total` is exact, no 50-row window). */
 async function auditCount(ctx, action) {
-  const res = await api(ctx.admin.context, 'GET', '/admin/ops/audit-logs?limit=100&offset=0');
-  return (JSON.stringify(res.data).match(new RegExp(reEsc(action), 'g')) || []).length;
+  const res = await api(ctx.admin.context, 'GET', `/admin/ops/audit-logs?action=${encodeURIComponent(action)}&page=1&pageSize=1`);
+  assert(res.status === 200 && typeof res.data?.total === 'number', `audit-logs ${action} -> ${res.status}`);
+  return res.data.total;
 }
 
 async function confirmDialog(page, buttonText) {
@@ -107,7 +109,7 @@ async function roleChange(ctx) {
     await admin.page.getByRole('switch', { name: t(L.recruiter) }).click();
     await confirmDialog(admin.page, t(L.grantConfirm));
     await admin.page.getByText(t(L.rolesSaved)).first().waitFor({ timeout: 10000 }).catch(() => {});
-    await b.page.locator('nav a[href^="/"]').first().click();
+    await b.page.locator('a[href="/"]').first().click();
     await b.page.locator('a[href="/candidates"]').first().waitFor({ timeout: 15000 });
     assert((await b.page.evaluate(() => window.__e2e)) === 1, 'page reloaded: marker lost');
   });
@@ -115,7 +117,7 @@ async function roleChange(ctx) {
     await admin.page.getByRole('switch', { name: t(L.recruiter) }).click();
     await confirmDialog(admin.page, t(L.revokeConfirm));
     await admin.page.waitForTimeout(1500);
-    await b.page.locator('nav a[href^="/"]').first().click();
+    await b.page.locator('a[href="/"]').first().click();
     await b.page.locator('a[href="/candidates"]').first().waitFor({ state: 'detached', timeout: 15000 });
     assert((await b.page.evaluate(() => window.__e2e)) === 1, 'page reloaded: marker lost');
   });
@@ -136,17 +138,20 @@ async function lockUnlock(ctx) {
   const unlocks = await auditCount(ctx, 'admin_user.unlock');
   await step('A8.lock-revokes-session', admin.page, async () => {
     const user = await openUserRow(ctx, ctx.bEmail);
-    await admin.page.getByTestId(`lock-${user.id}`).click();
+    // The table row and the phone card both render the button: click the visible one.
+    await admin.page.locator(`[data-testid="lock-${user.id}"]:visible`).click();
     const dialog = admin.page.getByRole('dialog').last();
     await dialog.getByLabel(t(L.lockReason)).fill('e2e 006');
     await dialog.getByRole('button', { name: t(L.lock), exact: true }).click();
     // Either toast: the plain one, or the "deferred" one when the Redis write was postponed.
     await admin.page.getByText(new RegExp(`${reEsc(t(L.locked))}|${reEsc(t(L.lockedDeferred))}`)).first().waitFor({ timeout: 10000 });
     await b.page.goto(`${FRONTEND}/candidate`, { waitUntil: 'domcontentloaded' }).catch(() => {});
-    await b.page.locator('nav a[href^="/"]').first().click().catch(() => {});
+    await b.page.locator('a[href="/"]').first().click().catch(() => {});
     await b.page.waitForURL((u) => u.pathname.startsWith('/login'), { timeout: 5000 });
-    const notice = t(L.loginRevoked);
-    await b.page.getByText(notice, { exact: false }).first().waitFor({ timeout: 5000 });
+  });
+  // Own step: the redirect works, the notice text is a separate promise of the UI.
+  await step('A8.lock-revoked-notice', b.page, async () => {
+    await b.page.getByText(t(L.loginRevoked), { exact: false }).first().waitFor({ timeout: 5000 });
   });
   await step('A8.locked-login-refused', admin.page, async () => {
     const res = await tryLogin(ctx.browser, { email: ctx.bEmail, password: B_PASSWORD });

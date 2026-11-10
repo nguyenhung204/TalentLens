@@ -110,7 +110,7 @@ export async function login(browser, who, creds = CREDS[who]) {
   const context = await newContext(browser);
   const page = await context.newPage();
   for (let attempt = 0; attempt < 4; attempt += 1) {
-    await page.goto(`${FRONTEND}/login`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${FRONTEND}/login`, { waitUntil: 'networkidle' });
     await page.locator('input[type=email]').fill(creds.email);
     await page.locator('input[type=password]').fill(creds.password);
     const [resp] = await Promise.all([
@@ -136,7 +136,7 @@ export async function tryLogin(browser, creds) {
   const context = await newContext(browser);
   const page = await context.newPage();
   try {
-    await page.goto(`${FRONTEND}/login`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${FRONTEND}/login`, { waitUntil: 'networkidle' });
     await page.locator('input[type=email]').fill(creds.email);
     await page.locator('input[type=password]').fill(creds.password);
     const [resp] = await Promise.all([
