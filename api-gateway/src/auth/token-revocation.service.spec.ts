@@ -4,6 +4,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
 import {
   issuedAtMs,
   LOCK_SKEW_MS,
+  RELEASE_SKEW_SCRIPT,
   REVOKED_AT_KEY_PREFIX,
   TokenRevocationService,
 } from './token-revocation.service';
@@ -32,13 +33,14 @@ function setup() {
         String((clock.now % 1000) * 1000),
       ]),
     ),
-    // Mirrors RELEASE_SKEW_SCRIPT: lower the marker only when it is later.
+    // Mirrors RELEASE_SKEW_SCRIPT: reads its own clock (Redis TIME inside
+    // the script) and lowers the marker only when it is later.
     eval: jest.fn(
-      (_script: string, _n: number, key: string, now: string, ttl: string) => {
+      (_script: string, _n: number, key: string, ...argv: string[]) => {
         const v = live(key);
-        if (v !== undefined && Number(v) > Number(now)) {
-          store.set(key, now);
-          expiresAt.set(key, clock.now + Number(ttl) * 1000);
+        if (v !== undefined && Number(v) > clock.now) {
+          store.set(key, String(clock.now));
+          expiresAt.set(key, clock.now + Number(argv[0]) * 1000);
         }
         return Promise.resolve(v ?? null);
       },
@@ -132,6 +134,38 @@ describe('TokenRevocationService', () => {
       expect(store.get(`${REVOKED_AT_KEY_PREFIX}${USER}`)).toBe(
         String(REDIS_NOW_MS),
       );
+    });
+
+    it('reads the clock inside the script: no TIME round trip, exactly one ARGV (TTL) (AC1.5)', async () => {
+      const { service, redis } = setup();
+      await service.revoke(USER, { lock: true });
+      redis.time.mockClear();
+      await service.releaseLockSkew(USER);
+      expect(redis.time).not.toHaveBeenCalled();
+      expect(redis.eval).toHaveBeenCalledWith(
+        RELEASE_SKEW_SCRIPT,
+        1,
+        `${REVOKED_AT_KEY_PREFIX}${USER}`,
+        String(2 * 60 * 60 + 60),
+      );
+      expect(RELEASE_SKEW_SCRIPT).toContain("redis.call('TIME')");
+      expect(RELEASE_SKEW_SCRIPT).toContain("string.format('%d', now)");
+    });
+
+    it('a lock landing during the unlock keeps the newer marker (I4)', async () => {
+      const { service, store, clock } = setup();
+      await service.revoke(USER, { lock: true });
+      clock.now += 1_000;
+      // A second lock commits; the unlock's script runs after it on Redis.
+      await service.revoke(USER, { lock: true });
+      const secondLock = Number(store.get(`${REVOKED_AT_KEY_PREFIX}${USER}`));
+      await service.releaseLockSkew(USER);
+      const marker = Number(store.get(`${REVOKED_AT_KEY_PREFIX}${USER}`));
+      expect(marker).toBe(clock.now);
+      expect(marker).toBeLessThanOrEqual(secondLock);
+      await expect(
+        service.isRevoked(token({ iat_ms: clock.now - 1 })),
+      ).resolves.toBe(true);
     });
 
     it('swallows a Redis failure (unlock still succeeds)', async () => {
