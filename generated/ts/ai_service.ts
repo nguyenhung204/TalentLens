@@ -90,6 +90,12 @@ export interface QuestionRequest {
   expectedAnswer: string;
   /** e.g. "campaign" | "system" | "" */
   questionSource: string;
+  /**
+   * Greeting context (organizations.name / job_descriptions.title); empty when
+   * unknown. Only the greeting turn uses them.
+   */
+  companyName: string;
+  positionTitle: string;
 }
 
 /** Structured CV data for question generation context. */
@@ -874,6 +880,8 @@ function createBaseQuestionRequest(): QuestionRequest {
     prescribedQuestionText: "",
     expectedAnswer: "",
     questionSource: "",
+    companyName: "",
+    positionTitle: "",
   };
 }
 
@@ -905,6 +913,12 @@ export const QuestionRequest: MessageFns<QuestionRequest> = {
     }
     if (message.questionSource !== "") {
       writer.uint32(74).string(message.questionSource);
+    }
+    if (message.companyName !== "") {
+      writer.uint32(82).string(message.companyName);
+    }
+    if (message.positionTitle !== "") {
+      writer.uint32(90).string(message.positionTitle);
     }
     return writer;
   },
@@ -986,6 +1000,22 @@ export const QuestionRequest: MessageFns<QuestionRequest> = {
           }
 
           message.questionSource = reader.string();
+          continue;
+        }
+        case 10: {
+          if (tag !== 82) {
+            break;
+          }
+
+          message.companyName = reader.string();
+          continue;
+        }
+        case 11: {
+          if (tag !== 90) {
+            break;
+          }
+
+          message.positionTitle = reader.string();
           continue;
         }
       }

@@ -31,7 +31,8 @@ from ..question_gen import (
     BRIEF_ANSWER_THRESHOLD,
     COMPREHENSIVE_ANSWER_THRESHOLD,
     CONVERSATIONAL_STYLE_INSTRUCTION,
-    GREETING_FALLBACK,
+    build_greeting_template,
+    clean_greeting_field,
     GREETING_SYSTEM_PROMPT,
     GREETING_USER_TEMPLATE,
     LANGUAGE_SYSTEM_INSTRUCTIONS,
@@ -78,13 +79,16 @@ class QuestionGenerationMixin:
     ) -> pb2.QuestionResponse:
         start_time = time.monotonic()
         lang = language_preference if language_preference in ("en", "vi") else "en"
+        company = clean_greeting_field(getattr(request, "company_name", ""))
+        position = clean_greeting_field(getattr(request, "position_title", ""))
+        template_text = build_greeting_template(lang, company, position)
         if greeting_mode() == "template":
             logger.info(
                 "Greeting from template: session_id=%s language=%s", request.session_id, lang
             )
             return pb2.QuestionResponse(
                 question_id=str(uuid.uuid4()),
-                question_text=GREETING_FALLBACK[lang],
+                question_text=template_text,
                 topic="greeting",
                 difficulty_level="none",
             )
@@ -102,6 +106,8 @@ class QuestionGenerationMixin:
         system_prompt = f"{lang_instruction}\n\n{GREETING_SYSTEM_PROMPT}"
         user_prompt = GREETING_USER_TEMPLATE.format(
             language=lang,
+            company_name=company or "(not specified)",
+            position_title=position or "(not specified)",
             job_description=jd_snippet,
         )
 
@@ -112,9 +118,9 @@ class QuestionGenerationMixin:
                 temperature=0.3,
                 max_tokens=1024,
             )
-            text = parsed.get("question_text") or GREETING_FALLBACK[lang]
+            text = parsed.get("question_text") or template_text
             if not isinstance(text, str) or not text.strip():
-                text = GREETING_FALLBACK[lang]
+                text = template_text
             elif len(text.split()) > GREETING_MAX_WORDS or not validate_spoken_language(
                 text, lang
             ):
@@ -123,7 +129,7 @@ class QuestionGenerationMixin:
                     "Greeting rejected (words=%d lang=%s); using template",
                     len(text.split()), lang,
                 )
-                text = GREETING_FALLBACK[lang]
+                text = template_text
 
             elapsed_ms = int((time.monotonic() - start_time) * 1000)
             logger.info(
@@ -143,7 +149,7 @@ class QuestionGenerationMixin:
             )
             return pb2.QuestionResponse(
                 question_id=str(uuid.uuid4()),
-                question_text=GREETING_FALLBACK[lang],
+                question_text=template_text,
                 topic="greeting",
                 difficulty_level="none",
             )

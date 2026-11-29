@@ -87,35 +87,81 @@ STRICT RULES:
 - Do NOT invent personal facts about the candidate
 - Do NOT mention monitoring, cheating, violations, or scores
 - In Vietnamese refer to yourself as "tôi" and the candidate as "bạn"
-- You may mention the role title only as context for the interview (if provided)
+- If the company name and/or position title are provided below, state them accurately in the welcome (e.g. "Chào mừng bạn đến buổi phỏng vấn vị trí <position> tại <company>" / "Welcome to your interview for the <position> position at <company>"), copied verbatim — never invent or alter them, and never state one that is not provided
+- Do not otherwise discuss the job description
 
 Return ONLY valid JSON. No other text or markdown formatting."""
 
 GREETING_USER_TEMPLATE = """Write the opening greeting for this interview session.
 
 Language preference: {language}
+Company name: {company_name}
+Position title: {position_title}
 Role / job context (for personalization only — do NOT ask about it):
 {job_description}
 """
 
-GREETING_FALLBACK = {
+# Opening sentence + body. GREETING_FALLBACK (no company/position known) is the
+# default opening followed by the body; with context the opening names them.
+_GREETING_OPENING_DEFAULT = {
+    "en": "Hello, and welcome to your TalentLens interview!",
+    "vi": "Xin chào, rất vui được gặp bạn trong buổi phỏng vấn trên TalentLens!",
+}
+_GREETING_BODY = {
     "en": (
-        "Hello, and welcome to your TalentLens interview! I'm the TalentLens interview "
-        "assistant, and I'll ask you a few questions, one at a time. Just answer out "
-        "loud in your own words, in English or Vietnamese. There's no single perfect "
-        "answer. To hear a question again, just say \"repeat the question\"; if you "
-        "need a moment, just say \"let me think\". When you're ready, please click "
-        "the I'm ready button."
+        "I'm the TalentLens interview assistant, and I'll ask you a few questions, "
+        "one at a time. Just answer out loud in your own words, in English or "
+        "Vietnamese. There's no single perfect answer. To hear a question again, "
+        "just say \"repeat the question\"; if you need a moment, just say \"let me "
+        "think\". When you're ready, please click the I'm ready button."
     ),
     "vi": (
-        "Xin chào, rất vui được gặp bạn trong buổi phỏng vấn trên TalentLens! Tôi là "
-        "trợ lý phỏng vấn của TalentLens, tôi sẽ hỏi bạn vài câu, lần lượt từng câu. Bạn "
-        "chỉ cần trả lời tự nhiên, bằng tiếng Việt hay tiếng Anh đều được. Không có câu "
-        "trả lời đúng tuyệt đối đâu. Muốn nghe lại câu hỏi, bạn cứ nói \"nhắc lại câu "
-        "hỏi\"; cần thêm chút thời gian, bạn cứ nói \"cho tôi suy nghĩ chút\". Khi sẵn "
-        "sàng, bạn nhấn nút Tôi đã sẵn sàng nhé."
+        "Tôi là trợ lý phỏng vấn của TalentLens, tôi sẽ hỏi bạn vài câu, lần lượt "
+        "từng câu. Bạn chỉ cần trả lời tự nhiên, bằng tiếng Việt hay tiếng Anh đều "
+        "được. Không có câu trả lời đúng tuyệt đối đâu. Muốn nghe lại câu hỏi, bạn cứ "
+        "nói \"nhắc lại câu hỏi\"; cần thêm chút thời gian, bạn cứ nói \"cho tôi suy "
+        "nghĩ chút\". Khi sẵn sàng, bạn nhấn nút Tôi đã sẵn sàng nhé."
     ),
 }
+GREETING_FALLBACK = {
+    lang: f"{_GREETING_OPENING_DEFAULT[lang]} {_GREETING_BODY[lang]}"
+    for lang in ("en", "vi")
+}
+
+_CONTEXT_FIELD_MAX_CHARS = 120
+
+
+def clean_greeting_field(value: str | None) -> str:
+    """Single-line, bounded company / position text safe to speak verbatim."""
+    text = " ".join((value or "").split())
+    return text[:_CONTEXT_FIELD_MAX_CHARS].strip()
+
+
+def build_greeting_template(
+    lang: str, company_name: str | None = None, position_title: str | None = None
+) -> str:
+    """Fixed greeting; names the position and/or company only when known."""
+    lang = lang if lang in ("en", "vi") else "en"
+    company = clean_greeting_field(company_name)
+    position = clean_greeting_field(position_title)
+    if not company and not position:
+        return GREETING_FALLBACK[lang]
+    if lang == "vi":
+        if position and company:
+            opening = f"Xin chào, chào mừng bạn đến buổi phỏng vấn vị trí {position} tại {company}!"
+        elif position:
+            opening = f"Xin chào, chào mừng bạn đến buổi phỏng vấn vị trí {position}!"
+        else:
+            opening = f"Xin chào, chào mừng bạn đến buổi phỏng vấn tại {company}!"
+    else:
+        if position and company:
+            opening = f"Hello, and welcome to your interview for the {position} position at {company}!"
+        elif position:
+            opening = f"Hello, and welcome to your interview for the {position} position!"
+        else:
+            opening = f"Hello, and welcome to your interview at {company}!"
+    return f"{opening} {_GREETING_BODY[lang]}"
+
 
 # Short greeting used by the servicer when no LLM is configured at all.
 GREETING_STUB = {

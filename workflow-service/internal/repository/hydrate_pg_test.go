@@ -195,3 +195,33 @@ func TestPGCampaignQuestionAt(t *testing.T) {
 		t.Fatalf("offset 2: q=%+v found=%v err=%v, want not found", q, found, err)
 	}
 }
+
+func TestPGGreetingContext(t *testing.T) {
+	p, db := openPG(t)
+	ctx := context.Background()
+
+	t.Run("campaign session yields organization name and JD title", func(t *testing.T) {
+		fx := seedCampaignSession(t, db, nil)
+		company, position, found, err := p.GreetingContext(ctx, fx.SessionID)
+		if err != nil || !found || company != "Org" || position != "JD" {
+			t.Fatalf("got company=%q position=%q found=%v err=%v", company, position, found, err)
+		}
+	})
+
+	t.Run("session without campaign has no company", func(t *testing.T) {
+		userID := seedUser(t, db)
+		jdID := seedJobDescription(t, db, userID, "jd text", nil)
+		sessionID := seedSession(t, db, userID, jdID, sessionSeed{Status: "interviewing"})
+		company, position, found, err := p.GreetingContext(ctx, sessionID)
+		if err != nil || !found || company != "" || position != "JD" {
+			t.Fatalf("got company=%q position=%q found=%v err=%v", company, position, found, err)
+		}
+	})
+
+	t.Run("missing session is found=false with nil error", func(t *testing.T) {
+		company, position, found, err := p.GreetingContext(ctx, uuid.NewString())
+		if err != nil || found || company != "" || position != "" {
+			t.Fatalf("got company=%q position=%q found=%v err=%v", company, position, found, err)
+		}
+	})
+}

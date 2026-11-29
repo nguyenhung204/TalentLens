@@ -103,6 +103,10 @@ message QuestionRequest {
   // Raw rubric from question bank (extraction only; not for live RouteNext).
   string expected_answer = 8;
   string question_source = 9;  // e.g. "campaign" | "system" | ""
+  // Greeting context (organizations.name / job_descriptions.title); empty when
+  // unknown. Only the greeting turn uses them.
+  string company_name = 10;
+  string position_title = 11;
 }
 
 // Structured CV data for question generation context.

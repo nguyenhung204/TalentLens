@@ -533,3 +533,56 @@ func TestNewInterviewActivitiesWithClient(t *testing.T) {
 		t.Errorf("Close on nil conn should not error, got: %v", err)
 	}
 }
+
+// The greeting turn carries the company and position looked up from the
+// session; non-greeting turns never do (and never query for them).
+func TestGenerateQuestion_GreetingCarriesCompanyAndPosition(t *testing.T) {
+	var got *pb.QuestionRequest
+	mock := &mockAIServiceClient{
+		generateQuestionFunc: func(ctx context.Context, in *pb.QuestionRequest, opts ...grpc.CallOption) (*pb.QuestionResponse, error) {
+			got = in
+			return &pb.QuestionResponse{QuestionId: "g", QuestionText: "hi", Topic: "greeting"}, nil
+		},
+	}
+	store := &fakeStore{greetCompany: "Example Corp", greetPosition: "Backend Engineer", greetFound: true}
+	a := NewInterviewActivitiesWithClient(mock, nil).withStore(store)
+
+	if _, err := a.GenerateQuestion(context.Background(), GenerateQuestionInput{SessionID: "s1", IsGreeting: true}); err != nil {
+		t.Fatalf("greeting: %v", err)
+	}
+	if got.GetCompanyName() != "Example Corp" || got.GetPositionTitle() != "Backend Engineer" {
+		t.Fatalf("greeting request = company %q position %q", got.GetCompanyName(), got.GetPositionTitle())
+	}
+
+	store.calls = nil
+	if _, err := a.GenerateQuestion(context.Background(), GenerateQuestionInput{SessionID: "s1", QuestionIndex: 1}); err != nil {
+		t.Fatalf("question: %v", err)
+	}
+	if got.GetCompanyName() != "" || got.GetPositionTitle() != "" {
+		t.Fatalf("non-greeting request must not carry greeting context: %q / %q", got.GetCompanyName(), got.GetPositionTitle())
+	}
+	for _, c := range store.calls {
+		if c == "GreetingContext" {
+			t.Fatal("GreetingContext queried for a non-greeting turn")
+		}
+	}
+}
+
+// A failing lookup must not break the greeting: it goes out without context.
+func TestGenerateQuestion_GreetingContextFailureIsSoft(t *testing.T) {
+	var got *pb.QuestionRequest
+	mock := &mockAIServiceClient{
+		generateQuestionFunc: func(ctx context.Context, in *pb.QuestionRequest, opts ...grpc.CallOption) (*pb.QuestionResponse, error) {
+			got = in
+			return &pb.QuestionResponse{QuestionId: "g", QuestionText: "hi", Topic: "greeting"}, nil
+		},
+	}
+	store := &fakeStore{greetErr: errors.New("db down")}
+	a := NewInterviewActivitiesWithClient(mock, nil).withStore(store)
+	if _, err := a.GenerateQuestion(context.Background(), GenerateQuestionInput{SessionID: "s1", IsGreeting: true}); err != nil {
+		t.Fatalf("greeting must survive a lookup failure: %v", err)
+	}
+	if got.GetCompanyName() != "" || got.GetPositionTitle() != "" {
+		t.Fatalf("expected empty context, got %q / %q", got.GetCompanyName(), got.GetPositionTitle())
+	}
+}

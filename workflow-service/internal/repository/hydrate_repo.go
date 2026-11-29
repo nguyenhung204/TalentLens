@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 // CampaignQuestion is one HR/campaign question row.
@@ -130,4 +131,35 @@ func (p *Postgres) CampaignQuestionAt(ctx context.Context, sessionID string, off
 		return CampaignQuestion{}, false, err
 	}
 	return CampaignQuestion{Text: qText.String, ExpectedAnswer: expected.String, Source: source.String}, true, nil
+}
+
+// GreetingContext returns the company (organizations.name) and position
+// (job_descriptions.title, else campaigns.title) shown in the interview
+// greeting. Either may be empty; found is false (with a nil error) when the
+// session does not exist.
+func (p *Postgres) GreetingContext(ctx context.Context, sessionID string) (companyName, positionTitle string, found bool, err error) {
+	db, err := p.db()
+	if err != nil {
+		return "", "", false, err
+	}
+	var company, jdTitle, campaignTitle sql.NullString
+	err = db.QueryRowContext(ctx, `
+			SELECT o.name, jd.title, c.title
+			FROM interview_sessions s
+			LEFT JOIN campaigns c ON c.id = s.campaign_id
+			LEFT JOIN organizations o ON o.id = c.organization_id
+			LEFT JOIN job_descriptions jd ON jd.id = s.job_description_id
+			WHERE s.id = $1
+		`, sessionID).Scan(&company, &jdTitle, &campaignTitle)
+	if err == sql.ErrNoRows {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	position := strings.TrimSpace(jdTitle.String)
+	if position == "" {
+		position = strings.TrimSpace(campaignTitle.String)
+	}
+	return strings.TrimSpace(company.String), position, true, nil
 }
