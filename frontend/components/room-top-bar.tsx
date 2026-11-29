@@ -4,6 +4,7 @@ import type { TFunction } from '@/lib/i18n';
 import type { AudioInputDevice } from '@/lib/audio-devices';
 import type { InterviewSessionStore } from '@/stores/interview-session-store';
 import { AudioInputSelect } from './audio-input-select';
+import { BrandMark } from './brand-mark';
 import { ConnectionStatus } from './connection-status';
 import { RoomProgress } from './room-progress';
 
@@ -43,12 +44,7 @@ export function RoomTopBar({
   return (
     <div className="flex shrink-0 items-center justify-between border-b border-foreground/8 px-6 py-3">
       <div className="flex items-center gap-2.5">
-        <span className="flex h-6 w-6 items-center justify-center rounded-md bg-accent/12 text-accent">
-          <span className="h-2 w-2 rounded-full bg-accent" />
-        </span>
-        <span className="text-xs font-medium text-foreground">
-          TalentLens
-        </span>
+        <BrandMark size="sm" />
         {isGreeting ? (
           <span className="text-xs text-muted">{`· ${t('room.welcome')}`}</span>
         ) : (
