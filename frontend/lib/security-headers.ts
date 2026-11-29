@@ -22,6 +22,8 @@ export interface SecurityHeader {
 }
 
 const MEDIAPIPE_CDN_ORIGIN = 'https://cdn.jsdelivr.net';
+/** Google Identity Services script (Sign in with Google). */
+const GOOGLE_GSI_ORIGIN = 'https://accounts.google.com';
 
 export function buildContentSecurityPolicy({ isDev }: { isDev: boolean }): string {
   const scriptSrc = [
@@ -29,6 +31,7 @@ export function buildContentSecurityPolicy({ isDev }: { isDev: boolean }): strin
     "'unsafe-inline'",
     "'wasm-unsafe-eval'",
     MEDIAPIPE_CDN_ORIGIN,
+    GOOGLE_GSI_ORIGIN,
     // React dev tooling (stack reconstruction, HMR) needs eval.
     ...(isDev ? ["'unsafe-eval'"] : []),
   ];

@@ -54,6 +54,11 @@ recorded in the ledger.
   accounts with their published passwords; change or delete them before
   exposing that database.
 
+## Google Sign-In (migration 58)
+
+`58-google-sign-in.sql` adds `user_google_identities` (`user_id` primary key,
+`google_sub` unique). It is additive and idempotent; no data is backfilled.
+
 ## Adding a migration
 
 1. Add an immutable, idempotent `NN-description.sql` file to `docker/init-db`,

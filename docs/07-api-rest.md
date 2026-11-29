@@ -85,6 +85,8 @@ cookie khỏi request.
 | 3 | GET | `/health/ready` | `@Public` | 200 / 503 |
 | 4 | POST | `/auth/register` | `@Public` | 201 |
 | 5 | POST | `/auth/login` | `@Public` | 200 |
+| 5b | POST | `/auth/google` | `@Public` | 200 (body `{ credential }`; cookie như `/auth/login`; 401/403/503 xem [18](./18-dang-nhap-google.md)) |
+| 5c | GET | `/auth/google/config` | `@Public` | 200 `{ enabled, clientId }` |
 | 6 | POST | `/auth/refresh` | `@Public` | 200 |
 | 7 | POST | `/auth/logout` | `@Public` | 204 |
 | 8 | POST | `/auth/forgot-password` | `@Public` | 204 |

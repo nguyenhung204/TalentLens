@@ -10,6 +10,8 @@ import { localizeValidation, validateEmail } from '@/lib/validators';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/input';
 import { BrandMark } from '@/components/brand-mark';
+import { GoogleSignInButton } from '@/components/google-sign-in-button';
+import { consumePostLoginPath } from '@/features/auth/post-login';
 
 /**
  * Login page — editorial split-panel.
@@ -32,7 +34,7 @@ import { BrandMark } from '@/components/brand-mark';
 export default function LoginPage() {
   const router      = useRouter();
   const { t }       = useI18n();
-  const { login, isLoading } = useAuthStore();
+  const { login, loginWithGoogle, isLoading } = useAuthStore();
 
   const [email, setEmail]               = useState('');
   const [password, setPassword]         = useState('');
@@ -76,25 +78,7 @@ export default function LoginPage() {
     try {
       await login(email, password);
 
-      const redirectPath =
-        typeof window !== 'undefined'
-          ? sessionStorage.getItem('redirect_after_login')
-          : null;
-
-      if (redirectPath) {
-        sessionStorage.removeItem('redirect_after_login');
-        router.push(redirectPath);
-      } else {
-        const user  = useAuthStore.getState().user;
-        const roles = user?.roles ?? [];
-        router.push(
-          roles.includes('admin')
-            ? '/admin/monitor'
-            : roles.includes('recruiter')
-              ? '/jobs'
-              : '/candidate',
-        );
-      }
+      router.push(consumePostLoginPath(useAuthStore.getState().user?.roles ?? []));
     } catch (err) {
       // 403 after a correct password: the account was locked by an admin.
       const disabled = err instanceof Error && err.message === 'Account disabled';
@@ -104,6 +88,27 @@ export default function LoginPage() {
           : err instanceof Error
             ? err.message
             : t('login.error'),
+      );
+    }
+  }
+
+  async function handleGoogle(credential: string) {
+    setFormError(null);
+    try {
+      await loginWithGoogle(credential);
+      router.push(consumePostLoginPath(useAuthStore.getState().user?.roles ?? []));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '';
+      setFormError(
+        message === 'Account disabled'
+          ? t('adminConsole.login.disabled')
+          : message === 'Google account email is not verified'
+            ? t('login.google.unverified')
+            : message === 'Google sign-in is not available for this account'
+              ? t('login.google.unavailable')
+              : message === 'Google sign-in is not configured'
+                ? t('login.google.notConfigured')
+                : t('login.google.failed'),
       );
     }
   }
@@ -247,6 +252,10 @@ export default function LoginPage() {
             </div>
 
           </form>
+
+          <div className="mt-6 empty:hidden">
+            <GoogleSignInButton onCredential={handleGoogle} disabled={isLoading} />
+          </div>
         </div>
       </div>
 

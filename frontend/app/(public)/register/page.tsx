@@ -9,6 +9,8 @@ import { localizeValidation, validateEmail, validatePassword, validatePasswordsM
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/input';
 import { BrandMark } from '@/components/brand-mark';
+import { GoogleSignInButton } from '@/components/google-sign-in-button';
+import { consumePostLoginPath } from '@/features/auth/post-login';
 
 const PUBLIC_DOMAINS = [
   'gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.com.vn',
@@ -35,7 +37,7 @@ function isPublicEmail(email: string): boolean {
 export default function RegisterPage() {
   const router = useRouter();
   const { t }  = useI18n();
-  const { register, isLoading } = useAuthStore();
+  const { register, loginWithGoogle, isLoading } = useAuthStore();
 
   const [accountType, setAccountType]         = useState<'candidate' | 'hr'>('candidate');
   const [fullName, setFullName]               = useState('');
@@ -76,6 +78,26 @@ export default function RegisterPage() {
     setConfirmPasswordError(confErr);
 
     return !nameErr && !companyErr && !emailErr && !corpErr && !passErr && !confErr;
+  }
+
+  // Google creates a candidate account only; recruiters register with a company email.
+  async function handleGoogle(credential: string) {
+    setServerError(null);
+    try {
+      await loginWithGoogle(credential);
+      router.push(consumePostLoginPath(useAuthStore.getState().user?.roles ?? []));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '';
+      setServerError(
+        message === 'Account disabled'
+          ? t('adminConsole.login.disabled')
+          : message === 'Google sign-in is not available for this account'
+            ? t('login.google.unavailable')
+            : message === 'Google account email is not verified'
+              ? t('login.google.unverified')
+              : t('login.google.failed'),
+      );
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -311,6 +333,12 @@ export default function RegisterPage() {
             </p>
 
           </form>
+
+          {accountType === 'candidate' && (
+            <div className="mt-6 space-y-2 empty:hidden">
+              <GoogleSignInButton mode="signup" onCredential={handleGoogle} disabled={isLoading} />
+            </div>
+          )}
         </div>
       </div>
 

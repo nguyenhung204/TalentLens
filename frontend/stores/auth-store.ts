@@ -21,6 +21,8 @@ export interface AuthStore {
   user: AuthUser | null;
 
   login: (email: string, password: string) => Promise<void>;
+  /** Signs in with a Google ID token (Google Identity Services credential). */
+  loginWithGoogle: (credential: string) => Promise<void>;
   register: (payload: RegisterInput) => Promise<void>;
   forgotPassword: (email: string) => Promise<void>;
   resetPassword: (token: string, password: string) => Promise<void>;
@@ -74,6 +76,32 @@ export const useAuthStore = create<AuthStore>((set) => ({
 
       if (!response.ok) {
         throw new Error(await errorMessage(response, 'Login failed'));
+      }
+
+      const { user } = await response.json();
+      signingOut = false;
+      set({
+        isAuthenticated: true,
+        user: toAuthUser(user),
+        isLoading: false,
+      });
+    } catch (error) {
+      set({ isLoading: false });
+      throw error;
+    }
+  },
+
+  loginWithGoogle: async (credential: string) => {
+    set({ isLoading: true });
+    try {
+      const response = await apiFetch('/auth/google', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ credential }),
+      });
+
+      if (!response.ok) {
+        throw new Error(await errorMessage(response, 'Google sign-in failed'));
       }
 
       const { user } = await response.json();

@@ -4,6 +4,7 @@ export { CampaignRepository } from './campaign.repository';
 export { CandidateRepository } from './candidate.repository';
 export { CvRepository } from './cv.repository';
 export { UserRepository } from './user.repository';
+export { GoogleIdentityRepository } from './google-identity.repository';
 export { JobDescriptionRepository } from './job-description.repository';
 export { InterviewMediaRepository } from './interview-media.repository';
 export { InterviewLifecycleRepository } from './interview-lifecycle.repository';

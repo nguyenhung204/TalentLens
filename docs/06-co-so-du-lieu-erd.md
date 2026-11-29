@@ -39,7 +39,7 @@ không còn tạo bảng này. Refresh token chỉ nằm ở Redis.
 
 | Nhóm | Bảng |
 |------|------|
-| **Danh tính** (2) | `users`, `profiles` |
+| **Danh tính** (3) | `users`, `profiles`, `user_google_identities` (migration 58: `user_id` PK → `users`, `google_sub` UNIQUE) |
 | **Tổ chức** (3) | `organizations`, `organization_members`, `candidates` |
 | **Tài liệu** (2) | `cv_documents`, `job_descriptions` |
 | **Phân tích CV** (4) | `cv_analysis_results`, `cv_structured_data`, `cv_jd_match_results`, `job_roles` |

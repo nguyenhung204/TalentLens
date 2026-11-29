@@ -216,7 +216,7 @@ export class AuthService {
    * the caller's read is caught before any token leaves. The refresh token is
    * issued only once the access token passed that check.
    */
-  private async issueSession(
+  async issueSession(
     user: AuthUser,
     onDisabled: () => Promise<never> = accountDisabled,
   ): Promise<AuthResult> {
