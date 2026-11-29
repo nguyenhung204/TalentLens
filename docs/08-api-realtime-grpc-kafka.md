@@ -257,7 +257,10 @@ và **reflection**.
 `cv_data` (`CVData`), `question_index` (int32), `is_greeting` (bool),
 `prescribed_question_text` (câu hỏi HR chỉ định — khi có thì AI bỏ qua LLM và chỉ trích
 `expected_concepts` từ `expected_answer`), `expected_answer`, `question_source`
-(ví dụ `campaign` / `system` / `""`).
+(ví dụ `campaign` / `system` / `""`), `company_name` (`organizations.name`) và
+`position_title` (`job_descriptions.title`, thiếu thì `campaigns.title`) — chỉ lượt
+greeting dùng; workflow-service tự nạp từ `interview_sessions` trong activity
+`GenerateQuestion` (`Store.GreetingContext`), rỗng nếu thiếu dữ liệu.
 
 **`CVData`** — `skills[]`, `experience[]`, `education[]`, `raw_text`.
 

@@ -45,6 +45,10 @@ func (a *InterviewActivities) GenerateQuestion(ctx context.Context, input Genera
 	// questions are used even when JD/CV text was already supplied.
 	hydrated, herr := hydrateSessionContextWith(ctx, a.db(), input.JDID, input.CVID, input.SessionID, input.QuestionIndex)
 	hrPrescribed := false
+	if input.IsGreeting {
+		// Soft: a missing company / position falls back to the generic greeting.
+		req.CompanyName, req.PositionTitle = a.greetingContext(ctx, input.SessionID)
+	}
 	if herr == nil && hydrated != nil {
 		if req.JobDescriptionText == "" {
 			req.JobDescriptionText = hydrated.JobDescriptionText
@@ -116,6 +120,24 @@ func (a *InterviewActivities) GenerateQuestion(ctx context.Context, input Genera
 	}
 	a.persistExpectedConcepts(ctx, input.SessionID, rec)
 	return rec, nil
+}
+
+// greetingContext loads the company and position the greeting names. Any
+// failure yields empty strings (the AI service then uses the generic greeting).
+func (a *InterviewActivities) greetingContext(ctx context.Context, sessionID string) (company, position string) {
+	if sessionID == "" {
+		return "", ""
+	}
+	store := a.db()
+	if err := store.Connect(); err != nil {
+		return "", ""
+	}
+	company, position, _, err := store.GreetingContext(ctx, sessionID)
+	if err != nil {
+		log.Printf("[GenerateQuestion] greeting context failed: session=%s err=%v", sessionID, err)
+		return "", ""
+	}
+	return company, position
 }
 
 // persistExpectedConcepts writes GenerateQuestion rubric onto interview_qa.

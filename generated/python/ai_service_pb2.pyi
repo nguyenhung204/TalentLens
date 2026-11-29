@@ -93,7 +93,7 @@ class MailDesignResponse(_message.Message):
     def __init__(self, html: _Optional[str] = ..., style: _Optional[str] = ...) -> None: ...
 
 class QuestionRequest(_message.Message):
-    __slots__ = ("session_id", "job_description_text", "competencies", "cv_data", "question_index", "is_greeting", "prescribed_question_text", "expected_answer", "question_source")
+    __slots__ = ("session_id", "job_description_text", "competencies", "cv_data", "question_index", "is_greeting", "prescribed_question_text", "expected_answer", "question_source", "company_name", "position_title")
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     JOB_DESCRIPTION_TEXT_FIELD_NUMBER: _ClassVar[int]
     COMPETENCIES_FIELD_NUMBER: _ClassVar[int]
@@ -103,6 +103,8 @@ class QuestionRequest(_message.Message):
     PRESCRIBED_QUESTION_TEXT_FIELD_NUMBER: _ClassVar[int]
     EXPECTED_ANSWER_FIELD_NUMBER: _ClassVar[int]
     QUESTION_SOURCE_FIELD_NUMBER: _ClassVar[int]
+    COMPANY_NAME_FIELD_NUMBER: _ClassVar[int]
+    POSITION_TITLE_FIELD_NUMBER: _ClassVar[int]
     session_id: str
     job_description_text: str
     competencies: _containers.RepeatedScalarFieldContainer[str]
@@ -112,7 +114,9 @@ class QuestionRequest(_message.Message):
     prescribed_question_text: str
     expected_answer: str
     question_source: str
-    def __init__(self, session_id: _Optional[str] = ..., job_description_text: _Optional[str] = ..., competencies: _Optional[_Iterable[str]] = ..., cv_data: _Optional[_Union[CVData, _Mapping]] = ..., question_index: _Optional[int] = ..., is_greeting: _Optional[bool] = ..., prescribed_question_text: _Optional[str] = ..., expected_answer: _Optional[str] = ..., question_source: _Optional[str] = ...) -> None: ...
+    company_name: str
+    position_title: str
+    def __init__(self, session_id: _Optional[str] = ..., job_description_text: _Optional[str] = ..., competencies: _Optional[_Iterable[str]] = ..., cv_data: _Optional[_Union[CVData, _Mapping]] = ..., question_index: _Optional[int] = ..., is_greeting: _Optional[bool] = ..., prescribed_question_text: _Optional[str] = ..., expected_answer: _Optional[str] = ..., question_source: _Optional[str] = ..., company_name: _Optional[str] = ..., position_title: _Optional[str] = ...) -> None: ...
 
 class CVData(_message.Message):
     __slots__ = ("skills", "experience", "education", "raw_text")

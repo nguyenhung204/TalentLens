@@ -47,14 +47,18 @@ type fakeStore struct {
 
 	calls []string
 
-	crossArgs    []interface{}
-	crossErr     error
-	conceptsArgs []interface{}
-	conceptsErr  error
-	evalInputs   [][]interface{}
-	auditRow     *repository.AuditLogRow
-	auditErr     error
-	offsetAsked  int
+	crossArgs     []interface{}
+	crossErr      error
+	conceptsArgs  []interface{}
+	conceptsErr   error
+	evalInputs    [][]interface{}
+	greetCompany  string
+	greetPosition string
+	greetFound    bool
+	greetErr      error
+	auditRow      *repository.AuditLogRow
+	auditErr      error
+	offsetAsked   int
 }
 
 func (f *fakeStore) rec(name string) { f.calls = append(f.calls, name) }
@@ -63,6 +67,10 @@ func (f *fakeStore) Connect() error { f.rec("Connect"); return f.connectErr }
 func (f *fakeStore) JobDescription(context.Context, string) (string, []byte, bool, error) {
 	f.rec("JobDescription")
 	return f.jdText, f.jdComps, f.jdFound, f.jdErr
+}
+func (f *fakeStore) GreetingContext(context.Context, string) (string, string, bool, error) {
+	f.rec("GreetingContext")
+	return f.greetCompany, f.greetPosition, f.greetFound, f.greetErr
 }
 func (f *fakeStore) CVStructuredData(context.Context, string) ([]byte, bool, error) {
 	f.rec("CVStructuredData")

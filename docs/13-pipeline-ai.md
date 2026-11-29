@@ -460,9 +460,11 @@ model tự host), hoặc máy chủ fine-tune cục bộ qua `LOCAL_FT_BASE_URL`
 | Chuẩn hoá ngôn ngữ | Chỉ nhận `en` / `vi`, ngược lại `en` |
 | Xử lý JD | Nếu context budget bật cho session: `build_keyword_context(jd_text)[:400]`; ngược lại `jd_text[:800]`. Rỗng → `"(not specified)"` |
 | Prompt | `LANGUAGE_SYSTEM_INSTRUCTIONS[lang]` + `GREETING_SYSTEM_PROMPT`; user prompt từ `GREETING_USER_TEMPLATE` |
+| Công ty / vị trí | `company_name` + `position_title` từ `QuestionRequest` (chuẩn hoá một dòng, tối đa 120 ký tự, `clean_greeting_field`). Có đủ → "Chào mừng bạn đến buổi phỏng vấn vị trí <vị trí> tại <công ty>" (en: "…interview for the <position> position at <company>"); chỉ một trong hai → câu chào rút gọn; thiếu cả hai → lời chào cũ. Không bịa: prompt LLM cấm nêu giá trị không được cung cấp |
+| Chế độ `template` (mặc định) | `build_greeting_template(lang, company, position)` — không gọi LLM |
 | Tham số LLM | `temperature=0.3`, `max_tokens=1024` |
 | Kết quả | `QuestionResponse` với `topic='greeting'`, `difficulty_level='none'`, `question_id` là UUID mới |
-| Dự phòng | Lỗi bất kỳ → `GREETING_FALLBACK[lang]` (ghi warn kèm thời gian đã trôi) |
+| Dự phòng | Lỗi bất kỳ / bị loại → `build_greeting_template(...)` (vẫn nêu công ty & vị trí; không có thì `GREETING_FALLBACK[lang]`) (ghi warn kèm thời gian đã trôi) |
 
 `ai_servicer.py` còn có lớp dự phòng thứ hai khi `llm_service is None`: chuỗi cứng song ngữ
 giới thiệu "TalentLens" và "AI Proctor".

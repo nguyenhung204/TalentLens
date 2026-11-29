@@ -19,6 +19,7 @@ type Store interface {
 	QuestionsSnapshot(ctx context.Context, sessionID string) ([]byte, error)
 	CountCampaignQuestions(ctx context.Context, sessionID string) (int, error)
 	CampaignQuestionAt(ctx context.Context, sessionID string, offset int) (repository.CampaignQuestion, bool, error)
+	GreetingContext(ctx context.Context, sessionID string) (companyName, positionTitle string, found bool, err error)
 
 	OfflineReadiness(ctx context.Context, sessionID string) (repository.OfflineReadiness, error)
 	ListAnswers(ctx context.Context, sessionID string) ([]repository.AnswerRow, error)
