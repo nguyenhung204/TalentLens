@@ -61,6 +61,11 @@ function jsonOk(body: unknown) {
   return { ok: true, status: 200, json: async () => body };
 }
 
+/** The login page asks the gateway whether Google sign-in is on; answer "off" first. */
+function queueGoogleConfigOff() {
+  mockFetch.mockResolvedValueOnce(jsonOk({ enabled: false, clientId: null }));
+}
+
 function jsonUnauthorized(message = 'Unauthorized') {
   return { ok: false, status: 401, json: async () => ({ message }) };
 }
@@ -110,6 +115,7 @@ describe('Auth Flow Integration', () => {
 
   describe('Login → cookies set by server → access protected route (Req 1.2-1.4)', () => {
     it('login posts credentials with cookie credentials and stores no token', async () => {
+      queueGoogleConfigOff();
       mockFetch.mockResolvedValueOnce(jsonOk({ user: USER }));
 
       renderWithI18n(<LoginPage />);
@@ -119,7 +125,7 @@ describe('Auth Flow Integration', () => {
         expect(useAuthStore.getState().isAuthenticated).toBe(true);
       });
 
-      const [url, init] = mockFetch.mock.calls[0];
+      const [url, init] = mockFetch.mock.calls.find(([u]) => String(u).endsWith('/auth/login'))!;
       expect(url).toBe('http://localhost:3001/auth/login');
       expect(init.method).toBe('POST');
       expect(init.credentials).toBe('include');
@@ -129,6 +135,7 @@ describe('Auth Flow Integration', () => {
     });
 
     it('login populates the auth store from the response user and redirects home', async () => {
+      queueGoogleConfigOff();
       mockFetch.mockResolvedValueOnce(jsonOk({ user: USER }));
 
       renderWithI18n(<LoginPage />);
@@ -148,6 +155,7 @@ describe('Auth Flow Integration', () => {
 
     it('login with a stored redirect path returns the user there', async () => {
       sessionStorage.setItem('redirect_after_login', '/cv');
+      queueGoogleConfigOff();
       mockFetch.mockResolvedValueOnce(jsonOk({ user: USER }));
 
       renderWithI18n(<LoginPage />);
@@ -160,6 +168,7 @@ describe('Auth Flow Integration', () => {
     });
 
     it('a rejected login leaves the store signed out and surfaces the message', async () => {
+      queueGoogleConfigOff();
       mockFetch.mockResolvedValueOnce({
         ok: false,
         status: 401,
