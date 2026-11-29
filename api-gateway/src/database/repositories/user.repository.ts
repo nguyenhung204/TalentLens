@@ -125,10 +125,24 @@ export class UserRepository extends BaseRepository {
   async updatePasswordHash(
     userId: string,
     passwordHash: string,
+    client?: PoolClient,
   ): Promise<void> {
-    await this.query(
-      'UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1',
-      [userId, passwordHash],
+    const sql =
+      'UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1';
+    if (client) await this.queryWith(client, sql, [userId, passwordHash]);
+    else await this.query(sql, [userId, passwordHash]);
+  }
+
+  /** Locks the row and returns its current state (role / lock re-check). */
+  async findForUpdateByEmail(
+    client: PoolClient,
+    email: string,
+  ): Promise<UserRow | null> {
+    return this.queryOneWith<UserRow>(
+      client,
+      `SELECT id, email, roles, disabled_at FROM users
+        WHERE lower(email) = lower($1) FOR UPDATE`,
+      [email],
     );
   }
 

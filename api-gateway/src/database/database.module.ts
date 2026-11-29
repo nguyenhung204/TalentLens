@@ -8,6 +8,7 @@ import { CampaignRepository } from './repositories/campaign.repository';
 import { CandidateRepository } from './repositories/candidate.repository';
 import { CvRepository } from './repositories/cv.repository';
 import { UserRepository } from './repositories/user.repository';
+import { GoogleIdentityRepository } from './repositories/google-identity.repository';
 import { JobDescriptionRepository } from './repositories/job-description.repository';
 import { InterviewMediaRepository } from './repositories/interview-media.repository';
 import { InterviewLifecycleRepository } from './repositories/interview-lifecycle.repository';
@@ -61,6 +62,7 @@ const REPOSITORIES = [
   CandidateRepository,
   CvRepository,
   UserRepository,
+  GoogleIdentityRepository,
   JobDescriptionRepository,
   InterviewMediaRepository,
   InterviewLifecycleRepository,

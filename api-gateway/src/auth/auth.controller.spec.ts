@@ -4,6 +4,7 @@ import type { CookieOptions, Request, Response } from 'express';
 import { AuthController } from './auth.controller';
 import { ACCESS_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE } from './auth-cookies';
 import { AuthService } from './auth.service';
+import { GoogleSignInUseCase } from './google-sign-in.use-case';
 import { JwtService } from './jwt.service';
 import { AuthResult, JwtPayload } from './interfaces/index';
 
@@ -59,6 +60,10 @@ describe('AuthController', () => {
     refreshTtlSeconds: number;
   };
   let configService: ConfigService;
+  let googleSignIn: {
+    execute: jest.Mock;
+    publicConfig: jest.Mock;
+  };
 
   beforeEach(() => {
     authService = {
@@ -71,12 +76,54 @@ describe('AuthController', () => {
 
     const jwtService = { accessTtlSeconds: 900 } as unknown as JwtService;
     configService = new ConfigService({ NODE_ENV: 'test' });
+    googleSignIn = {
+      execute: jest.fn().mockResolvedValue(AUTH_RESULT),
+      publicConfig: jest
+        .fn()
+        .mockReturnValue({ enabled: true, clientId: 'cid' }),
+    };
 
     controller = new AuthController(
       authService as unknown as AuthService,
       jwtService,
       configService,
+      googleSignIn as unknown as GoogleSignInUseCase,
     );
+  });
+
+  describe('google', () => {
+    it('sets the same httpOnly cookies as login and keeps tokens out of the body', async () => {
+      const { res, set } = makeResponse();
+
+      const body = await controller.google({ credential: 'id-token' }, res);
+
+      expect(googleSignIn.execute).toHaveBeenCalledWith('id-token');
+      expect(body).toEqual({ user: USER });
+      expect(JSON.stringify(body)).not.toContain('access-jwt');
+      expect(cookieByName(set, ACCESS_TOKEN_COOKIE)?.options.httpOnly).toBe(
+        true,
+      );
+      expect(cookieByName(set, REFRESH_TOKEN_COOKIE)?.options.path).toBe(
+        '/auth',
+      );
+    });
+
+    it('sets no cookie when sign-in is rejected', async () => {
+      const { res, set } = makeResponse();
+      googleSignIn.execute.mockRejectedValue(new Error('nope'));
+
+      await expect(
+        controller.google({ credential: 'bad' }, res),
+      ).rejects.toThrow('nope');
+      expect(set).toHaveLength(0);
+    });
+
+    it('exposes whether Google is configured', () => {
+      expect(controller.googleConfig()).toEqual({
+        enabled: true,
+        clientId: 'cid',
+      });
+    });
   });
 
   describe('login', () => {

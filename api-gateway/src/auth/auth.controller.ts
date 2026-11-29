@@ -12,6 +12,7 @@ import { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
 import { assertTrustedCookieOrigin } from '../common/cookie-csrf';
 import { AuthService } from './auth.service';
+import { GoogleSignInUseCase } from './google-sign-in.use-case';
 import {
   REFRESH_TOKEN_COOKIE,
   clearAuthCookies,
@@ -22,6 +23,7 @@ import {
 import { CurrentUser, Public } from './decorators/index';
 import {
   ForgotPasswordDto,
+  GoogleLoginDto,
   LoginDto,
   RegisterDto,
   ResetPasswordDto,
@@ -40,6 +42,7 @@ export class AuthController {
     private readonly authService: AuthService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    private readonly googleSignIn: GoogleSignInUseCase,
   ) {}
 
   @Public()
@@ -73,6 +76,32 @@ export class AuthController {
   ): Promise<{ user: AuthUser }> {
     return this.completeAuth(
       await this.authService.login(loginDto.email, loginDto.password),
+      res,
+    );
+  }
+
+  /** Tells the login page whether (and with which client id) to show Google. */
+  @Public()
+  @Get('google/config')
+  googleConfig(): { enabled: boolean; clientId: string | null } {
+    return this.googleSignIn.publicConfig();
+  }
+
+  @Public()
+  @Post('google')
+  @RouteThrottle({
+    name: 'auth-google',
+    limit: 20,
+    windowSeconds: 60,
+    by: 'ip',
+  })
+  @HttpCode(HttpStatus.OK)
+  async google(
+    @Body() dto: GoogleLoginDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<{ user: AuthUser }> {
+    return this.completeAuth(
+      await this.googleSignIn.execute(dto.credential),
       res,
     );
   }

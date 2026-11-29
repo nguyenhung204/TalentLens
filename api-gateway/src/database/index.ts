@@ -12,6 +12,7 @@ export {
   CandidateRepository,
   CvRepository,
   UserRepository,
+  GoogleIdentityRepository,
   JobDescriptionRepository,
   InterviewMediaRepository,
   InterviewLifecycleRepository,
