@@ -75,6 +75,9 @@ export async function generateJdTailoredQuestions(
             prescribedQuestionText: '',
             expectedAnswer: '',
             questionSource: 'custom_ai_proposal',
+            // Only the greeting turn names the company and role.
+            companyName: '',
+            positionTitle: '',
           },
           { deadlineMs: 4000, metadata },
         );
