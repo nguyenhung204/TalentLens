@@ -48,6 +48,7 @@ Các quy ước chung:
 | 14 | [Bảo mật và phân quyền](./14-bao-mat-phan-quyen.md) | Xác thực, RBAC, quyền dữ liệu, quyền riêng tư, lưu trữ, webhook HMAC, xác thực namespace `/events` |
 | 15 | [Cấu hình và vận hành](./15-cau-hinh-van-hanh.md) | Biến môi trường (gồm nhóm `MAIL_*`, `RESEND_*`, `PUBLIC_APP_URL`, `RICH_MEDIA_WHISPER_DEVICE`), danh mục Admin Settings (`platform_settings`, 50 khoá), khởi tạo, `db-migrations`, health check, CI, retention |
 | 16 | [Profile student-30](./16-profile-student30.md) | Profile dung lượng cho 30 phỏng vấn đồng thời (`docker-compose.student30.yml`) |
+| 18 | [Đăng nhập bằng Google](./18-dang-nhap-google.md) | Luồng ID token, quy tắc liên kết/chống chiếm tài khoản, cấu hình `GOOGLE_CLIENT_ID`, cách tạo Client ID |
 | 17 | [Kiến trúc phân lớp](./17-kien-truc-clean-architecture.md) | Quy tắc lớp từng service, mẫu use-case/port/adapter, guardrail (`arch-check`), test PostgreSQL thật, ngoại lệ có chủ đích |
 | App | [Kế hoạch kiểm thử](./ke-hoach-kiem-thu-he-thong.md) | Kịch bản kiểm thử hệ thống thực thi được, lập từ route, trạng thái phiên và worker hiện có |
 | App | [Cấu hình Stream](./stream-settings.md) | Hướng dẫn điều chỉnh các tham số âm thanh thời gian thực (TTS, STT, endpointing, watermarks) |

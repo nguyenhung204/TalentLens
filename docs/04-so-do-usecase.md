@@ -518,6 +518,7 @@ flowchart LR
 |----|----------|------------------|
 | UC-A1 | Đăng ký tài khoản | `POST /auth/register` |
 | UC-A2 | Đăng nhập | `POST /auth/login`; phục hồi phiên bằng `GET /auth/me` |
+| UC-A2b | Đăng nhập bằng Google | `POST /auth/google` (ID token); bật/tắt nút qua `GET /auth/google/config`. Chi tiết: [18](./18-dang-nhap-google.md) |
 | UC-A3 | Làm mới token / Đăng xuất | `POST /auth/refresh`, `POST /auth/logout` (đọc cookie `refresh_token`, không có body) |
 | UC-A4 | Quản lý hồ sơ | `POST /users/profile`, `GET /users/profile`, `PATCH /users/profile` |
 | UC-A5 | Quên / đặt lại mật khẩu | `POST /auth/forgot-password`, `POST /auth/reset-password` (public) |

@@ -271,6 +271,7 @@ tổ chức này hiện có cùng quyền truy cập dữ liệu.
 
 | Nhóm endpoint | Cách bảo vệ | Vai trò |
 |---------------|-------------|---------|
+| `/auth/google`, `/auth/google/config` | `@Public()` (`POST /auth/google` có `@RouteThrottle` `auth-google`, 20 / 60 giây theo IP; xem [18](./18-dang-nhap-google.md)) | — |
 | `/auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/forgot-password`, `/auth/reset-password` | `@Public()` (register / login / forgot / reset thêm `@RouteThrottle`) | — |
 | `/health`, `/health/ready` | `@Public()` | — |
 | `/invites/verify/:token` | `@Public()` | — |
