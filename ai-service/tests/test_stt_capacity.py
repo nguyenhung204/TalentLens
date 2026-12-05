@@ -143,7 +143,8 @@ def test_engine_partial_runs_when_budget_disabled():
     segments = engine.feed_chunk(LOUD_PCM_3S)
     assert [s.is_final for s in segments] == [False]
     model.transcribe.assert_called_once()
-    assert "audio_ctx" not in model.transcribe.call_args.kwargs
+    # INV2: audio_ctx is sent on every call; 0 = full context when disabled.
+    assert model.transcribe.call_args.kwargs["audio_ctx"] == 0
 
 
 def test_engine_budget_denied_partial_keeps_byte_counter():

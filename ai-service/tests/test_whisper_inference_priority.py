@@ -58,6 +58,15 @@ def test_partial_yields_to_waiting_final_and_final_runs_next():
     gets the decoder as soon as it is released."""
     lock = threading.Lock()
     raw = _raw_model("final text")
+    result_value = raw.transcribe.return_value
+
+    def slow_final(*_a, **_k):
+        # The final holds the decoder long enough for the partial to observe it
+        # (previously an incidental slow import under the lock did this).
+        time.sleep(0.05)
+        return result_value
+
+    raw.transcribe.side_effect = slow_final
     final_backend = WhisperCppBackend(raw, infer_lock=lock, device="cpu")
     # A second session's engine shares the same lock (same gate).
     partial_backend = WhisperCppBackend(_raw_model("partial"), infer_lock=lock, device="cpu")

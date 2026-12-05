@@ -36,6 +36,10 @@ _OPTIONAL_DECODE_KEYS = (
     "temperature_inc",
     "audio_ctx",
 )
+# Per-call hygiene keys (INV2). Only a second, legacy-level fallback may drop
+# them, and it always logs a WARNING naming each key: silently losing
+# ``strategy`` makes beam_size a lie (final decode would stay greedy).
+_LEGACY_DROP_KEYS = ("strategy", "beam_search", "max_tokens", "carry_initial_prompt")
 
 
 class InferenceBusy(RuntimeError):
@@ -153,6 +157,31 @@ class WhisperInfo:
     all_language_probs: list[tuple[str, float]] = field(default_factory=list)
 
 
+def _strategy_enum(beam: int) -> Any | None:
+    """whisper_sampling_strategy member for ``beam`` (None without the binding)."""
+    try:
+        import _pywhispercpp as pw  # type: ignore[import-untyped]
+
+        strategy = pw.whisper_sampling_strategy
+        if beam <= 1:
+            return strategy.WHISPER_SAMPLING_GREEDY
+        return strategy.WHISPER_SAMPLING_BEAM_SEARCH
+    except Exception:  # noqa: BLE001 - host/unit-test env without whisper.cpp
+        return None
+
+
+def _applied_decode(model: Any) -> tuple[str, int | None]:
+    """(strategy, beam_size) actually held by the model after a call."""
+    try:
+        params = model._params
+        strategy = "beam_search" if "BEAM" in str(params.strategy).upper() else "greedy"
+        bs = params.beam_search  # pybind exposes the struct as a dict
+        beam = int(bs["beam_size"] if isinstance(bs, dict) else bs.beam_size)
+        return strategy, beam
+    except Exception:  # noqa: BLE001
+        return "unknown", None
+
+
 def _prob_to_logprob(probability: float) -> float:
     if probability != probability:  # NaN
         return -0.2
@@ -206,12 +235,20 @@ class WhisperCppBackend:
         temperature: float = 0.0,  # noqa: ARG002
         initial_prompt: str | None = None,
         priority: str = PRIORITY_FINAL,
+        audio_ctx: int = 0,
+        max_tokens: int = 0,
         **_extra: Any,
     ) -> tuple[Iterable[WhisperSegment], WhisperInfo]:
         """Run whisper.cpp on a free model context; return CT2-shaped results.
 
         ``priority="partial"`` never waits: it raises ``InferenceBusy`` when a
         final is queued or all contexts are busy.
+
+        pywhispercpp keeps ``_params`` on the model between calls and every
+        realtime stream shares one model, so EVERY per-call parameter is
+        assigned on EVERY call (INV2): strategy / beam_search, initial_prompt
+        (``""`` when absent, never ``None``), carry_initial_prompt, audio_ctx
+        and max_tokens. Nothing from a previous call or session survives.
         """
         import numpy as np  # type: ignore[import-untyped]
 
@@ -234,7 +271,11 @@ class WhisperCppBackend:
             "single_segment": False,
             # Always isolate turns — never feed prior decode text as context.
             "no_context": True,
-            "condition_on_previous_text": False,
+            # Per-call hygiene (INV2): always overwrite what a previous call set.
+            "initial_prompt": initial_prompt or "",
+            "carry_initial_prompt": False,
+            "audio_ctx": max(0, int(audio_ctx or 0)),
+            "max_tokens": max(0, int(max_tokens or 0)),
         }
         # Offline word-level pass may pass max_len=1 / word_thold / print_timestamps.
         for key, value in _extra.items():
@@ -245,17 +286,16 @@ class WhisperCppBackend:
             logger.debug(
                 "Ignoring condition_on_previous_text=True; forcing no_context"
             )
-        if initial_prompt:
-            params["initial_prompt"] = initial_prompt
-            params["carry_initial_prompt"] = False
 
         beam = max(1, int(beam_size))
-        if beam <= 1:
-            params["params_sampling_strategy"] = 0
+        # The sampling strategy is a decode PARAM (``whisper_full_params.strategy``);
+        # the Model-level ``_sampling_strategy`` attribute is never read after init.
+        strategy = _strategy_enum(beam)
+        if strategy is not None:
+            params["strategy"] = strategy
         else:
-            # Non-zero strategy selects beam search in pywhispercpp.
-            params["params_sampling_strategy"] = 1
-            params["beam_search"] = {"beam_size": beam, "patience": -1.0}
+            logger.debug("whisper.cpp binding unavailable; sampling strategy not set")
+        params["beam_search"] = {"beam_size": beam, "patience": -1.0}
 
         info = WhisperInfo()
         # Gate 2: when session language is vi/en, never run C++ language ID
@@ -306,55 +346,29 @@ class WhisperCppBackend:
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("whisper.cpp language detect failed: %s", exc)
 
-            # Drop keys that _set_params rejects. Never pass CT2-only
-            # compression_ratio_* — whisper_full_params has no such field.
-            run_params = {
-                k: v
-                for k, v in params.items()
-                if k
-                not in (
-                    "params_sampling_strategy",
-                    "condition_on_previous_text",
-                )
-            }
-            strategy = params.get("params_sampling_strategy", 0)
+            # Never pass CT2-only compression_ratio_* — whisper_full_params has
+            # no such field (it is not in ``params`` at all).
+            run_params = dict(params)
             try:
-                # Re-apply sampling strategy on the live model when supported.
-                if hasattr(model, "_sampling_strategy") and hasattr(model, "_params"):
-                    self._apply_sampling_strategy(beam, strategy, model)
-
                 raw_segments = model.transcribe(
                     audio,
                     extract_probability=True,
                     **run_params,
                 )
             except (TypeError, AttributeError):
-                # Older / stricter pywhispercpp: drop optional thold keys.
-                stripped = [k for k in _OPTIONAL_DECODE_KEYS if k in run_params]
-                if stripped:
-                    logger.warning(
-                        "whisper.cpp dropped decode thresholds %s "
-                        "(pywhispercpp TypeError/AttributeError fallback)",
-                        ",".join(stripped),
-                    )
-                slim = {
-                    k: v
-                    for k, v in run_params.items()
-                    if k not in _OPTIONAL_DECODE_KEYS
-                }
-                try:
-                    raw_segments = model.transcribe(
-                        audio, extract_probability=True, **slim
-                    )
-                except (TypeError, AttributeError):
-                    raw_segments = model.transcribe(audio, **slim)
+                raw_segments = self._transcribe_fallback(model, audio, run_params)
             infer_ms = (time.perf_counter() - infer_started) * 1000.0
             if infer_ms > 1000:
+                applied, applied_beam = _applied_decode(model)
                 logger.info(
-                    "whisper.cpp infer elapsed: %.0fms (device=%s beam=%d)",
+                    "whisper.cpp infer elapsed: %.0fms (device=%s strategy=%s beam=%s "
+                    "requested_beam=%d priority=%s)",
                     infer_ms,
                     self.device,
+                    applied,
+                    applied_beam,
                     beam,
+                    priority,
                 )
 
             if not info.language and force_lang in ("vi", "en"):
@@ -366,28 +380,36 @@ class WhisperCppBackend:
         segments = [_map_segment(seg) for seg in (raw_segments or [])]
         return segments, info
 
-    def _apply_sampling_strategy(
-        self, beam: int, strategy: int, model: Any | None = None
-    ) -> None:
-        """Best-effort beam/greedy switch on the underlying C params."""
-        model = self._model if model is None else model
-        try:
-            import _pywhispercpp as pw  # type: ignore[import-untyped]
+    @staticmethod
+    def _transcribe_fallback(model: Any, audio: Any, run_params: dict[str, Any]) -> Any:
+        """Older / stricter pywhispercpp rejected a key: retry with fewer keys.
 
-            if strategy == 0:
-                model._sampling_strategy = (
-                    pw.whisper_sampling_strategy.WHISPER_SAMPLING_GREEDY
-                )
-            else:
-                model._sampling_strategy = (
-                    pw.whisper_sampling_strategy.WHISPER_SAMPLING_BEAM_SEARCH
-                )
-                if hasattr(model._params, "beam_search"):
-                    bs = model._params.beam_search
-                    if hasattr(bs, "beam_size"):
-                        bs.beam_size = beam
-        except Exception:  # noqa: BLE001
-            pass
+        Level 1 drops the optional threshold keys. Level 2 also drops the
+        per-call hygiene keys and ALWAYS warns naming them: without
+        ``strategy`` the final decode silently stays greedy.
+        """
+        stripped = [k for k in _OPTIONAL_DECODE_KEYS if k in run_params]
+        if stripped:
+            logger.warning(
+                "whisper.cpp dropped decode thresholds %s "
+                "(pywhispercpp TypeError/AttributeError fallback)",
+                ",".join(stripped),
+            )
+        slim = {k: v for k, v in run_params.items() if k not in _OPTIONAL_DECODE_KEYS}
+        try:
+            return model.transcribe(audio, extract_probability=True, **slim)
+        except (TypeError, AttributeError):
+            lost = [k for k in _LEGACY_DROP_KEYS if k in slim]
+            logger.warning(
+                "whisper.cpp legacy fallback dropped decode params %s "
+                "(pywhispercpp rejects them): beam_size may not take effect",
+                ",".join(lost),
+            )
+            legacy = {k: v for k, v in slim.items() if k not in _LEGACY_DROP_KEYS}
+            try:
+                return model.transcribe(audio, extract_probability=True, **legacy)
+            except (TypeError, AttributeError):
+                return model.transcribe(audio, **legacy)
 
 
 def _map_segment(seg: Any) -> WhisperSegment:

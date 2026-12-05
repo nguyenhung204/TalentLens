@@ -63,7 +63,11 @@ class WhisperDecodeMixin:
         def _initial_prompt(self, language: str | None) -> str: ...
 
     def _transcribe_kwargs(
-        self, language: str | None, *, is_final: bool = False
+        self,
+        language: str | None,
+        *,
+        is_final: bool = False,
+        audio_seconds: float | None = None,
     ) -> dict[str, Any]:
         cfg = self._config
         # Partials must stay greedy (beam=1). Beam search on noise windows is
@@ -85,11 +89,14 @@ class WhisperDecodeMixin:
         }
         if cfg.vad_filter:
             kwargs["vad_parameters"] = cfg.vad_parameters
-        audio_ctx = partial_audio_ctx()
-        if audio_ctx > 0:
-            # pywhispercpp keeps decode params on the model between calls, so
-            # finals must reset to the full context (0) explicitly.
-            kwargs["audio_ctx"] = 0 if is_final else audio_ctx
+        # pywhispercpp keeps decode params on the model between calls, so both
+        # are sent on EVERY call: finals reset to full context (0) / no token cap.
+        kwargs["audio_ctx"] = 0 if is_final else partial_audio_ctx()
+        if is_final or audio_seconds is None:
+            kwargs["max_tokens"] = 0
+        else:
+            # Bounds a runaway decode loop ("U U U...") on a partial.
+            kwargs["max_tokens"] = int(audio_seconds * 10) + 20
         return kwargs
 
     def _partial_should_yield(self) -> bool:
@@ -187,10 +194,13 @@ class WhisperDecodeMixin:
             # initial-prompt prior via _transcribe_kwargs → _initial_prompt.
             language = self._locked_language
             priority = PRIORITY_FINAL if is_final else PRIORITY_PARTIAL
+            audio_seconds = audio_input.size / cfg.sample_rate
             segments, info = self._model.transcribe(  # type: ignore[union-attr]
                 audio_input,
                 priority=priority,
-                **self._transcribe_kwargs(language, is_final=is_final),
+                **self._transcribe_kwargs(
+                    language, is_final=is_final, audio_seconds=audio_seconds
+                ),
             )
             segment_list = list(segments)
 
@@ -239,7 +249,9 @@ class WhisperDecodeMixin:
                         audio_input,
                         priority=PRIORITY_FINAL,
                         **self._transcribe_kwargs(
-                            self._locked_language, is_final=is_final
+                            self._locked_language,
+                            is_final=is_final,
+                            audio_seconds=audio_seconds,
                         ),
                     )
                     segment_list = list(segments)
