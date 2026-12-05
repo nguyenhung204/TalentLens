@@ -242,16 +242,23 @@ body {
 }
 
 /* ─── Form controls ────────────────────────────────────────────────────── */
+/* Size defaults live in a layer so utilities on the same element (w-44, pl-9,
+   h-8, px-2, text-[12px]) win: unlayered CSS always beats @layer utilities. */
+@layer components {
+  .field-control {
+    display:     block;
+    width:       100%;
+    height:      38px;
+    padding:     0 0.75rem;
+    font-size:   0.875rem;
+    line-height: 1.25rem;
+  }
+}
+
 .field-control {
-  display:          block;
-  width:            100%;
-  height:           38px;
   border-radius:    var(--radius-md);
   border:           1px solid var(--border);
   background-color: var(--surface);
-  padding:          0 0.75rem;
-  font-size:        0.875rem;
-  line-height:      1.25rem;
   color:            var(--foreground);
   transition:       border-color var(--duration-fast) var(--ease-out),
                     box-shadow    var(--duration-fast) var(--ease-out);
