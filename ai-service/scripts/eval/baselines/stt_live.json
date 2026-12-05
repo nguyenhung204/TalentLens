@@ -1,0 +1,479 @@
+{
+  "label": "baseline",
+  "variant": "head",
+  "subset": "full",
+  "reps": 2,
+  "git_head": "f6b61e83f9412d47bde5a5a967d47c241232b85f",
+  "src_tree": "1d24d8af2870d4d53565d6157bdb49cb7651458f",
+  "src_dirty": false,
+  "image_id": "sha256:c22e6b62a8fd174f1b855c30b939ce8b1482a29f0af89a907622e0f1c492b188",
+  "pywhispercpp": "1.5.1",
+  "libwhisper": "dev",
+  "model": "large-v3-turbo-q5_0",
+  "model_md5": "ad241953f81406aec41cf63bcceea794",
+  "silero_md5": "302cb198a7bb0400c62b73db2942737f",
+  "settings": {
+    "stt.beam_size": "2",
+    "stt.compression_ratio_threshold": "2.4",
+    "stt.compute_type": "",
+    "stt.cpu_partial_interval_seconds": "1.0",
+    "stt.cpu_threads": "0",
+    "stt.device": "auto",
+    "stt.entropy_threshold": "2.2",
+    "stt.force_language": "true",
+    "stt.idle_finalize_ms": "1800",
+    "stt.infer_min_rms": "350",
+    "stt.infer_min_vad_prob": "0.75",
+    "stt.logprob_threshold": "-1.0",
+    "stt.low_confidence_logprob": "-0.8",
+    "stt.max_utterance_seconds": "16",
+    "stt.min_transcribe_seconds": "0.8",
+    "stt.model": "large-v3-turbo-q5_0",
+    "stt.no_speech_threshold": "0.72",
+    "stt.noise_spike_max_seconds": "1.2",
+    "stt.noise_spike_min_vad_prob": "0.85",
+    "stt.noise_spike_rms": "2000",
+    "stt.partial_interval_seconds": "0.9",
+    "stt.partial_window_seconds": "6.0",
+    "stt.repetition_max_repeat": "3",
+    "stt.silence_rms": "300",
+    "stt.speech_rms": "350",
+    "stt.stub": "false",
+    "stt.trailing_silence_seconds": "1.5",
+    "stt.vad_min_silence_duration_ms": "400",
+    "stt.vad_min_speech_duration_ms": "250",
+    "stt.vad_speech_pad_ms": "600",
+    "stt.vad_threshold": "0.55",
+    "stt.weak_signal_min_vad_prob": "0.80",
+    "stt.weak_signal_rms_max": "1800"
+  },
+  "variant_def": {
+    "desc": "current code, no override"
+  },
+  "corpus_sha256": "1c8f72960f4b3ee31b489e1da1b8e4b945a4869785f8800e0f171962879360ea",
+  "started_at": "2026-12-05T16:41:43Z",
+  "duration_s": 1984.9,
+  "vram_baseline_mib": 1762.0,
+  "vram_peak_mib": 2642.0,
+  "metrics": {
+    "per_set": {
+      "vi_pure": {
+        "clean": {
+          "wer": 0.032467532467532464,
+          "cer": 0.01730769230769231,
+          "ref_words": 154,
+          "clips": 8
+        },
+        "noisy": {
+          "wer": 0.05844155844155844,
+          "cer": 0.028846153846153848,
+          "ref_words": 154,
+          "clips": 8
+        },
+        "lowgain": {
+          "wer": 0.05405405405405406,
+          "cer": 0.027559055118110236,
+          "ref_words": 74,
+          "clips": 4
+        }
+      },
+      "vi_cs": {
+        "clean": {
+          "wer": 0.2289156626506024,
+          "cer": 0.08885754583921016,
+          "ref_words": 166,
+          "clips": 12
+        },
+        "noisy": {
+          "wer": 0.30120481927710846,
+          "cer": 0.152327221438646,
+          "ref_words": 166,
+          "clips": 12
+        },
+        "lowgain": {
+          "wer": 0.09259259259259259,
+          "cer": 0.037209302325581395,
+          "ref_words": 54,
+          "clips": 4
+        },
+        "tail": {
+          "wer": 0.22988505747126436,
+          "cer": 0.11560693641618497,
+          "ref_words": 87,
+          "clips": 6
+        }
+      },
+      "short": {
+        "clean": {
+          "wer": 0.0,
+          "cer": 0.0,
+          "ref_words": 30,
+          "clips": 6
+        }
+      },
+      "en": {
+        "clean": {
+          "wer": 0.0,
+          "cer": 0.0,
+          "ref_words": 52,
+          "clips": 3
+        }
+      },
+      "long": {
+        "clean": {
+          "wer": 0.15706806282722513,
+          "cer": 0.12137203166226913,
+          "ref_words": 191,
+          "clips": 3
+        }
+      },
+      "fixture": {
+        "clean": {
+          "wer": 0.1875,
+          "cer": 0.11778846153846154,
+          "ref_words": 112,
+          "clips": 5
+        }
+      }
+    },
+    "overall": {
+      "wer_vi_speech": 0.15716753022452504,
+      "cer_vi_speech": 0.08792444344501911,
+      "ter_cs": 0.3278688524590164,
+      "head_recall_long": 0.7857142857142857,
+      "short_recall": 1.0,
+      "ns_finals_per_min": 0.0,
+      "ghost_partials": 22.5,
+      "ghost_finals_speech": 0.0,
+      "blocklisted_emitted": 0.0,
+      "label_prefix": 0.0,
+      "final_latency_p50_ms": 1976.75,
+      "final_latency_p95_ms": 2228.8900000000003,
+      "partial_decode_p50_ms": 507.32500000000005,
+      "partial_decode_p95_ms": 724.075,
+      "final_decode_p50_ms": 464.79999999999995,
+      "final_decode_p95_ms": 622.7349999999999,
+      "first_partial_p50_ms": 2414.25,
+      "vram_peak_delta_mib": 880.0,
+      "n_terms": 122.0,
+      "ns_seconds": 180.0
+    }
+  },
+  "metrics_per_rep": [
+    {
+      "per_set": {
+        "vi_pure": {
+          "clean": {
+            "edits": 5,
+            "ref_words": 154,
+            "cedits": 9,
+            "ref_chars": 520,
+            "clips": 8,
+            "wer": 0.032467532467532464,
+            "cer": 0.01730769230769231
+          },
+          "noisy": {
+            "edits": 9,
+            "ref_words": 154,
+            "cedits": 15,
+            "ref_chars": 520,
+            "clips": 8,
+            "wer": 0.05844155844155844,
+            "cer": 0.028846153846153848
+          },
+          "lowgain": {
+            "edits": 4,
+            "ref_words": 74,
+            "cedits": 7,
+            "ref_chars": 254,
+            "clips": 4,
+            "wer": 0.05405405405405406,
+            "cer": 0.027559055118110236
+          }
+        },
+        "vi_cs": {
+          "clean": {
+            "edits": 38,
+            "ref_words": 166,
+            "cedits": 63,
+            "ref_chars": 709,
+            "clips": 12,
+            "wer": 0.2289156626506024,
+            "cer": 0.08885754583921016
+          },
+          "noisy": {
+            "edits": 50,
+            "ref_words": 166,
+            "cedits": 108,
+            "ref_chars": 709,
+            "clips": 12,
+            "wer": 0.30120481927710846,
+            "cer": 0.152327221438646
+          },
+          "lowgain": {
+            "edits": 5,
+            "ref_words": 54,
+            "cedits": 8,
+            "ref_chars": 215,
+            "clips": 4,
+            "wer": 0.09259259259259259,
+            "cer": 0.037209302325581395
+          },
+          "tail": {
+            "edits": 20,
+            "ref_words": 87,
+            "cedits": 40,
+            "ref_chars": 346,
+            "clips": 6,
+            "wer": 0.22988505747126436,
+            "cer": 0.11560693641618497
+          }
+        },
+        "short": {
+          "clean": {
+            "edits": 0,
+            "ref_words": 30,
+            "cedits": 0,
+            "ref_chars": 101,
+            "clips": 6,
+            "wer": 0.0,
+            "cer": 0.0
+          }
+        },
+        "en": {
+          "clean": {
+            "edits": 0,
+            "ref_words": 52,
+            "cedits": 0,
+            "ref_chars": 278,
+            "clips": 3,
+            "wer": 0.0,
+            "cer": 0.0
+          }
+        },
+        "long": {
+          "clean": {
+            "edits": 30,
+            "ref_words": 191,
+            "cedits": 92,
+            "ref_chars": 758,
+            "clips": 3,
+            "wer": 0.15706806282722513,
+            "cer": 0.12137203166226913
+          }
+        },
+        "fixture": {
+          "clean": {
+            "edits": 21,
+            "ref_words": 112,
+            "cedits": 49,
+            "ref_chars": 416,
+            "clips": 5,
+            "wer": 0.1875,
+            "cer": 0.11778846153846154
+          }
+        }
+      },
+      "overall": {
+        "wer_vi_speech": 0.15716753022452504,
+        "cer_vi_speech": 0.08792444344501911,
+        "ter_cs": 0.3278688524590164,
+        "head_recall_long": 0.7857142857142857,
+        "short_recall": 1.0,
+        "ns_finals_per_min": 0.0,
+        "ghost_partials": 22,
+        "ghost_finals_speech": 0,
+        "blocklisted_emitted": 0,
+        "label_prefix": 0,
+        "final_latency_p50_ms": 1981.0,
+        "final_latency_p95_ms": 2221.1000000000004,
+        "partial_decode_p50_ms": 511.55,
+        "partial_decode_p95_ms": 725.15,
+        "final_decode_p50_ms": 463.9,
+        "final_decode_p95_ms": 680.1299999999999,
+        "first_partial_p50_ms": 2423.7,
+        "vram_peak_delta_mib": 880.0,
+        "n_terms": 122,
+        "ns_seconds": 180.0
+      }
+    },
+    {
+      "per_set": {
+        "vi_pure": {
+          "clean": {
+            "edits": 5,
+            "ref_words": 154,
+            "cedits": 9,
+            "ref_chars": 520,
+            "clips": 8,
+            "wer": 0.032467532467532464,
+            "cer": 0.01730769230769231
+          },
+          "noisy": {
+            "edits": 9,
+            "ref_words": 154,
+            "cedits": 15,
+            "ref_chars": 520,
+            "clips": 8,
+            "wer": 0.05844155844155844,
+            "cer": 0.028846153846153848
+          },
+          "lowgain": {
+            "edits": 4,
+            "ref_words": 74,
+            "cedits": 7,
+            "ref_chars": 254,
+            "clips": 4,
+            "wer": 0.05405405405405406,
+            "cer": 0.027559055118110236
+          }
+        },
+        "vi_cs": {
+          "clean": {
+            "edits": 38,
+            "ref_words": 166,
+            "cedits": 63,
+            "ref_chars": 709,
+            "clips": 12,
+            "wer": 0.2289156626506024,
+            "cer": 0.08885754583921016
+          },
+          "noisy": {
+            "edits": 50,
+            "ref_words": 166,
+            "cedits": 108,
+            "ref_chars": 709,
+            "clips": 12,
+            "wer": 0.30120481927710846,
+            "cer": 0.152327221438646
+          },
+          "lowgain": {
+            "edits": 5,
+            "ref_words": 54,
+            "cedits": 8,
+            "ref_chars": 215,
+            "clips": 4,
+            "wer": 0.09259259259259259,
+            "cer": 0.037209302325581395
+          },
+          "tail": {
+            "edits": 20,
+            "ref_words": 87,
+            "cedits": 40,
+            "ref_chars": 346,
+            "clips": 6,
+            "wer": 0.22988505747126436,
+            "cer": 0.11560693641618497
+          }
+        },
+        "short": {
+          "clean": {
+            "edits": 0,
+            "ref_words": 30,
+            "cedits": 0,
+            "ref_chars": 101,
+            "clips": 6,
+            "wer": 0.0,
+            "cer": 0.0
+          }
+        },
+        "en": {
+          "clean": {
+            "edits": 0,
+            "ref_words": 52,
+            "cedits": 0,
+            "ref_chars": 278,
+            "clips": 3,
+            "wer": 0.0,
+            "cer": 0.0
+          }
+        },
+        "long": {
+          "clean": {
+            "edits": 30,
+            "ref_words": 191,
+            "cedits": 92,
+            "ref_chars": 758,
+            "clips": 3,
+            "wer": 0.15706806282722513,
+            "cer": 0.12137203166226913
+          }
+        },
+        "fixture": {
+          "clean": {
+            "edits": 21,
+            "ref_words": 112,
+            "cedits": 49,
+            "ref_chars": 416,
+            "clips": 5,
+            "wer": 0.1875,
+            "cer": 0.11778846153846154
+          }
+        }
+      },
+      "overall": {
+        "wer_vi_speech": 0.15716753022452504,
+        "cer_vi_speech": 0.08792444344501911,
+        "ter_cs": 0.3278688524590164,
+        "head_recall_long": 0.7857142857142857,
+        "short_recall": 1.0,
+        "ns_finals_per_min": 0.0,
+        "ghost_partials": 23,
+        "ghost_finals_speech": 0,
+        "blocklisted_emitted": 0,
+        "label_prefix": 0,
+        "final_latency_p50_ms": 1972.5,
+        "final_latency_p95_ms": 2236.68,
+        "partial_decode_p50_ms": 503.1,
+        "partial_decode_p95_ms": 723.0,
+        "final_decode_p50_ms": 465.7,
+        "final_decode_p95_ms": 565.3399999999999,
+        "first_partial_p50_ms": 2404.8,
+        "vram_peak_delta_mib": 880.0,
+        "n_terms": 122,
+        "ns_seconds": 180.0
+      }
+    }
+  ],
+  "noise": {
+    "wer_vi_speech": 0.0,
+    "cer_vi_speech": 0.0,
+    "ter_cs": 0.0,
+    "head_recall_long": 0.0,
+    "short_recall": 0.0,
+    "ns_finals_per_min": 0.0,
+    "ghost_partials": 1.0,
+    "ghost_finals_speech": 0.0,
+    "blocklisted_emitted": 0.0,
+    "label_prefix": 0.0,
+    "final_latency_p50_ms": 8.5,
+    "final_latency_p95_ms": 15.579999999999472,
+    "partial_decode_p50_ms": 8.449999999999989,
+    "partial_decode_p95_ms": 2.1499999999999773,
+    "final_decode_p50_ms": 1.8000000000000114,
+    "final_decode_p95_ms": 114.78999999999996,
+    "first_partial_p50_ms": 18.899999999999636,
+    "vram_peak_delta_mib": 0.0,
+    "n_terms": 0.0,
+    "ns_seconds": 0.0,
+    "wer:vi_pure:clean": 0.0,
+    "wer:vi_pure:noisy": 0.0,
+    "wer:vi_pure:lowgain": 0.0,
+    "wer:vi_cs:clean": 0.0,
+    "wer:vi_cs:noisy": 0.0,
+    "wer:vi_cs:lowgain": 0.0,
+    "wer:vi_cs:tail": 0.0,
+    "wer:short:clean": 0.0,
+    "wer:en:clean": 0.0,
+    "wer:long:clean": 0.0,
+    "wer:fixture:clean": 0.0
+  },
+  "decode": {
+    "final_strategy": "greedy",
+    "final_beam_size": 2,
+    "partial_strategy": "greedy",
+    "partial_beam_size": 2,
+    "final_calls": 225,
+    "partial_calls": 1249
+  }
+}
