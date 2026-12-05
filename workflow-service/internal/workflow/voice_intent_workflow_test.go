@@ -42,11 +42,21 @@ type voiceStep struct {
 // active turn (T2, T3, ...), then ends the session.
 func runVoiceScenario(t *testing.T, lang string, legacy bool, routeAction string, steps []voiceStep) *voiceRecorder {
 	t.Helper()
+	return runVoiceScenarioVersions(t, lang, legacy, false, routeAction, steps)
+}
+
+// runVoiceScenarioVersions additionally lets a test replay a history recorded
+// before voiceIntentContextChange existed (legacyContext).
+func runVoiceScenarioVersions(t *testing.T, lang string, legacy, legacyContext bool, routeAction string, steps []voiceStep) *voiceRecorder {
+	t.Helper()
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	registerTestActivities(env)
 	rec := &voiceRecorder{}
 	if legacy {
 		env.OnGetVersion(voiceIntentFastPathChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	}
+	if legacyContext {
+		env.OnGetVersion(voiceIntentContextChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 	}
 	env.OnActivity(GenerateQuestionActivityName, mock.Anything, mock.Anything).Return(
 		func(ctx context.Context, input GenerateQuestionInput) (*QuestionRecord, error) {

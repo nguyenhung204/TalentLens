@@ -15,6 +15,12 @@ import (
 // executions keep sending such utterances through the LLM router.
 const voiceIntentFastPathChange = "voice-intent-fast-path"
 
+// voiceIntentContextChange also recognises a repeat/hold request that reached
+// the workflow only as the conversational context of a no_answer turn (the
+// gateway holds a short weak final back, so AnswerText is empty). Older
+// executions keep sending such turns through the silence ladder / router.
+const voiceIntentContextChange = "voice-intent-context"
+
 const (
 	// maxRepeatPerQuestion verbatim replays per main question; the next
 	// request gets one short summary, after which the LLM router (and its meta
@@ -46,26 +52,48 @@ func (s *WorkflowState) resetVoiceIntents() {
 // arrives while a hold is active. It reports whether the turn was handled.
 func (r *interviewRun) handleVoiceIntent(signal SubmitAnswerSignal, async bool) bool {
 	text := strings.TrimSpace(signal.AnswerText)
+	fromContext := false
 	if text == "" {
-		return r.handleSilenceDuringHold(signal, async)
+		// No spoken answer: the request may still sit in the gateway context.
+		text = strings.TrimSpace(signal.ConversationalContext)
+		if text == "" {
+			return r.handleSilenceDuringHold(signal, async)
+		}
+		fromContext = true
+	}
+	// The context path falls back to the pre-existing silence handling
+	// whenever the context is not a usable request.
+	notHandled := func() bool {
+		if fromContext {
+			return r.handleSilenceDuringHold(signal, async)
+		}
+		return false
 	}
 	intent, residual := matchVoiceIntent(text)
 	switch intent {
 	case VoiceIntentRepeat:
 		if r.state.RepeatCount > maxRepeatPerQuestion {
-			return false
+			return notHandled()
 		}
 	case VoiceIntentHold:
 		if r.state.HoldCount >= maxHoldPerQuestion {
-			return false
+			return notHandled()
 		}
 	default:
-		return false
+		return notHandled()
 	}
 	// Versioned only once a request is recognised, so histories without one
 	// carry no marker and replay unchanged.
+	if fromContext &&
+		workflow.GetVersion(r.ctx, voiceIntentContextChange, workflow.DefaultVersion, 1) < 1 {
+		return notHandled()
+	}
 	if workflow.GetVersion(r.ctx, voiceIntentFastPathChange, workflow.DefaultVersion, 1) < 1 {
-		return false
+		return notHandled()
+	}
+	if fromContext {
+		// The context is provenance for routing, never a scorable answer.
+		residual = ""
 	}
 
 	resolvedIndex := r.resolveQuestionIndex(signal)

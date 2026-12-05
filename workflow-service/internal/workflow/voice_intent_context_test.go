@@ -47,3 +47,25 @@ func TestVoiceIntentFromConversationalContext_NoIntentGoesToRouter(t *testing.T)
 	})
 	require.Len(t, rec.routeInputs, 1)
 }
+
+// Replay safety: a history recorded before voiceIntentContextChange has no
+// marker, so a context-only request keeps going through the router.
+func TestVoiceIntentFromConversationalContext_LegacyVersionUsesRouter(t *testing.T) {
+	rec := runVoiceScenarioVersions(t, "vi", false, true, "encourage", []voiceStep{
+		{at: ms(100), answer: "", context: "nhắc là câu hỏi"},
+	})
+	require.Len(t, rec.routeInputs, 1)
+	assert.Equal(t, "q-1-encourage-1", rec.lastQuestion().QuestionID)
+}
+
+// R-29: a "wait" route emits an accepted receipt that says so, which is what
+// lets the client reopen the turn instead of staying on "thinking".
+func TestRouteWaitEmitsReceiptWithAppliedAction(t *testing.T) {
+	rec := runVoiceScenario(t, "vi", false, "wait", []voiceStep{
+		{at: ms(100), answer: "Tôi sẽ đo p95 rồi dùng profiler để tìm điểm nghẽn trước tiên"},
+	})
+	require.Len(t, rec.receipts, 1)
+	assert.Equal(t, "accepted", rec.receipts[0].Status)
+	assert.Equal(t, "wait", rec.receipts[0].AppliedAction)
+	require.Len(t, rec.questions, 2, "wait emits no new question (greeting + Q1 only)")
+}
