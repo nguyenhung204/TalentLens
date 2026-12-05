@@ -34,6 +34,8 @@ func (v *voiceRecorder) lastQuestion() EmitQuestionGeneratedInput {
 type voiceStep struct {
 	at     time.Duration
 	answer string
+	// context is the gateway's conversational context (no_answer turns).
+	context string
 }
 
 // runVoiceScenario drives greeting -> Q1, then one signal per step on the
@@ -107,10 +109,11 @@ func runVoiceScenario(t *testing.T, lang string, legacy bool, routeAction string
 			turn := rec.questions[len(rec.questions)-1].TurnID
 			rec.mu.Unlock()
 			env.SignalWorkflow(SubmitAnswerSignalName, SubmitAnswerSignal{
-				SubmissionID: submission,
-				QuestionID:   "q-1",
-				TurnID:       turn,
-				AnswerText:   step.answer,
+				SubmissionID:          submission,
+				QuestionID:            "q-1",
+				TurnID:                turn,
+				AnswerText:            step.answer,
+				ConversationalContext: step.context,
 			})
 		}, step.at)
 		last = step.at
