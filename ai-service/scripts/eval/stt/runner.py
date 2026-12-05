@@ -280,6 +280,8 @@ def run(args: Any) -> int:
     out_dir = Path(args.out) / "stt_live" / args.label
     out_dir.mkdir(parents=True, exist_ok=True)
     fixtures = Path(args.fixtures)
+    if getattr(args, "offline", False):
+        return offline_bench(args)
     variant = load_variant(args.variant)
 
     sys.path.insert(0, "/app/src")
@@ -367,4 +369,69 @@ def run(args: Any) -> int:
     md = report.summary_md(summary)
     (out_dir / "summary.md").write_text(md, encoding="utf-8")
     print(md)
+    return 0
+
+
+def offline_bench(args: Any) -> int:
+    """Offline-path latency/WER probe (job 009 asked for before/after numbers).
+
+    Calls the shared ``WhisperCppBackend`` the way ``offline_answer_stt`` does
+    (``beam_size=5``, ``initial_prompt`` from ``build_initial_prompt``) on the
+    long + code-switch clips, on the GPU model. Not in the acceptance gates; it
+    quantifies what F1 (beam search now really runs) costs the offline path.
+    """
+    os.environ.setdefault("SETTINGS_AUTO_REFRESH", "false")
+    sys.path.insert(0, "/app/src")
+    fixtures = Path(args.fixtures)
+    out_dir = Path(args.out) / "stt_live" / args.label
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    from audio.transcription.config import build_initial_prompt
+    from audio.transcription.engines.model_loader import WhisperModelLoader
+    import numpy as np  # type: ignore[import-untyped]
+
+    loader = WhisperModelLoader("large-v3-turbo-q5_0", "cuda", "float16", allow_cpu_heavy=True)
+    loader.load()
+    backend = loader.model
+    if backend is None:
+        raise SystemExit("whisper model failed to load")
+
+    rows = corpus.load_corpus()
+    clips = [c for c in corpus.plan_clips(rows, "full") if c["aug"] == "clean" and c["set"] in ("long", "vi_cs")]
+    prompt = build_initial_prompt("vi", corpus.SESSION_HOTWORDS) or None
+    results = []
+    # warm-up decode (not recorded)
+    backend.transcribe(corpus.clip_audio(fixtures, clips[0]), language="vi", beam_size=1)
+    for beam in (1, 5):
+        for clip in clips:
+            audio = corpus.clip_audio(fixtures, clip)
+            t0 = time.perf_counter()
+            segs, _ = backend.transcribe(
+                np.asarray(audio, dtype=np.float32), language="vi", beam_size=beam, initial_prompt=prompt
+            )
+            ms = (time.perf_counter() - t0) * 1000.0
+            text = " ".join(s.text for s in segs)
+            e, n = metrics.wer_counts(clip["text"], text)
+            tm, tt = metrics.term_matches(clip["terms"], text) if clip["terms"] else (0, 0)
+            results.append({
+                "clip": clip["id"], "set": clip["set"], "requested_beam": beam,
+                "audio_s": round(len(audio) / augment.SR, 2), "ms": round(ms, 1),
+                "wer_edits": e, "ref_words": n, "term_hit": tm, "term_total": tt, "text": text,
+            })
+            print(f"beam={beam} {clip['id']} {ms:.0f}ms wer={e}/{n}", flush=True)
+    summary = {}
+    for beam in (1, 5):
+        rs = [r for r in results if r["requested_beam"] == beam]
+        summary[f"beam{beam}"] = {
+            "mean_ms": round(sum(r["ms"] for r in rs) / len(rs), 1),
+            "p95_ms": metrics.p95([r["ms"] for r in rs]),
+            "wer": sum(r["wer_edits"] for r in rs) / max(1, sum(r["ref_words"] for r in rs)),
+            "ter": 1 - sum(r["term_hit"] for r in rs) / max(1, sum(r["term_total"] for r in rs)),
+        }
+    (out_dir / "offline.json").write_text(
+        json.dumps({"summary": summary, "results": results, "git_head": os.environ.get("GIT_HEAD", ""),
+                    "src_tree": os.environ.get("SRC_TREE", "")}, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    print(json.dumps(summary, indent=2))
     return 0

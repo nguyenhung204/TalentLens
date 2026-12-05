@@ -64,6 +64,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--fixtures", default=str(DEFAULT_FIXTURES))
     p.add_argument("--out", default=str(HERE / "out"))
     p.add_argument("--model", default=None)
+    p.add_argument("--offline", action="store_true", help="offline-path latency/WER probe (beam 1 vs 5) instead of the live run")
 
     p = sub.add_parser("compare")
     p.add_argument("--baseline", required=True)
