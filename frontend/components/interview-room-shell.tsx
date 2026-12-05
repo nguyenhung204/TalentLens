@@ -277,8 +277,14 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
       ? 'processing'
       : orbStateForPhase(turnPhase);
 
+  // No listening chrome (Finish button included) once the session is
+  // concluding: a click there would be a silent no-op (invariant I-2).
   const showListeningChrome =
-    roomGate === 'active' && !isGreeting && !isPlaying && !isProcessing;
+    roomGate === 'active' &&
+    !isGreeting &&
+    !isPlaying &&
+    !isProcessing &&
+    !isConcluding;
 
   useEffect(() => {
     const key = `interview_clock_start:${sessionId}`;

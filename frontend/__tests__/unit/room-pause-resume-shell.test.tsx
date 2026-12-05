@@ -335,6 +335,15 @@ describe('InterviewRoomShell pause → resume chain', () => {
     expect(screen.queryByRole('button', { name: 'interview.resumeButton' })).toBeNull();
   });
 
+  it('I-2 the Finish button is gone while the session concludes (no silent no-op)', async () => {
+    await startRoom();
+    await advance(1_100);
+    expect(finishButton()).not.toBeNull();
+    act(() => fire('session:concluding', { questionId: 'closing-1' }));
+    await advance(0);
+    expect(finishButton()).toBeNull();
+  });
+
   it('R-54 a pause during the greeting re-asks it and the ready button still works', async () => {
     const greeting = {
       questionId: 'g-1',
