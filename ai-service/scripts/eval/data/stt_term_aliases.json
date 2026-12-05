@@ -1,0 +1,131 @@
+{
+  "_comment": "Canonical token -> CORRECT spellings only. Never list a misspelling here.",
+  "nodejs": [
+    "Node.js",
+    "NodeJS",
+    "node js",
+    "Node JS",
+    "node.js"
+  ],
+  "cicd": [
+    "CI/CD",
+    "CI CD",
+    "CICD",
+    "CI-CD"
+  ],
+  "fullstack": [
+    "Fullstack",
+    "full stack",
+    "full-stack"
+  ],
+  "frontend": [
+    "frontend",
+    "front end",
+    "front-end"
+  ],
+  "backend": [
+    "backend",
+    "back end",
+    "back-end"
+  ],
+  "typescript": [
+    "TypeScript",
+    "Type Script"
+  ],
+  "javascript": [
+    "JavaScript",
+    "Java Script"
+  ],
+  "postgresql": [
+    "PostgreSQL",
+    "Postgres SQL",
+    "Postgres",
+    "Postgre SQL"
+  ],
+  "kubernetes": [
+    "Kubernetes",
+    "K8s"
+  ],
+  "restapi": [
+    "REST API",
+    "RESTful API",
+    "Rest API",
+    "REST-API"
+  ],
+  "reacthooks": [
+    "React hooks",
+    "React Hooks"
+  ],
+  "useeffect": [
+    "useEffect",
+    "use effect"
+  ],
+  "usestate": [
+    "useState",
+    "use state"
+  ],
+  "microservices": [
+    "microservices",
+    "micro services",
+    "microservice",
+    "micro service"
+  ],
+  "unittest": [
+    "unit test",
+    "unit tests",
+    "unit-test",
+    "unittest"
+  ],
+  "pullrequest": [
+    "pull request",
+    "pull requests",
+    "pull-request"
+  ],
+  "codereview": [
+    "code review",
+    "code-review",
+    "code reviews"
+  ],
+  "loadbalancer": [
+    "load balancer",
+    "load-balancer",
+    "loadbalancer"
+  ],
+  "autoscaling": [
+    "auto scaling",
+    "autoscaling",
+    "auto-scaling"
+  ],
+  "testcase": [
+    "test case",
+    "testcase",
+    "test cases",
+    "test-case"
+  ],
+  "important": [
+    "important",
+    "!important"
+  ],
+  "production": [
+    "production",
+    "prod"
+  ],
+  "docker": [
+    "Docker"
+  ],
+  "redis": [
+    "Redis"
+  ],
+  "kafka": [
+    "Kafka"
+  ],
+  "aws": [
+    "AWS"
+  ],
+  "python": [
+    "Python"
+  ],
+  "react": [
+    "React"
+  ]
+}
