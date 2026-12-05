@@ -215,7 +215,7 @@ describe('spoken repeat / hold in the room', () => {
     expect(api.submitInterviewAnswer).not.toHaveBeenCalled();
   });
 
-  it('a hold turn pauses the silence timer for the hold window', () => {
+  it('R-18 a hold turn pauses the silence timer for the hold window', () => {
     vi.useFakeTimers();
     renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
     act(() => fire('session:question', mainQuestion));
@@ -235,7 +235,7 @@ describe('spoken repeat / hold in the room', () => {
     ]);
   });
 
-  it('a replayed question restarts the client silence count', () => {
+  it('R-14 silence sends no_answer at most 3 times per main question, a replay restarts the count', () => {
     vi.useFakeTimers();
     renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
     act(() => fire('session:question', mainQuestion));

@@ -243,6 +243,7 @@ describe('InterviewRoomShell gates', () => {
     expect(h.showToast).toHaveBeenCalledWith('interview.capacityFull', 'error');
     expect(await screen.findByRole('button', { name: 'room.startInterview' })).toBeTruthy();
     expect(h.media.startRecording).not.toHaveBeenCalled();
+    expect(h.api.startInterviewSession).toHaveBeenCalledTimes(1);
   });
 
   // R-01 start refused (503) -> system_failed
@@ -299,6 +300,9 @@ describe('InterviewRoomShell gates', () => {
       h.proctor.options?.onInterrupt({ forfeited: true, attemptsRemaining: 0, reasons: [] }),
     );
     expect(await screen.findByText('interview.forfeitedTitle')).toBeTruthy();
+    // R-39: forfeited has no way back: no continue button, room stays closed.
+    expect(screen.queryByRole('button', { name: 'interview.resumeButton' })).toBeNull();
+    expect(lastAutoStartMic()).toBe(false);
   });
 
   it('phase completed while active finalizes media then navigates', async () => {

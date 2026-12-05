@@ -400,7 +400,13 @@ func TestInterviewWorkflow_MaxQuestionsReached(t *testing.T) {
 			SummaryText:       "Completed all questions.",
 		}, nil,
 	)
-	env.OnActivity(EmitQuestionGeneratedActivityName, mock.Anything, mock.Anything).Return(nil)
+	emittedQuestions := make([]EmitQuestionGeneratedInput, 0, 4)
+	env.OnActivity(EmitQuestionGeneratedActivityName, mock.Anything, mock.Anything).Return(
+		func(ctx context.Context, input EmitQuestionGeneratedInput) error {
+			emittedQuestions = append(emittedQuestions, input)
+			return nil
+		},
+	)
 	env.OnActivity(EmitSessionCompletedActivityName, mock.Anything, mock.Anything).Return(nil)
 	env.OnActivity(RouteNextTurnActivityName, mock.Anything, mock.Anything).Return(
 		&RouteNextTurnResult{Action: "next", SpokenText: "Thanks."}, nil,
@@ -453,6 +459,13 @@ func TestInterviewWorkflow_MaxQuestionsReached(t *testing.T) {
 	assert.Len(t, receipts, 2)
 	assert.Equal(t, "accepted", receipts[0].Status)
 	assert.Equal(t, "submission-q-1", receipts[0].SubmissionID)
+	// R-22 / R-33: the last answer ends in the closing turn, and it is the last
+	// question the candidate hears.
+	if assert.NotEmpty(t, emittedQuestions) {
+		last := emittedQuestions[len(emittedQuestions)-1]
+		assert.Equal(t, "closing", last.Topic)
+		assert.True(t, strings.HasSuffix(last.QuestionID, "-closing"), last.QuestionID)
+	}
 }
 
 // TestInterviewWorkflow_WaitAfterEncourageDoesNotEmit keeps the mic open on

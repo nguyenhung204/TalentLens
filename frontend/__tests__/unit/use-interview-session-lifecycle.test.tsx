@@ -268,6 +268,19 @@ describe('useInterviewSession lifecycle', () => {
       act(() => fire('session:turn_processed', { submissionId, status: 'failed' }));
       expect(useInterviewSessionStore.getState().isProcessing).toBe(false);
 
+      // The turn is open again: Finish posts a second time.
+      act(() =>
+        fire('transcript:final', {
+          turnId: 'turn-1',
+          text: 'Tôi đã dùng React trong ba năm qua thật sự',
+        }),
+      );
+      await act(async () => {
+        void result.current.submitCurrentAnswer();
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      expect(submit).toHaveBeenCalledTimes(2);
+
       act(() => fire('session:terminated', { sessionId: 's-1', reason: 'system' }));
       expect(useInterviewSessionStore.getState().phase).toBe('failed');
       expect(useInterviewSessionStore.getState().failureReason).toBe('system');

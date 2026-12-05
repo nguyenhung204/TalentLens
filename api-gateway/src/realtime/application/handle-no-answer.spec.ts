@@ -84,7 +84,7 @@ describe('HandleNoAnswer', () => {
     expect(t.ingress.peekCoalescedFinal('s1', 's1:T4')).toBeUndefined();
   });
 
-  it('R-14 sends an empty context when the candidate said nothing', async () => {
+  it('R-14 (gateway leg) a silent turn is sent as no_answer with an empty context', async () => {
     const t = build();
 
     await t.useCase.execute(t.client, DATA);
