@@ -199,6 +199,21 @@ describe('session:resume_ready', () => {
     });
 
     expect(ack.replayed).toBe('none');
+    // Not acked: the client keeps retrying until the resume clears the pause.
+    expect(ack.acknowledged).toBe(false);
+    expect(t.events.question).not.toHaveBeenCalled();
+  });
+
+  it('a turnId that is not a string is ignored without throwing', async () => {
+    const t = build();
+    t.pending.getLastDelivered.mockResolvedValue(QUESTION);
+    for (const turnId of [42, { a: 1 }, ['t1'], true]) {
+      const ack = await t.svc.handleResumeReady(t.client(), {
+        sessionId: 's1',
+        turnId,
+      } as unknown as { sessionId: string; turnId: string });
+      expect(ack).toEqual({ acknowledged: true, replayed: 'none' });
+    }
     expect(t.events.question).not.toHaveBeenCalled();
   });
 

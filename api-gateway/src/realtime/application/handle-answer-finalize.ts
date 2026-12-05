@@ -35,7 +35,8 @@ export class HandleAnswerFinalize {
     if (!joined || !data?.sessionId || joined !== data.sessionId) {
       throw new WsException('Must join a session before finalizing an answer');
     }
-    const turnId = data.turnId?.trim();
+    const rawTurnId: unknown = data.turnId;
+    const turnId = typeof rawTurnId === 'string' ? rawTurnId.trim() : '';
     if (!turnId) throw new WsException('turnId required');
     const session = await this.ownership.owned(joined, userId);
     if (session.status !== 'interviewing') return { flushed: false };

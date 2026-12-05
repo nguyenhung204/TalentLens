@@ -150,4 +150,17 @@ describe('answer:finalize', () => {
       t.useCase.execute(t.client(), { sessionId: 's1' }),
     ).rejects.toThrow('turnId required');
   });
+
+  it('R-06 a turnId that is not a string is a WsException, not a TypeError', async () => {
+    const t = build();
+    for (const turnId of [42, { a: 1 }, ['t1'], true]) {
+      await expect(
+        t.useCase.execute(t.client(), {
+          sessionId: 's1',
+          turnId,
+        } as unknown as { sessionId: string; turnId: string }),
+      ).rejects.toThrow(WsException);
+    }
+    expect(t.events.transcript).not.toHaveBeenCalled();
+  });
 });

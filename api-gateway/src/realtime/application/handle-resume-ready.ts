@@ -59,10 +59,16 @@ export class HandleResumeReady {
       return { acknowledged: false, replayed: 'none' };
     }
     const session = await this.ownership.owned(sessionId, userId);
-    if (session.status !== 'interviewing' || this.isSuspended(sessionId)) {
-      return none;
+    if (session.status !== 'interviewing') return none;
+    // Suspended (a pause the resume has not yet cleared): not acked, so the
+    // client retries instead of believing the question was re-asked.
+    if (this.isSuspended(sessionId)) {
+      return { acknowledged: false, replayed: 'none' };
     }
-    const turnId = data.turnId?.trim() || '';
+    // Client-declared: a non-string turnId is malformed, never a crash.
+    const rawTurnId: unknown = data.turnId;
+    if (rawTurnId != null && typeof rawTurnId !== 'string') return none;
+    const turnId = rawTurnId?.trim() || '';
 
     const pending = await this.pending.get(sessionId);
     if (pending) {
