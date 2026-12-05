@@ -1,6 +1,6 @@
 import type { MutableRefObject } from 'react';
 import type { SessionQuestion } from '@/types/session';
-import type { InterviewAnswerSubmitRefs } from '../interview-answer/types';
+import type { InterviewAnswerSubmitRefs, ReopenReason } from '../interview-answer/types';
 
 export type SocketEmit = (event: string, ...args: unknown[]) => void;
 export type SocketListen = (event: string, handler: (...args: unknown[]) => void) => void;
@@ -14,6 +14,11 @@ export interface FinishSession {
   sawFinal: boolean;
   /** A lifecycle event aborted the click: it must not POST. */
   cancelled: boolean;
+  /**
+   * The abort left the room active on the same turn (socket drop): the click
+   * is given back to the candidate (notice + silence clock) instead of lost.
+   */
+  recoverable: boolean;
   /** Wakes the waiter early (final arrived / cancelled). */
   wake: (() => void) | null;
 }
@@ -84,13 +89,11 @@ export interface AnswerCommands {
    */
   submitVoiceIntent?: (text: string) => void;
   /** Abort a settling Finish click (interrupt, new turn, concluding, ...). */
-  cancelFinish: () => void;
+  cancelFinish: (opts?: { recoverable?: boolean }) => void;
   /** A transcript:final of the current turn arrived while Finish settles. */
   notifyFinishFinal: () => void;
-  /** True while a Finish click is settling. */
-  isFinishing: () => boolean;
   /** Re-open the current turn (clear sent/no_answer marks, re-arm timers). */
-  reopenCurrentTurn: (reason: 'wait' | 'fail' | 'resume' | 'finish') => boolean;
+  reopenCurrentTurn: (reason: ReopenReason) => boolean;
 }
 
 /** TTS player commands consumed by socket handlers. */

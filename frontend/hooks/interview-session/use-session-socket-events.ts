@@ -64,7 +64,6 @@ export function useSessionSocketEvents({
   clearPendingCommit,
   cancelFinish,
   notifyFinishFinal,
-  isFinishing,
   reopenCurrentTurn,
   onServerInterrupt,
 }: UseSessionSocketEventsOptions): void {
@@ -104,7 +103,6 @@ export function useSessionSocketEvents({
       clearPendingCommit,
       cancelFinish,
       notifyFinishFinal,
-      isFinishing,
       reopenCurrentTurn,
     };
     const handleQuestion = createQuestionHandler(ctx);
@@ -193,7 +191,6 @@ export function useSessionSocketEvents({
     clearListenTimers,
     cancelFinish,
     notifyFinishFinal,
-    isFinishing,
     reopenCurrentTurn,
     answerRefs,
     control,

@@ -18,13 +18,12 @@ import { useDeviceLostToast } from './interview-session/use-device-lost-toast';
 import { usePersistedQuestion } from './interview-session/use-persisted-question';
 import { useSessionControlRefs } from './interview-session/use-session-control-refs';
 import { useAnswerRecovery } from './interview-session/use-answer-recovery';
-import {
-  POST_TTS_ECHO_GUARD_MS,
-  useTtsTurnBoundary,
-} from './interview-session/use-tts-turn-boundary';
+import { useTtsTurnBoundary } from './interview-session/use-tts-turn-boundary';
 import { useSessionSignals } from './interview-session/use-session-signals';
 import { useSessionSocketEvents } from './interview-session/use-session-socket-events';
 import { useFinishAnswer } from './interview-session/use-finish-answer';
+import { useRoomActivation } from './interview-session/use-room-activation';
+import { useRoomMicGate } from './interview-session/use-room-mic-gate';
 import {
   NO_SPEECH_SILENCE_MS,
   END_TURN_SILENCE_MS,
@@ -33,8 +32,6 @@ import {
   OPEN_ENDED_POST_FINAL_GRACE_MS,
   MAX_TURN_LISTEN_MS,
   PROCESSING_SAFETY_MS,
-  RESUME_READY_MAX_ATTEMPTS,
-  RESUME_READY_RETRY_MS,
 } from '@/lib/interview/timing';
 import {
   isJunkTranscript,
@@ -101,7 +98,9 @@ export function useInterviewSession({
       }),
   );
   /** Late-bound hooks fed by hooks created after the socket. */
-  const cancelFinishBridgeRef = useRef<() => void>(() => {});
+  const cancelFinishBridgeRef = useRef<(opts?: { recoverable?: boolean }) => void>(
+    () => {},
+  );
   const resumeReadyBridgeRef = useRef<() => void>(() => {});
   const handleSocketJoined = useCallback(() => {
     uplink.onJoined();
@@ -110,7 +109,8 @@ export function useInterviewSession({
   }, [uplink]);
   const handleSocketDisconnected = useCallback(() => {
     uplink.onDisconnected();
-    cancelFinishBridgeRef.current();
+    // The click is only parked: it comes back with a notice + silence clock.
+    cancelFinishBridgeRef.current({ recoverable: true });
   }, [uplink]);
 
   const {
@@ -220,31 +220,6 @@ export function useInterviewSession({
   const isTTSPlaying = useInterviewSessionStore((s) => s.isTTSPlaying);
   const isProcessing = useInterviewSessionStore((s) => s.isProcessing);
 
-  useEffect(() => {
-    if (isTTSPlaying || isProcessing) {
-      pauseSending();
-      return;
-    }
-    if (!autoStartMic) {
-      return;
-    }
-    // Post-TTS echo guard: keep mic paused until room bleed settles.
-    // Do NOT start answer_duration clock here — silence after TTS would
-    // inflate meaty/clarify. Clock starts on first substantive speech.
-    const resumeTimer = window.setTimeout(() => {
-      markAnswerStart();
-      resumeSending();
-    }, POST_TTS_ECHO_GUARD_MS);
-    return () => window.clearTimeout(resumeTimer);
-  }, [
-    isTTSPlaying,
-    isProcessing,
-    pauseSending,
-    resumeSending,
-    autoStartMic,
-    markAnswerStart,
-  ]);
-
   const control = useSessionControlRefs();
   const {
     proctorPausedRef,
@@ -347,7 +322,7 @@ export function useInterviewSession({
     socketEmit('session:input', { sessionId });
   }, [socketEmit, sessionId]);
 
-  const { submitCurrentAnswer, cancelFinish, notifyFinishFinal, isFinishing } =
+  const { submitCurrentAnswer, cancelFinish, notifyFinishFinal } =
     useFinishAnswer({
       sessionId,
       socketEmitWithAck,
@@ -363,112 +338,20 @@ export function useInterviewSession({
     cancelFinishBridgeRef.current = cancelFinish;
   }, [cancelFinish]);
 
-  /**
-   * `session:resume_ready`: tell the gateway the room is listening again so it
-   * re-asks the pending question (or confirms it is still our turn). Acked;
-   * retried (RESUME_READY_MAX_ATTEMPTS, RESUME_READY_RETRY_MS apart) until the
-   * ack arrives. A reconnect while unacked sends it once more.
-   */
-  const resumeReadyRef = useRef<{
-    turnId: string | null;
-    attempts: number;
-    acked: boolean;
-    timer: ReturnType<typeof setTimeout> | null;
-  } | null>(null);
-  const clearResumeReady = useCallback(() => {
-    const pending = resumeReadyRef.current;
-    if (pending?.timer) clearTimeout(pending.timer);
-    resumeReadyRef.current = null;
-  }, []);
-  const sendResumeReadyAttempt = useCallback(() => {
-    const pending = resumeReadyRef.current;
-    if (!pending || pending.acked) return;
-    if (pending.timer) {
-      clearTimeout(pending.timer);
-      pending.timer = null;
-    }
-    if (pending.attempts >= RESUME_READY_MAX_ATTEMPTS) return;
-    pending.attempts += 1;
-    const awaiting =
-      answerRefs.isProcessingRef.current &&
-      answerRefs.lastAnswerSubmissionRef.current?.turnId === pending.turnId;
-    pending.timer = setTimeout(() => {
-      pending.timer = null;
-      sendResumeReadyAttempt();
-    }, RESUME_READY_RETRY_MS);
-    void socketEmitWithAck('session:resume_ready', {
-      sessionId,
-      turnId: pending.turnId,
-      awaitingResponse: awaiting,
-    })
-      .then((ack) => {
-        if (resumeReadyRef.current !== pending) return;
-        if (
-          typeof ack === 'object' &&
-          ack !== null &&
-          (ack as { acknowledged?: unknown }).acknowledged === false
-        ) {
-          return;
-        }
-        pending.acked = true;
-        if (pending.timer) clearTimeout(pending.timer);
-        pending.timer = null;
-      })
-      .catch(() => undefined);
-  }, [answerRefs, sessionId, socketEmitWithAck]);
-  useEffect(() => {
-    resumeReadyBridgeRef.current = sendResumeReadyAttempt;
-  }, [sendResumeReadyAttempt]);
-  useEffect(() => clearResumeReady, [clearResumeReady]);
-
-  /**
-   * Room activation: the only place that lowers the proctor pause latch and
-   * reopens the listening window. `autoStartMic` is the room gate (active).
-   *  - active -> inactive: mark a pause cycle, close the window, drop a
-   *    settling Finish click.
-   *  - inactive -> active after a pause cycle: un-pause audio, reopen the
-   *    current turn (keyed by turnId) and send session:resume_ready.
-   */
-  useEffect(() => {
-    if (!autoStartMic) {
-      if (roomActiveRef.current) pausedSinceActiveRef.current = true;
-      roomActiveRef.current = false;
-      cancelFinish();
-      clearListenTimers();
-      return;
-    }
-    roomActiveRef.current = true;
-    if (!pausedSinceActiveRef.current) return;
-    pausedSinceActiveRef.current = false;
-    if (useInterviewSessionStore.getState().isConcluding) return;
-    proctorPausedRef.current = false;
-    suppressTtsRef.current = false;
-    resumePlayback();
-    const question = useInterviewSessionStore.getState().currentQuestion;
-    reopenCurrentTurn('resume');
-    // Sent for every turn kind (greeting included) and even before a question
-    // is known (page reload): the gateway re-asks whatever is pending.
-    clearResumeReady();
-    resumeReadyRef.current = {
-      turnId: question?.turnId ?? null,
-      attempts: 0,
-      acked: false,
-      timer: null,
-    };
-    sendResumeReadyAttempt();
-  }, [
+  const { onSocketJoined } = useRoomActivation({
+    sessionId,
     autoStartMic,
-    cancelFinish,
-    clearListenTimers,
-    clearResumeReady,
-    pausedSinceActiveRef,
-    proctorPausedRef,
+    socketEmitWithAck,
+    answerRefs,
+    control,
     reopenCurrentTurn,
     resumePlayback,
-    roomActiveRef,
-    sendResumeReadyAttempt,
-    suppressTtsRef,
-  ]);
+    cancelFinish,
+    clearListenTimers,
+  });
+  useEffect(() => {
+    resumeReadyBridgeRef.current = onSocketJoined;
+  }, [onSocketJoined]);
 
   const onDataLossNotification = useCallback((message: string) => {
     if (typeof window !== 'undefined') {
@@ -484,25 +367,15 @@ export function useInterviewSession({
   );
   useFlowControl({ socket: flowSocket, onDataLossNotification });
 
-  // Sole owner of mic start for the active room. startRecording is idempotent,
-  // so re-running this effect (StrictMode remount, dep identity change) never
-  // opens a second capture.
-  const autoStartedRef = useRef(false);
-  useEffect(() => {
-    if (!autoStartMic || autoStartedRef.current) return;
-    autoStartedRef.current = true;
-    void startRecording().then(() => {
-      const state = useInterviewSessionStore.getState();
-      if (state.isTTSPlaying || state.isProcessing) {
-        pauseSending();
-      }
-    });
-    return () => {
-      // StrictMode's simulated unmount runs the recorder's stopRecording
-      // cleanup; without this reset the remount would never restart the mic.
-      autoStartedRef.current = false;
-    };
-  }, [autoStartMic, startRecording, pauseSending]);
+  useRoomMicGate({
+    autoStartMic,
+    isTTSPlaying,
+    isProcessing,
+    startRecording,
+    pauseSending,
+    resumeSending,
+    markAnswerStart,
+  });
 
   useSessionSocketEvents({
     socketOn,
@@ -537,7 +410,6 @@ export function useInterviewSession({
     clearPendingCommit,
     cancelFinish,
     notifyFinishFinal,
-    isFinishing,
     reopenCurrentTurn,
     onServerInterrupt,
   });

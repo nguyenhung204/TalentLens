@@ -149,7 +149,12 @@ describe('job 007 round 2', () => {
     expect(useInterviewSessionStore.getState().isFinishingAnswer).toBe(false);
     expect(useInterviewSessionStore.getState().finishNotice).toBe('send_failed');
     await advance(30_000);
-    const recovered = submitInterviewAnswer.mock.calls.length === 1 || noAnswerEmits().length >= 1;
+    // The partial is substantive, so the running clock ends in the Finish hint
+    // (never an auto-send, d44f75e); with no speech it would be a no_answer.
+    const recovered =
+      submitInterviewAnswer.mock.calls.length === 1 ||
+      noAnswerEmits().length >= 1 ||
+      useInterviewSessionStore.getState().finishHint;
     expect(recovered).toBe(true);
   });
 

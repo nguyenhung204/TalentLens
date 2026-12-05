@@ -109,12 +109,20 @@ export function useFinishAnswer({
     [clearNoticeTimer],
   );
 
-  const cancelFinish = useCallback(() => {
-    const session = finishRef.current;
-    if (!session) return;
-    session.cancelled = true;
-    session.wake?.();
-  }, [finishRef]);
+  const aliveRef = useRef(true);
+
+  const cancelFinish = useCallback(
+    (opts?: { recoverable?: boolean }) => {
+      const session = finishRef.current;
+      // The first cause wins: a later socket drop must not turn a pause abort
+      // into a recoverable one.
+      if (!session || session.cancelled) return;
+      session.cancelled = true;
+      session.recoverable = opts?.recoverable === true;
+      session.wake?.();
+    },
+    [finishRef],
+  );
 
   const notifyFinishFinal = useCallback(() => {
     const session = finishRef.current;
@@ -122,8 +130,6 @@ export function useFinishAnswer({
     session.sawFinal = true;
     session.wake?.();
   }, [finishRef]);
-
-  const isFinishing = useCallback(() => finishRef.current !== null, [finishRef]);
 
   const submitCurrentAnswer = useCallback(async (): Promise<FinishOutcome> => {
     const state = useInterviewSessionStore.getState();
@@ -152,6 +158,7 @@ export function useFinishAnswer({
       clickAt,
       sawFinal: false,
       cancelled: false,
+      recoverable: false,
       wake: null,
     };
     finishRef.current = session;
@@ -213,6 +220,12 @@ export function useFinishAnswer({
       const current = useInterviewSessionStore.getState().currentQuestion;
       if (session.cancelled || current?.turnId !== turnId) {
         outcome = 'cancelled';
+        if (session.recoverable && current?.turnId === turnId) {
+          // The socket dropped while settling: nothing was posted. Tell the
+          // candidate and give the turn its silence clock back.
+          showNotice('send_failed');
+          rearm = true;
+        }
         return outcome;
       }
 
@@ -266,6 +279,8 @@ export function useFinishAnswer({
         rearm &&
         control.roomActiveRef.current &&
         !control.proctorPausedRef.current &&
+        !control.isConcludingRef.current &&
+        aliveRef.current &&
         useInterviewSessionStore.getState().currentQuestion?.turnId === turnId
       ) {
         armListenTimers();
@@ -298,13 +313,14 @@ export function useFinishAnswer({
   ]);
 
   // Unmount: abort a settling click and drop the notice timer.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
       cancelFinish();
       clearNoticeTimer();
-    },
-    [cancelFinish, clearNoticeTimer],
-  );
+    };
+  }, [cancelFinish, clearNoticeTimer]);
 
-  return { submitCurrentAnswer, cancelFinish, notifyFinishFinal, isFinishing };
+  return { submitCurrentAnswer, cancelFinish, notifyFinishFinal };
 }
