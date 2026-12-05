@@ -84,7 +84,7 @@ def test_build_initial_prompt_static_plus_hotwords() -> None:
     assert "IT interview" not in prompt
     assert "Professional IT interview" not in prompt
     assert "Technical terms" not in prompt
-    assert prompt.startswith("Keywords:")
+    assert prompt.startswith("Docker, Kubernetes, ")
     assert "backend developer" not in prompt
     assert "software engineer" not in prompt
     assert "teamwork" not in prompt

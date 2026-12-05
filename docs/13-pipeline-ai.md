@@ -207,7 +207,7 @@ lọt vào Whisper gây ảo giác (hallucination).
 | `stt.logprob_threshold` | `-1.0` | Truyền cho whisper.cpp làm `logprob_thold`; trong engine chỉ loại segment khi âm thanh im lặng, ngược lại giữ văn bản và gắn `lowConfidence` |
 | `stt.low_confidence_logprob` | `-0.8` | `avg_logprob` dưới mức này đánh dấu segment được giữ là `lowConfidence` (báo cáo gạch chân "có thể nghe nhầm") |
 | `stt.repetition_max_repeat` | `3` | Số lần lặp liên tiếp của một từ/cặp từ bị coi là vòng giải mã (kẹp ≥ 2); từ láy tiếng Việt ("rất rất") được cho phép |
-| `stt.beam_size` | `2` | Beam cho bản chép lời chốt (bản tạm luôn greedy, beam 1 cố định trong mã) |
+| `stt.beam_size` | `5` | Beam cho bản chép lời chốt (bản tạm luôn greedy, beam 1 cố định trong mã). Mặc định 2 → 5 ở migration 59 (job 008): trước đó beam search thực tế không chạy vì strategy không được truyền xuống whisper.cpp |
 | `stt.force_language` | `true` | Khoá cứng ngôn ngữ theo session, chống trôi sang `pt`/`is`/`zh` |
 
 Các khoá `stt.segment_no_speech_reject` và `stt.partial_beam_size` **đã bị xoá** ở migration 42 (whisper.cpp
@@ -244,7 +244,13 @@ Chú thích: các model `large*` tự động hạ cấp khi buộc chạy CPU (
 ### Hotwords cho Whisper
 
 `build_initial_prompt(language, hotwords)` dựng prompt điều kiện dạng
-`"Keywords: <danh sách>."`.
+`"<hotword đã làm sạch>, <thuật ngữ nói cố định>."` (không còn tiền tố `Keywords:`).
+Hotword được làm sạch (`clean_prompt_hotwords`): bỏ token ≤ 2 ký tự không thuộc danh sách
+trắng (`AI`, `UI`, `JS`, `Go`...), bỏ tên thực thể ≥ 3 từ. Danh sách ≤ 20 thuật ngữ nói
+(`SPOKEN_TECH_TERMS`: debug, deploy, API, ...) được nối thêm **chỉ khi** session có ít nhất
+một hotword; không có hotword thì không có prompt. Chọn bằng bộ đo
+`scripts/system-tests/run_stt_bench.sh` (job 008): TER code-switch 0,33 → 0,20,
+không tăng số final ma / final trên nhiễu.
 
 | Hằng số | Nội dung |
 |---------|----------|

@@ -58,7 +58,7 @@ def test_initial_prompt_stems_are_empty() -> None:
     assert INITIAL_PROMPT_STEMS.get("vi", "") == ""
     assert "IT interview" not in build_initial_prompt("en", ["Docker"])
     prompt = build_initial_prompt("en", ["Docker"])
-    assert prompt.startswith("Keywords:")
+    assert prompt.startswith("Docker, ")  # job 008 / F6: no "Keywords:" prefix
     assert "Docker" in prompt
     # No always-on role titles or guessed HR phrases — only session hotwords.
     assert "backend developer" not in prompt
@@ -68,13 +68,13 @@ def test_initial_prompt_stems_are_empty() -> None:
 
 def test_initial_prompt_vi_uses_vietnamese_role_keywords() -> None:
     prompt = build_initial_prompt("vi", ["React", "IUH"])
-    assert prompt.startswith("Keywords:")
+    assert prompt.startswith("React, IUH, ")
     assert "React" in prompt
     assert "IUH" in prompt
     # Job-title priming removed — was echoed as "kỹ sư phầng…" on silence.
     assert "kỹ sư phần mềm" not in prompt
     assert "lập trình viên" not in prompt
-    assert "backend" not in prompt
+    # "backend" is now a deliberate spoken-term entry (F6), not a role title.
     assert "Phỏng vấn IT" not in prompt
     # No guessed HR phrases — candidate speech is unpredictable.
     assert "làm việc nhóm" not in prompt

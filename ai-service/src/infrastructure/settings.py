@@ -102,7 +102,7 @@ _DEFAULTS: dict[str, str] = {
     "stt.vad_min_speech_duration_ms": "250",
     "stt.vad_min_silence_duration_ms": "400",
     "stt.vad_speech_pad_ms": "600",
-    "stt.beam_size": "2",
+    "stt.beam_size": "5",
     "stt.force_language": "true",
     # STT engine startup (takes effect after ai-service restart).
     "stt.model": "large-v3-turbo-q5_0",

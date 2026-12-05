@@ -387,7 +387,7 @@ Danh mục khoá và giá trị mặc định (đối chiếu từ `platform_set
 | | `stt.device` | `auto` | Mã chấp nhận `auto` \| `cuda` \| `cpu` (`auto` = cuda nếu có GPU, ngược lại cpu); Admin hiện cả ba lựa chọn (migration 52) |
 | | `stt.model` | `large-v3-turbo-q5_0` | chỉ `large-v3-turbo-q5_0` |
 | | `stt.stub` | `false` | boolean |
-| `stt_quality` | `stt.beam_size` | `2` | 1 – 8 |
+| `stt_quality` | `stt.beam_size` | `5` | 1 – 8 |
 | | `stt.compression_ratio_threshold` | `2.4` | 1.0 – 4.0 |
 | | `stt.entropy_threshold` | `2.2` | 1.50 – 3.00 |
 | | `stt.force_language` | `true` | boolean |

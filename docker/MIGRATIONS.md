@@ -59,6 +59,14 @@ recorded in the ledger.
 `58-google-sign-in.sql` adds `user_google_identities` (`user_id` primary key,
 `google_sub` unique). It is additive and idempotent; no data is backfilled.
 
+## STT accuracy defaults (migration 59)
+
+`59-stt-accuracy-defaults.sql` moves `stt.beam_size` from `2` to `5`, but only
+where the row still holds the old shipped default (`WHERE value = '2'`), so an
+administrator's tuned value is kept. The final decode really runs beam search
+since job 008; the live STT bench (`scripts/system-tests/run_stt_bench.sh`)
+backs the choice.
+
 ## Adding a migration
 
 1. Add an immutable, idempotent `NN-description.sql` file to `docker/init-db`,

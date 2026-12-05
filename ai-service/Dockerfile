@@ -19,7 +19,7 @@ RUN python -m venv "$VIRTUAL_ENV" \
     && pip install --upgrade pip setuptools wheel
 
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --no-cache-dir "pywhispercpp>=1.3.0"
+    pip install --no-cache-dir "pywhispercpp==1.5.1"
 
 # ── CUDA binding (compile FROM SOURCE with GGML_CUDA=1) ───────────────────────
 # PyPI wheels are CPU-only. --no-binary forces a local compile against nvcc.
@@ -55,7 +55,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
       NO_REPAIR=1 \
       FORCE_CMAKE=1 \
       PIP_DISABLE_PIP_VERSION_CHECK=1 \
-      pip install --no-cache-dir --no-binary=pywhispercpp "pywhispercpp>=1.3.0" \
+      pip install --no-cache-dir --no-binary=pywhispercpp "pywhispercpp==1.5.1" \
     && python - <<'PY'
 from pathlib import Path
 root = Path("/opt/whisper-venv/lib/python3.11/site-packages")
