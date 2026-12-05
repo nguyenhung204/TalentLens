@@ -45,6 +45,11 @@ def validate_language(language: str) -> None:
         raise ValueError("Unsupported language")
 
 
+def missing_required_vars(body: str, source_body: str) -> list[str]:
+    """Required variables the source body had and ``body`` lost (stable order)."""
+    return sorted(v for v in REQUIRED_BODY_VARS if v in source_body and v not in body)
+
+
 def validate_content_result(payload: Any, fallback_subject: str, fallback_body: str) -> tuple[str, str]:
     if not isinstance(payload, dict):
         raise ValueError("Invalid content response")
@@ -54,9 +59,9 @@ def validate_content_result(payload: Any, fallback_subject: str, fallback_body: 
     # Hard-required body variables — always enforced regardless of what the AI
     # returns.  Only checked when the variable was present in the source so that
     # a freshly-generated draft (with an empty source) is not over-constrained.
-    for var in REQUIRED_BODY_VARS:
-        if var in fallback_body and var not in body:
-            raise ValueError(f"Generated content removed a required variable: {var}")
+    missing = missing_required_vars(body, fallback_body)
+    if missing:
+        raise ValueError(f"Generated content removed a required variable: {', '.join(missing)}")
     return subject, body
 
 

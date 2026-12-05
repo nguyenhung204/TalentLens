@@ -17,6 +17,7 @@ function build(
     get: jest.fn().mockResolvedValue(null),
     peek: jest.fn().mockReturnValue(null),
     getDelivered: jest.fn().mockResolvedValue(null),
+    getLastDelivered: jest.fn().mockResolvedValue(null),
     acknowledge: jest.fn().mockResolvedValue(undefined),
     cache: jest.fn().mockResolvedValue('created'),
     clear: jest.fn(),
@@ -491,6 +492,25 @@ describe('InterviewRealtimeLifecycleService', () => {
       t.svc.sendResumed('u1', { sessionId: 's1' });
       expect(t.svc.isTtsSuspended('s1')).toBe(false);
       expect(t.events.question).toHaveBeenCalledTimes(1);
+      expect(t.events.resumed).toHaveBeenCalled();
+    });
+
+    it('sendResumed re-asks the last delivered question when nothing is pending', async () => {
+      const t = build();
+      t.svc.sendInterrupted('u1', { sessionId: 's1' });
+      t.pending.getLastDelivered.mockResolvedValue(PENDING);
+      t.svc.sendResumed('u1', { sessionId: 's1' });
+      await new Promise((r) => setImmediate(r));
+      expect(t.pending.getLastDelivered).toHaveBeenCalledWith('s1');
+      expect(t.events.question).toHaveBeenCalledTimes(1);
+      expect(t.tts.request).toHaveBeenCalledTimes(1);
+    });
+
+    it('sendResumed stays quiet when no question was ever delivered', async () => {
+      const t = build();
+      t.svc.sendResumed('u1', { sessionId: 's1' });
+      await new Promise((r) => setImmediate(r));
+      expect(t.events.question).not.toHaveBeenCalled();
       expect(t.events.resumed).toHaveBeenCalled();
     });
   });

@@ -30,9 +30,13 @@ interface CompatState {
 
 export default function InterviewLayout({ children }: { children: React.ReactNode }) {
   return (
-    <DesktopOnlyGate>
-      <InterviewShell>{children}</InterviewShell>
-    </DesktopOnlyGate>
+    // <body> is `overflow-hidden`; this is the route group's scroll container
+    // (compat notice, completion page, and the room on short viewports).
+    <div className="h-full overflow-y-auto">
+      <DesktopOnlyGate>
+        <InterviewShell>{children}</InterviewShell>
+      </DesktopOnlyGate>
+    </div>
   );
 }
 

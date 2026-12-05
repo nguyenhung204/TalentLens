@@ -117,11 +117,35 @@ export class InterviewRealtimeLifecycleService {
   }
 
   sendResumed(userId: string, payload: any): void {
-    if (payload?.sessionId) {
-      this.suspended.delete(payload.sessionId);
-      this.replayPending(userId, payload.sessionId);
+    const sessionId: string | undefined = payload?.sessionId;
+    if (sessionId) {
+      this.suspended.delete(sessionId);
+      if (this.pending.peek(sessionId)) {
+        this.replayPending(userId, sessionId);
+      } else {
+        // Paused after the question was acknowledged: nothing is pending, so
+        // re-ask the question the candidate heard last instead of resuming
+        // into silence.
+        void this.replayLastDelivered(userId, sessionId);
+      }
     }
     this.events.resumed(userId, payload);
+  }
+
+  private async replayLastDelivered(
+    userId: string,
+    sessionId: string,
+  ): Promise<void> {
+    try {
+      const delivered = await this.pending.getLastDelivered(sessionId);
+      // A newer question may have been published while Redis answered.
+      if (!delivered || this.pending.peek(sessionId)) return;
+      this.replayPending(userId, sessionId, delivered);
+    } catch (error) {
+      this.logger.warn(
+        `Could not replay last question on resume for ${sessionId}: ${String(error)}`,
+      );
+    }
   }
 
   handleJoined(
