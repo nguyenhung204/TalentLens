@@ -243,6 +243,9 @@ export function useFinishAnswer({
       } else if (result === 'paused_race') {
         outcome = 'cancelled';
       } else if (result === 'failed') {
+        // The submit path cleared the buffers; give the words back so the next
+        // click can send them again.
+        answerBufferRef.current = text;
         showSendFailedToast();
         showNotice('send_failed');
         rearm = true;
@@ -250,6 +253,7 @@ export function useFinishAnswer({
       } else {
         // blocked: the turn is not submittable; give it back to the candidate.
         reopenCurrentTurn('finish');
+        answerBufferRef.current = text;
         showNotice('send_failed');
         rearm = true;
         outcome = 'failed';

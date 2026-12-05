@@ -147,6 +147,10 @@ export async function runInterviewFlow({ page, context, R, ev, step, shot, rel, 
     await runIdleScenario({ page, R, step, shot, sessionStatus, context });
     return;
   }
+  if (process.env.E2E_PAUSE_TEST === '1') {
+    await runPauseScenario({ page, R, ev, step, shot, sessionStatus, context });
+    return;
+  }
 
   // ---- 8. answer questions
   const finishBtn = page.getByRole('button', { name: lbl('Finish answer') });
@@ -273,4 +277,44 @@ async function runIdleScenario({ page, R, step, shot, sessionStatus, context }) 
   R.ended = true;
   R.finalStatus = R.idle.statusAfterResume45s;
   step('idle: PASS', R.idle);
+}
+
+/**
+ * Pause -> resume twice, end to end (E2E_PAUSE_TEST=1, looping fake mic):
+ * leaving fullscreen pauses the room; "Continue interview" resumes it; the
+ * interviewer re-asks the current question and the "Finish answer" button
+ * must work after EACH resume (job 007 / R-44). Not run by the factory job.
+ */
+async function runPauseScenario({ page, R, ev, step, shot, sessionStatus }) {
+  R.pause = { cycles: [] };
+  const finishBtn = page.getByRole('button', { name: lbl('Finish answer') });
+  const resumeBtn = page.getByRole('button', { name: lbl('Continue interview') });
+  await finishBtn.waitFor({ timeout: 120_000 });
+  for (let cycle = 1; cycle <= 2; cycle++) {
+    const info = { cycle, questionsBefore: ev.questions.length };
+    await sleep(9_000); // let the fullscreen grace window pass
+    await page.evaluate(() => document.exitFullscreen && document.exitFullscreen());
+    await resumeBtn.waitFor({ timeout: 30_000 });
+    info.pausedStatus = await sessionStatus();
+    await shot(page, `pause_${cycle}_overlay`);
+    await resumeBtn.click();
+    await resumeBtn.waitFor({ state: 'hidden', timeout: 30_000 });
+    info.resumedStatus = await sessionStatus();
+    if (info.resumedStatus !== 'interviewing') throw new Error(`cycle ${cycle}: expected interviewing, got ${info.resumedStatus}`);
+    // The gateway re-asks the current question (session:resume_ready).
+    await finishBtn.waitFor({ timeout: 60_000 });
+    info.questionsAfter = ev.questions.length;
+    await sleep(6_000); // the fake mic speaks; give STT a moment
+    const answersBefore = R.answers ?? 0;
+    await finishBtn.click();
+    info.finishClicked = true;
+    await page.waitForFunction(() => !document.querySelector('button[aria-busy="true"]'), null, { timeout: 15_000 }).catch(() => undefined);
+    info.answersBefore = answersBefore;
+    R.pause.cycles.push(info);
+    step(`pause: cycle ${cycle}`, info);
+    if (cycle === 1) await finishBtn.waitFor({ timeout: 120_000 }); // next question
+  }
+  R.ended = true;
+  R.finalStatus = await sessionStatus();
+  step('pause: PASS', R.pause);
 }

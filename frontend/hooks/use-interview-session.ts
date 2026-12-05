@@ -370,7 +370,7 @@ export function useInterviewSession({
    * ack arrives. A reconnect while unacked sends it once more.
    */
   const resumeReadyRef = useRef<{
-    turnId: string;
+    turnId: string | null;
     attempts: number;
     acked: boolean;
     timer: ReturnType<typeof setTimeout> | null;
@@ -446,12 +446,11 @@ export function useInterviewSession({
     resumePlayback();
     const question = useInterviewSessionStore.getState().currentQuestion;
     reopenCurrentTurn('resume');
-    if (!question || question.topic === 'greeting' || question.topic === 'closing') {
-      return;
-    }
+    // Sent for every turn kind (greeting included) and even before a question
+    // is known (page reload): the gateway re-asks whatever is pending.
     clearResumeReady();
     resumeReadyRef.current = {
-      turnId: question.turnId,
+      turnId: question?.turnId ?? null,
       attempts: 0,
       acked: false,
       timer: null,

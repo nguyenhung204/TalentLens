@@ -156,6 +156,7 @@ describe('spoken repeat / hold in the room', () => {
     vi.restoreAllMocks();
   });
 
+  // R-17 spoken repeat request is submitted at once as a voice intent
   it('submits a short spoken repeat request at once (no "Finish" click)', () => {
     renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
     act(() => fire('session:question', mainQuestion));
@@ -189,6 +190,7 @@ describe('spoken repeat / hold in the room', () => {
     );
   });
 
+  // R-18 spoken "give me a moment" request becomes a hold turn
   it('submits a spoken hold request at once', () => {
     renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
     act(() => fire('session:question', mainQuestion));
@@ -198,6 +200,7 @@ describe('spoken repeat / hold in the room', () => {
     );
   });
 
+  // R-20 a long answer containing the phrase is not hijacked as an intent
   it('never auto-posts a real answer that mentions "nhắc lại câu hỏi"', () => {
     vi.useFakeTimers();
     renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));

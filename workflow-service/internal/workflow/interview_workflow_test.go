@@ -363,6 +363,8 @@ func TestInterviewWorkflow_SkipCommand(t *testing.T) {
 }
 
 // TestInterviewWorkflow_MaxQuestionsReached tests the workflow completes after max questions.
+// R-22 `next` on the last question and R-33 reaching the question cap both
+// lead to the closing turn.
 func TestInterviewWorkflow_MaxQuestionsReached(t *testing.T) {
 	testSuite := &testsuite.WorkflowTestSuite{}
 	env := testSuite.NewTestWorkflowEnvironment()

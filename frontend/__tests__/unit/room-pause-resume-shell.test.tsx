@@ -240,4 +240,130 @@ describe('InterviewRoomShell pause → resume chain', () => {
       expect.objectContaining({ answerText: SHORT_SPEECH, turnId: TURN }),
     );
   });
+
+  const resumeReadyCalls = () =>
+    h.socketEmitWithAck.mock.calls.filter(([event]) => event === 'session:resume_ready');
+
+  it('R-34 idle 3 minutes pauses without a violation; Continue reopens the turn', async () => {
+    await startRoom();
+    await advance(181_000);
+    expect(h.api.interruptInterview).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'interview.resumeButton' })).not.toBeNull();
+    expect(finishButton()).toBeNull();
+
+    await continueInterview();
+    expect(resumeReadyCalls()).toHaveLength(1);
+    expect(resumeReadyCalls()[0][1]).toMatchObject({ sessionId: 's-1', turnId: TURN });
+    expect(finishButton()).not.toBeNull();
+
+    act(() => fire('transcript:partial', { turnId: TURN, text: SHORT_SPEECH }));
+    await act(async () => {
+      fireEvent.click(finishButton() as HTMLElement);
+      await vi.advanceTimersByTimeAsync(4_000);
+    });
+    expect(h.api.submitInterviewAnswer).toHaveBeenCalledTimes(1);
+  });
+
+  it('R-46 resume without fullscreen waits at the gate, then sends resume_ready exactly once', async () => {
+    await startRoom();
+    await exitFullscreen();
+
+    const enter = (document.documentElement as unknown as { requestFullscreen: unknown })
+      .requestFullscreen;
+    Object.defineProperty(document.documentElement, 'requestFullscreen', {
+      configurable: true,
+      value: vi.fn(async () => undefined), // the browser refuses fullscreen
+    });
+    await continueInterview();
+    expect(screen.getByRole('button', { name: 'interview.fullscreenButton' })).not.toBeNull();
+    expect(resumeReadyCalls()).toHaveLength(0);
+    expect(finishButton()).toBeNull();
+
+    Object.defineProperty(document.documentElement, 'requestFullscreen', {
+      configurable: true,
+      value: enter,
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'interview.fullscreenButton' }));
+    });
+    await advance(0);
+    expect(resumeReadyCalls()).toHaveLength(1);
+    expect(finishButton()).not.toBeNull();
+  });
+
+  it('R-50 a page reload mid-session lands on the paused overlay; Continue re-asks', async () => {
+    h.api.getInterviewSessionCheckpoint.mockResolvedValue(checkpoint('interviewing', 3));
+    render(<InterviewRoomShell sessionId="s-1" />);
+    await advance(0);
+    expect(screen.getByRole('button', { name: 'interview.resumeButton' })).not.toBeNull();
+
+    await continueInterview();
+    expect(h.api.startInterviewSession).not.toHaveBeenCalled();
+    expect(resumeReadyCalls()).toHaveLength(1);
+
+    // The gateway re-asks the pending question.
+    act(() => fire('session:question', question));
+    await advance(0);
+    expect(finishButton()).not.toBeNull();
+  });
+
+  it('R-53 leaving fullscreen, hiding the tab or going idle while concluding does not pause', async () => {
+    await startRoom();
+    act(() => fire('session:concluding', { questionId: 'closing-1' }));
+    await advance(9_000);
+
+    await act(async () => {
+      h.fs.on = false;
+      document.dispatchEvent(new Event('fullscreenchange'));
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => 'hidden',
+    });
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    await advance(181_000);
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => 'visible',
+    });
+
+    expect(h.api.interruptInterview).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'interview.resumeButton' })).toBeNull();
+  });
+
+  it('R-54 a pause during the greeting re-asks it and the ready button still works', async () => {
+    const greeting = {
+      questionId: 'g-1',
+      turnId: 's-1:T0',
+      questionText: 'Xin chào, mình là người phỏng vấn.',
+      topic: 'greeting',
+    };
+    render(<InterviewRoomShell sessionId="s-1" />);
+    await advance(0);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'room.startInterview' }));
+    });
+    await advance(0);
+    act(() => fire('session:question', greeting));
+    await advance(0);
+
+    await exitFullscreen();
+    await continueInterview();
+    expect(resumeReadyCalls()).toHaveLength(1);
+    expect(resumeReadyCalls()[0][1]).toMatchObject({ turnId: 's-1:T0' });
+
+    // The gateway re-asks the greeting; it is spoken again, then Ready works.
+    act(() => fire('session:question', greeting));
+    act(() => useInterviewSessionStore.getState().setTTSPlaying(true));
+    act(() => useInterviewSessionStore.getState().setTTSPlaying(false));
+    await advance(20_000);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'room.imReady' }));
+    });
+    expect(h.socketEmitWithAck).toHaveBeenCalledWith('session:ready', { sessionId: 's-1' });
+  });
 });
