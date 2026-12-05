@@ -130,7 +130,7 @@ describe('useInterviewSession characterization', () => {
 
   describe('session:question', () => {
     it('stores, persists and acks a new question; re-acks a replay without duplicating', () => {
-      renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       act(() => fire('session:question', mainQuestion));
       act(() => fire('session:question', mainQuestion));
 
@@ -146,16 +146,16 @@ describe('useInterviewSession characterization', () => {
     });
 
     it('restores a persisted question after a same-tab reload', () => {
-      renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       act(() => fire('session:question', mainQuestion));
       useInterviewSessionStore.getState().reset();
 
-      renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       expect(useInterviewSessionStore.getState().currentQuestion?.turnId).toBe('turn-1');
     });
 
     it('treats a closing question as the concluding handshake', () => {
-      renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       act(() =>
         fire('session:question', {
           questionId: 'closing-1',
@@ -170,7 +170,7 @@ describe('useInterviewSession characterization', () => {
     });
 
     it('suspends playback for a question that arrives while proctor-paused', () => {
-      const { result } = renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      const { result } = renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       act(() => result.current.pauseIncomingAudio());
       tts.resumePlayback.mockClear();
       act(() => fire('session:question', mainQuestion));
@@ -181,7 +181,7 @@ describe('useInterviewSession characterization', () => {
 
   describe('transcripts', () => {
     it('writes a current-turn partial to the store and ignores stale turns', () => {
-      renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       act(() => fire('session:question', mainQuestion));
 
       act(() => fire('transcript:partial', { turnId: 'turn-old', text: 'stale words here' }));
@@ -196,7 +196,7 @@ describe('useInterviewSession characterization', () => {
 
     it('accumulates substantive finals into the draft without auto-posting', () => {
       vi.useFakeTimers();
-      renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       act(() => fire('session:question', mainQuestion));
       act(() => fire('transcript:final', { turnId: 'turn-1', text: LONG_ANSWER }));
       expect(useInterviewSessionStore.getState().partialTranscript).toBe(LONG_ANSWER);
@@ -208,7 +208,7 @@ describe('useInterviewSession characterization', () => {
 
     it('emits session:no_answer after the no-speech window', () => {
       vi.useFakeTimers();
-      renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       act(() => fire('session:question', mainQuestion));
       act(() => vi.advanceTimersByTime(NO_SPEECH_SILENCE_MS + 10));
       expect(emitted('session:no_answer')).toEqual([
@@ -222,7 +222,7 @@ describe('useInterviewSession characterization', () => {
 
     it('stops listening timers on stream:status checking_microphone', () => {
       vi.useFakeTimers();
-      renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       act(() => fire('session:question', mainQuestion));
       act(() => fire('stream:status', { status: 'checking_microphone' }));
       act(() => vi.advanceTimersByTime(NO_SPEECH_SILENCE_MS + 10));
@@ -232,15 +232,18 @@ describe('useInterviewSession characterization', () => {
 
   describe('answer submission', () => {
     it('submitCurrentAnswer posts the draft and enters processing', async () => {
-      const { result } = renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      const { result } = renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       act(() => fire('session:question', mainQuestion));
       act(() => fire('transcript:partial', { turnId: 'turn-1', text: LONG_ANSWER }));
 
-      let ok = false;
+      vi.useFakeTimers();
+      let outcome = '';
       await act(async () => {
-        ok = await result.current.submitCurrentAnswer();
+        const pending = result.current.submitCurrentAnswer();
+        await vi.advanceTimersByTimeAsync(3_100);
+        outcome = await pending;
       });
-      expect(ok).toBe(true);
+      expect(outcome).toBe('submitted');
       expect(api.submitInterviewAnswer).toHaveBeenCalledWith(
         expect.objectContaining({
           sessionId: SESSION,
@@ -253,23 +256,27 @@ describe('useInterviewSession characterization', () => {
     });
 
     it('submitCurrentAnswer refuses while proctor-paused or with a short draft', async () => {
-      const { result } = renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      const { result } = renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       act(() => fire('session:question', mainQuestion));
-      act(() => fire('transcript:partial', { turnId: 'turn-1', text: 'ok' }));
-      await expect(result.current.submitCurrentAnswer()).resolves.toBe(false);
+      // Nothing was said: Finish answers with a visible "nothing heard", never a silent no-op.
+      await expect(result.current.submitCurrentAnswer()).resolves.toBe('empty');
+      expect(useInterviewSessionStore.getState().finishNotice).toBe('nothing_heard');
 
       act(() => fire('transcript:partial', { turnId: 'turn-1', text: LONG_ANSWER }));
       act(() => result.current.pauseIncomingAudio());
-      await expect(result.current.submitCurrentAnswer()).resolves.toBe(false);
+      await expect(result.current.submitCurrentAnswer()).resolves.toBe('unavailable');
       expect(api.submitInterviewAnswer).not.toHaveBeenCalled();
     });
 
     it('turn_processed failed for the active submission unlocks processing', async () => {
-      const { result } = renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      const { result } = renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       act(() => fire('session:question', mainQuestion));
       act(() => fire('transcript:partial', { turnId: 'turn-1', text: LONG_ANSWER }));
+      vi.useFakeTimers();
       await act(async () => {
-        await result.current.submitCurrentAnswer();
+        const pending = result.current.submitCurrentAnswer();
+        await vi.advanceTimersByTimeAsync(3_100);
+        await pending;
       });
       const submissionId = (
         api.submitInterviewAnswer.mock.calls[0][0] as { submissionId: string }
@@ -291,7 +298,7 @@ describe('useInterviewSession characterization', () => {
         submission_id: 'sub-1',
         status: 'pending',
       }));
-      renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       await act(async () => undefined);
       expect(api.getAnswerSubmissionRecovery).toHaveBeenCalledWith(SESSION, 'sub-1');
       expect(useInterviewSessionStore.getState().isProcessing).toBe(true);
@@ -306,7 +313,7 @@ describe('useInterviewSession characterization', () => {
         submission_id: 'sub-1',
         status: 'rejected',
       }));
-      renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       await act(async () => undefined);
       expect(useInterviewSessionStore.getState().isProcessing).toBe(false);
       expect(
@@ -319,7 +326,7 @@ describe('useInterviewSession characterization', () => {
       api.getAnswerSubmissionRecovery.mockImplementation(async () => {
         throw new Error('offline');
       });
-      renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       await act(async () => undefined);
       expect(useInterviewSessionStore.getState().isProcessing).toBe(true);
     });
@@ -327,7 +334,7 @@ describe('useInterviewSession characterization', () => {
 
   describe('tts', () => {
     it('emits playback_finished with the main question id after a soft turn', () => {
-      renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       act(() => fire('session:question', mainQuestion));
       act(() =>
         fire('session:question', {
@@ -348,7 +355,7 @@ describe('useInterviewSession characterization', () => {
     });
 
     it('routes tts:stream started/ended by stream id and enqueues audio chunks', () => {
-      renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       act(() => fire('tts:stream', { sessionId: 'other', streamId: 1, status: 'started' }));
       expect(tts.beginStream).not.toHaveBeenCalled();
       act(() => fire('tts:stream', { sessionId: SESSION, streamId: 7, status: 'started' }));
@@ -364,22 +371,44 @@ describe('useInterviewSession characterization', () => {
     });
 
     it('drops audio while paused and plays it again after resume', () => {
-      const { result } = renderHook(() => useInterviewSession({ sessionId: SESSION }));
-      act(() => result.current.pauseIncomingAudio());
+      const { result, rerender } = renderHook(
+        ({ active }: { active: boolean }) =>
+          useInterviewSession({ sessionId: SESSION, autoStartMic: active }),
+        { initialProps: { active: true } },
+      );
+      act(() => {
+        result.current.pauseIncomingAudio();
+        rerender({ active: false });
+      });
       act(() => fire('audio:response', new ArrayBuffer(2)));
       expect(tts.enqueueChunk).not.toHaveBeenCalled();
-      act(() => result.current.resumeIncomingAudio());
+      // Resume is the room becoming active again (the only thing that un-pauses).
+      act(() => {
+        result.current.resumeIncomingAudio();
+        rerender({ active: true });
+      });
       act(() => fire('audio:response', new ArrayBuffer(2)));
       expect(tts.enqueueChunk).toHaveBeenCalledTimes(1);
     });
 
     it('session:interrupted suppresses audio until session:resumed', () => {
-      renderHook(() => useInterviewSession({ sessionId: SESSION }));
-      act(() => fire('session:interrupted'));
+      const { rerender } = renderHook(
+        ({ active }: { active: boolean }) =>
+          useInterviewSession({ sessionId: SESSION, autoStartMic: active }),
+        { initialProps: { active: true } },
+      );
+      act(() => {
+        fire('session:interrupted');
+        rerender({ active: false });
+      });
       expect(tts.suspendPlayback).toHaveBeenCalled();
       act(() => fire('audio:response', new ArrayBuffer(2)));
       expect(tts.enqueueChunk).not.toHaveBeenCalled();
+      // session:resumed alone (gate still closed) must NOT reopen audio.
       act(() => fire('session:resumed'));
+      act(() => fire('audio:response', new ArrayBuffer(2)));
+      expect(tts.enqueueChunk).not.toHaveBeenCalled();
+      act(() => rerender({ active: true }));
       expect(tts.resumePlayback).toHaveBeenCalled();
       act(() => fire('audio:response', new ArrayBuffer(2)));
       expect(tts.enqueueChunk).toHaveBeenCalledTimes(1);
@@ -388,7 +417,7 @@ describe('useInterviewSession characterization', () => {
 
   describe('concluding / terminated lifecycle', () => {
     it('concluding stops the mic and sets the concluding flag', () => {
-      renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       act(() => fire('session:concluding', { questionId: 'closing-1' }));
       expect(useInterviewSessionStore.getState().isConcluding).toBe(true);
       expect(recorder.stopRecording).toHaveBeenCalled();
@@ -399,7 +428,7 @@ describe('useInterviewSession characterization', () => {
       ['timeout', 'completed'],
       ['ai_down', 'failed'],
     ])('terminated with reason %s → phase %s', (reason, phase) => {
-      renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       act(() => fire('session:concluding', { questionId: 'closing-1' }));
       act(() => fire('session:terminated', { reason }));
       const state = useInterviewSessionStore.getState();
@@ -408,14 +437,14 @@ describe('useInterviewSession characterization', () => {
     });
 
     it('terminated without a reason is a system failure', () => {
-      renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       act(() => fire('session:terminated', null));
       expect(useInterviewSessionStore.getState().phase).toBe('failed');
       expect(useInterviewSessionStore.getState().failureReason).toBe('system');
     });
 
     it('session:complete completes the session', () => {
-      renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       act(() => fire('session:complete'));
       expect(useInterviewSessionStore.getState().phase).toBe('completed');
     });
@@ -423,7 +452,7 @@ describe('useInterviewSession characterization', () => {
 
   describe('signals and room wiring', () => {
     it('sendReady / sendJoined emit with ack and throw on a negative ack', async () => {
-      const { result } = renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      const { result } = renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       await result.current.sendReady();
       await result.current.sendJoined();
       expect(socketEmitWithAck).toHaveBeenCalledWith('session:ready', { sessionId: SESSION });
@@ -457,7 +486,7 @@ describe('useInterviewSession characterization', () => {
     });
 
     it('syncRecordingClock floors and clamps the elapsed time', () => {
-      const { result } = renderHook(() => useInterviewSession({ sessionId: SESSION }));
+      const { result } = renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
       act(() => result.current.syncRecordingClock(1234.9));
       act(() => result.current.syncRecordingClock(-5));
       expect(emitted('media:recording_clock')).toEqual([

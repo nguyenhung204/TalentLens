@@ -93,4 +93,21 @@ describe('interactive interview transcript gates', () => {
     expect(OPEN_ENDED_POST_FINAL_GRACE_MS).toBe(2_500);
     expect(MAX_TURN_LISTEN_MS).toBe(180_000);
   });
+
+  // R-06b: Vietnamese YouTube-outro hallucinations seen in a real session
+  // (partial "Các bạn có thể nhớ đăng ký kênh ..." was posted as an answer).
+  it('R-06b rejects YouTube outro hallucinations', () => {
+    expect(
+      isJunkTranscript(
+        'Các bạn có thể nhớ đăng ký kênh để nhận thêm nhiều video mới nhé.',
+      ),
+    ).toBe(true);
+    expect(isJunkTranscript('Hãy subscribe cho kênh để không bỏ lỡ những video hấp dẫn')).toBe(true);
+    expect(isJunkTranscript('Nhớ like và subscribe nhé các bạn')).toBe(true);
+    expect(isSubstantiveAnswer('Các bạn có thể nhớ đăng ký kênh để nhận thêm nhiều video mới nhé.')).toBe(false);
+    // Real answers that merely mention a channel/video stay accepted.
+    expect(
+      isJunkTranscript('Tôi đã xây dựng một kênh phân phối video nội bộ bằng Kafka'),
+    ).toBe(false);
+  });
 });

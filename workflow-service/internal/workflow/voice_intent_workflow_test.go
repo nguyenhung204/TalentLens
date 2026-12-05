@@ -34,17 +34,29 @@ func (v *voiceRecorder) lastQuestion() EmitQuestionGeneratedInput {
 type voiceStep struct {
 	at     time.Duration
 	answer string
+	// context is the gateway's conversational context (no_answer turns).
+	context string
 }
 
 // runVoiceScenario drives greeting -> Q1, then one signal per step on the
 // active turn (T2, T3, ...), then ends the session.
 func runVoiceScenario(t *testing.T, lang string, legacy bool, routeAction string, steps []voiceStep) *voiceRecorder {
 	t.Helper()
+	return runVoiceScenarioVersions(t, lang, legacy, false, routeAction, steps)
+}
+
+// runVoiceScenarioVersions additionally lets a test replay a history recorded
+// before voiceIntentContextChange existed (legacyContext).
+func runVoiceScenarioVersions(t *testing.T, lang string, legacy, legacyContext bool, routeAction string, steps []voiceStep) *voiceRecorder {
+	t.Helper()
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	registerTestActivities(env)
 	rec := &voiceRecorder{}
 	if legacy {
 		env.OnGetVersion(voiceIntentFastPathChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	}
+	if legacyContext {
+		env.OnGetVersion(voiceIntentContextChange, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 	}
 	env.OnActivity(GenerateQuestionActivityName, mock.Anything, mock.Anything).Return(
 		func(ctx context.Context, input GenerateQuestionInput) (*QuestionRecord, error) {
@@ -107,10 +119,11 @@ func runVoiceScenario(t *testing.T, lang string, legacy bool, routeAction string
 			turn := rec.questions[len(rec.questions)-1].TurnID
 			rec.mu.Unlock()
 			env.SignalWorkflow(SubmitAnswerSignalName, SubmitAnswerSignal{
-				SubmissionID: submission,
-				QuestionID:   "q-1",
-				TurnID:       turn,
-				AnswerText:   step.answer,
+				SubmissionID:          submission,
+				QuestionID:            "q-1",
+				TurnID:                turn,
+				AnswerText:            step.answer,
+				ConversationalContext: step.context,
 			})
 		}, step.at)
 		last = step.at

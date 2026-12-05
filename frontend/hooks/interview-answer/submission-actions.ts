@@ -13,6 +13,7 @@ import {
   answerStartMsForTurn,
   type AnswerStartMark,
   type EndpointingPath,
+  type SubmitResult,
   type TrackedAnswerSubmission,
 } from './types';
 
@@ -120,7 +121,9 @@ interface SubmitTranscriptActionOptions {
   firstTtsLoggedForPostRef: MutableRefObject<boolean>;
   lastAnswerSubmissionRef: MutableRefObject<TrackedAnswerSubmission | null>;
   processingRetryUsedRef: MutableRefObject<string | null>;
-  /** Spoken repeat / hold request: short text is allowed. */
+  /** Mirrors the room gate; a 400 while inactive is a pause race, not an error. */
+  roomActiveRef?: MutableRefObject<boolean>;
+  /** Spoken repeat / hold request or the Finish button: short text is allowed. */
   allowShort?: boolean;
 }
 
@@ -148,21 +151,22 @@ export async function submitTranscriptForTurn({
   firstTtsLoggedForPostRef,
   lastAnswerSubmissionRef,
   processingRetryUsedRef,
+  roomActiveRef,
   allowShort = false,
-}: SubmitTranscriptActionOptions): Promise<boolean> {
-  if (proctorPausedRef.current || isProcessingRef.current) return false;
+}: SubmitTranscriptActionOptions): Promise<SubmitResult> {
+  if (proctorPausedRef.current || isProcessingRef.current) return 'blocked';
   const trimmed = answerText.trim();
-  if (allowShort ? !trimmed : !isSubstantiveAnswer(trimmed)) return false;
+  if (allowShort ? !trimmed : !isSubstantiveAnswer(trimmed)) return 'blocked';
 
   const state = useInterviewSessionStore.getState();
-  if (state.isTTSPlaying) return false;
+  if (state.isTTSPlaying) return 'blocked';
   const uiQuestion = state.currentQuestion;
-  if (!uiQuestion || uiQuestion.topic === 'greeting') return false;
+  if (!uiQuestion || uiQuestion.topic === 'greeting') return 'blocked';
 
   const mainQuestion = mainQuestionRef.current ?? uiQuestion;
   const turnId = uiQuestion.turnId;
-  if (noAnswerSentForTurnRef.current === turnId) return false;
-  if (submittedTurnIdsRef.current.has(turnId)) return false;
+  if (noAnswerSentForTurnRef.current === turnId) return 'blocked';
+  if (submittedTurnIdsRef.current.has(turnId)) return 'blocked';
 
   submittedTurnIdsRef.current.add(turnId);
   const startedAt = listenStartedAtRef.current;
@@ -212,6 +216,7 @@ export async function submitTranscriptForTurn({
   postStartedAtRef.current = postedAt;
   postQuestionIdRef.current = turnId;
   firstTtsLoggedForPostRef.current = false;
+  state.setFinishHint(false);
   beginProcessing();
   addFinalTranscript(
     trimmed.length > 2000 ? `${trimmed.slice(0, 2000)}…` : trimmed,
@@ -233,13 +238,20 @@ export async function submitTranscriptForTurn({
       answerDurationMs,
       answerStartMs,
     });
-    return true;
-  } catch {
+    return 'sent';
+  } catch (error) {
     submittedTurnIdsRef.current.delete(turnId);
     endProcessing();
     if (!useInterviewSessionStore.getState().isTTSPlaying) {
       armListenTimersRef.current();
     }
-    return false;
+    // The gateway answers 400 once the session is paused. If the pause event
+    // has not reached us yet, the room is still "active" for a moment; either
+    // way the turn is reopened on resume, so this must not look like an error.
+    const status = (error as { status?: unknown } | null)?.status;
+    const pauseRace =
+      status === 400 &&
+      (proctorPausedRef.current || roomActiveRef?.current === false);
+    return pauseRace ? 'paused_race' : 'failed';
   }
 }

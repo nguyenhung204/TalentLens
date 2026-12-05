@@ -17,12 +17,16 @@ function build(
     get: jest.fn().mockResolvedValue(null),
     peek: jest.fn().mockReturnValue(null),
     getDelivered: jest.fn().mockResolvedValue(null),
+    getLastDelivered: jest.fn().mockResolvedValue(null),
     acknowledge: jest.fn().mockResolvedValue(undefined),
     cache: jest.fn().mockResolvedValue('created'),
     clear: jest.fn(),
   };
   const audioIngress = {
     getStableConversationalContext: jest.fn().mockReturnValue(null),
+    peekCoalescedFinal: jest.fn().mockReturnValue(undefined),
+    activeTurnId: jest.fn().mockReturnValue(''),
+    flushCoalescedTurn: jest.fn().mockReturnValue(false),
     discardUnacceptedFinals: jest.fn(),
     rotateListening: jest.fn(),
     flushCoalescedTranscript: jest.fn(),
@@ -481,7 +485,7 @@ describe('InterviewRealtimeLifecycleService', () => {
   });
 
   describe('suspend / resume', () => {
-    it('sendInterrupted suspends + cancels TTS; sendResumed replays then emits', () => {
+    it('sendInterrupted suspends + cancels TTS; sendResumed lifts it and only emits', () => {
       const t = build();
       t.svc.sendInterrupted('u1', { sessionId: 's1' });
       expect(t.svc.isTtsSuspended('s1')).toBe(true);
@@ -490,7 +494,30 @@ describe('InterviewRealtimeLifecycleService', () => {
       t.pending.peek.mockReturnValue(PENDING);
       t.svc.sendResumed('u1', { sessionId: 's1' });
       expect(t.svc.isTtsSuspended('s1')).toBe(false);
-      expect(t.events.question).toHaveBeenCalledTimes(1);
+      expect(t.events.resumed).toHaveBeenCalled();
+    });
+
+    // AC-8 (a), R-35: the re-ask moved to session:resume_ready, because audio
+    // replayed here played while the candidate was still in the share picker.
+    it('R-35 sendResumed does not emit a question or request TTS', async () => {
+      const t = build();
+      t.svc.sendInterrupted('u1', { sessionId: 's1' });
+      t.pending.peek.mockReturnValue(PENDING);
+      t.pending.get.mockResolvedValue(PENDING);
+      t.pending.getLastDelivered.mockResolvedValue(PENDING);
+      t.svc.sendResumed('u1', { sessionId: 's1' });
+      await new Promise((r) => setImmediate(r));
+      expect(t.events.question).not.toHaveBeenCalled();
+      expect(t.tts.request).not.toHaveBeenCalled();
+      expect(t.pending.getLastDelivered).not.toHaveBeenCalled();
+      expect(t.events.resumed).toHaveBeenCalledTimes(1);
+    });
+
+    it('sendResumed stays quiet when no question was ever delivered', async () => {
+      const t = build();
+      t.svc.sendResumed('u1', { sessionId: 's1' });
+      await new Promise((r) => setImmediate(r));
+      expect(t.events.question).not.toHaveBeenCalled();
       expect(t.events.resumed).toHaveBeenCalled();
     });
   });

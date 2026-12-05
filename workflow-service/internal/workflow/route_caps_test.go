@@ -73,6 +73,7 @@ func TestApplyRouteCaps(t *testing.T) {
 	}
 }
 
+// R-14: silence ladder on the server: encourage, encourage, then next.
 func TestResolveSilenceEscalation(t *testing.T) {
 	t.Parallel()
 

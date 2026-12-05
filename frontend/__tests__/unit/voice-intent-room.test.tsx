@@ -156,8 +156,9 @@ describe('spoken repeat / hold in the room', () => {
     vi.restoreAllMocks();
   });
 
+  // R-17 spoken repeat request is submitted at once as a voice intent
   it('submits a short spoken repeat request at once (no "Finish" click)', () => {
-    renderHook(() => useInterviewSession({ sessionId: SESSION }));
+    renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
     act(() => fire('session:question', mainQuestion));
     act(() => fire('transcript:final', { turnId: 'turn-1', text: 'Nhắc lại câu hỏi' }));
     expect(api.submitInterviewAnswer).toHaveBeenCalledWith(
@@ -172,7 +173,7 @@ describe('spoken repeat / hold in the room', () => {
   });
 
   it('keeps the partial answer spoken before the request', () => {
-    renderHook(() => useInterviewSession({ sessionId: SESSION }));
+    renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
     act(() => fire('session:question', mainQuestion));
     act(() => fire('transcript:final', { turnId: 'turn-1', text: LONG_ANSWER }));
     expect(api.submitInterviewAnswer).not.toHaveBeenCalled();
@@ -189,8 +190,9 @@ describe('spoken repeat / hold in the room', () => {
     );
   });
 
+  // R-18 spoken "give me a moment" request becomes a hold turn
   it('submits a spoken hold request at once', () => {
-    renderHook(() => useInterviewSession({ sessionId: SESSION }));
+    renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
     act(() => fire('session:question', mainQuestion));
     act(() => fire('transcript:final', { turnId: 'turn-1', text: 'Let me think.' }));
     expect(api.submitInterviewAnswer).toHaveBeenCalledWith(
@@ -198,9 +200,10 @@ describe('spoken repeat / hold in the room', () => {
     );
   });
 
+  // R-20 a long answer containing the phrase is not hijacked as an intent
   it('never auto-posts a real answer that mentions "nhắc lại câu hỏi"', () => {
     vi.useFakeTimers();
-    renderHook(() => useInterviewSession({ sessionId: SESSION }));
+    renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
     act(() => fire('session:question', mainQuestion));
     act(() =>
       fire('transcript:final', {
@@ -212,9 +215,9 @@ describe('spoken repeat / hold in the room', () => {
     expect(api.submitInterviewAnswer).not.toHaveBeenCalled();
   });
 
-  it('a hold turn pauses the silence timer for the hold window', () => {
+  it('R-18 a hold turn pauses the silence timer for the hold window', () => {
     vi.useFakeTimers();
-    renderHook(() => useInterviewSession({ sessionId: SESSION }));
+    renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
     act(() => fire('session:question', mainQuestion));
     act(() =>
       fire('session:question', {
@@ -232,9 +235,9 @@ describe('spoken repeat / hold in the room', () => {
     ]);
   });
 
-  it('a replayed question restarts the client silence count', () => {
+  it('R-14 silence sends no_answer at most 3 times per main question, a replay restarts the count', () => {
     vi.useFakeTimers();
-    renderHook(() => useInterviewSession({ sessionId: SESSION }));
+    renderHook(() => useInterviewSession({ sessionId: SESSION, autoStartMic: true }));
     act(() => fire('session:question', mainQuestion));
     const nudge = (turn: number) =>
       fire('session:question', {

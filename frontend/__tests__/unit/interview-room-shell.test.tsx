@@ -160,6 +160,7 @@ describe('InterviewRoomShell gates', () => {
     vi.useRealTimers();
   });
 
+  // R-02 starting -> fullscreen -> joined exactly once -> active, mic on
   it('start → media → fullscreen → joined → active (mic auto-start)', async () => {
     await startFromIdleGate();
     expect(h.session.unlockAudio).toHaveBeenCalled();
@@ -221,6 +222,7 @@ describe('InterviewRoomShell gates', () => {
     }
   });
 
+  // R-55 joined rejected -> system_failed overlay
   it('a rejected joined signal shows the system-failed overlay', async () => {
     h.session.sendJoined.mockRejectedValueOnce(new Error('nack'));
     await startFromIdleGate();
@@ -229,6 +231,7 @@ describe('InterviewRoomShell gates', () => {
     expect(lastAutoStartMic()).toBe(false);
   });
 
+  // R-01 start refused (capacity) -> start gate + toast, no second start
   it('capacity full returns to the start gate with a toast', async () => {
     h.api.startInterviewSession.mockResolvedValue({
       ok: false,
@@ -240,8 +243,10 @@ describe('InterviewRoomShell gates', () => {
     expect(h.showToast).toHaveBeenCalledWith('interview.capacityFull', 'error');
     expect(await screen.findByRole('button', { name: 'room.startInterview' })).toBeTruthy();
     expect(h.media.startRecording).not.toHaveBeenCalled();
+    expect(h.api.startInterviewSession).toHaveBeenCalledTimes(1);
   });
 
+  // R-01 start refused (503) -> system_failed
   it('a 503 start shows the system-failed overlay', async () => {
     h.api.startInterviewSession.mockResolvedValue({ ok: false, status: 503, message: '' });
     await startFromIdleGate();
@@ -276,6 +281,7 @@ describe('InterviewRoomShell gates', () => {
     await waitFor(() => expect(lastAutoStartMic()).toBe(true));
   });
 
+  // R-39 third terminal violation -> forfeited overlay, no continue button
   it('a proctor interrupt pauses the room and stops audio; forfeit shows forfeited', async () => {
     await startFromIdleGate();
     await waitFor(() => expect(lastAutoStartMic()).toBe(true));
@@ -294,6 +300,9 @@ describe('InterviewRoomShell gates', () => {
       h.proctor.options?.onInterrupt({ forfeited: true, attemptsRemaining: 0, reasons: [] }),
     );
     expect(await screen.findByText('interview.forfeitedTitle')).toBeTruthy();
+    // R-39: forfeited has no way back: no continue button, room stays closed.
+    expect(screen.queryByRole('button', { name: 'interview.resumeButton' })).toBeNull();
+    expect(lastAutoStartMic()).toBe(false);
   });
 
   it('phase completed while active finalizes media then navigates', async () => {
@@ -349,6 +358,7 @@ describe('InterviewRoomShell active controls', () => {
     useInterviewSessionStore.getState().reset();
   });
 
+  // R-03 greeting: no Finish button, Ready sends `ready` once
   it('greeting shows "I\'m ready" which barges in and sends ready', async () => {
     await startFromIdleGate();
     act(() =>
@@ -373,6 +383,7 @@ describe('InterviewRoomShell active controls', () => {
     expect(h.session.sendReady).toHaveBeenCalledTimes(1);
   });
 
+  // R-52 leave early -> confirm -> end -> complete
   it('listening chrome submits the answer; leave early ends the session', async () => {
     await startFromIdleGate();
     act(() =>

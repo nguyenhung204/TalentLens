@@ -54,6 +54,29 @@ export interface SessionResumedPayload {
   attemptsRemaining: number;
 }
 
+/** Client -> gateway: the room is active again after a pause. */
+export interface SessionResumeReadyPayload {
+  sessionId: string;
+  turnId?: string | null;
+  /** The candidate's last answer is still being processed: do not re-ask. */
+  awaitingResponse?: boolean;
+}
+
+export interface SessionResumeReadyAck {
+  acknowledged: boolean;
+  replayed: 'pending' | 'last_delivered' | 'none';
+}
+
+/** Client -> gateway: the candidate pressed Finish; release held-back finals. */
+export interface AnswerFinalizePayload {
+  sessionId: string;
+  turnId: string;
+}
+
+export interface AnswerFinalizeAck {
+  flushed: boolean;
+}
+
 export interface SessionProcessingPayload {
   sessionId: string;
 }

@@ -108,5 +108,24 @@ export const MAX_TURN_LISTEN_MS = 180_000;
  */
 export const MAX_NO_ANSWER_PER_QUESTION = 3;
 
+/**
+ * "Finish answer": how long the button waits for the final transcript of a
+ * still-unfinalised partial before falling back to the (non-junk) partial.
+ * Basis: in session 88fb720c the real final landed 2.3 s after the click, and
+ * the server's trailing silence is 1.5 s (SERVER_TRAILING_SILENCE_MS).
+ */
+export const FINISH_SETTLE_MS = 3_000;
+
+/** How long the "no answer heard yet" notice stays next to the button. */
+export const FINISH_NOTICE_MS = 4_000;
+
+/**
+ * `session:resume_ready` is acked by the gateway; without an ack the client
+ * sends it again, up to this many times in total, this far apart. A reconnect
+ * while still unacked sends it once more.
+ */
+export const RESUME_READY_MAX_ATTEMPTS = 3;
+export const RESUME_READY_RETRY_MS = 2_000;
+
 /** Unlock processing if the AI never returns audio/question. */
 export const PROCESSING_SAFETY_MS = 45_000;

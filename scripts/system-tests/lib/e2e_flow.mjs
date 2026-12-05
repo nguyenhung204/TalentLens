@@ -147,6 +147,10 @@ export async function runInterviewFlow({ page, context, R, ev, step, shot, rel, 
     await runIdleScenario({ page, R, step, shot, sessionStatus, context });
     return;
   }
+  if (process.env.E2E_PAUSE_TEST === '1') {
+    await runPauseScenario({ page, R, ev, step, shot, sessionStatus, context });
+    return;
+  }
 
   // ---- 8. answer questions
   const finishBtn = page.getByRole('button', { name: lbl('Finish answer') });
@@ -273,4 +277,69 @@ async function runIdleScenario({ page, R, step, shot, sessionStatus, context }) 
   R.ended = true;
   R.finalStatus = R.idle.statusAfterResume45s;
   step('idle: PASS', R.idle);
+}
+
+/**
+ * Pause -> resume twice, end to end (E2E_PAUSE_TEST=1, looping fake mic):
+ * leaving fullscreen pauses the room; "Continue interview" resumes it; the
+ * interviewer re-asks the current question and the "Finish answer" button
+ * must work after EACH resume (job 007 / R-44). Not run by the factory job.
+ */
+async function runPauseScenario({ page, R, ev, step, shot, sessionStatus }) {
+  R.pause = { cycles: [] };
+  const finishBtn = page.getByRole('button', { name: lbl('Finish answer') });
+  const resumeBtn = page.getByRole('button', { name: lbl('Continue interview') });
+  // Oracle for "Finish had an effect": real POST /interviews/answers requests.
+  let answerPosts = 0;
+  page.on('request', (req) => {
+    if (req.method() === 'POST' && /\/interviews\/answers(\?|$)/.test(req.url())) answerPosts++;
+  });
+  const until = async (label, ms, cond) => {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      if (cond()) return;
+      await sleep(250);
+    }
+    throw new Error(label);
+  };
+  await finishBtn.waitFor({ timeout: 120_000 });
+  for (let cycle = 1; cycle <= 2; cycle++) {
+    const info = { cycle, questionsBefore: ev.questions.length };
+    await sleep(9_000); // let the fullscreen grace window pass
+    await page.evaluate(() => document.exitFullscreen && document.exitFullscreen());
+    await resumeBtn.waitFor({ timeout: 30_000 });
+    info.pausedStatus = await sessionStatus();
+    await shot(page, `pause_${cycle}_overlay`);
+    await resumeBtn.click();
+    await resumeBtn.waitFor({ state: 'hidden', timeout: 30_000 });
+    info.resumedStatus = await sessionStatus();
+    if (info.resumedStatus !== 'interviewing') throw new Error(`cycle ${cycle}: expected interviewing, got ${info.resumedStatus}`);
+    // The gateway re-asks the current question (session:resume_ready): a new
+    // session:question frame with the SAME turnId must arrive.
+    const turnBefore = ev.questions[info.questionsBefore - 1]?.turnId;
+    await until(`cycle ${cycle}: the question was not re-asked after resume`, 15_000, () => ev.questions.length > info.questionsBefore);
+    info.reaskedTurnId = ev.questions[ev.questions.length - 1].turnId;
+    if (info.reaskedTurnId !== turnBefore) throw new Error(`cycle ${cycle}: re-ask carried turn ${info.reaskedTurnId}, expected ${turnBefore}`);
+    info.questionsAfter = ev.questions.length;
+    await finishBtn.waitFor({ timeout: 60_000 });
+    await sleep(6_000); // the fake mic speaks; give STT a moment
+    if (!(await finishBtn.isEnabled())) throw new Error(`cycle ${cycle}: Finish button is disabled before the click`);
+    const postsBefore = answerPosts;
+    const questionsAtClick = ev.questions.length;
+    await finishBtn.click();
+    info.finishClicked = true;
+    // Finish must end in a POST (final or partial fallback within about 3 s).
+    await until(`cycle ${cycle}: Finish produced no answer POST`, 15_000, () => answerPosts > postsBefore);
+    info.answerPosts = answerPosts;
+    await shot(page, `pause_${cycle}_after_finish`);
+    R.pause.cycles.push(info);
+    step(`pause: cycle ${cycle}`, info);
+    if (cycle === 1) {
+      await until('cycle 1: no next question after the answer', 90_000, () => ev.questions.length > questionsAtClick);
+      await finishBtn.waitFor({ timeout: 120_000 }); // next question spoken
+    }
+  }
+  R.ended = true;
+  R.finalStatus = await sessionStatus();
+  step('pause: PASS', R.pause);
 }

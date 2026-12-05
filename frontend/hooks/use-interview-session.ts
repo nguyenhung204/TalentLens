@@ -18,12 +18,12 @@ import { useDeviceLostToast } from './interview-session/use-device-lost-toast';
 import { usePersistedQuestion } from './interview-session/use-persisted-question';
 import { useSessionControlRefs } from './interview-session/use-session-control-refs';
 import { useAnswerRecovery } from './interview-session/use-answer-recovery';
-import {
-  POST_TTS_ECHO_GUARD_MS,
-  useTtsTurnBoundary,
-} from './interview-session/use-tts-turn-boundary';
+import { useTtsTurnBoundary } from './interview-session/use-tts-turn-boundary';
 import { useSessionSignals } from './interview-session/use-session-signals';
 import { useSessionSocketEvents } from './interview-session/use-session-socket-events';
+import { useFinishAnswer } from './interview-session/use-finish-answer';
+import { useRoomActivation } from './interview-session/use-room-activation';
+import { useRoomMicGate } from './interview-session/use-room-mic-gate';
 import {
   NO_SPEECH_SILENCE_MS,
   END_TURN_SILENCE_MS,
@@ -97,11 +97,21 @@ export function useInterviewSession({
         },
       }),
   );
-  const handleSocketJoined = useCallback(() => uplink.onJoined(), [uplink]);
-  const handleSocketDisconnected = useCallback(
-    () => uplink.onDisconnected(),
-    [uplink],
+  /** Late-bound hooks fed by hooks created after the socket. */
+  const cancelFinishBridgeRef = useRef<(opts?: { recoverable?: boolean }) => void>(
+    () => {},
   );
+  const resumeReadyBridgeRef = useRef<() => void>(() => {});
+  const handleSocketJoined = useCallback(() => {
+    uplink.onJoined();
+    // A reconnect while a resume_ready is still unacked sends it again.
+    resumeReadyBridgeRef.current();
+  }, [uplink]);
+  const handleSocketDisconnected = useCallback(() => {
+    uplink.onDisconnected();
+    // The click is only parked: it comes back with a notice + silence clock.
+    cancelFinishBridgeRef.current({ recoverable: true });
+  }, [uplink]);
 
   const {
     emit: socketEmit,
@@ -210,40 +220,23 @@ export function useInterviewSession({
   const isTTSPlaying = useInterviewSessionStore((s) => s.isTTSPlaying);
   const isProcessing = useInterviewSessionStore((s) => s.isProcessing);
 
-  useEffect(() => {
-    if (isTTSPlaying || isProcessing) {
-      pauseSending();
-      return;
-    }
-    if (!autoStartMic) {
-      return;
-    }
-    // Post-TTS echo guard: keep mic paused until room bleed settles.
-    // Do NOT start answer_duration clock here — silence after TTS would
-    // inflate meaty/clarify. Clock starts on first substantive speech.
-    const resumeTimer = window.setTimeout(() => {
-      markAnswerStart();
-      resumeSending();
-    }, POST_TTS_ECHO_GUARD_MS);
-    return () => window.clearTimeout(resumeTimer);
-  }, [
-    isTTSPlaying,
-    isProcessing,
-    pauseSending,
-    resumeSending,
-    autoStartMic,
-    markAnswerStart,
-  ]);
-
   const control = useSessionControlRefs();
-  const { proctorPausedRef, suppressTtsRef, listenStartedAtRef } = control;
+  const {
+    proctorPausedRef,
+    suppressTtsRef,
+    listenStartedAtRef,
+    roomActiveRef,
+    finishRef,
+    pausedSinceActiveRef,
+  } = control;
 
   /** Cross-hook wiring: answer-submit ↔ endpointing circular callbacks. */
   const armListenTimersBridgeRef = useRef<() => void>(() => {});
   const clearListenTimersBridgeRef = useRef<() => void>(() => {});
 
   const {
-    submitAnswerFromTranscript,
+    submitAnswerDetailed,
+    reopenCurrentTurn,
     submitVoiceIntent,
     emitNoAnswer,
     beginProcessing,
@@ -263,6 +256,7 @@ export function useInterviewSession({
     armListenTimersRef: armListenTimersBridgeRef,
     clearListenTimersRef: clearListenTimersBridgeRef,
     proctorPausedRef,
+    roomActiveRef,
     listenStartedAtRef,
     answerStartRef,
   });
@@ -274,7 +268,6 @@ export function useInterviewSession({
     clearListenTimers,
     clearPendingCommit,
   } = useInterviewEndpointing({
-    submitAnswerFromTranscript,
     emitNoAnswer,
     isProcessingRef: answerRefs.isProcessingRef,
     answerBufferRef: answerRefs.answerBufferRef,
@@ -283,6 +276,8 @@ export function useInterviewSession({
     submittedTurnIdsRef: answerRefs.submittedTurnIdsRef,
     noAnswerSentForTurnRef: answerRefs.noAnswerSentForTurnRef,
     proctorPausedRef,
+    roomActiveRef,
+    finishRef,
     endpointingPathRef: answerRefs.endpointingPathRef,
   });
 
@@ -327,6 +322,37 @@ export function useInterviewSession({
     socketEmit('session:input', { sessionId });
   }, [socketEmit, sessionId]);
 
+  const { submitCurrentAnswer, cancelFinish, notifyFinishFinal } =
+    useFinishAnswer({
+      sessionId,
+      socketEmitWithAck,
+      answerRefs,
+      control,
+      submitAnswerDetailed,
+      reopenCurrentTurn,
+      clearListenTimers,
+      clearPendingCommit,
+      armListenTimers,
+    });
+  useEffect(() => {
+    cancelFinishBridgeRef.current = cancelFinish;
+  }, [cancelFinish]);
+
+  const { onSocketJoined } = useRoomActivation({
+    sessionId,
+    autoStartMic,
+    socketEmitWithAck,
+    answerRefs,
+    control,
+    reopenCurrentTurn,
+    resumePlayback,
+    cancelFinish,
+    clearListenTimers,
+  });
+  useEffect(() => {
+    resumeReadyBridgeRef.current = onSocketJoined;
+  }, [onSocketJoined]);
+
   const onDataLossNotification = useCallback((message: string) => {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(
@@ -341,25 +367,15 @@ export function useInterviewSession({
   );
   useFlowControl({ socket: flowSocket, onDataLossNotification });
 
-  // Sole owner of mic start for the active room. startRecording is idempotent,
-  // so re-running this effect (StrictMode remount, dep identity change) never
-  // opens a second capture.
-  const autoStartedRef = useRef(false);
-  useEffect(() => {
-    if (!autoStartMic || autoStartedRef.current) return;
-    autoStartedRef.current = true;
-    void startRecording().then(() => {
-      const state = useInterviewSessionStore.getState();
-      if (state.isTTSPlaying || state.isProcessing) {
-        pauseSending();
-      }
-    });
-    return () => {
-      // StrictMode's simulated unmount runs the recorder's stopRecording
-      // cleanup; without this reset the remount would never restart the mic.
-      autoStartedRef.current = false;
-    };
-  }, [autoStartMic, startRecording, pauseSending]);
+  useRoomMicGate({
+    autoStartMic,
+    isTTSPlaying,
+    isProcessing,
+    startRecording,
+    pauseSending,
+    resumeSending,
+    markAnswerStart,
+  });
 
   useSessionSocketEvents({
     socketOn,
@@ -392,6 +408,9 @@ export function useInterviewSession({
     armPostFinalGrace,
     clearListenTimers,
     clearPendingCommit,
+    cancelFinish,
+    notifyFinishFinal,
+    reopenCurrentTurn,
     onServerInterrupt,
   });
 
@@ -411,11 +430,11 @@ export function useInterviewSession({
     suspendPlayback();
   }, [clearListenTimers, suspendPlayback, proctorPausedRef, suppressTtsRef]);
 
+  // Intentionally does NOT lower proctorPausedRef: only the room activation
+  // effect does, so a server resume behind a closed gate cannot reopen audio.
   const resumeIncomingAudio = useCallback(() => {
-    proctorPausedRef.current = false;
-    suppressTtsRef.current = false;
-    resumePlayback();
-  }, [resumePlayback, proctorPausedRef, suppressTtsRef]);
+    pausedSinceActiveRef.current = true;
+  }, [pausedSinceActiveRef]);
 
   const syncRecordingClock = useCallback(
     (elapsedMs: number) => {
@@ -426,28 +445,6 @@ export function useInterviewSession({
     },
     [socketEmit, sessionId],
   );
-
-  const submitCurrentAnswer = useCallback(async (): Promise<boolean> => {
-    if (proctorPausedRef.current) return false;
-    const state = useInterviewSessionStore.getState();
-    if (state.isTTSPlaying || state.isProcessing) return false;
-    const { answerBufferRef, latestPartialRef, endpointingPathRef } = answerRefs;
-    const text = buildCommitText(
-      answerBufferRef.current,
-      latestPartialRef.current || state.partialTranscript,
-    );
-    if (!isSubstantiveAnswer(text)) return false;
-    clearListenTimers();
-    clearPendingCommit();
-    endpointingPathRef.current = 'manual';
-    return submitAnswerFromTranscript(text);
-  }, [
-    answerRefs,
-    clearListenTimers,
-    clearPendingCommit,
-    submitAnswerFromTranscript,
-    proctorPausedRef,
-  ]);
 
   return {
     startRecording,

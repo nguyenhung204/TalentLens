@@ -24,6 +24,8 @@ import type {
   EndpointingPath,
   InterviewAnswerSubmitRefs,
   PersistedAnswerSubmission,
+  ReopenReason,
+  SubmitResult,
   TrackedAnswerSubmission,
 } from './interview-answer/types';
 
@@ -31,6 +33,8 @@ export type {
   EndpointingPath,
   InterviewAnswerSubmitRefs,
   PersistedAnswerSubmission,
+  ReopenReason,
+  SubmitResult,
 } from './interview-answer/types';
 export { readPersistedAnswerSubmission } from './interview-answer/submission-storage';
 
@@ -41,6 +45,8 @@ interface UseInterviewAnswerSubmitOptions {
   armListenTimersRef: MutableRefObject<() => void>;
   clearListenTimersRef: MutableRefObject<() => void>;
   proctorPausedRef: MutableRefObject<boolean>;
+  /** Mirrors the room gate (see SessionControlRefs.roomActiveRef). */
+  roomActiveRef?: MutableRefObject<boolean>;
   /** Speech-clock start (ms since epoch) for answer_duration_ms. */
   listenStartedAtRef: MutableRefObject<number | null>;
   /** Recording-clock ms when the mic opened for the turn (PiP anchor). */
@@ -55,6 +61,7 @@ export function useInterviewAnswerSubmit({
   armListenTimersRef,
   clearListenTimersRef,
   proctorPausedRef,
+  roomActiveRef,
   listenStartedAtRef,
   answerStartRef,
 }: UseInterviewAnswerSubmitOptions) {
@@ -73,6 +80,7 @@ export function useInterviewAnswerSubmit({
   const latestPartialRef = useRef('');
   const answerBufferRef = useRef('');
   const hasSubstantiveSpeechRef = useRef(false);
+  const partialPendingRef = useRef(false);
   const isProcessingRef = useRef(false);
   const mainQuestionRef = useRef<SessionQuestion | null>(null);
   const lastFinalAtRef = useRef<number | null>(null);
@@ -89,6 +97,7 @@ export function useInterviewAnswerSubmit({
     answerBufferRef.current = '';
     latestPartialRef.current = '';
     hasSubstantiveSpeechRef.current = false;
+    partialPendingRef.current = false;
   }, []);
 
   const syncDraftTranscript = useCallback(() => {
@@ -129,13 +138,12 @@ export function useInterviewAnswerSubmit({
   const setProcessingState = useCallback((processing: boolean) => {
     isProcessingRef.current = processing;
   }, []);
-  const clearCurrentTurnSubmission = useCallback(() => {
-    const currentTurnId =
-      useInterviewSessionStore.getState().currentQuestion?.questionId ?? null;
-    if (!currentTurnId) return;
-    submittedTurnIdsRef.current.delete(currentTurnId);
-    noAnswerSentForTurnRef.current = null;
-  }, []);
+  // Late-bound: the guard needs it, but it itself needs the guard's commands.
+  const reopenTurnRef = useRef<(reason: ReopenReason) => boolean>(() => false);
+  const reopenTurnForGuard = useCallback(
+    (reason: ReopenReason) => reopenTurnRef.current(reason),
+    [],
+  );
   const getLastSubmission = useCallback(
     () => lastAnswerSubmissionRef.current,
     [],
@@ -157,12 +165,11 @@ export function useInterviewAnswerSubmit({
       sessionId,
       pauseSending,
       setProcessing,
-      armListenTimers,
       clearListenTimers,
       isProctorPaused,
       isProcessing,
       setProcessingState,
-      clearCurrentTurnSubmission,
+      reopenCurrentTurn: reopenTurnForGuard,
       getLastSubmission,
       getRetriedTurnId,
       markTurnRetried,
@@ -173,8 +180,6 @@ export function useInterviewAnswerSubmit({
       if (processingGuardRef.current === guard) processingGuardRef.current = null;
     };
   }, [
-    armListenTimers,
-    clearCurrentTurnSubmission,
     clearListenTimers,
     getLastSubmission,
     getRetriedTurnId,
@@ -182,6 +187,7 @@ export function useInterviewAnswerSubmit({
     isProctorPaused,
     markTurnRetried,
     pauseSending,
+    reopenTurnForGuard,
     sessionId,
     setProcessing,
     setProcessingState,
@@ -216,6 +222,63 @@ export function useInterviewAnswerSubmit({
     armProcessingSafetyRef.current = armProcessingSafety;
   }, [armProcessingSafety]);
 
+  /**
+   * Give the candidate the current turn back. Keyed by turnId (I-6).
+   *
+   * Nothing pending: forget the sent / no_answer marks, drop any stale
+   * processing state, clear the buffers and re-arm the silence clock.
+   * Our own answer still being processed: keep processing (the safety timer
+   * covers a dead workflow). Returns whether an answer is awaited.
+   *
+   * Used by: pause -> resume, a failed / stale receipt, a `wait` receipt.
+   */
+  const reopenCurrentTurn = useCallback(
+    (reason: ReopenReason): boolean => {
+      void reason;
+      const state = useInterviewSessionStore.getState();
+      const question = state.currentQuestion;
+      if (
+        !question ||
+        question.topic === 'greeting' ||
+        question.topic === 'closing' ||
+        state.isConcluding
+      ) {
+        return false;
+      }
+      const turnId = question.turnId;
+      const awaiting =
+        isProcessingRef.current &&
+        lastAnswerSubmissionRef.current?.turnId === turnId;
+      if (awaiting) {
+        armProcessingSafety();
+        return true;
+      }
+      submittedTurnIdsRef.current.delete(turnId);
+      if (noAnswerSentForTurnRef.current === turnId) {
+        noAnswerSentForTurnRef.current = null;
+      }
+      endProcessing();
+      resetAnswerBuffers();
+      setPartialTranscript('');
+      state.setFinishHint(false);
+      if (!useInterviewSessionStore.getState().isTTSPlaying) {
+        armListenTimers();
+      }
+      return false;
+    },
+    [
+      armListenTimers,
+      armProcessingSafety,
+      endProcessing,
+      resetAnswerBuffers,
+      setPartialTranscript,
+    ],
+  );
+
+  useEffect(() => {
+    reopenTurnRef.current = reopenCurrentTurn;
+  }, [reopenCurrentTurn]);
+
   const emitNoAnswer = useCallback(() => {
     emitNoAnswerForTurn({
       sessionId,
@@ -242,8 +305,8 @@ export function useInterviewAnswerSubmit({
     socketEmit,
   ]);
 
-  const submitAnswerFromTranscript = useCallback(
-    (answerText: string, allowShort = false) =>
+  const submitAnswerDetailed = useCallback(
+    (answerText: string, allowShort = false): Promise<SubmitResult> =>
       submitTranscriptForTurn({
         sessionId,
         answerText,
@@ -267,6 +330,7 @@ export function useInterviewAnswerSubmit({
         firstTtsLoggedForPostRef,
         lastAnswerSubmissionRef,
         processingRetryUsedRef,
+        roomActiveRef,
         allowShort,
       }),
     [
@@ -278,9 +342,16 @@ export function useInterviewAnswerSubmit({
       answerStartRef,
       proctorPausedRef,
       resetAnswerBuffers,
+      roomActiveRef,
       sessionId,
       setPartialTranscript,
     ],
+  );
+
+  const submitAnswerFromTranscript = useCallback(
+    async (answerText: string, allowShort = false): Promise<boolean> =>
+      (await submitAnswerDetailed(answerText, allowShort)) === 'sent',
+    [submitAnswerDetailed],
   );
 
   const submitVoiceIntent = useCallback(
@@ -298,6 +369,7 @@ export function useInterviewAnswerSubmit({
       answerBufferRef,
       latestPartialRef,
       hasSubstantiveSpeechRef,
+      partialPendingRef,
       mainQuestionRef,
       lastFinalAtRef,
       endpointingPathRef,
@@ -314,6 +386,8 @@ export function useInterviewAnswerSubmit({
 
   return {
     submitAnswerFromTranscript,
+    submitAnswerDetailed,
+    reopenCurrentTurn,
     submitVoiceIntent,
     retrySubmitAnswer,
     emitNoAnswer,

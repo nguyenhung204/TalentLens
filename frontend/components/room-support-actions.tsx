@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useI18n } from '@/lib/i18n';
+import { useInterviewSessionStore } from '@/stores/interview-session-store';
 import {
   subscribeThinkHold,
   thinkHoldRemainingMs,
@@ -45,7 +46,20 @@ export function RoomSupportActions({
 }: RoomSupportActionsProps) {
   const { t } = useI18n();
   const holdActive = useHoldActive(turnId);
-  if (!listening) return null;
+  const finishing = useInterviewSessionStore((s) => s.isFinishingAnswer);
+  const finishNotice = useInterviewSessionStore((s) => s.finishNotice);
+  const finishHint = useInterviewSessionStore((s) => s.finishHint);
+  // The button stays mounted while a click settles, so it can show progress.
+  if (!listening && !finishing) return null;
+
+  const feedback =
+    finishNotice === 'nothing_heard'
+      ? t('room.support.nothingHeard')
+      : finishNotice === 'send_failed'
+        ? t('toast.answerSendFailed')
+        : finishHint
+          ? t('room.support.finishHint')
+          : null;
 
   return (
     <div
@@ -56,10 +70,17 @@ export function RoomSupportActions({
       <button
         type="button"
         onClick={onFinishAnswer}
-        className="rounded-md bg-accent px-5 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-accent-hover"
+        disabled={finishing}
+        aria-busy={finishing}
+        className="rounded-md bg-accent px-5 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-wait disabled:opacity-70"
       >
-        {t('room.support.finishAnswer')}
+        {finishing ? t('room.support.finishing') : t('room.support.finishAnswer')}
       </button>
+      {feedback && (
+        <p role="status" className="text-sm text-muted">
+          {feedback}
+        </p>
+      )}
       {holdActive && (
         <p role="status" className="text-sm text-muted">
           {t('room.support.moreTimeActive')}

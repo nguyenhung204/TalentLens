@@ -236,7 +236,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const { resetGuard, armFullscreenGrace } = useProctorGuard({
     sessionId,
     questionIndex: currentQuestionIndex,
-    enabled: roomGate === 'active',
+    enabled: roomGate === 'active' && !isConcluding,
     screenStream,
     cameraStream,
     onInterrupt: handleInterrupt,
@@ -255,7 +255,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   useFacePresence({
     sessionId,
     cameraStream,
-    enabled: roomGate === 'active',
+    enabled: roomGate === 'active' && !isConcluding,
     questionIndex: currentQuestionIndex,
     locale: locale === 'vi' ? 'vi' : 'en',
     reporter: proctorReporter,
@@ -277,8 +277,14 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
       ? 'processing'
       : orbStateForPhase(turnPhase);
 
+  // No listening chrome (Finish button included) once the session is
+  // concluding: a click there would be a silent no-op (invariant I-2).
   const showListeningChrome =
-    roomGate === 'active' && !isGreeting && !isPlaying && !isProcessing;
+    roomGate === 'active' &&
+    !isGreeting &&
+    !isPlaying &&
+    !isProcessing &&
+    !isConcluding;
 
   useEffect(() => {
     const key = `interview_clock_start:${sessionId}`;
@@ -314,7 +320,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   }, [markRecordingPaused, stopMedia, stopAllAudio, sessionId, currentQuestionIndex]);
 
   useIdleDisconnect({
-    enabled: roomGate === 'active',
+    enabled: roomGate === 'active' && !isConcluding,
     onIdle: handleIdle,
     onInput: sendInput,
   });

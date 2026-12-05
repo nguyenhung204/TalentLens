@@ -114,11 +114,13 @@ export class PendingQuestionStore {
        local ok, pending = pcall(cjson.decode, raw)
        if not ok or pending.turnId ~= ARGV[1] then return 0 end
        redis.call('del', KEYS[1])
-      redis.call('set', KEYS[2], raw, 'EX', ARGV[2])
+       redis.call('set', KEYS[2], raw, 'EX', ARGV[2])
+       redis.call('set', KEYS[3], raw, 'EX', ARGV[2])
        return 1`,
-      2,
+      3,
       this.pendingKey(sessionId),
       this.deliveredKey(sessionId, turnId),
+      this.lastDeliveredKey(sessionId),
       turnId,
       String(DELIVERED_TTL_SECONDS),
     );
@@ -155,6 +157,35 @@ export class PendingQuestionStore {
     }
   }
 
+  /**
+   * The question the candidate heard last. A proctoring pause can land after
+   * the question was acknowledged (nothing pending), so resume re-asks this
+   * one instead of leaving the room silent.
+   */
+  async getLastDelivered(
+    sessionId: string,
+  ): Promise<PendingQuestion | undefined> {
+    const raw = await this.redis.get(this.lastDeliveredKey(sessionId));
+    if (!raw) return undefined;
+    try {
+      const delivered = JSON.parse(raw) as PendingQuestion;
+      if (
+        !delivered.turnId ||
+        !delivered.questionId ||
+        !delivered.questionText ||
+        delivered.status !== 'published'
+      ) {
+        return undefined;
+      }
+      return delivered;
+    } catch (error) {
+      this.logger.warn(
+        `Ignoring invalid last-delivered cache for ${sessionId}: ${String(error)}`,
+      );
+      return undefined;
+    }
+  }
+
   async clear(sessionId: string): Promise<void> {
     this.local.delete(sessionId);
     await this.redis.del(this.pendingKey(sessionId));
@@ -162,6 +193,10 @@ export class PendingQuestionStore {
 
   private pendingKey(sessionId: string): string {
     return `interview:pending-question:${sessionId}`;
+  }
+
+  private lastDeliveredKey(sessionId: string): string {
+    return `interview:last-delivered:${sessionId}`;
   }
 
   private deliveredKey(sessionId: string, turnId: string): string {

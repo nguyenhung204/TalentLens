@@ -31,6 +31,7 @@ export function createTranscriptHandlers(ctx: SessionEventContext): {
     answerBufferRef,
     latestPartialRef,
     hasSubstantiveSpeechRef,
+    partialPendingRef,
     lastFinalAtRef,
   } = answerRefs;
 
@@ -69,6 +70,10 @@ export function createTranscriptHandlers(ctx: SessionEventContext): {
 
     const data = payload as { text: string };
     const text = (data.text || '').trim();
+    // STT is mid-utterance, even when the junk filter drops this partial: the
+    // Finish button must still wait for the final instead of posting nothing
+    // (or, worse, a hallucinated partial).
+    if (text) partialPendingRef.current = true;
     if (!text || isJunkTranscript(text)) {
       if (text) {
         emitInterviewSlo({
@@ -85,6 +90,7 @@ export function createTranscriptHandlers(ctx: SessionEventContext): {
       control.listenStartedAtRef.current = Date.now();
     }
     latestPartialRef.current = text;
+    if (state.finishHint) state.setFinishHint(false);
     ctx.syncDraftTranscript();
     const draft = buildCommitText(answerBufferRef.current, text);
     if (isSubstantiveAnswer(text) || isSubstantiveAnswer(draft)) {
@@ -126,6 +132,8 @@ export function createTranscriptHandlers(ctx: SessionEventContext): {
 
     const data = payload as { text: string };
     const text = (data.text || '').trim();
+    // A final closes the utterance the pending partial belonged to.
+    partialPendingRef.current = false;
     if (!text || isJunkTranscript(text)) {
       if (text) {
         emitInterviewSlo({
@@ -135,6 +143,8 @@ export function createTranscriptHandlers(ctx: SessionEventContext): {
           at: Date.now(),
         });
       }
+      // STT is done with that utterance; a settling Finish click need not wait.
+      ctx.notifyFinishFinal();
       return;
     }
     if (control.listenStartedAtRef.current == null) {
@@ -147,6 +157,7 @@ export function createTranscriptHandlers(ctx: SessionEventContext): {
     // spoken before the request in the submitted text.
     const merged = mergeAnswerSegments(answerBufferRef.current, text);
     if (ctx.submitVoiceIntent && matchVoiceIntent(merged).intent) {
+      ctx.cancelFinish();
       ctx.clearPendingCommit();
       ctx.clearListenTimers();
       answerBufferRef.current = merged;
@@ -160,12 +171,18 @@ export function createTranscriptHandlers(ctx: SessionEventContext): {
       hasSubstantiveSpeechRef.current = true;
       lastFinalAtRef.current = Date.now();
       ctx.syncDraftTranscript();
+      ctx.notifyFinishFinal();
       // Server already waited trailing_silence. Only arm short client grace.
       ctx.armPostFinalGrace();
       return;
     }
-    // Non-substantive final: keep listening; do not commit.
+    // Short, non-junk final: it is what the candidate said, so keep it in the
+    // buffer (the Finish button submits it; a longer answer that follows
+    // merges with it). It is not an answer on its own: no grace timer, no
+    // "substantive speech" flag, nothing is committed.
+    answerBufferRef.current = mergeAnswerSegments(answerBufferRef.current, text);
     ctx.syncDraftTranscript();
+    ctx.notifyFinishFinal();
   };
 
   return { handleStreamStatus, handlePartialTranscript, handleFinalTranscript };

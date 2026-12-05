@@ -24,6 +24,20 @@ export function answerStartMsForTurn(
     : null;
 }
 
+/** How a POST attempt ended (see submitTranscriptForTurn). */
+export type SubmitResult =
+  /** The server accepted the answer. */
+  | 'sent'
+  /** Refused locally (paused / processing / TTS / turn already marked). */
+  | 'blocked'
+  /** HTTP 400 while the session is paused: the pause won the race. */
+  | 'paused_race'
+  /** Network / 5xx: the turn was reopened, the candidate can try again. */
+  | 'failed';
+
+/** Why the current turn is being reopened. */
+export type ReopenReason = 'wait' | 'fail' | 'resume' | 'finish';
+
 /** In-memory retry payload. Persisted storage intentionally omits answer text. */
 export interface TrackedAnswerSubmission extends PersistedAnswerSubmission {
   answerText: string;
@@ -40,6 +54,12 @@ export interface InterviewAnswerSubmitRefs {
   answerBufferRef: MutableRefObject<string>;
   latestPartialRef: MutableRefObject<string>;
   hasSubstantiveSpeechRef: MutableRefObject<boolean>;
+  /**
+   * STT started an utterance for this turn (any partial, even one the junk
+   * filter dropped) and no final has closed it yet. The Finish button waits
+   * for the final while this is true.
+   */
+  partialPendingRef: MutableRefObject<boolean>;
   mainQuestionRef: MutableRefObject<SessionQuestion | null>;
   lastFinalAtRef: MutableRefObject<number | null>;
   endpointingPathRef: MutableRefObject<EndpointingPath>;

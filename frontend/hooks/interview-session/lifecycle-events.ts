@@ -14,12 +14,19 @@ export function createLifecycleHandlers(ctx: SessionEventContext): {
   const handleSessionInterrupted = () => {
     control.proctorPausedRef.current = true;
     control.suppressTtsRef.current = true;
+    // The next activation of the room must reopen the turn and ask the
+    // gateway to re-ask (session:resume_ready).
+    control.pausedSinceActiveRef.current = true;
+    ctx.cancelFinish();
     ctx.clearListenTimers();
     ctx.clearPendingCommit();
     answerRefs.latestPartialRef.current = '';
     ctx.setPartialTranscript('');
     ctx.resetAnswerBuffers();
-    ctx.endProcessing();
+    // Processing is deliberately NOT ended: an answer that was already sent is
+    // still being worked on server-side. Ending it here made the room show the
+    // Finish button for an already-sent turn after resume (a dead button). The
+    // processing safety timer defers while paused and bounds it afterwards.
     ctx.suspendPlayback();
   };
 
@@ -27,15 +34,16 @@ export function createLifecycleHandlers(ctx: SessionEventContext): {
     control.isConcludingRef.current = false;
     control.closingQuestionIdRef.current = null;
     control.closingStreamStartedRef.current = false;
-    control.proctorPausedRef.current = false;
-    control.suppressTtsRef.current = false;
+    // The server accepted the resume, but the room may still be behind the
+    // share picker / fullscreen gate. Un-pausing audio and reopening the turn
+    // is the room activation's job (useInterviewSession), never this event's.
+    control.pausedSinceActiveRef.current = true;
     answerRefs.latestPartialRef.current = '';
     ctx.setPartialTranscript('');
     // Clear the "already encouraged" gate so that if the session was paused
     // while a no-answer encourage sub-turn was pending, the silence timer can
     // fire again after resume and eventually advance to the next question.
     answerRefs.silentEncouragedMainTurnRef.current.clear();
-    ctx.resumePlayback();
   };
 
   const handleSessionConcluding = (payload: unknown) => {
@@ -54,6 +62,7 @@ export function createLifecycleHandlers(ctx: SessionEventContext): {
     ctx.setConcluding(true);
     control.proctorPausedRef.current = true;
     control.suppressTtsRef.current = false;
+    ctx.cancelFinish();
     ctx.clearListenTimers();
     ctx.clearPendingCommit();
     ctx.stopRecording();
@@ -66,6 +75,7 @@ export function createLifecycleHandlers(ctx: SessionEventContext): {
     control.closingQuestionIdRef.current = null;
     control.closingStreamStartedRef.current = false;
     ctx.setConcluding(false);
+    ctx.cancelFinish();
     ctx.clearListenTimers();
     ctx.clearPendingCommit();
     ctx.endProcessing();
@@ -86,6 +96,7 @@ export function createLifecycleHandlers(ctx: SessionEventContext): {
   };
 
   const handleSessionComplete = () => {
+    ctx.cancelFinish();
     ctx.clearListenTimers();
     ctx.endProcessing();
     ctx.completeSession();

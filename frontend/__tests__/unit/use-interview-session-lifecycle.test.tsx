@@ -56,10 +56,15 @@ vi.mock('@/hooks/use-tts-player', () => ({ useTTSPlayer: () => tts }));
 vi.mock('@/hooks/use-flow-control', () => ({ useFlowControl: () => undefined }));
 vi.mock('@/features/interviews/api', () => ({
   getAnswerSubmissionRecovery: vi.fn(async () => null),
+  submitInterviewAnswer: vi.fn(async () => ({})),
 }));
 vi.mock('@/components/toast-stack', () => ({ showToast: vi.fn() }));
-vi.mock('@/lib/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
+vi.mock('@/lib/i18n', () => ({
+  useI18n: () => ({ t: (key: string) => key }),
+  translate: (_locale: string, key: string) => key,
+}));
 
+import * as interviewApi from '@/features/interviews/api';
 import { useInterviewSession } from '@/hooks/use-interview-session';
 import { useInterviewSessionStore } from '@/stores/interview-session-store';
 
@@ -100,6 +105,7 @@ describe('useInterviewSession lifecycle', () => {
     });
   });
 
+  // R-51 concluding/closing: playback_finished carries the closing id
   it('echoes the closing turn id when the goodbye TTS finishes', () => {
     renderHook(() => useInterviewSession({ sessionId: 's-1' }));
     act(() => fire('session:question', questionPayload));
@@ -236,5 +242,76 @@ describe('useInterviewSession lifecycle', () => {
   it('does not start the mic while the room is not active', () => {
     renderHook(() => useInterviewSession({ sessionId: 's-1', autoStartMic: false }));
     expect(startRecording).not.toHaveBeenCalled();
+  });
+
+  it('R-30 a failed receipt reopens the turn, then a system termination fails the session', async () => {
+    vi.useFakeTimers();
+    try {
+      const { result } = renderHook(() =>
+        useInterviewSession({ sessionId: 's-1', autoStartMic: true }),
+      );
+      act(() => fire('session:question', questionPayload));
+      act(() =>
+        fire('transcript:final', {
+          turnId: 'turn-1',
+          text: 'Tôi đã dùng React trong ba năm qua',
+        }),
+      );
+      await act(async () => {
+        void result.current.submitCurrentAnswer();
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      const submit = vi.mocked(interviewApi.submitInterviewAnswer);
+      expect(submit).toHaveBeenCalledTimes(1);
+      const { submissionId } = submit.mock.calls[0][0] as unknown as { submissionId: string };
+
+      act(() => fire('session:turn_processed', { submissionId, status: 'failed' }));
+      expect(useInterviewSessionStore.getState().isProcessing).toBe(false);
+
+      // The turn is open again: Finish posts a second time.
+      act(() =>
+        fire('transcript:final', {
+          turnId: 'turn-1',
+          text: 'Tôi đã dùng React trong ba năm qua thật sự',
+        }),
+      );
+      await act(async () => {
+        void result.current.submitCurrentAnswer();
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      expect(submit).toHaveBeenCalledTimes(2);
+
+      act(() => fire('session:terminated', { sessionId: 's-1', reason: 'system' }));
+      expect(useInterviewSessionStore.getState().phase).toBe('failed');
+      expect(useInterviewSessionStore.getState().failureReason).toBe('system');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('R-32 session:complete cancels a settling Finish and silences every timer', async () => {
+    vi.useFakeTimers();
+    try {
+      const { result } = renderHook(() =>
+        useInterviewSession({ sessionId: 's-1', autoStartMic: true }),
+      );
+      act(() => fire('session:question', questionPayload));
+      act(() => fire('transcript:partial', { turnId: 'turn-1', text: 'Tôi dùng Redis để cache' }));
+      await act(async () => {
+        void result.current.submitCurrentAnswer();
+        await vi.advanceTimersByTimeAsync(500);
+      });
+
+      act(() => fire('session:complete', { sessionId: 's-1' }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+
+      expect(vi.mocked(interviewApi.submitInterviewAnswer)).not.toHaveBeenCalled();
+      expect(socketEmit).not.toHaveBeenCalledWith('session:no_answer', expect.anything());
+      expect(useInterviewSessionStore.getState().phase).toBe('completed');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

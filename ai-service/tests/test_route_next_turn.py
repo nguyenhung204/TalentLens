@@ -173,6 +173,7 @@ def test_route_next_turn_consecutive_redirect_cap_skips_llm() -> None:
     client.generate_tool_call.assert_not_called()
 
 
+# R-31 invalid / unknown tool call -> deterministic fallback, never a missing question
 def test_route_next_turn_unknown_tool_falls_back() -> None:
     client = MagicMock()
     client.generate_tool_call.return_value = {
@@ -189,6 +190,7 @@ def test_route_next_turn_unknown_tool_falls_back() -> None:
     assert result.spoken_text.endswith("Tell me about yourself.")
 
 
+# R-31 empty spoken text -> deterministic fallback
 def test_route_next_turn_empty_spoken_falls_back() -> None:
     client = MagicMock()
     client.generate_tool_call.return_value = {

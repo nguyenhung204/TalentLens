@@ -24,6 +24,11 @@ import {
 } from './application/handle-no-answer';
 import { HandlePlaybackFinished } from './application/handle-playback-finished';
 import { HandleReady } from './application/handle-ready';
+import {
+  HandleResumeReady,
+  type ResumeReadyAck,
+} from './application/handle-resume-ready';
+import { HandleAnswerFinalize } from './application/handle-answer-finalize';
 import { ReplayDelivered } from './application/replay-delivered';
 import { SessionOwnership } from './application/session-ownership';
 import { runDetached } from '../common/async-utils';
@@ -42,6 +47,8 @@ export class InterviewRealtimeLifecycleService {
   private readonly playbackFinishedUseCase: HandlePlaybackFinished;
   private readonly cacheUseCase: CacheQuestion;
   private readonly replayDeliveredUseCase: ReplayDelivered;
+  private readonly resumeReadyUseCase: HandleResumeReady;
+  private readonly answerFinalizeUseCase: HandleAnswerFinalize;
 
   constructor(
     private readonly sessions: SessionQueryService,
@@ -100,10 +107,22 @@ export class InterviewRealtimeLifecycleService {
       (sessionId) => this.suspended.has(sessionId),
       replay,
     );
+    this.resumeReadyUseCase = new HandleResumeReady(
+      ownership,
+      pending,
+      (sessionId) => this.suspended.has(sessionId),
+      replay,
+      this.logger,
+    );
+    this.answerFinalizeUseCase = new HandleAnswerFinalize(
+      ownership,
+      audioIngress,
+    );
   }
 
   ensureTtsSuspended(sessionId: string): void {
     this.suspended.add(sessionId);
+    this.resumeReadyUseCase.forgetSession(sessionId);
     this.streams.cancelTTS(sessionId);
   }
 
@@ -116,12 +135,34 @@ export class InterviewRealtimeLifecycleService {
     this.events.interrupted(userId, payload);
   }
 
+  /**
+   * Lift the suspension and tell the client. Deliberately does NOT re-ask the
+   * question: the room is not active yet (share picker / fullscreen gate), so
+   * audio would play into nothing. The client sends `session:resume_ready`
+   * once the room is active again (see handleResumeReady).
+   */
   sendResumed(userId: string, payload: any): void {
-    if (payload?.sessionId) {
-      this.suspended.delete(payload.sessionId);
-      this.replayPending(userId, payload.sessionId);
-    }
+    const sessionId: string | undefined = payload?.sessionId;
+    if (sessionId) this.suspended.delete(sessionId);
     this.events.resumed(userId, payload);
+  }
+
+  handleResumeReady(
+    client: Socket,
+    data: {
+      sessionId?: string;
+      turnId?: string | null;
+      awaitingResponse?: boolean;
+    },
+  ): Promise<ResumeReadyAck> {
+    return this.resumeReadyUseCase.execute(client, data);
+  }
+
+  handleAnswerFinalize(
+    client: Socket,
+    data: { sessionId?: string; turnId?: string },
+  ): Promise<{ flushed: boolean }> {
+    return this.answerFinalizeUseCase.execute(client, data);
   }
 
   handleJoined(
@@ -255,6 +296,7 @@ export class InterviewRealtimeLifecycleService {
 
   complete(sessionId: string): void {
     this.suspended.delete(sessionId);
+    this.resumeReadyUseCase.forgetSession(sessionId);
     this.noAnswerTurns.clearSession(sessionId);
     this.concluding.clear(sessionId);
     this.audioIngress.clearSession(sessionId);
@@ -290,6 +332,7 @@ export class InterviewRealtimeLifecycleService {
         reason: 'handshake' | 'timeout' | 'system',
       ) => {
         this.noAnswerTurns.clearSession(sessionId);
+        this.resumeReadyUseCase.forgetSession(sessionId);
         this.audioIngress.clearSession(sessionId);
         this.events.terminated(userId, { sessionId, reason });
       },

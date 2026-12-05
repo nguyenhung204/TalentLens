@@ -1,6 +1,7 @@
 import type { AudioInputDevice } from '@/lib/audio-devices';
 import type { AudioLevelSource } from '@/lib/audio/audio-level-store';
 import type { ServerInterruptPayload } from './use-session-socket-events';
+import type { FinishOutcome } from './use-finish-answer';
 
 export interface UseInterviewSessionOptions {
   sessionId: string;
@@ -30,7 +31,8 @@ export interface UseInterviewSessionReturn {
   sendJoined: () => Promise<void>;
   /** Tell the server a person is here (mouse/keyboard), throttled by the caller. */
   sendInput: () => void;
-  submitCurrentAnswer: () => Promise<boolean>;
+  /** "Finish answer": always ends in a visible outcome (never a silent no-op). */
+  submitCurrentAnswer: () => Promise<FinishOutcome>;
   unlockAudio: () => void;
   syncRecordingClock: (elapsedMs: number) => void;
 }

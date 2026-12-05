@@ -11,6 +11,7 @@ from .validation import (
     MAX_CONTEXT,
     MAX_PROMPT,
     MAX_SUBJECT,
+    missing_required_vars,
     validate_content_result,
     validate_design_result,
     validate_language,
@@ -53,19 +54,36 @@ class MailAICapabilities:
         if self._provider is None:
             fb_subject, fb_body = self._fallback_content(language=language, action=action, subject=subject, body=body)
             return MailContentResult(subject=fb_subject, body=fb_body)
-        payload = self._provider.generate_json(
-            system_prompt=prompts.content_system_prompt(),
-            user_prompt=prompts.content_user_prompt(
-                action=action,
-                instruction=instruction,
-                subject=subject,
-                body=body,
-                language=language,
-                campaign_context=campaign_context,
-            ),
-            temperature=0.5,
-            max_tokens=2000,
+        def draft(extra_instruction: str = "") -> object:
+            return self._provider.generate_json(
+                system_prompt=prompts.content_system_prompt(),
+                user_prompt=prompts.content_user_prompt(
+                    action=action,
+                    instruction=f"{instruction}{extra_instruction}",
+                    subject=subject,
+                    body=body,
+                    language=language,
+                    campaign_context=campaign_context,
+                ),
+                temperature=0.5,
+                max_tokens=2000,
+            )
+
+        payload = draft()
+        # Models sometimes swap a {{variable}} for the real value from the
+        # campaign context. Ask once more, naming what went missing, before
+        # failing the HR's request.
+        dropped = (
+            missing_required_vars(payload["body"], body)
+            if isinstance(payload, dict) and isinstance(payload.get("body"), str)
+            else []
         )
+        if dropped:
+            payload = draft(
+                " IMPORTANT: your previous draft removed these required placeholders: "
+                f"{', '.join(dropped)}. Write the email again and keep each of them "
+                "verbatim in the body (do not replace them with real values)."
+            )
         result_subject, result_body = validate_content_result(payload, subject, body)
         # Editing actions are body-scoped: use the AI subject only if it kept
         # all required variables; otherwise fall back to the original.

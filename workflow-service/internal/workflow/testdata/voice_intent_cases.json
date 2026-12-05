@@ -2,6 +2,7 @@
   "_comment": "Shared vectors for the voice-intent matcher. Read by workflow-service (Go), api-gateway (jest) and frontend (vitest); all three implementations must agree.",
   "cases": [
     { "text": "Nhắc lại câu hỏi", "intent": "repeat", "residual": "" },
+    { "text": "Nhắc là câu hỏi.", "intent": "repeat", "residual": "" },
     { "text": "nhắc lại câu hỏi giúp tôi", "intent": "repeat", "residual": "" },
     { "text": "Bạn nhắc lại câu hỏi được không?", "intent": "repeat", "residual": "" },
     { "text": "Xin lỗi, bạn nói lại được không?", "intent": "repeat", "residual": "" },

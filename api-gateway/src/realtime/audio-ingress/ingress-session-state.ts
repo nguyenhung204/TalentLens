@@ -104,6 +104,38 @@ export class IngressSessionState {
     return drained;
   }
 
+  /** The short final held back for one turn, without draining it. */
+  peekCoalescedTurn(sessionId: string, turnId: string): string | undefined {
+    const text = this.finalCoalesceBySession
+      .get(this.turnKey(sessionId, turnId))
+      ?.trim();
+    return text || undefined;
+  }
+
+  /**
+   * Drain the short final held back for exactly one turn (the candidate pressed
+   * Finish). Other turns' buffers are untouched; the question id is attached
+   * only when the turn is still the active listening turn.
+   */
+  flushCoalescedTurn(
+    sessionId: string,
+    turnId: string,
+  ): CoalescedFinal | undefined {
+    const key = this.turnKey(sessionId, turnId);
+    const buffered = this.finalCoalesceBySession.get(key);
+    this.finalCoalesceBySession.delete(key);
+    const text = buffered?.trim();
+    if (!text) return undefined;
+    return {
+      text,
+      turnId,
+      questionId:
+        turnId === this.listeningTurnBySession.get(sessionId)
+          ? this.listeningQuestionBySession.get(sessionId)
+          : undefined,
+    };
+  }
+
   /**
    * Forget every map entry of the session. Disposing the flow controller and
    * ending the gRPC stream stay with the service (they are side effects).

@@ -165,6 +165,22 @@ describe('useProctorGuard', () => {
     );
   });
 
+  it('R-40 several reasons within 500 ms become a single interrupt', async () => {
+    const { sink } = fakeSink();
+    renderGuard({ isIOS: false, sink });
+    act(() => {
+      vi.advanceTimersByTime(9_000);
+      setHidden(true);
+      document.dispatchEvent(new Event('fullscreenchange'));
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(api.interruptInterview).toHaveBeenCalledTimes(1);
+    const { reasons } = (api.interruptInterview.mock.calls[0] as unknown as [{ reasons: string[] }])[0];
+    expect(reasons).toEqual(expect.arrayContaining(['tab_hidden', 'fullscreen_exit']));
+  });
+
   it('no fullscreen support (iPhone): fullscreen changes are not proctored', async () => {
     const { sink, log } = fakeSink();
     renderGuard({ isIOS: true, fullscreenSupported: false, sink });

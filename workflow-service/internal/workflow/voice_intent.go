@@ -45,6 +45,8 @@ var repeatStrongPhrases = phraseSet(
 	// Vietnamese
 	"nhắc lại câu hỏi", "nhắc lại câu đó", "nhắc lại câu này", "nói lại câu hỏi",
 	"lặp lại câu hỏi", "đọc lại câu hỏi", "nhắc lại câu hỏi vừa rồi",
+	// STT often hears "lại" as "là" in this exact request.
+	"nhắc là câu hỏi", "nói là câu hỏi",
 	"tôi chưa nghe rõ", "tôi không nghe rõ", "tôi nghe không rõ", "tôi nghe chưa rõ",
 	"tôi chưa nghe kịp", "tôi không nghe kịp", "tôi chưa nghe thấy", "tôi không nghe thấy",
 	"chưa nghe rõ", "không nghe rõ", "nghe không rõ", "nghe chưa rõ", "chưa nghe kịp",
