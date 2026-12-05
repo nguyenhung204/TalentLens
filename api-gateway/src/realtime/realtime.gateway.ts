@@ -343,6 +343,36 @@ export class RealtimeGateway
     return this.lifecycle.handleReady(client, data);
   }
 
+  /**
+   * The room is active again after a pause: re-ask the question the candidate
+   * has not answered (see HandleResumeReady). Acked so the client can retry.
+   */
+  @SubscribeMessage('session:resume_ready')
+  handleSessionResumeReady(
+    @ConnectedSocket() client: Socket,
+    @MessageBody()
+    data: {
+      sessionId?: string;
+      turnId?: string | null;
+      awaitingResponse?: boolean;
+    },
+  ): Promise<{ acknowledged: boolean; replayed: string }> {
+    this.connections.assertTokenActive(client);
+    this.activity.touchInput(client.data?.sessionId as string | undefined);
+    return this.lifecycle.handleResumeReady(client, data);
+  }
+
+  /** "Finish answer" pressed: release the active turn's held-back short final. */
+  @SubscribeMessage('answer:finalize')
+  handleAnswerFinalize(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { sessionId?: string; turnId?: string },
+  ): Promise<{ flushed: boolean }> {
+    this.connections.assertTokenActive(client);
+    this.activity.touchInput(client.data?.sessionId as string | undefined);
+    return this.lifecycle.handleAnswerFinalize(client, data);
+  }
+
   @SubscribeMessage('session:no_answer')
   handleSessionNoAnswer(
     @ConnectedSocket() client: Socket,

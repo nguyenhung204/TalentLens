@@ -52,4 +52,64 @@ describe('HandleNoAnswer', () => {
       }),
     );
   });
+
+  it('R-15 keeps the stable partial as context when no short final is held', async () => {
+    const t = build();
+    jest
+      .spyOn(t.ingress, 'getStableConversationalContext')
+      .mockReturnValue({
+        text: 'partial words',
+        source: 'partial_fallback',
+        confidence: 0.5,
+        ageMs: 700,
+      });
+
+    await t.useCase.execute(t.client, DATA);
+
+    expect(t.grpc.callSubmitAnswer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationalContext: 'partial words',
+        contextSource: 'partial_fallback',
+        contextConfidence: 0.5,
+      }),
+    );
+  });
+
+  it('R-15 drops the held-back final after sending it (never flushed later)', async () => {
+    const t = build();
+    t.coalesce('s1:T4', 'Hello, nghe tôi nói không?');
+
+    await t.useCase.execute(t.client, DATA);
+
+    expect(t.ingress.peekCoalescedFinal('s1', 's1:T4')).toBeUndefined();
+  });
+
+  it('R-14 sends an empty context when the candidate said nothing', async () => {
+    const t = build();
+
+    await t.useCase.execute(t.client, DATA);
+
+    expect(t.grpc.callSubmitAnswer).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationalContext: '', contextSource: '' }),
+    );
+  });
+
+  it('R-43 no_answer for a paused session is ignored and does not claim the turn', async () => {
+    const t = build('paused');
+
+    await t.useCase.execute(t.client, DATA);
+
+    expect(t.grpc.callSubmitAnswer).not.toHaveBeenCalled();
+    expect(t.registry.has('s1:s1:T4')).toBe(false);
+  });
+
+  it('R-43 the same no_answer is accepted once the session is interviewing again', async () => {
+    const t = build('paused');
+    await t.useCase.execute(t.client, DATA);
+    t.ownership.owned.mockResolvedValue({ status: 'interviewing' });
+
+    await t.useCase.execute(t.client, DATA);
+
+    expect(t.grpc.callSubmitAnswer).toHaveBeenCalledTimes(1);
+  });
 });

@@ -137,6 +137,31 @@ export class AudioIngressService {
     );
   }
 
+  /** Active listening turn (empty when the session is not listening). */
+  activeTurnId(sessionId: string): string {
+    return this.state.activeTurnId(sessionId);
+  }
+
+  /** Short final held back for a turn, or undefined. Does not drain it. */
+  peekCoalescedFinal(sessionId: string, turnId: string): string | undefined {
+    return this.state.peekCoalescedTurn(sessionId, turnId);
+  }
+
+  /**
+   * Candidate pressed Finish: emit the short final held back for exactly this
+   * turn now. Returns whether a final was emitted.
+   */
+  flushCoalescedTurn(
+    sessionId: string,
+    userId: string,
+    turnId: string,
+  ): boolean {
+    const f = this.state.flushCoalescedTurn(sessionId, turnId);
+    if (!f) return false;
+    this.events.transcript(userId, f.text, true, f.questionId, f.turnId);
+    return true;
+  }
+
   /** A rejected final remains unverified; never flush it after no_answer. */
   discardUnacceptedFinals(
     sessionId: string,

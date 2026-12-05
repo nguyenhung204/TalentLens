@@ -714,9 +714,10 @@ describe('RealtimeGateway', () => {
       ).resolves.toEqual({ acknowledged: true });
       expect(mockRedis.eval).toHaveBeenCalledWith(
         expect.stringContaining('pending.turnId ~= ARGV[1]'),
-        2,
+        3,
         'interview:pending-question:session-abc',
         'interview:turn-delivered:session-abc:session-abc:T1',
+        'interview:last-delivered:session-abc',
         'session-abc:T1',
         '86400',
       );

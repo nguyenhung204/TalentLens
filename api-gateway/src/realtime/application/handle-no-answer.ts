@@ -6,6 +6,9 @@ import type { PendingQuestion } from '../pending-question.store';
 import type { RealtimeLogger, WorkflowSignalPort } from './ports';
 import type { SessionOwnership } from './session-ownership';
 
+const COALESCED_FINAL_SOURCE = 'coalesced_final';
+const COALESCED_FINAL_CONFIDENCE = 0.8;
+
 /** Per-session dedupe of dismissed turns (`sessionId:turnId` claims). */
 export class NoAnswerRegistry {
   private readonly claims = new Set<string>();
@@ -35,6 +38,8 @@ type PendingLookup = {
 };
 
 type AudioIngressNoAnswer = {
+  /** Short final held back by the quality gate for this turn (not drained). */
+  peekCoalescedFinal(sessionId: string, turnId: string): string | undefined;
   getStableConversationalContext(
     sessionId: string,
     turnId: string,
@@ -93,12 +98,23 @@ export class HandleNoAnswer {
     if (this.registry.has(noAnswerKey)) return;
     this.registry.add(noAnswerKey);
     try {
-      const conversationalContext =
-        this.audioIngress.getStableConversationalContext(
-          sessionId,
-          turnId,
-          true,
-        );
+      const stableContext = this.audioIngress.getStableConversationalContext(
+        sessionId,
+        turnId,
+        true,
+      );
+      // A short final the quality gate held back is what the candidate really
+      // said (e.g. "nhắc là câu hỏi"): it beats a provisional partial.
+      const coalesced = this.audioIngress
+        .peekCoalescedFinal(sessionId, turnId)
+        ?.trim();
+      const conversationalContext = coalesced
+        ? {
+            text: coalesced,
+            source: COALESCED_FINAL_SOURCE,
+            confidence: COALESCED_FINAL_CONFIDENCE,
+          }
+        : stableContext;
       this.audioIngress.discardUnacceptedFinals(sessionId, turnId);
       this.logger.log(
         `[turn] no_answer session=${sessionId} turn=${turnId} mainQuestion=${questionId} fallback=${Boolean(conversationalContext)} source=${conversationalContext?.source ?? 'none'} confidence=${conversationalContext?.confidence ?? 0}`,
