@@ -88,6 +88,7 @@ class WhisperTranscriptionEngine(
         # not after partial_interval seconds of wall-clock from process start.
         self._last_transcribe_time = -1e9
         self._current_hypothesis = ""
+        self._reset_partial_state()
         self._transcript_parts: list[str] = []
         self._language_hint: str | None = None
         self._locked_language: str | None = None
@@ -212,6 +213,7 @@ class WhisperTranscriptionEngine(
         engine._bytes_since_transcribe = 0
         engine._last_transcribe_time = -1e9
         engine._current_hypothesis = ""
+        engine._reset_partial_state()
         engine._transcript_parts = []
         engine._language_hint = None
         engine._locked_language = None
@@ -267,6 +269,7 @@ class WhisperTranscriptionEngine(
         committed = " ".join(self._transcript_parts).strip()
         self._transcript_parts.clear()
         self._current_hypothesis = ""
+        self._reset_partial_state()
         if not committed:
             return []
         return [
@@ -290,6 +293,7 @@ class WhisperTranscriptionEngine(
         self._bytes_since_transcribe = 0
         self._last_transcribe_time = -1e9
         self._current_hypothesis = ""
+        self._reset_partial_state()
         self._format = container_format
         logger.info(
             "Transcription stream container restarted: format=%s",
@@ -446,6 +450,7 @@ class WhisperTranscriptionEngine(
                 self._append_deduplicated(hypothesis)
         self._audio_buffer.clear()
         self._current_hypothesis = ""
+        self._reset_partial_state()
 
         final_text = " ".join(self._transcript_parts).strip()
         # Prefer the locked (actually-decoded) language over the session prior.
@@ -477,6 +482,7 @@ class WhisperTranscriptionEngine(
         self._bytes_since_transcribe = 0
         self._last_transcribe_time = -1e9
         self._current_hypothesis = ""
+        self._reset_partial_state()
         self._transcript_parts.clear()
         self._pending_container_bytes.clear()
         self._language_hint = None
