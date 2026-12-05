@@ -3,18 +3,18 @@ import { useInterviewSessionStore } from '@/stores/interview-session-store';
 import { translate } from '@/lib/i18n';
 import type { Locale } from '@/types/i18n';
 import { PROCESSING_SAFETY_MS } from '@/lib/interview/timing';
-import type { TrackedAnswerSubmission } from './types';
+import type { ReopenReason, TrackedAnswerSubmission } from './types';
 
 interface CreateAnswerProcessingGuardOptions {
   sessionId: string;
   pauseSending: () => void;
   setProcessing: (processing: boolean) => void;
-  armListenTimers: () => void;
   clearListenTimers: () => void;
   isProctorPaused: () => boolean;
   isProcessing: () => boolean;
   setProcessingState: (processing: boolean) => void;
-  clearCurrentTurnSubmission: () => void;
+  /** Re-open the current turn (clears sent / no_answer marks by turnId). */
+  reopenCurrentTurn: (reason: ReopenReason) => boolean;
   getLastSubmission: () => TrackedAnswerSubmission | null;
   getRetriedTurnId: () => string | null;
   markTurnRetried: (turnId: string) => void;
@@ -47,12 +47,11 @@ export function createAnswerProcessingGuard({
   sessionId,
   pauseSending,
   setProcessing,
-  armListenTimers,
   clearListenTimers,
   isProctorPaused,
   isProcessing,
   setProcessingState,
-  clearCurrentTurnSubmission,
+  reopenCurrentTurn,
   getLastSubmission,
   getRetriedTurnId,
   markTurnRetried,
@@ -69,11 +68,10 @@ export function createAnswerProcessingGuard({
   function failProcessing() {
     setProcessingState(false);
     setProcessing(false);
-    clearCurrentTurnSubmission();
     if (!isProctorPaused()) showInterviewerSlowToast();
-    if (!useInterviewSessionStore.getState().isTTSPlaying) {
-      armListenTimers();
-    }
+    // Keyed by turnId (it used to be questionId, which never matched the key
+    // the submission was marked with, so the Finish button stayed dead).
+    reopenCurrentTurn('fail');
   }
 
   function endProcessing() {

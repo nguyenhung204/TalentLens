@@ -40,6 +40,7 @@ function enterClosingTurn(ctx: SessionEventContext, closingId: string): void {
   ctx.setConcluding(true);
   control.proctorPausedRef.current = true;
   control.suppressTtsRef.current = false;
+  ctx.cancelFinish();
   answerRefs.noAnswerSentForTurnRef.current = null;
   answerRefs.lastFinalAtRef.current = null;
   control.listenStartedAtRef.current = null;
@@ -72,6 +73,11 @@ export function createQuestionHandler(ctx: SessionEventContext): SocketEventHand
       receivedAt: Date.now(),
       topic: data.topic,
     };
+    // A genuinely new turn ends any settling Finish click and its feedback.
+    ctx.cancelFinish();
+    const store = useInterviewSessionStore.getState();
+    store.setFinishHint(false);
+    store.setFinishNotice(null);
     ctx.addQuestion(next);
     // The question is in the store, so the UI owns it: ACK unconditionally.
     // Persisting for same-tab reload is best-effort — a full or blocked

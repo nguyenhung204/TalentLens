@@ -13,7 +13,8 @@ export type InterviewSloMetric =
   | 'endpointing'
   | 'post_to_first_tts'
   | 'junk_filtered'
-  | 'redirect_soft_turn';
+  | 'redirect_soft_turn'
+  | 'finish_click';
 
 export interface EndpointingSloDetail {
   metric: 'endpointing';
@@ -37,6 +38,20 @@ export interface PostToFirstTtsSloDetail {
   at: number;
 }
 
+/** One Finish click and how it ended. Never carries the answer text. */
+export interface FinishClickSloDetail {
+  metric: 'finish_click';
+  sessionId: string;
+  turnId: string;
+  outcome: 'submitted' | 'empty' | 'cancelled' | 'unavailable' | 'failed';
+  /** final = a final arrived in time; partial = timed out, used the partial. */
+  settle: 'final' | 'partial_fallback' | 'nothing' | 'not_needed';
+  waitedMs: number;
+  hadPartial: boolean;
+  textLen: number;
+  at: number;
+}
+
 export type InterviewSloDetail =
   | EndpointingSloDetail
   | PostToFirstTtsSloDetail
@@ -51,7 +66,8 @@ export type InterviewSloDetail =
       sessionId: string;
       topic: string;
       at: number;
-    };
+    }
+  | FinishClickSloDetail;
 
 export function emitInterviewSlo(detail: InterviewSloDetail): void {
   if (typeof window === 'undefined') return;

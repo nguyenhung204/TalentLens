@@ -31,6 +31,29 @@ export interface StreamDataLossPayload {
   droppedBytes: number;
 }
 
+/** Client -> gateway: the room is active again after a pause (acked). */
+export interface SessionResumeReadyPayload {
+  sessionId: string;
+  turnId?: string | null;
+  /** The candidate's last answer is still being processed: do not re-ask. */
+  awaitingResponse?: boolean;
+}
+
+export interface SessionResumeReadyAck {
+  acknowledged: boolean;
+  replayed?: 'pending' | 'last_delivered' | 'none';
+}
+
+/** Client -> gateway: the candidate pressed Finish; release held-back finals. */
+export interface AnswerFinalizePayload {
+  sessionId: string;
+  turnId: string;
+}
+
+export interface AnswerFinalizeAck {
+  flushed: boolean;
+}
+
 export interface SessionProcessingPayload {
   sessionId: string;
 }
@@ -39,6 +62,7 @@ export interface SessionTurnProcessedPayload {
   sessionId: string;
   submissionId: string;
   status: 'accepted' | 'duplicate' | 'STALE_TURN' | 'failed';
+  /** `wait`: the workflow said nothing, so the client must reopen the turn. */
   appliedAction?: string;
 }
 

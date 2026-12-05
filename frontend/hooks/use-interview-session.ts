@@ -24,6 +24,7 @@ import {
 } from './interview-session/use-tts-turn-boundary';
 import { useSessionSignals } from './interview-session/use-session-signals';
 import { useSessionSocketEvents } from './interview-session/use-session-socket-events';
+import { useFinishAnswer } from './interview-session/use-finish-answer';
 import {
   NO_SPEECH_SILENCE_MS,
   END_TURN_SILENCE_MS,
@@ -32,6 +33,8 @@ import {
   OPEN_ENDED_POST_FINAL_GRACE_MS,
   MAX_TURN_LISTEN_MS,
   PROCESSING_SAFETY_MS,
+  RESUME_READY_MAX_ATTEMPTS,
+  RESUME_READY_RETRY_MS,
 } from '@/lib/interview/timing';
 import {
   isJunkTranscript,
@@ -97,11 +100,18 @@ export function useInterviewSession({
         },
       }),
   );
-  const handleSocketJoined = useCallback(() => uplink.onJoined(), [uplink]);
-  const handleSocketDisconnected = useCallback(
-    () => uplink.onDisconnected(),
-    [uplink],
-  );
+  /** Late-bound hooks fed by hooks created after the socket. */
+  const cancelFinishBridgeRef = useRef<() => void>(() => {});
+  const resumeReadyBridgeRef = useRef<() => void>(() => {});
+  const handleSocketJoined = useCallback(() => {
+    uplink.onJoined();
+    // A reconnect while a resume_ready is still unacked sends it again.
+    resumeReadyBridgeRef.current();
+  }, [uplink]);
+  const handleSocketDisconnected = useCallback(() => {
+    uplink.onDisconnected();
+    cancelFinishBridgeRef.current();
+  }, [uplink]);
 
   const {
     emit: socketEmit,
@@ -236,14 +246,22 @@ export function useInterviewSession({
   ]);
 
   const control = useSessionControlRefs();
-  const { proctorPausedRef, suppressTtsRef, listenStartedAtRef } = control;
+  const {
+    proctorPausedRef,
+    suppressTtsRef,
+    listenStartedAtRef,
+    roomActiveRef,
+    finishRef,
+    pausedSinceActiveRef,
+  } = control;
 
   /** Cross-hook wiring: answer-submit ↔ endpointing circular callbacks. */
   const armListenTimersBridgeRef = useRef<() => void>(() => {});
   const clearListenTimersBridgeRef = useRef<() => void>(() => {});
 
   const {
-    submitAnswerFromTranscript,
+    submitAnswerDetailed,
+    reopenCurrentTurn,
     submitVoiceIntent,
     emitNoAnswer,
     beginProcessing,
@@ -263,6 +281,7 @@ export function useInterviewSession({
     armListenTimersRef: armListenTimersBridgeRef,
     clearListenTimersRef: clearListenTimersBridgeRef,
     proctorPausedRef,
+    roomActiveRef,
     listenStartedAtRef,
     answerStartRef,
   });
@@ -274,7 +293,6 @@ export function useInterviewSession({
     clearListenTimers,
     clearPendingCommit,
   } = useInterviewEndpointing({
-    submitAnswerFromTranscript,
     emitNoAnswer,
     isProcessingRef: answerRefs.isProcessingRef,
     answerBufferRef: answerRefs.answerBufferRef,
@@ -283,6 +301,8 @@ export function useInterviewSession({
     submittedTurnIdsRef: answerRefs.submittedTurnIdsRef,
     noAnswerSentForTurnRef: answerRefs.noAnswerSentForTurnRef,
     proctorPausedRef,
+    roomActiveRef,
+    finishRef,
     endpointingPathRef: answerRefs.endpointingPathRef,
   });
 
@@ -326,6 +346,130 @@ export function useInterviewSession({
   const sendInput = useCallback(() => {
     socketEmit('session:input', { sessionId });
   }, [socketEmit, sessionId]);
+
+  const { submitCurrentAnswer, cancelFinish, notifyFinishFinal, isFinishing } =
+    useFinishAnswer({
+      sessionId,
+      socketEmitWithAck,
+      answerRefs,
+      control,
+      submitAnswerDetailed,
+      reopenCurrentTurn,
+      clearListenTimers,
+      clearPendingCommit,
+      armListenTimers,
+    });
+  useEffect(() => {
+    cancelFinishBridgeRef.current = cancelFinish;
+  }, [cancelFinish]);
+
+  /**
+   * `session:resume_ready`: tell the gateway the room is listening again so it
+   * re-asks the pending question (or confirms it is still our turn). Acked;
+   * retried (RESUME_READY_MAX_ATTEMPTS, RESUME_READY_RETRY_MS apart) until the
+   * ack arrives. A reconnect while unacked sends it once more.
+   */
+  const resumeReadyRef = useRef<{
+    turnId: string;
+    attempts: number;
+    acked: boolean;
+    timer: ReturnType<typeof setTimeout> | null;
+  } | null>(null);
+  const clearResumeReady = useCallback(() => {
+    const pending = resumeReadyRef.current;
+    if (pending?.timer) clearTimeout(pending.timer);
+    resumeReadyRef.current = null;
+  }, []);
+  const sendResumeReadyAttempt = useCallback(() => {
+    const pending = resumeReadyRef.current;
+    if (!pending || pending.acked) return;
+    if (pending.timer) {
+      clearTimeout(pending.timer);
+      pending.timer = null;
+    }
+    if (pending.attempts >= RESUME_READY_MAX_ATTEMPTS) return;
+    pending.attempts += 1;
+    const awaiting =
+      answerRefs.isProcessingRef.current &&
+      answerRefs.lastAnswerSubmissionRef.current?.turnId === pending.turnId;
+    pending.timer = setTimeout(() => {
+      pending.timer = null;
+      sendResumeReadyAttempt();
+    }, RESUME_READY_RETRY_MS);
+    void socketEmitWithAck('session:resume_ready', {
+      sessionId,
+      turnId: pending.turnId,
+      awaitingResponse: awaiting,
+    })
+      .then((ack) => {
+        if (resumeReadyRef.current !== pending) return;
+        if (
+          typeof ack === 'object' &&
+          ack !== null &&
+          (ack as { acknowledged?: unknown }).acknowledged === false
+        ) {
+          return;
+        }
+        pending.acked = true;
+        if (pending.timer) clearTimeout(pending.timer);
+        pending.timer = null;
+      })
+      .catch(() => undefined);
+  }, [answerRefs, sessionId, socketEmitWithAck]);
+  useEffect(() => {
+    resumeReadyBridgeRef.current = sendResumeReadyAttempt;
+  }, [sendResumeReadyAttempt]);
+  useEffect(() => clearResumeReady, [clearResumeReady]);
+
+  /**
+   * Room activation: the only place that lowers the proctor pause latch and
+   * reopens the listening window. `autoStartMic` is the room gate (active).
+   *  - active -> inactive: mark a pause cycle, close the window, drop a
+   *    settling Finish click.
+   *  - inactive -> active after a pause cycle: un-pause audio, reopen the
+   *    current turn (keyed by turnId) and send session:resume_ready.
+   */
+  useEffect(() => {
+    if (!autoStartMic) {
+      if (roomActiveRef.current) pausedSinceActiveRef.current = true;
+      roomActiveRef.current = false;
+      cancelFinish();
+      clearListenTimers();
+      return;
+    }
+    roomActiveRef.current = true;
+    if (!pausedSinceActiveRef.current) return;
+    pausedSinceActiveRef.current = false;
+    if (useInterviewSessionStore.getState().isConcluding) return;
+    proctorPausedRef.current = false;
+    suppressTtsRef.current = false;
+    resumePlayback();
+    const question = useInterviewSessionStore.getState().currentQuestion;
+    reopenCurrentTurn('resume');
+    if (!question || question.topic === 'greeting' || question.topic === 'closing') {
+      return;
+    }
+    clearResumeReady();
+    resumeReadyRef.current = {
+      turnId: question.turnId,
+      attempts: 0,
+      acked: false,
+      timer: null,
+    };
+    sendResumeReadyAttempt();
+  }, [
+    autoStartMic,
+    cancelFinish,
+    clearListenTimers,
+    clearResumeReady,
+    pausedSinceActiveRef,
+    proctorPausedRef,
+    reopenCurrentTurn,
+    resumePlayback,
+    roomActiveRef,
+    sendResumeReadyAttempt,
+    suppressTtsRef,
+  ]);
 
   const onDataLossNotification = useCallback((message: string) => {
     if (typeof window !== 'undefined') {
@@ -392,6 +536,10 @@ export function useInterviewSession({
     armPostFinalGrace,
     clearListenTimers,
     clearPendingCommit,
+    cancelFinish,
+    notifyFinishFinal,
+    isFinishing,
+    reopenCurrentTurn,
     onServerInterrupt,
   });
 
@@ -411,11 +559,11 @@ export function useInterviewSession({
     suspendPlayback();
   }, [clearListenTimers, suspendPlayback, proctorPausedRef, suppressTtsRef]);
 
+  // Intentionally does NOT lower proctorPausedRef: only the room activation
+  // effect does, so a server resume behind a closed gate cannot reopen audio.
   const resumeIncomingAudio = useCallback(() => {
-    proctorPausedRef.current = false;
-    suppressTtsRef.current = false;
-    resumePlayback();
-  }, [resumePlayback, proctorPausedRef, suppressTtsRef]);
+    pausedSinceActiveRef.current = true;
+  }, [pausedSinceActiveRef]);
 
   const syncRecordingClock = useCallback(
     (elapsedMs: number) => {
@@ -426,28 +574,6 @@ export function useInterviewSession({
     },
     [socketEmit, sessionId],
   );
-
-  const submitCurrentAnswer = useCallback(async (): Promise<boolean> => {
-    if (proctorPausedRef.current) return false;
-    const state = useInterviewSessionStore.getState();
-    if (state.isTTSPlaying || state.isProcessing) return false;
-    const { answerBufferRef, latestPartialRef, endpointingPathRef } = answerRefs;
-    const text = buildCommitText(
-      answerBufferRef.current,
-      latestPartialRef.current || state.partialTranscript,
-    );
-    if (!isSubstantiveAnswer(text)) return false;
-    clearListenTimers();
-    clearPendingCommit();
-    endpointingPathRef.current = 'manual';
-    return submitAnswerFromTranscript(text);
-  }, [
-    answerRefs,
-    clearListenTimers,
-    clearPendingCommit,
-    submitAnswerFromTranscript,
-    proctorPausedRef,
-  ]);
 
   return {
     startRecording,

@@ -33,6 +33,14 @@ export interface InterviewSessionStore {
   partialTranscript: string;
   transcriptHistory: TranscriptEntry[];
 
+  // "Finish answer" button feedback (job 007)
+  /** True while the Finish click is settling (waiting for the final / POST). */
+  isFinishingAnswer: boolean;
+  /** Visible next to the button; auto-cleared by the hook. */
+  finishNotice: 'nothing_heard' | 'send_failed' | null;
+  /** Spoke an answer but did not press Finish: gentle reminder. */
+  finishHint: boolean;
+
   // Actions
   setConnectionStatus: (status: InterviewSessionStore['connectionStatus']) => void;
   setFlowState: (state: 'READY' | 'WAIT') => void;
@@ -44,6 +52,9 @@ export interface InterviewSessionStore {
   setTTSPlaying: (playing: boolean) => void;
   setProcessing: (processing: boolean) => void;
   setConcluding: (concluding: boolean) => void;
+  setFinishingAnswer: (finishing: boolean) => void;
+  setFinishNotice: (notice: InterviewSessionStore['finishNotice']) => void;
+  setFinishHint: (hint: boolean) => void;
   completeSession: () => void;
   failSession: (reason?: 'handshake' | 'timeout' | 'system') => void;
   reset: () => void;
@@ -76,6 +87,11 @@ const initialState = {
   // Transcription
   partialTranscript: '',
   transcriptHistory: [] as TranscriptEntry[],
+
+  // Finish button feedback
+  isFinishingAnswer: false,
+  finishNotice: null as InterviewSessionStore['finishNotice'],
+  finishHint: false,
 };
 
 export const useInterviewSessionStore = create<InterviewSessionStore>((set) => ({
@@ -141,6 +157,12 @@ export const useInterviewSessionStore = create<InterviewSessionStore>((set) => (
   setProcessing: (processing) => set({ isProcessing: processing }),
 
   setConcluding: (concluding) => set({ isConcluding: concluding }),
+
+  setFinishingAnswer: (finishing) => set({ isFinishingAnswer: finishing }),
+
+  setFinishNotice: (notice) => set({ finishNotice: notice }),
+
+  setFinishHint: (hint) => set({ finishHint: hint }),
 
   completeSession: () =>
     set({ phase: 'completed', isConcluding: false, failureReason: null }),

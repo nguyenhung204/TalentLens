@@ -37,6 +37,22 @@ function hasConsecutiveRepeatSpam(text: string, maxRepeat = 3): boolean {
   return false;
 }
 
+/**
+ * Vietnamese YouTube-outro hallucinations Whisper invents on silence / noise
+ * (a real session posted "...nhớ đăng ký kênh để nhận thêm nhiều video mới nhé"
+ * as the answer). Partial copy of ai-service
+ * `src/audio/transcription/hallucination_phrases.py` HALLUCINATION_PHRASES_VI
+ * (the authoritative list, owned by the STT job): keep stems distinctive, never
+ * a phrase a candidate plausibly says inside a real answer.
+ */
+const OUTRO_STEMS: readonly string[] = [
+  'đăng ký kênh',
+  'nhận thêm nhiều video',
+  'like và subscribe',
+  'subscribe cho kênh',
+  'không bỏ lỡ những video',
+];
+
 /** True for filler / hallucinated / mic-check phrases that must not commit. */
 export function isJunkTranscript(text: string): boolean {
   const trimmed = text.trim();
@@ -67,6 +83,7 @@ export function isJunkTranscript(text: string): boolean {
     folded.includes('thanks for your support') ||
     folded.includes('thanks for watching') ||
     folded.includes('thank you for watching') ||
+    OUTRO_STEMS.some((stem) => folded.includes(stem)) ||
     folded.includes('night night') ||
     folded.includes('richard sherman')
   ) {

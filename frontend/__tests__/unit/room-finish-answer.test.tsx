@@ -42,7 +42,7 @@ const recorder = {
   setAudioInputDevice: vi.fn(async () => true),
   isRecording: false,
   permissionDenied: false,
-  audioLevelSource: { subscribe: () => () => undefined, getSnapshot: () => 0 },
+  audioLevelSource: { subscribe: () => () => undefined, getSnapshot: () => 0, getLevel: () => 0 },
   isClipping: false,
   audioInputs: [],
   selectedDeviceId: null,

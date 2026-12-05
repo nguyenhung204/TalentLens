@@ -15,11 +15,11 @@ import {
 } from '@/lib/interview/transcript';
 import { thinkHoldRemainingMs } from '@/lib/interview/think-time';
 import type { EndpointingPath } from '@/features/interviews/types';
+import type { FinishSession } from './interview-session/types';
 
 const SUBMIT_ABORT_WINDOW_MS = 250;
 
 interface UseInterviewEndpointingOptions {
-  submitAnswerFromTranscript: (answerText: string) => Promise<boolean>;
   emitNoAnswer: () => void;
   isProcessingRef: MutableRefObject<boolean>;
   answerBufferRef: MutableRefObject<string>;
@@ -28,6 +28,10 @@ interface UseInterviewEndpointingOptions {
   submittedTurnIdsRef: MutableRefObject<Set<string>>;
   noAnswerSentForTurnRef: MutableRefObject<string | null>;
   proctorPausedRef: MutableRefObject<boolean>;
+  /** False while the room gate is not active: no listening window is open. */
+  roomActiveRef: MutableRefObject<boolean>;
+  /** A settling Finish click owns the turn: timers must not race it. */
+  finishRef: MutableRefObject<FinishSession | null>;
   endpointingPathRef: MutableRefObject<EndpointingPath>;
 }
 
@@ -39,7 +43,6 @@ interface UseInterviewEndpointingOptions {
  * useInterviewAnswerSubmit.
  */
 export function useInterviewEndpointing({
-  submitAnswerFromTranscript,
   emitNoAnswer,
   isProcessingRef,
   answerBufferRef,
@@ -48,6 +51,8 @@ export function useInterviewEndpointing({
   submittedTurnIdsRef,
   noAnswerSentForTurnRef,
   proctorPausedRef,
+  roomActiveRef,
+  finishRef,
   endpointingPathRef,
 }: UseInterviewEndpointingOptions) {
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -89,7 +94,8 @@ export function useInterviewEndpointing({
   }, []);
 
   const advanceOnListenTimeout = useCallback(() => {
-    if (proctorPausedRef.current) return;
+    if (proctorPausedRef.current || !roomActiveRef.current) return;
+    if (finishRef.current) return;
     if (isProcessingRef.current) return;
     const latest = useInterviewSessionStore.getState();
     if (latest.isTTSPlaying || latest.isProcessing) return;
@@ -101,18 +107,18 @@ export function useInterviewEndpointing({
       latestPartialRef.current || latest.partialTranscript,
     );
     if (isSubstantiveAnswer(commitText)) {
-      // A natural pause is indistinguishable from a completed answer.
-      // The candidate explicitly submits speech from the visible control.
-      return;
-          // proctor is latched — that races interrupt and advances ghost turns.
+      // A natural pause is indistinguishable from a completed answer, so the
+      // speech is never sent on its own (d44f75e): the candidate submits it
+      // with the visible control. Remind them instead of staying silent.
+      latest.setFinishHint(true);
       return;
     }
     emitNoAnswer();
   }, [
-    submitAnswerFromTranscript,
     emitNoAnswer,
-    clearPendingCommit,
     proctorPausedRef,
+    roomActiveRef,
+    finishRef,
     isProcessingRef,
     answerBufferRef,
     latestPartialRef,
@@ -120,7 +126,8 @@ export function useInterviewEndpointing({
 
   const armSilenceTimer = useCallback(() => {
     clearSilenceTimer();
-    if (proctorPausedRef.current) return;
+    if (proctorPausedRef.current || !roomActiveRef.current) return;
+    if (finishRef.current) return;
     if (isProcessingRef.current) return;
     const state = useInterviewSessionStore.getState();
     const question = state.currentQuestion;
@@ -160,6 +167,8 @@ export function useInterviewEndpointing({
     clearSilenceTimer,
     advanceOnListenTimeout,
     proctorPausedRef,
+    roomActiveRef,
+    finishRef,
     isProcessingRef,
     noAnswerSentForTurnRef,
     submittedTurnIdsRef,
@@ -187,7 +196,8 @@ export function useInterviewEndpointing({
    */
   const armPostFinalGrace = useCallback(() => {
     clearSilenceTimer();
-    if (proctorPausedRef.current) return;
+    if (proctorPausedRef.current || !roomActiveRef.current) return;
+    if (finishRef.current) return;
     if (isProcessingRef.current) return;
     const state = useInterviewSessionStore.getState();
     const question = state.currentQuestion;
@@ -209,6 +219,8 @@ export function useInterviewEndpointing({
     advanceOnListenTimeout,
     getPostFinalGraceMs,
     proctorPausedRef,
+    roomActiveRef,
+    finishRef,
     isProcessingRef,
     noAnswerSentForTurnRef,
     submittedTurnIdsRef,
@@ -218,7 +230,8 @@ export function useInterviewEndpointing({
   /** Does not reset on partials — guarantees progress even with STT hallucinations. */
   const armMaxListenTimer = useCallback(() => {
     clearMaxListenTimer();
-    if (proctorPausedRef.current) return;
+    if (proctorPausedRef.current || !roomActiveRef.current) return;
+    if (finishRef.current) return;
     if (isProcessingRef.current) return;
     const state = useInterviewSessionStore.getState();
     const question = state.currentQuestion;
@@ -237,6 +250,8 @@ export function useInterviewEndpointing({
     clearMaxListenTimer,
     advanceOnListenTimeout,
     proctorPausedRef,
+    roomActiveRef,
+    finishRef,
     isProcessingRef,
     noAnswerSentForTurnRef,
     submittedTurnIdsRef,
@@ -244,10 +259,10 @@ export function useInterviewEndpointing({
   ]);
 
   const armListenTimers = useCallback(() => {
-    if (proctorPausedRef.current) return;
+    if (proctorPausedRef.current || !roomActiveRef.current) return;
     armSilenceTimer();
     armMaxListenTimer();
-  }, [armSilenceTimer, armMaxListenTimer, proctorPausedRef]);
+  }, [armSilenceTimer, armMaxListenTimer, proctorPausedRef, roomActiveRef]);
 
   return {
     armSilenceTimer,

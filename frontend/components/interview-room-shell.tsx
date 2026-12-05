@@ -236,7 +236,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   const { resetGuard, armFullscreenGrace } = useProctorGuard({
     sessionId,
     questionIndex: currentQuestionIndex,
-    enabled: roomGate === 'active',
+    enabled: roomGate === 'active' && !isConcluding,
     screenStream,
     cameraStream,
     onInterrupt: handleInterrupt,
@@ -255,7 +255,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   useFacePresence({
     sessionId,
     cameraStream,
-    enabled: roomGate === 'active',
+    enabled: roomGate === 'active' && !isConcluding,
     questionIndex: currentQuestionIndex,
     locale: locale === 'vi' ? 'vi' : 'en',
     reporter: proctorReporter,
@@ -314,7 +314,7 @@ export function InterviewRoomShell({ sessionId }: InterviewRoomShellProps) {
   }, [markRecordingPaused, stopMedia, stopAllAudio, sessionId, currentQuestionIndex]);
 
   useIdleDisconnect({
-    enabled: roomGate === 'active',
+    enabled: roomGate === 'active' && !isConcluding,
     onIdle: handleIdle,
     onInput: sendInput,
   });

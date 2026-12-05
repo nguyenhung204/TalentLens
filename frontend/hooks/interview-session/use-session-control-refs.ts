@@ -15,6 +15,9 @@ export function useSessionControlRefs(): SessionControlRefs {
     activeTtsStreamIdRef: { current: null },
     echoGuardUntilRef: { current: 0 },
     listenStartedAtRef: { current: null },
+    roomActiveRef: { current: false },
+    finishRef: { current: null },
+    pausedSinceActiveRef: { current: false },
   }));
   return control;
 }

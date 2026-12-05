@@ -62,6 +62,10 @@ export function useSessionSocketEvents({
   armPostFinalGrace,
   clearListenTimers,
   clearPendingCommit,
+  cancelFinish,
+  notifyFinishFinal,
+  isFinishing,
+  reopenCurrentTurn,
   onServerInterrupt,
 }: UseSessionSocketEventsOptions): void {
   const onServerInterruptRef = useRef(onServerInterrupt);
@@ -98,6 +102,10 @@ export function useSessionSocketEvents({
       armPostFinalGrace,
       clearListenTimers,
       clearPendingCommit,
+      cancelFinish,
+      notifyFinishFinal,
+      isFinishing,
+      reopenCurrentTurn,
     };
     const handleQuestion = createQuestionHandler(ctx);
     const {
@@ -183,6 +191,10 @@ export function useSessionSocketEvents({
     submitVoiceIntent,
     clearPendingCommit,
     clearListenTimers,
+    cancelFinish,
+    notifyFinishFinal,
+    isFinishing,
+    reopenCurrentTurn,
     answerRefs,
     control,
   ]);

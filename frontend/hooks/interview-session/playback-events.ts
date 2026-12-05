@@ -85,6 +85,15 @@ export function createPlaybackHandlers(ctx: SessionEventContext): {
     const data = payload as SessionTurnProcessedPayload;
     const active = lastAnswerSubmissionRef.current;
     if (!active || data?.submissionId !== active.submissionId) return;
+    if (data.status === 'accepted' && data.appliedAction === 'wait') {
+      // The workflow decided to say nothing: no question follows, so the turn
+      // would stay "thinking" until the 45 s safety. Give it back at once.
+      ctx.clearPersistedSubmission();
+      lastAnswerSubmissionRef.current = null;
+      ctx.endProcessing();
+      ctx.reopenCurrentTurn('wait');
+      return;
+    }
     if (data.status === 'accepted' || data.status === 'duplicate') {
       if (isProcessingRef.current) armProcessingSafetyRef.current();
       return;
