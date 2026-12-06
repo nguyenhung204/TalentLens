@@ -207,7 +207,7 @@ lọt vào Whisper gây ảo giác (hallucination).
 | `stt.logprob_threshold` | `-1.0` | Truyền cho whisper.cpp làm `logprob_thold`; trong engine chỉ loại segment khi âm thanh im lặng, ngược lại giữ văn bản và gắn `lowConfidence` |
 | `stt.low_confidence_logprob` | `-0.8` | `avg_logprob` dưới mức này đánh dấu segment được giữ là `lowConfidence` (báo cáo gạch chân "có thể nghe nhầm") |
 | `stt.repetition_max_repeat` | `3` | Số lần lặp liên tiếp của một từ/cặp từ bị coi là vòng giải mã (kẹp ≥ 2); từ láy tiếng Việt ("rất rất") được cho phép |
-| `stt.beam_size` | `2` | Beam cho bản chép lời chốt (bản tạm luôn greedy, beam 1 cố định trong mã) |
+| `stt.beam_size` | `5` | Beam cho bản chép lời chốt (bản tạm luôn greedy, beam 1 cố định trong mã). Mặc định 2 → 5 ở migration 59 (job 008): trước đó beam search thực tế không chạy vì strategy không được truyền xuống whisper.cpp |
 | `stt.force_language` | `true` | Khoá cứng ngôn ngữ theo session, chống trôi sang `pt`/`is`/`zh` |
 
 Các khoá `stt.segment_no_speech_reject` và `stt.partial_beam_size` **đã bị xoá** ở migration 42 (whisper.cpp
@@ -244,7 +244,17 @@ Chú thích: các model `large*` tự động hạ cấp khi buộc chạy CPU (
 ### Hotwords cho Whisper
 
 `build_initial_prompt(language, hotwords)` dựng prompt điều kiện dạng
-`"Keywords: <danh sách>."`.
+`"<hotword đã làm sạch>, <thuật ngữ nói cố định>."` (không còn tiền tố `Keywords:`).
+Hotword được làm sạch (`clean_prompt_hotwords`): bỏ token ≤ 2 ký tự không thuộc danh sách
+trắng (`AI`, `UI`, `JS`, `Go`...), bỏ tên thực thể ≥ 3 từ. Danh sách ≤ 20 thuật ngữ nói
+(`SPOKEN_TECH_TERMS`: debug, deploy, API, ...) được nối thêm **chỉ khi** session có ít nhất
+một hotword; không có hotword thì không có prompt. Chọn bằng bộ đo
+`scripts/system-tests/run_stt_bench.sh` (job 008), không tăng số final ma / final trên nhiễu.
+Số đo thuật ngữ tiếng Anh chen câu (TER code-switch) phải đọc kèm phạm vi:
+thuật ngữ **ngoài** danh sách mớm (heldout) 0,46 → 0,38 (khoảng −17%, 29/63 → 24/63 lỗi);
+thuật ngữ **trong** danh sách 20 từ + hotword phiên 0,19 → 0,02 (11/59 → 1/59 lỗi), nhóm này
+được mớm sẵn nên không phản ánh thuật ngữ bất kỳ. Tất cả đo trên giọng TTS tổng hợp,
+không qua AEC/NS, chưa đo trên mic thật. Không nêu một con số gộp như mức cải thiện chung.
 
 | Hằng số | Nội dung |
 |---------|----------|
@@ -257,6 +267,22 @@ như "Professional IT interview." vì Whisper từng **lặp lại nguyên câu 
 lời**, đặc biệt trên cửa sổ ngắn hoặc nhiễu; cũng **không** mồi chức danh/cụm HR đoán trước vì Whisper phát lại từ trong prompt lên
 im lặng/nhiễu. Chỉ từ khoá riêng của session (thuật ngữ JD, tên trường/công ty trong CV) được đưa vào dưới dạng mục
 `Keywords`; chất lượng bản chép lời chủ yếu được sửa bằng chép lại toàn bộ WAV offline.
+
+**Lọc bản phát lại prompt (F9)** — `is_prompt_echo(text, prompt)` trong `hypothesis.py`: một
+hypothesis bị loại khi prompt của chính lần decode đó khác rỗng, hypothesis có ≥ 5 token và
+≥ 80% số token thuộc prompt. Áp cho partial, final (theo segment và trên chuỗi đã ghép) và
+offline theo câu trả lời. Final bị loại rơi về partial; nếu partial cũng bị loại thì lượt đó
+**không có transcript**. Ca còn sót đã biết: (1) câu trả lời thật chỉ gồm ≥ 5 token đều nằm
+trong prompt (ví dụ "React, TypeScript, Node.js, API, debug") bị lọc nhầm; (2) echo ngắn hơn
+5 token (ví dụ "debug, deploy, important") vẫn lọt. Ngưỡng 80% nên câu liệt kê thuật ngữ kèm
+một từ đệm ("API, database, cache, server và log", phủ 0,83) cũng bị lọc nhầm; hotword phiên là
+cụm tiếng Việt thường gặp cũng làm tăng nguy cơ này. Trên bộ đo 0/3281 output bị lọc. Vận hành
+đếm bằng dòng log INFO `prompt_echo_rejected tokens=<n> coverage=<x>` (không in nội dung);
+mong đợi 0 trên lời thật, nếu > 0 thì báo để chỉnh bộ lọc.
+
+**Việc tồn (Q4):** đầu câu của đoạn nói dài (`head_recall_long` 0,786, cần ≥ 0,90) chưa cải
+thiện, không đổi so với trước job 008. Hướng xử lý nằm ở backlog (model lớn hơn hoặc dữ liệu
+mic thật có nhãn).
 
 Ngân sách hotword: phía ai-service `MAX_STT_HOTWORDS` = 18, nhưng **Gateway** mới là nơi chọn từ khoá và chỉ gửi tối đa **12**
 (`STT_HOTWORD_CAP` / `MAX_STREAM_HOTWORDS` = 12, mỗi từ ≤ `STT_HOTWORD_MAX_LEN` = 40 ký tự; `STT_ENTITY_RESERVED` = 4 chỗ dành riêng

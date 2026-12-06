@@ -1,0 +1,16 @@
+{
+  "head": {"desc": "current code, no override"},
+  "gates_pre_bd5f128": {
+    "desc": "anti-hallucination gates as before bd5f128 (2025-10-18)",
+    "settings": {"stt.infer_min_rms": "1000", "stt.weak_signal_min_vad_prob": "0.90", "stt.silence_rms": "500"}
+  },
+  "hotwords_none": {"desc": "session without hotwords", "hotwords": []},
+  "prompt_p0": {"desc": "P0 = current prompt", "prompt": "p0"},
+  "prompt_p1": {"desc": "P1 = cleaned hotwords, no 'Keywords:' prefix", "prompt": "p1"},
+  "prompt_p2": {"desc": "P2 = P1 + static spoken-term list", "prompt": "p2"},
+  "prompt_p3": {"desc": "P3 = no prompt", "prompt": "p3"},
+  "beam2": {"desc": "stt.beam_size=2", "settings": {"stt.beam_size": "2"}},
+  "beam5": {"desc": "stt.beam_size=5", "settings": {"stt.beam_size": "5"}},
+  "beam1": {"desc": "stt.beam_size=1 (greedy final)", "settings": {"stt.beam_size": "1"}},
+  "window16": {"desc": "partial window = 16 s", "settings": {"stt.partial_window_seconds": "16"}}
+}

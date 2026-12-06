@@ -249,7 +249,7 @@ def test_offline_answer_uses_hotwords_vad_and_no_conditioning(monkeypatch, tmp_p
     monkeypatch.setattr(offline_answer_stt, "get_offline_whisper_backend", _get_backend)
     monkeypatch.setattr(offline_answer_stt, "_vad_trim", lambda audio: audio)
     text = offline_answer_stt.transcribe_answer_offline(
-        wav, language="vi", hotwords=["Kubernetes", "Đại học Bách khoa"]
+        wav, language="vi", hotwords=["Kubernetes", "Bách khoa"]  # job 008/F6: names of >=3 words are no longer prompted
     )
     assert text == "Em dùng Kubernetes"
     assert seen_model == [None]

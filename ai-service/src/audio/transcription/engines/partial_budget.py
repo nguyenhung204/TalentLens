@@ -64,6 +64,16 @@ def partial_audio_ctx() -> int:
         return 0
 
 
+def partial_window_cap_seconds() -> float:
+    """Longest audio a partial may decode given ``STT_PARTIAL_AUDIO_CTX``.
+
+    One encoder frame is 20 ms; 0.5 s is left as headroom so the context never
+    cuts into the audio. ``inf`` when the context is not shrunk (0 = full 30 s).
+    """
+    ctx = partial_audio_ctx()
+    return ctx * 0.02 - 0.5 if ctx > 0 else float("inf")
+
+
 class PartialBudget:
     """Active-speaker registry + per-stream fair-share partial interval."""
 

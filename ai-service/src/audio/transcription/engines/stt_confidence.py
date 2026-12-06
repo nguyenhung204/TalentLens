@@ -45,12 +45,16 @@ class SttConfidenceTracker:
 
     segments: list[dict[str, Any]] = field(default_factory=list)
     hallucination_dropped: int = 0
+    partials_held: int = 0
     _logprob_weighted: float = 0.0
     _weight: float = 0.0
     _any_low: bool = False
 
     def note_hallucination_dropped(self) -> None:
         self.hallucination_dropped += 1
+
+    def note_partial_held(self) -> None:
+        self.partials_held += 1
 
     def record(
         self,
@@ -89,13 +93,16 @@ class SttConfidenceTracker:
         if not self.segments and not self.hallucination_dropped:
             return {}
         avg = self._logprob_weighted / self._weight if self._weight else None
-        return {
+        out: dict[str, Any] = {
             "avgLogprob": round(avg, 4) if avg is not None else None,
             "lowConfidence": bool(self._any_low),
             "hallucinationDropped": int(self.hallucination_dropped),
             "segments": list(self.segments),
             "source": "live",
         }
+        if self.partials_held:
+            out["partialsHeld"] = int(self.partials_held)
+        return out
 
 
 class SttConfidenceMixin:
@@ -108,6 +115,9 @@ class SttConfidenceMixin:
         # Assign (never clear): stream engines are shallow copies of the parent.
         self._confidence = SttConfidenceTracker()
         self._stream_pcm_bytes = 0
+
+    def _note_partial_held(self) -> None:
+        self._confidence_tracker().note_partial_held()
 
     def _confidence_tracker(self) -> SttConfidenceTracker:
         tracker = getattr(self, "_confidence", None)

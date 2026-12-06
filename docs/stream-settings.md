@@ -74,7 +74,7 @@ warm-up; Piper tải sẵn cả `vi_VN-vais1000-medium` và `en_US-lessac-medium
 
 | Tham số | Mặc định | Ý nghĩa và cách dùng |
 | --- | --- | --- |
-| `stt.beam_size` | `2` | Beam cho bản chốt; lớn chính xác hơn nhưng chậm hơn. Bản tạm (partial) luôn greedy (beam 1) cố định trong mã — khoá `stt.partial_beam_size` đã bị xoá ở migration 42. |
+| `stt.beam_size` | `5` | Beam cho bản chốt (mặc định đổi 2 → 5 ở migration 59); lớn chính xác hơn nhưng chậm hơn. Bản tạm (partial) luôn greedy (beam 1) cố định trong mã — khoá `stt.partial_beam_size` đã bị xoá ở migration 42. |
 | `stt.no_speech_threshold` | `0.72` | Bỏ đoạn Whisper tự đánh giá là không có lời nói ở mức này trở lên. |
 | `stt.entropy_threshold` | `2.2` | Bỏ token hỗn độn; giảm để transcript sạch hơn nhưng dễ mất câu khó. |
 | `stt.compression_ratio_threshold` | `2.4` | Tỷ lệ nén văn bản (engine tính bằng zlib) vượt mức này thì segment bị **gắn cờ độ tin cậy thấp** (nghi vòng lặp), không bị loại. Migration 42 nâng từ 1.9. |

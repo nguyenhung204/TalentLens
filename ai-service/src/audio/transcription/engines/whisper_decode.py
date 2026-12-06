@@ -15,7 +15,9 @@ from ..hypothesis import (
     is_degenerate_hypothesis,
     is_hallucination_phrase,
     is_latin_dominant_under_vi_lock,
+    is_prompt_echo,
     normalize_hypothesis,
+    prompt_echo_stats,
 )
 from .stt_confidence import is_low_confidence, text_compression_ratio
 from ..whisper_policy import (
@@ -63,7 +65,11 @@ class WhisperDecodeMixin:
         def _initial_prompt(self, language: str | None) -> str: ...
 
     def _transcribe_kwargs(
-        self, language: str | None, *, is_final: bool = False
+        self,
+        language: str | None,
+        *,
+        is_final: bool = False,
+        audio_seconds: float | None = None,
     ) -> dict[str, Any]:
         cfg = self._config
         # Partials must stay greedy (beam=1). Beam search on noise windows is
@@ -85,11 +91,14 @@ class WhisperDecodeMixin:
         }
         if cfg.vad_filter:
             kwargs["vad_parameters"] = cfg.vad_parameters
-        audio_ctx = partial_audio_ctx()
-        if audio_ctx > 0:
-            # pywhispercpp keeps decode params on the model between calls, so
-            # finals must reset to the full context (0) explicitly.
-            kwargs["audio_ctx"] = 0 if is_final else audio_ctx
+        # pywhispercpp keeps decode params on the model between calls, so both
+        # are sent on EVERY call: finals reset to full context (0) / no token cap.
+        kwargs["audio_ctx"] = 0 if is_final else partial_audio_ctx()
+        if is_final or audio_seconds is None:
+            kwargs["max_tokens"] = 0
+        else:
+            # Bounds a runaway decode loop ("U U U...") on a partial.
+            kwargs["max_tokens"] = int(audio_seconds * 10) + 20
         return kwargs
 
     def _partial_should_yield(self) -> bool:
@@ -187,10 +196,12 @@ class WhisperDecodeMixin:
             # initial-prompt prior via _transcribe_kwargs → _initial_prompt.
             language = self._locked_language
             priority = PRIORITY_FINAL if is_final else PRIORITY_PARTIAL
+            audio_seconds = audio_input.size / cfg.sample_rate
+            decode_kwargs = self._transcribe_kwargs(
+                language, is_final=is_final, audio_seconds=audio_seconds
+            )
             segments, info = self._model.transcribe(  # type: ignore[union-attr]
-                audio_input,
-                priority=priority,
-                **self._transcribe_kwargs(language, is_final=is_final),
+                audio_input, priority=priority, **decode_kwargs
             )
             segment_list = list(segments)
 
@@ -235,20 +246,23 @@ class WhisperDecodeMixin:
                             self._locked_language,
                         )
                         return ""
+                    decode_kwargs = self._transcribe_kwargs(
+                        self._locked_language,
+                        is_final=is_final,
+                        audio_seconds=audio_seconds,
+                    )
                     segments, info = self._model.transcribe(  # type: ignore[union-attr]
-                        audio_input,
-                        priority=PRIORITY_FINAL,
-                        **self._transcribe_kwargs(
-                            self._locked_language, is_final=is_final
-                        ),
+                        audio_input, priority=PRIORITY_FINAL, **decode_kwargs
                     )
                     segment_list = list(segments)
 
             # Partial and final share this acceptance path — no is_final bypass.
             # Filter RAW segment.text before join/normalize so short finals like
             # "Hvernig hann hann?" cannot slip after a longer degenerate partial.
+            # F9: echo detection uses the prompt of THIS decode (not a cached one).
+            prompt = str(decode_kwargs.get("initial_prompt") or "")
             kept, rejected_dbg = self._accept_segments(
-                segment_list, audio_input, is_final=is_final
+                segment_list, audio_input, is_final=is_final, prompt=prompt
             )
             accepted = [item["text"] for item in kept]
             accepted_timing = [
@@ -264,7 +278,9 @@ class WhisperDecodeMixin:
                 )
             if result and (
                 is_degenerate_hypothesis(
-                    result, max_consecutive_repeat=cfg.repetition_max_repeat
+                    result,
+                    max_consecutive_repeat=cfg.repetition_max_repeat,
+                    prompt=prompt,
                 )
                 or (
                     self._locked_language == "vi"
@@ -278,6 +294,7 @@ class WhisperDecodeMixin:
                 )
                 if is_final and is_hallucination_phrase(result):
                     self._confidence_tracker().note_hallucination_dropped()
+                self._log_prompt_echo(result, prompt)
                 return ""
             if is_final and result:
                 self._record_final_confidence(kept)
@@ -312,8 +329,20 @@ class WhisperDecodeMixin:
             logger.error("whisper.cpp transcription error: %s", exc)
             return ""
 
+    @staticmethod
+    def _log_prompt_echo(text: str, prompt: str) -> None:
+        """INFO line (counts only, never transcript text) when F9 dropped ``text``."""
+        if is_prompt_echo(text, prompt):
+            count, coverage = prompt_echo_stats(text, prompt)
+            logger.info("prompt_echo_rejected tokens=%d coverage=%.2f", count, coverage)
+
     def _accept_segments(
-        self, segment_list: list[Any], audio_input: Any, *, is_final: bool
+        self,
+        segment_list: list[Any],
+        audio_input: Any,
+        *,
+        is_final: bool,
+        prompt: str = "",
     ) -> tuple[list[dict[str, Any]], list[str]]:
         """Keep real speech; drop only hallucinations, loops and silent guesses.
 
@@ -338,10 +367,11 @@ class WhisperDecodeMixin:
             start = float(getattr(segment, "start", 0.0) or 0.0)
             end = float(getattr(segment, "end", 0.0) or 0.0)
             if is_degenerate_hypothesis(
-                text, max_consecutive_repeat=cfg.repetition_max_repeat
+                text, max_consecutive_repeat=cfg.repetition_max_repeat, prompt=prompt
             ):
                 if is_final and is_hallucination_phrase(text):
                     self._confidence_tracker().note_hallucination_dropped()
+                self._log_prompt_echo(text, prompt)
                 rejected.append(f"degenerate text={text[:40]!r}")
                 continue
             below_floor = (

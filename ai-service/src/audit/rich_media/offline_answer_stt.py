@@ -67,6 +67,7 @@ def transcribe_answer_offline(
         logger.info("Offline answer STT: no speech regions (VAD)")
         return ""
     lang = language if language in ("vi", "en") else None
+    prompt = build_initial_prompt(lang, hotwords)
     try:
         segments, _info = backend.transcribe(
             speech,
@@ -74,7 +75,7 @@ def transcribe_answer_offline(
             beam_size=OFFLINE_BEAM_SIZE,
             vad_filter=True,
             condition_on_previous_text=False,
-            initial_prompt=build_initial_prompt(lang, hotwords) or None,
+            initial_prompt=prompt or None,
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("Offline answer transcribe failed: %s", exc)
@@ -84,7 +85,7 @@ def transcribe_answer_offline(
         " ",
         " ".join(str(getattr(seg, "text", "") or "") for seg in segments or []),
     ).strip()
-    if joined and is_degenerate_hypothesis(joined):
+    if joined and is_degenerate_hypothesis(joined, prompt=prompt):
         logger.info("Offline answer text rejected (degenerate/hallucination): %s", joined[:120])
         return ""
     return joined

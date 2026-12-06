@@ -87,22 +87,50 @@ def normalize_hotwords(hotwords: Sequence[str] | None, *, limit: int = MAX_STT_H
     return result
 
 
+# Tech tokens of <=2 chars that are real terms (everything else that short is
+# extraction junk such as "PV" / "CV").
+TECH_SHORT_WHITELIST = frozenset({"AI", "UI", "UX", "QA", "CI", "CD", "DB", "OS", "JS", "TS", "Go"})
+
+# English terms Vietnamese engineers say in the middle of Vietnamese sentences.
+# Measured by the job-008 bench (variant P2): TER_cs 0.33 -> 0.20 on the
+# synthetic corpus with no rise in ghost finals / non-speech finals.
+SPOKEN_TECH_TERMS: tuple[str, ...] = (
+    "debug", "deploy", "fix bug", "important", "frontend", "backend", "fullstack",
+    "database", "API", "cache", "server", "log", "test case", "unit test", "merge",
+    "commit", "refactor", "framework", "component", "production",
+)
+
+
+def clean_prompt_hotwords(hotwords: Sequence[str] | None, *, limit: int = MAX_STT_HOTWORDS) -> list[str]:
+    """Hotwords fit for the prompt: deduped, no <=2-char junk, no >=3-word names."""
+    kept = [
+        w
+        for w in normalize_hotwords(hotwords, limit=max(limit, len(hotwords or ())))
+        if (len(w.replace(" ", "")) > 2 or w in TECH_SHORT_WHITELIST) and len(w.split()) < 3
+    ]
+    return kept[:limit]
+
+
 def build_initial_prompt(
     language: str | None,
     hotwords: Sequence[str] | None = None,
 ) -> str:
-    """Stable Whisper conditioning prompt: session JD/CV keywords only.
+    """Stable Whisper conditioning prompt: session keywords + spoken tech terms.
 
     Never use a sentence stem, job titles, or guessed HR phrases — Whisper echoes
-    prompt words as the transcript on short/noisy windows. Only session-specific
-    hotwords (JD tech tokens, CV school/company names) are legitimate context.
+    prompt words as the transcript on short/noisy windows. Session-specific
+    hotwords (JD tech tokens, CV school/company names) are the context; a fixed
+    short list of spoken English tech terms is appended only when the session has
+    at least one hotword (measured, job 008 variant P2). No hotwords -> no prompt.
     Must stay stable for the stream lifetime to avoid prompt-cache churn.
     """
     del language  # reserved for future per-lang keyword shaping
-    words = normalize_hotwords(hotwords, limit=MAX_STT_HOTWORDS)
+    words = clean_prompt_hotwords(hotwords)
     if not words:
         return ""
-    return f"Keywords: {', '.join(words)}."
+    seen = {w.casefold() for w in words}
+    words.extend(t for t in SPOKEN_TECH_TERMS if t.casefold() not in seen)
+    return f"{', '.join(words)}."
 
 
 @dataclass(frozen=True)
@@ -172,7 +200,7 @@ class StreamConfig:
     repetition_max_repeat: int = 3
     # Beam search is the dominant CPU cost. Partials always use greedy (beam=1)
     # for snappy live captions; the committed final uses a small beam.
-    beam_size: int = 2
+    beam_size: int = 5
     # When True (default) the session language hard-locks Whisper decode for the
     # whole stream — no auto-detect drift to pt/is/zh. Set STT_FORCE_LANGUAGE=false
     # only for rare bilingual debug (hint becomes a prior; lock on first confident
@@ -252,6 +280,6 @@ class StreamConfig:
             logprob_threshold=cfg.getfloat("stt.logprob_threshold", -1.0),
             low_confidence_logprob=cfg.getfloat("stt.low_confidence_logprob", -0.8),
             repetition_max_repeat=max(2, cfg.getint("stt.repetition_max_repeat", 3)),
-            beam_size=cfg.getint("stt.beam_size", 2),
+            beam_size=cfg.getint("stt.beam_size", 5),
             force_language=cfg.getbool("stt.force_language", True),
         )
