@@ -65,6 +65,7 @@ class UtteranceSegmenterMixin:
 
     def _reset_partial_state(self) -> None:
         """Forget everything partial-related (end of utterance / stream reset)."""
+        self._current_hypothesis = ""
         self._held_partial = ""
         self._emitted_partial = ""
         self._partial_emitted = False
@@ -145,7 +146,7 @@ class UtteranceSegmenterMixin:
             if not body or not self._energy.buffer_has_speech(body):
                 self._audio_buffer.clear()
                 self._bytes_since_transcribe = 0
-                self._current_hypothesis = ""
+                self._reset_partial_state()
                 return []
             pcm = body
         elif not self._energy.buffer_has_speech(pcm):
@@ -183,9 +184,11 @@ class UtteranceSegmenterMixin:
         pending_bytes = self._bytes_since_transcribe
         self._bytes_since_transcribe = 0
         self._last_transcribe_time = now
-        # Partials: the whole utterance (bounded by _partial_window); finals: the
-        # full utterance body. A partial that does not cover the utterance must
-        # never override the final (INV1, see _commit_final).
+        # Partials: the utterance tail up to stt.partial_window_seconds (default
+        # 6 s, so a longer utterance is cut to its last seconds; _partial_window
+        # also caps by max_utterance and audio_ctx); finals: the full utterance
+        # body. A partial that does not cover the utterance must never override
+        # the final (INV1, see _commit_final).
         infer_pcm = partial_pcm
         hypothesis = self._run_whisper(infer_pcm, is_final=utterance_ended)
         if hypothesis is None:
@@ -200,6 +203,8 @@ class UtteranceSegmenterMixin:
         self._partial_covers_utterance = len(infer_pcm) == len(pcm)
         self._current_hypothesis = hypothesis
         if not hypothesis:
+            # An empty decode breaks a confirmation chain: drop the held partial.
+            self._held_partial = ""
             return []
         # Stability gate (INV6): hold a ghost-like rewrite until a later partial
         # agrees with it. Finals never pass through here.
@@ -249,7 +254,6 @@ class UtteranceSegmenterMixin:
             self._append_deduplicated(self._current_hypothesis)
         committed = " ".join(self._transcript_parts).strip()
         self._transcript_parts.clear()
-        self._current_hypothesis = ""
         self._reset_partial_state()
         self._audio_buffer.clear()
         if not committed:

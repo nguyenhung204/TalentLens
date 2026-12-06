@@ -453,14 +453,14 @@ sequenceDiagram
     SM->>RG: onFlowControl(READY)
 
     loop Mỗi partial_interval_seconds (0.9s GPU)
-        AI->>AI: whisper.cpp beam=1 trên cửa sổ 6s cuối
+        AI->>AI: whisper.cpp greedy (beam=1) trên cửa sổ partial (tối đa 6s cuối)
         AI-->>SM: AudioResult { transcription: partial }
         SM->>RG: onTranscriptPartial(text)
         RG-->>FE: emit transcript:partial { text, isFinal: false }
     end
 
     Note over AI: Im lặng ≥ trailing_silence_seconds (1.5s)<br/>hoặc đạt max_utterance_seconds (16s)
-    AI->>AI: whisper.cpp beam=2 trên toàn phát ngôn<br/>Cổng giải mã: no_speech_threshold (0.72), entropy (2.2),<br/>logprob (-1.0: chỉ loại khi audio im lặng, ngược lại giữ text<br/>và đánh dấu lowConfidence), compression_ratio (2.4) và<br/>low_confidence_logprob (-0.8) chỉ đánh dấu lowConfidence
+    AI->>AI: whisper.cpp beam search thật (stt.beam_size=5) trên toàn phát ngôn<br/>Cổng giải mã: no_speech_threshold (0.72), entropy (2.2),<br/>logprob (-1.0: chỉ loại khi audio im lặng, ngược lại giữ text<br/>và đánh dấu lowConfidence), compression_ratio (2.4) và<br/>low_confidence_logprob (-0.8) chỉ đánh dấu lowConfidence
     AI-->>SM: AudioResult { transcription: final }
     SM->>RG: onTranscriptFinal(text)
     RG->>RG: evaluateTranscriptFinal (cổng gộp/chống trùng)
