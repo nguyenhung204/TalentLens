@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 
 from .hallucination_phrases import (  # noqa: F401 — re-exported (public API)
@@ -98,12 +99,51 @@ def is_role_hotword_echo(text: str) -> bool:
 
 
 
+# F9: Whisper sometimes replays its own initial prompt as the transcript. A
+# hypothesis is such an echo when it has at least this many tokens and at least
+# this share of them occur in the prompt of the same decode.
+PROMPT_ECHO_MIN_TOKENS = 5
+PROMPT_ECHO_MIN_COVERAGE = 0.8
+
+_PROMPT_TOKEN_RE = re.compile(r"[^\W_]+", flags=re.UNICODE)
+
+
+def _prompt_tokens(text: str) -> list[str]:
+    return _PROMPT_TOKEN_RE.findall(unicodedata.normalize("NFC", text).casefold())
+
+
+def prompt_echo_stats(text: str, prompt: str) -> tuple[int, float]:
+    """``(token count, share of tokens found in the prompt)``; ``(0, 0.0)`` w/o prompt."""
+    if not prompt:
+        return 0, 0.0
+    vocab = set(_prompt_tokens(prompt))
+    heard = _prompt_tokens(text)
+    if not heard:
+        return 0, 0.0
+    return len(heard), sum(1 for tok in heard if tok in vocab) / len(heard)
+
+
+def is_prompt_echo(text: str, prompt: str) -> bool:
+    """True when ``text`` replays all or most of ``prompt`` (never for a short answer)."""
+    count, coverage = prompt_echo_stats(text, prompt)
+    return count >= PROMPT_ECHO_MIN_TOKENS and coverage >= PROMPT_ECHO_MIN_COVERAGE
+
+
 def is_degenerate_hypothesis(
-    text: str, *, max_consecutive_repeat: int = DEFAULT_MAX_CONSECUTIVE_REPEAT
+    text: str,
+    *,
+    max_consecutive_repeat: int = DEFAULT_MAX_CONSECUTIVE_REPEAT,
+    prompt: str = "",
 ) -> bool:
-    """True for repetitive / known-garbage Whisper outputs (not real speech)."""
+    """True for repetitive / known-garbage Whisper outputs (not real speech).
+
+    ``prompt`` is the initial prompt of the decode that produced ``text``; when
+    given, a replay of it counts as garbage (F9).
+    """
     cleaned = normalize_hypothesis(text)
     if not cleaned:
+        return True
+    if is_prompt_echo(cleaned, prompt):
         return True
     if is_degenerate_repetition(cleaned, max_consecutive_repeat):
         return True
