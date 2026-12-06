@@ -383,3 +383,37 @@ def noise_band(reps: list[dict[str, Any]]) -> dict[str, float]:
             if s is not None:
                 out[f"wer:{setn}:{aug}"] = s
     return out
+
+
+# --------------------------------------------------------------------------
+# Code-switch terms split by "was it in the prompt?" (B-TG)
+# --------------------------------------------------------------------------
+def term_group_counts(
+    records: list[dict[str, Any]], prompt_items: Iterable[str]
+) -> dict[str, dict[str, int]]:
+    """Split the ``vi_cs`` term errors into ``primed`` / ``heldout``.
+
+    A reference term is ``primed`` iff its normalised tokens equal the normalised
+    tokens of one prompt item; every other term is ``heldout`` (so "REST API" is
+    held out although "API" is in the prompt). Matching inside each group is the
+    plain ``term_matches`` (per occurrence) on the clip's final text, so the two
+    groups always add up to the combined ``ter_cs``.
+    """
+    prompt_keys = {tuple(tokens(item)) for item in prompt_items}
+    prompt_keys.discard(())
+    out = {g: {"errors": 0, "total": 0} for g in ("primed", "heldout")}
+    for rec in records:
+        if rec.get("set") != "vi_cs":
+            continue
+        groups: dict[str, list[str]] = {"primed": [], "heldout": []}
+        for term in rec.get("terms", []):
+            key = tuple(tokens(term))
+            if not key:
+                continue
+            groups["primed" if key in prompt_keys else "heldout"].append(term)
+        hyp = finals_text(rec)
+        for name, terms in groups.items():
+            matched, total = term_matches(terms, hyp)
+            out[name]["errors"] += total - matched
+            out[name]["total"] += total
+    return out

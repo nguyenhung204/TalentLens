@@ -8,6 +8,8 @@ Subcommands:
   corpus-stats [--min-check]
   show         SUMMARY.json
   score-text   --ref TEXT --hyp-file FILE               (WER/CER of a transcript)
+  term-groups  --baseline-summary B --baseline-results DIR --candidate-summary C
+               --candidate-results DIR --out MD          (ter_cs primed vs held-out, gate Q6)
 
 Everything except ``run`` is stdlib-only and works on the host.
 """
@@ -87,12 +89,24 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ref", required=True)
     p.add_argument("--hyp-file", required=True)
 
+    p = sub.add_parser("term-groups")
+    p.add_argument("--baseline-summary", required=True)
+    p.add_argument("--baseline-results", required=True)
+    p.add_argument("--candidate-summary", required=True)
+    p.add_argument("--candidate-results", required=True)
+    p.add_argument("--out", required=True)
+
     args = ap.parse_args(argv)
 
     if args.cmd == "run":
         from stt import runner
 
         return runner.run(args)
+
+    if args.cmd == "term-groups":
+        from stt import term_groups
+
+        return term_groups.run(args)
 
     from stt import corpus, metrics, report
 

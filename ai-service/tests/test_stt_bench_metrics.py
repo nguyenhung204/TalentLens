@@ -200,3 +200,113 @@ def test_compare_gates_pass_and_fail() -> None:
         decode={"final_strategy": "greedy", "final_beam_size": 2, "partial_strategy": "greedy"},
     )
     assert {g: ok for g, ok, _ in report.compare_gates(base, greedy)}["D1"] is False
+
+
+# --- term_group_counts (B-TG) ---------------------------------------------------
+def _rec(terms, text, set_="vi_cs"):
+    return {
+        "set": set_,
+        "terms": terms,
+        "outputs": [{"final": True, "text": text, "t_ms": 1.0, "blocklisted": False}],
+    }
+
+
+def test_term_in_prompt_is_primed_and_alias_spelling_counts() -> None:
+    items = ["Node.js", "debug"]
+    got = m.term_group_counts([_rec(["Node.js", "debug"], "em dung NodeJS va debug")], items)
+    assert got == {
+        "primed": {"errors": 0, "total": 2},
+        "heldout": {"errors": 0, "total": 0},
+    }
+    # alias "NodeJS" in the reference matches the prompt item "Node.js"
+    got = m.term_group_counts([_rec(["NodeJS"], "khong co gi")], items)
+    assert got["primed"] == {"errors": 1, "total": 1}
+
+
+def test_rest_api_is_heldout_when_the_prompt_only_has_api() -> None:
+    got = m.term_group_counts([_rec(["REST API", "API"], "rest api va api")], ["API"])
+    assert got["heldout"] == {"errors": 0, "total": 1}
+    assert got["primed"] == {"errors": 0, "total": 1}
+
+
+def test_empty_prompt_puts_every_term_in_heldout() -> None:
+    got = m.term_group_counts([_rec(["debug", "Docker"], "debug")], [])
+    assert got["primed"] == {"errors": 0, "total": 0}
+    assert got["heldout"] == {"errors": 1, "total": 2}
+
+
+def test_groups_add_up_to_term_matches_over_all_terms() -> None:
+    recs = [
+        _rec(["debug", "Docker", "Kafka", "API", "REST API"], "debug docker api rest api"),
+        _rec(["Redis", "cache", "cache"], "redis cache"),
+        _rec(["Python"], "python", set_="vi_pure"),  # ignored: not vi_cs
+    ]
+    got = m.term_group_counts(recs, ["debug", "cache", "API"])
+    all_errors = all_total = 0
+    for rec in recs[:2]:
+        hit, total = m.term_matches(rec["terms"], m.finals_text(rec))
+        all_errors += total - hit
+        all_total += total
+    assert got["primed"]["errors"] + got["heldout"]["errors"] == all_errors
+    assert got["primed"]["total"] + got["heldout"]["total"] == all_total
+
+
+def _write_side(tmp_path, name, finals_by_rep, reps=None):
+    import json
+
+    d = tmp_path / name
+    d.mkdir()
+    ters = []
+    for i, text in enumerate(finals_by_rep, 1):
+        rec = {
+            "id": "vi_cs_01@clean", "set": "vi_cs", "aug": "clean", "text": "x",
+            "terms": ["debug", "Docker", "Kafka"], "duration_s": 3.0,
+            "outputs": [{"final": True, "text": text, "t_ms": 1.0, "blocklisted": False}],
+        }
+        (d / f"results-rep{i}.jsonl").write_text(json.dumps(rec) + "\n", encoding="utf-8")
+        hit, total = m.term_matches(rec["terms"], text)
+        ters.append(1 - hit / total)
+    summary = {
+        "reps": len(finals_by_rep) if reps is None else reps,
+        "metrics": {"overall": {"ter_cs": sum(ters) / len(ters), "n_terms": 3.0}},
+        "noise": {"ter_cs": 0.0},
+    }
+    sp = tmp_path / f"{name}.json"
+    sp.write_text(json.dumps(summary), encoding="utf-8")
+    return sp, d
+
+
+def _run_term_groups(tmp_path, base_texts, cand_texts, cand_reps=None):
+    import types
+
+    from stt import term_groups
+
+    bs, bd = _write_side(tmp_path, "base", base_texts)
+    cs, cd = _write_side(tmp_path, "cand", cand_texts, reps=cand_reps)
+    args = types.SimpleNamespace(
+        baseline_summary=str(bs), baseline_results=str(bd),
+        candidate_summary=str(cs), candidate_results=str(cd),
+        out=str(tmp_path / "tg.md"),
+    )
+    return term_groups.run(args)
+
+
+def test_term_groups_command_pass_fail_and_integrity(tmp_path, capsys) -> None:
+    # heldout = Docker + Kafka (prompt has debug): base misses both, cand gets one
+    assert _run_term_groups(tmp_path, ["debug"], ["debug docker"]) == 0
+    out = capsys.readouterr().out
+    assert "GATE Q6 PASS" in out
+    md = (tmp_path / "tg.md").read_text(encoding="utf-8")
+    assert md.count("GATE Q6 PASS") == 1
+    assert (tmp_path / "tg.json").exists()
+
+
+def test_term_groups_fail_when_heldout_does_not_improve(tmp_path, capsys) -> None:
+    assert _run_term_groups(tmp_path, ["debug docker"], ["debug docker"]) == 1
+    assert "GATE Q6 FAIL" in capsys.readouterr().out
+
+
+def test_term_groups_integrity_mismatch_exits_2_without_a_gate_line(tmp_path, capsys) -> None:
+    assert _run_term_groups(tmp_path, ["debug"], ["debug"], cand_reps=2) == 2
+    out = capsys.readouterr().out
+    assert "INTEGRITY FAIL" in out and "GATE" not in out

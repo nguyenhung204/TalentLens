@@ -41,3 +41,12 @@ def test_hotword_limit_is_kept() -> None:
     many = [f"Term{i}" for i in range(40)]
     assert len(clean_prompt_hotwords(many)) == MAX_STT_HOTWORDS
     assert len(SPOKEN_TECH_TERMS) <= 20
+
+
+def test_spoken_tech_terms_are_frozen() -> None:
+    """INV12: the static list is not tuned against the scoring corpus."""
+    assert SPOKEN_TECH_TERMS == (
+        "debug", "deploy", "fix bug", "important", "frontend", "backend", "fullstack",
+        "database", "API", "cache", "server", "log", "test case", "unit test", "merge",
+        "commit", "refactor", "framework", "component", "production",
+    )
