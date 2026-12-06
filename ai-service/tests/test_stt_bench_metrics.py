@@ -203,7 +203,7 @@ def test_compare_gates_pass_and_fail() -> None:
 
 
 # --- term_group_counts (B-TG) ---------------------------------------------------
-def _rec(terms, text, set_="vi_cs"):
+def _cs_rec(terms, text, set_="vi_cs"):
     return {
         "set": set_,
         "terms": terms,
@@ -213,33 +213,33 @@ def _rec(terms, text, set_="vi_cs"):
 
 def test_term_in_prompt_is_primed_and_alias_spelling_counts() -> None:
     items = ["Node.js", "debug"]
-    got = m.term_group_counts([_rec(["Node.js", "debug"], "em dung NodeJS va debug")], items)
+    got = m.term_group_counts([_cs_rec(["Node.js", "debug"], "em dung NodeJS va debug")], items)
     assert got == {
         "primed": {"errors": 0, "total": 2},
         "heldout": {"errors": 0, "total": 0},
     }
     # alias "NodeJS" in the reference matches the prompt item "Node.js"
-    got = m.term_group_counts([_rec(["NodeJS"], "khong co gi")], items)
+    got = m.term_group_counts([_cs_rec(["NodeJS"], "khong co gi")], items)
     assert got["primed"] == {"errors": 1, "total": 1}
 
 
 def test_rest_api_is_heldout_when_the_prompt_only_has_api() -> None:
-    got = m.term_group_counts([_rec(["REST API", "API"], "rest api va api")], ["API"])
+    got = m.term_group_counts([_cs_rec(["REST API", "API"], "rest api va api")], ["API"])
     assert got["heldout"] == {"errors": 0, "total": 1}
     assert got["primed"] == {"errors": 0, "total": 1}
 
 
 def test_empty_prompt_puts_every_term_in_heldout() -> None:
-    got = m.term_group_counts([_rec(["debug", "Docker"], "debug")], [])
+    got = m.term_group_counts([_cs_rec(["debug", "Docker"], "debug")], [])
     assert got["primed"] == {"errors": 0, "total": 0}
     assert got["heldout"] == {"errors": 1, "total": 2}
 
 
 def test_groups_add_up_to_term_matches_over_all_terms() -> None:
     recs = [
-        _rec(["debug", "Docker", "Kafka", "API", "REST API"], "debug docker api rest api"),
-        _rec(["Redis", "cache", "cache"], "redis cache"),
-        _rec(["Python"], "python", set_="vi_pure"),  # ignored: not vi_cs
+        _cs_rec(["debug", "Docker", "Kafka", "API", "REST API"], "debug docker api rest api"),
+        _cs_rec(["Redis", "cache", "cache"], "redis cache"),
+        _cs_rec(["Python"], "python", set_="vi_pure"),  # ignored: not vi_cs
     ]
     got = m.term_group_counts(recs, ["debug", "cache", "API"])
     all_errors = all_total = 0
